@@ -44,14 +44,18 @@ glyphs! {
     Tasks => "tasks", "Tasks, and a task a commit closed.";
     Diff => "diff", "Changes to review.";
     Network => "network", "The network.";
+    Unattributed => "circle-dashed", "Traffic no rule or run accounts for.";
     Boxes => "boxes", "Boxes, and services in them.";
     Accounts => "accounts", "Accounts.";
     AllProjects => "layers", "All projects.";
+    Preset => "blocks", "A preset of agents.";
+    NativeRole => "corner-down-right", "A native role: a subagent inside the lead's own CLI.";
     PullRequest => "pull-request", "An open pull request.";
     PullRequestClosed => "pull-request-closed", "A closed pull request.";
     Branch => "branch", "A branch or worktree.";
     Fork => "git-fork", "A fork.";
     Commit => "commit", "A commit.";
+    Unsigned => "stamp", "Commits that wait to be signed.";
     SignIn => "key", "A sign-in.";
     Usage => "gauge", "How much of a limit or a disk is used.";
     HighPriority => "flame", "High priority.";
@@ -70,6 +74,7 @@ glyphs! {
     Attachment => "paperclip", "An attachment.";
     Picture => "image", "A picture or screenshot.";
     File => "file", "A file.";
+    Files => "files", "Several files at once.";
     Folder => "folder", "A folder.";
     Ai => "sparkles", "AI writes or suggests.";
     Note => "dot", "A plain line in a list of events.";
@@ -92,13 +97,14 @@ glyphs! {
     Look => "eye", "Look at: a preview, a review, a consulting role, a screenshot already looked at.";
     OpenOutside => "external", "Opens outside the app.";
     GoTo => "arrow", "Goes to a page or a place.";
-    Back => "arrow-left", "Back.";
+    Back => "arrow-left", "An arrow to the left, the pair of `GoTo`: what lies off the left edge, a branch that merges into the one on its left.";
     More => "more", "More actions.";
     Options => "sliders", "How a list is shown: what it holds and in what order.";
     Wrap => "wrap", "Wraps long lines.";
     Sidebar => "sidebar", "Shows or hides a side list.";
     Maximize => "maximize", "Covers the page.";
     Minimize => "minimize", "Returns to the drawer's size.";
+    Dock => "panel-bottom-close", "Collapses a drawer to its tab below.";
     // Directions
     OpensBelow => "chevron-down", "Opens below: a menu, an open fold.";
     Left => "left", "Previous across.";

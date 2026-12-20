@@ -351,7 +351,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(theme::SPACE_8))
                 .hover(|s| s.bg(theme::wash_hover()))
                 .child(icon(if expanded.is_some() { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-                .when(count > 1, |d| d.child(icon(Glyph::AllProjects, theme::ICON_MD, theme::muted())))
+                .when(count > 1, |d| d.child(icon(Glyph::Files, theme::ICON_MD, theme::muted())))
                 .child(
                     div()
                         .min_w_0()

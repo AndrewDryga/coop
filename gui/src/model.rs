@@ -4181,7 +4181,7 @@ impl RoleMode {
         match self {
             RoleMode::Consult => Glyph::Look,
             RoleMode::Delegate => Glyph::Edit,
-            RoleMode::Native => Glyph::AllProjects,
+            RoleMode::Native => Glyph::NativeRole,
         }
     }
 

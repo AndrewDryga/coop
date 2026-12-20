@@ -4530,7 +4530,6 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .text_color(theme::muted())
-                    .child(icon(Glyph::Usage, theme::ICON_SM, theme::muted()))
                     .child(if t.state == TaskState::Done { "Cost" } else { "Cost so far" })
                     .child(div().flex_1())
                     .when_some(t.more.tokens, |d, n| d.child(num(format!("{} tok", fmt_tokens(n)))))

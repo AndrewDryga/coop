@@ -14,7 +14,7 @@ use crate::{demo, live, views};
 /// Destination groups in the order the diagram lists them, each with its
 /// icon. A group is the reason the policy allows a host, or that it does not.
 const GROUPS: [(&str, Glyph); 5] =
-    [("Model provider", Glyph::Agent), ("Project rules", Glyph::Rules), ("Other", Glyph::Network), ("Not attributed", Glyph::Network), ("Blocked", Glyph::Blocked)];
+    [("Model provider", Glyph::Agent), ("Project rules", Glyph::Rules), ("Other", Glyph::Network), ("Not attributed", Glyph::Unattributed), ("Blocked", Glyph::Blocked)];
 const MAX_DESTS: usize = 18;
 
 /// The column of a status (a dot and a word such as Allowed, Blocked or Ended), so the words line up.
@@ -1118,12 +1118,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .flex()
         .flex_none()
         .gap(px(theme::SPACE_16))
-        .child(stat_tile(Glyph::Agent, "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
-        .child(stat_tile(Glyph::Network, "Connections allowed", counts.allowed, "in the last 24 hours".into(), div()))
+        .child(stat_tile(None, "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
+        .child(stat_tile(None, "Connections allowed", counts.allowed, "in the last 24 hours".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
             stat_tile(
-                Glyph::Blocked,
+                None,
                 "Blocked tries",
                 counts.attempts,
                 if counts.has_blocks { "refused in the last 24 hours" } else { "none in the last 24 hours" }.into(),
@@ -1131,7 +1131,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile(Glyph::Blocked, "Blocked sites", counts.hosts, "named sites in the last 24 hours".into(), div()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile(None, "Blocked sites", counts.hosts, "named sites in the last 24 hours".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -2410,7 +2410,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
     // The page's stat tile, with the figure still read drawn as a placeholder of its size.
-    let tile = |glyph: Glyph, label: &str, value: String, color: gpui::Hsla, seed: usize| {
+    let tile = |glyph: Option<Glyph>, label: &str, value: String, color: gpui::Hsla, seed: usize| {
         let value = if failed {
             crate::ui::figure("—")
         } else if loaded {
@@ -2486,8 +2486,8 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         div()
                             .flex()
                             .gap(px(theme::SPACE_12))
-                            .child(tile(Glyph::SignIn, "SSH sign-ins", fmt_count(signed), theme::text(), 1))
-                            .child(tile(Glyph::Blocked, "SSH refused", fmt_count(refused), theme::text(), 2)),
+                            .child(tile(Some(Glyph::SignIn), "SSH sign-ins", fmt_count(signed), theme::text(), 1))
+                            .child(tile(Some(Glyph::Blocked), "SSH refused", fmt_count(refused), theme::text(), 2)),
                     )
                     .child(div().mt(px(theme::SPACE_12)).text_color(theme::muted()).child("Only the SSH log is available for this run.")),
             ),
@@ -2501,11 +2501,11 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .mx(px(theme::SPACE_20))
                     .flex()
                     .gap(px(theme::SPACE_12))
-                    .child(tile(Glyph::Network, "Connections", if w.demo { fmt_count(allowed) } else { totals.connections_label() }, theme::text(), 1))
+                    .child(tile(None, "Connections", if w.demo { fmt_count(allowed) } else { totals.connections_label() }, theme::text(), 1))
                     .child(inspect(
                         ActivityLink::Record,
                         tile(
-                            Glyph::Blocked,
+                            None,
                             "Blocked",
                             recorded(blocked as u64, !sources.is_empty(), totals.incomplete),
                             if blocked > 0 { theme::danger() } else { theme::text() },
@@ -2513,7 +2513,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         ),
                         cx,
                     ))
-                    .child(tile(Glyph::Network, "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
+                    .child(tile(None, "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
             )
             .child(
                 div()

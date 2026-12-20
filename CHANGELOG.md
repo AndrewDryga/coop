@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, icons that only repeated their words are gone (the Network tiles, Cost, two panel headings), and six meanings that borrowed another icon have their own: commits waiting to be signed, a preset of agents, a native role, a discard of several files, collapsing a drawer, and traffic no rule accounts for. A branch's counts to pull and to push draw the fetch and push arrows.
 - In the desktop app, when Update from the remote leaves your uncommitted changes overlapping the new commits, the branch's row still names the commit that holds them after you restart the app, until the conflict marks are resolved.
 - New boxes carry Claude Code 2.1.353, claude-agent-acp 0.118.1, Codex 0.178.0, codex-acp 2.16.1, Grok 1.0.116, Antigravity CLI 1.6.1 and Playwright 1.66.1, on refreshed Node.js 26.15.1 and Go 1.27.5 base images. Codex stays below 0.179.0 because codex-acp 2.16.1 runs 0.178. In an editor, Codex's speed setting is now one choice of Standard, Fast or Ultrafast. The first launch after upgrading rebuilds the box image, and the next filtered run checks the network setup again.
 - Dependencies: `golang.org/x/crypto` 0.62.0 and goldmark 1.8.8 in co:op, and the desktop app's crates at their latest releases, with `notify` 9.

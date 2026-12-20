@@ -42,12 +42,21 @@ here in the same commit.
 | close, remove from a list, clear | `x` |
 | stop | `power` |
 | opens below (a menu, an open fold) | `chevron-down`; a closed fold is `right` |
-| previous and next | `left`/`right` across, `up`/`down` down a list |
+| previous and next | `left`/`right` across (`left` is also back), `up`/`down` down a list |
 | send a message | `send-horizontal` |
 | sort order | `arrow-up-narrow-wide` ascending (oldest first), `arrow-down-wide-narrow` descending (newest first) |
 | AI writes or suggests | `sparkles` |
+| commits that wait to be signed (a Needs you row) | `stamp` |
+| several files at once (a discard of several files) | `files` |
+| a preset of agents | `blocks` |
+| a native role (a subagent inside the lead's own CLI) | `corner-down-right` |
+| collapse a drawer to its tab below | `panel-bottom-close` |
+| traffic no rule or run accounts for | `circle-dashed` |
+| an arrow to the left: what lies off the left edge, a branch merging into the one on its left | `arrow-left`, the pair of `arrow` |
 
-Signed and not signed are words with a status dot, not a glyph. A need row draws the thing that
+Signed and not signed are words with a status dot, not a glyph. A tile or a heading whose words
+already name the thing draws no icon: an icon there is decoration, and one picture on every tile of a
+row tells none of them apart. A need row draws the thing that
 waits (`need_look`), each kind its own glyph, all in the waits-for-you color.
 
 **Why:** the owner, 2026-12-18, on a Review commit row with two green checks in circles: "look

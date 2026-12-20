@@ -5017,7 +5017,7 @@ impl Shell {
                         .child(
                             // A log with no tab of its own is closed, not folded: nothing stays below.
                             if console.work.tab.load(Ordering::Relaxed) {
-                                icon_button("collapse-console", Glyph::OpensBelow, "Collapses the console. Its tab stays below.")
+                                icon_button("collapse-console", Glyph::Dock, "Collapses the console. Its tab stays below.")
                             } else {
                                 icon_button("collapse-console", Glyph::Close, "Closes this log. Background work opens it again.")
                             }
@@ -5039,7 +5039,8 @@ impl Shell {
                             .gap(px(theme::SPACE_8))
                             .border_t_1()
                             .border_color(theme::rule())
-                            .child(icon(Glyph::Right, theme::ICON_SM, theme::muted()))
+                            // The prompt is a typed character, not a direction.
+                            .child(div().flex_none().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(">"))
                             .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).child(self.console_input.clone())),
                     )
                 }),
@@ -7075,7 +7076,6 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_12))
-                        .child(icon(Glyph::Ai, theme::ICON_MD, theme::muted()))
                         .child(
                             div()
                                 .text_size(px(theme::TEXT_LG))
@@ -7087,7 +7087,7 @@ impl Shell {
                         .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("agent-fold", Glyph::OpensBelow, "Collapses the drawer. Its tab stays below.")
+                            icon_button("agent-fold", Glyph::Dock, "Collapses the drawer. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.switch_agent(None, cx);
                                     cx.notify();
@@ -12009,7 +12009,7 @@ pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {
         NeedKind::SignIn => (Glyph::SignIn, theme::attention()),
         NeedKind::Build => (Glyph::Boxes, theme::attention()),
         NeedKind::Approval => (Glyph::ApprovalWaits, theme::attention()),
-        NeedKind::Unsigned => (Glyph::Commit, theme::attention()),
+        NeedKind::Unsigned => (Glyph::Unsigned, theme::attention()),
         NeedKind::Files => (Glyph::File, theme::attention()),
         NeedKind::Reply => (Glyph::Comment, theme::attention()),
         NeedKind::Disk => (Glyph::Usage, theme::attention()),

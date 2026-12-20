@@ -814,19 +814,19 @@ pub fn more_mark(n: usize) -> Div {
 }
 
 /// A figure with its label above, its trend beside it and one line of context below.
-pub fn stat_tile(glyph: Glyph, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile(glyph: impl Into<Option<Glyph>>, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
     stat_tile_of(glyph, label, figure(value), caption, chart)
 }
 
 /// The same tile around a figure the caller draws, such as one still loading.
-pub fn stat_tile_of(glyph: Glyph, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile_of(glyph: impl Into<Option<Glyph>>, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
     panel()
         .flex_1()
         .min_w_0()
         .p(px(theme::SPACE_16))
         .flex()
         .flex_col()
-        .child(div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(glyph, theme::ICON_SM, theme::muted())).child(
+        .child(div().flex().items_center().gap(px(theme::SPACE_6)).children(glyph.into().map(|g| icon(g, theme::ICON_SM, theme::muted()))).child(
             div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
         ))
         .child(
@@ -1264,7 +1264,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-agent", on("agent"))
-                .child(if preset { icon(Glyph::AllProjects, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
+                .child(if preset { icon(Glyph::Preset, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
                 .child(target.clone())
                 .child(chevron())
                 .on_click({
@@ -1323,7 +1323,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     let usable = missing.is_empty();
                                     let row = menu_row(
                                         ("preset", i),
-                                        Some(icon(Glyph::AllProjects, theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
+                                        Some(icon(Glyph::Preset, theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
                                         name.clone(),
                                         None,
                                         *name == target,

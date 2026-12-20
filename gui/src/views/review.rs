@@ -364,8 +364,8 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option
     };
     let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(n as u64)) };
     // A list row's own pull and push icons carry the counts.
-    let pull = (counts && b.behind > 0).then(|| count("to-pull", Glyph::Down, b.behind, format!("{} to pull from {}, as of the last fetch", commits(b.behind), b.upstream)));
-    let push = (counts && !b.ahead.is_empty()).then(|| count("to-push", Glyph::Up, b.ahead.len(), format!("{} to push", commits(b.ahead.len()))));
+    let pull = (counts && b.behind > 0).then(|| count("to-pull", Glyph::Fetch, b.behind, format!("{} to pull from {}, as of the last fetch", commits(b.behind), b.upstream)));
+    let push = (counts && !b.ahead.is_empty()).then(|| count("to-push", Glyph::Push, b.ahead.len(), format!("{} to push", commits(b.ahead.len()))));
     let unsigned = (b.unsigned() > 0).then(|| status(format!("{} unsigned", b.unsigned()), theme::attention()));
     (pull.is_some() || push.is_some() || unsigned.is_some())
         .then(|| div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(pull).children(push).children(unsigned))
@@ -3335,7 +3335,6 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .gap(px(theme::SPACE_12))
                     .border_b_1()
                     .border_color(theme::rule())
-                    .child(icon(Glyph::Console, theme::ICON_SM, theme::muted()))
                     .child(
                         div()
                             .flex_none()
