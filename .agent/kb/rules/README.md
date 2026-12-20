@@ -231,3 +231,4 @@ updated: <YYYY-MM-DD>                # last edit
 - [gui-a-fix-covers-every-state](gui-a-fix-covers-every-state.md) — a design fix agreed for one state of a desktop view is applied in every state of that view in the same change
 - [gui-numbers-carry-no-doubt-signs](gui-numbers-carry-no-doubt-signs.md) — the desktop app shows the number it has: no "≥" and no "incomplete" wording beside a count or a cost
 - [gui-unasked-network-calls-reach-known-addresses](gui-unasked-network-calls-reach-known-addresses.md) — a network call the desktop app starts on its own goes only to an address a press of the person's has reached before
+- [gui-type-roles](gui-type-roles.md) — desktop text keeps its role's style: size and line height together from theme.rs, three shipped weights, Menlo only for what a person copies or types, even figures, real punctuation in the app's own words
