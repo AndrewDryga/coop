@@ -56,6 +56,7 @@ fn system_link(install: bool) -> std::io::Result<()> {
          test -x /Applications/co-op.app/Contents/MacOS/coop; test ! -e /usr/local/bin/coop; \
          /bin/ln -s /Applications/co-op.app/Contents/MacOS/coop /usr/local/bin/coop"
     } else {
+        // text: a shell script
         "set -e; test ! -L /usr/local; test ! -L /usr/local/bin; \
          test \"$(/usr/bin/readlink /usr/local/bin/coop)\" = /Applications/co-op.app/Contents/MacOS/coop; /bin/unlink /usr/local/bin/coop"
     };
@@ -83,7 +84,7 @@ pub fn install_for_shell(own: &Path, home: &str) -> Installed {
 
 fn install_with_probe(own: &Path, home: &str, mut probe: impl FnMut() -> Option<String>) -> Installed {
     let Some(path) = probe() else {
-        return Installed::Failed { at: "coop".into(), why: "Could not read your login shell's PATH.".into() };
+        return Installed::Failed { at: "coop".into(), why: "Could not read your login shell’s PATH.".into() };
     };
     let mut dirs = folders(home);
     dirs.retain(|d| std::env::split_paths(&path).any(|p| p == *d));
@@ -193,6 +194,7 @@ fn shell_path() -> Option<String> {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_file()).unwrap_or_else(|| "/bin/zsh".into());
     // An interactive login shell reads the same files a new terminal window does, and may
     // print a greeting, so the answer is the line after a marker. fish keeps PATH as a list.
+    // text: a shell script
     let script = if shell.ends_with("/fish") { "echo; echo coop-path:(string join : $PATH)" } else { "printf '\\ncoop-path:%s\\n' \"$PATH\"" };
     let out = std::process::Command::new(shell).args(["-l", "-i", "-c", script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
     out.ok()

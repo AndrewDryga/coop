@@ -56,7 +56,7 @@ impl Tracked {
             view,
             &["for-each-ref", "--format=%(upstream:remotename)%0a%(upstream:remoteref)", &format!("refs/heads/{}", self.local)],
         )?;
-        ensure!(remote == format!("origin\nrefs/heads/{}", self.branch), PreviewIssue::Branch("Check the worktree's upstream branch."));
+        ensure!(remote == format!("origin\nrefs/heads/{}", self.branch), PreviewIssue::Branch("Check the worktree’s upstream branch."));
         Ok(())
     }
 

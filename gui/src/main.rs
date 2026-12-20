@@ -259,7 +259,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             vec![
                 row("Next unviewed file, then the next open comment", vec![Box::new(NextUnviewed)]),
                 row("Hide or show the list", vec![Box::new(ToggleList)]),
-                row("Move through the diff's lines", vec![Box::new(LineUp), Box::new(LineDown)]),
+                row("Move through the diff’s lines", vec![Box::new(LineUp), Box::new(LineDown)]),
                 row("Comment on the line", vec![Box::new(LineComment)]),
             ],
         ),
@@ -288,7 +288,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Window",
             vec![
                 row("Search this page", vec![Box::new(Find)]),
-                row("Read this page's projects again", vec![Box::new(Refresh)]),
+                row("Read this page’s projects again", vec![Box::new(Refresh)]),
                 row("Open a project", vec![Box::new(OpenProject)]),
                 row("Next or previous control", vec![Box::new(FocusNext), Box::new(FocusPrevious)]),
                 row("Close what is open, then the window", vec![Box::new(CloseWindow)]),

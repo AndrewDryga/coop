@@ -132,7 +132,7 @@ impl Link {
                 && pr["base"]["ref"] == self.base
                 && sha(remote)
                 && sha(&self.synced),
-            "The pull request's source or destination changed."
+            "The pull request’s source or destination changed."
         );
         let state = PrState::from_detail(&pr)?;
         let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
@@ -424,7 +424,7 @@ impl Incoming {
         ensure!(local(&view, &["rev-parse", "HEAD"])? == self.remote, stale);
         let mut updated = self.link.clone();
         updated.synced = self.remote.clone();
-        updated.save(source).context("Pulled the commits. Could not save the pull request's latest commit.")
+        updated.save(source).context("Pulled the commits. Could not save the pull request’s latest commit.")
     }
 }
 

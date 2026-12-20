@@ -527,7 +527,7 @@ impl Shell {
             Mode::Demo => String::new(),
             Mode::Live => match self.project_path(project) {
                 Some(path) => path,
-                None => return self.warn("That project's folder is not here any more.", cx),
+                None => return self.warn(crate::ui::PROJECT_GONE, cx),
             },
         };
         self.open_checkout_at(project, dir, None, cx);
@@ -653,6 +653,7 @@ impl Shell {
                     "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
                     "scripts/release.sh" => vec!["old mode 100644\nnew mode 100755\n"],
                     "docs/limits.md" => vec!["@@ -2 +2 @@\n-Five requests per minute.\n+Ten requests per minute.\n\\ No newline at end of file\n"],
+                    // text: a diff sample
                     "src/access.rs" => vec!["@@ -2 +2,2 @@\n-    role == \"admin\"\n+    role == \"admin\u{202e} \u{2066}// owner only\u{2069}\u{2066}\" && role\u{200b} != \"\"\n+    // Reviewed by the \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} team \u{2764}\u{fe0f}\n"],
                     "docs/quota.md" => vec!["deleted file mode 100644\n@@ -1,2 +0,0 @@\n-# Rate limits\n-Ten requests per minute.\n"],
                     "docs/rate-limits.md" => vec!["new file mode 100644\n@@ -0,0 +1,2 @@\n+# Rate limits\n+Ten requests per minute.\n"],

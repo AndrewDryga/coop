@@ -11,7 +11,7 @@ use crate::ui::*;
 fn step_of(step: &str) -> (usize, gpui::Hsla, &'static str) {
     match step {
         "work" => (1, theme::text(), "the agent is making the change"),
-        "gate" => (2, theme::working(), "the project's checks are running"),
+        "gate" => (2, theme::working(), "the project’s checks are running"),
         "review" => (3, theme::cyan(), "a reviewer is reading the diff"),
         _ => (0, theme::text(), ""),
     }
@@ -859,7 +859,7 @@ fn disk_notice(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let need = low_disk_need(w.free_disk)?;
     Some(notice(Tone::Warn, need.title, format!("{}.", need.detail)).items_center().child(
         button("disk-storage", need.action, false)
-            .tooltip(tip("Opens this Mac's storage settings, which show what fills the disk. co:op deletes nothing."))
+            .tooltip(tip("Opens this Mac’s storage settings, which show what fills the disk. co:op deletes nothing."))
             .on_click(cx.listener(|this, _, _, cx| this.open_storage_settings(cx))),
     ))
 }

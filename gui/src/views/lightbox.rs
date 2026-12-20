@@ -253,12 +253,12 @@ impl Lightbox {
     /// with its key, and the place it waits. None when the pictures belong to no conversation.
     pub fn note_place(&self) -> Option<(&'static str, &'static str, &'static str)> {
         Some(match self.about.as_ref()? {
-            (true, _, _) => ("Add to the review", "Add to the review  ⏎", "the review"),
+            (true, _, _) => ("Add to the review", "Add to the review\u{a0}\u{a0}⏎", "the review"),
             // No task or fork named: the project's own conversation, or the Screens view's.
             (false, _, name) if name.is_empty() => {
-                ("Add to the Super Agent's message", "Adds to the Super Agent's message  ⏎", "the Super Agent's message")
+                ("Add to the Super Agent’s message", "Adds to the Super Agent’s message\u{a0}\u{a0}⏎", "the Super Agent’s message")
             }
-            _ => ("Add to the task's message", "Add to the task's message  ⏎", "the task's message"),
+            _ => ("Add to the task’s message", "Add to the task’s message\u{a0}\u{a0}⏎", "the task’s message"),
         })
     }
 
@@ -461,8 +461,8 @@ fn discard_note_detail(typed: &str) -> String {
     let first = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
     match words.len() {
         0 => "The box you drew is lost.".into(),
-        1..=6 => format!("Your comment \"{first}\" and its box are lost."),
-        _ => format!("Your comment \"{first}…\" and its box are lost."),
+        1..=6 => format!("Your comment “{first}” and its box are lost."),
+        _ => format!("Your comment “{first}…” and its box are lost."),
     }
 }
 
@@ -575,7 +575,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .border_color(if on { pink } else { alpha(pink, 0.75) })
                 // A click on a change opens the comment form on it: see the window's mouse up.
                 .when(commenting && !noting && view.drag.is_none(), |d| d.cursor_pointer())
-                .when(commenting, |d| d.tooltip(tip(if on { "Starts a comment on this change  ⏎" } else { "Starts a comment on this change" })))
+                .when(commenting, |d| d.tooltip(tip(if on { "Starts a comment on this change\u{a0}\u{a0}⏎" } else { "Starts a comment on this change" })))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if let Some(view) = this.lightbox.as_mut() {
                         if *over {
@@ -964,15 +964,15 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     })
                     .child(div().flex_1())
                     .child(segmented([
-                        icon_part("zoom-out", Glyph::Less, "Zoom out  ⌘−")
+                        icon_part("zoom-out", Glyph::Less, "Zoom out\u{a0}\u{a0}⌘−")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.0 / 1.4, cx))),
                         segment("zoom-fit", format!("{percent}%"), false)
                             .min_w(px(56.))
                             .justify_center()
                             .font_features(theme::tnum())
-                            .tooltip(tip("Fits the picture to the window  ⌘0"))
+                            .tooltip(tip("Fits the picture to the window\u{a0}\u{a0}⌘0"))
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
-                        icon_part("zoom-in", Glyph::Add, "Zoom in  ⌘+")
+                        icon_part("zoom-in", Glyph::Add, "Zoom in\u{a0}\u{a0}⌘+")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
                         segment("zoom-actual", "1:1", percent == 100)
                             .tooltip(tip("One picture pixel per screen pixel"))
@@ -1001,7 +1001,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     })
                     .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
                         d.child(segmented([
-                            icon_part("change-prev", Glyph::Up, "Previous change  ⌘↑")
+                            icon_part("change-prev", Glyph::Up, "Previous change\u{a0}\u{a0}⌘↑")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
                                 .id("change-count")
@@ -1017,7 +1017,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                     Some(at) => format!("{} / {}", at + 1, m.regions.len()),
                                     None => m.regions.len().to_string(),
                                 }),
-                            icon_part("change-next", Glyph::Down, "Next change  ⌘↓")
+                            icon_part("change-next", Glyph::Down, "Next change\u{a0}\u{a0}⌘↓")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx))),
                         ]))
                     })
@@ -1037,7 +1037,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        icon_button("lightbox-close", Glyph::Close, "Closes the viewer  Esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
+                        icon_button("lightbox-close", Glyph::Close, "Closes the viewer\u{a0}\u{a0}Esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
                     ),
             )
             .children(stages)
@@ -1103,7 +1103,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     }),
             )
             .when(noting && view.mark.is_some() && view.boxing.is_none(), |d| {
-                let note_button = view.note_place().map(|(_, add, _)| add).unwrap_or("Add the comment  ⏎");
+                let note_button = view.note_place().map(|(_, add, _)| add).unwrap_or("Add the comment\u{a0}\u{a0}⏎");
                 let typed = !shell.shot_input.read(cx).content.trim().is_empty();
                 // The same card a message to an agent is written in.
                 // Above the pictures' names, which a comparison shows at the bottom of each pane.
@@ -1269,6 +1269,7 @@ impl Shell {
             })
             .collect();
         let about =
+            // text: written for an agent
             format!("the area from ({l}, {t}) to ({r}, {b}) of {} {w}x{h} pixels: {note}", if files.len() > 1 { "their" } else { "its" });
         // No task or fork named: the pictures are the project conversation's.
         let to_agent = !fork && view.about.as_ref().is_some_and(|a| a.2.is_empty());
@@ -1424,10 +1425,10 @@ impl Shell {
 mod tests {
     #[test]
     fn discarding_a_typed_comment_names_it_by_its_first_words() {
-        assert_eq!(super::discard_note_detail("the chip is cut off"), "Your comment \"the chip is cut off\" and its box are lost.");
+        assert_eq!(super::discard_note_detail("the chip is cut off"), "Your comment “the chip is cut off” and its box are lost.");
         assert_eq!(
             super::discard_note_detail("The chip under the title is cut off on the right edge"),
-            "Your comment \"The chip under the title is…\" and its box are lost."
+            "Your comment “The chip under the title is…” and its box are lost."
         );
         assert_eq!(super::discard_note_detail("  \n"), "The box you drew is lost.");
     }
@@ -1502,9 +1503,9 @@ mod tests {
         view.about = Some((true, "atlas-api".into(), "quota".into()));
         assert_eq!(view.note_place().map(|p| (p.0, p.2)), Some(("Add to the review", "the review")));
         view.about = Some((false, "atlas-api".into(), "2026-12-14-a".into()));
-        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the task's message"));
+        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the task’s message"));
         view.about = Some((false, "atlas-api".into(), String::new()));
-        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the Super Agent's message"));
+        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the Super Agent’s message"));
     }
 
     #[test]

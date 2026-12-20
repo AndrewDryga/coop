@@ -274,7 +274,7 @@ pub const PROMPT_COPIED: Duration = Duration::from_secs(2);
 const BUILD_STOPPED: &str = "You stopped the build after some files were changed.";
 
 /// Why a fix stopped at a build that failed.
-const BUILD_FAILED: &str = "The files were changed. The build's output says why it stopped.";
+const BUILD_FAILED: &str = "The files were changed. The build’s output says why it stopped.";
 
 /// A fix at the stage a screenshot names: the changes for a yes, a rebuild, or a failed build.
 #[cfg(feature = "shots")]
@@ -505,7 +505,7 @@ impl Setup {
         };
         if !same {
             (self.choices.add_instructions, self.accepted_instructions) = (false, None);
-            let why = "AGENTS.md changed after you accepted co:op's instructions, so they were taken out of the files to write. \
+            let why = "AGENTS.md changed after you accepted co:op’s instructions, so they were taken out of the files to write. \
                        Preview the change again.";
             self.instructions_note = Some(why.into());
         }
@@ -985,6 +985,7 @@ impl Shell {
                     }
                     let (name, idea) = (form.name.clone(), form.idea.clone());
                     name.update(cx, |i, cx| i.set_text("recipe-box", cx));
+                    // text: stands for what a person typed
                     idea.update(cx, |i, cx| i.set_text("A small web app where my family saves recipes and plans the week's meals.", cx));
                 }
                 cx.notify();
@@ -1021,12 +1022,14 @@ impl Shell {
             // Apple Container is selected, and too old for coop.
             "apple-update" => (check.runtime, check.runtime_name) = (Runtime::Missing, "container".into()),
             "tools" => {
+                // text: stands for coop init's words, drawn as it prints them
                 let detail = "The box has no Go toolchain. co:op can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
                               which coop build then builds.";
-                plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
+                plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into())); // text: coop init's words
             }
             // A project that had its own AGENTS.md, which coop kept.
             "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" | "instructions-preview" => {
+                // text: stands for coop init's words, drawn as it prints them
                 let why = "It already existed, so it lacks co:op's instructions for agents: the task queue and one commit per task. \
                            To see them and add them below your own text, run coop init --add-instructions.";
                 plan.notices.push(("co:op kept your AGENTS.md".into(), why.into()));
@@ -1065,10 +1068,11 @@ impl Shell {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
                     plan.uncommitted_tool_versions = Some(setup::ToolVersions { text, digest: "shown".into() });
+                    // text: holds a command a person types
                     let why = "The box Dockerfile copies .tool-versions, and a fork starts from the last commit, \
                                which does not have the file. \
                                Commit it: git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions";
-                    plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into()));
+                    plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into())); // text: coop init's own headline, matched in views/setup.rs
                 }
                 if matches!(stage, "uncommitted" | "commit-failed") {
                     plan.uncommitted = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"]
@@ -1087,6 +1091,7 @@ impl Shell {
                     plan.tool_check = Some(setup::ToolCheck { ok: true, tools: vec![go.clone(), tool("Node", "found", "v26.2.0")] });
                 }
                 if stage.starts_with("tools-missing") || stage.starts_with("tools-fix") {
+                    // text: commands a person types
                     let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build"];
                     let (pins, next) = (vec!["rust 1.90.0".into()], next.map(String::from).to_vec());
                     let missing = setup::Tool { pins, next, option: "--pin-tools".into(), ..tool("Cargo", "missing", "") };
@@ -1496,7 +1501,7 @@ impl Shell {
                 s.committing = false;
                 match done {
                     Ok(setup::Committed::Done(n)) => {
-                        this.say(format!("Committed {n} setup file{} as \"Set up co:op\".", if n == 1 { "" } else { "s" }), cx);
+                        this.say(format!("Committed {n} setup file{} as “Set up co:op”.", if n == 1 { "" } else { "s" }), cx);
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
@@ -1617,7 +1622,7 @@ impl Shell {
         let Some(fix) = s.fix.as_mut().filter(builds) else { return };
         (fix.stage, fix.note, fix.retry_build) = (FixStage::Building, None, false);
         if base {
-            fix.fail("The sandbox was not rebuilt", "co:op's client image is being built. Try again when it is done.");
+            fix.fail("The sandbox was not rebuilt", "co:op’s client image is being built. Try again when it is done.");
             fix.retry_build = true;
             return cx.notify();
         }
@@ -1686,7 +1691,7 @@ impl Shell {
                 match done {
                     Ok(setup::Committed::Done(_)) => {
                         s.tool_versions_preview = None;
-                        this.say("Committed .tool-versions as \"Add .tool-versions\". A fork's box can be built now.", cx);
+                        this.say("Committed .tool-versions as “Add .tool-versions”. A fork’s box can be built now.", cx);
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
@@ -2296,7 +2301,7 @@ impl Shell {
                 Removed::Foreign { at } => {
                     this.warn(format!("The coop at {} was not installed by this app, so it was left as it is.", tilde(&at)), cx)
                 }
-                Removed::Absent => this.say("This app's coop command is not installed.", cx),
+                Removed::Absent => this.say("This app’s coop command is not installed.", cx),
                 Removed::Failed { at, why } => this.warn(format!("Could not remove {}: {why}", tilde(&at)), cx),
             });
         })
@@ -2386,7 +2391,7 @@ impl Found {
 pub fn new_folder(parent: Option<&str>, name: &str) -> Result<std::path::PathBuf, &'static str> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("Type the project's name.");
+        return Err("Type the project’s name.");
     }
     if name.contains(['/', '\\', ':']) {
         return Err("A name cannot contain / or \\ or :.");
@@ -2468,9 +2473,9 @@ impl Shell {
         if self.new_project.as_ref().is_some_and(|f| f.cloning.is_some()) {
             return self.say("A clone is running. Stop it first.", cx);
         }
-        let hint = if clone { "Optional. The repository's own name if left empty" } else { "Name, such as my-app" };
+        let hint = if clone { "Optional. The repository’s own name if left empty" } else { "Name, such as my-app" };
         let name = cx.new(|cx| crate::input::TextInput::new(hint, cx).bare());
-        let idea = cx.new(|cx| crate::input::TextInput::new("Optional. It becomes the project's first task.", cx).area().tall().bare());
+        let idea = cx.new(|cx| crate::input::TextInput::new("Optional. It becomes the project’s first task.", cx).area().tall().bare());
         let url = clone.then(|| cx.new(|cx| crate::input::TextInput::new("https://host/team/app.git or git@host:team/app.git", cx).bare()));
         let mut watch = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&idea, |_, _, cx| cx.notify())];
         watch.extend(url.iter().map(|url| cx.observe(url, |_, _, cx| cx.notify())));

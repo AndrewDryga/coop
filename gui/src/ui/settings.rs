@@ -542,7 +542,7 @@ impl Shell {
                 } else if changed {
                     engines = engines.child(hint(ON_RESTART));
                 } else if issue.is_none() {
-                    engines = engines.child(hint(&format!("Default uses co:op's setting for this Mac. {ON_RESTART}")));
+                    engines = engines.child(hint(&format!("Default uses co:op’s setting for this Mac. {ON_RESTART}")));
                 }
             }
             card = card.child(engines).child(

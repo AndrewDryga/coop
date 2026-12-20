@@ -151,7 +151,7 @@ impl Shell {
         if self.mode == Mode::Demo {
             return self.simulate_branch(project, op, cx);
         }
-        let Some(dir) = self.project_path(project) else { return self.warn("That project's folder is not here any more.", cx) };
+        let Some(dir) = self.project_path(project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         self.branch_busy = Some(project.to_string());
         cx.notify();
         let shared = self.live.clone();

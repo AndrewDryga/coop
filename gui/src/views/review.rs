@@ -265,9 +265,9 @@ fn branch_conflict_note(shell: &Shell, project: &str, c: &crate::ui::BranchConfl
         ButtonSize::SMALL
             .button(("branch-conflict-ask", i), "Resolve with agent", true)
             .tooltip(tip(if overlap {
-                "Asks this project's agent to merge your changes into the updated files and remove the conflict marks.\nNothing is committed or pushed."
+                "Asks this project’s agent to merge your changes into the updated files and remove the conflict marks.\nNothing is committed or pushed."
             } else {
-                "Asks this project's agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."
+                "Asks this project’s agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -1175,7 +1175,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
         ThreadState::Replying => ("Reply not sent yet".to_string(), theme::attention()),
         ThreadState::Answered => ("The agent answered".to_string(), theme::cyan()),
-        ThreadState::Suggested => ("Found by the agent's review".to_string(), theme::cyan()),
+        ThreadState::Suggested => ("Found by the agent’s review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
     };
     let link = |id: (&'static str, usize), label: &'static str| comment_link(id, label);
@@ -1342,7 +1342,7 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             idle_button("comment-ask", "Ask", "Type a question first.").into_any_element()
         } else {
             button("comment-ask", "Ask", false)
-                .tooltip(tip("Asks the fork's agent about these lines now. It changes nothing, and its answer appears here."))
+                .tooltip(tip("Asks the fork’s agent about these lines now. It changes nothing, and its answer appears here."))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_comment(cx)))
                 .into_any_element()
         });
@@ -1841,7 +1841,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 }))
             } else {
                 button("auto-review-stop", "Stop review", false)
-                    .tooltip(tip("Stops the Super Agent's review. Findings it has not written yet are lost."))
+                    .tooltip(tip("Stops the Super Agent’s review. Findings it has not written yet are lost."))
                     .on_click(cx.listener(|this, _, _, cx| this.arm("auto-review-stop".into(), cx)))
             };
             div()
@@ -1963,7 +1963,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .type_sm()
             .text_color(theme::body())
             .child(icon(Glyph::Ticked, theme::ICON_SM, theme::success()))
-            .child("Sent to the fork's agent")
+            .child("Sent to the fork’s agent")
             .into_any_element(),
     });
     // 44 high with its 28-point controls, as the bar over Uncommitted changes; a narrow pane wraps it.
@@ -2106,9 +2106,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                 // A fork: the same review can instead go to its agent, to talk it over first.
                                 .when(draft.is_some() && reworks, |d| {
                                     d.child(if shell.sending || fork_busy {
-                                        idle_button("review-ask", "Ask its agent instead", "The fork's loop or its agent is working. Stop it or wait for it first.")
+                                        idle_button("review-ask", "Ask its agent instead", "The fork’s loop or its agent is working. Stop it or wait for it first.")
                                     } else {
-                                        button("review-ask", "Ask its agent instead", false).tooltip(tip("Sends the comments to the task's conversation, where its agent answers each one before anything changes.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                        button("review-ask", "Ask its agent instead", false).tooltip(tip("Sends the comments to the task’s conversation, where its agent answers each one before anything changes.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
                                     })
                                 })
                                 .child(if draft.is_none() {
@@ -2116,10 +2116,10 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                 } else if shell.sending {
                                     idle_button("review-send", label, "Sending now.")
                                 } else if fork_busy {
-                                    idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
+                                    idle_button("review-send", label, "The fork’s loop or its agent is working. Stop it or wait for it first.")
                                 } else if reworks {
                                     button("review-send", label, true)
-                                        .tooltip(tip("Adds your comments to the fork's task and starts its loop again, with its checks and review."))
+                                        .tooltip(tip("Adds your comments to the fork’s task and starts its loop again, with its checks and review."))
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
@@ -2223,7 +2223,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
     let title = match &answer {
         UsersAnswer::Given { for_users, try_it } => return Some(said(for_users, try_it)),
         UsersAnswer::Writing => "The agent is writing what changes for your users",
-        UsersAnswer::Missing => "The agent's answer did not say what changes for your users",
+        UsersAnswer::Missing => "The agent’s answer did not say what changes for your users",
     };
     let (label, id) = ("Ask the agent", "ask-for-users");
     let ask = match agent_held(shell, f) {
@@ -2233,7 +2233,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
             let (project, name) = (project.to_owned(), f.name.clone());
             ButtonSize::SMALL
                 .button(id, label, false)
-                .tooltip(tip("Asks the fork's agent, in its conversation, what a user of the product will notice and how to try it."))
+                .tooltip(tip("Asks the fork’s agent, in its conversation, what a user of the product will notice and how to try it."))
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
         }
     };
@@ -2510,7 +2510,7 @@ fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<Fa
         }
         let read = state.read();
         if read.rebase == StepState::Failed {
-            let how = "The fork's commits did not apply on the project branch".into();
+            let how = "The fork’s commits did not apply on the project branch".into();
             return Some(Failed { name: "rebase".into(), how, output: state.lines.clone() });
         }
         let c = read.checks.iter().find(|c| c.state == StepState::Failed)?;
@@ -2593,7 +2593,7 @@ fn rebase_step(f: &Fork, last: Option<&LastChecks>, read: &CheckRead, conflicted
         StepState::Failed if conflict && !conflicted => format!("The fork now conflicts with {into}. {} to fix it.", update_to(into)),
         StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
         StepState::Passed if last.is_some() => format!("The fork had no conflict with {into} when the checks last ran."),
-        StepState::NotRun => format!("Not run yet. Run checks tries the fork's work on a temporary copy of {into}."),
+        StepState::NotRun => format!("Not run yet. Run checks tries the fork’s work on a temporary copy of {into}."),
         StepState::Running => "Trying the work on a temporary copy".to_string(),
         StepState::Passed => format!("The fork has no conflict with {into}."),
         StepState::Failed if conflicted => format!("The fork conflicts with {into}."),
@@ -2619,7 +2619,7 @@ fn last_failed<'a>(f: &'a Fork, head: &str) -> Option<&'a Check> {
 /// work, or this window is already sending something.
 fn agent_held(shell: &Shell, f: &Fork) -> Option<&'static str> {
     if f.running || f.detached {
-        Some("The fork's agent is at work. Wait for it to stop.")
+        Some("The fork’s agent is at work. Wait for it to stop.")
     } else if shell.sending {
         Some("Sending to the fork. Wait for it to finish.")
     } else if shell.op_running() {
@@ -2639,7 +2639,7 @@ fn fix_button(id: &'static str, shell: &Shell, project: &str, f: &Fork, failed: 
     }
     let (project, name, failed) = (project.to_owned(), f.name.clone(), failed.clone());
     size.button(id, "Fix with the agent", header)
-        .tooltip(tip(format!("Sends {} and the end of its output to the fork's agent, which works on a fix in the background.", failed.name)))
+        .tooltip(tip(format!("Sends {} and the end of its output to the fork’s agent, which works on a fix in the background.", failed.name)))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.fix_check(&project, &name, &failed.name, &failed.how, &failed.output, cx)
@@ -2992,12 +2992,12 @@ fn checks_tab(
                 false,
             )
             .child(if shell.checks_asked.contains(&project.name) {
-                idle_button("ask-checks", "Asked for checks", "A task to set up the checks is in this project's queue.").h(px(26.)).flex_none()
+                idle_button("ask-checks", "Asked for checks", "A task to set up the checks is in this project’s queue.").h(px(26.)).flex_none()
             } else {
                 button("ask-checks", "Ask for checks", false)
                     .h(px(26.))
                     .flex_none()
-                    .tooltip(tip("Adds a task to this project's queue for its agent to set up the checks a merge runs."))
+                    .tooltip(tip("Adds a task to this project’s queue for its agent to set up the checks a merge runs."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ask_for_checks(&name, cx);
@@ -3029,7 +3029,7 @@ fn checks_tab(
 
     let output = if output_not_kept(ran, last) {
         // coop kept no output of that run: one line, not an empty frame.
-        div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
+        div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child("This run’s output was not kept. Run checks to see it again.")
     } else if !ran && !conflict_files.is_empty() {
         // The recorded run stopped at a conflict: its files are what there is to show.
         well().mt(px(theme::SPACE_12)).child(conflict_files_list(into, &conflict_files))
@@ -3084,7 +3084,7 @@ fn checks_tab(
                 conflict_files_list(into, &conflict_files).into_any_element()
             } else if shown.is_empty() && check.is_none() && conflicted {
                 // A coop from before it listed the files.
-                blank(&format!("The fork's commits do not apply on {into}"), "co:op does not report which files conflict.").into_any_element()
+                blank(&format!("The fork’s commits do not apply on {into}"), "co:op does not report which files conflict.").into_any_element()
             } else if shown.is_empty() {
                 blank(if ran && exit.is_none() { "No output yet" } else { "This step printed nothing" }, "").into_any_element()
             } else {
@@ -3247,7 +3247,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             thread.as_ref().is_some_and(|t| t.busy()),
             if editing { typed } else { (typed || pending > 0) && !shell.fork_loop_runs(&project.name, f) },
             if shell.fork_loop_runs(&project.name, f) {
-                "This fork's loop is running. Its agent takes a message once it stops."
+                "This fork’s loop is running. Its agent takes a message once it stops."
             } else {
                 "Type a message first."
             },
@@ -3346,7 +3346,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                             .type_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
-                            .child("The fork's loop output"),
+                            .child("The fork’s loop output"),
                     )
                     .child(div().flex_1())
                     .when(f.detached, |d| {
@@ -3354,7 +3354,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 }),
         )
         .child(if !loaded {
-            shell.loading_state("Reading the fork's log…").into_any_element()
+            shell.loading_state("Reading the fork’s log…").into_any_element()
         } else if lines.iter().all(|l| l.trim().is_empty()) {
             blank("This fork has printed nothing", "").into_any_element()
         } else {
@@ -3852,7 +3852,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         };
         Some(("fork-review-again", "Review again".to_owned(), hint.to_owned()))
     } else if broken || (standing == "Checks failed" && hold.is_some() && fix.is_none()) {
-        Some(("fork-restart", "Restart loop".to_owned(), "The agent works through the fork's tasks again in the background.".to_owned()))
+        Some(("fork-restart", "Restart loop".to_owned(), "The agent works through the fork’s tasks again in the background.".to_owned()))
     } else {
         None
     };
@@ -3913,7 +3913,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     } else if pulling || incoming.is_some() {
                         "Get the latest from the pull request first.".to_string()
                     } else if verifying {
-                        "Still checking the fork's pull request.".to_string()
+                        "Still checking the fork’s pull request.".to_string()
                     } else {
                         "Restart the failed loop first.".to_string()
                     }
@@ -3924,7 +3924,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let checks_why = if busy {
                     Some("Another command is running. Wait for it to finish.")
                 } else if f.running {
-                    Some("The fork's agent is at work. Wait for it to stop.")
+                    Some("The fork’s agent is at work. Wait for it to stop.")
                 } else if !runnable {
                     Some("Still reading the fork, or it has no commits.")
                 } else {
@@ -3991,7 +3991,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         let why = if busy {
                             "Wait for the current command to finish."
                         } else if f.running {
-                            "The fork's agent is at work. Wait for it to stop."
+                            "The fork’s agent is at work. Wait for it to stop."
                         } else {
                             "Restart is only for a failed loop or failed checks."
                         };
@@ -4028,8 +4028,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     } else {
                         match shell.fork_count() {
                             Some(Ok(0)) => None,
-                            Some(Ok(_)) => Some("Save or discard the fork's edits in Files changed first."),
-                            _ => Some("Waiting for the fork's folder."),
+                            Some(Ok(_)) => Some("Save or discard the fork’s edits in Files changed first."),
+                            _ => Some("Waiting for the fork’s folder."),
                         }
                     };
                     let source = source.clone();
@@ -4048,7 +4048,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let (project, name) = (project.name.clone(), f.name.clone());
                 (
                     button("fork-stop", "Stop", false)
-                        .tooltip(tip("Stops the fork's loop. Its work and its task are kept."))
+                        .tooltip(tip("Stops the fork’s loop. Its work and its task are kept."))
                         .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))),
                     false,
                 )
@@ -4109,7 +4109,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .min_w_0()
                     .text_color(theme::text())
                     .clipped(f.name.clone())
-                    .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("{} · {}", f.name, f.branch))));
+                    .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("{}\u{a0}· {}", f.name, f.branch))));
             let title = if let Some(link) = destination {
                 let byline = div()
                     .flex()
@@ -4171,7 +4171,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
         .when(shell.confirm_merge && can_merge && previewing, |d| {
             d.child(
-                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "co:op merges the fork after its preview stops.")
+                notice(Tone::Warn, format!("Fork {}’s preview is running", f.name), "co:op merges the fork after its preview stops.")
                     .items_center()
                     .child(super::preview::stop_button(shell, &project.name, Some(&f.name), cx)),
             )
@@ -4195,7 +4195,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .child("Your review has not been answered yet."),
                                 )
                             })
-                            .child(format!("co:op adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
+                            .child(format!("co:op adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork’s copy."))
                             .when_some(destination, |d, link| d.child(format!("This does not merge pull request #{} on the remote.", link.number()))),
                 button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_merge = false;
@@ -4203,7 +4203,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 })),
                 crate::controls::probe(
                     if previewing {
-                        idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
+                        idle_button("merge-go", "Merge and delete the fork", "Stop the fork’s preview first")
                     } else {
                         // A merge loses nothing, so Return confirms it; the red cards focus Cancel.
                         button("merge-go", "Merge and delete the fork", true).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
@@ -4230,7 +4230,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             let mut said = match lost.len() {
                 // An unread fork's commits could not be counted, so nothing here says it is empty.
                 _ if unread => format!(
-                    "Deletes the local folder and session. co:op could not count the fork's commits.{}",
+                    "Deletes the local folder and session. co:op could not count the fork’s commits.{}",
                     if dirty { " It has unsaved edits." } else { "" }
                 ),
                 0 => "Deletes the local folder and session.".to_string(),
@@ -4353,7 +4353,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .child(div().flex_none().w_full().max_w(px(READING_W)).flex().flex_col().gap(px(theme::SPACE_16))
                 .when(!f.launch_wait.is_empty(), |d| d.child(notice(Tone::Warn, "Waiting for services", f.launch_wait.clone())))
                 .when(!f.error.is_empty(), |d| {
-                    let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
+                    let reason = if f.state == "idle" { "The fork could not start" } else { "The fork’s loop stopped" };
                     let words = loop_error_words(&f.error);
                     let Some(tail) = stopped.clone() else { return d.child(notice(Tone::Fail, reason, words)) };
                     let cause = tail.as_deref().and_then(loop_cause);
@@ -4363,12 +4363,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     };
                     let ask = match (agent_held(shell, f), tail) {
                         (Some(why), _) => ButtonSize::SMALL.idle("ask-why", "Ask why", why),
-                        (None, None) => ButtonSize::SMALL.idle("ask-why", "Ask why", "Reading the loop's output…"),
+                        (None, None) => ButtonSize::SMALL.idle("ask-why", "Ask why", "Reading the loop’s output…"),
                         (None, Some(tail)) => {
                             let (project, name) = (project.name.clone(), f.name.clone());
                             ButtonSize::SMALL
                                 .button("ask-why", "Ask why", false)
-                                .tooltip(tip("Sends the end of the loop's output to the fork's agent and opens the conversation for its answer."))
+                                .tooltip(tip("Sends the end of the loop’s output to the fork’s agent and opens the conversation for its answer."))
                                 .on_click(cx.listener(move |this, _, _, cx| this.ask_why_stopped(&project, &name, &words, &tail, cx)))
                         }
                     };
@@ -4937,7 +4937,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let pull = project.name.clone();
             crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
                 .tooltip(tip(
-                    "Fetches the remote and rebases this branch onto it. Uncommitted changes are kept. On a conflict the update is undone, and the project's agent can resolve it. Push is in the menu beside this button.\nRuns git pull --rebase --autostash.",
+                    "Fetches the remote and rebases this branch onto it. Uncommitted changes are kept. On a conflict the update is undone, and the project’s agent can resolve it. Push is in the menu beside this button.\nRuns git pull --rebase --autostash.",
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
@@ -4952,7 +4952,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         "Publishes this branch to {remote} and sets it to follow {remote}/{0}.\nRuns git push {remote} {0}.",
                         b.name
                     ))),
-                    None => d.tooltip(tip("Sends this branch's commits to its remote. Never forced.\nRuns git push.")),
+                    None => d.tooltip(tip("Sends this branch’s commits to its remote. Never forced.\nRuns git push.")),
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
         };
@@ -5019,7 +5019,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 )
                 .child(
                     menu_row("push-pull", None, "Update from the remote".into(), Some("git pull --rebase --autostash".into()), false)
-                        .tooltip(tip("Fetches the remote and rebases this branch onto it. On a conflict the update is undone, and the project's agent can resolve it."))
+                        .tooltip(tip("Fetches the remote and rebases this branch onto it. On a conflict the update is undone, and the project’s agent can resolve it."))
                         .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx))),
                 )
                 .when(worktree && cleanup.is_none(), |d| {
@@ -5841,7 +5841,7 @@ fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Sh
     } else if pushing {
         Some("A push is running. Wait for it to finish.")
     } else if p.background_loop == Some(true) {
-        Some("This project's loop is running: its agent commits on this branch.")
+        Some("This project’s loop is running: its agent commits on this branch.")
     } else {
         None
     };
@@ -6671,7 +6671,7 @@ fn no_match(shell: &Shell, typed: &str, w: &World, older: &[&str], cx: &mut Cont
             cx.notify();
         }))
     });
-    empty_state(Glyph::Search, &format!("No fork, branch or commit matches \"{typed}\""), "").child(
+    empty_state(Glyph::Search, &format!("No fork, branch or commit matches “{typed}”"), "").child(
         div().mt(px(theme::SPACE_12)).flex().gap(px(theme::SPACE_8)).child(clear).children(search_older),
     )
 }
@@ -6690,7 +6690,7 @@ fn outside_search(typed: &str) -> Div {
         .type_sm()
         .text_color(theme::muted())
         .child(icon(Glyph::Search, theme::ICON_SM, theme::muted()))
-        .child(div().min_w_0().child(format!("Not in the list: it does not match the search \"{typed}\"")))
+        .child(div().min_w_0().child(format!("Not in the list: it does not match the search “{typed}”")))
 }
 
 impl Shell {
@@ -6846,7 +6846,7 @@ impl Shell {
         if !pending.is_empty() {
             let commits = self.review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
             self.asked.insert((project.clone(), name.clone()), Asked { at: now(), commits, count: pending.len(), answered: false });
-            self.mark_sent(&Landing::Fork { project, name }, "the fork's agent", &pending, None, cx);
+            self.mark_sent(&Landing::Fork { project, name }, "the fork’s agent", &pending, None, cx);
         }
         self.fork_input.update(cx, |i, cx| i.set_text("", cx));
         self.fork_tags.clear();
@@ -6895,7 +6895,7 @@ impl Shell {
         if !self.checks_asked.insert(project.to_string()) {
             return;
         }
-        let done = format!("Added a task to {project}'s queue to set up checks");
+        let done = format!("Added a task to {project}’s queue to set up checks");
         let argv = checks_task();
         if self.mode == Mode::Demo {
             let mut id = String::new();
@@ -6904,7 +6904,7 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else {
             self.checks_asked.remove(project);
-            return self.warn("That project's folder is not here any more.", cx);
+            return self.warn(crate::ui::PROJECT_GONE, cx);
         };
         let (shared, at, project) = (self.live.clone(), dir.clone(), project.to_string());
         cx.notify();
@@ -7240,12 +7240,12 @@ impl Shell {
         let (text, shown) = (review_message(&name, std::slice::from_ref(asked), ""), review_shown(std::slice::from_ref(asked), ""));
         let busy = self.fork_thread(&project, &name).is_some_and(|t| t.busy()) || self.task_fork_running(&project, &name);
         if busy {
-            return self.say("The fork's agent is working. Your question is sent with your next message.", cx);
+            return self.say("The fork’s agent is working. Your question is sent with your next message.", cx);
         }
         if self.say_to_fork(&project, &name, text, Some(shown), cx)
             && let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.last_mut())
         {
-            c.sent = Some("the fork's agent".to_string());
+            c.sent = Some("the fork’s agent".to_string());
         }
         cx.notify();
     }
@@ -7341,14 +7341,14 @@ impl Shell {
         let thread = match self.project_threads.get(&project).cloned() {
             Some(t) => t,
             None => {
-                let Some(spec) = self.agent_spec(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+                let Some(spec) = self.agent_spec(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
                 let t = crate::acp::Thread::open(spec);
                 self.project_threads.insert(project.clone(), t.clone());
                 t
             }
         };
         if thread.busy() {
-            return self.warn(format!("{project}'s Super Agent is working. Wait for it, then ask again."), cx);
+            return self.warn(format!("{project}’s Super Agent is working. Wait for it, then ask again."), cx);
         }
         // The agent picked in the review's card does the review: it takes the conversation over
         // when it is not the one the conversation has.
@@ -7378,7 +7378,7 @@ impl Shell {
         self.review_ask.update(cx, |i, cx| i.set_text("", cx));
         self.auto_reviews.remove(&key);
         self.first_reads.insert(key, first);
-        self.say(format!("{project}'s Super Agent is reading {what}. Its findings show on their lines."), cx);
+        self.say(format!("{project}’s Super Agent is reading {what}. Its findings show on their lines."), cx);
     }
 
     /// Stops the open fork's or commit's Auto review: its agent stops answering, and the
@@ -7542,11 +7542,11 @@ impl Shell {
         if self.mode == Mode::Demo {
             let lines: Vec<(String, String)> = pending.iter().map(|c| (c.file.clone(), c.code.clone())).collect();
             self.demo.update(|w| demo::request_changes(w, &project, &name, lines));
-            self.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
+            self.mark_sent(&landing, "the fork’s loop", &pending, note.as_deref(), cx);
             self.tab = Tab::Output;
-            return self.say(format!("Simulated: fork {name}'s loop started on {about}"), cx);
+            return self.say(format!("Simulated: fork {name}’s loop started on {about}"), cx);
         }
-        let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+        let Some(dir) = self.project_path(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         self.sending = true;
         let shared = self.live.clone();
         // The fork's name and the feedback are one argument each. No shell reads them.
@@ -7558,13 +7558,13 @@ impl Shell {
                 this.sending = false;
                 match result {
                     Ok(out) if out.status.success() => {
-                        this.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
+                        this.mark_sent(&landing, "the fork’s loop", &pending, note.as_deref(), cx);
                         shared.poke.store(true, Ordering::Relaxed);
                         // Its output is where the work shows.
                         if this.landing.as_ref() == Some(&landing) {
                             this.tab = Tab::Output;
                         }
-                        this.say(format!("Fork {name}'s loop started on {about}"), cx);
+                        this.say(format!("Fork {name}’s loop started on {about}"), cx);
                     }
                     // coop says why: the fork runs, its branch changed since its review, its task is blocked.
                     Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "co:op did not start the rework".into()), cx),
@@ -7781,7 +7781,7 @@ impl Shell {
                 let noun = if count == 1 { "comment" } else { "comments" };
                 let reopens = argv.get(2).is_some_and(|verb| verb == "reopen");
                 self.review_as_new = false;
-                let done = if reopens { format!("Reopened the task with your {count} {noun}. It is back in {project}'s Todo") } else { format!("Added a task with your {count} {noun} to {project}'s queue") };
+                let done = if reopens { format!("Reopened the task with your {count} {noun}. It is back in {project}’s Todo") } else { format!("Added a task with your {count} {noun} to {project}’s queue") };
                 if self.mode == Mode::Demo {
                     let mut id = String::new();
                     if reopens {
@@ -7795,7 +7795,7 @@ impl Shell {
                         // The first line coop prints when it refuses to reopen a task that is gone,
                         // which the live path shows: the comments stay unsent.
                         if !found {
-                            return self.warn(format!("✗ No task matching \"{id}\""), cx);
+                            return self.warn(format!("✗ No task matching “{id}”"), cx);
                         }
                     } else {
                         self.demo.update(|w| id = demo::add_task(w, &project, &argv));
@@ -7803,7 +7803,7 @@ impl Shell {
                     self.mark_sent(&landing, &id, &pending, Some(&note), cx);
                     return self.say_made(done, Made::Task { project, id }, cx);
                 }
-                let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+                let Some(dir) = self.project_path(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
                 self.sending = true;
                 let shared = self.live.clone();
                 let reopened = reopens.then(|| argv.get(3).cloned()).flatten();
@@ -7868,14 +7868,14 @@ impl Shell {
                 self.round = None;
                 self.round_on = false;
                 self.asked.insert((project.clone(), fork.clone()), Asked { at: now(), commits, count, answered: false });
-                self.mark_sent(&landing, "the fork's agent", &pending, Some(&note), cx);
+                self.mark_sent(&landing, "the fork’s agent", &pending, Some(&note), cx);
                 // The diff stays: the answers come back under its lines.
                 if self.mode == Mode::Demo {
                     let lines: Vec<(String, String)> = self.open_comments().iter().map(|c| (c.file.clone(), c.code.clone())).collect();
                     self.demo.update(|w| demo::request_changes(w, &project, &fork, lines));
-                    return self.say("Simulated: the fork's agent has your comments and is working on them", cx);
+                    return self.say("Simulated: the fork’s agent has your comments and is working on them", cx);
                 }
-                self.say("Sent to the fork's agent", cx);
+                self.say("Sent to the fork’s agent", cx);
             }
         }
     }
@@ -8039,7 +8039,7 @@ impl Shell {
         if self.mode == Mode::Live {
             // One step per command, each in its project's folder.
             for name in &projects {
-                let Some(dir) = self.project_path(name) else { return self.warn("That project's folder is not here any more.", cx) };
+                let Some(dir) = self.project_path(name) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
                 match kind {
                     OpKind::Checks => steps.push(Step {
                         json: true,
@@ -8350,10 +8350,12 @@ impl Shell {
         ];
         let refused = [
             format!("To github.com:acme/{project}.git"),
+            // text: git's output
             format!(" ! [rejected]        {0} -> {0} (non-fast-forward)", b.name),
             format!("error: failed to push some refs to 'github.com:acme/{project}.git'"),
             "hint: Updates were rejected because the tip of your current branch is behind".to_string(),
             "hint: its remote counterpart. Integrate the remote changes (e.g.".to_string(),
+            // text: git's output
             "hint: 'git pull ...') before pushing again.".to_string(),
         ];
         match auth {
@@ -8682,7 +8684,7 @@ impl Shell {
         let dir = match self.project_path(project) {
             Some(dir) => dir,
             None if self.mode == Mode::Demo => String::new(),
-            None => return self.warn("That project's folder is not here any more.", cx),
+            None => return self.warn(crate::ui::PROJECT_GONE, cx),
         };
         self.console(&format!("Push · {project}"), &dir, &words("git push"), false, cx);
     }

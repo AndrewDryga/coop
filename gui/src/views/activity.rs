@@ -515,7 +515,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                         // Square root: one busy period should not flatten every quieter one to a line.
                         let height = if n == 0 { 0. } else { ((n as f32 / peak as f32).sqrt() * 60.).max(4.) };
                         let when = if step > 86400 {
-                            format!("{} – {}", name(i), day_label((local_day(at(i + 1)) - 1).min(newest)))
+                            format!("{}\u{a0}– {}", name(i), day_label((local_day(at(i + 1)) - 1).min(newest)))
                         } else if hourly && !days { format!("{} {}", day_label(local_day(at(i))), name(i)) } else { name(i) };
                         div()
                             .id(("bucket", i))
@@ -527,7 +527,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .when(n > 0, |d| {
                                 interactive(d)
                                     .group(format!("bucket-{i}"))
-                                    .tooltip(tip(format!("{when} · {} blocked. Shows only these.", fmt_count(n as u64))))
+                                    .tooltip(tip(format!("{when}\u{a0}· {} blocked. Shows only these.", fmt_count(n as u64))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.activity.toggle(range.clone());
                                         cx.notify()
@@ -600,7 +600,7 @@ fn caption(text: String) -> Div {
 /// Who tried: the projects by name, with the agents' icons; or coop's own check.
 fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
     let who = match projects {
-        [] if setup => "co:op's network check".to_string(),
+        [] if setup => "co:op’s network check".to_string(),
         [] => "Unknown project".to_string(),
         [one] => one.clone(),
         [one, more @ ..] => format!("{one} and {} more", more.len()),
@@ -852,7 +852,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(a.setup || rows.hidden_setup > 0, |d| {
             // Placed, so the window self-test presses it where the layout put it.
             d.child(crate::controls::probe(
-                toggle_chip("activity-setup", if a.setup { "Hide co:op's network checks" } else { "Show co:op's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
+                toggle_chip("activity-setup", if a.setup { "Hide co:op’s network checks" } else { "Show co:op’s network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
                     .tooltip(tip("co:op tries these addresses during network setup and before a filtered box runs, to check that filtering blocks them. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity.setup = !this.activity.setup;

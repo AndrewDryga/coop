@@ -576,7 +576,7 @@ impl Shell {
         let (draft, error): (Option<Draft>, Option<anyhow::Error>) = match state {
             "draft" | "drafting" | "summary-error" | "publishing" => (Some(draft(None, 0)), None),
             "failed-preview" => (None, Some(anyhow::anyhow!("Set origin to a GitHub repository before opening a pull request."))),
-            "publish-failed" => (Some(draft(None, 0)), Some(anyhow::anyhow!("Could not verify the pull request's status on GitHub."))),
+            "publish-failed" => (Some(draft(None, 0)), Some(anyhow::anyhow!("Could not verify the pull request’s status on GitHub."))),
             "changed" => (Some(draft(None, 0)), Some(PreviewIssue::Changed("The commits on the target branch changed.").into())),
             "unavailable" => {
                 (Some(draft(Some(PrState::Open), 0)), Some(PreviewIssue::Unavailable("The GitHub branch now points to a different commit.").into()))
@@ -886,7 +886,7 @@ impl PrState {
     pub(super) fn badge(self, number: Option<u64>) -> Div {
         let (label, _, color) = self.look();
         match number {
-            Some(n) => status(format!("PR #{n} · {label}"), color),
+            Some(n) => status(format!("PR\u{a0}#{n}\u{a0}· {label}"), color),
             None => status(label, color).text_color(theme::body()),
         }
     }
@@ -903,7 +903,7 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
         .gap(px(theme::SPACE_4))
         .text_color(theme::text())
         .hover(|s| s.text_color(theme::cyan()).underline())
-        .tooltip(tip(format!("{title} (#{number}) · Open on GitHub")))
+        .tooltip(tip(format!("{title}\u{a0}(#{number})\u{a0}· Open on GitHub")))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
         .child(div().min_w_0().clipped(title.to_owned()))
         .child(div().flex_none().text_color(theme::muted()).child(format!("(#{number})")))

@@ -624,7 +624,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     }
     let panel = shell.actions.panel.as_ref()?;
     let summary = &panel.checks;
-    let target = summary.pr.map_or_else(|| summary.sha.chars().take(7).collect::<String>(), |n| format!("PR #{n}"));
+    let target = summary.pr.map_or_else(|| summary.sha.chars().take(7).collect::<String>(), |n| format!("PR\u{a0}#{n}"));
     let ready = panel.loading.is_none();
     let ask = ButtonSize::SMALL.icon(icon(Glyph::Ai, theme::ICON_SM, theme::text()));
     let ask = if ready {
@@ -744,7 +744,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
                 .child(div().text_color(theme::muted()).clipped(check.detail())),
         )
         .child(
-            icon_button(gpui::SharedString::from(format!("github-job-show-{key}")), Glyph::OpenOutside, "Shows this job's run on GitHub")
+            icon_button(gpui::SharedString::from(format!("github-job-show-{key}")), Glyph::OpenOutside, "Shows this job’s run on GitHub")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.shut_run_menu(cx);

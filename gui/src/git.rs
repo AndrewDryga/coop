@@ -699,7 +699,7 @@ fn config_entries(config: &[u8], scratch: &Path) -> std::io::Result<Vec<(String,
     let _ = std::fs::remove_file(&copy);
     let out = out?;
     if !out.status.success() {
-        return Err(other("git could not read the repository's config"));
+        return Err(other("git could not read the repository’s config"));
     }
     Ok(records(&out.stdout))
 }
@@ -992,7 +992,7 @@ pub const CLONE_ONLY: &str = "co:op clones a repository only from an https or ss
 pub fn clone_url(url: &str) -> Result<String, &'static str> {
     let url = url.trim();
     if url.is_empty() {
-        return Err("Paste the repository's address.");
+        return Err("Paste the repository’s address.");
     }
     if url.starts_with('-') || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("The address cannot start with - or hold a space or a line break.");
@@ -1000,7 +1000,7 @@ pub fn clone_url(url: &str) -> Result<String, &'static str> {
     if url.contains("::") {
         return Err(CLONE_ONLY);
     }
-    let secret = "The address holds a password or a token. Paste it without them. Git gets them from this Mac's saved sign-in.";
+    let secret = "The address holds a password or a token. Paste it without them. Git gets them from this Mac’s saved sign-in.";
     let (user, host, path) = match url.split_once("://") {
         Some((scheme, rest)) => {
             let https = scheme.eq_ignore_ascii_case("https");
@@ -1259,11 +1259,11 @@ pub fn only_on(dir: &str, branch: &str) -> Option<usize> {
 }
 
 /// The checkout's HEAD changed while git switched, so the switch was not finished.
-pub const HEAD_MOVED: &str = "fatal: the checkout's HEAD moved while Git switched, so the files and the branch name no longer match. Run git status in a terminal";
+pub const HEAD_MOVED: &str = "fatal: the checkout’s HEAD moved while Git switched, so the files and the branch name no longer match. Run git status in a terminal";
 /// An unfinished merge, rebase, cherry-pick, revert or bisect in the checkout.
 pub const BRANCH_MID_OPERATION: &str = "the checkout has a merge, rebase or other Git operation that is not finished";
 /// Another branch whose name differs only in letter case or accents.
-pub const BRANCH_TWIN: &str = "another branch has the same name in other letter case, and this Mac's file system cannot tell them apart. Use a terminal";
+pub const BRANCH_TWIN: &str = "another branch has the same name in other letter case, and this Mac’s file system cannot tell them apart. Use a terminal";
 
 /// A switch to a branch, a new branch at the current commit, or a delete that is never forced, as
 /// a command for the person in `dir` (see `op`): fixed arguments and one name `branch_name_ok`
@@ -1411,7 +1411,7 @@ pub const NO_REMOTE: &str = "This repository has no remote to publish the branch
 /// Why not: several remotes, none named origin.
 pub const NO_ORIGIN: &str = "This repository has several remotes and none is named origin, so co:op does not choose one.";
 /// Why not: the remote is a folder or a program on this Mac.
-pub const LOCAL_PUBLISH: &str = "This repository's remote is not an https, ssh or git address, and co:op publishes only to those.";
+pub const LOCAL_PUBLISH: &str = "This repository’s remote is not an https, ssh or git address, and co:op publishes only to those.";
 /// Why not: a name co:op does not pass to Git.
 pub const ODD_NAME: &str = "The branch or remote name has characters co:op does not pass to Git.";
 
@@ -1502,7 +1502,7 @@ fn set_upstream_with(dir: &str, branch: &str, remote: &str, located: impl FnOnce
     let unchanged = |d: &Dir| d.stamp("config") == was && d.read("config", CONFIG_LIMIT).is_ok_and(|now| now == data);
     match OpView::put(&common, "config", unchanged, Some(&edited)) {
         true => Ok(()),
-        false => Err(other("the repository's config changed or is locked; nothing was written")),
+        false => Err(other("the repository’s config changed or is locked; nothing was written")),
     }
 }
 

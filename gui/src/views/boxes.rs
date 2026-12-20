@@ -122,7 +122,7 @@ enum Place {
 fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
     use ServiceState::*;
     let (name, color, hint) = match state {
-        Healthy => ("Ready", theme::success(), "The container's health check passed."),
+        Healthy => ("Ready", theme::success(), "The container’s health check passed."),
         Reachable => {
             ("Ready", theme::success(), "All configured TCP ports accepted a connection on this Mac. Application health is unknown.")
         }
@@ -479,11 +479,11 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 };
                 let gentle = match &how {
                     Some(crate::ui::BoxStop::Loop) => "Stops the loop now. Its task stays in progress.".to_string(),
-                    Some(crate::ui::BoxStop::Fork(name)) => format!("Stops fork {name}'s loop. Its work is kept."),
+                    Some(crate::ui::BoxStop::Fork(name)) => format!("Stops fork {name}’s loop. Its work is kept."),
                     Some(_) => "Stops this agent. Your next message starts it again.".to_string(),
                     None if super::preview::serves(w, b) => match b.role.strip_prefix("fork ") {
-                        Some(name) => format!("Stops fork {name}'s dev server, not its loop."),
-                        None => format!("Stops {}'s dev server.", b.group),
+                        Some(name) => format!("Stops fork {name}’s dev server, not its loop."),
+                        None => format!("Stops {}’s dev server.", b.group),
                     },
                     None if ids.len() > 1 => format!("Asks each of its {} boxes to stop and waits up to 15 seconds for each.", ids.len()),
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
@@ -883,9 +883,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 );
             } else if let Some(action) = start_action(p, server_running, stop.is_some()) {
                 let (label, hint) = if action == ServiceAction::Serve {
-                    ("Start dev server", "Starts this project's dev server and its dependencies in the console.")
+                    ("Start dev server", "Starts this project’s dev server and its dependencies in the console.")
                 } else {
-                    ("Start services", "Starts this project's services and its automatic dependencies.")
+                    ("Start services", "Starts this project’s services and its automatic dependencies.")
                 };
                 let (project, dir) = (name.clone(), p.path.clone());
                 header = header.child(
@@ -990,7 +990,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
                 }))
-                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child("co:op's helpers"))
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child("co:op’s helpers"))
                 .child(
                     num(if !w.boxes_loaded && !w.demo {
                         format!("{} containers", helpers.len())

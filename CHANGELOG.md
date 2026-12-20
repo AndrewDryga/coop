@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, the app's own sentences use real punctuation: ’ for an apostrophe, “ and ” around a name, − in the approval legend. Shortcut keys in a tooltip, a page or step count, "PR #12" and the end of the welcome line no longer break across lines. Commands, YAML and what an agent, a project or Git wrote keep their marks as they came.
 - In the desktop app, every count, time and column of numbers keeps one width, so a changing number no longer shifts its row; titles use the site's single-storey a; numbers read one way everywhere ("1,307", "12m 05s", "1.50 MB" that never breaks before its unit, seven-character commit IDs); a state is no longer shown by bolder text; and words are no longer set in the fixed-width face, which is kept for what you copy or type.
 - In the desktop app, every text sets its size and line height together from one scale, so no line sits between pixel rows on a 1x screen. Task files and the decision panel read at the size of an agent's message, a markdown title is set in the display face, and the welcome line uses the tile figure's size.
 - In the desktop app, a file an agent names by its bare name opens when the message names its folder first, as in a list under "saved in docs/shots/". A path whose symbolic link leads out of the project folder does not open.

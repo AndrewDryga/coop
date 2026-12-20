@@ -4171,7 +4171,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
         send(cx, Vec::new());
         let refused = window
-            .update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.failed && t.text.contains(&format!("No task matching \"{gone}\""))))
+            .update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.failed && t.text.contains(&format!("No task matching “{gone}”"))))
             .unwrap_or(false);
         let unsent = comments(cx).1.iter().any(|c| c.text == "Check the bounds" && c.sent.is_none());
         check("sending comments on a commit whose task is gone fails as coop does, reopens nothing and keeps them", refused && unsent && todo(cx) == todo_before);
@@ -7506,7 +7506,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let left = window.update(cx, |s, _, _| s.new_project.is_none()).unwrap_or(false);
     check(
         "New project needs a name and a chosen place, refuses a path, offers an existing folder, makes nothing in the demo",
-        empty == Some("Type the project's name.")
+        empty == Some("Type the project’s name.")
             && pathlike.is_some()
             && exists == Some(onboard::Found::Holds)
             && !std::path::Path::new("/Users/you/Projects/recipe-box").exists()

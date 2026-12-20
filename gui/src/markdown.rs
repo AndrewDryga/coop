@@ -1261,6 +1261,7 @@ pub fn selftest() -> Vec<String> {
     let _ = std::fs::write(held.join("Shot 2.png"), "");
     let moved = mentions("[@Shot 2.png](.agent/tasks/00_todo/t/tmp/attachments/Shot 2.png) and [@b.png](b.png)", Some(&dir));
     expect(
+        // text: a check's label
         "a task's file after the task moved",
         moved.links.len() == 2
             && moved.links[0].1.ends_with("/10_in_progress/t/tmp/attachments/Shot 2.png:1")
@@ -1328,6 +1329,7 @@ pub fn selftest() -> Vec<String> {
         None,
     );
     expect(
+        // text: a check's label
         "a review's answers",
         matches!(r.last(), Some(Block::Review(l)) if l.len() == 4 && l[0].id == 3 && l[0].kind == crate::model::ReplyKind::Fixed && l[0].commit == "a1b2c3d" && l[1].kind == crate::model::ReplyKind::Disagrees && l[2].kind == crate::model::ReplyKind::Asks && l[3].id == 0 && l[3].place == "src/a.rs:12"),
     );

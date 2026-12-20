@@ -257,8 +257,8 @@ impl Standing {
             "sign_in_refused" => "Sign-in no longer accepted".into(),
             "build_needed" => "Its project box needs a build".into(),
             "build_refused" => "Its project build was refused".into(),
-            "loop_failed" => "Its fork's loop failed".into(),
-            _ => "Its fork's loop stopped".into(),
+            "loop_failed" => "Its fork’s loop failed".into(),
+            _ => "Its fork’s loop stopped".into(),
         })
     }
 
@@ -415,12 +415,12 @@ impl Fork {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
             "conflict" => Some("This fork conflicts with newer work on the project branch. Update it to the latest first: the updated work is reviewed again."),
             "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
-                Some("The fork changed after review, and its loop cannot review it again. The next step is under the fork's name.")
+                Some("The fork changed after review, and its loop cannot review it again. The next step is under the fork’s name.")
             }
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
             _ if self.in_use() => Some(self.standing()),
-            _ if !self.ready() && !self.candidate && self.progress().1 > 0 => Some("This fork's tasks still need a completed review."),
+            _ if !self.ready() && !self.candidate && self.progress().1 > 0 => Some("This fork’s tasks still need a completed review."),
             _ => None,
         }
     }
@@ -701,7 +701,7 @@ pub fn parse_review(text: &str) -> ForkReview {
                 "Commits" => "commits",
                 "Reviewed commit" => "reviewed",
                 // The heading of the notes that follow; each note's own title says whose it is.
-                "Agent's notes" => "notes",
+                "Agent's notes" => "notes", // text: the heading coop prints
                 "Files" => "files",
                 _ if t.starts_with("Changes in fork") => "head",
                 _ => {
@@ -1344,10 +1344,10 @@ pub fn reason_label(code: &str) -> String {
     match code {
         "unapproved_name" => "Site not approved",
         "wrong_port" => "Port not approved",
-        "fixed_egress_policy" => "Not in the run's rules",
+        "fixed_egress_policy" => "Not in the run’s rules",
         "protected_destination" => "Protected address",
         "tls_direct_dial_refused" => "Direct connection refused",
-        "tls_proxy_request_invalid" => "Invalid request to co:op's proxy",
+        "tls_proxy_request_invalid" => "Invalid request to co:op’s proxy",
         "tls_name_missing" => "No server name sent",
         "tls_ech_unsupported" => "Server name hidden",
         "dns_query_invalid" => "Invalid DNS query",
@@ -1372,12 +1372,12 @@ pub fn reason_label(code: &str) -> String {
 /// blocked item and its panel. A host matches its entry exactly.
 const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("registry.npmjs.org", "the npm package registry", "install JavaScript packages"),
-    ("registry.yarnpkg.com", "the Yarn package registry, a copy of npm's", "install JavaScript packages"),
+    ("registry.yarnpkg.com", "the Yarn package registry, a copy of npm’s", "install JavaScript packages"),
     ("pypi.org", "the Python Package Index", "install Python packages"),
-    ("files.pythonhosted.org", "the Python Package Index's file site", "download Python packages"),
+    ("files.pythonhosted.org", "the Python Package Index’s file site", "download Python packages"),
     ("crates.io", "the Rust package registry", "install Rust packages"),
-    ("index.crates.io", "the Rust package registry's index", "install Rust packages"),
-    ("static.crates.io", "the Rust package registry's file site", "download Rust packages"),
+    ("index.crates.io", "the Rust package registry’s index", "install Rust packages"),
+    ("static.crates.io", "the Rust package registry’s file site", "download Rust packages"),
     ("proxy.golang.org", "the Go module proxy", "download Go modules"),
     ("sum.golang.org", "the Go checksum database", "check downloaded Go modules"),
     ("rubygems.org", "the Ruby package registry", "install Ruby gems"),
@@ -1385,12 +1385,12 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("repo1.maven.org", "Maven Central, the Java package registry", "download Java libraries"),
     ("github.com", "GitHub", "fetch code and Git repositories"),
     ("api.github.com", "the GitHub API", "read repositories, issues and releases"),
-    ("codeload.github.com", "GitHub's download site", "download source archives"),
-    ("raw.githubusercontent.com", "GitHub's file site", "download single files from repositories"),
-    ("objects.githubusercontent.com", "GitHub's release file site", "download release files"),
+    ("codeload.github.com", "GitHub’s download site", "download source archives"),
+    ("raw.githubusercontent.com", "GitHub’s file site", "download single files from repositories"),
+    ("objects.githubusercontent.com", "GitHub’s release file site", "download release files"),
     ("ghcr.io", "the GitHub container registry", "pull container images"),
     ("registry-1.docker.io", "Docker Hub", "pull container images"),
-    ("auth.docker.io", "Docker Hub's sign-in site", "pull container images"),
+    ("auth.docker.io", "Docker Hub’s sign-in site", "pull container images"),
     ("docs.rs", "the Rust documentation site", "read library documentation"),
     ("pkg.go.dev", "the Go documentation site", "read package documentation"),
     ("docs.python.org", "the Python documentation site", "read Python documentation"),
@@ -1794,7 +1794,7 @@ pub fn step_word(step: &str) -> String {
 
 /// The project setting that lets a box reach the project's own services: the Network panel's
 /// checkbox and the sentence that points to it say these words.
-pub const PROJECT_SERVICES: &str = "Let agents use this project's databases and services";
+pub const PROJECT_SERVICES: &str = "Let agents use this project’s databases and services";
 
 #[derive(Clone, Default)]
 pub struct Provider {
@@ -2214,6 +2214,7 @@ fn header_path(rest: &str) -> String {
         after.strip_prefix(' ').map(git_path)
     } else if rest.ends_with('"') {
         // An unquoted old path and a quoted new one: the new one is the quoted tail that reads whole.
+        // text: reads git's output
         rest.match_indices(" \"b/").map(|(i, _)| &rest[i + 1..]).find_map(|tail| unquote_prefix(tail).filter(|(_, after)| after.is_empty()).map(|(name, _)| name))
     } else {
         None
@@ -2866,6 +2867,7 @@ pub fn review_feedback(comments: &[Comment], note: &str) -> String {
 /// task goes back to todo with the comments as its next round.
 pub fn reopen_task(closed: &str, sha: &str, subject: &str, comments: &[Comment], note: &str) -> Vec<String> {
     let sha: String = sha.chars().take(12).collect();
+    // text: written for an agent or a task file
     let feedback = format!("A person reviewed commit {sha} (\"{}\") after it landed.\n\n{}", short(subject, 120), review_feedback(comments, note));
     let mut argv = task_command("reopen", closed);
     argv.insert(4, task_text_arg(&feedback));
@@ -2881,9 +2883,11 @@ pub fn checks_task() -> Vec<String> {
         "add",
         "Set up the project checks that run before a fork merges",
         "--context",
+        // text: written for an agent or a task file
         "co:op runs the project's checks before it merges a fork, but this project names none, so a merge runs nothing. \
          co:op reads them from `gate:` in .agent/project.yaml (or the COOP_GATE environment variable).",
         "--acceptance",
+        // text: written for an agent or a task file
         "`gate:` in .agent/project.yaml runs the project's own tests and linters, and it passes on the current branch.",
         "--acceptance",
         "Not done: a gate that runs nothing or always passes, such as `true`.",
@@ -2891,6 +2895,7 @@ pub fn checks_task() -> Vec<String> {
         "Find the commands the project already uses to test and lint (its build files, CI workflows and README), \
          then name them in `gate:`.",
         "--subtask",
+        // text: written for an agent or a task file
         "Find the project's test and lint commands",
         "--subtask",
         "Set gate: in .agent/project.yaml and run it once",
@@ -2906,6 +2911,7 @@ pub fn checks_task() -> Vec<String> {
 pub fn undo_task(subject: &str, commits: &[(String, String)], closed: &str) -> Vec<String> {
     let listed: Vec<String> = commits.iter().map(|(sha, s)| format!("{} {}", sha.chars().take(12).collect::<String>(), short(s, 100))).collect();
     let (n, noun) = (commits.len(), if commits.len() == 1 { "commit" } else { "commits" });
+    // text: written for an agent or a task file
     let mut about = format!("A person asked to undo a change that already landed: \"{}\". It is {n} {noun}, newest first: {}.", short(subject, 120), listed.join("; "));
     if !closed.is_empty() {
         about.push_str(&format!(" The change closed task {closed}. Its folder among the finished tasks holds the original instructions and the notes of the agent that did the work."));
@@ -2921,8 +2927,10 @@ pub fn undo_task(subject: &str, commits: &[(String, String)], closed: &str) -> V
         "--context".into(),
         "The person reviews and merges this work like any other. Nothing changes on their branch until they merge.".into(),
         "--acceptance".into(),
+        // text: written for an agent or a task file
         format!("New commits on top of the current branch reverse exactly what the {noun} above changed, and the project's checks pass."),
         "--acceptance".into(),
+        // text: written for an agent or a task file
         "Not done: rewriting history (a reset, a rebase that drops the commits, or a force push), reverting any other commit, or leaving later work that relied on the change broken without saying so in this task's log.".into(),
         "--approach".into(),
         format!(
@@ -2932,6 +2940,7 @@ pub fn undo_task(subject: &str, commits: &[(String, String)], closed: &str) -> V
         "--subtask".into(),
         format!("Revert the {noun} and resolve conflicts with later work"),
         "--subtask".into(),
+        // text: written for an agent or a task file
         "Run the project's checks and commit the reversal".into(),
     ]
     .to_vec()
@@ -2955,6 +2964,7 @@ fn output_tail(lines: &[String]) -> String {
 /// `coop fork rework`. It stands on its own: the agent has not seen this window.
 pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
     let mut text = format!(
+        // text: written for an agent or a task file
         "The project check \"{}\" failed on this fork's commits: {}. co:op runs it before the fork can merge.",
         short(check, 120),
         short(how, 160)
@@ -2963,6 +2973,7 @@ pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
         text.push_str(&format!("\n\nThe end of its output:\n\n{}", output_tail(output)));
     }
     text.push_str(
+        // text: written for an agent or a task file
         "\n\nFind the cause, fix it in the fork's code, and run the check again until it passes. \
          Not done: skipping, weakening or deleting the check or a test it runs.",
     );
@@ -2973,6 +2984,7 @@ pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
 /// for the person's users that coop's loop asks for at the end of a task, in the same two labels.
 pub fn users_question() -> String {
     format!(
+        // text: written for an agent or a task file
         "In one to three plain sentences, for a reader who never reads code, say what a user of this \
          product will notice from this fork's work. Start that line with \"{FOR_USERS}\". If there is \
          something to try, add one line that starts with \"{TRY_IT}\" and the steps on that line. Answer \
@@ -3020,8 +3032,10 @@ pub fn users_answer(said: &[&str], busy: bool) -> UsersAnswer {
 /// What "Ask why" says in a fork's conversation about its loop that stopped: coop's reason and the end
 /// of the loop's output. It asks for the cause and a fix, not for changes yet.
 pub fn loop_question(reason: &str, output: &[String]) -> String {
+    // text: written for an agent or a task file
     let mut text = format!("This fork's loop stopped: {}", short(reason, 200));
     if output.iter().any(|l| !l.trim().is_empty()) {
+        // text: written for an agent or a task file
         text.push_str(&format!("\n\nThe end of the loop's output:\n\n{}", output_tail(output)));
     }
     text.push_str("\n\nWhy did it stop, and what would fix it? Answer first. Change nothing until I say so.");
@@ -3061,6 +3075,7 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
         sha.chars().take(7).collect::<String>()
     );
     let mut argv = vec!["coop".to_string(), "tasks".into(), "add".into(), title];
+    // text: written for an agent or a task file
     let mut about = format!("A person reviewed commit {sha} (\"{}\") after it landed and left {n} {noun}.", short(subject, 120));
     if !closed.is_empty() {
         about.push_str(&format!(" That commit closed task {closed}. Its folder among the finished tasks holds the original instructions and the notes of the agent that did the work."));
@@ -3075,12 +3090,14 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     if n == 1 {
         argv.extend([
             "--acceptance".into(),
+            // text: written for an agent or a task file
             "The comment above is resolved in the code, or this task's log says why the code stays as it is.".into(),
         ]);
         argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test the comment is about.".into()]);
     } else {
         argv.extend([
             "--acceptance".into(),
+            // text: written for an agent or a task file
             format!("Each of the {n} comments above is resolved in the code, or this task's log says why the code stays as it is."),
         ]);
         argv.extend(["--acceptance".into(), "Not done: a change that only removes the line or the test a comment is about, or a fix for one comment that leaves another open.".into()]);
@@ -3183,6 +3200,7 @@ pub fn followup_task(closed: &str, title: &str, queue: &str, feedback: &str, tas
     add(
         "--context",
         format!(
+            // text: written for an agent or a task file
             "A person asked to reopen finished task {id} (\"{}\") with the feedback below. co:op could not reopen it: more than \
              one commit carries its Coop-Task trailer, and a loop binds one commit per task. This task carries the feedback \
              instead. The finished task's folder holds its instructions and the notes of the agent that did the work, and \
@@ -3190,21 +3208,26 @@ pub fn followup_task(closed: &str, title: &str, queue: &str, feedback: &str, tas
             short(title, 200)
         ),
     );
+    // text: written for an agent or a task file
     add("--context", format!("The person's feedback: {feedback}"));
     let original = task_paragraph(task_md, "Acceptance criteria");
     if !original.is_empty() {
+        // text: written for an agent or a task file
         add("--context", format!("The finished task's acceptance criteria: {original}"));
     }
     add(
         "--acceptance",
+        // text: written for an agent or a task file
         "What the feedback asks for is in the code, with a test where it changes behavior, or this task's log says why the code \
          stays as it is."
             .into(),
     );
     if !original.is_empty() {
+        // text: written for an agent or a task file
         add("--acceptance", "The finished task's acceptance criteria above still hold.".into());
     }
     add("--acceptance", "Not done: a change that only removes or hides what the feedback is about.".into());
+    // text: written into a task file
     add("--approach", format!("Read task {id}'s task.md and its commits first. Change only what the feedback asks for."));
     add("--subtask", short(feedback, 110));
     if !queue.is_empty() {
@@ -3264,9 +3287,11 @@ pub fn setup_task() -> Vec<String> {
         "co:op has written the initial setup. Use the `coop-setup` skill at `.agent/skills/coop-setup/SKILL.md`. \
          If that file is absent, read `.agent/kb/coop-setup.md` instead.",
     );
+    // text: written for an agent or a task file
     add("--acceptance", "The project's required checks pass inside the box. Any services they or the app need are ready and reachable.");
     add(
         "--acceptance",
+        // text: written for an agent or a task file
         "Prove each component works. For a web UI, open a real page and save a screenshot in this task's `screenshots/`. \
          For an API or worker, verify a response or job. For a CLI, check output and exit status. For a library, test its public API. \
          For infrastructure, run local validation without deploying.",
@@ -3289,6 +3314,7 @@ pub fn setup_task() -> Vec<String> {
 /// agent that works in that fork.
 /// How the agent answers a review: one line per comment, which the window puts under that
 /// comment's line in the diff.
+// text: written for an agent or a task file
 pub const REVIEW_FORMAT: &str = "Answer every numbered comment in one fenced block named `review`, one line each, and write nothing else about them:\n\n```review\n#3 fixed a1b2c3d: moved the check before the lock\n#4 disagree: the caller already holds the lock, so a second check cannot fail\n#5 question: should an empty name be an error or mean the default?\n#6 answer: it retries because the first write can race the rename\n```\n\n`fixed` takes the short id of the commit the fix is in. Use `disagree` when you think the comment is wrong, and leave that code as it is. Use `question` when you need the person's answer before changing anything, and `answer` to answer a question of theirs. To point the person at a line yourself, add `note <file>:<line>: <what they should know>`. Each line is one line of text.";
 
 pub fn review_message(fork: &str, comments: &[Comment], note: &str) -> String {
@@ -4178,7 +4204,7 @@ impl RoleMode {
         match self {
             RoleMode::Consult => "consult: reads and answers, cannot edit",
             RoleMode::Delegate => "delegate: may edit files, never commits",
-            RoleMode::Native => "native: a subagent inside the lead's own CLI",
+            RoleMode::Native => "native: a subagent inside the lead’s own CLI",
         }
     }
 
@@ -4780,6 +4806,7 @@ pub fn conflict_paths(output: &str) -> Vec<String> {
 /// says so in words; the remote's commits are fetched already, so it needs no network.
 pub fn rebase_ask(branch: &str, upstream: &str) -> String {
     format!(
+        // text: written for an agent or a task file
         "Updating the branch {branch} from {upstream} stopped on a conflict, and the update was undone. \
          Rebase {branch} onto {upstream} in this checkout and resolve the conflicts so that the work of both sides is kept. \
          This lifts the limit on changing source files, for this rebase only. \
@@ -4794,6 +4821,7 @@ pub fn rebase_ask(branch: &str, upstream: &str) -> String {
 /// kept the changes as the commit `kept`. Fixed words, the two branch names and that commit.
 pub fn overlap_ask(branch: &str, upstream: &str, kept: &str) -> String {
     format!(
+        // text: written for an agent or a task file
         "Updating the branch {branch} from {upstream} worked, but my uncommitted changes overlap with the new commits.          Git left conflict marks in the files `git diff --name-only --diff-filter=U` lists, and my changes from before the update are the commit {kept}: `git stash show -p {kept}` prints them.          Edit those files so that the remote's work and my changes are both kept, with no conflict marks left.          This lifts the limit on changing source files, for these files only.          Run `git restore --staged` on each file you resolved, so my changes stay uncommitted: do not commit, fetch or pull.          Then run the project's checks and tell me, file by file, how you resolved each conflict.          Do not push: I review the result first."
     )
 }
@@ -4904,6 +4932,7 @@ pub fn git_failure(output: &str) -> String {
     lines
         .iter()
         .rev()
+        // text: reads git's output
         .find(|l| !l.starts_with("hint:") && !l.starts_with("From ") && !l.contains(" -> "))
         .map_or_else(|| "git printed nothing".into(), |l| l.to_string())
 }
@@ -4944,7 +4973,7 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     let attention = v.get("attention").cloned().unwrap_or(Value::Null);
     let blocked: Vec<String> = items(&attention, "merge_blocked").iter().filter_map(|b| b.as_str().map(String::from)).collect();
     if !blocked.is_empty() {
-        r.warnings.push(("Merge is blocked by the project's merge policy".into(), blocked.join(" ")));
+        r.warnings.push(("Merge is blocked by the project’s merge policy".into(), blocked.join(" ")));
     }
     let review: Vec<String> = items(&attention, "review").iter().map(|f| format!("{}: {}", s(f, "path"), s(f, "reason"))).collect();
     if !review.is_empty() {
@@ -5245,7 +5274,7 @@ impl Project {
         let scoped = picks.iter().any(|(_, key)| task_target(key).0.is_some());
         for (project, key) in picks {
             let Some(t) = self.find_task(key).filter(|t| project == &self.name && !t.more.backlog && t.state == TaskState::Todo) else {
-                return Err("The selection changed. Choose tasks from one project's Todo column.");
+                return Err("The selection changed. Choose tasks from one project’s Todo column.");
             };
             if scoped && !queues.contains(&t.more.queue.as_str()) {
                 queues.push(t.more.queue.as_str());

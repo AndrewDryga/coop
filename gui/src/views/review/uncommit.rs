@@ -78,7 +78,7 @@ impl Tip {
         {
             shell.open_branch(&self.project, cx);
         }
-        shell.say(format!("Uncommitted \"{}\". Its changes are in Uncommitted changes.", self.subject), cx);
+        shell.say(format!("Uncommitted “{}”. Its changes are in Uncommitted changes.", self.subject), cx);
     }
 }
 

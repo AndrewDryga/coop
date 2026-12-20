@@ -48,7 +48,7 @@ impl PrState {
             (Some("open"), _, _) => Ok(Self::Open),
             (Some("closed"), Some(false), Some(Value::Null)) => Ok(Self::Closed),
             (Some("closed"), Some(true), Some(Value::String(_))) => Ok(Self::Merged),
-            _ => bail!("Could not verify the pull request's status on GitHub."),
+            _ => bail!("Could not verify the pull request’s status on GitHub."),
         }
     }
 }
@@ -76,7 +76,7 @@ impl Draft {
     }
 
     fn git_text(&self, args: &[&str]) -> Result<String> {
-        run(self.git(args), "Could not read the fork's committed files.")
+        run(self.git(args), "Could not read the fork’s committed files.")
     }
 
     pub(super) fn prepare_objects(&mut self) -> Result<()> {
@@ -114,7 +114,7 @@ impl Draft {
                 }
             }
         }
-        ensure!(commits == reviewed, "The fork's commits differ from the review. Rebase and review it again.");
+        ensure!(commits == reviewed, "The fork’s commits differ from the review. Rebase and review it again.");
         Ok(())
     }
 
@@ -260,7 +260,7 @@ impl Draft {
                 && pr["head"]["ref"] == self.branch
                 && pr["head"]["sha"] == head
                 && pr["base"]["ref"] == self.source.base,
-            PreviewIssue::Changed("The pull request's branch or commit changed.")
+            PreviewIssue::Changed("The pull request’s branch or commit changed.")
         );
         pr["number"].as_u64().filter(|n| *n > 0).context("Missing GitHub pull request number.")
     }
@@ -319,7 +319,7 @@ impl Draft {
         ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
         let attachments = if attach { self.gallery.count } else { 0 };
         let saved = |actual: &str| matches_body(&body, actual, attachments);
-        ensure!(current.body == preview.body || saved(&current.body), PreviewIssue::Changed("The pull request's description changed on GitHub."));
+        ensure!(current.body == preview.body || saved(&current.body), PreviewIssue::Changed("The pull request’s description changed on GitHub."));
         let published = self.reopen(number, url)?;
         if self.previous.is_some() {
             // Keep the new tip even if only the description needs a retry.
@@ -364,7 +364,7 @@ impl Draft {
             &format!("{target}:{head}"),
         ]);
         let message = if old.is_none() {
-            "Could not restore the pull request's branch. Check your permission to create branches on GitHub."
+            "Could not restore the pull request’s branch. Check your permission to create branches on GitHub."
         } else {
             "The pull request is open. GitHub did not confirm the push."
         };
@@ -396,7 +396,7 @@ impl Draft {
         // Closed PRs can retain the old SHA after a deletion or force push.
         let tips = self.remote_refs(url, std::iter::once(head.as_str()))?;
         let remote = previous.unwrap_or(&self.source.head);
-        ensure!(pr["head"]["sha"] == remote, PreviewIssue::Changed("The pull request's commit changed."));
+        ensure!(pr["head"]["sha"] == remote, PreviewIssue::Changed("The pull request’s commit changed."));
         if let Some(tip) = tips.get(&head) {
             ensure!(tip == remote, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
         } else {
@@ -466,7 +466,7 @@ impl Draft {
             // Present a new action. A create click never authorizes a reopen.
             bail!(PreviewIssue::Existing(self.pull(number)?.0));
         }
-        ensure!(pr["state"] == "open", "Could not verify the pull request's status on GitHub.");
+        ensure!(pr["state"] == "open", "Could not verify the pull request’s status on GitHub.");
         let tip = pr["base"]["sha"].as_str().context("Missing GitHub base commit.")?;
         self.check_remote(url, &format!("refs/heads/{}", self.source.base), tip)
             .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
@@ -716,7 +716,7 @@ impl Draft {
             .arg(format!("lfs.storage={}", storage.display()))
             .args(["lfs", "push", "--object-id", "origin", "--stdin"])
             .stdin(File::open(input)?);
-        run(lfs, "Could not upload the fork's Git LFS files. Check that the files are available in the fork.")?;
+        run(lfs, "Could not upload the fork’s Git LFS files. Check that the files are available in the fork.")?;
         Ok(())
     }
 }

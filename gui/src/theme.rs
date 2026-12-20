@@ -1264,9 +1264,121 @@ pub(crate) mod tests {
         assert_eq!(capital_names(source), ["1: warn(\"Coop saved nothing.\")", "2: say(\"Done.\\nCoop is idle\")", "5: let s = \"a \\"]); // name: the sample's expected lines
     }
 
+    /// The calls whose string arguments are a command or what a person copies, never a sentence.
+    const COMMAND_CALLS: &[&str] = &["command_tip(", "FactText::Mono(", "Command::new(", ".arg(", ".args(", "mono(", "short_id("];
+
+    /// Each string literal of `source` that is one of the app's sentences and writes a typewriter
+    /// mark where type has its own, as "line: text (why)": three dots for "…", a straight
+    /// apostrophe for "’", straight quotes around a name for “ ”, "->" for "→", "x" between figures
+    /// for "×", and a plain space between a number and its unit. Left alone: a literal that is no
+    /// sentence (no space, or it starts with `-`, `/`, `{`, `[`, `<` or `http`), a raw string, an
+    /// argument of a command call, a command in backticks, and a literal whose last line, or
+    /// the line above its first, says `// text:` and why (written for an agent, git's own words, a
+    /// shell command, YAML).
+    fn straight_marks(source: &str) -> Vec<String> {
+        let lines: Vec<&str> = source.lines().collect();
+        let said = |n: usize| lines.get(n).is_some_and(|l| l.contains("// text:"));
+        // A file's test module, at its end, holds samples and expectations, not the app's sentences.
+        let ends_tests = (0..lines.len())
+            .find(|&n| lines[n].trim() == "#[cfg(test)]" && lines.get(n + 1).is_some_and(|l| l.trim_start().trim_start_matches("pub(crate) ").trim_start_matches("pub ").starts_with("mod ")))
+            .unwrap_or(lines.len());
+        literals(source)
+            .into_iter()
+            .filter(|&(first, last, _)| first < ends_tests && !said(last) && !(first > 0 && said(first - 1)))
+            .filter(|&(first, _, text)| {
+                let at = text.as_ptr() as usize - source.as_ptr() as usize;
+                let raw = source[..at].trim_end_matches(['"', '#']).ends_with('r');
+                let line = lines[first];
+                text.contains(' ')
+                    && !raw
+                    && !["-", "/", "{", "[", "<", "http"].iter().any(|s| text.starts_with(s))
+                    && !(text.starts_with('`') && text.ends_with('`'))
+                    && !COMMAND_CALLS.iter().any(|c| line.contains(c))
+            })
+            .filter_map(|(first, _, text)| {
+                // A command in backticks inside a sentence is what a person types: it keeps its marks.
+                let text: String = text.split('`').step_by(2).collect::<Vec<_>>().join(" ");
+                let c: Vec<char> = text.chars().collect();
+                let letter = |i: usize| c.get(i).is_some_and(|c| c.is_alphabetic());
+                let digit = |i: usize| c.get(i).is_some_and(|c| c.is_ascii_digit());
+                let apostrophe = (0..c.len()).any(|i| {
+                    c[i] == '\'' && i > 0 && (letter(i - 1) || c[i - 1] == '}') && (letter(i + 1) || (c[i - 1] == 's' && c.get(i + 1).is_none_or(|n| *n == ' ')))
+                });
+                let unit = |i: usize| {
+                    ["B", "kB", "MB", "GB", "TB", "ms", "s", "min"].iter().any(|u| {
+                        let rest: String = c[i..].iter().take(u.len() + 1).collect();
+                        rest.starts_with(u) && !rest[u.len()..].starts_with(|n: char| n.is_alphanumeric())
+                    })
+                };
+                let why = if text.contains("...") {
+                    "write … for three dots"
+                } else if apostrophe {
+                    "write ’ for an apostrophe"
+                } else if text.contains("\\\"") {
+                    "write “ and ” around a name"
+                } else if text.contains("->") {
+                    "write → for an arrow"
+                } else if (1..c.len().saturating_sub(1)).any(|i| c[i] == 'x' && (digit(i - 1) || c[i - 1] == '}') && (digit(i + 1) || c[i + 1] == '{')) {
+                    "write × between figures"
+                } else if (1..c.len()).any(|i| c[i] == ' ' && (digit(i - 1) || c[i - 1] == '}') && unit(i + 1)) {
+                    "a number keeps its unit with a non-breaking space"
+                } else if (2..c.len()).any(|i| c[i - 2] != ' ' && c[i - 1] == ' ' && c[i] == ' ' && (c.get(i + 1).is_some_and(|k| "⌘⌥⇧⌃⏎⎋".contains(*k)) || c[i + 1..].starts_with(&['E', 's', 'c']))) {
+                    "keys stay on the line of their words: join them with \\u{a0}\\u{a0}"
+                } else {
+                    return None;
+                };
+                Some(format!("{}: {} ({why})", first + 1, lines[first].trim()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_apps_sentences_use_real_punctuation() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        // Simulated data and the window checks stand for what agents, projects and git write.
+        let skip = |name: &str| name == "theme.rs" || name == "demo.rs" || name == "selftest.rs" || name == "probes.rs" || name.ends_with("tests.rs");
+        let wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| !skip(name))
+            .flat_map(|(name, source)| straight_marks(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        assert!(wrong.is_empty(), "typewriter marks in the app's sentences; a literal that must keep them says `// text:` and why:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn straight_marks_are_found_and_kept_ones_pass() {
+        let source = [
+            r#"say("Don't stop")"#,
+            r#"say("the fork's loop")"#,
+            r#"say("the agents' steps")"#,
+            r#"say(format!("Start {project}'s queue"))"#,
+            r#"say(format!("Delete \"{name}\"?"))"#,
+            r#"say("Loading the list...")"#,
+            r#"say("a -> b")"#,
+            r#"say(format!("Size {w}x{h} pixels"))"#,
+            r#"say(format!("Only {n} MB free"))"#,
+            r#"tip("Goes back  ⌘[")"#,
+            "say(\"Don\u{2019}t stop\")",
+            "say(format!(\"Delete \u{201c}{name}\u{201d}?\"))",
+            r#"say("git diff a...b") // text: a git range"#,
+            r#"cmd.arg("--format=%H %s")"#,
+            r#"say("{}...{}")"#,
+            "say(\"12\u{a0}MB free\")",
+            r#"let it = r"it's raw";"#,
+            r#"tip("Runs `git log a...b`")"#,
+            "#[cfg(test)]",
+            "mod tests {",
+            r#"say("Don't")"#,
+        ]
+        .join("\n");
+        let found: Vec<String> = straight_marks(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+    }
+
     /// Words the app's text does not use, each with the reason shown when one comes back.
     const SLIPS: &[(&str, &str)] = &[
-        ("curly quote", "write straight quotes"),
         ("click to", "a tooltip says what the control does"),
         ("press to", "a tooltip says what the control does"),
         ("host session", "say outside a box"),
@@ -1286,7 +1398,6 @@ pub(crate) mod tests {
     fn word_slips(source: &str) -> Vec<String> {
         let lines: Vec<&str> = source.lines().collect();
         let said = |n: usize| lines.get(n).is_some_and(|l| l.contains("// words:"));
-        let curly = ['\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}'];
         literals(source)
             .into_iter()
             .filter(|&(first, last, _)| !said(last) && !(first > 0 && said(first - 1)))
@@ -1296,10 +1407,8 @@ pub(crate) mod tests {
                     "name the action: Send again, Check again, Try again"
                 } else if text.starts_with("View ") {
                     "a button says Show the …"
-                } else if text.contains(curly) || ["\\u{2018}", "\\u{2019}", "\\u{201c}", "\\u{201d}"].iter().any(|e| lower.contains(e)) {
-                    SLIPS[0].1
                 } else {
-                    SLIPS[1..].iter().find(|(word, _)| lower.contains(word))?.1
+                    SLIPS.iter().find(|(word, _)| lower.contains(word))?.1
                 };
                 Some(format!("{}: {} ({why})", first + 1, lines[first].trim()))
             })
@@ -1323,8 +1432,6 @@ pub(crate) mod tests {
     fn word_slips_are_found_and_kept_ones_pass() {
         let source = [
             "button(\"retry\", \"Retry\")",
-            "say(\"It said \u{201c}no\u{201d}\")",
-            "say(\"It said \\u{2019}no\")",
             "tip(\"Click to open\")",
             "tip(\"Double-press to open\")",
             "\"needs a host session\"",
@@ -1336,12 +1443,10 @@ pub(crate) mod tests {
             "\"Prepare the sandbox\"",
             "\"Stage files or hunks\"",
             "\"project image\" // words: an element id",
-            "// words: a test of the characters",
-            "(\"\u{201d}\", \"x\")",
         ]
         .join("\n");
         let found: Vec<String> = word_slips(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
-        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "11"]);
+        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "9"]);
     }
 
     #[test]

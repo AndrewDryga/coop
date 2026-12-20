@@ -1455,11 +1455,11 @@ pub fn message_box(
     stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
     let (id, glyph, hint) = if editing {
-        ("message-save", Glyph::Ticked, "Saves the changes to the queued message  ⏎")
+        ("message-save", Glyph::Ticked, "Saves the changes to the queued message\u{a0}\u{a0}⏎")
     } else if busy {
-        ("message-queue", Glyph::Waits, "Queue, sent after this answer  ⏎")
+        ("message-queue", Glyph::Waits, "Queue, sent after this answer\u{a0}\u{a0}⏎")
     } else {
-        ("message-send", Glyph::Send, "Send  ⏎")
+        ("message-send", Glyph::Send, "Send\u{a0}\u{a0}⏎")
     };
     let submit = if ready {
         compose_action(id, true)

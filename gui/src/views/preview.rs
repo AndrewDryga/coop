@@ -80,7 +80,7 @@ pub fn set_up_button(size: ButtonSize, project: &str, cx: &mut Context<Shell>) -
     let project = project.to_string();
     size
         .button("preview-set-up", "Set up project", false)
-        .tooltip(tip("Files a task for the project's agent: set up the tools its box needs, its services and the command that starts its dev server."))
+        .tooltip(tip("Files a task for the project’s agent: set up the tools its box needs, its services and the command that starts its dev server."))
         .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx)))
 }
 
@@ -159,7 +159,7 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
         State::Stopped | State::Failed(..) => row.child(
             ButtonSize::REGULAR.button("preview-start", "Start preview", false)
                 .track_scroll(&shell.scroll("preview-start").handle)
-                .tooltip(tip(format!("Starts {named}'s dev server. Its questions are asked beside the page.")))
+                .tooltip(tip(format!("Starts {named}’s dev server. Its questions are asked beside the page.")))
                 .on_click(cx.listener(move |this, _, _, cx| this.start_preview(&project, owned.as_deref(), cx))),
         ),
         State::Running(links) => row.child(open_button(shell, &links, &named, cx)).child(stop_button(shell, &p.name, fork, cx)),
@@ -174,14 +174,14 @@ pub fn stop_button(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
     let (project, fork) = (project.to_string(), fork.map(String::from));
     ButtonSize::REGULAR.button("preview-stop", if armed { "Press again to stop" } else { "Stop preview" }, false)
         .track_scroll(&shell.scroll("preview-stop").handle)
-        .tooltip(tip(format!("Stops {named}'s dev server. Press twice.")))
+        .tooltip(tip(format!("Stops {named}’s dev server. Press twice.")))
         .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, fork.as_deref(), cx)))
 }
 
 /// Open preview: the first address, and a menu of all of them when there are several.
 fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<Shell>) -> Div {
     let Some(first) = links.first().cloned() else {
-        return div().child(ButtonSize::REGULAR.idle("preview-open", "Open preview", "co:op has not reported this preview's address yet"));
+        return div().child(ButtonSize::REGULAR.idle("preview-open", "Open preview", "co:op has not reported this preview’s address yet"));
     };
     let face = ButtonSize::REGULAR.button("preview-open", "Open preview", false)
         .tooltip(tip(first.hint()))
@@ -224,7 +224,7 @@ pub fn failed_notice(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, 
     let (title, said) = failed_words(&p.name, fork, !lines.is_empty());
     let head = notice(Tone::Fail, title, said).items_center().child(
         ButtonSize::REGULAR.button("preview-log", "Show the log", false)
-            .tooltip(tip("Shows the dev server's output in the console"))
+            .tooltip(tip("Shows the dev server’s output in the console"))
             .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
     );
     Some(div().flex().flex_col().gap(px(theme::SPACE_4)).child(head).when(!lines.is_empty(), |d| d.child(output_rows(lines))))
@@ -283,7 +283,7 @@ pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 Some(link) => ButtonSize::SMALL.button(("preview-open-row", i), "Open", false)
                     .tooltip(tip(link.hint()))
                     .on_click(cx.listener(move |this, _, _, cx| link.open(this, cx))),
-                None => ButtonSize::SMALL.idle(("preview-open-row", i), "Open", "co:op has not reported this preview's address yet"),
+                None => ButtonSize::SMALL.idle(("preview-open-row", i), "Open", "co:op has not reported this preview’s address yet"),
             })
             .into_any_element()
     })))

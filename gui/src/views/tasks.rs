@@ -1187,7 +1187,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .child({
                     let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
                     let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                        agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
+                        agent_stop("agent-end", "Stops this task’s agent. It stops by itself after ten quiet minutes.")
                             .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
                     });
                     agent_row(shell, w, 0, project.path.clone(), meter, stop, cx).child(div().flex_1()).children(run_bar(shell, w, project, t, cx))
@@ -1252,7 +1252,7 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
                 .tooltip(tip("More than two commits closed this task, or two it cannot be reopened on, so it cannot be reopened."))
                 .child(notice(
                     Tone::Warn,
-                    format!("co:op cannot reopen \"{}\"", short(&f.title, 80)),
+                    format!("co:op cannot reopen “{}”", short(&f.title, 80)),
                     "This task was finished in more than one step, so it cannot be reopened. \
                      A follow-up task can carry your feedback.",
                 )),
@@ -1862,7 +1862,7 @@ fn card_meta(
             .min_w_0()
             .items_center()
             .gap(px(theme::SPACE_4))
-            .tooltip(tip(format!("{} · +{added} −{removed}", crate::setup::count(commits, "commit"))))
+            .tooltip(tip(format!("{}\u{a0}· +{added} −{removed}", crate::setup::count(commits, "commit"))))
             .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
             .child(card_delta("+", added, theme::success()))
             .child(card_delta("−", removed, theme::danger()))
@@ -2486,7 +2486,7 @@ fn release_empty(pick: &ReleasePick, projects: &[&Project], narrowed: bool) -> S
 fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let typed = shell.task_search.read(cx).content.trim().to_string();
     let labels = !shell.task_labels.is_empty();
-    let title = if typed.is_empty() { "No task has these labels".to_string() } else { format!("No task matches \"{typed}\"") };
+    let title = if typed.is_empty() { "No task has these labels".to_string() } else { format!("No task matches “{typed}”") };
     let clear = match (typed.is_empty(), labels) {
         (false, true) => "Clear search and labels",
         (false, false) => "Clear search",
@@ -2861,7 +2861,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .relative()
                                     .flex_none()
                                     .child(
-                                        icon_button("search-open", Glyph::Search, "Opens the task search  ⌘F")
+                                        icon_button("search-open", Glyph::Search, "Opens the task search\u{a0}\u{a0}⌘F")
                                             .when(search_typed, |b| b.bg(alpha(theme::cyan(), 0.14)))
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -4010,7 +4010,7 @@ fn discard_draft_card(shell: &Shell, d: &DraftCard, at: Option<usize>, cx: &mut 
         let first = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
         if words.len() > 6 { format!("{first}…") } else { first }
     };
-    let question = if name.is_empty() { "Discard this draft?".to_string() } else { format!("Discard draft \"{name}\"?") };
+    let question = if name.is_empty() { "Discard this draft?".to_string() } else { format!("Discard draft “{name}”?") };
     confirm_card(
         Tone::Fail,
         question,
@@ -4048,8 +4048,8 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
     let partial = written > 0 && written < 3;
     let main = if shell.create_backlog { "Save idea" } else { "Create task" };
     let (other, other_does) = match (shell.create_backlog, investigate) {
-        (false, true) => ("Create as written", "Goes to Todo now, without an agent's details."),
-        (true, true) => ("Save as written", "Goes to the backlog now, without an agent's details."),
+        (false, true) => ("Create as written", "Goes to Todo now, without an agent’s details."),
+        (true, true) => ("Save as written", "Goes to the backlog now, without an agent’s details."),
         (false, false) => ("Create and let an agent describe it", "An agent reads the code and completes the details first."),
         (true, false) => ("Save and let an agent describe it", "An agent reads the code and completes the details first."),
     };
@@ -4843,7 +4843,7 @@ fn delete_card(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let n = shell.confirm_delete.len();
     let (question, said, act) = match shell.confirm_delete.first() {
         Some((_, _, title)) if n == 1 => (
-            format!("Delete task \"{title}\"?"),
+            format!("Delete task “{title}”?"),
             "Its folder is deleted, with its notes, screenshots and artifacts. Its commits stay.".to_string(),
             "Delete task".to_string(),
         ),
@@ -5216,7 +5216,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                         .type_sm()
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::text()))
-                        .tooltip(tip("Leaves the queued message as it was  Esc"))
+                        .tooltip(tip("Leaves the queued message as it was\u{a0}\u{a0}Esc"))
                         .on_click(cx.listener(move |this, _, _, cx| this.cancel_queue_edit(&edit, cx)))
                         .child("Cancel"),
                 );
@@ -5627,7 +5627,7 @@ fn rich_view(
                                 .bg(theme::wash_hover())
                                 .hover(|s| s.bg(theme::wash_control_hover()))
                                 .tooltip(tip(if row.is_some() {
-                                    "Goes to this line in the fork's changes."
+                                    "Goes to this line in the fork’s changes."
                                 } else {
                                     "Opens the file at this line."
                                 }))
@@ -5874,22 +5874,22 @@ fn rich_view(
                         ("answer", true) => format!("Answered: {about_s}"),
                         ("run", false) => format!("Run {about_s} in a fork"),
                         ("run", true) => format!("Started {about_s}"),
-                        ("queue", false) => of.map(|p| format!("Start {p}'s queue")).unwrap_or_else(|| "Start the queue".to_string()),
+                        ("queue", false) => of.map(|p| format!("Start {p}’s queue")).unwrap_or_else(|| "Start the queue".to_string()),
                         ("queue", true) => "Started the queue".to_string(),
                         ("stop-queue", false) if armed => "Press again to stop the queue".to_string(),
                         ("stop-queue", false) => of
-                            .map(|p| format!("Stop {p}'s queue after its task"))
+                            .map(|p| format!("Stop {p}’s queue after its task"))
                             .unwrap_or_else(|| "Stop the queue after its task".to_string()),
                         ("stop-queue", true) => "Asked the queue to stop".to_string(),
                         ("approve", _) => of
-                            .map(|p| format!("Review {p}'s approval request"))
+                            .map(|p| format!("Review {p}’s approval request"))
                             .unwrap_or_else(|| "Review the approval request".to_string()),
                         ("review", _) => format!("Open the review of {about_s}"),
                         ("screens", _) => format!("Show the screenshots of {about_s}"),
                         ("preview", _) => format!("Start preview of fork {about_s}"),
                         ("undo", _) => format!("Undo commit {about_s}…"),
                         ("push", _) => {
-                            of.map(|p| format!("Sign and push {p}'s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string())
+                            of.map(|p| format!("Sign and push {p}’s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string())
                         }
                         ("merge", _) => format!("Merge {about_s}…"),
                         ("stop", false) if armed => format!("Press again to stop fork {about_s}"),
@@ -6241,8 +6241,8 @@ pub enum BuildStep {
 pub fn build_step(text: &str) -> Option<BuildStep> {
     let title = text.trim_start().trim_start_matches('⚠').trim_start().strip_prefix("**")?.split("**").next()?;
     match title {
-        "This project's box needs a build." if text.contains("/build") => Some(BuildStep::Needed),
-        "Review this project's box build." => {
+        "This project's box needs a build." if text.contains("/build") => Some(BuildStep::Needed), // text: coop's own title, matched
+        "Review this project's box build." => { // text: coop's own title, matched
             // Two fenced lines, in coop's order: the Dockerfile, then the message with the code.
             let mut fenced = text.split("```").skip(1).step_by(2).map(|block| block.trim().to_string());
             let (dockerfile, build) = (fenced.next()?, fenced.next()?);
@@ -6261,7 +6261,7 @@ fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newe
     match step {
         BuildStep::Needed => {
             card = card
-                .child(title("This project's box needs a build"))
+                .child(title("This project’s box needs a build"))
                 .child(line("Its build files changed since you approved them. A build runs them with open network access, so read them first."));
             if newest {
                 let agent = thread.clone();
@@ -6663,8 +6663,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .flex_col()
                                     .gap(px(theme::SPACE_2))
                                     .child(step("Keep the work of both sides"))
-                                    .child(step("Run the project's checks"))
-                                    .child(step("Report each file's resolution"))
+                                    .child(step("Run the project’s checks"))
+                                    .child(step("Report each file’s resolution"))
                                     .child(step(if overlap { "Commit and push nothing" } else { "Push nothing" })),
                             ),
                     )
@@ -6987,8 +6987,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         // check it now, and leaves removing it to a person: here that is one press.
         State::Failed(why) if why.contains("network approval marker") && thread_checkout(w, &thread.spec).is_some() => {
             let (origin, dir) = (thread.spec.dir.clone(), thread_checkout(w, &thread.spec).unwrap_or_default().to_string());
-            let said = "The record of this project's network approval is gone, for example because co:op's state folder was removed or the project was copied. Review the access again to start agents here.";
-            out.child(notice(Tone::Warn, "This project's network approval has to be renewed", said)).child(
+            let said = "The record of this project’s network approval is gone, for example because co:op’s state folder was removed or the project was copied. Review the access again to start agents here.";
+            out.child(notice(Tone::Warn, "This project’s network approval has to be renewed", said)).child(
                 div().flex().child(
                     button("renew-approval", "Review access again", true)
                         .tooltip(tip("Removes .coop-network-approval in this checkout, then opens the approval request."))
@@ -7096,7 +7096,7 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     if r.step.is_empty() { String::new() } else { format!(" · {}", step_word(&r.step)) }
                 ),
             ),
-            None if talking => (Glyph::Agent, theme::working(), "The conversation's agent is working on it".to_string()),
+            None if talking => (Glyph::Agent, theme::working(), "The conversation’s agent is working on it".to_string()),
             None => (Glyph::Idle, theme::glyph_idle(), "In progress, with no agent on it now".to_string()),
         }),
         TaskState::Done => Some((Glyph::TaskDone, theme::success(), "Done".to_string())),
@@ -7696,7 +7696,7 @@ impl Shell {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
                 (
                     about.to_string(),
-                    (!task).then(|| "Only the task's own conversation can answer its decision. Open the task to answer it.".to_string()),
+                    (!task).then(|| "Only the task’s own conversation can answer its decision. Open the task to answer it.".to_string()),
                 )
             }
             "task" => (about.to_string(), None),
@@ -7714,7 +7714,7 @@ impl Shell {
             }
             "queue" => {
                 if looping {
-                    now = Some((of("The queue is running"), OfferPress::LoopOutput(project.clone()), "Shows the loop's output."));
+                    now = Some((of("The queue is running"), OfferPress::LoopOutput(project.clone()), "Shows the loop’s output."));
                 }
                 (project.clone(), None)
             }
@@ -7737,7 +7737,7 @@ impl Shell {
                 Some((title, _, at_work)) => {
                     if at_work {
                         now = Some((
-                            wide(format!("\"{title}\" is being worked on")),
+                            wide(format!("“{title}” is being worked on")),
                             OfferPress::OpenTask(project.clone(), name.clone()),
                             "Opens the task.",
                         ));
@@ -7759,7 +7759,7 @@ impl Shell {
                     (None, Some((key, title))) => {
                         let open = self.task.as_ref().is_some_and(|(p, id)| *p == project && *id == key);
                         let press = if open { OfferPress::None } else { OfferPress::OpenTask(project.clone(), key) };
-                        now = Some((wide(format!("\"{title}\" is in the queue")), press, "Opens the task."));
+                        now = Some((wide(format!("“{title}” is in the queue")), press, "Opens the task."));
                         (wide(format!("\"{title}\"")), None)
                     }
                     (None, None) => (name.clone(), Some(format!("{project} has no task with this id."))),
@@ -7770,7 +7770,7 @@ impl Shell {
                 match known.and_then(|k| k.task(id)) {
                     Some((title, true, _)) => (format!("{}: {}", wide(format!("\"{title}\"")), answer.trim()), None),
                     Some((title, false, _)) => {
-                        (format!("\"{title}\": {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
+                        (format!("“{title}”: {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
                     }
                     None => (format!("{id}: {}", answer.trim()), Some(format!("{project} has no task with this id."))),
                 }
@@ -7812,9 +7812,9 @@ impl Shell {
                 } else if let Some(at) = found.iter().position(Option::is_none) {
                     Some(format!("{project} has no task with the id {}.", ids[at]))
                 } else if let Some(t) = found.iter().flatten().find(|t| t.state != TaskState::Todo || t.more.backlog) {
-                    Some(format!("\"{}\" is not in Todo.", t.title))
+                    Some(format!("“{}” is not in Todo.", t.title))
                 } else {
-                    found.iter().flatten().find(|t| t.worker.is_some() || t.fork.is_some()).map(|t| format!("\"{}\" is already being worked on.", t.title))
+                    found.iter().flatten().find(|t| t.worker.is_some() || t.fork.is_some()).map(|t| format!("“{}” is already being worked on.", t.title))
                 };
                 (wide(format!("{} tasks in fork {fork}: {}", ids.len(), titles.join(", "))), why.filter(|_| !taken))
             }
@@ -7838,7 +7838,7 @@ impl Shell {
                 let (fork, feedback) = name.split_once(' ').unwrap_or((&name, ""));
                 let why = match known.and_then(|k| k.forks.get(fork)) {
                     None => Some(format!("{project} has no fork named {fork}.")),
-                    Some(true) => Some("That fork's loop is running. Stop it or wait for it first.".to_string()),
+                    Some(true) => Some("That fork’s loop is running. Stop it or wait for it first.".to_string()),
                     Some(false) => None,
                 };
                 (format!("{}: {}", wide(fork.to_string()), feedback.trim()), why.filter(|_| !taken))
@@ -7848,7 +7848,7 @@ impl Shell {
                 (!known.is_some_and(|k| k.forks.contains_key(&name))).then(|| format!("{project} has no fork named {name}.")),
             ),
             "stop" => match known.and_then(|k| k.forks.get(&name)) {
-                Some(running) => (wide(name.clone()), (!taken && !running).then(|| "That fork's loop is not running.".to_string())),
+                Some(running) => (wide(name.clone()), (!taken && !running).then(|| "That fork’s loop is not running.".to_string())),
                 None => (wide(name.clone()), Some(format!("{project} has no fork named {name}."))),
             },
             "stop-box" => {
@@ -7894,7 +7894,7 @@ impl Shell {
             OfferPress::None => {}
             OfferPress::OpenTask(project, id) => self.open_task(project, id, cx),
             OfferPress::LoopOutput(project) => self.show_run_output(project, None, cx),
-            OfferPress::StopNow(project) if self.mode == Mode::Demo => self.say(format!("Simulated: stopped {project}'s loop"), cx),
+            OfferPress::StopNow(project) if self.mode == Mode::Demo => self.say(format!("Simulated: stopped {project}’s loop"), cx),
             OfferPress::StopNow(project) => {
                 if let Some(dir) = self.project_path(project) {
                     self.run_quiet(
@@ -8004,7 +8004,7 @@ impl Shell {
                                 self.followups.insert(key, f);
                                 self.create_followup(key, cx);
                             }
-                            None => self.warn("That project's folder is not here any more.", cx),
+                            None => self.warn(crate::ui::PROJECT_GONE, cx),
                         }
                     }
                     Some((what, feedback)) => self.reopen_offer(key, &project, what, feedback.trim(), cx),
@@ -8031,7 +8031,7 @@ impl Shell {
     fn reopen_offer(&mut self, key: (usize, usize, usize), project: &str, what: &str, feedback: &str, cx: &mut Context<Self>) {
         let Some(followup) = self.reopen_followup(project, what, feedback) else {
             self.offers_taken.remove(&key);
-            self.reopening.insert(key, Reopening::Failed { said: "That project's folder is not here any more.".into(), output: String::new() });
+            self.reopening.insert(key, Reopening::Failed { said: crate::ui::PROJECT_GONE.into(), output: String::new() });
             return cx.notify();
         };
         let dir = followup.dir.clone();
@@ -8101,7 +8101,7 @@ impl Shell {
     /// filed, or after, does nothing. A failure says why and offers it again.
     pub fn create_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
         let Some(f) = self.followups.get_mut(&key).and_then(|f| f.start().then(|| f.clone())) else { return };
-        let done = format!("Added a follow-up task with your feedback to {}'s queue", f.project);
+        let done = format!("Added a follow-up task with your feedback to {}’s queue", f.project);
         if self.mode == Mode::Demo {
             let argv = followup_task(&f.closed, &f.title, &f.queue, &f.feedback, "");
             let mut id = String::new();
@@ -8238,7 +8238,7 @@ impl Shell {
                 let Some((what, feedback)) = name.split_once(' ') else { return false };
                 let feedback = feedback.trim();
                 if self.mode == Mode::Demo {
-                    self.say(if kind == "reopen" { format!("Simulated: reopened {what} with the feedback") } else { format!("Simulated: fork {what}'s loop started on the feedback") }, cx);
+                    self.say(if kind == "reopen" { format!("Simulated: reopened {what} with the feedback") } else { format!("Simulated: fork {what}’s loop started on the feedback") }, cx);
                 } else if let Some(dir) = self.project_path(&project) {
                     // The id or name and the feedback are one argument each. No shell reads them.
                     let (argv, done) = if kind == "reopen" {
@@ -8246,7 +8246,7 @@ impl Shell {
                         argv.insert(4, task_text_arg(feedback));
                         (argv, "Reopened. The task is back in Todo with the feedback.".to_string())
                     } else {
-                        (vec!["coop".into(), "fork".into(), "rework".into(), task_text_arg(what), task_text_arg(feedback)], format!("Fork {what}'s loop started on the feedback."))
+                        (vec!["coop".into(), "fork".into(), "rework".into(), task_text_arg(what), task_text_arg(feedback)], format!("Fork {what}’s loop started on the feedback."))
                     };
                     self.run_quiet(dir, argv, done, cx);
                 }
@@ -8400,7 +8400,7 @@ impl Shell {
             self.next_decision(&(project, id), cx);
             return self.say("Answered. The task is back in Todo.", cx);
         }
-        let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+        let Some(dir) = self.project_path(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         let active = {
             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
             world
@@ -8826,11 +8826,11 @@ impl Shell {
             argv.extend(["--label".into(), label.clone()]);
         }
         let done = if investigate {
-            format!("Investigating \"{title}\" in {project}")
+            format!("Investigating “{title}” in {project}")
         } else if backlog {
-            format!("Saved \"{title}\" to {project}'s backlog")
+            format!("Saved “{title}” to {project}’s backlog")
         } else {
-            format!("Added \"{title}\" to {project}'s queue")
+            format!("Added “{title}” to {project}’s queue")
         };
         if self.mode == Mode::Demo {
             let (mut id, mut folder) = (String::new(), String::new());
@@ -9278,7 +9278,7 @@ impl Shell {
         let tasks = std::mem::take(&mut self.confirm_delete);
         let Some((_, _, title)) = tasks.first() else { return };
         let short: String = title.chars().take(32).collect();
-        let done = if tasks.len() == 1 { format!("Deleted \"{short}\"") } else { format!("Deleted {} tasks", tasks.len()) };
+        let done = if tasks.len() == 1 { format!("Deleted “{short}”") } else { format!("Deleted {} tasks", tasks.len()) };
         if self.mode == Mode::Demo {
             let what = if tasks.len() == 1 { format!("\"{title}\"") } else { format!("{} tasks", tasks.len()) };
             return self.say(format!("Simulated data. On this Mac co:op would delete {what}."), cx);
@@ -9347,6 +9347,7 @@ impl Shell {
     /// the person can watch and steer it.
     pub fn work_here(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         self.use_picks_of(0, project);
+        // text: written for an agent
         let text = "Work on this task now, here in the project folder. This lifts the limit on changing source files, for this task only. Claim it with your task tools, do the work the way AGENTS.md says, run the checks it names, make one commit that ends with the task's Coop-Task trailer, then complete the task. Capture screenshots only for visible UI changes or if I ask for them. For each affected view, save screenshots/<view>/before.png before editing an existing view and v1.png for the finished result. If a decision is mine to make, stop and ask me.".to_string();
         if !self.say_to_task(project, id, text, Some("The agent works on this task here, in the project folder."), cx) {
             return self.say("The agent is still working. Ask again when it has answered.", cx);

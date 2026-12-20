@@ -511,6 +511,7 @@ pub(super) fn ensure_idle(dir: &str) -> Result<()> {
     // An unbundled development build can have an older coop on PATH.
     if !result.status.success()
         && crate::live::bundle_dir().is_none()
+        // text: coop's own error text
         && String::from_utf8_lossy(&result.stderr).contains("Unknown command \"coop __desktop-checkout-status\"")
     {
         result = crate::ui::run_coop(&["coop".into(), "status".into(), "--json".into()], dir)?;
@@ -732,7 +733,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
             let tree = plan.tree(&view, before)?;
             // Sign just this tree in the sanitized host view, before publishing either the ref or index.
             let args = ["-c", "user.useConfigOnly=true", "commit-tree", "-S", &tree, "-p", &before.head, "-m", message];
-            let signed = output(local(&view, &args)).context("Could not sign the commit. Check this Mac's Git name, email and signing key.")?;
+            let signed = output(local(&view, &args)).context("Could not sign the commit. Check this Mac’s Git name, email and signing key.")?;
             let commit = String::from_utf8(signed)?;
             let commit = commit.trim_end();
             restore(commit, "D ")?;

@@ -107,6 +107,7 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
         });
     };
     listed(&mut out, "In progress", TaskState::InProgress);
+    // text: written for an agent
     listed(&mut out, "Blocked, waiting for the person's answer (the question is in the task's decision.md)", TaskState::Blocked);
     listed(&mut out, "Todo", TaskState::Todo);
     if !p.forks.is_empty() {
@@ -172,6 +173,7 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
     }
     let others: Vec<_> = w.projects.iter().filter(|o| o.name != p.name && o.worktree_of.is_empty()).collect();
     if !others.is_empty() {
+        // text: written for an agent
         out.push_str("\n## The person's other projects\n\nYou cannot read their files. Offers may name them: write `<project>/<task id or fork name>`.\n\n");
         for o in others {
             let [todo, doing, blocked, _] = o.counts;

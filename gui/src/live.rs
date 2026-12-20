@@ -397,11 +397,11 @@ pub fn clone_failure(all: &str) -> CloneFailure {
     let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
     let fail = |title, why: &str, access| CloneFailure { title, why: why.to_string(), access };
     if has(&["Could not resolve host", "Could not resolve hostname", "Network is unreachable", "Connection timed out", "Operation timed out", "Connection refused", "Failed to connect"]) {
-        return fail("The server could not be reached", "Check this Mac's network and the address, then try again.", false);
+        return fail("The server could not be reached", "Check this Mac’s network and the address, then try again.", false);
     }
     if has(&["Host key verification failed", "No RSA host key is known", "REMOTE HOST IDENTIFICATION HAS CHANGED"]) {
         return fail(
-            "This Mac does not trust the server's key",
+            "This Mac does not trust the server’s key",
             "This Mac has not connected to this server over ssh before, or its key changed. Use the https address instead.",
             true,
         );
@@ -6456,7 +6456,7 @@ pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     let mut body = commit_body(body);
     // The readers download nothing, so a partial clone's missing file ends the diff.
     if failed && crate::git::partial_clone(dir) {
-        let note = "Some of this commit's files are not on this Mac. The project is a partial clone, and co:op downloads nothing.";
+        let note = "Some of this commit’s files are not on this Mac. The project is a partial clone, and co:op downloads nothing.";
         body = if body.is_empty() { note.to_string() } else { format!("{body}\n\n{note}") };
     }
     if failed && body.is_empty() {

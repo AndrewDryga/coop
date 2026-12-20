@@ -55,8 +55,11 @@ impl Rule {
             return None;
         }
         let (host, to) = match (&self.to, self.protocol.as_str()) {
+            // text: YAML the rule file holds
             (To::Name(name), "tls") => (name.clone(), format!("domain: \"{name}\"")),
+            // text: YAML the rule file holds
             (To::Range(address, 32), "tcp") => (address.to_string(), format!("cidr: \"{address}/32\"")),
+            // text: YAML the rule file holds
             (To::Service(label), "tcp") => (label.clone(), format!("service: \"{label}\"")),
             _ => return None,
         };
@@ -120,7 +123,7 @@ impl Rule {
                 }
                 None => format!("{address}/{bits}"),
             },
-            To::Service(label) => format!("the project's service {label}"),
+            To::Service(label) => format!("the project’s service {label}"),
             To::Other(text) => text.clone(),
         };
         let ports = match self.ports.as_slice() {
@@ -243,6 +246,7 @@ impl Draft {
             return None;
         }
         Some(Draft {
+            // text: YAML the rule file holds
             head: format!("  - to: {{service: \"{label}\"}}\n    protocol: tcp\n"),
             to: To::Service(label.to_string()),
             protocol: "tcp",
@@ -314,7 +318,7 @@ pub fn checked_preview(doc: &Value, request: &Rule) -> Result<Preview, String> {
             Ok(Preview { digest, added: Some(added), covered_by: Vec::new() })
         }
         (true, None, Some(covered)) if !covered.is_empty() => Ok(Preview { digest, added: None, covered_by: covered }),
-        _ => Err("co:op's preview does not match the rule asked for. Nothing was added.".into()),
+        _ => Err("co:op’s preview does not match the rule asked for. Nothing was added.".into()),
     }
 }
 
@@ -443,7 +447,7 @@ mod tests {
         assert_eq!(rule(json!({"to": {"domain": "repo.hex.pm"}, "protocol": "tls", "ports": [443]})).words(), "TLS to repo.hex.pm on port 443");
         assert_eq!(
             rule(json!({"to": {"service": "worker"}, "protocol": "tcp", "ports": [8080]})).words(),
-            "TCP to the project's service worker on port 8080"
+            "TCP to the project’s service worker on port 8080"
         );
         let planted = rule(json!({"to": {"cidr": "128.0.0.0/1"}, "protocol": "tcp", "ports": [8080, 22, 80, 445, 5432]}));
         assert_eq!(

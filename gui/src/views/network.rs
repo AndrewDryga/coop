@@ -241,7 +241,7 @@ fn host_opens(shell: &Shell, w: &World, r: &Reached) -> Option<HostOpens> {
 fn allowed_by(w: &World, d: &Dest) -> String {
     let line = crate::approve::destination_line(&d.host, &[d.port], &d.proto);
     match w.provider_rules.iter().find(|p| p.matches(&d.host, d.port)) {
-        Some(_) => format!("Allowed for the agent's model provider: {line}"),
+        Some(_) => format!("Allowed for the agent’s model provider: {line}"),
         None if d.group == "Project rules" => format!("Allowed by a project rule: {line}"),
         None => format!("Allowed: {line}"),
     }
@@ -1374,8 +1374,8 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         // What each choice allows, on hover.
         let does = match id {
             "open" => "Allows every site, including private networks.",
-            "offline" => "Blocks all connections, including the agent's provider.",
-            _ => "Only the agent's provider and approved sites.",
+            "offline" => "Blocks all connections, including the agent’s provider.",
+            _ => "Only the agent’s provider and approved sites.",
         };
         segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tooltip(tip(does))).when(enabled && !selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
@@ -1737,7 +1737,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .pb(px(theme::SPACE_20))
         .children(match (&review.settings, reading) {
             (Some(settings), _) => Some(network_settings(&settings.mode, settings.services, settings_lock(&review), cx)),
-            (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project's settings"), cx)),
+            (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project’s settings"), cx)),
             (None, None) => None,
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
@@ -1887,7 +1887,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             match shell.declined.as_ref().map(|r| &r.undo) {
                                 Some(Undo::Removing) => notice(Tone::Info, "Nothing was approved", "Removing the new rules from the project file…"),
                                 Some(Undo::Failed(why)) => notice(Tone::Warn, "Nothing was approved", format!("The request still waits. {why}")),
-                                _ => notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project's files and still waits for approval."),
+                                _ => notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project’s files and still waits for approval."),
                             }
                         } else {
                             notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
@@ -2060,9 +2060,9 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let close = icon_button("close-services", Glyph::Close, "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
     // A fork's preview runs from the fork's folder, so the headline names the fork.
     let headline = match (&session.fork, session.serve().is_some()) {
-        (Some(fork), _) => format!("Start fork {fork}'s dev server"),
-        (None, true) => format!("Start {name}'s dev server"),
-        (None, false) => format!("Start {name}'s services"),
+        (Some(fork), _) => format!("Start fork {fork}’s dev server"),
+        (None, true) => format!("Start {name}’s dev server"),
+        (None, false) => format!("Start {name}’s services"),
     };
     Some(review_frame((label, color), name.clone(), None, close, headline, body, Some(foot)))
 }
@@ -2087,7 +2087,7 @@ fn requested_by(w: &World, project: &str, host: &str) -> Option<String> {
         .find(|s| !s.aside && s.project == project && s.refusals.events.iter().any(|e| e.host == host))?;
     let run = w.runs.iter().find(|r| r.id == source.run)?;
     match w.project(project).and_then(|p| p.find_task(&run.task)).filter(|_| !run.task.is_empty()) {
-        Some(task) => Some(format!("Task \"{}\"", task.title)),
+        Some(task) => Some(format!("Task “{}”", task.title)),
         None => Some(run.title.clone()).filter(|t| !t.is_empty()),
     }
 }
@@ -2167,7 +2167,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         .rounded(px(theme::RADIUS_6))
                         .type_base()
                         .hover(|s| s.bg(theme::wash_hover()))
-                        .tooltip(tip(if on { "Hides this try's details" } else { "Shows this try's details" }))
+                        .tooltip(tip(if on { "Hides this try’s details" } else { "Shows this try’s details" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.blocked_try = if this.blocked_try == Some(i) { None } else { Some(i) };
                             cx.notify();

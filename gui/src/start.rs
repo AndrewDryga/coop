@@ -70,8 +70,8 @@ const REFUSED: &str = "Services were not started";
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
 /// A dev server that went on from an Approve and still ended refused, said from the console.
-pub const ACCESS_STILL_WAITS: &str = "co:op did not start it because its network access is still waiting for approval. co:op's message is in the console.";
-pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op did not start it. Review it again. co:op's message is in the console.";
+pub const ACCESS_STILL_WAITS: &str = "co:op did not start it because its network access is still waiting for approval. co:op’s message is in the console.";
+pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op did not start it. Review it again. co:op’s message is in the console.";
 /// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
 /// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command:
 /// none of them is shown; the window opens the approval panel instead.
@@ -737,17 +737,17 @@ fn parts(doc: &Value) -> Vec<Part> {
             ' ',
             0,
             match text(serve, "egress").as_str() {
-                "open" => "The project's network is open: its boxes reach any site.".into(),
-                "filtered" => "The project's network is filtered: its boxes reach only the sites its rules allow.".into(),
+                "open" => "The project’s network is open: its boxes reach any site.".into(),
+                "filtered" => "The project’s network is filtered: its boxes reach only the sites its rules allow.".into(),
                 "offline" => "The project is offline: its boxes reach no site.".into(),
-                other => format!("The project's network mode is {other}."),
+                other => format!("The project’s network mode is {other}."),
             },
         ));
         rows.push(row(
             ' ',
             0,
             match (flag(serve, "services"), text(serve, "egress").as_str()) {
-                (true, _) => "co:op starts the project's services first.".into(),
+                (true, _) => "co:op starts the project’s services first.".into(),
                 (false, "offline") => "No services start, because the project is offline.".into(),
                 (false, _) => "co:op does not start the services: the box starts the ones its approved rules name.".into(),
             },
@@ -1328,7 +1328,7 @@ mod tests {
             said,
             [
                 "Runs once: a change to its files does not restart it.",
-                "The project's network is filtered: its boxes reach only the sites its rules allow.",
+                "The project’s network is filtered: its boxes reach only the sites its rules allow.",
                 "co:op does not start the services: the box starts the ones its approved rules name.",
             ]
         );
@@ -1339,8 +1339,8 @@ mod tests {
             [
                 "make dev",
                 "Runs again when its files change, and after it stops.",
-                "The project's network is open: its boxes reach any site.",
-                "co:op starts the project's services first.",
+                "The project’s network is open: its boxes reach any site.",
+                "co:op starts the project’s services first.",
             ]
         );
         doc["serve"]["egress"] = "offline".into();

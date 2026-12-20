@@ -35,7 +35,7 @@ fn remove_rule(dir: &str, host: &str, yaml: &str, request: &crate::net_rule::Rul
         serde_json::from_str(&output(dir, &args)?).map_err(|_| "Invalid settings response.".into())
     };
     let doc = run(None)?;
-    let root = std::fs::canonicalize(dir).map_err(|_| "That project's folder is not here any more.")?;
+    let root = std::fs::canonicalize(dir).map_err(|_| crate::ui::PROJECT_GONE)?;
     if doc["project"].as_str().and_then(|p| std::fs::canonicalize(p).ok()).as_ref() != Some(&root) {
         return Err("The recorded checkout and the project folder differ.".into());
     }
@@ -47,7 +47,7 @@ fn remove_rule(dir: &str, host: &str, yaml: &str, request: &crate::net_rule::Rul
     }
     // Every entry it removes is this rule: a file can say the same rule twice.
     if digest.is_empty() || removed.is_empty() || removed.iter().any(|r| r.as_ref() != Some(request)) {
-        return Err("co:op's preview does not match the rule that was added.".into());
+        return Err("co:op’s preview does not match the rule that was added.".into());
     }
     run(Some(digest)).map(|_| ())
 }
@@ -58,7 +58,7 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
         if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
             && doc["causes"].as_array().is_some_and(Vec::is_empty)
         {
-            return Err("This attempt is no longer in the run's history.".into());
+            return Err("This attempt is no longer in the run’s history.".into());
         }
         return Err(failure_of(&out.stdout, &out.stderr));
     }
@@ -117,7 +117,7 @@ fn settings(dir: Option<&str>, draft: &Draft, typed: &str, digest: Option<&str>)
             let json = output(dir, &args)?;
             let doc: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid settings response.")?;
             let path = doc["project"].as_str().ok_or("No checkout in the rule preview.")?;
-            let root = std::fs::canonicalize(dir).map_err(|_| "That project's folder is not here any more.")?;
+            let root = std::fs::canonicalize(dir).map_err(|_| crate::ui::PROJECT_GONE)?;
             if std::fs::canonicalize(path).ok().as_ref() != Some(&root) {
                 return Err("The recorded checkout and the project folder differ.".into());
             }
@@ -177,8 +177,11 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
         return Blocked { host: host.into(), causes, how: "TCP".into(), port: port.or(Some(22)), no_fix, ..Default::default() };
     }
     let yaml = match address {
+        // text: YAML the rule file holds
         Some(_) if host == DEMO_TRIED_SEVERAL && port.is_none() => format!("  - to: {{cidr: \"{host}/32\"}}\n    protocol: tcp\n    ports: [22, 80, 5432]\n"),
+        // text: YAML the rule file holds
         Some(_) => format!("  - to: {{cidr: \"{host}/32\"}}\n    protocol: tcp\n    ports: [{}]\n", port.unwrap_or(5432)),
+        // text: YAML the rule file holds
         None => format!("  - to: {{domain: \"{host}\"}}\n    protocol: tls\n    ports: [{}]\n", port.unwrap_or(443)),
     };
     let fix = BlockedFix { file: ".agent/project.yaml".into(), key: "box.egress_rules".into(), yaml, likely: address.is_none() && port.is_none() };

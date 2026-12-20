@@ -145,11 +145,11 @@ impl Review {
 const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
 const RULES_QUESTION: &str = "Add these rules and approve them for new runs and running editor sessions?";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
-const MCP_QUESTION: &str = "Run these MCP servers in this project's boxes?";
+const MCP_QUESTION: &str = "Run these MCP servers in this project’s boxes?";
 const ALL_QUESTION: &str = "Approve all of the above for this project?";
 /// coop's questions after the yes, in its words.
 const TRUST_QUESTION: &str = "Trust these host keys?";
-const READING_KEYS: &str = "Reading the servers' host keys…";
+const READING_KEYS: &str = "Reading the servers’ host keys…";
 
 impl Session {
     /// Reads the project's review with `coop approve --json` in `dir`, in the background.
@@ -456,7 +456,7 @@ impl Session {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
                     }
                     if review.settings.is_some() && !paste.is_empty() {
-                        review.by_hand.push(format!("If you don't need these services, turn off {} above.", crate::model::PROJECT_SERVICES));
+                        review.by_hand.push(format!("If you don’t need these services, turn off {} above.", crate::model::PROJECT_SERVICES));
                     } else {
                         review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
                     }
@@ -631,7 +631,7 @@ fn host_keys_part(keys: &Value) -> Part {
             Some((known, _)) if known == "new" => rows.push(Row {
                 mark: ' ',
                 depth: 1,
-                text: format!("New to your {KNOWN}: compare them with the fingerprints the server's owner publishes."),
+                text: format!("New to your {KNOWN}: compare them with the fingerprints the server’s owner publishes."),
             }),
             _ => {}
         }
@@ -821,7 +821,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         if now.iter().any(|r| !was.contains(r) && by_address(r)) {
             rows.push(Row { mark: ' ', depth: 0, text: crate::net_rule::ADDRESS_SENTENCE.into() });
         }
-        parts.push(Part { title: "Network rules".into(), legend: "+ new, - removed".into(), rows });
+        parts.push(Part { title: "Network rules".into(), legend: "+ new, − removed".into(), rows });
 
         let secrets = |v: &Value| v.get("secrets").and_then(Value::as_object).cloned().unwrap_or_default();
         let (was, now) = (secrets(before), secrets(after));
@@ -839,7 +839,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
             rows.extend(old.iter().filter(|l| !new.contains(l)).map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
         }
-        parts.push(Part { title: "Secrets".into(), legend: "+ new, - removed".into(), rows });
+        parts.push(Part { title: "Secrets".into(), legend: "+ new, − removed".into(), rows });
 
         let host = |g: &Value| {
             let s = |k: &str| g.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -879,7 +879,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
                 text: "A sign-in opens a whole session: a shell on the server and its network reach (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered too.".into(),
             });
         }
-        parts.push(Part { title: "SSH".into(), legend: "+ new, - removed".into(), rows });
+        parts.push(Part { title: "SSH".into(), legend: "+ new, − removed".into(), rows });
     }
     // The paths as coop prints them for a person, hidden characters written as codes. The raw
     // paths stay unread: they are what coop saves, not what a person should be shown.
@@ -943,7 +943,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         rows.push(Row {
             mark: ' ',
             depth: 0,
-            text: "The MCP servers in your Codex, Grok and Antigravity config are not used in this project's boxes.".into(),
+            text: "The MCP servers in your Codex, Grok and Antigravity config are not used in this project’s boxes.".into(),
         });
     }
     parts.push(Part { title: "MCP servers".into(), legend: "mcp:".into(), rows });
@@ -992,6 +992,7 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         false
     };
     if !wait(&|r| r.loaded) {
+        // text: console output of a probe
         println!("no review within 30 s");
         return 1;
     }
@@ -1024,6 +1025,7 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         // "wait-y": answers after 8 s, time to change the project and see the refusal.
         let answer = match answer.strip_prefix("wait-") {
             Some(rest) => {
+                // text: console output of a probe
                 println!("answering in 8 s");
                 std::thread::sleep(std::time::Duration::from_secs(8));
                 rest
@@ -1398,7 +1400,7 @@ esac
             (0, "db · db-mcp 'a b'".into()),
             (1, "env TOKEN_FILE=/run/t".into()),
             (1, "Skipped: your mcp.json has a server with this name, which runs instead.".into()),
-            (0, "The MCP servers in your Codex, Grok and Antigravity config are not used in this project's boxes.".into()),
+            (0, "The MCP servers in your Codex, Grok and Antigravity config are not used in this project’s boxes.".into()),
         ];
         assert_eq!(rows("MCP servers"), want);
         let session = Session::simulated("p", Some(dependencies(true)));
@@ -1511,7 +1513,7 @@ esac
             trust.parts.iter().find(|p| p.title == "SSH host keys").unwrap().rows.iter().map(|r| (r.mark, r.text.clone())).collect();
         assert_eq!(keys, [
             (' ', "a.example.com:22".to_string()),
-            (' ', "New to your ~/.ssh/known_hosts: compare them with the fingerprints the server's owner publishes.".to_string()),
+            (' ', "New to your ~/.ssh/known_hosts: compare them with the fingerprints the server’s owner publishes.".to_string()),
             (' ', "ED25519  SHA256:new".to_string()),
             (' ', "b.example.com:22".to_string()),
             ('!', "ED25519  SHA256:moved  DIFFERENT from the key in your ~/.ssh/known_hosts (SHA256:old, line 4)".to_string()),

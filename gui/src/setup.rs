@@ -172,7 +172,7 @@ impl Effect {
     pub fn outcome(&self) -> &str {
         match self.kind.as_str() {
             "git_init" => "Git keeps the history of this folder.",
-            "git_config" => "Git runs the project's checks before each commit.",
+            "git_config" => "Git runs the project’s checks before each commit.",
             "settings_file" => "Adds an empty list of agent tools on this Mac.",
             _ => &self.detail,
         }
@@ -219,8 +219,8 @@ impl Purpose {
             Purpose::Instructions => "Instructions and skills for agents".into(),
             Purpose::Check => "A check that runs before each commit".into(),
             Purpose::Tasks => "Task folder".into(),
-            Purpose::Sandbox => "The sandbox's tools".into(),
-            Purpose::Settings => "co:op's settings for this project".into(),
+            Purpose::Sandbox => "The sandbox’s tools".into(),
+            Purpose::Settings => "co:op’s settings for this project".into(),
         }
     }
 
@@ -241,7 +241,7 @@ impl Purpose {
             Purpose::Instructions => "instructions for your agents",
             Purpose::Check => "a check before each commit",
             Purpose::Tasks => "a task folder",
-            Purpose::Sandbox => "the sandbox's tools",
+            Purpose::Sandbox => "the sandbox’s tools",
             Purpose::Settings => "its own settings",
         }
     }
@@ -1048,7 +1048,7 @@ mod tests {
     #[test]
     fn an_effect_reads_as_what_it_does_and_keeps_coop_s_words() {
         let effect = |kind: &str| Effect { kind: kind.into(), detail: "Set core.hooksPath to .githooks".into() };
-        assert_eq!(effect("git_config").outcome(), "Git runs the project's checks before each commit.");
+        assert_eq!(effect("git_config").outcome(), "Git runs the project’s checks before each commit.");
         assert_eq!(effect("settings_file").outcome(), "Adds an empty list of agent tools on this Mac.");
         assert_eq!(effect("something_new").outcome(), "Set core.hooksPath to .githooks", "a kind this app does not know is shown as coop says it");
     }

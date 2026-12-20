@@ -342,9 +342,9 @@ impl Shell {
         };
         let Some((other, queued)) = other else { return };
         if !queued {
-            return self.warn(format!("\"{other}\" is not queued, so a task cannot be placed next to it."), cx);
+            return self.warn(format!("“{other}” is not queued, so a task cannot be placed next to it."), cx);
         }
-        let done = format!("\"{}\" is {} \"{other}\" in the queue", dragged.title, if after { "after" } else { "before" });
+        let done = format!("“{}” is {} “{other}” in the queue", dragged.title, if after { "after" } else { "before" });
         if self.mode == Mode::Demo {
             let (project, id, target) = (dragged.project.clone(), dragged.id.clone(), target.to_string());
             self.demo.update(|w| {
@@ -363,20 +363,20 @@ impl Shell {
     /// A queued task dropped on a fork's row: that fork's loop takes it.
     fn drop_on_fork(&mut self, dragged: &DragRow, fork: &str, running: bool, cx: &mut Context<Self>) {
         if running {
-            return self.warn(format!("Fork {fork}'s loop is running. It can take another task once it stops."), cx);
+            return self.warn(format!("Fork {fork}’s loop is running. It can take another task once it stops."), cx);
         }
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: fork {fork} took \"{}\"", dragged.title), cx);
+            return self.say(format!("Simulated: fork {fork} took “{}”", dragged.title), cx);
         }
         let Some(dir) = self.project_path(&dragged.project) else { return };
         let flags = {
             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(&dragged.project).map(|p| p.pick_flags(&[(dragged.project.clone(), dragged.id.clone())]))
         };
-        let Some(Ok(flags)) = flags else { return self.warn("That task changed. It has to be in this project's Todo column.", cx) };
+        let Some(Ok(flags)) = flags else { return self.warn("That task changed. It has to be in this project’s Todo column.", cx) };
         let argv: Vec<String> = ["coop", "fork", fork, "-d"].into_iter().map(String::from).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {} · {}", dragged.title, dragged.project));
-        self.run_then(dir, argv, format!("Fork {fork} took \"{}\"", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
+        self.run_then(dir, argv, format!("Fork {fork} took “{}”", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
     }
 
     /// A sideways scroll moves through time and an up-down one moves through the rows, wherever
@@ -657,13 +657,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // Each figure: its value, its words, and what its tooltip says.
     let mut shown: Vec<(String, &'static str, &'static str, gpui::Hsla)> = Vec::new();
     if let Some(days) = took.get(took.len() / 2).copied() {
-        shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first step on a task to its last, for the tasks finished in view.", theme::text()));
+        shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent’s first step on a task to its last, for the tasks finished in view.", theme::text()));
     }
     if recorded > 0 {
         shown.push((format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text()));
     }
     if recorded > 0 && spent > 0.0 {
-        shown.push((format!("${:.2}", spent / recorded as f32), "a task", "What the agents' steps cost per finished task in view.", theme::text()));
+        shown.push((format!("${:.2}", spent / recorded as f32), "a task", "What the agents’ steps cost per finished task in view.", theme::text()));
     }
     if let Some(end) = queue_end {
         shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
@@ -1305,7 +1305,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             |(k, &(state, a, b))| {
                                 let (from, to) = (x(a).clamp(-12., width + 12.), x(b).clamp(-12., width + 12.));
                                 let title = format!("{} · {}", state.label(), duration(b - a));
-                                let when = format!("{} – {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) });
+                                let when = format!("{}\u{a0}– {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) });
                                 let kept = span_rest.iter().filter(|f| !matches!(f, Fact::Pair(l, _) if l == state.label())).cloned().collect();
                                 div()
                                     .id(("task-period", i * 65536 + k))
@@ -1672,11 +1672,11 @@ pub fn range_controls(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(theme::SPACE_2))
                 .child(
-                    icon_button_if("timeline-zoom-out", Glyph::Less, "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
+                    icon_button_if("timeline-zoom-out", Glyph::Less, "Zooms out\u{a0}\u{a0}⌘\u{a0}scroll or pinch", less, "Zoomed out as far as the chart goes")
                         .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
                 )
                 .child(
-                    icon_button_if("timeline-zoom-in", Glyph::Add, "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
+                    icon_button_if("timeline-zoom-in", Glyph::Add, "Zooms in\u{a0}\u{a0}⌘\u{a0}scroll or pinch", more, "Zoomed in as far as the chart goes")
                         .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
                 ),
         )
@@ -1792,6 +1792,7 @@ fn a_queued_task_starts_when_it_can_and_the_estimate_ignores_the_zoom() {
         let bar = |id: &str| bars.iter().find(|i| i.t.id == id).unwrap();
         assert_eq!(bars.iter().map(|i| i.t.id.as_str()).collect::<Vec<_>>(), ["first", "second", "third", "timed", "host"]);
         assert_eq!((bar("first").begin, bar("second").begin), (from, from), "ready tasks start together");
+        // text: a test's message
         assert_eq!(bar("third").begin, bar("first").end + gap * 2.5, "a dependent starts after its dependency's bar");
         assert_eq!(bar("first").end, from + slot);
         assert_eq!(bar("timed").begin, day_frac(at), "a timed task starts at its time");

@@ -42,7 +42,7 @@ glyphs! {
     Overview => "overview", "The Overview page.";
     NeedsYou => "tray", "Needs you: what waits for a person.";
     Tasks => "tasks", "Tasks.";
-    TaskClosed => "task-closed", "A task a commit closed, on the commit's row.";
+    TaskClosed => "task-closed", "A task a commit closed, on the commit’s row.";
     Diff => "diff", "Changes to review.";
     Network => "network", "The network.";
     Unattributed => "circle-dashed", "Traffic no rule or run accounts for.";
@@ -50,7 +50,7 @@ glyphs! {
     Accounts => "accounts", "Accounts.";
     AllProjects => "layers", "All projects.";
     Preset => "blocks", "A preset of agents.";
-    NativeRole => "corner-down-right", "A native role: a subagent inside the lead's own CLI.";
+    NativeRole => "corner-down-right", "A native role: a subagent inside the lead’s own CLI.";
     PullRequest => "pull-request", "An open pull request.";
     PullRequestClosed => "pull-request-closed", "A closed pull request.";
     Branch => "branch", "A branch or worktree.";
@@ -65,11 +65,11 @@ glyphs! {
     Console => "terminal", "The console, a command.";
     Background => "activity", "Background work: what the app runs on its own.";
     Loop => "loop-track", "A loop run.";
-    Run => "box-run", "A plain run in a box: `coop run`, or a task's run.";
+    Run => "box-run", "A plain run in a box: `coop run`, or a task’s run.";
     Editor => "editor", "An editor session.";
     Agent => "bot", "An agent.";
     SuperAgent => "super-agent", "The Super Agent: the agent that sees the others.";
-    Rules => "shield-rules", "Rules that protect: the network rules, a box's limits.";
+    Rules => "shield-rules", "Rules that protect: the network rules, a box’s limits.";
     Memory => "chip", "Memory.";
     Bolt => "bolt", "A startup step.";
     Value => "banknote", "What the work is worth at API prices.";
@@ -106,7 +106,7 @@ glyphs! {
     Wrap => "wrap", "Wraps long lines.";
     Sidebar => "sidebar", "Shows or hides a side list.";
     Maximize => "maximize", "Covers the page.";
-    Minimize => "minimize", "Returns to the drawer's size.";
+    Minimize => "minimize", "Returns to the drawer’s size.";
     Dock => "panel-bottom-close", "Collapses a drawer to its tab below.";
     // Directions
     OpensBelow => "chevron-down", "Opens below: a menu, an open fold.";
@@ -304,7 +304,7 @@ pub fn elements(drawn: Drawn) -> Vec<Element> {
         let (kind, rest) = tag.split_once(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or((tag, ""));
         let rest = format!(" {rest}");
         let attr = |name: &str| {
-            let key = format!(" {name}=\"");
+            let key = format!(" {name}=\""); // text: an SVG attribute
             let from = rest.find(&key)? + key.len();
             rest[from..].split('"').next().map(str::to_string)
         };

@@ -503,7 +503,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .text_color(theme::muted());
     if files {
         for (back, icon, label, last) in
-            [(true, Glyph::Left, "Shows the previous file", "This is the first file"), (false, Glyph::Right, "Shows the next file  ⇧⌘U", "This is the last file")]
+            [(true, Glyph::Left, "Shows the previous file", "This is the first file"), (false, Glyph::Right, "Shows the next file\u{a0}\u{a0}⇧⌘U", "This is the last file")]
         {
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             let why = if c.composing() { FINISH_COMMENT } else { last };

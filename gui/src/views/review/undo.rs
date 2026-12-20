@@ -42,7 +42,7 @@ impl Shell {
             change_of(&world, project, sha)
         };
         let Some((subject, commits, closed)) = change else {
-            return self.warn("That commit is not in the project's history any more.", cx);
+            return self.warn("That commit is not in the project’s history any more.", cx);
         };
         let argv = undo_task(&subject, &commits, &closed);
         if self.mode == Mode::Demo {
@@ -51,7 +51,7 @@ impl Shell {
             return self.run_task(project, &id, true, cx);
         }
         let Some(dir) = self.project_path(project) else {
-            return self.warn("That project's folder is not here any more.", cx);
+            return self.warn(crate::ui::PROJECT_GONE, cx);
         };
         let (shared, at, project) = (self.live.clone(), dir.clone(), project.to_string());
         self.say("Adding the task that undoes the change…", cx);
