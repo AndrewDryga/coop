@@ -1252,6 +1252,14 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let shown = Shown { path: s.open_file.as_deref(), rows: s.open_rows(), scroll: &s.scroll, unfolded: &s.unfolded };
     let press = (Shell::setup_show_file as fn(&mut Shell, &str, &mut Context<Shell>), Shell::setup_toggle_group as fn(&mut Shell, setup::Purpose, &mut Context<Shell>));
     let viewer = change_viewer(shell, "setup-content", plan, shown, press, cx);
+    // With no file open the list is the whole panel, as tall as its rows up to the diff's height.
+    let tall = match &s.open_file {
+        Some(_) => 380.,
+        None => {
+            let files: usize = plan.groups().iter().filter(|(p, _)| s.unfolded.contains(p)).map(|(_, files)| files.len()).sum();
+            (plan.groups().len() as f32 * GROUP_ROW + files as f32 * theme::HEIGHT_REGULAR + 2. * theme::SPACE_6 + 2.).min(380.)
+        }
+    };
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
         let mark = agent_icon(&agent, RunKind::Run, theme::ICON_SM, if on { theme::cyan() } else { theme::muted() });
@@ -1276,14 +1284,16 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         toggle_chip(("setup-service", i), label, None, on, theme::cyan())
             .on_click(cx.listener(move |this, _, _, cx| this.setup_toggle_service(&service, cx)))
     });
+    let checked = plan.groups().iter().any(|(p, _)| *p == setup::Purpose::Check);
+    let effects: Vec<&setup::Effect> = plan.effects.iter().filter(|e| !(checked && e.kind == "git_config")).collect();
+    // What a choice is for is in its label's tooltip: the chips say enough by themselves.
     let choice = |label: &'static str, hint: &'static str, chips: Vec<AnyElement>| {
         div()
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(div().w(px(84.)).flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
-            .child(div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(chips))
-            .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).child(hint))
+            .child(div().id(label).w(px(84.)).flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).tooltip(tip(hint)).child(label))
+            .child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(theme::SPACE_6)).children(chips))
     };
     Some(
         div()
@@ -1297,8 +1307,8 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .flex()
                     .flex_col()
                     .gap(px(theme::SPACE_12))
-                    // What setup adds, in plain words, before any choice or file.
-                    .child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary()))
+                    // The groups below say what setup adds. A plan that changes no file says so here.
+                    .when(plan.groups().is_empty(), |d| d.child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary())))
                     .child(choice(
                         "Agents",
                         "Each gets its own instructions and skills folder.",
@@ -1309,27 +1319,24 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         "Databases and helpers your agents can start. Turn off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
-                    .child(div().type_base().text_color(theme::body())
-                        .child("co:op saves the files it writes to the project’s history. Files you already edited stay as they are."))
                     .when_some(s.build_offer(), |d, (_, pins)| {
                         d.child(div().type_base().text_color(theme::body())
                             .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
                             .child(div().font_family(MONO).type_sm().child(pins.trim_end().to_string()))
                     })
-                    // What changes outside the files, as what it does; coop's words, with the paths
-                    // and settings, are in the tooltip.
-                    .children((!plan.effects.is_empty()).then(|| {
-                        div().pt(px(theme::SPACE_4)).flex().flex_col().gap(px(theme::SPACE_4)).children(plan.effects.iter().enumerate().map(|(i, e)| {
-                            div()
-                                .id(("setup-effect", i))
-                                .flex()
-                                .gap(px(theme::SPACE_8))
-                                .type_base()
-                                .text_color(theme::body())
-                                .tooltip(tip(e.detail.clone()))
-                                .child(div().text_color(theme::muted()).child("+"))
-                                .child(e.outcome().to_string())
-                        }))
+                    // A change outside the files that no group below already states, as what it
+                    // does; coop's words, with the paths and settings, are in the tooltip. The commit
+                    // check's Git setting is stated by its group.
+                    .children(effects.iter().enumerate().map(|(i, e)| {
+                        div()
+                            .id(("setup-effect", i))
+                            .flex()
+                            .gap(px(theme::SPACE_8))
+                            .type_base()
+                            .text_color(theme::body())
+                            .tooltip(tip(e.detail.clone()))
+                            .child(div().text_color(theme::muted()).child("+"))
+                            .child(e.outcome().to_string())
                     })),
             )
             // What the box cannot build has its own line in the list above.
@@ -1341,7 +1348,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .filter(|(title, _)| !(plan.instructions.is_some() && title == "co:op kept your AGENTS.md"))
                     .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
             )
-            .child(viewer.h(px(380.))),
+            .child(viewer.h(px(tall))),
     )
 }
 
@@ -1354,8 +1361,8 @@ struct Shown<'a> {
     unfolded: &'a std::collections::BTreeSet<setup::Purpose>,
 }
 
-/// A plan's files, folded under what they are for, beside the change of the one that is open, or
-/// what each group is for while no file is. The setup review and the tool fix's review both show
+/// A plan's files, folded under what they are for, beside the change of the one that is open. While
+/// no file is open the list is the whole panel and each group says what it is for. The setup review and the tool fix's review both show
 /// their files with it. `id` names this viewer's content; its list and rows take their ids from
 /// it. `pick` opens the file pressed in the list, and `fold` folds or unfolds a group.
 fn change_viewer(
@@ -1367,27 +1374,42 @@ fn change_viewer(
     cx: &mut Context<Shell>,
 ) -> Div {
     let Shown { path: open, rows, scroll, unfolded } = shown;
+    // No file is open: the list is the whole panel, and each group says what it is for.
+    let wide = open.is_none();
     let groups = plan.groups();
     let agents = plan.agents.len();
     let mut items: Vec<AnyElement> = Vec::new();
     for (g, (purpose, files)) in groups.iter().enumerate() {
         let purpose = *purpose;
         let unfold = unfolded.contains(&purpose) || files.iter().any(|c| open == Some(c.path.as_str()));
+        let title = div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(purpose.title(agents));
         items.push(
             action(SharedString::from(format!("{id}-group-{g}")))
-                .h(px(theme::HEIGHT_REGULAR))
+                .h(px(if wide { GROUP_ROW } else { theme::HEIGHT_REGULAR }))
+                .flex_none()
                 .mx(px(theme::SPACE_6))
                 .px(px(theme::SPACE_8))
                 .flex()
                 .items_center()
-                .gap(px(theme::SPACE_6))
+                .gap(px(if wide { theme::SPACE_8 } else { theme::SPACE_6 }))
                 .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::wash_hover()))
                 .type_sm()
                 .tooltip(tip(if unfold { "Collapse these files" } else { "Expand these files" }))
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
                 .child(icon(if unfold { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
-                .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(purpose.title(agents)))
+                .map(|d| match wide {
+                    true => d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(title.type_base())
+                            .child(div().min_w_0().text_color(theme::muted()).clipped(purpose.says())),
+                    ),
+                    false => d.child(title.flex_1()),
+                })
                 .child(div().flex_none().text_color(theme::muted()).child(setup::count(files.len(), "file")))
                 .into_any_element(),
         );
@@ -1409,6 +1431,7 @@ fn change_viewer(
             items.push(
                 action(SharedString::from(format!("{id}-file-{g}-{i}")))
                     .h(px(theme::HEIGHT_REGULAR))
+                    .flex_none()
                     .mx(px(theme::SPACE_6))
                     .pl(px(theme::SPACE_28))
                     .pr(px(theme::SPACE_8))
@@ -1446,12 +1469,9 @@ fn change_viewer(
     }
     let list = div()
         .id(SharedString::from(format!("{id}-files")))
-        .w(px(330.))
-        .flex_none()
+        .map(|d| if wide { d.flex_1().min_w_0() } else { d.w(px(330.)).flex_none().border_r_1().border_color(theme::rule()) })
         .h_full()
         .overflow_y_scroll()
-        .border_r_1()
-        .border_color(theme::rule())
         .py(px(theme::SPACE_6))
         .flex()
         .flex_col()
@@ -1464,33 +1484,13 @@ fn change_viewer(
         Some(c) if c.after.is_none() => empty("This file is not text", &c.path).into_any_element(),
         Some(_) if !rows.is_empty() => diff_content(shell, id, rows, scroll, cx).into_any_element(),
         Some(_) => empty("Choose a file", "").into_any_element(),
-        // No file is open: what each group is for, so nothing technical shows before a press.
-        None => div()
-            .id(SharedString::from(format!("{id}-groups")))
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(theme::SPACE_20))
-            .py(px(theme::SPACE_16))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_12))
-            .children(groups.iter().map(|(purpose, files)| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .type_base()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::text())
-                            .child(format!("{} · {}", purpose.title(agents), setup::count(files.len(), "file"))),
-                    )
-                    .child(div().type_sm().text_color(theme::body()).child(purpose.says()))
-            }))
-            .into_any_element(),
+        None => return panel().overflow_hidden().flex().child(list),
     };
     panel().overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))
 }
+
+/// How tall a group's row is while no file is open: its name over what it is for.
+const GROUP_ROW: f32 = 48.;
 
 /// One line of a file's content, drawn as the review page draws a diff line.
 fn line(r: &DiffRow) -> AnyElement {
@@ -1671,11 +1671,6 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             },
         ))
         .child(div().flex_1())
-        // The page's title scrolls away under the files. What they are written to stays in view.
-        .when(s.reviewing && matches!(step, Step::Write), |d| {
-            let to = format!("To {}", s.name);
-            d.child(div().min_w_0().type_base().text_color(theme::muted()).clipped(to))
-        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
             d.child(HERO.button("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
