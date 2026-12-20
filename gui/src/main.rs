@@ -184,13 +184,13 @@ fn window_keys() -> Vec<KeyBinding> {
         // Cmd and Return, so it also works from the answer field, where Return starts a new line.
         KeyBinding::new("cmd-enter", SendOrApprove, None),
         KeyBinding::new("cmd-o", OpenProject, None),
-        KeyBinding::new("cmd-1", GoOverview, None),
-        KeyBinding::new("cmd-2", GoNeeds, None),
-        KeyBinding::new("cmd-3", GoTasks, None),
-        KeyBinding::new("cmd-4", GoReview, None),
-        KeyBinding::new("cmd-5", GoNetwork, None),
-        KeyBinding::new("cmd-6", GoBoxes, None),
-        KeyBinding::new("cmd-7", GoAccounts, None),
+        KeyBinding::new("alt-cmd-1", GoOverview, None),
+        KeyBinding::new("alt-cmd-2", GoNeeds, None),
+        KeyBinding::new("alt-cmd-3", GoTasks, None),
+        KeyBinding::new("alt-cmd-4", GoReview, None),
+        KeyBinding::new("alt-cmd-5", GoNetwork, None),
+        KeyBinding::new("alt-cmd-6", GoBoxes, None),
+        KeyBinding::new("alt-cmd-7", GoAccounts, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-\\", ToggleList, None),
         KeyBinding::new("cmd-]", GoForward, None),
@@ -600,7 +600,7 @@ OPTIONS
                     the window, for real, and print what was printed
 
 KEYS
-  cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
+  alt-cmd-1 to 7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the Super Agent
   cmd-,             settings

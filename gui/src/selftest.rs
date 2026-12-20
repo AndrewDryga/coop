@@ -467,23 +467,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("removing the selected worktree returns to its parent", restored.unwrap_or(false) && names(cx) == before);
         let _ = window.update(cx, |shell, _, cx| shell.set_scope(None, None, cx));
     }
-    key(cx, "cmd-1");
+    key(cx, "alt-cmd-1");
     press_drawn(cx, "tile-shipped").await;
     check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
-    key(cx, "cmd-1");
+    key(cx, "alt-cmd-1");
     press_drawn(cx, "limit line 0").await;
     snap(cx, "limit-row");
     check("an account's limit on the Overview opens the Accounts page", state(cx).0 == Page::Accounts);
-    key(cx, "cmd-1");
-    check("cmd-1 returns to the Overview", state(cx).0 == Page::Overview);
+    key(cx, "alt-cmd-1");
+    check("Option-Command-1 returns to the Overview", state(cx).0 == Page::Overview);
     // A long list keeps the rows it drew across a change of page, as it keeps its scroll place.
     let _ = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 37, 100));
-    key(cx, "cmd-3");
-    key(cx, "cmd-1");
+    key(cx, "alt-cmd-3");
+    key(cx, "alt-cmd-1");
     let rows = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 10, 100)).unwrap_or(0);
     check("a list keeps its drawn rows across a change of page", rows == 37);
-    key(cx, "cmd-3");
-    key(cx, "cmd-4");
+    key(cx, "alt-cmd-3");
+    key(cx, "alt-cmd-4");
     key(cx, "cmd-[");
     check("cmd-[ goes back to the page before", state(cx).0 == Page::Tasks);
     key(cx, "cmd-]");
@@ -2015,7 +2015,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let kept = window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).len()).unwrap_or(1);
     check("closing the task drops the fields that held its text", kept == 0);
     check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
-    key(cx, "cmd-1");
+    key(cx, "alt-cmd-1");
     press_drawn(cx, "rail project atlas-api").await;
     check("a click on a project narrows to it", scope(cx).project.as_deref() == Some("atlas-api") && scope(cx).run.is_none());
     press_drawn(cx, "rail agent a41c").await;
@@ -2278,7 +2278,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         pinned && activity(cx).is_none() && window.update(cx, |s, _, _| s.record.as_ref().is_some_and(|r| r.1 == "c2d8")).unwrap_or(false),
     );
     key(cx, "escape");
-    key(cx, "cmd-6");
+    key(cx, "alt-cmd-6");
     check("cmd-6 opens Boxes", state(cx).0 == Page::Boxes);
     // Boxes: coop's helpers are folded, a click opens a log, and a project's
     // services stop and start.
@@ -2726,7 +2726,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     let _ = window.update(cx, |shell, _, cx| shell.set_scope(scope.0, scope.1, cx));
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
-    key(cx, "cmd-4");
+    key(cx, "alt-cmd-4");
     let review = window
         .update(cx, |shell, _, _| {
             (shell.page, shell.landing.clone(), shell.review.as_ref().map(|r| (r.commits.len(), r.diff.rows.len())).unwrap_or((0, 0)))
@@ -3822,8 +3822,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.send_answer(cx);
     });
     check("after the last answer the panel closes", blocked(cx) + 2 == before_answer && (open_now(cx).is_none() || blocked(cx) > 0));
-    key(cx, "cmd-1");
-    check("cmd-1 opens Overview", state(cx).0 == Page::Overview);
+    key(cx, "alt-cmd-1");
+    check("Option-Command-1 opens Overview", state(cx).0 == Page::Overview);
 
     // Point at a blocked attempt on the throughput chart. The chart scrolls with the clock, its
     // 90 s across the chart's width, and a mark counts as pointed at within 7 px: under load a
