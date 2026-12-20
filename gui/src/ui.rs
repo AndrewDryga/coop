@@ -9487,26 +9487,19 @@ impl Shell {
     /// reason: the image is missing and its files are the ones the person approved. A project an
     /// agent or loop runs in waits, and so does one whose background build already ran.
     fn boxes_to_build(&self, w: &World) -> Vec<(String, String, String)> {
-        w.projects
-            .iter()
-            .filter(|p| !w.runs.iter().any(|r| r.project == p.name))
-            .filter_map(|p| p.box_build.as_ref().filter(|b| b.automatic()).map(|b| (p.name.clone(), p.path.clone(), b.reason.clone())))
-            .filter(|(_, dir, reason)| !self.box_tried.contains(&(dir.clone(), reason.clone())))
-            .collect()
+        boxes_to_build(w, &self.box_tried)
     }
 
     /// While the window is in the background, builds the boxes that need no review, one at a
     /// time. Never the explicit build: that one approves files and takes a press.
     fn build_waiting_boxes(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Live || self.focused || self.setup.is_some() || !self.preferences.build_idle || self.box_building() {
+        if self.mode != Mode::Live || self.setup.is_some() {
             return;
         }
+        let at_rest = !self.focused && self.preferences.build_idle && !self.box_building();
         let next = {
             let Ok(world) = self.live.world.try_lock() else { return };
-            if !world.listed || world.runtime_down {
-                return;
-            }
-            self.boxes_to_build(&world).into_iter().next()
+            background_build(&world, at_rest, &self.box_tried)
         };
         let Some((project, dir, reason)) = next else { return };
         self.box_tried.insert((dir.clone(), reason));
@@ -12158,6 +12151,27 @@ fn running_segment(width: f32, color: Hsla, moves: bool) -> Svg {
     })
 }
 
+/// The projects whose box coop builds with no review, in list order, as (name, folder, coop's
+/// reason). Not a project an agent or loop runs in, and not one already tried for that reason.
+fn boxes_to_build(w: &World, tried: &std::collections::HashSet<(String, String)>) -> Vec<(String, String, String)> {
+    w.projects
+        .iter()
+        .filter(|p| !w.runs.iter().any(|r| r.project == p.name))
+        .filter_map(|p| p.box_build.as_ref().filter(|b| b.automatic()).map(|b| (p.name.clone(), p.path.clone(), b.reason.clone())))
+        .filter(|(_, dir, reason)| !tried.contains(&(dir.clone(), reason.clone())))
+        .collect()
+}
+
+/// The one box to build in the background now, if any. `at_rest`: the window is not the active
+/// one, the setting is on and no box build runs. Nothing while the projects are not listed yet or
+/// the container runtime is down.
+fn background_build(w: &World, at_rest: bool, tried: &std::collections::HashSet<(String, String)>) -> Option<(String, String, String)> {
+    if !at_rest || !w.listed || w.runtime_down {
+        return None;
+    }
+    boxes_to_build(w, tried).into_iter().next()
+}
+
 /// Whether `file` sits under one of `roots` by its path and still does once links are followed.
 fn link_inside_a_root(file: &std::path::Path, roots: &[String]) -> bool {
     roots.iter().filter(|root| !root.is_empty() && file.starts_with(root)).any(|root| crate::markdown::stays_inside(file, std::path::Path::new(root)))
@@ -13199,6 +13213,52 @@ mod rail_tests {
 
     /// After setup the app opens the setup task it filed: the newest todo task with its title,
     /// and nothing while the queue has not been read with it yet.
+
+    #[test]
+    fn a_background_build_takes_one_approved_box_at_rest_and_never_an_unapproved_one() {
+        let build = |command: &[&str], approved: bool, refused: bool| {
+            Some(crate::model::BoxBuild { reason: "The box image is missing.".into(), command: command.iter().map(|s| s.to_string()).collect(), refused, approved })
+        };
+        let project = |name: &str, box_build| Project { name: name.into(), path: format!("/p/{name}"), box_build, ..Default::default() };
+        let mut w = World {
+            listed: true,
+            projects: vec![
+                // Files nobody approved: the explicit build, which only a press starts.
+                project("unreviewed", build(&["coop", "build", "--egress", "filtered"], false, false)),
+                // coop refused its files.
+                project("refused", build(&["coop", "build", "--approved-only"], true, true)),
+                // Approved, but status names another command: not the fixed one.
+                project("odd", build(&["coop", "build", "--approved-only", "--egress", "open"], true, false)),
+                // A loop runs here.
+                project("p", build(&["coop", "build", "--approved-only"], true, false)),
+                project("first", build(&["coop", "build", "--approved-only"], true, false)),
+                project("second", build(&["coop", "build", "--approved-only"], true, false)),
+                project("built", None),
+            ],
+            ..Default::default()
+        };
+        w.runs.push(run("r1", RunKind::Loop, "loop", ""));
+        let mut tried = std::collections::HashSet::new();
+        let name = |next: Option<(String, String, String)>| next.map(|n| n.0);
+        // The window is active, the setting is off or a build runs: nothing starts.
+        assert_eq!(name(background_build(&w, false, &tried)), None);
+        // At rest: one box, the first approved one in list order.
+        assert_eq!(name(background_build(&w, true, &tried)).as_deref(), Some("first"));
+        // Tried for this reason: the next one, then none. A failed build is not started again.
+        tried.insert(("/p/first".to_string(), "The box image is missing.".to_string()));
+        assert_eq!(name(background_build(&w, true, &tried)).as_deref(), Some("second"));
+        tried.insert(("/p/second".to_string(), "The box image is missing.".to_string()));
+        assert_eq!(name(background_build(&w, true, &tried)), None);
+        // coop gives another reason: it is tried again.
+        w.projects[4].box_build.as_mut().unwrap().reason = "The box image is older than co:op.".into();
+        assert_eq!(name(background_build(&w, true, &tried)).as_deref(), Some("first"));
+        // Not before the projects are listed, and not while the runtime is down.
+        w.listed = false;
+        assert_eq!(name(background_build(&w, true, &tried)), None);
+        w.listed = true;
+        w.runtime_down = true;
+        assert_eq!(name(background_build(&w, true, &tried)), None);
+    }
     #[test]
     fn the_task_setup_filed_is_found_by_its_title_once_it_is_queued() {
         let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
