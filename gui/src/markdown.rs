@@ -452,13 +452,22 @@ thread_local! {
 fn named_folders(text: &str, base: &Path) -> Vec<std::path::PathBuf> {
     let plain = |c: char| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@');
     let mut found: Vec<std::path::PathBuf> = Vec::new();
+    // Each word is looked up on disk once, and a long message stops being read after 256 of them.
+    let mut looked = std::collections::HashSet::new();
     for word in text.split(|c: char| !plain(c)) {
         let word = word.trim_start_matches("./").trim_end_matches(['/', '.']);
         if word.len() < 3 || word.len() > 240 || !word.contains('/') || word.starts_with('/') || word.split('/').any(|p| p == ".." || p.is_empty()) {
             continue;
         }
+        if found.len() >= 16 || looked.len() >= 256 {
+            break;
+        }
+        if !looked.insert(word) {
+            continue;
+        }
         let folder = base.join(word);
-        if !found.contains(&folder) && found.len() < 16 && folder.is_dir() {
+        // A link that leads out of the project is not a folder of the project.
+        if folder.is_dir() && stays_inside(&folder, base) {
             found.push(folder);
         }
     }
@@ -1139,7 +1148,9 @@ fn file_ref(text: &str, base: Option<&Path>) -> Option<String> {
     // As written from the project folder, else a bare name in a folder the message names.
     let direct = Some(base.join(path)).filter(|file| is_file(file));
     let file = direct.or_else(|| {
-        (!path.contains('/')).then(|| FOLDERS.with_borrow(|folders| folders.iter().map(|f| f.join(path)).find(|file| is_file(file)))).flatten()
+        (!path.contains('/'))
+            .then(|| FOLDERS.with_borrow(|folders| folders.iter().map(|f| f.join(path)).find(|file| is_file(file) && stays_inside(file, base))))
+            .flatten()
     })?;
     if !stays_inside(&file, base) {
         return None;
