@@ -240,11 +240,51 @@ pub struct Mark {
     pub hot: bool,
 }
 
-/// Lines over the last `window_s` seconds, scrolling left as time passes.
+/// Seconds without a sample after which a held time chart steps on without one.
+const QUIET: f64 = 4.0;
+
+/// The time at a time chart's right edge, `end` for `time_chart`.
 ///
-/// `lag` is how far behind the clock the right edge sits. It must exceed the
-/// sampling interval, so the newest stretch of line is always between two
-/// known samples and never jumps when the next one arrives.
+/// Moving, it sits `lag` behind the clock. `lag` must exceed the sampling interval, so the
+/// newest stretch of line is always between two known samples and never jumps when the next one
+/// arrives. Held still (`still()`), the edge sits on the newest sample instead, so the chart moves
+/// when data arrives and not with the clock. With no sample for `QUIET` seconds it steps on in
+/// whole `QUIET`s, so a series that stopped still shows its gap.
+pub fn time_edge(newest: Option<f64>, lag: f64) -> f64 {
+    edge_at(now(), newest, lag, still())
+}
+
+fn edge_at(clock: f64, newest: Option<f64>, lag: f64, held: bool) -> f64 {
+    let edge = clock - lag;
+    match newest {
+        _ if !held => edge,
+        Some(t) if edge - t < QUIET => t,
+        _ => (edge / QUIET).floor() * QUIET,
+    }
+}
+
+#[cfg(test)]
+mod edge_tests {
+    use super::edge_at;
+
+    #[test]
+    fn a_held_chart_moves_with_its_data_not_with_the_clock() {
+        // Moving, the edge trails the clock.
+        assert_eq!(edge_at(100.0, Some(99.0), 2.0, false), 98.0);
+        assert_eq!(edge_at(100.5, Some(99.0), 2.0, false), 98.5);
+        // Held, it sits on the newest sample while the clock runs on, and moves when one arrives.
+        assert_eq!(edge_at(100.0, Some(99.0), 2.0, true), 99.0);
+        assert_eq!(edge_at(102.5, Some(99.0), 2.0, true), 99.0);
+        assert_eq!(edge_at(102.5, Some(101.0), 2.0, true), 101.0);
+        // With samples stopped, it steps in whole QUIET seconds, never back past the last sample.
+        assert_eq!(edge_at(110.0, Some(99.0), 2.0, true), 108.0);
+        assert_eq!(edge_at(111.0, Some(99.0), 2.0, true), 108.0);
+        assert_eq!(edge_at(110.0, None, 2.0, true), 108.0);
+        assert!(edge_at(105.0, Some(99.0), 2.0, true) >= 99.0);
+    }
+}
+
+/// Lines over `window_s` seconds up to `end` (`time_edge`), scrolling left as time passes.
 ///
 /// `place` receives where the chart was drawn, so the page can tell which
 /// mark the pointer is on.
@@ -252,7 +292,7 @@ pub fn time_chart(
     lines: Vec<Line>,
     marks: Vec<Mark>,
     window_s: f64,
-    lag: f64,
+    end: f64,
     max: f32,
     rules: usize,
     place: Rc<Cell<Bounds<Pixels>>>,
@@ -267,7 +307,6 @@ pub fn time_chart(
                 let c = if i == rules { theme::white(0.10) } else { theme::white(0.045) }; // wash: a chart's baseline and its grid lines
                 window.paint_quad(fill(Bounds { origin: pt(x0, y.round()), size: size(px(w), px(1.0)) }, c));
             }
-            let end = now() - lag;
             let start = end - window_s;
             let max = max.max(1e-3);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {

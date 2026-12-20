@@ -129,7 +129,8 @@ The pulse (`charts::pulse`) stays for running things with no icon of their own: 
 a tab, a status word, an agent shown by its company mark. `glyph::tests::every_motion_has_a_still_form_of_its_own`
 fails when a moving glyph's still form is its resting picture, and the self-test holds two frames
 500 ms apart equal under Reduce Motion on the Overview: the sidebar's marks and the Running list's
-kind marks, each column the full height. It holds the simulated data still for those frames,
+kind marks, each column the full height, and the Network chart, whose right edge sits on the newest
+sample while held (`charts::time_edge`). It holds the simulated data still for those frames,
 because a simulation step changes a running row's newest action, which is new data, not motion.
 
 Signed and not signed are words with a status dot, not a glyph. A tile or a heading whose words
@@ -221,3 +222,6 @@ variant for its meaning.
   motion; the timing source check landed; transitions were decided against. The network rule's
   states are the three glyphs Rules, ApprovalWaits and Blocked, all on the sheet: no further
   drawing.
+- 2026-12-20 — the Network chart under Reduce Motion (task 2026-12-20-desktop-hold-the-overview-s-network-chart-still):
+  its right edge sat `lag` behind the clock; held, it now sits on the newest sample, and the
+  self-test compares the chart's own box.

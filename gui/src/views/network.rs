@@ -478,8 +478,11 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         // The traffic of the last 30 seconds, in its own slot beside the figure. A host with none
         // has no chart, and its name takes the slot.
         let activity = (!blocked && !r.unused).then(|| {
-            let samples = r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist);
-            host_activity(samples, now_t)
+            let samples: Vec<&Series> =
+                r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist).collect();
+            // Held still, the seconds move with the samples, not with the clock.
+            let newest = samples.iter().filter_map(|s| s.pts.back()).map(|p| p.0).reduce(f64::max);
+            host_activity(samples.into_iter(), charts::time_edge(newest, 0.0))
         });
         let chart = activity.filter(|a| a.iter().any(|&v| v > 0.)).map(|a| div().child(charts::backdrop(a, theme::cyan()).size_full()));
         let chart_shown = chart.is_some();

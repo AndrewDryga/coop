@@ -2832,7 +2832,7 @@ fn blocked_mark(shell: &Shell) -> Option<gpui::Point<gpui::Pixels>> {
     let world = shell.shared().world.lock().ok()?;
     let traffic = world.throughput(&shell.scope);
     let window_s = if shell.page == Page::Network { 120.0 } else { 90.0 };
-    let end = model::now() - traffic.lag;
+    let end = charts::time_edge(traffic.newest(), traffic.lag);
     let start = end - window_s;
     let event = world
         .net

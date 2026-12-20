@@ -254,21 +254,24 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("the repaint timer runs", ticks >= 5);
     // Under Reduce Motion every mark drawn from the clock holds still: two frames half a second
     // apart on the Overview, with agents at work, draw the sidebar's marks alike, and the kind
-    // marks in the Running list, which move while their work runs. The simulation is held still
-    // for the two frames: a step between them changes a running row's newest action, which is
-    // new data, not motion.
+    // marks in the Running list, which move while their work runs, and the Network chart, whose
+    // time axis would slide with the clock. The simulation is held still for the two frames: a
+    // step between them changes a running row's newest action, which is new data, not motion.
     let marks = |cx: &mut gpui::AsyncApp| {
         let image = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             capture(window)
         });
+        let chart = window.update(cx, |shell, _, _| shell.chart_box.get()).ok()?;
         image.ok().and_then(Result::ok).map(|image| {
             // The column of the sidebar's state marks and agent icons, window points 10 to 60, and
             // the column of the Running list's kind marks, points 976 to 996, both the full height.
             let scale = image.width() / 1440;
             let side = image::imageops::crop_imm(&image, 10 * scale, 0, 50 * scale, image.height()).to_image();
             let running = image::imageops::crop_imm(&image, 976 * scale, 0, 20 * scale, image.height()).to_image();
-            (side, running)
+            let at = |v: gpui::Pixels| (f32::from(v) * scale as f32) as u32;
+            let plot = image::imageops::crop_imm(&image, at(chart.origin.x), at(chart.origin.y), at(chart.size.width), at(chart.size.height)).to_image();
+            (side, running, plot)
         })
     };
     let simulate = |cx: &mut gpui::AsyncApp, on: bool| {
@@ -285,7 +288,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     simulate(cx, true);
     let _ = cx.update(|cx| cx.set_reduce_motion(false));
     let at_work = window.update(cx, |shell, _, _| shell.page == Page::Overview && !shell.shared().world.lock().unwrap().runs.is_empty()).unwrap_or(false);
-    check("under Reduce Motion two frames 500 ms apart draw the same marks", at_work && first.is_some() && first == second);
+    let charted = first.as_ref().is_some_and(|f| f.2.width() > 0 && f.2.height() > 0);
+    check("under Reduce Motion two frames 500 ms apart draw the same marks", at_work && charted && first.is_some() && first == second);
     key(cx, "cmd-,");
     check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
     // Simulate a scheduled offer in the hidden window. No actual updater runs here.

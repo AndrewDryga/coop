@@ -3519,6 +3519,11 @@ impl Throughput {
     pub fn now(&self) -> (f32, f32) {
         (self.rx.last().map(|p| p.1).unwrap_or(0.0), self.tx.last().map(|p| p.1).unwrap_or(0.0))
     }
+
+    /// When the newest sample was taken.
+    pub fn newest(&self) -> Option<f64> {
+        self.rx.last().into_iter().chain(self.tx.last()).map(|p| p.0).reduce(f64::max)
+    }
 }
 
 /// Adds series sample by sample. Sources are sampled on one clock tick, so

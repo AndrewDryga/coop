@@ -280,12 +280,12 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
 /// view is a dotted red line at the moment it happened. Pointing at one shows
 /// what was blocked.
 pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
-    let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > now() - window_s - t.lag).map(|p| p.1).fold(0.0f32, f32::max);
+    let end = charts::time_edge(t.newest(), t.lag);
+    let start = end - window_s;
+    let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > start).map(|p| p.1).fold(0.0f32, f32::max);
     let max = charts::nice_max(peak.max(1000.0) * 1.15);
     let axis = |v: f32| div().type_sm().text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
 
-    let end = now() - t.lag;
-    let start = end - window_s;
     let place = shell.chart_box.get();
     let (x0, width) = (f32::from(place.origin.x), f32::from(place.size.width));
     // Attempts a few pixels apart share one line, so a burst of them is one
@@ -398,7 +398,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                     ],
                     marks,
                     window_s,
-                    t.lag,
+                    end,
                     max,
                     2,
                     shell.chart_box.clone(),
