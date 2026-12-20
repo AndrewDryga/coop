@@ -590,8 +590,8 @@ pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 /// the pointer is on the tab.
 pub enum Mark {
     None,
-    /// Work going on, as a pulse.
-    Busy(&'static str),
+    /// Work going on, as its glyph's motion (`charts::working`).
+    Busy(Glyph, &'static str),
     /// Passed, as a check.
     Passed(&'static str),
     /// Something to look at that has not failed, as a warning sign.
@@ -618,13 +618,13 @@ pub fn tab_if(
     let base = if enabled { tab_button(id, on) } else { disabled(tab_frame(action_if(id, false), on), why) };
     let says = match mark {
         Mark::None => None,
-        Mark::Busy(says) | Mark::Passed(says) | Mark::Warn(says) | Mark::Failed(says) => Some(says),
+        Mark::Busy(_, says) | Mark::Passed(says) | Mark::Warn(says) | Mark::Failed(says) => Some(says),
     };
     base.child(label.into())
         .when_some(count, |d, n| d.child(crate::ui::count_num(n)))
         .map(|d| match mark {
             Mark::None => d,
-            Mark::Busy(_) => d.child(crate::charts::working(Glyph::Loading, theme::ICON_XS, theme::working())),
+            Mark::Busy(work, _) => d.child(crate::charts::working(work, theme::ICON_XS, theme::working())),
             Mark::Passed(_) => d.child(icon(Glyph::Passed, theme::ICON_XS, theme::success())),
             Mark::Warn(_) => d.child(icon(Glyph::Warning, theme::ICON_XS, theme::warning())),
             Mark::Failed(_) => d.child(icon(Glyph::Failed, theme::ICON_XS, theme::danger())),

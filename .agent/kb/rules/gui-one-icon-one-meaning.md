@@ -98,21 +98,32 @@ motion drawn by hand in a view. `Glyph::motion` names what moves; the canvas rea
 the icon's own SVG (`glyph::elements`), so the mask and the motion share one drawing. Each motion
 moves one property of one part, starts and ends on the resting picture, runs only while the work
 runs, and under `charts::still()` (an unfocused window, Reduce Motion) draws a still form that
-differs in shape from the resting picture. The timings are the four in `glyph::timing`.
+differs in shape from the resting picture. The timings are the four in `glyph::timing`;
+`glyph::tests::icon_motions_take_their_beat_from_the_named_timings` fails on a raw period or
+`Duration` in the motion code, and on a timed transformation anywhere that names no beat and is
+not on its short list (the Tasks bar's fade).
 
 | work | glyph and motion | still form |
 |---|---|---|
 | push, sign and push | `arrow-up-from-line`: the arrow travels up and out (TRAVEL) | a second arrowhead 5 units under the first |
 | fetch, pull, clone, update, checking for a PR | `arrow-down-to-line`: the arrow arrives from above (TRAVEL) | a second arrowhead 5 units above |
 | send a message or an answer | `send-horizontal`: the plane leaves to the right (TRAVEL) | a second plane 5 units behind |
-| merging | `merge`: a bright stretch runs along the curve into the trunk (FLOW) | the curve faint, a bead resting on it |
-| a loop at work (Overview's Running list) | `loop-track`: a bright stretch goes round the track (FLOW) | the track faint, a bead resting on it |
+| merging, also on a fork's activity row | `merge`: a bright stretch runs along the curve into the trunk (FLOW) | the curve faint, a bead resting on it |
+| a loop at work (Overview's Running list, the Loop output tab) | `loop-track`: a bright stretch goes round the track (FLOW) | the track faint, a bead resting on it |
 | background work | `activity`: a bright stretch crosses the line (FLOW) | the line faint, a bead resting on it |
-| loading, a step or a check running, any busy button with no work of its own | `spinner`: the arc turns (TURN) | the arc turned half way |
-| retry, restart | `retry`: the arc turns (TURN) | turned half way |
+| loading, a step or a check running (the Checks tab, a fork's activity row), the Conversation tab while the agent answers, any busy button with no work of its own | `spinner`: the arc turns (TURN) | the arc turned half way |
 | a box or a service starting, a preview starting | `box`: the seams draw from the middle out (BREATH) | the outline with the upright seam only |
 | an agent working on a task | `bot@working`: three eyes light in turn (BREATH) | the head with three eyes |
 | AI writing a message, a summary, a review | `sparkles`: the small spark grows (BREATH) | the spark grown, the star filled |
+
+Retry and Restart do not move: a restart returns at once, and a "Retrying…" notice keeps the
+Warning sign because it says something is wrong; its words say it is retrying. The Conversation
+tab keeps the spinner, because the agent's eyes do not read at 11 points.
+
+A change of state swaps one drawing for the other at once; it does not animate (decided
+2026-12-20). The check drawing itself in over Copy, or a fold turning a quarter, would need each
+of some 30 controls to keep the moment it changed, to add 160 ms that Reduce Motion drops anyway;
+the two drawings already differ in shape.
 
 The pulse (`charts::pulse`) stays for running things with no icon of their own: a project's dot,
 a tab, a status word, an agent shown by its company mark. `glyph::tests::every_motion_has_a_still_form_of_its_own`
@@ -204,3 +215,9 @@ variant for its meaning.
   rewrote the editor row's newest action; the check now holds the simulation still and compares
   the full-height column again. The Overview's Network chart still slides with the clock under
   Reduce Motion, outside the compared columns.
+- 2026-12-20 — the remaining motions (task 2026-12-20-desktop-icons-wire-the-remaining-motions-and-dra):
+  the Loop output tab moves `loop-track`; a fork's activity row moves its merge or its checks in
+  place of the pulse; tab marks name their work (`Mark::Busy(glyph, …)`); Retry lost its unused
+  motion; the timing source check landed; transitions were decided against. The network rule's
+  states are the three glyphs Rules, ApprovalWaits and Blocked, all on the sheet: no further
+  drawing.

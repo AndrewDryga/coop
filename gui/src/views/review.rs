@@ -2532,7 +2532,7 @@ fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<Fa
 /// check that reads the fork asks for a look.
 fn checks_mark(ran: Option<&RunRead>, f: &Fork, head: &str, look: bool) -> Mark {
     match ran {
-        Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
+        Some(r) if r.exit.is_none() => Mark::Busy(Glyph::Loading, "Checks are running"),
         // coop lists the fork as in conflict, or recorded its last run as one: no earlier pass stands.
         _ if f.state == "conflict" => Mark::Failed("The fork has a merge conflict"),
         None if recorded_conflict(f, head) => Mark::Failed("The fork has a merge conflict"),
@@ -3126,20 +3126,22 @@ fn checks_tab(
 /// What happened to a fork: what this window did to it, newest first, and
 /// under that the fork's own loop output.
 fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
-    type Activity = (SystemTime, Option<Glyph>, Hsla, String, String, Option<Tab>);
+    type Activity = (SystemTime, Glyph, bool, Hsla, String, String, Option<Tab>);
     let mut events: Vec<Activity> = Vec::new();
     if let Some(op) = shell.check_run(&project.name, &f.name) {
         let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
         let read = state.read();
         let what = if op.kind == OpKind::Merge { "The merge" } else { "The checks" };
-        let (glyph, color, word) = match state.exit {
-            None => (None, theme::working(), "are running"),
-            Some(0) => (Some(Glyph::Passed), theme::success(), "passed"),
-            Some(_) => (Some(Glyph::Failed), theme::danger(), "failed"),
+        // Still running: the work's own motion, the merge's flow or the checks' turning ring.
+        let work = if op.kind == OpKind::Merge { Glyph::Merged } else { Glyph::Loading };
+        let (glyph, running, color, word) = match state.exit {
+            None => (work, true, theme::working(), "are running"),
+            Some(0) => (Glyph::Passed, false, theme::success(), "passed"),
+            Some(_) => (Glyph::Failed, false, theme::danger(), "failed"),
         };
         let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
         let ran: Vec<&str> = read.checks.iter().map(|c| if c.name.is_empty() { c.command.as_str() } else { c.name.as_str() }).collect();
-        events.push((op.started, glyph, color, format!("{what} {word}"), ran.join(", "), Some(Tab::Checks)));
+        events.push((op.started, glyph, running, color, format!("{what} {word}"), ran.join(", "), Some(Tab::Checks)));
     }
     events.sort_by_key(|item| std::cmp::Reverse(item.0));
 
@@ -3264,7 +3266,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
         .flex_col()
         .when(!events.is_empty(), |d| {
             d.child(panel().mx(px(theme::SPACE_20)).mb(px(theme::SPACE_12)).flex_none().flex().flex_col().children(events.into_iter().enumerate().map(
-                |(i, (at, glyph, color, title, detail, tab))| {
+                |(i, (at, glyph, running, color, title, detail, tab))| {
                     div()
                         .id(("event", i))
                         .h(px(38.))
@@ -3273,10 +3275,10 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                         .items_center()
                         .gap(px(theme::SPACE_12))
                         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-                        // No glyph: the work is still running, drawn as the pulse.
-                        .child(match glyph {
-                            Some(glyph) => icon(glyph, theme::ICON_MD, color).into_any_element(),
-                            None => charts::pulse(color, 0.0).size(px(theme::ICON_MD)).into_any_element(),
+                        .child(if running {
+                            charts::working(glyph, theme::ICON_MD, color).into_any_element()
+                        } else {
+                            icon(glyph, theme::ICON_MD, color).into_any_element()
                         })
                         .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                         .when(!detail.is_empty(), |d| {
@@ -4288,8 +4290,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             (Tab::Commits, "Commits", Some(commits), Mark::None),
             (Tab::Checks, "Checks", None, check_mark),
             (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Warn("Unsaved edits in the fork") } else { Mark::None }),
-            (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy("The agent is working") } else { Mark::None }),
-            (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy("The loop is running") } else { Mark::None }),
+            (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy(Glyph::Loading, "The agent is working") } else { Mark::None }),
+            (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy(Glyph::Loop, "The loop is running") } else { Mark::None }),
         ],
         cx,
     );

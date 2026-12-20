@@ -271,7 +271,7 @@ impl Glyph {
             Glyph::Merged => Motion::Flow { part: 2 },
             Glyph::Loop => Motion::Flow { part: 0 },
             Glyph::Background => Motion::Flow { part: 0 },
-            Glyph::Retry | Glyph::Loading => Motion::Turn,
+            Glyph::Loading => Motion::Turn,
             Glyph::Boxes => Motion::Draw { parts: &[1, 2] },
             Glyph::Agent => Motion::Blink { parts: &[4, 5, 6] },
             Glyph::Ai => Motion::Breathe { parts: &[1, 2] },
@@ -726,6 +726,51 @@ mod tests {
             .flat_map(|(name, source)| own_paths(source).into_iter().map(move |w| format!("{name}:{w}")))
             .collect();
         assert!(wrong.is_empty(), "draw an icon with ui::icon and a Glyph:\n{}", wrong.join("\n"));
+    }
+
+    /// The lines of an icon motion that set a beat without a `timing::` name: a raw period
+    /// (`t / 1.3`) or a raw `Duration`.
+    fn raw_beats(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("(t / ") || line.contains("Duration::from_"))
+            .filter(|(_, line)| !line.contains("timing::"))
+            .map(|(n, line)| format!("{}: {}", n + 1, line.trim()))
+            .collect()
+    }
+
+    /// Icon motions take their beat from the four names in `timing`, so they keep one rhythm, and
+    /// a timed transformation anywhere else is one of the few listed here with its reason.
+    #[test]
+    fn icon_motions_take_their_beat_from_the_named_timings() {
+        let charts = include_str!("charts.rs");
+        let start = charts.find("pub fn moving(").expect("charts::moving");
+        let end = charts.find("fn moved_by(").expect("charts::moved_by");
+        let raw = raw_beats(&charts[start..end]);
+        assert!(raw.is_empty(), "name the beat in glyph::timing:\n{}", raw.join("\n"));
+
+        // Not icon motions: the Tasks bar's running part fades on its own slower beat.
+        let allowed = ["TimedTransformation::new(Duration::from_millis(2400))"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        crate::theme::tests::sources(&root, &root, &mut files);
+        let timed: Vec<String> = files
+            .iter()
+            .flat_map(|(name, source)| source.lines().map(move |line| (name, line.trim())))
+            .filter(|(_, line)| {
+                line.split("TimedTransformation::").skip(1).any(|after| after.trim_start_matches(char::is_alphanumeric).starts_with('('))
+            })
+            .filter(|(_, line)| !line.contains("timing::") && !allowed.iter().any(|a| line.contains(a)))
+            .map(|(name, line)| format!("{name}: {line}"))
+            .collect();
+        assert!(timed.is_empty(), "a timed transformation takes a glyph::timing beat:\n{}", timed.join("\n"));
+    }
+
+    #[test]
+    fn raw_beats_are_found() {
+        assert_eq!(raw_beats("let a = (t / timing::FLOW).fract();\nlet b = (t / 1.3).fract();"), ["2: let b = (t / 1.3).fract();"]);
+        assert_eq!(raw_beats("Duration::from_millis(900)"), ["1: Duration::from_millis(900)"]);
     }
 
     #[test]
