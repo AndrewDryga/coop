@@ -2,7 +2,7 @@
 //! staging area separate from the tree that will become the commit.
 use super::{OpView, locate, op_view, reader};
 use anyhow::{Context, Result, bail, ensure};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{PathOp, RecommendedWatcher, Watcher};
 use rustix::fs::{Mode, OFlags, openat, renameat};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -266,12 +266,12 @@ pub fn watch(dir: &str, changes: async_channel::Sender<std::time::Instant>) -> R
             }
         }
     })?;
-    let mut paths = watcher.paths_mut();
-    paths.add(&work, RecursiveMode::Recursive)?;
+    // One batch, so the macOS stream is built once for both folders.
+    let mut ops = vec![PathOp::watch_recursive(&work)];
     if !common.starts_with(&work) {
-        paths.add(&common, RecursiveMode::Recursive)?;
+        ops.push(PathOp::watch_recursive(&common));
     }
-    paths.commit()?;
+    watcher.update_paths(ops).map_err(|e| e.source)?;
     Ok(watcher)
 }
 

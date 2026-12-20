@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Dependencies: `golang.org/x/crypto` 0.62.0 and goldmark 1.8.8 in co:op, and the desktop app's crates at their latest releases, with `notify` 9.
 - **Update from the remote keeps your uncommitted changes.** In the desktop app, Update from the remote and the update before a push run `git pull --rebase --autostash`. The button shows "Rebasing N of M…" while it works. When your changes overlap with the update, the branch's row lists the files, names the commit that holds your changes and offers the project's agent to merge them. A push that the remote refuses because it is behind now updates the branch first and pushes again.
 - **Review checks the remote on its own.** While Review is open the desktop app fetches every five minutes, so the count to pull stays current. It fetches only from remote addresses that a fetch or an update you pressed has reached before. The counts to pull and to push sit under their icons, and the push icon moves while a push runs.
 - **The branch menu is one designed list.** Deleting a branch asks in the branch's own row, a branch with unmerged commits is deleted with `git branch -D` after that question, and an idle agent no longer holds a branch switch.

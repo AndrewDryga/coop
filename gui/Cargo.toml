@@ -32,7 +32,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 rustix = { version = "1", features = ["fs"] }
 sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-notify = "8.2.0"
+notify = "9.0.1"
 async-channel = "2"
 
 # One profile for everything: fast enough to animate at the display's refresh
