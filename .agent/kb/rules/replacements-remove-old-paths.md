@@ -11,8 +11,8 @@ updated: 2026-12-18
 
 A request to simplify an existing feature is not permission to add a parallel implementation.
 Name what disappears, migrate every caller, and delete its configuration, dispatch, adapters,
-tests and documentation in the same change. Do not leave compatibility routes for a pre-v1
-consumer unless the user explicitly requires them. Preserving historical data does not require
+tests and documentation in the same change. Do not leave compatibility routes for an
+older consumer unless the user explicitly requires them. Preserving historical data does not require
 preserving obsolete execution authority.
 
 **Why:** the user requested one worker connection workflow and removal of local policies, then

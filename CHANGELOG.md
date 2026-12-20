@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Records from older versions are not read.** co:op reads one version of each record it keeps on disk and refuses any other with a message that names the file; the messages no longer name an older version that could convert it. Session data on a worker still converts the schema before the current one. See MIGRATING.md.
 - The desktop app's status watcher uses about half the CPU on a project with a large task archive: it keeps what it read of each done task while that task's files are unchanged, and reads a task again in full when any of them changes or after five minutes. On an archive of 3,020 done tasks one read went from about 0.54 to 0.25 CPU seconds.
 - In the desktop app, the setup page's file review says less: one list of what setup adds, each group with what it is for and its file count, which narrows beside a file's change once you open one. The headline, the hints beside Agents and Services (now tooltips), the line about the project's history and the project name beside Save are gone, and the commit check's Git setting is no longer listed apart from its group.
 - In the desktop app, the page keys are Option-Command-1 to 7 (Overview to Accounts). Command-1 to 7 are no longer taken by the app.
