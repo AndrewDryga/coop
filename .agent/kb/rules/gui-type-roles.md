@@ -34,7 +34,10 @@ Every text in the desktop app plays one role, and each role has one style.
 - **Menlo is for what a person copies or types exactly**; words in it move to Inter. Inter
   Display is for titles and tile figures only. Each is allowed only inside the functions listed
   in `MONO_IN` and `DISPLAY_IN` in theme.rs; a new use adds its function there with its role.
-- **Figures keep one width.** The window root sets `features_ui()` (tabular figures); reading
+- **Figures keep one width, names keep their hyphen.** An element that holds figures (a count, a
+  time, a column of numbers) sets `tnum()`, as `pieces::num` does. The window root sets
+  `features_ui()`, which turns nothing on: Inter's `tnum` also swaps the hyphen for a figure-wide
+  one, so it never goes on a name, a label or a sentence. Reading
   text sets `features_read()`, titles `features_title()`, tile figures `features_figure()`.
   A set replaces its parent's, so name the whole set. Numbers go through `fmt_count`, `fmt_big`,
   `fmt_bytes` and `fmt_dur`, which join a number and its unit with a non-breaking space.
@@ -68,3 +71,6 @@ Reuse the helpers above before writing a style. `make desktop-test` runs the sou
 - 2026-12-20 — Written with the typography task. Swept the whole gui/src tree: every line height
   paired, 3 font files dropped, 5 places with words in Menlo moved to Inter, about 300 literals
   given real punctuation and about 70 marked `// text:`. All four tests pass on the tree.
+- 2026-12-20 — The picture review found "atlas-api" drawn as "atlas - api" in every view: the
+  window root had `tnum`, and Inter's `tnum` widens the hyphen. The root went back to no feature;
+  figures keep `tnum()` where they are drawn.

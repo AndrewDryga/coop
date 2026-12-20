@@ -745,7 +745,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             (!selected.iter().any(|b| b.stats_missing)).then(|| show(selected.iter().map(|b| figure(b)).sum::<f64>() + 0.0))
         };
         match (part(false), part(true)) {
-            (Some(yours), Some(helpers)) => format!("{yours} yours · {helpers} co:op's helpers"),
+            (Some(yours), Some(helpers)) => format!("{yours} yours · {helpers} co:op’s helpers"),
             _ if !w.boxes_loaded => "—".into(),
             _ => "Some readings unavailable".into(),
         }
@@ -756,7 +756,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             "Containers",
             boxes.len().to_string(),
             format!(
-                "{} yours · {} co:op's helpers",
+                "{} yours · {} co:op’s helpers",
                 boxes.iter().filter(|b| !b.internal).count(),
                 boxes.iter().filter(|b| b.internal).count()
             ),
@@ -849,7 +849,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             } else {
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
-            let ownership = format!("{} project containers · {} co:op's helpers using {helper_memory}", members.len(), with.len());
+            let ownership = format!("{} project containers · {} co:op’s helpers using {helper_memory}", members.len(), with.len());
             header = header.child(num(summary).type_base().text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
         }
         header = header.child(div().flex_1());

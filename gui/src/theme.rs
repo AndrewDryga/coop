@@ -370,16 +370,19 @@ fn features(tags: &[&str]) -> FontFeatures {
     FontFeatures(Arc::new(tags.iter().map(|t| (t.to_string(), 1)).collect()))
 }
 
-/// Interface text: even-width figures, so a count, a time or a column of numbers never shifts its
-/// row. The window sets it, so every label has it unless it is reading text or a title.
+/// Interface text, set by the window: Inter's own letters and marks. Not `tnum`: in Inter that
+/// feature also swaps the hyphen for a figure-wide one, so "atlas-api" read "atlas - api" in every
+/// name and label while the window had it.
 pub fn features_ui() -> FontFeatures {
-    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&["tnum"]));
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&[]));
     F.clone()
 }
 
-/// Figures that keep their width, said where a number is drawn: `features_ui` by its other name.
+/// Figures that keep their width, said where a number is drawn: a count, a time, a column of
+/// numbers. For an element that holds figures, not a name or a sentence.
 pub fn tnum() -> FontFeatures {
-    features_ui()
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&["tnum"]));
+    F.clone()
 }
 
 /// A title in DISPLAY: the single-storey a of the site's headings, and proportional figures.
