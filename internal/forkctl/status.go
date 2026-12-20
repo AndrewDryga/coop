@@ -180,7 +180,7 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 				drift = driftShallow
 			}
 			if drift == driftEmpty {
-				emptyDropped = len(droppedReviewedWork(ws, candidate.Head, open.Onto)) > 0
+				emptyDropped = len(droppedReviewedWork(ws, candidate, open.Onto)) > 0
 			}
 		}
 	}

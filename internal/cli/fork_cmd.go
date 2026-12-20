@@ -2261,7 +2261,7 @@ func checkForkRebase(repo, ws, name string, candidate tasks.ForkCandidate, rebas
 		}
 		return forkctl.MergeCommitsError(ws, name, rebase.Onto, merges, tail)
 	}
-	problems, err := tasks.RebaseBindingProblems(ws, rebase.Onto, candidate.Head, forkspace.GitOut(ws, "rev-parse", "HEAD"))
+	problems, dropped, err := forkctl.OwnRebaseProblems(ws, candidate, rebase.Onto, forkspace.GitOut(ws, "rev-parse", "HEAD"))
 	if err != nil {
 		return fmt.Errorf("fork %s: check the rebased commits' task bindings: %w", name, err)
 	}
@@ -2270,11 +2270,6 @@ func checkForkRebase(repo, ws, name string, candidate tasks.ForkCandidate, rebas
 	// commit counts; the request then says so, so merge, ls and the next loop agree without another
 	// agent run.
 	if len(problems) > 0 {
-		dropped, err := tasks.RebaseDroppedTaskCommits(ws, rebase.Onto, candidate.Head, forkspace.GitOut(ws, "rev-parse", "HEAD"),
-			forkctl.SkippedCommits(ws, rebase.Onto, candidate.Head))
-		if err != nil {
-			return fmt.Errorf("fork %s: check the rebased commits' task bindings: %w", name, err)
-		}
 		if len(dropped) > 0 {
 			if err := tasks.MarkForkCandidateRebaseSkipped(repo, candidate); err != nil {
 				return fmt.Errorf("fork %s: record the skipped commit: %w", name, err)

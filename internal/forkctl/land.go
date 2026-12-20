@@ -293,7 +293,7 @@ func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent)
 		if err := RefuseShallowFork(ws, name); err != nil {
 			return intent, false, err
 		}
-		if err := c.rebaseForkOntoParent(repo, ws, name); err != nil {
+		if err := c.rebaseForkOntoParent(repo, ws, name, &intent.Candidate); err != nil {
 			var failed *rebaseFailedError
 			if !errors.As(err, &failed) || !candidateWorkspaceIntact(ws, name, intent.Candidate) {
 				return intent, false, err

@@ -281,7 +281,7 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason})
 	}
 	if out.diffRepo != "" {
-		diff, err := forkspace.GitOutput(out.diffRepo, "diff", "--no-ext-diff", "--no-color", "HEAD..."+out.ref)
+		diff, err := forkspace.GitOutput(out.diffRepo, "diff", "--no-ext-diff", "--no-color", forkDiffRange(out.diffRepo, out.ref))
 		if err != nil {
 			return fmt.Errorf("read the fork's diff: %w", err)
 		}

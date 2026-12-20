@@ -507,6 +507,15 @@ The summary has:
 The counts and the diff cover only the fork's commits. Uncommitted and untracked files are not
 merged. To include them, open the fork, commit the work you want, then review again.
 
+If `git pull --rebase` or `coop sign` rewrote your branch's unpushed commits after the fork was
+made, the fork still holds the old copies of those commits under its own. For a fork with tasks,
+the review, the merge policy scan and the merge leave those copies out. A commit counts as a copy
+only if it sits under all of the fork's own commits, binds none of the fork's tasks, and your branch
+has a commit with the same author, the same message and the same line changes. The merge replays
+only the commits above the copies, so a copy never lands. Any other commit is read as the fork's
+work. A fork without tasks, and an isolated fork, are always read from the commit where they left
+your branch.
+
 These flags change how you review:
 
 | Flag | What it does |

@@ -175,7 +175,14 @@ func prepareForkReviewCandidate(repo, ws, name string) (c forkReviewCandidate, e
 	if c.tip = forkspace.GitOut(c.dir, "rev-parse", "--verify", "refs/heads/"+name); c.tip == "" {
 		return c, errors.New("review scratch has no fork tip")
 	}
-	if err = forkspace.GitRun(c.dir, "rebase", c.base, name); err != nil {
+	// As the merge does, replay only the fork's own commits when it still holds copies of commits
+	// the branch has rewritten: the gate then checks what the merge would land.
+	upstream := []string{c.base}
+	if own := forkOwnBase(repo, "review/"+name); own != "" && c.base == forkspace.GitOut(repo, "rev-parse", "HEAD") &&
+		c.tip == forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name) {
+		upstream = []string{"--onto", c.base, own}
+	}
+	if err = forkspace.GitRun(c.dir, append(append([]string{"rebase"}, upstream...), name)...); err != nil {
 		// The abort forgets which paths did not merge, so they are read first.
 		c.conflictFiles = isolatedConflictFiles(context.Background(), c.dir)
 		if abortErr := forkspace.GitRun(c.dir, "rebase", "--abort"); abortErr != nil {
@@ -289,7 +296,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		return -1, err
 	}
 	reviewRepo, ref := repo, "review/"+name
-	commits := "HEAD.." + ref // the fork's own commits, which a person can look up afterwards
+	commits := forkLogRange(repo, ref) // the fork's own commits, which a person can look up afterwards
 	outcome := forkReviewGateUnchecked
 	var changed, conflictFiles []string
 	var results []checkResult
@@ -304,6 +311,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		// The copy's commits are the fork's rebased onto the parent, with new ids that exist nowhere
 		// once the copy is gone, so the dossier lists the fork's own, as the review without --gate does.
 		commits = candidate.base + ".." + candidate.tip
+		if own := forkOwnBase(repo, "review/"+name); own != "" {
+			commits = own + ".." + candidate.tip
+		}
 		pinnedCandidateHead := ""
 		if candidate.conflict {
 			outcome = forkReviewGateConflict
@@ -416,12 +426,12 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			// Pin the tool's command from global too (empty neutralizes any repo override and lets
 			// git use the built-in for a known tool), so the repo can't redirect even a named tool.
 			cargs = append(cargs, "-c", "difftool."+t+".cmd="+gitGlobalOut("difftool."+t+".cmd"))
-			if err := gitInteractive(reviewRepo, append(cargs, "difftool", "HEAD..."+ref)...); err != nil {
+			if err := gitInteractive(reviewRepo, append(cargs, "difftool", forkDiffRange(reviewRepo, ref))...); err != nil {
 				return 1, err
 			}
 		} else {
 			ui.Note("No global Git diff tool is configured. Showing the diff here.")
-			if err := gitInteractive(reviewRepo, "diff", "--no-ext-diff", "HEAD..."+ref); err != nil {
+			if err := gitInteractive(reviewRepo, "diff", "--no-ext-diff", forkDiffRange(reviewRepo, ref)); err != nil {
 				return 1, err
 			} // internal diff (see default case)
 		}
@@ -434,7 +444,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		// --no-ext-diff: a broken diff.external / GIT_EXTERNAL_DIFF in the host environment would
 		// otherwise make the diff "external diff died" (the -c diff.external= hardening blanks the
 		// config but can't override the env var). Force git's internal diff so review always renders.
-		if err := gitInteractive(reviewRepo, "diff", "--no-ext-diff", "HEAD..."+ref); err != nil {
+		if err := gitInteractive(reviewRepo, "diff", "--no-ext-diff", forkDiffRange(reviewRepo, ref)); err != nil {
 			return 1, err
 		}
 		return finish(0, nil)
@@ -588,12 +598,12 @@ type briefFinding struct{ path, reason string }
 
 func readForkBrief(repo, authority, into, commits, name, ref string, gate forkReviewGate) (forkBrief, error) {
 	b := forkBrief{name: name, into: into, gate: gate}
-	b.ins, b.del = forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", "HEAD..."+ref))
+	b.ins, b.del = forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", forkDiffRange(repo, ref)))
 	changes, err := readForkChanges(repo, ref)
 	if err != nil {
 		return b, err
 	}
-	rawCounts, err := forkspace.GitOutput(repo, "diff", "--numstat", "-z", "HEAD..."+ref)
+	rawCounts, err := forkspace.GitOutput(repo, "diff", "--numstat", "-z", forkDiffRange(repo, ref))
 	if err != nil {
 		return b, err
 	}

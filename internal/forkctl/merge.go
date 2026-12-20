@@ -27,7 +27,12 @@ import (
 )
 
 func readForkChanges(repo, ref string) ([]gitdiff.Change, error) {
-	out, err := forkspace.GitOutput(repo, "diff", "--name-status", "-z", "HEAD..."+ref)
+	return readForkChangesIn(repo, forkDiffRange(repo, ref))
+}
+
+// readForkChangesIn is readForkChanges over a range forkDiffRange already gave.
+func readForkChangesIn(repo, diffRange string) ([]gitdiff.Change, error) {
+	out, err := forkspace.GitOutput(repo, "diff", "--name-status", "-z", diffRange)
 	if err != nil {
 		return nil, fmt.Errorf("read the fork's changes: %w", err)
 	}
@@ -68,7 +73,8 @@ func ProjectInputs(p *project.Project, review project.Review) hostsurface.Config
 // read it, for example by giving the fork a history unrelated to the project's: the error comes
 // back, never an empty scan that would read as nothing flagged.
 func PolicyScan(repo, ref string) ([]string, error) {
-	changes, err := readForkChanges(repo, ref)
+	diffRange := forkDiffRange(repo, ref) // told once: every file's added lines are read from it
+	changes, err := readForkChangesIn(repo, diffRange)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +180,7 @@ func PolicyScan(repo, ref string) ([]string, error) {
 			}
 		}
 		if findings := box.ScanSecrets(content); len(findings) > 0 {
-			added, err := forkAddedLines(repo, ref, change)
+			added, err := forkAddedLines(repo, diffRange, change)
 			if err != nil {
 				return nil, err
 			}
@@ -192,11 +198,11 @@ func PolicyScan(repo, ref string) ([]string, error) {
 // lines its diff against the merge base adds. A finding on any other line was already in the
 // project's copy, and merging the fork does not bring it (emisar, 2026-11-05: fake credentials in
 // redaction tests the fork never touched held up its merge).
-func forkAddedLines(repo, ref string, change gitdiff.Change) (gitdiff.LineRanges, error) {
+func forkAddedLines(repo, diffRange string, change gitdiff.Change) (gitdiff.LineRanges, error) {
 	if change.Status == "A" {
 		return gitdiff.LineRanges{{1, math.MaxInt}}, nil
 	}
-	args := []string{"diff", "-U0", "--no-color", "HEAD..." + ref, "--", ":(literal)" + change.Path}
+	args := []string{"diff", "-U0", "--no-color", diffRange, "--", ":(literal)" + change.Path}
 	if change.OldPath != "" {
 		args = append(args, ":(literal)"+change.OldPath)
 	}
@@ -882,7 +888,7 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 	c.noteRebasing(target)
 	// Rebase the fork onto the parent's HEAD inside the fork's OWN clone — an isolated candidate.
 	// The parent tree is NOT touched here, so a red gate below has nothing to roll back.
-	if err := c.rebaseForkOntoParent(repo, ws, name); err != nil {
+	if err := c.rebaseForkOntoParent(repo, ws, name, nil); err != nil {
 		return mergeOutcome{}, err
 	}
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
@@ -949,7 +955,10 @@ func noReviewedWorkError(repo, name string, identity forkspace.Identity) error {
 // sign, the rebase re-signs the rewritten commits with your host key (-f forces the rewrite so even
 // a fast-forward land gets signed), the signing config coming from the parent via
 // forkspace.TrustedSignArgs, never the fork.
-func (c *Control) rebaseForkOntoParent(repo, ws, name string) error {
+// A fork landing a reviewed candidate passes it: its copies of commits the branch has rewritten
+// (tasks.ForkOwnBase) are then left out of the rebase itself, so none of them can land, whatever
+// git's own matching of changes would have skipped or kept.
+func (c *Control) rebaseForkOntoParent(repo, ws, name string, candidate *tasks.ForkCandidate) error {
 	// A rebase that FAILS is aborted below, but a coop killed mid-rebase (a host crash, a SIGKILL)
 	// leaves git's state dir behind, and every later merge then dies on the leftover state instead of
 	// recovering it. Clear it first — under the same ownership rule as every other destructive path.
@@ -991,13 +1000,39 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name string) error {
 			return fmt.Errorf("%s: switching the fork to its own branch: %w", name, err)
 		}
 	}
+	// Git replays the commits above upstream. With copies under the fork's work that is the newest
+	// copy, and the commits go onto the branch: `rebase --onto <branch> <newest copy> <fork>`.
+	upstream := []string{head}
+	if candidate != nil {
+		// The boundary was read for the reviewed commit, so that is the commit to replay from it.
+		if tip := forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); tip != candidate.Head {
+			return fmt.Errorf("%s: the fork's branch is not on its reviewed commit %s; nothing was merged", name, candidate.Head)
+		}
+		// A branch with nothing new has no rewritten commits, and landedAsReviewed then requires
+		// the reviewed tree itself. Otherwise that check reads this same boundary, so a failure to
+		// find it stops the merge: a plain rebase would replay commits the check sets aside.
+		unmoved, err := tasks.InRawHistory(ws, head, candidate.Head)
+		if err != nil {
+			return fmt.Errorf("%s: reading the fork's history: %w", name, err)
+		}
+		if !unmoved {
+			from, copies, err := tasks.ForkOwnBase(ws, head, candidate.Head, candidate.TaskIDs())
+			if err != nil {
+				return fmt.Errorf("%s: reading which commits are the fork's own: %w", name, err)
+			}
+			if copies > 0 {
+				upstream = []string{"--onto", head, from}
+			}
+		}
+	}
 	var rebaseErr error
 	var signOutput []byte
 	signing := forkspace.WantsSigning()
 	if signing {
-		signOutput, rebaseErr = gitSignQuiet(ws, append(forkspace.TrustedSignArgs(), "rebase", "-f", "--gpg-sign", head, name)...)
+		args := append(forkspace.TrustedSignArgs(), "rebase", "-f", "--gpg-sign")
+		signOutput, rebaseErr = gitSignQuiet(ws, append(append(args, upstream...), name)...)
 	} else {
-		_, rebaseErr = forkspace.GitOutErr(ws, "rebase", head, name) // its error carries git's own words
+		_, rebaseErr = forkspace.GitOutErr(ws, append(append([]string{"rebase"}, upstream...), name)...) // its error carries git's own words
 	}
 	if rebaseErr != nil {
 		// Unmerged paths tell a conflict from any other refusal, such as signing, which leave none.
@@ -1256,8 +1291,8 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 		return -1, err
 	}
 	ref := "review/" + name
-	ahead := forkspace.GitOut(repo, "rev-list", "--count", "HEAD.."+ref)
-	ins, del := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", "HEAD..."+ref))
+	ahead := forkspace.GitOut(repo, "rev-list", "--count", forkLogRange(repo, ref))
+	ins, del := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", forkDiffRange(repo, ref)))
 	aheadN, _ := strconv.Atoi(ahead)
 	ui.Note("Merge fork %s into %s", name, gitBranch(repo))
 	ui.Note("  %s · +%d −%d", ui.Count(aheadN, "commit"), ins, del)

@@ -36,6 +36,15 @@ type ForkCandidate struct {
 	CreatedAt   time.Time                 `json:"created_at"`
 }
 
+// TaskIDs is the tasks the candidate lands, as a Coop-Task trailer names them.
+func (c ForkCandidate) TaskIDs() []string {
+	ids := make([]string, 0, len(c.Assignments))
+	for _, assignment := range c.Assignments {
+		ids = append(ids, assignment.Index.Task.Ref.ID)
+	}
+	return ids
+}
+
 func ForkCandidatePath(repo string, identity forkspace.Identity) string {
 	return filepath.Join(forkspace.StateDir(repo), identity.Name+"."+string(identity.Generation)+".candidate.json")
 }

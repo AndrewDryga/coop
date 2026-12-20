@@ -1140,3 +1140,45 @@ func TestForkRebaseThatSkipsATaskCommitAfterAConflictStopsForGood(t *testing.T) 
 		t.Fatalf("main moved to %s", got)
 	}
 }
+
+// The branch's unpushed commits are rewritten under a fork, as `git pull --rebase` rewrites them:
+// the fork still holds the old copies, each bound to an earlier task. Its loop rebases its own work
+// onto the branch, where git skips the copies, and that is no lost binding: the branch holds those
+// tasks' commits. The rebased round is reviewed and merges.
+func TestForkRebasesAndMergesAfterTheBranchRewroteItsCommits(t *testing.T) {
+	var base string
+	seed := func(repo string) {
+		base = forkspace.GitOut(repo, "rev-parse", "HEAD")
+		for _, file := range []string{"one", "two"} {
+			if err := os.WriteFile(filepath.Join(repo, file+".txt"), []byte(file+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			git(t, repo, "add", file+".txt")
+			git(t, repo, "commit", "-qm", "add "+file+"\n\nCoop-Task: earlier-"+file)
+		}
+	}
+	f := setUpConflictingForksWith(t, sharedFilePasses{}, seed)
+	tip := forkspace.GitOut(f.repo, "rev-parse", "HEAD")
+	git(t, f.repo, "reset", "-q", "--hard", base)
+	rewritten := commitOnMain(t, f.repo, "remote.txt", "remote\n")
+	git(t, f.repo, "cherry-pick", base+".."+tip)
+	parent := forkspace.GitOut(f.repo, "rev-parse", "HEAD")
+	if parent == tip || rewritten == "" {
+		t.Fatal("the branch's commits were not rewritten")
+	}
+	f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+	if code, out, err := f.loop(t); code != 0 || err != nil {
+		t.Fatalf("loop after the branch rewrote its commits = (%d, %v)\n%s", code, err, out)
+	}
+	if len(f.passes.rebases) != 1 || f.passes.rebases[0].Onto != parent {
+		t.Fatalf("rebase pass = %+v; want one onto the rewritten %s", f.passes.rebases, parent)
+	}
+	if code, out, err := mergeForkForTest(t, f.a, "beta"); code != 0 || err != nil {
+		t.Fatalf("merge of the reviewed rebase = (%d, %v)\n%s", code, err, out)
+	}
+	for _, id := range []string{"earlier-one", "earlier-two", f.first, f.second} {
+		if bound := forkspace.GitOut(f.repo, "log", "--format=%H", "--grep", "Coop-Task: "+id); len(strings.Fields(bound)) != 1 {
+			t.Errorf("main has commits %q for %s; want exactly one", bound, id)
+		}
+	}
+}

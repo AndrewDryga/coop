@@ -353,7 +353,7 @@ func TestSkippedTaskCommitsAreTiedToTheirBinding(t *testing.T) {
 	if len(skipped) != 1 {
 		t.Fatalf("git's patch matching = %q; want the untrailered commit", skipped)
 	}
-	if bound := SkippedTaskCommits(ws, onto, before); len(bound) != 0 {
+	if bound := SkippedTaskCommits(ws, onto, before, nil); len(bound) != 0 {
 		t.Fatalf("skipped task commits = %q; want none: the skipped commit binds no task", bound)
 	}
 	if dropped, err := tasks.RebaseDroppedTaskCommits(ws, onto, before, after, skipped); err != nil || len(dropped) != 0 {

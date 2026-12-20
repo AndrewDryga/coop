@@ -100,8 +100,14 @@ func forkCandidateDrift(ws, name string, candidate tasks.ForkCandidate, head str
 // commits, those from where they meet onto to head: a line they add that onto's file does not hold,
 // or a file they delete or change that onto keeps differently. None means the parent already has the
 // reviewed work, so a rebase that left no commits lost nothing; any means it dropped work.
-func droppedReviewedWork(ws, head, onto string) []string {
-	base := forkspace.GitOut(ws, "merge-base", onto, head)
+func droppedReviewedWork(ws string, candidate tasks.ForkCandidate, onto string) []string {
+	head := candidate.Head
+	// Above the fork's copies of commits the parent has rewritten: those are not reviewed work, and
+	// the parent may since have changed what they did.
+	base, copies, err := tasks.ForkOwnBase(ws, onto, head, candidate.TaskIDs())
+	if err != nil || copies == 0 {
+		base = forkspace.GitOut(ws, "merge-base", onto, head)
+	}
 	if base == "" {
 		return []string{"(co:op could not tell where the reviewed commits start)"}
 	}
@@ -166,9 +172,9 @@ func emptyRebaseError(ws, name string, candidate tasks.ForkCandidate, onto strin
 	if merging {
 		tail = " Nothing was merged."
 	}
-	if dropped := droppedReviewedWork(ws, candidate.Head, onto); len(dropped) > 0 {
+	if dropped := droppedReviewedWork(ws, candidate, onto); len(dropped) > 0 {
 		cause := "Its branch is now " + onto[:12] + " itself, and the parent branch lacks reviewed changes in " + strings.Join(dropped, ", ") + "."
-		if problems, err := tasks.RebaseBindingProblems(ws, onto, candidate.Head, onto); err == nil && len(problems) > 0 {
+		if problems, err := ownBindingProblems(ws, candidate, onto, onto); err == nil && len(problems) > 0 {
 			cause += " " + strings.Join(problems, " ")
 		}
 		return ui.CommandFailed("Fork "+name+"'s rebase dropped its reviewed work", cause+" Nothing was reviewed."+tail,
@@ -234,7 +240,7 @@ func candidateDriftError(ws, name string, candidate tasks.ForkCandidate, head st
 		if head != candidate.Head {
 			back = candidate.Head
 		}
-		return skippedCommitError(ws, name, rebase.Branch, skippedCommitsDetail(SkippedTaskCommits(ws, rebase.Onto, candidate.Head)), tail, back)
+		return skippedCommitError(ws, name, rebase.Branch, skippedCommitsDetail(SkippedTaskCommits(ws, rebase.Onto, candidate.Head, candidate.TaskIDs())), tail, back)
 	case driftShallow:
 		return RefuseShallowFork(ws, name)
 	case driftConflicts, driftChanged, driftRebasing:

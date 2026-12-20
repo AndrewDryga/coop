@@ -628,11 +628,17 @@ func bindingCounts(workspace, from, before, onto, after string) (map[string]int,
 // that skipped them lost their task's binding. A commit without a trailer, or one whose task kept
 // its commits, is not one. Read from raw objects, like RebaseBindingProblems.
 func RebaseDroppedTaskCommits(workspace, onto, before, after string, shas []string) ([]string, error) {
-	was, is, err := bindingCounts(workspace, onto, before, onto, after)
+	return CopiedDroppedTaskCommits(workspace, onto, before, onto, after, shas)
+}
+
+// CopiedDroppedTaskCommits is RebaseDroppedTaskCommits for commits copied from one base to another,
+// as CopiedBindingProblems is RebaseBindingProblems: the commits from..before against onto..after.
+func CopiedDroppedTaskCommits(workspace, from, before, onto, after string, shas []string) ([]string, error) {
+	was, is, err := bindingCounts(workspace, from, before, onto, after)
 	if err != nil {
 		return nil, err
 	}
-	return boundCommitsAmong(workspace, onto, before, shas, func(key string) bool { return is[key] < was[key] })
+	return boundCommitsAmong(workspace, from, before, shas, func(key string) bool { return is[key] < was[key] })
 }
 
 // TaskBoundCommits is those of the commits shas, among onto..head, that carry a Coop-Task binding.

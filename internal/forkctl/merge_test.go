@@ -1433,7 +1433,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		if err := c.rebaseForkOntoParent(repo, ws, "perf"); err != nil {
+		if err := c.rebaseForkOntoParent(repo, ws, "perf", nil); err != nil {
 			t.Fatalf("rebase over a dead owner's leftover state = %v, want recovery", err)
 		}
 		if left := leftoverRebaseState(ws); left != "" {
@@ -1453,7 +1453,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		err := c.rebaseForkOntoParent(repo, ws, "perf")
+		err := c.rebaseForkOntoParent(repo, ws, "perf", nil)
 		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) || !strings.Contains(err.Error(), "coop fork stop perf") {
 			t.Fatalf("rebase over a live owner's leftover state = %v, want a refusal naming pid %d", err, os.Getpid())
 		}
@@ -1471,7 +1471,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 		forkspace.ReadProcStartToken = func(int) string { return "" } // liveness undecidable, so nothing is provable
 		t.Cleanup(func() { forkspace.ReadProcStartToken = oldRead })
 		c := &Control{cfg: &config.Config{}}
-		err := c.rebaseForkOntoParent(repo, ws, "perf")
+		err := c.rebaseForkOntoParent(repo, ws, "perf", nil)
 		if err == nil || !strings.Contains(err.Error(), "coop fork stop perf") {
 			t.Fatalf("rebase over an unverifiable owner = %v, want a fail-closed refusal", err)
 		}
@@ -1494,7 +1494,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		if err := c.rebaseForkOntoParent(repo, ws, "perf"); err == nil ||
+		if err := c.rebaseForkOntoParent(repo, ws, "perf", nil); err == nil ||
 			!strings.Contains(err.Error(), "could not abort") || !strings.Contains(err.Error(), ws) {
 			t.Fatalf("failed abort = %v, want a loud error carrying git's reason and the manual recovery", err)
 		}

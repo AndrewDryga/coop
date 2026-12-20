@@ -2,8 +2,8 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go]
-updated: 2026-12-18
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go]
+updated: 2026-12-19
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -172,8 +172,17 @@ only be discarded.
 The land then checks it lands exactly the reviewed change (`landedAsReviewed`, land_check.go).
 "The parent did not move" is decided from raw objects (`tasks.InRawHistory`); then the rebased tree
 must be the reviewed tree. When it moved, the rebased change from the parent must make the same line
-edits (`lineEdits`: `git diff -U0`, no line numbers or blob names) as the reviewed change from where
-the candidate's straight line of commits starts (`tasks.ForkCommitsBase`, raw); a mismatch retires
+edits (`lineEdits`: `git diff -U0`, no line numbers or blob names) as the reviewed change from the
+fork's own base (`tasks.ForkOwnBase`, raw): where the candidate's straight line of commits starts
+(`tasks.ForkCommitsBase`), or, when the parent's unpushed commits were rewritten under the fork
+(`git pull --rebase`, `coop sign`), the newest leading commit that is a copy of a parent commit.
+A copy has one parent, binds none of the candidate's tasks, and one unused parent-side commit has
+the same raw author line, message bytes and `-U3` line edits. Three readers must use the same base
+or a crafted copy lands unreviewed: the review and policy ranges (`forkDiffRange`, `forkLogRange`,
+own_range.go), the candidate rebase (`rebaseForkOntoParent` runs `rebase --onto <parent> <base>`,
+so a commit set aside is never replayed; a base it cannot read stops the merge) and this check
+(bindings are always compared when copies were set aside). A fork without tasks and an isolated
+fork never get an own base: their merges replay everything. A mismatch retires
 the journal and records a rebase request with a cause (`tasks.RebaseCause*`, `cause` in the request
 file, omitted for a conflict). When the rebased commits lost a Coop-Task binding
 (`RebaseBindingProblems` over the land's own rebased head, read only when the rebase dropped
@@ -282,6 +291,10 @@ converts them. The field is optional at version 1, but a co:op build older than 
 that carries it (strict decoding).
 
 ## Changelog
+- 2026-12-19 — the fork's own base: copies of rewritten parent commits are set aside by the
+  review ranges, the candidate rebase (`--onto`) and the land check together (task
+  2026-12-19-keep-a-fork-reviewable-and-mergeable-after-its-p). `-U0` copies let a commit that
+  edits another place land; the copy digest keeps context for that reason.
 - 2026-12-14 — shallow-fork refusals print no fetch into the fork (task
   2026-12-14-give-fork-fetch-advice-that-cannot-run-an-agent).
 - 2026-12-14 — go-back commands carry GitHardening through `ForkGitCommand` (task

@@ -83,7 +83,10 @@ func landedAsReviewed(ws, name, branch string, intent landIntent) *landRefusal {
 		return &landRefusal{err: fmt.Errorf("%s: its rebase onto %s changed the reviewed tree %s to %s although %s had nothing new, so it would land content no review saw; nothing merged and the reviewed commit is back. Discard its work and return its tasks to the queue: coop fork rm %s --force",
 			name, branch, candidate.Tree[:12], intent.RebasedTree[:12], branch, name)}
 	}
-	base, err := tasks.ForkCommitsBase(ws, parent, candidate.Head)
+	// The reviewed commits start above any copies of the branch's own commits that the fork still
+	// holds from before the branch's commits were rewritten. The rebase replayed only the commits
+	// above them (rebaseForkOntoParent reads the same base), so no copy is in what it made.
+	base, copies, err := tasks.ForkOwnBase(ws, parent, candidate.Head, candidate.TaskIDs())
 	if err != nil {
 		return unverifiable(err)
 	}
@@ -103,8 +106,10 @@ func landedAsReviewed(ws, name, branch string, intent landIntent) *landRefusal {
 	if err != nil {
 		return unverifiable(err)
 	}
-	if dropped {
-		problems, err := tasks.RebaseBindingProblems(ws, parent, candidate.Head, intent.RebasedHead)
+	// With copies set aside the bindings are always compared: a count that happens to match proves
+	// nothing about which commits the rebase kept.
+	if dropped || copies > 0 {
+		problems, err := tasks.CopiedBindingProblems(ws, base, candidate.Head, parent, intent.RebasedHead)
 		if err != nil {
 			return unverifiable(err)
 		}
@@ -190,15 +195,21 @@ func SkippedCommitError(ws, name string, candidate tasks.ForkCandidate, rebase t
 		back = candidate.Head
 	}
 	if shas == nil {
-		shas = SkippedTaskCommits(ws, rebase.Onto, candidate.Head)
+		shas = SkippedTaskCommits(ws, rebase.Onto, candidate.Head, candidate.TaskIDs())
 	}
 	return skippedCommitError(ws, name, rebase.Branch, skippedCommitsDetail(shas), tail, back)
 }
 
-// SkippedTaskCommits is SkippedCommits narrowed to the commits that carry a Coop-Task binding, read
-// from raw objects: a skipped commit with no trailer costs no task its commit.
-func SkippedTaskCommits(ws, onto, head string) []string {
-	bound, err := tasks.TaskBoundCommits(ws, onto, head, SkippedCommits(ws, onto, head))
+// SkippedTaskCommits is SkippedCommits narrowed to the fork's own commits that carry a Coop-Task
+// binding, read from raw objects: a skipped commit with no trailer costs no task its commit, and
+// neither does the fork's copy of a commit the branch has rewritten (tasks.ForkOwnBase, for a fork
+// that lands the tasks own).
+func SkippedTaskCommits(ws, onto, head string, own []string) []string {
+	from, _, err := tasks.ForkOwnBase(ws, onto, head, own)
+	if err != nil {
+		from = onto // every commit the branch lacks, as before
+	}
+	bound, err := tasks.TaskBoundCommits(ws, from, head, SkippedCommits(ws, onto, head))
 	if err != nil {
 		return nil
 	}
@@ -240,16 +251,45 @@ func skippedCommitsDetail(shas []string) string {
 // and added lines in order, without line numbers or blob names, which a rebase onto a moved branch
 // changes for an honest change too. No driver, text conversion or rename detection takes part.
 func lineEdits(ws, from, to string) (string, error) {
-	diff, err := forkspace.GitOutErr(ws, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--binary", "--full-index", from, to)
+	diff, err := forkspace.GitOutErr(ws, append(append([]string{"diff"}, tasks.LineEditArgs...), from, to)...)
 	if err != nil {
 		return "", err
 	}
 	var kept []string
 	for _, line := range strings.Split(diff, "\n") {
-		if strings.HasPrefix(line, "@@") || strings.HasPrefix(line, "index ") {
-			continue
+		if tasks.LineEditLine(line) {
+			kept = append(kept, line)
 		}
-		kept = append(kept, line)
 	}
 	return strings.Join(kept, "\n"), nil
+}
+
+// ownCommitsFrom is the commit under a reviewed candidate's own commits, for a rebase onto onto:
+// above its copies of commits the branch has rewritten (tasks.ForkOwnBase), which are not its own.
+// The branch holds those tasks' commits, and a rebase rightly leaves the copies out. When that
+// cannot be told it is onto itself, which counts every commit the branch lacks, as before.
+func ownCommitsFrom(ws string, candidate tasks.ForkCandidate, onto string) string {
+	from, _, err := tasks.ForkOwnBase(ws, onto, candidate.Head, candidate.TaskIDs())
+	if err != nil {
+		return onto
+	}
+	return from
+}
+
+// ownBindingProblems is tasks.RebaseBindingProblems for a reviewed candidate rebased onto onto,
+// which made after: the bindings of the candidate's own commits against those the rebase left.
+func ownBindingProblems(ws string, candidate tasks.ForkCandidate, onto, after string) ([]string, error) {
+	return tasks.CopiedBindingProblems(ws, ownCommitsFrom(ws, candidate, onto), candidate.Head, onto, after)
+}
+
+// OwnRebaseProblems is what the fork's loop checks after its rebase pass: ownBindingProblems, and
+// with them the fork's own skipped commits whose task the rebase left with fewer commits.
+func OwnRebaseProblems(ws string, candidate tasks.ForkCandidate, onto, after string) (problems, dropped []string, err error) {
+	from := ownCommitsFrom(ws, candidate, onto)
+	problems, err = tasks.CopiedBindingProblems(ws, from, candidate.Head, onto, after)
+	if err != nil || len(problems) == 0 {
+		return problems, nil, err
+	}
+	dropped, err = tasks.CopiedDroppedTaskCommits(ws, from, candidate.Head, onto, after, SkippedCommits(ws, onto, candidate.Head))
+	return problems, dropped, err
 }
