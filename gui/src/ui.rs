@@ -1261,6 +1261,8 @@ pub struct Shell {
     pub handoff: Option<views::all_projects::Handoff>,
     /// The dictation in progress, when there is one: see `voice`.
     pub voice: Option<crate::voice::Session>,
+    /// The message box whose dictation macOS refused, and which permission is off.
+    pub voice_off: Option<(u8, crate::voice::Access)>,
     pub(crate) voice_seq: u64,
     /// A recognizer driven by hand, for the self-test and the pictures.
     pub voice_fake: Option<Arc<crate::voice::Fake>>,
@@ -1992,6 +1994,7 @@ impl Shell {
             all_picking: false,
             handoff: None,
             voice: None,
+            voice_off: None,
             voice_seq: 0,
             voice_fake: None,
             timeline_scale: 1.0,

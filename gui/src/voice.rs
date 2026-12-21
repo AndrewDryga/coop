@@ -82,6 +82,32 @@ pub enum Heard {
     Final(String),
     /// It could not start or it stopped by itself: why.
     Failed(String),
+    /// macOS refuses this permission to co:op. Only the person can turn it on, in System Settings.
+    Off(Access),
+}
+
+/// A macOS permission dictation needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Speech,
+    Microphone,
+}
+
+impl Access {
+    fn says(self) -> &'static str {
+        match self {
+            Access::Speech => "Speech recognition is off for co:op",
+            Access::Microphone => "The microphone is off for co:op",
+        }
+    }
+
+    /// The pane of System Settings that holds this permission's switch.
+    fn settings(self) -> &'static str {
+        match self {
+            Access::Speech => "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
+            Access::Microphone => "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+        }
+    }
 }
 
 enum Cmd {
@@ -216,6 +242,7 @@ impl Shell {
     /// recognition here, the first time, and nowhere earlier.
     pub fn voice_start(&mut self, slot: u8, cx: &mut Context<Self>) {
         self.voice_cancel(cx);
+        self.voice_off = None;
         let Some((_, target)) = self.voice_target(slot) else { return };
         let (tx, rx) = async_channel::unbounded::<Heard>();
         let tell: Tell = Arc::new(move |heard| {
@@ -329,6 +356,14 @@ impl Shell {
                 self.voice_cancel(cx);
                 self.warn(why, cx);
             }
+            Heard::Off(access) => {
+                // macOS asks once. After a refusal only its own switch turns it on, so the
+                // message box offers that switch and no alert.
+                let slot = self.voice.as_ref().map(|v| v.slot);
+                self.voice_cancel(cx);
+                self.voice_off = slot.map(|slot| (slot, access));
+                cx.notify();
+            }
         }
     }
 
@@ -417,6 +452,28 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                 )
         }
         Some(_) => row.child(disabled(mic, "Dictation is running in another message.").child(icon(Glyph::Mic, theme::ICON_MD, theme::text_disabled()))),
+        None if shell.voice_off.is_some_and(|(at, _)| at == slot) => {
+            let access = shell.voice_off.map(|(_, access)| access).unwrap_or(Access::Speech);
+            row.child(
+                mic.hover(|s| s.bg(theme::wash_hover()))
+                    .child(icon(Glyph::Mic, theme::ICON_MD, theme::attention()))
+                    .tooltip(tip("Tries dictation again."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx))),
+            )
+            .child(div().min_w_0().type_sm().text_color(theme::muted()).clipped(access.says()))
+            .child(
+                ButtonSize::SMALL
+                    .button(("voice-settings", slot as usize), "Open Settings", false)
+                    .tooltip(tip("Opens the switch in System Settings. Turn co:op on there, then press the microphone again. macOS may ask to reopen co:op."))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(access.settings()))),
+            )
+            .child(
+                quiet_link(("voice-off-hide", slot as usize), "Hide", ButtonSize::SMALL).on_click(cx.listener(|this, _, _, cx| {
+                    this.voice_off = None;
+                    cx.notify();
+                })),
+            )
+        }
         None => row.child(
             mic.hover(|s| s.bg(theme::wash_hover()))
                 .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
@@ -595,7 +652,8 @@ mod native {
                 allowed = asked.recv().unwrap_or(1);
             }
             if allowed != 3 {
-                return Err("Speech recognition is turned off for co:op. Turn it on in System Settings, under Privacy & Security, Speech Recognition.".to_string());
+                tell(Heard::Off(Access::Speech));
+                return Ok(());
             }
             // The microphone, the same way.
             let audio = NSString::from_str("soun");
@@ -609,7 +667,8 @@ mod native {
                 mic = if asked.recv().unwrap_or(false) { 3 } else { 2 };
             }
             if mic != 3 {
-                return Err("The microphone is turned off for co:op. Turn it on in System Settings, under Privacy & Security, Microphone.".to_string());
+                tell(Heard::Off(Access::Microphone));
+                return Ok(());
             }
             if cancelled(rx) {
                 return Ok(());

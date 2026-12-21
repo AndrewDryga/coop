@@ -7120,6 +7120,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         settle(cx, 60).await;
         let lost = on(cx).is_none() && draft(cx) == before;
         check("a cancelled, refused or interrupted dictation leaves the draft as it was, and a late transcript is ignored", cancelled && denied && lost);
+        // macOS refuses a permission: the message box offers its switch, with no alert, until the next try.
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        fake.hear(Heard::Off(crate::voice::Access::Speech));
+        settle(cx, 60).await;
+        let off = window.update(cx, |s, _, _| s.voice_off).ok().flatten();
+        let offered = on(cx).is_none() && draft(cx) == before && off == Some((1, crate::voice::Access::Speech));
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        let cleared = window.update(cx, |s, _, _| s.voice_off.is_none()).unwrap_or(false);
+        let _ = window.update(cx, |s, _, cx| s.voice_cancel(cx));
+        check("a permission macOS refuses shows its Settings switch in the message box, until the next try", offered && cleared);
         // Another conversation opens while it listens: the session ends and its words go nowhere.
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
         fake.hear(Heard::Ready);
