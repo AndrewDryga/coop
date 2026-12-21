@@ -307,7 +307,54 @@ type statusWatched struct {
 	readAt  time.Time // when its last read began
 	gitDir  string    // resolved once a read, so a tick starts no git
 	busy    bool      // a box was running at the last read
+	same    int       // timed reads in a row that found nothing new while a box ran
 	reading bool      // a read is under way; the next waits for it
+
+	queues      []string // statusQueues at queuesStamp, for the tick's stamp check
+	queuesStamp string   // projectFileStamp those queues were listed under; empty holds none
+}
+
+// tickQueues is statusQueues for the tick's stamp check. The list comes from .agent/project.yaml,
+// so it is listed again only when that file changed: parsing the file for every project at every
+// tick was most of an idle watch's cost.
+func (a *app) tickQueues(repo string, w *statusWatched) []string {
+	stamp := projectFileStamp(repo, time.Now())
+	if stamp != "" && stamp == w.queuesStamp {
+		return w.queues
+	}
+	queues, err := a.statusQueues(repo)
+	w.queues, w.queuesStamp = queues, ""
+	if err == nil {
+		w.queuesStamp = stamp
+	}
+	return queues
+}
+
+// projectFileStamp names the state statusQueues reads: project.yaml's size, times and kind, and
+// whether the project has its own queue folder. It is empty, and so matches nothing, while the
+// file is under two seconds old: a disk with a coarse clock gives two quick writes one time.
+func projectFileStamp(repo string, now time.Time) string {
+	info, err := os.Lstat(filepath.Join(repo, ".agent", "project.yaml"))
+	own, ownErr := os.Stat(filepath.Join(repo, ".agent", "tasks"))
+	hasOwn := ownErr == nil && own.IsDir()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Sprintf("none %t", hasOwn)
+	case err != nil || now.Sub(info.ModTime()) < 2*time.Second:
+		return ""
+	}
+	return fmt.Sprintf("%d %d %s %t", info.Size(), info.ModTime().UnixNano(), info.Mode(), hasOwn)
+}
+
+// reread is how long the project's last read holds while no stamp moves.
+func (w *statusWatched) reread() time.Duration {
+	switch {
+	case w.gitDir == "":
+		return statusRefresh
+	case w.busy:
+		return statusRefresh << w.same
+	}
+	return statusRefreshQuiet
 }
 
 // statusRead is one finished read of a project.
@@ -366,10 +413,17 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				continue // it left the list while it was read
 			}
 			w.reading, w.gitDir = false, read.gitDir
-			// Don't retain a failed listing for the five-minute quiet interval.
-			w.busy = len(read.doc.Runs) > 0 || slices.ContainsFunc(read.doc.Problems, func(s string) bool {
+			// Don't retain a failed listing for the five-minute quiet interval, nor for a longer
+			// wait between two reads of a project with a box.
+			unlisted := slices.ContainsFunc(read.doc.Problems, func(s string) bool {
 				return strings.HasPrefix(s, "containers:")
 			})
+			w.busy = len(read.doc.Runs) > 0 || unlisted
+			if unlisted || read.gone || !bytes.Equal(read.digest, w.last) {
+				w.same = 0
+			} else if w.same < statusRefreshSteps {
+				w.same++
+			}
 			w.stamp, w.readAt = read.stamp, read.readAt
 			if read.err != nil {
 				return 1, read.err
@@ -408,13 +462,8 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				if w.reading {
 					continue
 				}
-				reread := statusRefreshQuiet
-				if w.busy || w.gitDir == "" {
-					reread = statusRefresh
-				}
-				if time.Since(w.readAt) < reread {
-					queues, _ := a.statusQueues(repo)
-					if statusStamp(repo, queues, w.gitDir, a.desktopStatus) == w.stamp {
+				if time.Since(w.readAt) < w.reread() {
+					if statusStamp(repo, a.tickQueues(repo, w), w.gitDir, a.desktopStatus) == w.stamp {
 						continue
 					}
 				}
@@ -465,8 +514,12 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 
 const (
 	// statusRefresh is how often --watch reads a project with a running box even when no stamp
-	// moved: a box changes what no file time here shows, such as its stage.
+	// moved: a box changes what no file time here shows, such as its containers.
 	statusRefresh = 30 * time.Second
+	// statusRefreshSteps is how many times that wait doubles while the reads find nothing new, to
+	// two minutes: a box that sits idle for hours, an open editor session, otherwise costs a whole
+	// read of the project and its task archive twice a minute. Any change puts it back.
+	statusRefreshSteps = 2
 	// statusRefreshQuiet is the same for a project with no box running, where the stamps cover
 	// the work and only a change made outside the project (an approval, a sign-in) is left.
 	statusRefreshQuiet = 5 * time.Minute

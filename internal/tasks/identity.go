@@ -361,6 +361,14 @@ func taskInstancesOf(root string, queue queueIdentityRecord, items []Item) ([]Ta
 		}
 	}()
 	for i, item := range items {
+		if read := item.instance; read != nil {
+			// Read with the item, through the folder the item came from.
+			instances[i], errs[i] = TaskInstance{}, read.err
+			if read.err == nil {
+				instances[i] = TaskInstance{Ref: TaskRef{QueueID: queue.ID, TaskID: read.taskID, ID: item.ID}, Generation: read.generation}
+			}
+			continue
+		}
 		folder, ok := states[item.State]
 		if !ok {
 			folder.root, folder.err = openRealSubroot(opened, item.State)

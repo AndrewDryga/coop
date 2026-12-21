@@ -149,6 +149,26 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 }
 
+// A project with an idle box is read less often while nothing changes, and a failed Git lookup is
+// never waited on for longer.
+func TestStatusWatchReadsAnIdleBoxLessOften(t *testing.T) {
+	for _, c := range []struct {
+		w    statusWatched
+		want time.Duration
+	}{
+		{statusWatched{gitDir: "/g"}, statusRefreshQuiet},
+		{statusWatched{gitDir: "/g", same: 2}, statusRefreshQuiet},
+		{statusWatched{gitDir: "/g", busy: true}, 30 * time.Second},
+		{statusWatched{gitDir: "/g", busy: true, same: 1}, time.Minute},
+		{statusWatched{gitDir: "/g", busy: true, same: statusRefreshSteps}, 2 * time.Minute},
+		{statusWatched{busy: true, same: statusRefreshSteps}, 30 * time.Second},
+	} {
+		if got := c.w.reread(); got != c.want {
+			t.Errorf("%+v is read again after %v, want %v", c.w, got, c.want)
+		}
+	}
+}
+
 // statusWatch is a running watchStatus whose output the test reads one line at a time, so each
 // step waits for the line it needs and a slow machine changes only how long the test takes. A
 // line must come within a minute, well inside the watch's timed reread, so a change the stamps
@@ -808,5 +828,96 @@ func TestStatusBoxBuild(t *testing.T) {
 				t.Fatalf("the document names box_build: %v\n%s", err, body)
 			}
 		})
+	}
+}
+
+// The watch's stamp check lists a project's queues again only when project.yaml changed.
+func TestTickQueuesListsAgainOnlyWhenProjectFileChanged(t *testing.T) {
+	repo := t.TempDir()
+	path := filepath.Join(repo, ".agent", "project.yaml")
+	if err := os.MkdirAll(filepath.Join(repo, ".agent", "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string, age time.Duration) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &app{cfg: &config.Config{}}
+	w := &statusWatched{}
+	write("subprojects: [one]\n", time.Minute)
+	first := a.tickQueues(repo, w)
+	if len(first) != 2 || w.queuesStamp == "" {
+		t.Fatalf("first listing = %v under %q, want the root and one member, kept", first, w.queuesStamp)
+	}
+	// Kept: the list is the same slice while the file is unchanged.
+	w.queues = append(w.queues[:0:0], "kept")
+	if got := a.tickQueues(repo, w); len(got) != 1 || got[0] != "kept" {
+		t.Fatalf("an unchanged file listed again: %v", got)
+	}
+	write("subprojects: [one, two]\n", time.Minute+time.Second)
+	if got := a.tickQueues(repo, w); len(got) != 3 {
+		t.Fatalf("a changed file gave %v, want three queues", got)
+	}
+	// A file written just now is not kept: a coarse clock gives two quick writes one time.
+	write("subprojects: [one]\n", 0)
+	if got := a.tickQueues(repo, w); len(got) != 2 || w.queuesStamp != "" {
+		t.Fatalf("a fresh file gave %v kept under %q, want two queues and nothing kept", got, w.queuesStamp)
+	}
+	// A file that does not parse keeps nothing, so the error is found again by the read.
+	write("subprojects: [\n", time.Minute)
+	if a.tickQueues(repo, w); w.queuesStamp != "" {
+		t.Fatalf("a broken file was kept under %q", w.queuesStamp)
+	}
+}
+
+// One task id can be done in two queues of a project, and a trailer holds only the id. Each
+// commit goes to the task that was done first at or after it; neither task shows the other's.
+func TestClosingCommitsOfOneIDInTwoQueuesGoToTheTaskDoneAfterThem(t *testing.T) {
+	at := func(minute int) time.Time { return time.Date(2026, 12, 20, 10, minute, 0, 0, time.UTC) }
+	done := func(queue string, minute int) tasks.ProjectTaskSnapshot {
+		return tasks.ProjectTaskSnapshot{
+			ID: "same", State: "done", Queue: queue, UpdatedAt: at(59),
+			StatePeriods: []tasks.StatePeriod{{State: "in_progress", Since: at(0)}, {State: "done", Since: at(minute)}},
+		}
+	}
+	list := []tasks.ProjectTaskSnapshot{done("root", 30), done("portal", 10), {ID: "same", State: "todo"}}
+	log := closingAt{
+		head:  "h",
+		order: []string{"same"},
+		byTask: map[string][]tasks.ClosingCommit{"same": {
+			{SHA: "late", Subject: "after both"}, {SHA: "second", Subject: "root's"}, {SHA: "first", Subject: "portal's"},
+		}},
+		written: map[string]time.Time{"first": at(9), "second": at(29), "late": at(45)},
+	}
+	statusGitCache.Lock()
+	for _, sha := range []string{"first", "second", "late"} {
+		statusGitCache.stats[sha] = [2]int{1, 0}
+	}
+	statusGitCache.Unlock()
+	statusClosingCommits(t.TempDir(), log, list)
+	shas := func(task tasks.ProjectTaskSnapshot) (out []string) {
+		for _, c := range task.ClosingCommits {
+			out = append(out, c.SHA)
+		}
+		return out
+	}
+	if got := shas(list[0]); !slices.Equal(got, []string{"late", "second"}) {
+		t.Errorf("root's task has %v, want its own commit and the one written after both", got)
+	}
+	if got := shas(list[1]); !slices.Equal(got, []string{"first"}) {
+		t.Errorf("portal's task has %v, want only its own commit", got)
+	}
+	if list[2].ClosingCommits != nil {
+		t.Errorf("a todo task of the id lists %v", list[2].ClosingCommits)
+	}
+	// With no done note in the log, the task's last change is its done time.
+	if got := taskClosedAt(tasks.ProjectTaskSnapshot{UpdatedAt: at(7)}); !got.Equal(at(7)) {
+		t.Errorf("done time without a note = %v", got)
 	}
 }

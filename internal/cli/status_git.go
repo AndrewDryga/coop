@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -52,6 +53,9 @@ type closingAt struct {
 	head   string
 	byTask map[string][]tasks.ClosingCommit
 	order  []string
+	// written is when each commit was written, by commit: the time a rebase keeps. It tells apart
+	// two done tasks of one id in two queues of a project (closingOwner).
+	written map[string]time.Time
 }
 
 type unpushedAt struct {
@@ -87,10 +91,10 @@ func statusClosingLog(repo string) closingAt {
 // closingTasks done tasks whose commits are newest. A task is marked done after its commit, so the
 // log is kept by HEAD and the done tasks are picked from it at every read.
 func statusClosingCommits(repo string, log closingAt, list []tasks.ProjectTaskSnapshot) {
-	done := map[string]int{}
+	done := map[string][]int{} // one id can be done in two queues of a project
 	for i := range list {
 		if list[i].State == "done" {
-			done[list[i].ID] = i
+			done[list[i].ID] = append(done[list[i].ID], i)
 		}
 	}
 	var picked []string
@@ -108,8 +112,50 @@ func statusClosingCommits(repo string, log closingAt, list []tasks.ProjectTaskSn
 			counts := statusGitCache.stats[commits[i].SHA]
 			commits[i].Added, commits[i].Removed = counts[0], counts[1]
 		}
-		list[done[id]].ClosingCommits = commits
+		owners := done[id]
+		if len(owners) == 1 {
+			list[owners[0]].ClosingCommits = commits
+			continue
+		}
+		closed := make([]time.Time, len(owners))
+		for i, at := range owners {
+			closed[i] = taskClosedAt(list[at])
+		}
+		for _, commit := range commits {
+			at := owners[closingOwner(log.written[commit.SHA], closed)]
+			list[at].ClosingCommits = append(list[at].ClosingCommits, commit)
+		}
 	}
+}
+
+// taskClosedAt is when a done task entered done: its log's note, else its last change.
+func taskClosedAt(task tasks.ProjectTaskSnapshot) time.Time {
+	for i := len(task.StatePeriods) - 1; i >= 0; i-- {
+		if task.StatePeriods[i].State == "done" {
+			return task.StatePeriods[i].Since
+		}
+	}
+	return task.UpdatedAt
+}
+
+// closingOwner picks which of several done tasks of one id a commit written at `written` closed.
+// The trailer holds only the id. A task is marked done after its commit, so the commit belongs to
+// the task that was done first at or after it, and a commit written after all of them to the one
+// done last. The desktop app applies the same rule (World::closes in gui/src/model.rs).
+func closingOwner(written time.Time, closed []time.Time) int {
+	owner, last := -1, 0
+	for i, at := range closed {
+		if at.After(closed[last]) {
+			last = i
+		}
+		if !at.Before(written) && (owner < 0 || at.Before(closed[owner])) {
+			owner = i
+		}
+	}
+	if owner < 0 {
+		return last
+	}
+	return owner
 }
 
 // countClosingLines counts the lines of the commits of ids, in log, that were not counted before.
@@ -139,12 +185,15 @@ func countClosingLines(repo string, log closingAt, ids []string) {
 // from head, by the task ids their trailers name.
 func readClosingLog(repo, head string) closingAt {
 	out := forkspace.GitOut(repo, "log", "-n", strconv.Itoa(closingCommitScan), "--grep=^Coop-Task: ",
-		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1e", head)
-	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}}
+		"--format=%H%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1e", head)
+	log := closingAt{head: head, byTask: map[string][]tasks.ClosingCommit{}, written: map[string]time.Time{}}
 	for _, record := range strings.Split(out, "\x1e") {
 		fields := strings.Split(strings.TrimSpace(record), "\x1f")
-		if len(fields) != 3 {
+		if len(fields) != 4 {
 			continue
+		}
+		if seconds, err := strconv.ParseInt(fields[3], 10, 64); err == nil {
+			log.written[fields[0]] = time.Unix(seconds, 0)
 		}
 		for _, id := range strings.Split(fields[2], "\x1d") {
 			if id = strings.TrimSpace(id); id == "" {

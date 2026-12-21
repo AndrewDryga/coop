@@ -138,9 +138,25 @@ var archivedPeriods sync.Map // log path → periodCache
 // with the folder lost its end note and is omitted.
 func taskPeriods(item Item) ([]StatePeriod, []BlockedPeriod) {
 	path := filepath.Join(item.Dir, "log.md")
+	return taskPeriodsFrom(item, func() (os.FileInfo, error) { return os.Lstat(path) }, func() ([]byte, error) {
+		log, _, err := readOptionalTaskMetadataPath(path)
+		return log, err
+	})
+}
+
+// taskPeriodsIn is taskPeriods through the task's open folder, for a read that has it open.
+func taskPeriodsIn(opened *os.Root, item Item) ([]StatePeriod, []BlockedPeriod) {
+	return taskPeriodsFrom(item, func() (os.FileInfo, error) { return opened.Lstat("log.md") }, func() ([]byte, error) {
+		log, _, err := readOptionalTaskMetadataFile(opened, "log.md")
+		return log, err
+	})
+}
+
+func taskPeriodsFrom(item Item, lstat func() (os.FileInfo, error), read func() ([]byte, error)) ([]StatePeriod, []BlockedPeriod) {
+	path := filepath.Join(item.Dir, "log.md")
 	var stamp os.FileInfo
 	if item.State == StateDone {
-		stamp, _ = os.Lstat(path)
+		stamp, _ = lstat()
 		if stamp == nil || validateTaskMetadataFile("log.md", stamp) != nil {
 			return nil, nil
 		}
@@ -151,7 +167,7 @@ func taskPeriods(item Item) ([]StatePeriod, []BlockedPeriod) {
 			}
 		}
 	}
-	log, _, err := readOptionalTaskMetadataPath(path)
+	log, err := read()
 	if err != nil {
 		return nil, nil
 	}

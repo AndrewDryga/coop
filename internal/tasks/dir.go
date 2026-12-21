@@ -71,6 +71,11 @@ type Item struct {
 	// noScreenshots says a kept done task's folder held no screenshots folder when it was read,
 	// and the folder has not changed since (see archive_cache.go).
 	noScreenshots bool
+	// instance is the task's identity as its folder held it when the item was read, kept only by a
+	// read that asked for it (readTaskTreeWithInstances), so a snapshot opens each folder once.
+	instance *readInstance
+	// periods is the task's log read the same way, for the snapshot's state and blocked periods.
+	periods *readPeriods
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -522,7 +527,19 @@ func ParsedTask(t Item) (Item, error) {
 // readTaskTree reads the queue at root, knowing the tasks in the skim states by folder alone.
 func readTaskTree(root string, skim ...string) ([]Item, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		items, retry, err := readTaskTreeOnce(root, skim)
+		items, retry, err := readTaskTreeOnce(root, skim, false)
+		if err != nil || !retry {
+			return items, err
+		}
+	}
+	return nil, fmt.Errorf("task queue %s kept changing while it was read; retry", root)
+}
+
+// readTaskTreeWithInstances is ReadTaskTree that also reads each task's identity while its folder
+// is open, for taskInstancesOf.
+func readTaskTreeWithInstances(root string) ([]Item, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		items, retry, err := readTaskTreeOnce(root, nil, true)
 		if err != nil || !retry {
 			return items, err
 		}
@@ -583,11 +600,53 @@ func parseTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, 
 	return parseTaskFolderIn(root, filepath.Join(stateDir, name), state)
 }
 
+// readPeriods is what taskPeriods reads of a task's log.
+type readPeriods struct {
+	states []StatePeriod
+	blocks []BlockedPeriod
+}
+
+// readInstance is what taskInstanceAt reads of a task folder, or why it could not.
+type readInstance struct {
+	taskID     string
+	generation TaskGeneration
+	err        error
+}
+
+// parseTaskEntryWithInstance is parseTaskEntry that also reads the task's identity and its log
+// through the same open folder, with the checks taskInstanceAt and taskPeriods make. A snapshot opened every task folder a
+// second time for it, which was a third of a first read of a large archive.
+func parseTaskEntryWithInstance(folder *os.Root, stateDir, name, state string) (Item, bool, error) {
+	root, err := openRealSubroot(folder, name)
+	if err != nil {
+		return Item{}, false, err
+	}
+	defer root.Close()
+	item, ok, err := parseTaskFolderIn(root, filepath.Join(stateDir, name), state)
+	if err != nil || !ok {
+		return item, ok, err
+	}
+	read := &readInstance{}
+	if task, err := readTaskIdentityIn(root); err != nil {
+		read.err = err
+	} else if info, err := root.Stat("."); err != nil {
+		// openRealSubroot checked that this is the real folder it named, not a link.
+		read.err = err
+	} else {
+		read.taskID = task.ID
+		read.generation, read.err = folderGeneration(item.Dir, info)
+	}
+	item.instance = read
+	item.periods = &readPeriods{}
+	item.periods.states, item.periods.blocks = taskPeriodsIn(root, item)
+	return item, ok, nil
+}
+
 // taskTreeReads counts whole-tree reads. A queue keeps every archived task, so a read costs a few
 // file calls per task; the tests hold a project snapshot to one read per queue with it.
 var taskTreeReads atomic.Int64
 
-func readTaskTreeOnce(root string, skim []string) ([]Item, bool, error) {
+func readTaskTreeOnce(root string, skim []string, instances bool) ([]Item, bool, error) {
 	taskTreeReads.Add(1)
 	var items []Item
 	info, err := lstatTaskPath(root)
@@ -637,7 +696,7 @@ func readTaskTreeOnce(root string, skim []string) ([]Item, bool, error) {
 		if err != nil {
 			return nil, false, fmt.Errorf("read lifecycle state %s: %w", stateDir, err)
 		}
-		stateItems, retry, err := readStateFolder(folder, stateDir, state, slices.Contains(skim, state), seen, duplicates)
+		stateItems, retry, err := readStateFolder(folder, stateDir, state, slices.Contains(skim, state), instances, seen, duplicates)
 		folder.Close()
 		if err != nil || retry {
 			return nil, retry, err
@@ -790,7 +849,7 @@ func skimTaskEntry(folder *os.Root, stateDir, name, state string) (Item, bool, e
 // readStateFolder parses every task folder in one open state folder, recording ids in seen and
 // a second sighting in duplicates. retry reports a folder that moved away mid-read. With skim it
 // only checks that each folder holds a task.md, all a parse needs to count it as a task.
-func readStateFolder(folder *os.Root, stateDir, state string, skim bool, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
+func readStateFolder(folder *os.Root, stateDir, state string, skim, instances bool, seen map[string]string, duplicates map[string][]string) ([]Item, bool, error) {
 	entries, err := readStateEntries(folder)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, true, nil
@@ -814,6 +873,8 @@ func readStateFolder(folder *os.Root, stateDir, state string, skim bool, seen ma
 			parse = skimTaskEntry
 		} else if state == StateDone && keepArchived.Load() {
 			parse = parseArchivedEntry
+		} else if instances {
+			parse = parseTaskEntryWithInstance
 		}
 		t, ok, err := parse(folder, stateDir, e.Name(), state)
 		if errors.Is(err, os.ErrNotExist) {

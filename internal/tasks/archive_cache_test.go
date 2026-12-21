@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -302,5 +304,47 @@ func TestAReadingIsKeptOnlyForTheFolderItCameFrom(t *testing.T) {
 	}
 	if again, ok := stampsOf(opened, "task.md", "decision.md"); !ok || again[1] != held[1] {
 		t.Fatal("the open folder's own file no longer stamps as it did")
+	}
+}
+
+// A snapshot's read takes each task's identity and log while the task folder is open. It must
+// give what the separate reads give, and a task without an identity must fail the same way.
+func TestATreeReadWithInstancesMatchesTheSeparateReads(t *testing.T) {
+	root := archiveQueue(t, "a", "b")
+	writeTaskFile(t, filepath.Join(root, StateDone, "a", "log.md"), "- 2026-01-02T03:04:05Z in_progress\n- 2026-01-02T04:04:05Z done\n")
+	if err := os.Remove(filepath.Join(root, StateDone, "b", TaskIdentityFile)); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := readQueueIdentity(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := ReadTaskTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInstances, wantErrs := taskInstancesOf(root, queue, plain)
+	together, err := readTaskTreeWithInstances(root)
+	if err != nil || len(together) != len(plain) {
+		t.Fatalf("read with instances = %d tasks, %v; want %d", len(together), err, len(plain))
+	}
+	gotInstances, gotErrs := taskInstancesOf(root, queue, together)
+	for i, item := range together {
+		if item.instance == nil || item.periods == nil || plain[i].instance != nil {
+			t.Fatalf("%s: instance %v, periods %v, plain instance %v", item.ID, item.instance, item.periods, plain[i].instance)
+		}
+		if gotInstances[i] != wantInstances[i] || (gotErrs[i] == nil) != (wantErrs[i] == nil) {
+			t.Fatalf("%s: instance %+v (%v), want %+v (%v)", item.ID, gotInstances[i], gotErrs[i], wantInstances[i], wantErrs[i])
+		}
+		if gotErrs[i] != nil && !errors.Is(gotErrs[i], os.ErrNotExist) {
+			t.Fatalf("%s: a missing identity read as %v", item.ID, gotErrs[i])
+		}
+		states, blocks := taskPeriods(plain[i])
+		if !reflect.DeepEqual(item.periods.states, states) || !reflect.DeepEqual(item.periods.blocks, blocks) {
+			t.Fatalf("%s: periods %+v %+v, want %+v %+v", item.ID, item.periods.states, item.periods.blocks, states, blocks)
+		}
+	}
+	if gotErrs[1] == nil || gotErrs[0] != nil {
+		t.Fatalf("errors = %v, want only b's", gotErrs)
 	}
 }

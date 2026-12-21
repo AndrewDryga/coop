@@ -317,7 +317,7 @@ func ReadProjectSnapshot(repo string, roots []string) ProjectSnapshot {
 }
 
 // snapshotQueueRead reads one queue for a snapshot. A test replaces it to move a task mid-read.
-var snapshotQueueRead = ReadTaskTree
+var snapshotQueueRead = readTaskTreeWithInstances
 
 // readProjectSnapshot is one reading. unmatched says a running box named a task the reading did
 // not find exactly once.
@@ -433,6 +433,10 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 		for start := range readers {
 			logs.Go(func() {
 				for i := start; i < len(items); i += readers {
+					if read := items[i].periods; read != nil {
+						histories[i].states, histories[i].blocks = read.states, read.blocks
+						continue
+					}
 					histories[i].states, histories[i].blocks = taskPeriods(items[i])
 				}
 			})
