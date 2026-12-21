@@ -90,6 +90,10 @@ func TestHostGitRefusesPointersIntoAnotherRepository(t *testing.T) {
 		{"linked loose-object folder", func(t *testing.T, repo string) {
 			link(t, filepath.Join(otherGit, "objects", "ab"), filepath.Join(repo, ".git", "objects", "ab"))
 		}, "Replace the link"},
+		// A disk that ignores case opens this one when git asks for objects/cd.
+		{"linked loose-object folder in capitals", func(t *testing.T, repo string) {
+			link(t, filepath.Join(otherGit, "objects", "ab"), filepath.Join(repo, ".git", "objects", "CD"))
+		}, "Replace the link"},
 		{"linked branch file", func(t *testing.T, repo string) {
 			link(t, filepath.Join(otherGit, "refs", "heads", "main"), filepath.Join(repo, ".git", "refs", "heads", "borrowed"))
 		}, "Replace the link"},

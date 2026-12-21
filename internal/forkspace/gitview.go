@@ -602,9 +602,6 @@ func checkStoreLinks(gitDir, commonDir string) error {
 	for _, name := range []string{"objects", "objects/info", "objects/pack", "packed-refs", "shallow", "index"} {
 		paths = append(paths, filepath.Join(commonDir, name))
 	}
-	for i := range 256 {
-		paths = append(paths, filepath.Join(commonDir, "objects", fmt.Sprintf("%02x", i)))
-	}
 	if gitDir != commonDir {
 		for _, name := range []string{"index", "logs"} {
 			paths = append(paths, filepath.Join(gitDir, name))
@@ -614,6 +611,21 @@ func checkStoreLinks(gitDir, commonDir string) error {
 		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return storeLinkError(path)
 		}
+	}
+	// The 256 loose-object folders, from one listing of objects/: a check per name was 256 calls on
+	// every host git command. Any link directly in objects/ is refused, whatever its name: git puts
+	// none there, and a disk that ignores case would open `AB` for `ab`. A missing objects/ has
+	// no folder to follow.
+	// A listing that fails partway still gives the entries read so far: they are checked, and the
+	// failure refuses the repository, since a link could be among the entries not read.
+	entries, err := os.ReadDir(filepath.Join(commonDir, "objects"))
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return storeLinkError(filepath.Join(commonDir, "objects", entry.Name()))
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("list %s: %w", filepath.Join(commonDir, "objects"), err)
 	}
 	// HEAD may be the link to refs/ that old git wrote (gitCanUse accepts it), but not one that
 	// climbs back out, as refs/../../.git-credentials would: the view copies HEAD's contents.
