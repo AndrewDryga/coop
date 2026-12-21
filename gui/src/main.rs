@@ -890,7 +890,7 @@ const TASK_STEPS: &[&str] = &[
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
     "fork-shots", "answer", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
-    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow",
+    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent",
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
@@ -1658,6 +1658,20 @@ fn main() {
                             }
                             // "dock=<pt>": a drawer height dragged earlier, as a taller window left it.
                             ("dock", h) => shell.dock_h = h.parse().unwrap_or(ui::CONSOLE_H),
+                            // "all-agent": the All Projects conversation in the drawer;
+                            // "all-agent=handoff" with the preview of its handoff open,
+                            // "all-agent=out" with one project left out.
+                            ("all-agent", how) => {
+                                shell.set_scope(None, None, cx);
+                                shell.show_simulated_all(cx);
+                                if how == "out" {
+                                    let dir = shell.shared().world.lock().unwrap().project("dispatch").map(|p| p.path.clone()).unwrap_or_default();
+                                    shell.all_toggle(&dir, cx);
+                                }
+                                if how == "handoff" {
+                                    shell.preview_handoff((0, 0, 0), "ledger Find why the csv-export fork fails its checks and fix it. Start with the output of the failing check.", cx);
+                                }
+                            }
                             // The drawer with a project's conversation.
                             ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);

@@ -838,7 +838,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.close_lightbox(cx);
             shell.agent_input.update(cx, |i, cx| i.set_text("", cx));
             shell.agent_files.clear();
-            shell.ask_agent(cx);
+            shell.switch_agent(None, cx);
             if !had_thread {
                 shell.project_threads.remove(&project);
             }
@@ -6913,6 +6913,120 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     send(cx, vec![]);
     check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
+    // All Projects has a conversation of its own: its key, draft and messages belong to no
+    // project, an offer there must name its project, and a handoff is sent only on Send.
+    {
+        use crate::views::all_projects::KEY;
+        let _ = window.update(cx, |s, _, cx| {
+            s.set_scope(None, None, cx);
+            s.switch_agent(None, cx);
+            s.project_threads.remove(KEY);
+            s.ask_agent(cx);
+        });
+        send(cx, vec![]);
+        let opened = window.update(cx, |s, _, _| s.agent_open.as_deref() == Some(KEY) && s.project_threads.contains_key(KEY)).unwrap_or(false);
+        let _ = window.update(cx, |s, _, cx| {
+            s.show_simulated_all(cx);
+            s.agent_input.update(cx, |i, cx| i.set_text("a draft about everything", cx));
+        });
+        send(cx, vec![]);
+        snap(cx, "all-projects-agent");
+        // Selecting a project puts its own conversation, or none, in the drawer; the draft waits.
+        let _ = window.update(cx, |s, _, cx| s.set_scope(Some("ledger".into()), None, cx));
+        send(cx, vec![]);
+        let away = window.update(cx, |s, _, cx| s.agent_open.as_deref() != Some(KEY) && s.agent_input.read(cx).text() != "a draft about everything").unwrap_or(false);
+        let before: usize = window
+            .update(cx, |s, _, _| s.project_threads.iter().filter(|(p, _)| p.as_str() != KEY).map(|(_, t)| t.items().len()).sum())
+            .unwrap_or(0);
+        // With a project's conversation open, the key goes to the one about all of them.
+        let _ = window.update(cx, |s, _, cx| {
+            s.show_agent("ledger", cx);
+            s.set_scope(None, None, cx);
+            s.ask_agent(cx);
+        });
+        send(cx, vec![]);
+        let back = window.update(cx, |s, _, cx| s.agent_open.as_deref() == Some(KEY) && s.agent_input.read(cx).text() == "a draft about everything").unwrap_or(false);
+        let _ = window.update(cx, |s, _, cx| s.send_agent(cx));
+        send(cx, vec![]);
+        let said_there = window
+            .update(cx, |s, _, _| {
+                let own = s.project_threads.get(KEY).is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text == "a draft about everything")));
+                let others: usize = s.project_threads.iter().filter(|(p, _)| p.as_str() != KEY).map(|(_, t)| t.items().len()).sum();
+                own && others == before
+            })
+            .unwrap_or(false);
+        check("All Projects opens its own Super Agent; its draft and message stay out of every project's", opened && away && back && said_there);
+        // Offers: one that names a project is live, one that names none is not, whatever task is open.
+        let looks = window
+            .update(cx, |s, _, cx| {
+                // A task of one project is open: it must not become the offers' project.
+                let first = s.shared().world.lock().unwrap().project("atlas-api").and_then(|p| p.tasks.iter().next().map(|t| t.id.clone())).unwrap_or_default();
+                s.open_task("atlas-api", &first, cx);
+                let Some(t) = s.project_threads.get(KEY).cloned() else { return Vec::new() };
+                let dir = t.spec.dir.clone();
+                // A fork the simulation still has, named with its project and without.
+                let (of, fork) = s
+                    .shared()
+                    .world
+                    .lock()
+                    .unwrap()
+                    .projects
+                    .iter()
+                    .find_map(|p| p.forks.first().map(|f| (p.name.clone(), f.name.clone())))
+                    .unwrap_or_default();
+                let (named, bare) = (format!("review {of}/{fork}"), format!("review {fork}"));
+                [named.as_str(), "queue", "queue ledger", "task Fix it", "handoff ledger Look at the checks", "handoff nowhere Look", bare.as_str(), "stop-box ledger/box", "screens ledger/a b", "merge ledgers/x"]
+                    .into_iter()
+                    .map(|offer| {
+                        let (kind, about) = offer.split_once(' ').unwrap_or((offer, ""));
+                        s.offer_look(t.key(), &dir, kind, about, false).why_not.is_none()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        println!("     offers: {looks:?}");
+        check("In All Projects an offer is live only when it names a project that takes part", looks == [true, false, true, false, true, false, false, false, false, false]);
+        // A handoff: the preview sends nothing; a project left out since refuses; Send delivers once.
+        let told = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |s, _, _| {
+                    s.project_threads.get("ledger").map_or(0, |t| t.items().iter().filter(|i| matches!(i, acp::Item::You(text) if text.contains("Look at the checks"))).count())
+                })
+                .unwrap_or(0)
+        };
+        let _ = window.update(cx, |s, _, cx| s.preview_handoff((9, 9, 9), "ledger Look at the checks", cx));
+        send(cx, vec![]);
+        snap(cx, "all-projects-handoff");
+        let previewed = window.update(cx, |s, _, _| s.handoff.as_ref().is_some_and(|h| h.project == "ledger")).unwrap_or(false) && told(cx) == 0;
+        let ledger = window
+            .update(cx, |s, _, _| s.shared().world.lock().unwrap().project("ledger").map(|p| p.path.clone()).unwrap_or_default())
+            .unwrap_or_default();
+        let _ = window.update(cx, |s, _, cx| {
+            s.all_toggle(&ledger, cx);
+            s.send_handoff(cx);
+        });
+        send(cx, vec![]);
+        let refused = window.update(cx, |s, _, _| s.handoff.as_ref().is_some_and(|h| h.error.is_some())).unwrap_or(false) && told(cx) == 0;
+        let _ = window.update(cx, |s, _, cx| {
+            s.all_toggle(&ledger, cx);
+            s.cancel_handoff(cx);
+            s.preview_handoff((9, 9, 9), "ledger Look at the checks", cx);
+            s.send_handoff(cx);
+        });
+        send(cx, vec![]);
+        let sent = window.update(cx, |s, _, _| s.handoff.is_none() && s.offers_taken.contains(&(9, 9, 9)) && s.agent_open.as_deref() == Some("ledger")).unwrap_or(false)
+            && told(cx) == 1;
+        println!("     handoff: previewed {previewed}, refused {refused}, sent {sent}");
+        check("A handoff is sent only by Send, once, and not to a project that left the conversation", previewed && refused && sent);
+        let _ = window.update(cx, |s, _, cx| {
+            s.offers_taken.remove(&(9, 9, 9));
+            s.project_threads.remove(KEY);
+            s.switch_agent(None, cx);
+            s.set_scope(None, None, cx);
+            s.go(Page::Overview, cx);
+        });
+        send(cx, vec![]);
+    }
     // A leading "?" searches text: Return in the field opens the first match, and Down then
     // Return opens the row the keyboard is on.
     let searched = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.text_search.found.as_ref().map_or(0, |f| f.hits.len())).unwrap_or(0);

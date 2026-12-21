@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/charts.rs, gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/search.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/charts.rs, gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/views/all_projects.rs, gui/src/search.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-21
 ---
 
@@ -923,6 +923,29 @@ field's `Up`/`Down` first. Any other field in a menu, such as the review's note,
 0.3 s guard against a click outside reopening a menu would otherwise swallow a quick second cmd-k.
 Shot hook: `COOP_GUI_TASKS=switch=<typed>`.
 
+The All Projects Super Agent (`views::all_projects`) is one more entry in `Shell::project_threads`,
+kept under `KEY` (`"//all"`): no project name starts with two slashes, so no project shares its history
+file (`threads/all-projects.json`), its draft or its queue line (`agent\t//all`). With no project in
+scope `agent_project` and `line_project` answer `whole_agent`: `KEY`, or the only project when
+there is one, never a checkout picked for the person. Command-J (`ask_agent`) closes the drawer only
+when it already shows that conversation; another project's gives way to it. Its
+agent runs `coop acp` in `workspace()` (`~/.local/state/coop-gui/all-projects`, no repository; a
+real `coop acp claude` there opened a session with no approval asked, 2026-12-21). `agent_dir` is the
+one place that maps the key to that folder; `project_path(KEY)` is `None` on purpose, so anything
+that needs a project does nothing for it. `write_all_brief` writes `brief::overview` there before a
+message: `status.md` and `projects/<name>.md`, only what the app lists and only for projects not
+in `Shell::all_left_out` (folder paths, saved in the config folder's `all-projects.json`). In that
+conversation `offer_look` takes no project from the open task: every offer must start with a
+project that takes part (`all_projects::offer_refused`), only the kinds in `all_projects::OFFERS`
+are live, and a worktree never takes part. Every reader of an offer finds its project with
+`all_projects::named_project` (the longest listed name, so `os/api/quota` is project `os/api`);
+gating with one parse and acting with another let an offer reach a project it was not checked for.
+`brief::write_overview` writes through `git::Held` (the folder held open, no link followed),
+because the agent can write in that folder. `handoff <project> <message>` opens `handoff_sheet`; `send_handoff` checks the project's
+name, folder and membership again and sends through `send_review_message`, and only then marks the
+offer taken. Its replies link `<project>/<task id>` and `<project>/<fork>`. Shot hook:
+`COOP_GUI_TASKS=all-agent`, `all-agent=handoff`, `all-agent=out`.
+
 A leading `?` in the switcher is a text search (`views::switcher::text_query`, `search.rs`). There
 is no index and nothing is stored: `Shell::text_search_typed` waits 180 ms after the last key, then
 `search::run` reads on a background thread and gives up when `TextSearch::stop` is set by newer
@@ -1308,3 +1331,4 @@ number.
 - 2026-12-20 — work that only counts time ticks at 500 ms (`Shell::counts_time`), the working dot is a GPU-animated SVG; reply to selected words (`Shell::passage`, `quoted_reply`); `World::closes` tells apart one task id done in two queues.
 - 2026-12-20 — file-access review in the approval panel: `approve::Session::start_files` reads and saves with `--case-exposure`; whether it waits is coop's answer (`approve::probe_files`, asked after a failed launch and kept per project folder), never text a launch printed; `publish` adds its Needs you row.
 - 2026-12-21 — text search in the switcher (`?`): `search.rs`, no index, cancellable, `Pick::Hit`.
+- 2026-12-21 — the All Projects Super Agent: its key, its folder, the overview, offers that name a project, the handoff preview.

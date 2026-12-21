@@ -227,6 +227,62 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
     Err(other(format!("{} is not in a git repository", dir.display())))
 }
 
+/// A folder a box can write in, held open while the window writes there. Each file is named
+/// relative to the open folder and never reached through a link, so a link the box puts in the
+/// folder's place, or in a file's, moves no write or removal anywhere else.
+pub(crate) struct Held(Dir);
+
+impl Held {
+    pub(crate) fn open(path: &Path) -> std::io::Result<Held> {
+        Dir::open(path).map(Held)
+    }
+
+    /// The folder `name` right in this one, made when it is not there.
+    pub(crate) fn folder(&self, name: &str) -> std::io::Result<Held> {
+        let c = Dir::name(name)?;
+        // SAFETY: the name is a C string, and the folder's descriptor is open.
+        if let Err(e) = self.0.at(|fd| unsafe { libc::mkdirat(fd, c.as_ptr(), 0o700) })
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+        self.0.sub(name).map(Held)
+    }
+
+    /// A plain file of at most `limit` bytes.
+    pub(crate) fn read(&self, name: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+        let data = self.0.read(name, limit)?;
+        if data.len() as u64 > limit {
+            return Err(other(format!("{name} grew past {limit} bytes while it was read")));
+        }
+        Ok(data)
+    }
+
+    /// Replaces the file `name` with `text`, unless it holds that already: written beside it
+    /// under a name of its own, then renamed over it.
+    pub(crate) fn put(&self, name: &str, text: &[u8]) -> std::io::Result<()> {
+        if self.0.read(name, text.len() as u64).is_ok_and(|have| have == text) {
+            return Ok(());
+        }
+        let new = format!(".{name}.{}.new", std::process::id());
+        let _ = self.0.remove(&new);
+        let mut file = self.0.openat(&new, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600)?;
+        let written = file.write_all(text).and_then(|_| file.flush());
+        drop(file);
+        match written.and_then(|_| self.0.rename(&new, name)) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = self.0.remove(&new);
+                Err(e)
+            }
+        }
+    }
+
+    pub(crate) fn remove(&self, name: &str) -> std::io::Result<()> {
+        self.0.remove(name)
+    }
+}
+
 /// A folder opened once, never through a link in its last part, whose files are then read,
 /// locked, replaced and removed relative to it: a link the box puts in its place afterwards
 /// moves none of that to another folder.

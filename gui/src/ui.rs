@@ -1248,8 +1248,13 @@ pub struct Shell {
     pub agent_input: gpui::Entity<crate::input::TextInput>,
     agent_drawn: Cell<u64>,
     agent_follow: Cell<bool>,
-    /// The project whose agent was last talked to: the ask line stands for it while no project is selected.
-    agent_last: Option<String>,
+    /// The folders of the projects left out of the All Projects conversation.
+    pub all_left_out: std::collections::BTreeSet<String>,
+    /// The drawer shows that conversation's projects in place of the conversation, where it
+    /// has no room for both.
+    pub all_picking: bool,
+    /// A handoff from that conversation, shown before it is sent.
+    pub handoff: Option<views::all_projects::Handoff>,
     agent_focus: Cell<bool>,
     /// The reader of an agent message that holds selected words, by its key: the message offers
     /// Reply. With it, the composer of the conversation that message was last drawn in.
@@ -1338,7 +1343,7 @@ pub struct Shell {
     pub answers_taken: Vec<(usize, usize)>,
     /// What a reply can name and open, by project folder: each task's id and each fork's name. Kept
     /// between snapshots until an identifier changes.
-    names: RefCell<(u64, MentionTargets)>,
+    pub(crate) names: RefCell<(u64, MentionTargets)>,
     /// What an agent's offers may name, from the data a frame is drawn with.
     pub(crate) offer_facts: RefCell<OfferFacts>,
     /// The files named in the message being written to the open task's agent: the name that
@@ -1572,6 +1577,9 @@ pub struct Shell {
     pub ticks: u64,
 }
 
+/// What a project conversation's empty message box says.
+const AGENT_PLACEHOLDER: &str = "Ask about this project, or say what to file or change. @ names a file, / a command";
+
 impl Shell {
     pub fn new(live: Arc<Shared>, demo: Arc<Shared>, mode: Mode, page: Page, cx: &mut Context<Self>) -> Self {
         TRAPS.with(|t| *t.borrow_mut() = Some([cx.focus_handle(), cx.focus_handle(), cx.focus_handle()]));
@@ -1797,7 +1805,7 @@ impl Shell {
         let fork_input = cx.new(|cx| crate::input::TextInput::new("Message the fork’s agent. @ names a file, / a command", cx).area().sends().bare().low().chips());
         cx.subscribe(&fork_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_fork(cx)).detach();
         let agent_input = cx.new(|cx| {
-            crate::input::TextInput::new("Ask about this project, or say what to file or change. @ names a file, / a command", cx)
+            crate::input::TextInput::new(AGENT_PLACEHOLDER, cx)
                 .area()
                 .sends()
                 .bare()
@@ -1958,7 +1966,9 @@ impl Shell {
             fork_tags: Vec::new(),
             fork_tops: Rc::new(RefCell::new(Vec::new())),
             fork_used: Cell::new(0.0),
-            agent_last: None,
+            all_left_out: views::all_projects::left_out(),
+            all_picking: false,
+            handoff: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
             timeline_starts: RefCell::new(HashMap::new()),
@@ -3140,7 +3150,15 @@ impl Shell {
             self.agent_open.as_ref().and_then(|p| self.drafts.get(&self.queues.draft_key(&crate::queue::To::Agent(p.clone())))).cloned();
         let (text, files) = draft.unwrap_or_default();
         self.agent_files = files;
-        self.agent_input.update(cx, |i, cx| i.set_text(&text, cx));
+        self.all_picking = false;
+        let placeholder = match self.agent_open.as_deref() {
+            Some(views::all_projects::KEY) => "Ask about all your projects, or what to do next. / names a command",
+            _ => AGENT_PLACEHOLDER,
+        };
+        self.agent_input.update(cx, |i, cx| {
+            i.set_placeholder(placeholder);
+            i.set_text(&text, cx)
+        });
     }
 
     /// The drafts and the comments on forks that were not sent, as the file keeps them.
@@ -3227,7 +3245,11 @@ impl Shell {
             .filter_map(|(to, line)| {
                 let crate::queue::To::Agent(_) = to else { return None };
                 let m = line.items.first()?;
-                let file = Self::project_agent_spec(m.dir.clone(), String::new()).file;
+                let file = if views::all_projects::is_workspace(&m.dir) {
+                    views::all_projects::spec(m.dir.clone(), String::new()).file
+                } else {
+                    Self::project_agent_spec(m.dir.clone(), String::new()).file
+                };
                 Some((to.clone(), m.id, m.dir.clone(), file))
             })
             .collect();
@@ -3907,6 +3929,7 @@ impl Shell {
             } else {
                 agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Open task", |a| a[1].as_str())
             };
+            let project = Self::agent_name(project);
             (format!("Startup · {project}"), format!("{name} · {project}"))
         };
         let tab = Arc::new(Console {
@@ -4104,7 +4127,7 @@ impl Shell {
             let Some((started, ended, failed)) = agent.startup_work() else { continue };
             let at = |i: std::time::Instant| std::time::SystemTime::now() - i.elapsed();
             rows.push(WorkRow {
-                label: format!("Start {name} · {project}"),
+                label: format!("Start {name} · {}", Self::agent_name(project)),
                 dir: String::new(),
                 started: at(started),
                 ended: ended.map(at),
@@ -4556,9 +4579,8 @@ impl Shell {
             .project
             .clone()
             .or_else(|| self.agent_open.clone())
-            .or_else(|| self.agent_last.clone().filter(|p| w.project(p).is_some()))
-            .or_else(|| self.task.as_ref().map(|(p, _)| p.clone()))
-            .or_else(|| w.projects.iter().find(|p| p.worktree_of.is_empty()).map(|p| p.name.clone()))
+            // With every project in view, the line is the conversation about all of them.
+            .or_else(|| Self::whole_agent(w))
     }
 }
 
@@ -4589,7 +4611,7 @@ impl Shell {
             let mark = tab_mark(state);
             // The project is named while every project shows, and beside another folder's setup,
             // where the agent is not the page's own. While the agent works, what it is at follows.
-            let name_of = if scoped.is_some() && self.setup.is_none() { "Super Agent".to_string() } else { format!("Super Agent · {project}") };
+            let name_of = if scoped.is_some() && self.setup.is_none() { "Super Agent".to_string() } else { format!("Super Agent · {}", Self::agent_name(project)) };
             let (says, lit) = match thread {
                 Some(t) if t.busy() && !open => (
                     format!(
@@ -4630,10 +4652,11 @@ impl Shell {
                         TabState::Failed => "Stopped on an error. ",
                         TabState::Idle => "",
                     };
+                    let whose = if project == views::all_projects::KEY { "the Super Agent for all your projects".to_string() } else { format!("{project}’s Super Agent") };
                     d.tooltip(tip(if open {
-                        format!("{now}Collapses the conversation with {project}’s Super Agent\u{a0}\u{a0}⌘J")
+                        format!("{now}Collapses the conversation with {whose}\u{a0}\u{a0}⌘J")
                     } else {
-                        format!("{now}Talk to {project}’s Super Agent: it sees the queue, the forks and what waits for you\u{a0}\u{a0}⌘J")
+                        format!("{now}Talk to {whose}: it sees the queue, the forks and what waits for you\u{a0}\u{a0}⌘J")
                     }))
                 })
                 .child(mark)
@@ -4704,7 +4727,17 @@ impl Shell {
                 .when(menu, |d| {
                     d.child(gpui::deferred(
                         crate::pieces::menu_card("menu-strip-project", theme::MENU_LIST, cx).bottom(relative(1.)).left(px(8.)).above_gap(6.).children(
-                            w.projects.iter().filter(|p| p.worktree_of.is_empty()).enumerate().map(|(i, p)| {
+                            std::iter::once({
+                                let all = views::all_projects::KEY;
+                                menu_row("strip-project-all", None, views::all_projects::NAME.to_string(), None, line.as_deref() == Some(all)).on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.run_menu = None;
+                                        this.show_agent(all, cx);
+                                    }),
+                                )
+                            })
+                            .chain(w.projects.iter().filter(|p| p.worktree_of.is_empty()).enumerate().map(|(i, p)| {
                                 let pick = p.name.clone();
                                 let note = self.project_threads.get(&p.name).filter(|t| !t.is_empty()).map(|t| {
                                     if t.busy() {
@@ -4723,7 +4756,7 @@ impl Shell {
                                         this.show_agent(&pick, cx);
                                     }),
                                 )
-                            }),
+                            })),
                         ),
                     ))
                 })
@@ -4737,7 +4770,7 @@ impl Shell {
         let mut kept: Vec<(String, Option<String>, StripTab, bool, TabState)> = Vec::new();
         if scoped.is_some() {
             let mut agents: Vec<&String> =
-                self.project_threads.iter().filter(|(p, t)| line.as_ref() != Some(*p) && !t.is_empty()).map(|(p, _)| p).collect();
+                self.project_threads.iter().filter(|(p, t)| line.as_ref() != Some(*p) && p.as_str() != views::all_projects::KEY && !t.is_empty()).map(|(p, _)| p).collect();
             agents.sort();
             others.extend(agents.into_iter().map(|project| ("Super Agent".to_string(), project.clone(), StripTab::Agent)));
         }
@@ -6106,7 +6139,7 @@ impl Shell {
         // The project conversation has no task folder: its files go under the project's own
         // working state, which git ignores.
         if to == 1 {
-            let dir = self.project_path(self.agent_open.as_ref()?)?;
+            let dir = self.agent_dir(self.agent_open.as_ref()?)?;
             let folder = format!("{dir}/.agent/tmp/attachments");
             return Some((dir, folder));
         }
@@ -6610,28 +6643,30 @@ impl Shell {
         if let Some(p) = &self.scope.project {
             return Some(p.clone());
         }
-        if let Some(p) = &self.agent_last {
-            return Some(p.clone());
-        }
-        if let Some((p, _)) = &self.task {
-            return Some(p.clone());
-        }
-        if let Some(Landing::Fork { project, .. } | Landing::Commit { project, .. } | Landing::Branch { project, .. }) = &self.landing {
-            return Some(project.clone());
-        }
+        // With every project in view it is the conversation about all of them, never one
+        // checkout picked for the person.
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-        world.projects.first().map(|p| p.name.clone())
+        Self::whole_agent(&world)
     }
 
     pub(crate) fn agent_spec(&self, project: &str) -> Option<crate::acp::Spec> {
-        let mut spec = Self::project_agent_spec(self.project_path(project)?, self.run_spec());
+        let dir = self.agent_dir(project)?;
+        let mut spec = match project {
+            views::all_projects::KEY => views::all_projects::spec(dir, self.run_spec()),
+            _ => Self::project_agent_spec(dir, self.run_spec()),
+        };
         if !self.remember && !cfg!(test) {
             // Explicitly scoped windows do not own the regular queue or its delivery receipts.
             let path = std::path::Path::new(&spec.file);
             spec.file = path.parent()?.join("scoped").join(path.file_name()?).to_string_lossy().into_owned();
         }
         Some(spec)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn project_agent_spec_for_test(dir: String) -> crate::acp::Spec {
+        Self::project_agent_spec(dir, String::new())
     }
 
     fn project_agent_spec(dir: String, spec: String) -> crate::acp::Spec {
@@ -6661,6 +6696,10 @@ impl Shell {
             return;
         }
         let Some(project) = self.agent_open.clone().or_else(|| self.scope.project.clone()) else { return };
+        // The All Projects conversation has summaries only, written as its message goes out.
+        if project == views::all_projects::KEY {
+            return;
+        }
         let Some(t) = self.project_threads.get(&project).filter(|t| t.state() == crate::acp::State::Waiting) else { return };
         let dir = t.spec.dir.clone();
         let rev = self.live.world.lock().unwrap_or_else(|e| e.into_inner()).revision;
@@ -6680,6 +6719,9 @@ impl Shell {
     pub(crate) fn write_brief(&mut self, project: &str, thread: &crate::acp::Thread) {
         let supports_speed = !self.run_presets.contains(&self.run_target) && matches!(self.run_target.as_str(), "codex" | "claude");
         thread.set_speed(supports_speed.then_some(self.run_speed));
+        if project == views::all_projects::KEY {
+            return self.write_all_brief(thread);
+        }
         let Some(dir) = self.project_path(project) else { return };
         let (shared, project) = (self.shared().clone(), project.to_string());
         let checks = self.checks_brief(&project, &dir);
@@ -6773,13 +6815,15 @@ impl Shell {
             let thread = match self.agent_spec(project) {
                 _ if self.mode == Mode::Demo => crate::acp::Thread::shown(Vec::new(), crate::acp::State::Off),
                 Some(spec) => crate::acp::Thread::open(spec),
+                None if project == views::all_projects::KEY => return self.warn("The folder of the All Projects conversation could not be made.", cx),
                 None => return self.warn("That project is no longer available.", cx),
             };
             self.project_threads.insert(project.to_string(), thread);
+            // Its links are found under its folder, which may have been made just now.
+            self.names.borrow_mut().0 = 0;
         }
         self.console = None;
         self.switch_agent(Some(project.to_string()), cx);
-        self.agent_last = Some(project.to_string());
         self.agent_follow.set(true);
         self.agent_drawn.set(u64::MAX);
         self.agent_focus.set(true);
@@ -6792,11 +6836,14 @@ impl Shell {
         if self.lightbox.is_some() {
             return;
         }
-        if self.agent_open.is_some() {
+        // The conversation of what is in view: a project's, or the one about all of them.
+        // Another one that is open gives way to it; its own closes.
+        let target = self.agent_project();
+        if self.agent_open.is_some() && (target.is_none() || self.agent_open == target) {
             self.switch_agent(None, cx);
             return cx.notify();
         }
-        match self.agent_project() {
+        match target {
             Some(project) => self.show_agent(&project, cx),
             None => self.warn("Add a project first.", cx),
         }
@@ -7282,7 +7329,7 @@ impl Shell {
         let closed = self.queues.sweep(
             |to| match to {
                 To::Task(project, id) => world.project(project).is_some_and(|p| p.find_task(id).is_some()),
-                To::Agent(project) => world.project(project).is_some(),
+                To::Agent(project) => project == views::all_projects::KEY || world.project(project).is_some(),
                 To::Fork(project, fork) => world.project(project).is_some_and(|p| p.forks.iter().any(|f| &f.name == fork)),
             },
             now(),
@@ -7370,7 +7417,12 @@ impl Shell {
         let steps = self.talk_steps(false, thread.has_you(), cx);
         // Read from the frame's own project list: asking the window for it here would wait on
         // the lock this frame holds.
-        let dir = w.project(&project).map(|p| p.path.clone()).unwrap_or_default();
+        let dir = match w.project(&project) {
+            Some(p) => p.path.clone(),
+            // The All Projects conversation picks its agent for its own folder.
+            None if project == views::all_projects::KEY => thread.spec.dir.clone(),
+            None => String::new(),
+        };
         let waiting = matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Waiting);
         let rest = thread.clone();
         // Beside the conversation, when the drawer has the room for it.
@@ -7384,7 +7436,10 @@ impl Shell {
                 0.0
             };
         let timing = thread.startup_breakdown();
-        let side = (room >= 620.0 + AGENT_SIDE).then(|| self.agent_side(w, &project, AGENT_SIDE, cx));
+        let all = project == views::all_projects::KEY;
+        let side = (room >= 620.0 + AGENT_SIDE)
+            .then(|| if all { self.all_side(w, Some(AGENT_SIDE), cx) } else { self.agent_side(w, &project, AGENT_SIDE, cx) });
+        let pick_list = (all && side.is_none() && self.all_picking).then(|| self.all_side(w, None, cx));
         Some(
             div()
                 // A file dropped on the drawer is named in the message being written.
@@ -7419,8 +7474,18 @@ impl Shell {
                                 .type_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
-                                .child(format!("Super Agent · {project}")),
+                                .child(format!("Super Agent · {}", Self::agent_name(&project))),
                         )
+                        .children((all && side.is_none()).then(|| {
+                            let taking = w.projects.iter().filter(|p| p.worktree_of.is_empty() && self.all_includes(&p.path)).count();
+                            let label = if self.all_picking { "Back to the conversation".to_string() } else { format!("{taking} {}", if taking == 1 { "project" } else { "projects" }) };
+                            crate::controls::quiet_link("all-pick", label, crate::controls::ButtonSize::SMALL)
+                                .tooltip(tip("The projects this conversation is about. Check or uncheck one there."))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.all_picking = !this.all_picking;
+                                    cx.notify();
+                                }))
+                        }))
                         .child(div().flex_1())
                         .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
@@ -7437,7 +7502,10 @@ impl Shell {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .child(
+                        // A drawer too narrow for both shows the projects in the conversation's place.
+                        .child(if let Some(list) = pick_list {
+                            list
+                        } else {
                             div()
                                 .flex_1()
                                 .min_w_0()
@@ -7492,8 +7560,8 @@ impl Shell {
                                             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.stop_agent(&stop, cx)),
                                         ))
                                     }),
-                                )),
-                        )
+                                ))
+                        })
                         .children(side),
                 ),
         )
@@ -8195,6 +8263,21 @@ impl Shell {
             names.1.insert(p.path.clone(), Rc::clone(&targets));
             names.1.insert(p.name.clone(), targets);
         }
+        // The All Projects conversation names things with their project: `<project>/<task id>`
+        // and `<project>/<fork>`, of the projects that take part.
+        if let Some(dir) = views::all_projects::workspace_if_made() {
+            let targets: Vec<(String, String, bool)> = w
+                .projects
+                .iter()
+                .filter(|p| p.worktree_of.is_empty() && self.all_includes(&p.path))
+                .flat_map(|p| {
+                    (p.tasks.iter().chain(p.backlog.iter()))
+                        .map(move |t| (format!("{}/{}", p.name, t.id), format!("task:{}\t{}", p.name, t.id), false))
+                        .chain(p.forks.iter().map(move |f| (format!("{}/{}", p.name, f.name), format!("fork:{}\t{}", p.name, f.name), true)))
+                })
+                .collect();
+            names.1.insert(dir, Rc::new(crate::markdown::LinkNames::new(&targets)));
+        }
         // What was linked before the names were known is linked again by `blocks`, and shown again.
         self.readers.borrow_mut().values_mut().for_each(|(_, shown)| *shown = usize::MAX);
     }
@@ -8202,6 +8285,10 @@ impl Shell {
     /// The project a conversation's folder belongs to.
     pub fn project_at(&self, dir: &str) -> Option<String> {
         let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        // The All Projects conversation's folder is no project, whatever task is open.
+        if views::all_projects::is_workspace(dir) {
+            return None;
+        }
         world.projects.iter().find(|p| p.path == dir).map(|p| p.name.clone()).or_else(|| self.task.as_ref().map(|t| t.0.clone()))
     }
 
@@ -10078,6 +10165,8 @@ impl Shell {
             cx.notify();
         } else if self.fork_ask.is_some() {
             self.cancel_fork_ask(cx)
+        } else if self.handoff.is_some() {
+            self.cancel_handoff(cx)
         } else if self.lightbox.is_some() {
             self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {
@@ -10297,7 +10386,8 @@ impl Shell {
 
     /// The same for a project by its name.
     pub(crate) fn use_picks_of(&mut self, at: u8, project: &str) {
-        if let Some(dir) = self.project_path(project) {
+        let dir = if at == 1 { self.agent_dir(project) } else { self.project_path(project) };
+        if let Some(dir) = dir {
             self.use_picks(at, &dir);
         }
     }
@@ -11589,6 +11679,7 @@ impl Render for Shell {
                 d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
+            .children(views::all_projects::handoff_sheet(self, cx))
             .children(views::review::actions::panel(self, cx))
             .when(self.run_menu == Some(views::switcher::MENU) && !onboarding, |d| {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
@@ -12588,6 +12679,8 @@ pub(crate) struct ProjectFacts {
     pub(crate) backlog: TaskList,
     /// By name: whether its loop runs.
     pub(crate) forks: HashMap<String, bool>,
+    /// It is a worktree of another project.
+    pub(crate) worktree: bool,
     /// It has a dev server command, so its forks can be previewed.
     pub(crate) serves: bool,
     /// The running boxes: id, agent, and what the rail calls it.

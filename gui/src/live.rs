@@ -3192,7 +3192,10 @@ fn projects_loop(live: Arc<Live>) {
                 drop(parts);
                 let (added, hidden) = chosen();
                 let order = order();
-                let (wanted, read) = pick_projects(&known, &added, &running, &hidden, &order, &opened, |p| Path::new(p).is_dir());
+                let (wanted, read) = pick_projects(&known, &added, &running, &hidden, &order, &opened, |p| {
+                    // The All Projects conversation runs coop in a folder of its own, which is no project.
+                    Path::new(p).is_dir() && !crate::views::all_projects::is_workspace(p)
+                });
                 name_projects(&wanted, &order);
                 let named: HashSet<&String> = order.iter().collect();
                 if wanted.iter().any(|w| !named.contains(w)) {

@@ -576,6 +576,8 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                         "decide" => about.trim().split_once(' ').is_some_and(|(_, answer)| !answer.trim().is_empty()),
                         // A done task or a fork, then the person's feedback for it in the agent's words.
                         "reopen" | "rework" => about.trim().split_once(' ').is_some_and(|(_, feedback)| !feedback.trim().is_empty()),
+                        // A project, then the message for its agent. Only the All Projects conversation takes it.
+                        "handoff" => crate::views::all_projects::handoff_parts(about).is_some(),
                         // A fork's name, then the ids of the tasks it takes one after another.
                         "group" => about.split_whitespace().count() >= 3,
                         // These take a project, or nothing for the conversation's own.

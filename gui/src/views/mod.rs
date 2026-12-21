@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod all_projects;
 pub mod activity;
 pub mod boxes;
 pub mod checkout;

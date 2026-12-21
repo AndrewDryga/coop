@@ -5943,6 +5943,8 @@ fn rich_view(
                         ("rework", true) => format!("Sent to fork {about_s}"),
                         ("promote", false) => format!("Move {about_s} to Todo"),
                         ("promote", true) => format!("Moved {about_s} to Todo"),
+                        ("handoff", false) => format!("Hand off to {about_s}…"),
+                        ("handoff", true) => format!("Handed off to {about_s}"),
                         ("decide", false) => format!("Answer {about_s}"),
                         ("decide", true) => format!("Answered {about_s}"),
                         (_, false) => format!("File task: {about_s}"),
@@ -5951,7 +5953,7 @@ fn rich_view(
                     // An answer is read whole before it is pressed, on a row of its own; the others are one line.
                     let wraps = matches!(kind.as_str(), "answer" | "decide" | "group" | "reopen" | "rework");
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
-                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo" | "preview");
+                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo" | "preview" | "handoff");
                     let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
                     let refused = held.then(|| "co:op cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
@@ -7729,6 +7731,7 @@ impl Shell {
                     tasks: p.tasks.clone(),
                     backlog: p.backlog.clone(),
                     forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
+                    worktree: !p.worktree_of.is_empty(),
                     serves: p.dev_server,
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
@@ -7747,11 +7750,42 @@ impl Shell {
     /// is at work. `thread` is the conversation it is in; `taken`, that it was pressed.
     pub fn offer_look(&self, thread: usize, dir: &str, kind: &str, about: &str, taken: bool) -> OfferLook {
         let facts = self.offer_facts.borrow();
-        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        // The All Projects conversation has no project of its own, whatever task is open.
+        let all = views::all_projects::is_workspace(dir);
+        let own = if all { String::new() } else { facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default() };
+        let listed = || facts.projects.keys().map(String::as_str);
+        if all || kind == "handoff" {
+            let named = views::all_projects::named_project(about.trim(), kind == "handoff", listed()).map(|(project, _)| project);
+            // A worktree of a project is not a project of this conversation: its row cannot be left out.
+            let takes_part = |project: &str| {
+                facts.projects.get(project).is_some_and(|k| !k.worktree) && facts.paths.iter().any(|(path, name)| name == project && self.all_includes(path))
+            };
+            let refused = if !all {
+                Some("Only the All Projects conversation hands work to a project.".to_string())
+            } else if kind == "screens" {
+                // Each word is a task of its own, so each has to name a project that takes part.
+                let words = Self::screens_named("", about, |p| facts.projects.contains_key(p));
+                match words.iter().find(|(project, _)| project.is_empty() || !takes_part(project)) {
+                    Some((project, _)) if project.is_empty() => Some("Every task in this offer has to name its project.".to_string()),
+                    Some((project, _)) => Some(format!("{project} is not one of the projects in this conversation.")),
+                    None => None,
+                }
+            } else {
+                views::all_projects::offer_refused(kind, named, named.is_some_and(takes_part))
+            };
+            if kind == "handoff" || refused.is_some() {
+                let shown = match (kind, named) {
+                    ("handoff", Some(project)) => project.to_string(),
+                    ("handoff", None) => about.split_whitespace().next().unwrap_or_default().to_string(),
+                    _ => about.to_string(),
+                };
+                let why_not = refused.or_else(|| named.is_none().then(|| format!("There is no project named {shown}.")));
+                return OfferLook { shown, other: None, why_not, now: None, followup: false };
+            }
+        }
         // As `offer_about`: `<project>/<name>`, or a project alone.
-        let (project, name) = match about.split_once('/').filter(|(p, rest)| !rest.is_empty() && facts.projects.contains_key(*p)) {
+        let (project, name) = match views::all_projects::named_project(about, false, listed()) {
             Some((p, rest)) => (p.to_string(), rest.to_string()),
-            None if facts.projects.contains_key(about) => (about.to_string(), String::new()),
             None => (own.clone(), about.to_string()),
         };
         // A fork of this conversation's own project, by its exact name: Start preview's review for it.
@@ -7996,9 +8030,15 @@ impl Shell {
     /// Does one thing an agent offered, on the person's press: runs a task in a fork, or
     /// files a task. Each offer is taken once.
     pub fn take_offer(&mut self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.project_at(dir) else { return };
+        // The All Projects conversation has no project of its own: each offer there names one.
+        let project = if views::all_projects::is_workspace(dir) { Some(String::new()) } else { self.project_at(dir) };
+        let Some(project) = project else { return };
         if self.offers_taken.contains(&key) || self.offer_look(key.0, dir, kind, about, false).why_not.is_some() {
             return;
+        }
+        // A handoff only opens its preview: it is taken when the person sends it there.
+        if kind == "handoff" {
+            return self.preview_handoff(key, about, cx);
         }
         // Stopping takes two presses: the first arms the button, as on the Boxes page.
         if matches!(kind, "stop" | "stop-queue" | "stop-box") {
@@ -8257,13 +8297,10 @@ impl Shell {
     /// `<project>/<name>`, or a project alone, for one of the person's other projects.
     fn offer_about(&self, own: &str, about: &str) -> (String, String) {
         let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((project, rest)) = about.split_once('/').filter(|(p, rest)| !rest.is_empty() && world.project(p).is_some()) {
-            return (project.to_string(), rest.to_string());
+        match views::all_projects::named_project(about, false, world.projects.iter().map(|p| p.name.as_str())) {
+            Some((project, rest)) => (project.to_string(), rest.to_string()),
+            None => (own.to_string(), about.to_string()),
         }
-        if world.project(about).is_some() {
-            return (about.to_string(), String::new());
-        }
-        (own.to_string(), about.to_string())
     }
 
     /// The offers that reach past one task: the queue, a fork, a request for approval, a
