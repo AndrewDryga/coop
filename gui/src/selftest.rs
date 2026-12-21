@@ -7083,7 +7083,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         fake.hear(Heard::Ready);
         fake.hear(Heard::Partial("and the".into()));
         settle(cx, 60).await;
-        let listening = on(cx) == Some((crate::voice::Stage::Listening, "and the".to_string())) && draft(cx) == "Fix the tests, please";
+        let listening = on(cx) == Some((crate::voice::Stage::Listening, "and the".to_string())) && draft(cx) == "Fix the tests and the, please";
         let _ = window.update(cx, |s, _, cx| s.voice_stop(cx));
         let asked = fake.asked();
         // The recognizer answers twice: only the first is used.
@@ -7094,7 +7094,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             && on(cx).is_none()
             && window.update(cx, |s, _, _| s.agent_files.len() == 1).unwrap_or(false);
         println!("     dictation: listening {listening}, asked {asked:?}, draft {:?}", draft(cx));
-        check("dictation shows what it hears beside the message and inserts the transcript once, at the caret, on Stop", starting && listening && asked == ["stop"] && once);
+        check("dictation types what it hears at the caret as it hears it, and the final words take their place once", starting && listening && asked == ["stop"] && once);
         // Cancel, then a late transcript: nothing changes.
         let before = draft(cx);
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
@@ -7118,8 +7118,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         fake.hear(Heard::Partial("half a".into()));
         fake.hear(Heard::Failed("The microphone stopped. Nothing was inserted.".into()));
         settle(cx, 60).await;
-        let lost = on(cx).is_none() && draft(cx) == before;
-        check("a cancelled, refused or interrupted dictation leaves the draft as it was, and a late transcript is ignored", cancelled && denied && lost);
+        // An interruption keeps the words typed so far.
+        let lost = on(cx).is_none() && draft(cx).contains("half a");
+        let _ = window.update(cx, |s, _, cx| s.agent_input.update(cx, |i, cx| i.set_text(&before, cx)));
+        check("a cancelled or refused dictation leaves the draft as it was, an interrupted one keeps its words, and a late transcript is ignored", cancelled && denied && lost);
+        // Words the person changed are theirs: the dictation ends and types no more.
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("one two".into()));
+        settle(cx, 60).await;
+        let _ = window.update(cx, |s, _, cx| s.agent_input.update(cx, |i, cx| i.set_text("mine now", cx)));
+        fake.hear(Heard::Partial("one two three".into()));
+        settle(cx, 60).await;
+        let kept = on(cx).is_none() && draft(cx) == "mine now";
+        let _ = window.update(cx, |s, _, cx| s.agent_input.update(cx, |i, cx| i.set_text(&before, cx)));
+        check("a dictation whose words the person changed ends and types no more", kept);
         // macOS refuses a permission: the message box offers its switch, with no alert, until the next try.
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
         fake.hear(Heard::Off(crate::voice::Access::Speech));
@@ -7144,8 +7157,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         settle(cx, 60).await;
         let other = draft(cx);
         let _ = window.update(cx, |s, _, cx| s.show_agent("ledger", cx));
-        let moved = on(cx).is_none() && !other.contains("for ledger only") && draft(cx) == before;
-        check("dictation ends when its conversation is left, and its words reach neither conversation", moved);
+        let moved = on(cx).is_none() && !other.contains("for ledger only");
+        check("dictation ends when its conversation is left, and its words do not reach the other conversation", moved);
         let _ = window.update(cx, |s, _, cx| {
             s.voice_cancel(cx);
             s.voice_fake = None;

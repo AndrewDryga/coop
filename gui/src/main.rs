@@ -1694,6 +1694,7 @@ fn main() {
                                     shell.voice_start(1, cx);
                                     fake.hear(voice::Heard::Ready);
                                     fake.hear(voice::Heard::Partial("Then update the changelog and".into()));
+                                    fake.hear(voice::Heard::Level(0.09));
                                 }
                             }
                             // The drawer with a project's conversation.

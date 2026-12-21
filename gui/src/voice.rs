@@ -204,6 +204,8 @@ pub struct Session {
     pub mic: String,
     pub level: f32,
     pub loud: bool,
+    /// The words it has typed into the message so far: where they start and what they are.
+    typed: Option<(usize, String)>,
     since: Instant,
     ear: Ear,
 }
@@ -241,7 +243,7 @@ impl Shell {
     /// Starts dictating into a slot's message. The Mac asks for the microphone and for speech
     /// recognition here, the first time, and nowhere earlier.
     pub fn voice_start(&mut self, slot: u8, cx: &mut Context<Self>) {
-        self.voice_cancel(cx);
+        self.voice_end(cx);
         self.voice_off = None;
         let Some((_, target)) = self.voice_target(slot) else { return };
         let (tx, rx) = async_channel::unbounded::<Heard>();
@@ -258,7 +260,7 @@ impl Shell {
         };
         self.voice_seq += 1;
         let id = self.voice_seq;
-        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), mic: String::new(), level: 0., loud: false, since: Instant::now(), ear });
+        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), mic: String::new(), level: 0., loud: false, typed: None, since: Instant::now(), ear });
         // What it hears, in order. A session that ended hears nothing more: its id is gone.
         cx.spawn(async move |this, cx| {
             while let Ok(heard) = rx.recv().await {
@@ -282,7 +284,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Stop: no more audio. The transcript is inserted when it arrives.
+    /// Stop: no more audio. The words stay, and the last ones arrive with the transcript.
     pub fn voice_stop(&mut self, cx: &mut Context<Self>) {
         // Before it listens there is nothing to keep.
         if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Starting) {
@@ -296,11 +298,71 @@ impl Shell {
         }
     }
 
-    /// Cancel: the session ends and nothing is inserted.
+    /// Cancel: the session ends and the words it typed are taken out again.
     pub fn voice_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some((start, was)) = self.voice.as_mut().and_then(|v| v.typed.take()) {
+            let field = self.voice.as_ref().and_then(|v| self.voice_target(v.slot).filter(|(_, target)| *target == v.target));
+            if let Some((field, _)) = field {
+                field.update(cx, |field, cx| {
+                    if field.text().get(start..start + was.len()) == Some(was.as_str()) {
+                        field.select(start..start + was.len(), cx);
+                        field.insert("", cx);
+                    }
+                });
+            }
+        }
+        self.voice_end(cx);
+    }
+
+    /// Ends the session and leaves the message as it is.
+    fn voice_end(&mut self, cx: &mut Context<Self>) {
         if let Some(voice) = self.voice.take() {
             voice.ear.cancel();
             cx.notify();
+        }
+    }
+
+    /// Types what was heard so far into the message, in place of what it typed before. The
+    /// recognizer revises its words as it hears more, so the whole of it is replaced each time.
+    /// False when the person changed those words meanwhile: the dictation is then over.
+    fn voice_type(&mut self, heard: &str, cx: &mut Context<Self>) -> bool {
+        let Some(voice) = self.voice.as_ref() else { return false };
+        let Some((field, _)) = self.voice_target(voice.slot).filter(|(_, target)| *target == voice.target) else { return false };
+        let typed = voice.typed.clone();
+        if typed.is_none() && heard.trim().is_empty() {
+            return true;
+        }
+        let next = field.update(cx, |field, cx| {
+            let start = match &typed {
+                Some((start, was)) => {
+                    if field.text().get(*start..*start + was.len()) != Some(was.as_str()) {
+                        return None;
+                    }
+                    field.select(*start..*start + was.len(), cx);
+                    *start
+                }
+                None => {
+                    // A selection is replaced by the first words, as typing would.
+                    field.insert("", cx);
+                    field.caret()
+                }
+            };
+            let before = field.text().get(..start).unwrap_or("").to_string();
+            field.insert(&spaced(&before, heard), cx);
+            let all = field.text();
+            Some((start, all.get(start..field.caret()).unwrap_or("").to_string()))
+        });
+        match next {
+            Some(next) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.typed = Some(next);
+                }
+                true
+            }
+            None => {
+                self.voice_end(cx);
+                false
+            }
         }
     }
 
@@ -334,41 +396,46 @@ impl Shell {
             Heard::Partial(_) | Heard::Final(_) if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Starting) => {}
             Heard::Partial(text) => {
                 if let Some(voice) = self.voice.as_mut() {
-                    voice.partial = text;
+                    voice.partial = text.clone();
                 }
+                self.voice_type(&text, cx);
                 cx.notify();
             }
             // A transcript nobody asked for yet is only what was heard so far.
             Heard::Final(text) if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Listening) => {
                 if let Some(voice) = self.voice.as_mut() {
-                    voice.partial = text;
+                    voice.partial = text.clone();
                 }
-                self.voice_stop(cx);
-                self.voice_finish(id, cx);
+                if self.voice_type(&text, cx) {
+                    self.voice_stop(cx);
+                    self.voice_finish(id, cx);
+                }
             }
             Heard::Final(text) => {
                 if let Some(voice) = self.voice.as_mut() {
-                    voice.partial = text;
+                    voice.partial = text.clone();
                 }
-                self.voice_finish(id, cx);
+                if self.voice_type(&text, cx) {
+                    self.voice_finish(id, cx);
+                }
             }
             Heard::Failed(why) => {
-                self.voice_cancel(cx);
+                // The words typed so far stay: they are the person's now.
+                self.voice_end(cx);
                 self.warn(why, cx);
             }
             Heard::Off(access) => {
                 // macOS asks once. After a refusal only its own switch turns it on, so the
                 // message box offers that switch and no alert.
                 let slot = self.voice.as_ref().map(|v| v.slot);
-                self.voice_cancel(cx);
+                self.voice_end(cx);
                 self.voice_off = slot.map(|slot| (slot, access));
                 cx.notify();
             }
         }
     }
 
-    /// Ends the session and puts what it heard in its message, once, if that message is
-    /// still the one it was started in.
+    /// Ends the session. Its words are in the message already; one that heard none says why.
     fn voice_finish(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(voice) = self.voice.take_if(|v| v.id == id) else { return };
         voice.ear.cancel();
@@ -385,13 +452,6 @@ impl Shell {
                 self.warn(format!("No sound came from {from}. Choose your microphone in Settings, or check it is not muted."), cx)
             };
         }
-        let Some((field, _)) = self.voice_target(voice.slot).filter(|(_, target)| *target == voice.target) else {
-            return self.warn("The dictation was dropped: its conversation is no longer open.", cx);
-        };
-        field.update(cx, |field, cx| {
-            let before = field.before_caret().to_string();
-            field.insert(&spaced(&before, &heard), cx);
-        });
     }
 
     /// The session's upkeep, four times a second. False once it is over.
@@ -400,8 +460,8 @@ impl Shell {
         let (slot, stage, waited) = (voice.slot, voice.stage, voice.since.elapsed());
         let here = self.voice_target(slot).is_some_and(|(_, target)| target == self.voice.as_ref().map_or("", |v| v.target.as_str()));
         if !here {
-            self.voice_cancel(cx);
-            self.say("Dictation stopped: its conversation was closed. Nothing was inserted.", cx);
+            self.voice_end(cx);
+            self.say("Dictation stopped: its conversation was closed.", cx);
             return false;
         }
         if stage == Stage::Finishing && waited > FINISH_WAIT {
@@ -412,8 +472,20 @@ impl Shell {
     }
 }
 
-/// What a message box shows for dictation: the microphone, or the session's state with Stop
-/// and Cancel while this box is the one being dictated into.
+/// The microphone drawn in one colour, with its lower part, as far up as the level reaches, drawn
+/// again in the accent colour.
+fn level_mic(base: gpui::Hsla, level: f32) -> Div {
+    let size = theme::ICON_MD;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(size))
+        .child(icon(Glyph::Mic, size, base))
+        .child(div().absolute().left_0().bottom_0().w(px(size)).h(px(size * level)).overflow_hidden().child(div().absolute().left_0().bottom_0().child(icon(Glyph::Mic, size, theme::amber()))))
+}
+
+/// What a message box shows for dictation: one microphone. Grey, it starts dictation. Lit, it
+/// is listening, fills with the microphone's level, and a click stops it.
 pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
     if shell.voice_fake.is_none() && !native::possible() {
         return None;
@@ -423,35 +495,20 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
     Some(match &shell.voice {
         Some(voice) if voice.slot == slot => {
             let listening = voice.stage == Stage::Listening;
-            let said = match voice.stage {
+            // How loud the microphone is now fills the icon from its foot, in the accent colour.
+            let level = if listening { (voice.level * 6.).clamp(0., 1.) } else { 0. };
+            let from = if voice.mic.is_empty() { "the microphone".to_string() } else { voice.mic.clone() };
+            let says = match voice.stage {
                 Stage::Starting => "Starting the microphone…".to_string(),
-                _ if !voice.partial.is_empty() => voice.partial.clone(),
-                Stage::Finishing => "Finishing…".to_string(),
-                Stage::Listening if voice.mic.is_empty() => "Listening…".to_string(),
-                Stage::Listening => format!("Listening · {}", voice.mic),
+                Stage::Listening => format!("Stops listening to {from} and keeps the words it typed. Escape takes them out again."),
+                Stage::Finishing => "Finishing the last words…".to_string(),
             };
-            // How loud the microphone is now: a bar that moves with the voice, and stays empty
-            // when no sound arrives.
-            let level = (voice.level * 6.).clamp(0., 1.);
-            let meter = div().w(px(28.)).h(px(theme::SPACE_4)).flex_none().rounded_full().bg(theme::white(0.10)).child( // wash: the level bar's track
-                div().h_full().rounded_full().w(gpui::relative(level)).bg(if voice.loud { theme::success() } else { theme::muted() }),
-            );
-            row.child(crate::charts::pulse(if listening { theme::danger() } else { theme::muted() }).size(px(theme::ICON_XS)).flex_none())
-                .when(listening, |d| d.child(meter))
-                .child(div().min_w_0().max_w(px(360.)).type_sm().text_color(theme::muted()).clipped(said))
-                .when(listening, |d| {
-                    d.child(
-                        ButtonSize::SMALL
-                            .button(("voice-stop", slot as usize), "Stop", false)
-                            .tooltip(tip("Stops listening and puts what was heard at the caret. Nothing is sent."))
-                            .on_click(cx.listener(|this, _, _, cx| this.voice_stop(cx))),
-                    )
-                })
-                .child(
-                    quiet_link(("voice-cancel", slot as usize), "Cancel", ButtonSize::SMALL)
-                        .tooltip(tip("Stops listening. Nothing is inserted."))
-                        .on_click(cx.listener(|this, _, _, cx| this.voice_cancel(cx))),
-                )
+            row.child(
+                mic.bg(theme::alpha(theme::amber(), 0.16))
+                    .child(level_mic(if listening { theme::text() } else { theme::muted() }, level))
+                    .tooltip(tip(&says))
+                    .on_click(cx.listener(|this, _, _, cx| this.voice_stop(cx))),
+            )
         }
         Some(_) => row.child(disabled(mic, "Dictation is running in another message.").child(icon(Glyph::Mic, theme::ICON_MD, theme::text_disabled()))),
         None if shell.voice_off.is_some_and(|(at, _)| at == slot) => {
@@ -576,6 +633,57 @@ mod native {
         fn AudioUnitSetProperty(unit: *mut std::ffi::c_void, property: u32, scope: u32, element: u32, data: *const std::ffi::c_void, size: u32) -> i32;
     }
 
+    /// The CoreAudio device with this id, as the capture devices name it.
+    ///
+    /// SAFETY: kAudioHardwarePropertyTranslateUIDToDevice takes a CFString (an NSString is one)
+    /// as its qualifier and gives an AudioDeviceID.
+    unsafe fn device_of(id: &str) -> Option<u32> {
+        unsafe {
+            let uid = NSString::from_str(id);
+            let uid_ref: *const NSString = &*uid;
+            // 'uidd' on the system object, global scope, main element.
+            let address = PropertyAddress { selector: 0x7569_6464, scope: 0x676c_6f62, element: 0 };
+            let (mut device, mut size) = (0u32, 4u32);
+            let found = AudioObjectGetPropertyData(1, &address, std::mem::size_of::<*const NSString>() as u32, (&raw const uid_ref).cast(), &mut size, (&raw mut device).cast());
+            (found == 0 && device != 0).then_some(device)
+        }
+    }
+
+    /// One 32-bit property of a CoreAudio object, global scope.
+    unsafe fn number(object: u32, selector: u32) -> Option<u32> {
+        unsafe {
+            let address = PropertyAddress { selector, scope: 0x676c_6f62, element: 0 };
+            let (mut value, mut size) = (0u32, 4u32);
+            (AudioObjectGetPropertyData(object, &address, 0, std::ptr::null(), &mut size, (&raw mut value).cast()) == 0).then_some(value)
+        }
+    }
+
+    const TRANSPORT: u32 = 0x7472_616e; // 'tran', kAudioDevicePropertyTransportType
+    const VIRTUAL: u32 = 0x7669_7274; // 'virt'
+    const AGGREGATE: u32 = 0x6772_7570; // 'grup'
+    const BUILT_IN: u32 = 0x626c_746e; // 'bltn'
+
+    /// The microphone to listen to when the person chose none and the Mac's default input is
+    /// not a microphone: a virtual cable or an aggregate carries other programs' sound, so
+    /// dictation would hear nothing said. The built-in microphone first, then any real one.
+    /// None when the default is a real input, and it is used.
+    pub fn in_place_of_default(mics: &[(String, String)]) -> Option<String> {
+        // SAFETY: 'dIn ' (kAudioHardwarePropertyDefaultInputDevice) on the system object and
+        // 'tran' on a device are 32-bit values, per CoreAudio's headers.
+        unsafe {
+            let default = number(1, 0x6449_6e20)?;
+            if !matches!(number(default, TRANSPORT)?, VIRTUAL | AGGREGATE) {
+                return None;
+            }
+            let kinds: Vec<(&String, u32)> = mics.iter().filter_map(|(id, _)| Some((id, number(device_of(id)?, TRANSPORT)?))).collect();
+            kinds
+                .iter()
+                .find(|(_, kind)| *kind == BUILT_IN)
+                .or(kinds.iter().find(|(_, kind)| !matches!(*kind, VIRTUAL | AGGREGATE)))
+                .map(|(id, _)| (*id).clone())
+        }
+    }
+
     /// Makes the engine's input listen to the microphone with this id. False when the Mac no
     /// longer has it or refuses: the engine then keeps the default input.
     ///
@@ -584,22 +692,7 @@ mod native {
     /// qualifier and gives an AudioDeviceID; kAudioOutputUnitProperty_CurrentDevice takes one.
     unsafe fn use_mic(input: &AnyObject, id: &str) -> bool {
         unsafe {
-            let uid = NSString::from_str(id);
-            let uid_ref: *const NSString = &*uid;
-            // 'uidd' on the system object, global scope, main element.
-            let address = PropertyAddress { selector: 0x7569_6464, scope: 0x676c_6f62, element: 0 };
-            let (mut device, mut size) = (0u32, 4u32);
-            let found = AudioObjectGetPropertyData(
-                1,
-                &address,
-                std::mem::size_of::<*const NSString>() as u32,
-                (&raw const uid_ref).cast(),
-                &mut size,
-                (&raw mut device).cast(),
-            );
-            if found != 0 || device == 0 {
-                return false;
-            }
+            let Some(device) = device_of(id) else { return false };
             let unit: *mut std::ffi::c_void = msg_send![input, audioUnit];
             // kAudioOutputUnitProperty_CurrentDevice, global scope.
             !unit.is_null() && AudioUnitSetProperty(unit, 2000, 0, 0, (&raw const device).cast(), 4) == 0
@@ -701,7 +794,10 @@ mod native {
             let input: Retained<AnyObject> = msg_send![&*engine, inputNode];
             // The chosen microphone, before the input's format is read. One that is gone or
             // refused leaves the Mac's default, and the row names the one that listens.
-            let chose = wanted.filter(|id| use_mic(&input, id)).and_then(|id| mics().into_iter().find(|m| m.0 == id)).map(|m| m.1);
+            let known = mics();
+            let instead = if wanted.is_none() { in_place_of_default(&known) } else { None };
+            let wanted = wanted.or(instead.as_deref());
+            let chose = wanted.filter(|id| use_mic(&input, id)).and_then(|id| known.iter().find(|m| m.0 == id)).map(|m| m.1.clone());
             let format: Retained<AnyObject> = msg_send![&*input, outputFormatForBus: 0usize];
             let rate: f64 = msg_send![&*format, sampleRate];
             let channels: u32 = msg_send![&*format, channelCount];
@@ -813,7 +909,7 @@ mod native {
                         // After Stop an error only says there is no more: what was heard stands.
                         STOPPING => heard_tell(Heard::Final(heard_last.lock().unwrap_or_else(|e| e.into_inner()).clone())),
                         // While listening it is a failure, and nothing is inserted for the person.
-                        LISTENING => heard_tell(Heard::Failed("Speech recognition stopped by itself. Nothing was inserted.".to_string())),
+                        LISTENING => heard_tell(Heard::Failed("Speech recognition stopped by itself.".to_string())),
                         _ => {}
                     }
                 }
@@ -908,5 +1004,22 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), [Heard::Ready, Heard::Partial("one".into())]);
         *fake.refuse.lock().unwrap() = Some("no microphone".into());
         assert!(fake.listen(Arc::new(|_| {})).is_err());
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    /// Prints this Mac's inputs and the one dictation would take in place of a virtual
+    /// default. It reads device names only and opens no microphone. Run by hand:
+    /// cargo test --locked which_microphone -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn which_microphone() {
+        let mics = super::native::mics();
+        for (id, name) in &mics {
+            println!("input: {name} ({} chars of id)", id.len());
+        }
+        let instead = super::native::in_place_of_default(&mics);
+        println!("in place of the default: {:?}", instead.and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone())));
     }
 }

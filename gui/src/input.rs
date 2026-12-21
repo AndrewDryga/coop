@@ -460,11 +460,6 @@ impl TextInput {
         range
     }
 
-    /// The text before the caret, or before what is selected.
-    pub fn before_caret(&self) -> &str {
-        &self.content[..self.selected_range.start.min(self.content.len())]
-    }
-
     /// Puts text where the caret is, in place of what is selected.
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.reader {
