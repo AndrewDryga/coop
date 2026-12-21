@@ -335,12 +335,16 @@ pub fn frame() -> u64 {
 /// or a window that is not active, such as a screenshot's) it is open from the first frame.
 pub fn opening(key: impl std::hash::Hash, secs: f32) -> f32 {
     use std::hash::Hasher;
-    if crate::charts::still() {
-        return 1.;
-    }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut hasher);
     let (now, frame) = (std::time::Instant::now(), FRAME.with(|f| f.get()));
+    if crate::charts::still() {
+        // Still counted as drawn, and as long open: an element shown while the window was behind
+        // another app must not open again when the window comes back.
+        let long_ago = now.checked_sub(std::time::Duration::from_secs_f32(secs)).unwrap_or(now);
+        OPENED.with_borrow_mut(|m| m.insert(hasher.finish(), (long_ago, frame)));
+        return 1.;
+    }
     let since = OPENED.with_borrow_mut(|m| {
         let at = m.entry(hasher.finish()).or_insert((now, frame));
         if at.1 + 1 < frame {

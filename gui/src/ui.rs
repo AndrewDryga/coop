@@ -7568,6 +7568,10 @@ impl Shell {
                                         .scrolled(&self.scroll("agent-thread")),
                                     )
                                 )
+                                // A handoff waits here for Send or Cancel, with the conversation still in view.
+                                .children(views::all_projects::handoff_card(self, cx).filter(|_| all).map(|card| {
+                                    div().flex_none().px(px(theme::PAGE_GUTTER)).pt(px(theme::SPACE_8)).child(card.w_full().max_w(px(900.)).mx_auto())
+                                }))
                                 // The same row as over a task's message box.
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pt(px(theme::SPACE_6)).child({
                                     let meter = self.context_meter("context-agent", &thread, cx);
@@ -10953,14 +10957,14 @@ impl Shell {
                                 .gap(px(theme::SPACE_8))
                                 .type_sm()
                                 .font_features(tnum())
-                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::attention())
+                                // The icon is quiet like the page icons above; only the count carries the color.
                                 .children(waits[..shown].iter().map(|(kind, n)| {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(theme::SPACE_2))
-                                        .child(icon(need_look(*kind).0, theme::ICON_SM, theme::attention()))
+                                        .gap(px(theme::SPACE_4))
+                                        .child(icon(need_look(*kind).0, theme::ICON_SM, theme::muted()))
                                         .child(n.to_string())
                                 }))
                                 .when(rest > 0, |d| d.child(format!("+{rest}")))
@@ -10970,11 +10974,17 @@ impl Shell {
                     .when(needs == 0 && open > 0, |d| {
                         d.child(
                             div()
+                                .id(("rail-open", i))
+                                .flex()
                                 .flex_none()
+                                .items_center()
+                                .gap(px(theme::SPACE_4))
                                 .type_sm()
                                 .font_features(tnum())
                                 .text_color(theme::muted())
-                                .child(format!("{open} open")),
+                                .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
+                                .child(open.to_string())
+                                .tooltip(tip(format!("{open} open {}", if open == 1 { "task" } else { "tasks" }))),
                         )
                     })
                     // Shown while the pointer is on the row: takes the project off the list.
@@ -11737,7 +11747,6 @@ impl Render for Shell {
                 d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
-            .children(views::all_projects::handoff_sheet(self, cx))
             .children(views::review::actions::panel(self, cx))
             .when(self.run_menu == Some(views::switcher::MENU) && !onboarding, |d| {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))

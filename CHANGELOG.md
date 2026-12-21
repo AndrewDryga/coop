@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, the preview of a handoff from the All projects Super Agent is a card in the conversation's drawer, above the message box, so the conversation stays in view. Send and Cancel work as before.
+- In the desktop app, the Projects list beside the All projects conversation is one line per project, with its figures in aligned columns. In the sidebar, a project with open tasks and nothing waiting shows the Tasks icon and a count, and the icons beside a project are drawn as quietly as the page icons.
+- Fixed: in the desktop app, the agent drawer no longer slides open again when you return to the window from another app.
 - In the desktop app, a project's secrets are managed on its Network page. It lists each name under `box.secrets` with whether a value is saved, for which sites, and whether its request lines are approved. A form saves or replaces a value: you tick each site yourself, the form names every other project whose approval already holds the name, and the value goes to co:op's store and nowhere else. Saving approves nothing; the request lines keep their own approval.
 - An agent can tell you its work needs a secret the project lists, with the new `secrets_request` tool. The request shows in the desktop app under Needs you. The tool grants nothing and tells the agent only how far your answer has come.
 - **Breaking:** `coop tasks rm --old-locks` is removed. co:op no longer creates the empty unnamed lock files it deleted.

@@ -11,10 +11,10 @@ use std::path::PathBuf;
 
 use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px};
 
-use crate::controls::{ClippedLabel, button, checkbox, idle_button, title_xl};
+use crate::controls::{ClippedLabel, button, checkbox, idle_button};
 use crate::model::*;
-use crate::pieces::{Tone, dialog_entry, notice, sheet};
-use crate::theme::{self, Typeset};
+use crate::pieces::{Tone, notice};
+use crate::theme::{self, Typeset, tnum};
 use crate::ui::{Mode, Shell, tip};
 
 /// The name the conversation is kept by, where a project's agent is kept by its project's name.
@@ -337,131 +337,144 @@ impl Shell {
         if projects.is_empty() {
             col = col.child(div().px(px(theme::SPACE_16)).type_sm().text_color(theme::muted()).child("No project is listed yet."));
         }
+        // One line per project, its figures in fixed columns so they line up down the list.
+        const SLOT: f32 = 60.;
+        const HEADS: [&str; 5] = ["Doing", "Blocked", "To do", "Forks", "For you"];
+        if !projects.is_empty() {
+            col = col.child(
+                div()
+                    .px(px(theme::SPACE_16))
+                    .h(px(24.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .type_xs()
+                    .text_color(theme::muted())
+                    .child(div().flex_1())
+                    .children(HEADS.map(|head| div().w(px(SLOT)).flex_none().flex().justify_end().child(head))),
+            );
+        }
         for (n, p) in projects.into_iter().enumerate() {
             let on = self.all_includes(&p.path);
             let [todo, doing, blocked, _] = p.counts;
             let waiting = w.needs.iter().filter(|need| need.project == p.name).count();
             // A simulated project is no folder and was never read: only a real one can be stale.
             let fresh = if self.mode == Mode::Live || !p.status_problems.is_empty() { crate::brief::freshness(p, false) } else { "current" };
-            let facts = if !on {
-                "Left out: the agent is told nothing about it".to_string()
+            // In place of the figures: why there are none to trust.
+            let says = if !on {
+                Some(("Left out".to_string(), theme::muted()))
             } else if fresh != "current" {
-                // The first letter up: a row starts its own line.
+                // The first letter up: it starts its own line.
                 let mut says = fresh.to_string();
                 says[..1].make_ascii_uppercase();
-                says
-            } else if todo + doing + blocked == 0 && p.forks.is_empty() && waiting == 0 {
-                "Nothing open".to_string()
+                Some((says, theme::attention()))
             } else {
-                let mut facts = vec![format!("{doing} in progress"), format!("{blocked} blocked"), format!("{todo} to do")];
-                if !p.forks.is_empty() {
-                    facts.push(format!("{} {}", p.forks.len(), if p.forks.len() == 1 { "fork" } else { "forks" }));
-                }
-                if waiting > 0 {
-                    facts.push(format!("{waiting} waiting for you"));
-                }
-                facts.join(" · ")
+                None
             };
+            let figures = [(doing, theme::body()), (blocked, theme::body()), (todo, theme::body()), (p.forks.len() as u32, theme::body()), (waiting as u32, theme::attention())];
             let path = p.path.clone();
             col = col.child(
                 div()
                     .px(px(theme::SPACE_16))
-                    .py(px(theme::SPACE_6))
+                    .h(px(32.))
                     .flex()
                     .flex_none()
-                    .flex_col()
-                    .gap(px(theme::SPACE_2))
+                    .items_center()
+                    .border_t_1()
+                    .border_color(theme::rule())
                     .child(
                         checkbox(("all-project", n), p.name.clone(), on)
+                            .flex_1()
+                            .min_w_0()
                             .type_md()
                             .text_color(if on { theme::text() } else { theme::muted() })
                             .tooltip(tip(if on {
                                 "Takes part: the agent gets this project’s summary. Uncheck to leave it out."
                             } else {
-                                "Left out. Check to give the agent this project’s summary."
+                                "Left out: the agent is told nothing about it. Check to give the agent this project’s summary."
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| this.all_toggle(&path, cx))),
                     )
-                    .child(div().pl(px(theme::SPACE_24)).type_sm().text_color(if on && fresh != "current" { theme::attention() } else { theme::muted() }).clipped(facts)),
+                    .map(|d| match says {
+                        Some((says, color)) => d.child(div().flex_none().pl(px(theme::SPACE_12)).type_sm().text_color(color).child(says)),
+                        // A zero is left blank: the eye lands on the projects that have something.
+                        None => d.children(figures.map(|(count, color)| {
+                            div()
+                                .w(px(SLOT))
+                                .flex_none()
+                                .flex()
+                                .justify_end()
+                                .type_sm()
+                                .font_features(tnum())
+                                .text_color(color)
+                                .when(count > 0, |d| d.child(count.to_string()))
+                        })),
+                    }),
             );
         }
         frame.child(col)
     }
 }
 
-/// The preview of a handoff: where it goes, the words picked out and the instructions. It
-/// covers the window, so nothing else is pressed until it is sent or cancelled.
-pub fn handoff_sheet(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
+/// The preview of a handoff, as a card in the conversation's drawer above the message box: where
+/// it goes, the words picked out and the instructions. The conversation stays in view, and nothing
+/// is sent until Send is pressed.
+pub fn handoff_card(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
     let h = shell.handoff.as_ref()?;
-    let part = |title: &'static str, text: String, mono: bool| {
+    let part = |title: &'static str, text: String| {
         div()
             .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_4))
-            .child(div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(title))
-            .child(
-                div()
-                    .id(title)
-                    .max_h(px(160.))
-                    .overflow_y_scroll()
-                    .px(px(theme::SPACE_12))
-                    .py(px(theme::SPACE_8))
-                    .rounded(px(theme::RADIUS_6))
-                    .bg(theme::wash_hover())
-                    .type_md()
-                    .text_color(theme::body())
-                    .child(if mono { crate::pieces::mono(text) } else { div().child(text) }),
-            )
+            .gap(px(theme::SPACE_12))
+            .child(div().w(px(96.)).flex_none().type_sm().text_color(theme::muted()).child(title))
+            .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).child(text))
     };
     let busy = shell.agent_at_work(&h.project);
-    let card = sheet(560.)
-        .id("handoff")
-        .occlude()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_12))
-        .child(title_xl().child(format!("Hand off to {}", h.project)))
-        .child(div().type_md().text_color(theme::body()).child(format!(
-            "This message goes to {}’s own Super Agent, which works in that project with that project’s access. Nothing else from this conversation is sent.",
-            h.project
-        )))
-        .child(part("Project folder", h.dir.clone(), true))
-        .children((!h.excerpt.is_empty()).then(|| part("Selected words", h.excerpt.clone(), false)))
-        .child(part("Instructions", h.message.clone(), false))
-        .children(busy.then(|| {
-            div().type_sm().text_color(theme::muted()).child(format!("{}’s agent is busy, so the message waits in its queue.", h.project))
-        }))
-        .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why)))
-        .child(
-            div()
-                .pt(px(theme::SPACE_6))
-                .flex()
-                .justify_end()
-                .gap(px(theme::SPACE_8))
-                .child(button("handoff-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_handoff(cx))))
-                .child(if h.error.is_some() {
-                    idle_button("handoff-send", "Send", "Cancel and ask the agent again: the project changed.")
-                } else {
-                    button("handoff-send", "Send", true)
-                        .tooltip(tip("Sends the message above to that project’s Super Agent and opens its conversation."))
-                        .on_click(cx.listener(|this, _, _, cx| this.send_handoff(cx)))
-                }),
-        );
-    let (dim, card) = dialog_entry("handoff", 0.72, card);
     Some(
         div()
-            .id("handoff-scrim")
-            .occlude()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .bg(dim)
+            .id("handoff")
+            .rounded(px(theme::RADIUS_8))
+            .border_1()
+            .border_color(theme::ring())
+            .bg(theme::wash_hover())
             .flex()
-            .items_center()
-            .justify_center()
-            .child(card),
+            .flex_col()
+            .child(
+                div()
+                    .h(px(44.))
+                    .flex_none()
+                    .pl(px(theme::SPACE_12))
+                    .pr(px(theme::SPACE_8))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(div().flex_none().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Hand off to {}", h.project)))
+                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped_path(h.dir.clone()))
+                    .child(button("handoff-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_handoff(cx))))
+                    .child(if h.error.is_some() {
+                        idle_button("handoff-send", "Send", "Cancel and ask the agent again: the project changed.")
+                    } else {
+                        button("handoff-send", "Send", true)
+                            .tooltip(tip("Sends this message to that project’s Super Agent, which works there with that project’s access, and opens its conversation. Nothing else from this conversation is sent."))
+                            .on_click(cx.listener(|this, _, _, cx| this.send_handoff(cx)))
+                    }),
+            )
+            .child(
+                div()
+                    .id("handoff-body")
+                    .max_h(px(132.))
+                    .overflow_y_scroll()
+                    .px(px(theme::SPACE_12))
+                    .pb(px(theme::SPACE_12))
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_8))
+                    .children((!h.excerpt.is_empty()).then(|| part("Selected words", h.excerpt.clone())))
+                    .child(part("Instructions", h.message.clone()))
+                    .children(busy.then(|| {
+                        div().type_sm().text_color(theme::muted()).child(format!("{}’s agent is busy, so the message waits in its queue.", h.project))
+                    }))
+                    .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why))),
+            ),
     )
 }
 
