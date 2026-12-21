@@ -5458,7 +5458,7 @@ pub fn secret_needs(project: &str, secrets: &Secrets) -> Vec<Need> {
         .map(|(entry, ask)| Need {
             kind: NeedKind::Secret,
             title: match (entry.saved, ask) {
-                (true, _) => format!("{} is saved for other sites than the project asks for", entry.name),
+                (true, _) => format!("{} is saved for other sites than the project lists", entry.name),
                 (false, Some(_)) => format!("An agent asks for {}", entry.name),
                 (false, None) => format!("{} has no value on this Mac", entry.name),
             },
