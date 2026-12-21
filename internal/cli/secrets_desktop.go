@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -38,13 +39,14 @@ type desktopSecretResult struct {
 	Saved    bool   `json:"saved,omitempty"`
 	Replaced bool   `json:"replaced,omitempty"`
 	Declined bool   `json:"declined,omitempty"`
+	Listed   bool   `json:"listed,omitempty"`
 	Changed  bool   `json:"changed,omitempty"` // the review the form showed is out of date
 	Error    string `json:"error,omitempty"`
 }
 
 func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 	if len(args) == 0 {
-		return 1, errors.New("expected review, save or decline")
+		return 1, errors.New("expected review, list, save or decline")
 	}
 	switch args[0] {
 	case "review":
@@ -62,6 +64,27 @@ func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 		return 0, json.NewEncoder(os.Stdout).Encode(review)
 	case "save":
 		return a.desktopSecretSave(args[1:], stdin)
+	case "list":
+		// list <NAME> <request>... names a new secret in the project file. It carries no value
+		// and grants nothing: the person still approves the project's access and saves the value.
+		if len(args) < 3 {
+			return 1, errors.New("expected a name and at least one request")
+		}
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		result := desktopSecretResult{Listed: true}
+		if err := scaffold.AddProjectSecret(repo, args[1], args[2:]); err != nil {
+			result = desktopSecretResult{Error: sentence(err.Error())}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			return 1, err
+		}
+		if !result.Listed {
+			return 1, nil
+		}
+		return 0, nil
 	case "decline":
 		if len(args) != 2 {
 			return 1, errors.New("expected a request id")
@@ -72,7 +95,7 @@ func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 		}
 		return 0, json.NewEncoder(os.Stdout).Encode(desktopSecretResult{Declined: found})
 	}
-	return 1, errors.New("expected review, save or decline")
+	return 1, errors.New("expected review, list, save or decline")
 }
 
 // desktopSecretSave saves the value on standard input for <NAME> <digest> <host>.... The value is

@@ -441,6 +441,12 @@ for which sites, and whether the request lines are approved. **Add the value** o
 the page. The form shows the project's request lines and the sites they need. You tick each site
 you trust with the secret, type or paste the value, and save. No site is ticked for you.
 
+**Add** in the panel's head lists a new secret in the project. You give its name and the requests
+it may be sent on, one on each line, such as `GET https://api.github.com/repos/acme/app/**`. co:op
+adds the entry under `box.secrets` in `.agent/project.yaml` and changes no other line. A name or a
+request the project file would refuse is refused here with the same words. Adding grants nothing:
+the new lines wait for your approval, and the secret has no value until you add one.
+
 When another project's approval already holds lines for the same name, the form lists that project
 and its lines. A saved value is that project's to use at its next run, for the sites you ticked.
 

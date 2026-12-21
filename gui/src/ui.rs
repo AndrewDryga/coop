@@ -857,6 +857,11 @@ pub struct Shell {
     pub secret_form: Option<views::secrets::SecretForm>,
     /// The saved secret whose Remove was pressed once, as (project, name): the next press deletes it.
     pub secret_remove: Option<(String, String)>,
+    /// The open form that lists a new secret in a project: its project, whether coop is writing
+    /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
+    pub secret_add: Option<views::secrets::SecretAdd>,
+    pub secret_name: gpui::Entity<crate::input::TextInput>,
+    pub secret_requests: gpui::Entity<crate::input::TextInput>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
     /// The fork whose box was refused, when it was not the project's own checkout.
@@ -1817,6 +1822,8 @@ impl Shell {
         .detach();
         let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
         let blocked_port = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
+        let secret_name = cx.new(|cx| crate::input::TextInput::new("Name, such as GH_TOKEN", cx));
+        let secret_requests = cx.new(|cx| crate::input::TextInput::new("One request on each line, such as GET https://api.github.com/**", cx).area());
         cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
@@ -2197,6 +2204,9 @@ impl Shell {
             preset_agents_cache: HashMap::new(),
             secret_form: None,
             secret_remove: None,
+            secret_add: None,
+            secret_name,
+            secret_requests,
             blocked: None,
             blocked_fork: None,
             blocked_info: None,

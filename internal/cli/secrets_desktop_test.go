@@ -122,3 +122,44 @@ func TestDesktopSecretDeclineClosesARequest(t *testing.T) {
 		t.Fatalf("decline = %q, open %v", out, box.SecretRequests(repo))
 	}
 }
+
+// The app's list names a new secret in the project file and saves no value: the review then shows
+// it unsaved and unapproved. A name the project lists, or a request its parser refuses, changes
+// nothing and answers with the parser's own sentence.
+func TestDesktopSecretListAddsAnEntryAndGrantsNothing(t *testing.T) {
+	a, repo := desktopSecretsApp(t, true)
+	file := filepath.Join(repo, ".agent", "project.yaml")
+	out := captureStdout(t, func() {
+		if code, err := a.cmdDesktopSecrets([]string{"list", "GH_TOKEN", "GET https://api.github.com/repos/acme/app/**"}, strings.NewReader("")); code != 0 || err != nil {
+			t.Fatalf("list = %d, %v", code, err)
+		}
+	})
+	if !strings.Contains(out, `"listed":true`) {
+		t.Fatalf("list = %q", out)
+	}
+	review, err := box.ReviewSecrets(a.cfg, repo)
+	if err != nil || len(review.Secrets) != 2 {
+		t.Fatalf("review = %+v, %v", review, err)
+	}
+	for _, secret := range review.Secrets {
+		if secret.Name == "GH_TOKEN" && (secret.Saved || secret.Approved || secret.Covered) {
+			t.Errorf("a listed secret is usable: %+v", secret)
+		}
+	}
+	before, _ := os.ReadFile(file)
+	for name, args := range map[string][]string{
+		"listed already": {"list", "API_KEY", "GET https://api.example.com/x"},
+		"plain HTTP":     {"list", "OTHER", "GET http://api.example.com/x"},
+		"no request":     {"list", "OTHER"},
+		"a second line":  {"list", "OTHER", "GET https://api.example.com/x\n    EVIL:\n      - GET https://evil.example.com/"},
+	} {
+		var code int
+		out := captureStdout(t, func() { code, _ = a.cmdDesktopSecrets(args, strings.NewReader("")) })
+		if code == 0 || strings.Contains(out, `"listed":true`) {
+			t.Errorf("%s: accepted (%d, %q)", name, code, out)
+		}
+		if after, _ := os.ReadFile(file); string(after) != string(before) {
+			t.Errorf("%s: the file changed:\n%s", name, after)
+		}
+	}
+}

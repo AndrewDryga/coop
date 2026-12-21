@@ -895,7 +895,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["secrets", "secret-form", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["secrets", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1242,6 +1242,16 @@ fn main() {
                     ("autoreview", _) => shell.first_read(cx),
                     // "secrets:<project>": the project lists secrets (demo only); "secret-form:<project>"
                     // also opens the save form of the one an agent asks for.
+                    // "secret-add:<project>": the Secrets panel with the form that lists a new one.
+                    ("secret-add", project) if mode == Mode::Demo => {
+                        shell.shared().update(|w| demo::secrets(w, project));
+                        shell.page = ui::Page::Network;
+                        shell.set_scope(Some(project.to_string()), None, cx);
+                        let dir = String::new();
+                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), dir, busy: false, error: None });
+                        shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
+                        shell.secret_requests.update(cx, |i, cx| i.set_text("GET https://api.github.com/repos/acme/app/**", cx));
+                    }
                     ("secrets", project) | ("secret-form", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
                         shell.page = ui::Page::Network;

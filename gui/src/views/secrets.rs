@@ -103,6 +103,42 @@ pub struct SecretForm {
     opened: u64,
 }
 
+/// The open form that lists a new secret in a project.
+pub struct SecretAdd {
+    pub project: String,
+    pub dir: String,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+/// Runs `coop __desktop-secrets list` in the project's folder: Ok when the project file now lists
+/// the secret, or coop's own sentence for why it does not. No value is involved.
+fn list_in_project(program: &Path, dir: &str, name: &str, requests: &[String]) -> Result<(), String> {
+    const FAILED: &str = "co:op could not add the secret. Nothing was written.";
+    let out = Command::new(program)
+        .args(["__desktop-secrets", "list", name])
+        .args(requests)
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| FAILED.to_string())?;
+    listed(&out.stdout).map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
+}
+
+/// coop's answer to a listing: done, its own sentence for a refusal, or nothing readable.
+fn listed(answer: &[u8]) -> Result<(), Option<String>> {
+    let answer: serde_json::Value = serde_json::from_slice(answer).map_err(|_| None)?;
+    match (answer["listed"].as_bool(), answer["error"].as_str()) {
+        (Some(true), _) => Ok(()),
+        // coop's sentence can quote the project file, which an agent can write: bounded, plain text.
+        (_, Some(why)) if !why.is_empty() => Err(Some(why.chars().take(300).collect())),
+        _ => Err(None),
+    }
+}
+
 /// How a save ended, from coop's JSON answer alone.
 pub enum Saved {
     Done { replaced: bool },
@@ -197,18 +233,59 @@ fn code(text: impl Into<gpui::SharedString>) -> Div {
 /// The Secrets panel of the Network page: one row per name the selected project lists.
 pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let project = w.project(shell.scope.project.as_deref()?)?;
+    let adding = shell.secret_add.as_ref().filter(|a| a.project == project.name);
+    let at = project.name.clone();
+    let head = panel_head(
+        "Secrets",
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_12))
+            .child(div().type_base().text_color(theme::muted()).child("Agents use them through co:op and never see a value"))
+            .when(adding.is_none(), |d| {
+                d.child(
+                    ButtonSize::SMALL
+                        .button("secret-add", "Add", false)
+                        .tooltip(tip("Lists a new secret in this project’s .agent/project.yaml. You approve the change and type its value after."))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx))),
+                )
+            }),
+    );
+    let form = adding.map(|add| {
+        div()
+            .px(px(theme::SPACE_16))
+            .py(px(theme::SPACE_12))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_8))
+            .border_t_1()
+            .border_color(theme::rule())
+            .child(div().w(px(320.)).child(shell.secret_name.clone()))
+            .child(shell.secret_requests.clone())
+            .children(add.error.as_ref().map(|why| div().type_base().text_color(theme::danger()).child(why.clone())))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("Adding grants nothing: you approve the project’s access and type the value next."))
+                    .child(quiet_link("secret-add-cancel", "Cancel", ButtonSize::SMALL).on_click(cx.listener(|this, _, _, cx| {
+                        this.secret_add = None;
+                        cx.notify();
+                    })))
+                    .child(ButtonSize::SMALL.button("secret-add-save", if add.busy { "Adding…" } else { "Add the secret" }, add.busy).on_click(cx.listener(|this, _, _, cx| this.save_secret_add(cx)))),
+            )
+    });
     let Some(secrets) = project.secrets.as_ref().filter(|s| !s.entries.is_empty()) else {
-        // A project with none still shows where its secrets would be, and how one gets there.
+        // A project with none still shows where its secrets would be.
         return Some(
             panel()
                 .flex_none()
                 .flex()
                 .flex_col()
-                .child(panel_head("Secrets", div().type_base().text_color(theme::muted()).child("Agents use them through co:op and never see a value")))
-                .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child(format!(
-                    "{} lists no secrets. Ask the Super Agent to add one, or list it under box.secrets in .agent/project.yaml. You type its value here.",
-                    project.name
-                ))),
+                .child(head)
+                .when(form.is_none(), |d| d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child(format!("{} lists no secrets yet.", project.name))))
+                .children(form),
         );
     };
     let rows = secrets.entries.iter().enumerate().map(|(i, entry)| {
@@ -281,8 +358,9 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
             .flex_none()
             .flex()
             .flex_col()
-            .child(panel_head("Secrets", div().type_base().text_color(theme::muted()).child("Agents use them through co:op and never see a value")))
-            .children(rows),
+            .child(head)
+            .children(rows)
+            .children(form),
     )
 }
 
@@ -468,6 +546,66 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens the form that lists a new secret in a project.
+    pub fn open_secret_add(&mut self, project: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let dir = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).map(|p| p.path.clone())
+        };
+        let Some(dir) = dir else { return };
+        self.secret_name.update(cx, |i, cx| i.set_text("", cx));
+        self.secret_requests.update(cx, |i, cx| i.set_text("", cx));
+        self.secret_add = Some(SecretAdd { project: project.to_string(), dir, busy: false, error: None });
+        let focus = gpui::Focusable::focus_handle(self.secret_name.read(cx), cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Asks coop to list the secret in the project file. coop's parser decides what is allowed.
+    pub fn save_secret_add(&mut self, cx: &mut Context<Self>) {
+        let name = self.secret_name.read(cx).text().trim().to_string();
+        let requests: Vec<String> = self.secret_requests.read(cx).text().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let demo = self.mode == Mode::Demo;
+        let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy) else { return };
+        if name.is_empty() || requests.is_empty() {
+            add.error = Some("Give the secret a name and at least one request, such as GET https://api.github.com/**".to_string());
+            return cx.notify();
+        }
+        if demo {
+            self.secret_add = None;
+            return self.say("The demo adds nothing", cx);
+        }
+        add.busy = true;
+        add.error = None;
+        let dir = add.dir.clone();
+        cx.spawn(async move |this, cx| {
+            let said = name.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let done = list_in_project(&live::find("coop"), &dir, &name, &requests);
+                    live::refresh_now(&dir);
+                    done
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(()) => {
+                    this.secret_add = None;
+                    this.say(format!("{said} is listed. Approve the project’s access, then add its value"), cx);
+                }
+                Err(why) => {
+                    if let Some(add) = this.secret_add.as_mut() {
+                        add.busy = false;
+                        add.error = Some(why);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn close_secret(&mut self, cx: &mut Context<Self>) {
         self.secret_form = None;
         cx.notify();
@@ -633,6 +771,15 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_listing_is_done_only_when_coop_says_so() {
+        assert_eq!(listed(br#"{"listed":true}"#), Ok(()));
+        assert_eq!(listed(br#"{"error":"The project already lists a secret by this name."}"#), Err(Some("The project already lists a secret by this name.".to_string())));
+        assert_eq!(listed(br#"{"listed":false}"#), Err(None));
+        assert_eq!(listed(b""), Err(None));
+        assert_eq!(listed(b"listed"), Err(None));
+    }
 
     #[test]
     fn a_typed_value_is_bounded_and_wiped() {
