@@ -323,16 +323,9 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		return 2, unknownSubcommandErr("tasks", rest[0], TasksVerbs)
 	}
 	if len(rest) > 0 && rest[0] == "rm" {
-		request, err := parseTaskRemoveArgs(rest[1:])
-		if err != nil {
+		// A mistyped option is refused before the project check below.
+		if _, err := parseTaskRemoveArgs(rest[1:]); err != nil {
 			return 2, err
-		}
-		// The lock files are host-wide, not a queue's, so no project is needed.
-		if request.oldLocks {
-			if len(flags) > 0 {
-				return 2, ui.ConflictingOptions("--tasks", "--old-locks", "coop tasks rm")
-			}
-			return removeOldLeaseLocks(request.yes)
 		}
 	}
 	repo, err := box.ResolveRepo(cfg.RepoOverride)

@@ -3412,9 +3412,8 @@ func tasksFolderBlock(root string, args []string) (int, error) {
 	return 0, nil
 }
 
-// taskRemoveSpec is `coop tasks rm`'s grammar: one id, --all-done or --old-locks, each optionally
-// unattended.
-var taskRemoveSpec = taskArgSpec{[]string{"--all-done", "--old-locks", "--yes", "-y"}, 1, "coop tasks rm <task-id> [--yes]"}
+// taskRemoveSpec is `coop tasks rm`'s grammar: one id or --all-done, each optionally unattended.
+var taskRemoveSpec = taskArgSpec{[]string{"--all-done", "--yes", "-y"}, 1, "coop tasks rm <task-id> [--yes]"}
 
 // decisionScaffoldMarker is the placeholder the editable stub leaves where the question goes. Its
 // presence is how `block --question …` tells "nobody has written this decision yet" from "a human
@@ -3515,10 +3514,9 @@ func relativeTo(base, path string) (string, bool) {
 }
 
 type taskRemoveArgs struct {
-	id       string
-	allDone  bool
-	oldLocks bool
-	yes      bool
+	id      string
+	allDone bool
+	yes     bool
 }
 
 // Keep syntax independent of discovery: a typo must not reach an archive scan,
@@ -3532,8 +3530,6 @@ func parseTaskRemoveArgs(args []string) (taskRemoveArgs, error) {
 		switch a {
 		case "--all-done":
 			request.allDone = true
-		case "--old-locks":
-			request.oldLocks = true
 		case "--yes", "-y":
 			request.yes = true
 		default:
@@ -3544,11 +3540,6 @@ func parseTaskRemoveArgs(args []string) (taskRemoveArgs, error) {
 		}
 	}
 	switch {
-	case request.oldLocks && request.allDone:
-		return taskRemoveArgs{}, ui.ConflictingOptions("--all-done", "--old-locks", "coop tasks rm")
-	case request.oldLocks && request.id != "":
-		return taskRemoveArgs{}, taskRemoveUsage(`Cannot combine a task ID and "--old-locks" in "coop tasks rm"`)
-	case request.oldLocks:
 	case request.allDone && request.id != "":
 		return taskRemoveArgs{}, taskRemoveUsage(`Cannot combine a task ID and "--all-done" in "coop tasks rm"`)
 	case !request.allDone && request.id == "":
@@ -3557,15 +3548,13 @@ func parseTaskRemoveArgs(args []string) (taskRemoveArgs, error) {
 	return request, nil
 }
 
-// taskRemoveUsage refuses rm's arguments with its spellings: one task, the whole archive, or the
-// old lock files.
+// taskRemoveUsage refuses rm's arguments with its spellings: one task or the whole archive.
 func taskRemoveUsage(headline string) *ui.UsageError {
 	return &ui.UsageError{
 		Headline: headline,
 		Rows: [][2]string{
 			{"Usage:", "coop tasks rm <task-id> [--yes]"},
 			{ui.Continuation, "coop tasks rm --all-done [--yes]"},
-			{ui.Continuation, "coop tasks rm --old-locks [--yes]"},
 			{"Help:", ui.HelpCommand("coop tasks rm")},
 		},
 	}
@@ -3578,9 +3567,6 @@ func tasksFolderRemove(root string, args []string) (int, error) {
 	request, err := parseTaskRemoveArgs(args)
 	if err != nil {
 		return 2, err
-	}
-	if request.oldLocks {
-		return removeOldLeaseLocks(request.yes)
 	}
 	if request.allDone {
 		n, err := countDone(root)

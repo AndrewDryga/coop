@@ -748,11 +748,8 @@ var loopRunWait, windowBusyWait = 10 * time.Second, 2 * time.Second
 // case on a case-insensitive volume) share one lock. Without create, a lock no loop ever took reads
 // as os.ErrNotExist.
 //
-// The lock is never written to and names no task, so it would pass for an old lock that no record
-// names (lease_old_locks.go). A lock it may create therefore gets a record of its own beside it,
-// which keeps it out of that removal, and once locked the name must still be the file locked, as
-// for every other lock here (lockLeaseAuthorityWith): a lock held on an unlinked file excludes
-// nobody.
+// Once locked the name must still be the file locked, as for every other lock here
+// (lockLeaseAuthorityWith): a lock held on an unlinked file excludes nobody.
 func lockLoopRun(dir string, create bool, how int) (*os.File, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -772,9 +769,6 @@ func lockLoopRun(dir string, create bool, how int) (*os.File, error) {
 			return nil, errors.Join(err, file.Close())
 		}
 		if leaseLockStillLinked(key+".lock", file) {
-			if create {
-				writeLoopRunMark(key)
-			}
 			return file, nil
 		}
 		if err := unlockLeaseFile(file); err != nil {
@@ -783,25 +777,6 @@ func lockLoopRun(dir string, create bool, how int) (*os.File, error) {
 	}
 	return nil, fmt.Errorf("the run lock of %s kept being removed while co:op waited for it", dir)
 }
-
-// loopRunMarkVersion versions <key>.run.json (.agent/kb/rules/one-upgrade-for-old-state.md).
-const loopRunMarkVersion = 1
-
-// writeLoopRunMark records, once, that key's lock is a folder's run lock. Best effort: without it
-// the lock is only exposed to the removal of old locks, as it was before the record existed.
-func writeLoopRunMark(key string) {
-	registry, err := OpenLeaseAuthorityRoot()
-	if err != nil {
-		return
-	}
-	defer registry.Close()
-	if _, err := registry.Lstat(key + loopRunMarkSuffix); !errors.Is(err, os.ErrNotExist) {
-		return
-	}
-	_ = AtomicWriteTaskFile(registry, key+loopRunMarkSuffix, fmt.Appendf(nil, "{\"version\":%d}\n", loopRunMarkVersion))
-}
-
-const loopRunMarkSuffix = ".run.json"
 
 // lockLoopRunsAbove takes, shared and without waiting, the run lock of root and of every folder
 // above it, so it meets the loop of whichever checkout holds the queue. Nothing inside the checkout,

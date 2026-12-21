@@ -1,9 +1,9 @@
 ---
 name: task-authority-registry-is-durable-state
-description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks, daily gone queues' locks and, by hand, old unnamed locks are unlinked under an inode re-check
+description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks and daily gone queues' locks are unlinked under an inode re-check
 subsystem: tasks
-sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/lease_old_locks.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-20
+sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
+updated: 2026-12-21
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -105,22 +105,10 @@ come back. A lock from before identity records names nothing and stays until a l
 again: on 2026-12-14 the owner's registry held 87,905 such locks, about 74k from September test
 queues, which no record can tie to a queue.
 
-**A folder's run lock has a record of its own.** `lockLoopRun` (`internal/tasks/audit.go`) never
-writes to its lock and a close holds it shared, so it looked like an old lock nobody holds. Taking
-it with create writes `<key>.run.json`, which keeps it out of the removal below, and the lock is
-taken again when its file was unlinked meanwhile. A run lock from before 2026-12-20 has no record
-until it is next taken.
-
-**Old locks go only by a person's hand.** `coop tasks rm --old-locks`
-(`internal/tasks/lease_old_locks.go`, owner decision 2026-12-14: never automatic) lists `<key>.lock`
-files that are regular, empty, at least a day old and the only file of their key, shows the count,
-folder, dates and three names, and deletes behind `ui.DestroyGate`. It needs no project. It takes
-each lock `LOCK_SH|LOCK_NB`, not `LOCK_EX`: every real holder (lease, completion, window owner)
-holds it exclusively, so a shared take still refuses a held lock, while an observer or receipt
-probe never sees it busy (the done-task trap below). Then it re-checks the inode and that no
-`.task.json` appeared, and unlinks. The day's age keeps a lock just created and not yet taken, such
-as a completion window's, which never gets an identity record. A co:op from before the post-flock
-inode re-check could still race the unlink; that is why it is never run unattended.
+**Nobody removes an unnamed lock.** `coop tasks rm --old-locks` and the run lock's `<key>.run.json`
+mark that kept it out of that removal are gone (owner decision 2026-12-21). On that day the owner's
+registry held no empty unnamed lock, a day after 68,946 were removed, so nothing creates them any
+more. A `.run.json` file left from before is read by nothing.
 
 **Tests never touch the real registry.** A test binary must set `COOP_TEST_LEASE_AUTHORITY_ROOT`
 (its `TestMain` calls `teststate.Isolate`, which sets it with co:op's other state roots; see
@@ -149,6 +137,8 @@ completion-window scan treat that task as changed, which can move it out of done
 2026-10-05-task-lease-authority-keeps-every-lock-file-it-ev.
 
 ## Changelog
+- 2026-12-21 — removed `coop tasks rm --old-locks` and the run-lock mark: no unnamed empty lock is
+  created any more (checked on the owner's registry: 0 of 29,538 files).
 - 2026-12-14 — `coop tasks rm --old-locks`, the person-run removal of old locks no record names,
   under a shared non-blocking lock (same task).
 - 2026-12-14 — lease identity records, the daily sweep of gone queues' lease records, and the
