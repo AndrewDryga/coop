@@ -281,6 +281,10 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
 /// what was blocked.
 pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
     let end = charts::time_edge(t.newest(), t.lag);
+    // A history younger than the window fills the plot: the window is as long as what was
+    // measured, and never shorter than a few samples, so the lines start at the left edge.
+    let oldest = t.rx.first().into_iter().chain(t.tx.first()).map(|p| p.0).fold(f64::INFINITY, f64::min);
+    let window_s = if oldest.is_finite() { window_s.min((end - oldest).max(10.0)) } else { window_s };
     let start = end - window_s;
     let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > start).map(|p| p.1).fold(0.0f32, f32::max);
     let max = charts::nice_max(peak.max(1000.0) * 1.15);

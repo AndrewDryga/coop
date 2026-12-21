@@ -10970,13 +10970,13 @@ impl Shell {
                                 .type_sm()
                                 .font_features(tnum())
                                 .text_color(theme::attention())
-                                // The icon is quiet like the page icons above; only the count carries the color.
+                                // The icon and its count are one figure in one color, at the weight of the page counts above.
                                 .children(waits[..shown].iter().map(|(kind, n)| {
                                     div()
                                         .flex()
                                         .items_center()
                                         .gap(px(theme::SPACE_4))
-                                        .child(icon(need_look(*kind).0, theme::ICON_SM, theme::muted()))
+                                        .child(icon(need_look(*kind).0, theme::ICON_SM, theme::attention()))
                                         .child(n.to_string())
                                 }))
                                 .when(rest > 0, |d| d.child(format!("+{rest}")))
