@@ -406,6 +406,7 @@ func streamLog(path, prefix string, follow, latestRun bool, w io.Writer, mu *syn
 		}
 	}
 	r := bufio.NewReaderSize(f, logChunkLimit)
+	gone := newFollowEnd(w)
 	for {
 		line, err := r.ReadSlice('\n')
 		if len(line) > 0 {
@@ -424,7 +425,7 @@ func streamLog(path, prefix string, follow, latestRun bool, w io.Writer, mu *syn
 		switch {
 		case err == nil || errors.Is(err, bufio.ErrBufferFull):
 		case err == io.EOF:
-			if !follow {
+			if !follow || gone.ended(f) {
 				return true, nil
 			}
 			time.Sleep(300 * time.Millisecond)

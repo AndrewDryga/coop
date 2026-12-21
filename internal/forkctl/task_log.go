@@ -132,6 +132,7 @@ func StreamTaskLog(path, id string, follow bool, w io.Writer) (bool, error) {
 	defer f.Close()
 	buf := make([]byte, logChunkLimit)
 	var pos int64
+	gone := newFollowEnd(w)
 	for {
 		info, err := f.Stat()
 		if err != nil {
@@ -156,7 +157,7 @@ func StreamTaskLog(path, id string, follow bool, w io.Writer) (bool, error) {
 				break // the log was made shorter since its size was read
 			}
 		}
-		if !follow {
+		if !follow || gone.ended(f) {
 			return true, nil
 		}
 		time.Sleep(300 * time.Millisecond)
