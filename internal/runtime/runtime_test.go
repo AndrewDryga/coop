@@ -176,24 +176,26 @@ func TestDaemonIDNamesTheDaemonThatAnswered(t *testing.T) {
 	}
 }
 
-// Podman is installed on plenty of machines, so it is refused by NAME. The unknown-executable path
-// would accept it — `podman --version` succeeds — and coop would then drive it with Docker's flags.
-func TestDetectRefusesPodman(t *testing.T) {
+// Only docker and container are runtimes. Podman and other look-alikes answer `--version`, so a
+// name check is the only thing that stops coop driving one with Docker's flags.
+func TestDetectRefusesEveryOtherRuntimeName(t *testing.T) {
+	fakeRuntimes = false // a test binary may otherwise name a scripted stand-in
+	t.Cleanup(func() { fakeRuntimes = true })
 	dir := t.TempDir()
 	podman := filepath.Join(dir, "podman")
-	if err := os.WriteFile(podman, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"podman", "nerdctl", "runtime-wrapper"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", dir)
-	for _, override := range []string{"podman", "Podman", "podman-remote", podman} {
+	for _, override := range []string{"podman", "Podman", "podman-remote", podman, "nerdctl", "Docker", "missing-name", filepath.Join(dir, "runtime-wrapper")} {
 		got, err := Detect(override)
 		if err == nil {
 			t.Fatalf("Detect(%q) = %+v, want a refusal", override, got)
 		}
-		for _, want := range []string{"not supported", "docker"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("Detect(%q) error %q does not name %q", override, err, want)
-			}
+		if want := fmt.Sprintf("COOP_RUNTIME=%q is not a runtime co:op supports: choose docker or container", override); !strings.Contains(err.Error(), want) {
+			t.Errorf("Detect(%q) error %q does not say %q", override, err, want)
 		}
 	}
 	// Auto-detection must not pick it up either: with only podman on PATH there is no runtime.

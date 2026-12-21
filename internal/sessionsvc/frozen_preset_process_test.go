@@ -41,7 +41,8 @@ func exerciseFrozenWorkerJob(t *testing.T, review bool) {
 	bin := filepath.Join(tmp, "coop")
 	fixture := filepath.Join(tmp, "fixture")
 	for path, pkg := range map[string]string{bin: ".", fixture: "./internal/acpproxy/testdata/acpfixture"} {
-		cmd := exec.CommandContext(t.Context(), "go", "build", "-o", path, pkg)
+		// The fakeruntime tag lets this coop run against the fixture runtime; a release build refuses it.
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", "fakeruntime", "-o", path, pkg)
 		cmd.Dir = root
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v: %s", pkg, err, out)

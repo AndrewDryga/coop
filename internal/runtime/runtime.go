@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/processidentity"
@@ -48,15 +49,11 @@ const (
 	runtimeAppleContainer
 )
 
-// unsupportedRuntimes are installed widely and answer like Docker, keyed by lowercase base name.
-// They are named so an explicit COOP_RUNTIME selection fails with the reason instead of passing the
-// unknown-executable check, where `podman --version` succeeds and Coop would drive Podman with
-// Docker's flags. Matched case-insensitively because a case-insensitive filesystem resolves `Podman`
-// on PATH just as happily as `podman`.
-var unsupportedRuntimes = map[string]string{
-	"podman":        "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
-	"podman-remote": "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
-}
+// fakeRuntimes lets a test drive a scripted stand-in for the runtime. It is true only inside a Go
+// test binary and in a coop built with the fakeruntime tag, which the scripted suites build and no
+// release does. No environment value or flag reaches it, so a person cannot point the released
+// binary at an arbitrary program.
+var fakeRuntimes = fakeRuntimeBuild || testing.Testing()
 
 // daemonProbeTimeout bounds every "is this runtime actually usable?" question. A wedged daemon is
 // a broken machine, not a reason for coop to hang: the probe is how detection and every launch
@@ -82,9 +79,10 @@ func DetectContext(ctx context.Context, override string) (Runtime, error) {
 		return Runtime{}, err
 	}
 	if override != "" {
-		// Refused by name, before the PATH and --version checks, which podman passes.
-		if reason, unsupported := unsupportedRuntimes[strings.ToLower(filepath.Base(override))]; unsupported {
-			return Runtime{}, fmt.Errorf("COOP_RUNTIME=%q is not supported — %s. Use docker (or container on macOS 26)", override, reason)
+		// Refused by name before the PATH and --version checks: podman and other Docker look-alikes
+		// pass both, and Coop would then drive them with Docker's flags.
+		if !isKnownRuntime(override) && !fakeRuntimes {
+			return Runtime{}, fmt.Errorf("COOP_RUNTIME=%q is not a runtime co:op supports: choose docker or container, or unset COOP_RUNTIME to auto-detect", override)
 		}
 		// Validate the COOP_RUNTIME override here, not later with a misleading "image not built":
 		// it must resolve on PATH, and an UNRECOGNIZED override (a typo'd path, /bin/false) must

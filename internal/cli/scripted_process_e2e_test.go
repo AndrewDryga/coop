@@ -161,7 +161,8 @@ func assertProcessLeaseHeld(t *testing.T, layout procharness.Layout, taskID, pro
 
 func buildProcessBinary(t *testing.T, root, output, pkg string) {
 	t.Helper()
-	if err := fixtureBinaries.Copy(t.Context(), root, output, pkg); err != nil {
+	// The fakeruntime tag lets this coop run against the scripted runtime; a release build refuses it.
+	if err := fixtureBinaries.Copy(t.Context(), root, output, pkg, "fakeruntime"); err != nil {
 		t.Fatalf("build %s: %v", pkg, err)
 	}
 }

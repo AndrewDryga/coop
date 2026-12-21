@@ -12,7 +12,7 @@ LDFLAGS := -s -w -X github.com/AndrewDryga/coop/internal/cli.Version=$(VERSION)
 # pins mirrored there (agent_config_test.go holds them equal).
 STATICCHECK_MODFILE := tools/staticcheck.mod
 # VET_TAGS are the build tags vet and staticcheck add, so the tagged suites are linted too.
-VET_TAGS := filesystemruntimee2e,acpe2e,boxruntimee2e,networkruntimee2e,providere2e,providerlivee2e,reviewwritee2e
+VET_TAGS := filesystemruntimee2e,acpe2e,boxruntimee2e,networkruntimee2e,providere2e,providerlivee2e,reviewwritee2e,fakeruntime
 # ./... skips testdata folders, so lint names the fixture programs the suites build and run.
 # TestLintCoversEveryTestdataProgram keeps this list complete.
 TESTDATA_PACKAGES := ./internal/acpproxy/testdata/acpfixture ./internal/box/testdata/initprobe ./internal/box/testdata/mcpprobe ./internal/box/testdata/sshagentclient ./internal/cli/testdata/providerfixture
