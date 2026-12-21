@@ -1784,8 +1784,9 @@ impl Element for TextElement {
             let _ = line.paint(point(bounds.left(), bounds.top() + *top), line_height, gpui::TextAlign::Left, Some(bounds), window, cx);
         }
         // A file's tag: a small sign in the room its opening bracket takes, a picture's frame
-        // for a picture and a sheet for any other file.
-        let marks: Vec<(usize, bool)> = {
+        // for a picture and a sheet for any other file. A folder's tag, whose name ends in a
+        // slash, has a folder: a tab over a wide sheet with no writing.
+        let marks: Vec<(usize, bool, bool)> = {
             let input = self.input.read(cx);
             let starts: Vec<usize> = if input.content.is_empty() {
                 Vec::new()
@@ -1804,17 +1805,17 @@ impl Element for TextElement {
                 .into_iter()
                 .map(|at| {
                     let name = input.content[at..].split(']').next().unwrap_or("").to_ascii_lowercase();
-                    (at, [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| name.ends_with(ext)))
+                    (at, [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| name.ends_with(ext)), name.ends_with('/'))
                 })
                 .collect()
         };
-        for (at, picture) in marks {
+        for (at, picture, folder) in marks {
             let Some((start, line, top)) = area.iter().find(|(start, line, _)| *start <= at && at < *start + line.len().max(1)) else {
                 continue;
             };
             let place = row_point(line, at - start, line_height);
             let color = gpui::hsla(0., 0., 1., 0.55);
-            let (w, h) = if picture { (px(12.), px(10.)) } else { (px(9.), px(11.)) };
+            let (w, h) = if picture { (px(12.), px(10.)) } else if folder { (px(12.), px(9.)) } else { (px(9.), px(11.)) };
             let origin = point(bounds.left() + place.x + px(3.5), bounds.top() + *top + place.y + (line_height - h) / 2.);
             window.paint_quad(gpui::quad(
                 Bounds::new(origin, size(w, h)),
@@ -1829,6 +1830,9 @@ impl Element for TextElement {
                 window.paint_quad(
                     gpui::fill(Bounds::new(origin + point(px(2.8), px(2.6)), size(px(2.6), px(2.6))), color).corner_radii(px(1.3)),
                 );
+            } else if folder {
+                // The folder's tab, on its top edge at the left.
+                window.paint_quad(gpui::fill(Bounds::new(origin + point(px(0.), px(-1.6)), size(px(5.), px(1.8))), color).corner_radii(px(0.9)));
             } else {
                 // Two lines of writing on the sheet.
                 for y in [3.4, 6.2] {

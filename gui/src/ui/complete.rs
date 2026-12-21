@@ -104,7 +104,7 @@ impl Shell {
     /// off the main thread; the box's list is drawn again when it arrives.
     fn suggest_files(&mut self, slot: u8, cx: &mut Context<Self>) -> Arc<Vec<String>> {
         if self.mode == Mode::Demo {
-            return Arc::new(DEMO_FILES.iter().map(|f| f.to_string()).collect());
+            return Arc::new(suggest::with_folders(DEMO_FILES.iter().map(|f| f.to_string()).collect()));
         }
         let Some((dir, _)) = self.message_folder(slot) else { return Arc::default() };
         let have = self.listed.files.get(&dir).cloned();
@@ -184,7 +184,11 @@ impl Shell {
             Kind::Command => field.update(cx, |field, cx| field.insert(&format!("/{} ", item.value), cx)),
             Kind::File => {
                 let dir = self.message_folder(slot).map(|f| f.0).unwrap_or_default();
-                self.attach_files(vec![std::path::Path::new(&dir).join(&item.value)], slot, cx);
+                if item.value.ends_with('/') {
+                    self.attach_folder(&dir, &item.value, slot, cx);
+                } else {
+                    self.attach_files(vec![std::path::Path::new(&dir).join(&item.value)], slot, cx);
+                }
                 // A file that could not be named leaves what was typed as it was.
                 field.update(cx, |field, cx| {
                     if field.has_selection() {
@@ -202,7 +206,11 @@ impl Shell {
 /// picked one filled, and under them how many there are and the keys.
 pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<gpui::AnyElement> {
     let open = shell.suggest.as_ref().filter(|s| s.slot == slot)?;
-    let glyph = if open.kind == Kind::File { Glyph::File } else { Glyph::Console };
+    let glyph = |item: &suggest::Item| match open.kind {
+        Kind::File if item.value.ends_with('/') => Glyph::Folder,
+        Kind::File => Glyph::File,
+        Kind::Command => Glyph::Console,
+    };
     let rows = open.rows.iter().enumerate().skip(open.first).take(suggest::ROWS).map(|(i, item)| {
         div()
             .id(("suggest-row", i))
@@ -218,7 +226,7 @@ pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<
             .cursor_pointer()
             .when(i == open.pick, |d| d.bg(theme::wash_control_hover()))
             .hover(|s| s.bg(theme::wash_control_hover()))
-            .child(div().flex_none().child(icon(glyph, theme::ICON_SM, theme::muted())))
+            .child(div().flex_none().child(icon(glyph(item), theme::ICON_SM, theme::muted())))
             .child(div().flex_none().max_w(gpui::relative(0.6)).clipped(item.label.clone()))
             .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(item.note.clone()))
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -228,7 +236,9 @@ pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<
             }))
     });
     let count = open.rows.len();
+    let folders = open.kind == Kind::File && open.rows.iter().any(|r| r.value.ends_with('/'));
     let what = match (open.kind, count) {
+        (Kind::File, n) if folders => format!("{n} files and folders"),
         (Kind::File, 1) => "1 file".to_string(),
         (Kind::File, n) => format!("{n} files"),
         (Kind::Command, 1) => "1 command".to_string(),

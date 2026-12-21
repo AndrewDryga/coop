@@ -48,7 +48,9 @@ pub fn typed(text: &str, caret: usize) -> Option<(Kind, Range<usize>, &str)> {
 /// file's own name, then a part of it, then a part of its path, then its letters in order.
 fn rank(path: &str, typed: &str) -> Option<(u8, usize)> {
     let (path, typed) = (path.to_lowercase(), typed.to_lowercase());
-    let name = path.rsplit('/').next().unwrap_or(&path);
+    // A folder is listed with its slash: its own name is the part before it.
+    let path = path.strip_suffix('/').unwrap_or(&path);
+    let name = path.rsplit('/').next().unwrap_or(path);
     if typed.is_empty() {
         return Some((0, path.matches('/').count()));
     }
@@ -70,7 +72,8 @@ fn rank(path: &str, typed: &str) -> Option<(u8, usize)> {
     letters.peek().is_none().then_some((3, path.len()))
 }
 
-/// The files of `all` that answer `typed`, best first: a file's name, with its folder as the note.
+/// The files and folders of `all` that answer `typed`, best first: the name, with the folder it
+/// is in as the note, which tells two folders of one name apart. A folder ends in a slash.
 pub fn files(all: &[String], typed: &str) -> Vec<Item> {
     let mut found: Vec<((u8, usize), &String)> = all.iter().filter_map(|path| Some((rank(path, typed)?, path))).collect();
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
@@ -78,8 +81,9 @@ pub fn files(all: &[String], typed: &str) -> Vec<Item> {
         .into_iter()
         .take(KEPT)
         .map(|(_, path)| {
-            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-            Item { label: name.to_string(), note: folder.to_string(), value: path.clone() }
+            let (inside, slash) = path.strip_suffix('/').map_or((path.as_str(), ""), |p| (p, "/"));
+            let (folder, name) = inside.rsplit_once('/').unwrap_or(("", inside));
+            Item { label: format!("{name}{slash}"), note: folder.to_string(), value: path.clone() }
         })
         .collect()
 }
@@ -99,8 +103,25 @@ pub fn list_files(dir: &str) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    let mut files: Vec<String> =
+    let files: Vec<String> =
         out.stdout.split(|b| *b == 0).filter_map(|path| std::str::from_utf8(path).ok()).filter(|p| !p.is_empty()).take(MOST_FILES).map(str::to_string).collect();
+    with_folders(files)
+}
+
+/// `files` with every folder that holds one of them, each once and ending in a slash, in order.
+/// Only folders of listed files are offered, so an ignored folder is not.
+pub fn with_folders(mut files: Vec<String>) -> Vec<String> {
+    let mut folders = std::collections::BTreeSet::new();
+    for file in &files {
+        let mut at = file.as_str();
+        while let Some((folder, _)) = at.rsplit_once('/') {
+            if !folders.insert(format!("{folder}/")) {
+                break;
+            }
+            at = folder;
+        }
+    }
+    files.extend(folders);
     files.sort();
     files.dedup();
     files
@@ -224,6 +245,21 @@ mod tests {
         assert!(files(&all, "zzz").is_empty());
         let row = &files(&all, "mod")[0];
         assert_eq!((row.label.as_str(), row.note.as_str()), ("mod.rs", "src/domain"));
+    }
+
+    #[test]
+    fn folders_are_listed_with_their_files() {
+        let all = with_folders(["a b/x.rs", "gui/src/views/tasks.rs", "gui/src/ui.rs", "web/views/index.html", "top.md"].map(String::from).to_vec());
+        assert_eq!(all.iter().filter(|p| p.ends_with('/')).collect::<Vec<_>>(), ["a b/", "gui/", "gui/src/", "gui/src/views/", "web/", "web/views/"]);
+        // Two folders of one name come first, told apart by the folder each is in.
+        let found: Vec<(String, String, String)> = files(&all, "views").into_iter().take(2).map(|i| (i.label, i.note, i.value)).collect();
+        assert_eq!(
+            found,
+            [("views/".into(), "gui/src".into(), "gui/src/views/".into()), ("views/".into(), "web".into(), "web/views/".into())]
+        );
+        assert_eq!(files(&all, "a b").first().map(|i| i.value.as_str()), Some("a b/"));
+        // A file still wins on its own name.
+        assert_eq!(files(&all, "ui").first().map(|i| i.value.as_str()), Some("gui/src/ui.rs"));
     }
 
     #[test]

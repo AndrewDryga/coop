@@ -6106,6 +6106,27 @@ impl Shell {
         link_tags(text, &dir, files, self.mode == Mode::Live).is_ok()
     }
 
+    /// Names a folder of the conversation's checkout in the message, as one tag that ends in a
+    /// slash. Nothing is copied or listed: the agent gets the folder's path from the checkout.
+    pub fn attach_folder(&mut self, dir: &str, inside: &str, to: u8, cx: &mut Context<Self>) {
+        self.prune_tags(to, cx);
+        let inside = inside.trim_end_matches('/');
+        let path = format!("{dir}/{inside}/");
+        if self.mode != Mode::Demo && !crate::files::available(dir, std::path::Path::new(&path)) {
+            return self.warn(format!("{inside}/ is gone or leads outside this checkout. Nothing was added."), cx);
+        }
+        let name = format!("{}/", inside.rsplit('/').next().unwrap_or(inside).replace(['[', ']'], ""));
+        let (field, held) = self.composer_parts(to);
+        if held.iter().any(|(had, at)| *had == name && *at != path) {
+            return self.say(format!("Another folder named {name} is in this message already."), cx);
+        }
+        if !held.iter().any(|(had, _)| *had == name) {
+            held.push((name.clone(), path));
+        }
+        field.update(cx, |field, cx| field.insert(&format!("[@{name}] "), cx));
+        cx.notify();
+    }
+
     pub fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, to: u8, cx: &mut Context<Self>) {
         self.prune_tags(to, cx);
         let files: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_file() || self.mode == Mode::Demo).collect();
@@ -12958,6 +12979,16 @@ pub fn need_row_in(
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )
         })
+}
+
+#[test]
+fn a_folder_tag_is_sent_as_its_path_from_the_checkout() {
+    let files = vec![("views/".to_string(), "/repo/gui/src/views/".to_string()), ("ui.rs".to_string(), "/repo/gui/src/ui.rs".to_string())];
+    let mut text = "Read [@views/] and [@ui.rs] first".to_string();
+    link_tags(&mut text, "/repo", &files, false).unwrap();
+    assert_eq!(text, "Read [@views/](gui/src/views/) and [@ui.rs](gui/src/ui.rs) first");
+    // With the check on, a folder that is not there is named and nothing is sent.
+    assert_eq!(link_tags(&mut "[@views/]".to_string(), "/repo", &files, true), Err("views/".to_string()));
 }
 
 #[cfg(test)]

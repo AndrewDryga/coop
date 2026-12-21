@@ -4,11 +4,13 @@ use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 /// Messages carry a path relative to the checkout. Check again at send time:
-/// a task may have moved or a local link may now point outside the checkout.
+/// a task may have moved or a local link may now point outside the checkout. A path that ends
+/// in a slash names a folder, and must be one.
 pub fn available(root: &str, file: &Path) -> bool {
+    let folder = file.as_os_str().as_encoded_bytes().ends_with(b"/");
     !root.is_empty()
         && file.starts_with(root)
-        && file.is_file()
+        && if folder { file.is_dir() } else { file.is_file() }
         && file.canonicalize().ok().zip(Path::new(root).canonicalize().ok()).is_some_and(|(file, root)| file.starts_with(root))
 }
 
@@ -158,5 +160,31 @@ fn a_task_file_is_found_after_its_task_moved() {
     assert_eq!(moved_task_file(&root.join(".agent/tasks/00_todo/fix-login/gone.png")), None);
     assert_eq!(moved_task_file(&root.join(".agent/tasks/00_todo/../10_in_progress/fix-login/shot.png")), None);
     assert_eq!(moved_task_file(&root.join("elsewhere/shot.png")), None);
+    fs::remove_dir_all(root).unwrap();
+}
+
+// A folder named in a message: a path that ends in a slash is a folder inside the checkout, in
+// either checkout only its own, and neither a file, a folder that is gone, nor a link that leads out.
+#[test]
+fn a_folder_reference_is_a_real_folder_inside_its_checkout() {
+    let root = std::env::temp_dir().join(format!("coop-gui-folder-ref-{}", std::process::id()));
+    fs::create_dir_all(root.join("one/src/views")).unwrap();
+    fs::create_dir_all(root.join("two")).unwrap();
+    fs::write(root.join("one/src/file"), "x").unwrap();
+    let one = root.join("one").to_str().unwrap().to_string();
+    let two = root.join("two").to_str().unwrap().to_string();
+    let at = |inside: &str| PathBuf::from(format!("{one}/{inside}"));
+    assert!(available(&one, &at("src/views/")));
+    assert!(!available(&one, &at("src/file/")));
+    assert!(!available(&one, &at("src/views")));
+    // Another checkout does not own it.
+    assert!(!available(&two, &at("src/views/")));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&two, root.join("one/out")).unwrap();
+        assert!(!available(&one, &at("out/")));
+    }
+    fs::remove_dir_all(root.join("one/src/views")).unwrap();
+    assert!(!available(&one, &at("src/views/")));
     fs::remove_dir_all(root).unwrap();
 }

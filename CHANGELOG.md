@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - `coop tasks rm --old-locks` no longer removes the lock that marks a loop running over a folder. That lock is empty and names no task, so it counted as an old lock; removing it at the wrong moment could let a second loop start in the same checkout.
+- In the desktop app, `@` in a message also lists the project's folders. A pick puts one folder tag in the message, and the agent gets the folder's path from the checkout; nothing in the folder is copied or attached. A folder that is gone or leads outside the checkout is refused when it is picked and again when the message is sent.
 - In the desktop app, the Account menu shows how much of each limit every account has left; a project's sidebar row shows an icon and a count per kind of thing waiting for you; the Done column lists the task finished last first; the Boxes row counts boxes, not their containers; Show Diagnostics moved into the Background work list; and a right-click in any text field opens Cut, Copy, Paste and Select All.
 - In the desktop app, an agent error that says only "Internal error" now also shows the cause the agent reported with it.
 - The desktop app can review file access. Where co:op hides files with mount protection (not eBPF) and refuses a launch because it cannot cover every spelling of their names, Needs you lists the review, and its panel shows the paths `coop approve --case-exposure --json` reports and approves exactly that review. A terminal is no longer needed for it.
