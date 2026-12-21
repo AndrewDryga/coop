@@ -5817,6 +5817,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             "Return on words selected in an agent's message quotes them above the draft",
             shown && picked.len() >= 4 && "Retry five times, then stop.".contains(picked.as_str()) && draft == format!("> {picked}\n\nold draft") && !kept,
         );
+        // Sent from the composer the quote went to: it is said once, in this task's conversation
+        // and in no project's or fork's.
+        key(cx, "enter");
+        send(cx, Vec::new());
+        let quote = format!("> {picked}");
+        let (here, elsewhere, left) = window
+            .update(cx, |shell, _, cx| {
+                let said = |t: &Arc<acp::Thread>| t.items().iter().filter(|i| matches!(i, acp::Item::You(text) if text.contains(&quote))).count();
+                let here = shell.task.as_ref().and_then(|k| shell.threads.get(k)).map(said).unwrap_or(0);
+                let own = shell.task.clone();
+                let elsewhere: usize = shell.threads.iter().filter(|(k, _)| Some(*k) != own.as_ref()).map(|(_, t)| said(t)).sum::<usize>()
+                    + shell.project_threads.values().map(said).sum::<usize>()
+                    + shell.fork_threads.values().map(said).sum::<usize>();
+                (here, elsewhere, shell.thread_input.read(cx).text())
+            })
+            .unwrap_or_default();
+        check("a quoted reply is sent once, to the conversation its words were selected in", !picked.is_empty() && here == 1 && elsewhere == 0 && left.is_empty());
         let _ = window.update(cx, |shell, _, cx| {
             if let Some(key) = shell.task.clone() {
                 shell.threads.remove(&key);
