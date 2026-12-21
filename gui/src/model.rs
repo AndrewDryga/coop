@@ -4514,17 +4514,43 @@ pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
         .collect()
 }
 
-/// The entries of a task's log.md, oldest first: its non-empty lines without the template's
-/// comments, headings, quotes and code fences. Read once with the task's files, not per frame.
+/// The entries of a task's log.md, oldest first, without the template's comments, headings,
+/// quotes and code fences. An entry is a list item or a paragraph: a line that only continues
+/// the one above (a wrapped sentence, or an indented line under a list item) is joined to it, so
+/// a sentence wrapped at 100 columns is one entry and not three. Read once with the task's files,
+/// not per frame.
 pub fn log_entries(log: &str) -> Vec<String> {
     // A log starts as a template whose instructions sit in comments, some over several lines.
     let log = without_comments(log);
-    // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
-    log.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('>') && !l.starts_with("```"))
-        .map(|l| l.trim_start_matches("- ").trim_start_matches("* ").to_string())
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    // Whether the next plain line may continue the last entry: no blank line, heading, quote or
+    // fence came between.
+    let (mut open, mut fenced) = (false, false);
+    for line in log.lines() {
+        let l = line.trim();
+        if l.starts_with("```") {
+            (fenced, open) = (!fenced, false);
+            continue;
+        }
+        // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
+        if fenced || l.is_empty() || l.starts_with('#') || l.starts_with('>') {
+            open = false;
+            continue;
+        }
+        let item = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| {
+            let digits = l.chars().take_while(char::is_ascii_digit).count();
+            (digits > 0).then(|| l[digits..].strip_prefix(". ")).flatten()
+        });
+        match (item, out.last_mut()) {
+            (None, Some(last)) if open => {
+                last.push(' ');
+                last.push_str(l);
+            }
+            (item, _) => out.push(item.unwrap_or(l).trim().to_string()),
+        }
+        open = true;
+    }
+    out
 }
 
 /// A task file without the parts its template left unfilled (a check box or a labelled line that
@@ -7528,5 +7554,26 @@ mod network_ask_tests {
         assert!(!p.start_waits_for_access(Some("calendar")), "a fork answers for itself, not for its project");
         assert!(p.start_waits_for_access(Some("quota")));
         assert!(!p.start_waits_for_access(Some("gone")));
+    }
+}
+
+#[cfg(test)]
+mod log_entry_tests {
+    use super::log_entries;
+
+    #[test]
+    fn a_wrapped_log_line_is_one_entry() {
+        let log = "## 2026-12-21\n- No key exists on this Mac (shell profiles,\n  1Password item titles). Only two accounts.\n- Second item.\n\nA paragraph that wraps\nonto a second line.\n\nNext paragraph.\n1. numbered\n   and wrapped\n```\ncode stays out\n```\nafter the fence\n";
+        assert_eq!(
+            log_entries(log),
+            vec![
+                "No key exists on this Mac (shell profiles, 1Password item titles). Only two accounts.",
+                "Second item.",
+                "A paragraph that wraps onto a second line.",
+                "Next paragraph.",
+                "numbered and wrapped",
+                "after the fence",
+            ]
+        );
     }
 }

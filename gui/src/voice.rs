@@ -21,6 +21,10 @@ use crate::ui::{Shell, tip};
 pub enum Heard {
     /// The microphone is on and the recognizer is listening. Until then nothing said is heard.
     Ready,
+    /// The microphone it listens to, by the name the Mac gives it.
+    Mic(String),
+    /// How loud the microphone is now, 0 to 1: proof that sound arrives, or does not.
+    Level(f32),
     /// What it has so far. Shown beside the controls, never put in the message.
     Partial(String),
     /// The whole transcript, once, after Stop.
@@ -119,9 +123,16 @@ pub struct Session {
     pub target: String,
     pub stage: Stage,
     pub partial: String,
+    /// The microphone's name, how loud it is now, and whether any sound came from it at all.
+    pub mic: String,
+    pub level: f32,
+    pub loud: bool,
     since: Instant,
     ear: Ear,
 }
+
+/// The level under which a microphone counts as silent: its own noise, not a voice.
+const QUIET_LEVEL: f32 = 0.01;
 
 /// How long the transcript may take after Stop before what was heard so far is used.
 const FINISH_WAIT: Duration = Duration::from_secs(5);
@@ -169,11 +180,11 @@ impl Shell {
         };
         self.voice_seq += 1;
         let id = self.voice_seq;
-        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), since: Instant::now(), ear });
+        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), mic: String::new(), level: 0., loud: false, since: Instant::now(), ear });
         // What it hears, in order. A session that ended hears nothing more: its id is gone.
         cx.spawn(async move |this, cx| {
             while let Ok(heard) = rx.recv().await {
-                let last = !matches!(heard, Heard::Partial(_) | Heard::Ready);
+                let last = !matches!(heard, Heard::Partial(_) | Heard::Ready | Heard::Mic(_) | Heard::Level(_));
                 if this.update(cx, |this, cx| this.voice_heard(id, heard, cx)).is_err() || last {
                     break;
                 }
@@ -228,6 +239,19 @@ impl Shell {
                 }
                 cx.notify();
             }
+            Heard::Mic(name) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.mic = name;
+                }
+                cx.notify();
+            }
+            Heard::Level(level) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.level = level;
+                    voice.loud |= level > QUIET_LEVEL;
+                }
+                cx.notify();
+            }
             // Words before it was ready belong to nothing.
             Heard::Partial(_) | Heard::Final(_) if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Starting) => {}
             Heard::Partial(text) => {
@@ -265,7 +289,13 @@ impl Shell {
         let heard = voice.partial.trim().to_string();
         cx.notify();
         if heard.is_empty() {
-            return self.say("Nothing was heard.", cx);
+            // Silence from the microphone is a different fault from speech that was not understood.
+            let from = if voice.mic.is_empty() { "the microphone".to_string() } else { voice.mic.clone() };
+            return if voice.loud || self.voice_fake.is_some() {
+                self.say("Nothing was heard.", cx)
+            } else {
+                self.warn(format!("No sound came from {from}. Choose the input in System Settings, Sound, or check it is not muted."), cx)
+            };
         }
         let Some((field, _)) = self.voice_target(voice.slot).filter(|(_, target)| *target == voice.target) else {
             return self.warn("The dictation was dropped: its conversation is no longer open.", cx);
@@ -309,9 +339,17 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                 Stage::Starting => "Starting the microphone…".to_string(),
                 _ if !voice.partial.is_empty() => voice.partial.clone(),
                 Stage::Finishing => "Finishing…".to_string(),
-                Stage::Listening => "Listening…".to_string(),
+                Stage::Listening if voice.mic.is_empty() => "Listening…".to_string(),
+                Stage::Listening => format!("Listening · {}", voice.mic),
             };
+            // How loud the microphone is now: a bar that moves with the voice, and stays empty
+            // when no sound arrives.
+            let level = (voice.level * 6.).clamp(0., 1.);
+            let meter = div().w(px(28.)).h(px(theme::SPACE_4)).flex_none().rounded_full().bg(theme::white(0.10)).child( // wash: the level bar's track
+                div().h_full().rounded_full().w(gpui::relative(level)).bg(if voice.loud { theme::success() } else { theme::muted() }),
+            );
             row.child(crate::charts::pulse(if listening { theme::danger() } else { theme::muted() }).size(px(theme::ICON_XS)).flex_none())
+                .when(listening, |d| d.child(meter))
                 .child(div().min_w_0().max_w(px(360.)).type_sm().text_color(theme::muted()).clipped(said))
                 .when(listening, |d| {
                     d.child(
@@ -477,8 +515,22 @@ mod native {
             }
             // The microphone's buffers go straight to the recognizer. Nothing is written down.
             let feed = request.clone();
+            let (level_tell, level_at) = (tell.clone(), Mutex::new(Instant::now()));
             let tap = RcBlock::new(move |buffer: NonNull<AnyObject>, _when: *mut AnyObject| {
                 let _: () = msg_send![&*feed, appendAudioPCMBuffer: buffer.as_ref()];
+                // The loudest sample of this buffer, told at most eight times a second.
+                let Ok(mut at) = level_at.try_lock() else { return };
+                if at.elapsed() < Duration::from_millis(125) {
+                    return;
+                }
+                *at = Instant::now();
+                let data: *const *const f32 = msg_send![buffer.as_ref(), floatChannelData];
+                let frames: u32 = msg_send![buffer.as_ref(), frameLength];
+                if data.is_null() || (*data).is_null() || frames == 0 {
+                    return level_tell(Heard::Level(0.));
+                }
+                let samples = std::slice::from_raw_parts(*data, frames as usize);
+                level_tell(Heard::Level(samples.iter().fold(0f32, |peak, s| peak.max(s.abs()))));
             });
             // No format is named: the tap takes the input's own, so a microphone that changed
             // since it was read above cannot make this call throw.
@@ -523,6 +575,15 @@ mod native {
                 }
             });
             let task: Option<Retained<AnyObject>> = msg_send![&*recognizer, recognitionTaskWithRequest: &*request, resultHandler: &*handler];
+            // The Mac's default input is the one the engine listens to.
+            let device: Option<Retained<AnyObject>> = msg_send![capture, defaultDeviceWithMediaType: &*audio];
+            let name: Option<Retained<NSString>> = match &device {
+                Some(device) => msg_send![&**device, localizedName],
+                None => None,
+            };
+            if let Some(name) = name {
+                tell(Heard::Mic(name.to_string()));
+            }
             tell(Heard::Ready);
             let quiet = |engine: &AnyObject, input: &AnyObject| {
                 let _: () = msg_send![engine, stop];

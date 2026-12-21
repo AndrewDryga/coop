@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, dictation shows the microphone it listens to and a live input level. When no sound arrives, it says so and names the microphone, where it said "Nothing was heard".
+- Fixed: in the desktop app, a task's Activity showed a log sentence wrapped over several lines as several entries. A wrapped line now stays with its entry.
 - In the desktop app, an agent's startup time is no longer shown in its conversation. Its row in the Background work list opens the steps and the time each took, with a link to its output.
 - In the desktop app, the preview of a handoff from the All projects Super Agent is a card in the conversation's drawer, above the message box, so the conversation stays in view. Send and Cancel work as before.
 - In the desktop app, the Projects list beside the All projects conversation is one line per project, with its figures in aligned columns. In the sidebar, a project with open tasks and nothing waiting shows the Tasks icon and a count, and the icons beside a project are drawn as quietly as the page icons.
