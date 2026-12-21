@@ -281,7 +281,7 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason})
 	}
 	if out.diffRepo != "" {
-		diff, err := forkspace.GitOutput(out.diffRepo, "diff", "--no-ext-diff", "--no-color", forkDiffRange(out.diffRepo, out.ref))
+		diff, err := forkspace.GitOutput(out.diffRepo, reviewDiffArgs(forkDiffRange(out.diffRepo, out.ref))...)
 		if err != nil {
 			return fmt.Errorf("read the fork's diff: %w", err)
 		}
@@ -293,4 +293,16 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	}
 	_, err = fmt.Fprintln(os.Stdout, strings.TrimRight(string(body), "\n"))
 	return err
+}
+
+// reviewDiffArgs is the git command for the diff in the review JSON. Its readers parse the text,
+// so the settings of the fork's repository that change a patch's shape are pinned: the a/ and b/
+// prefixes (diff.noprefix, diff.mnemonicPrefix), the space on an empty context line
+// (diff.suppressBlankEmpty) and signature output (log.showSignature).
+func reviewDiffArgs(revRange string) []string {
+	return []string{
+		"-c", "diff.suppressBlankEmpty=false",
+		"-c", "log.showSignature=false",
+		"diff", "--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", revRange,
+	}
 }

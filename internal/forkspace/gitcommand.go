@@ -363,6 +363,8 @@ var callerGitSettings = map[string]func(string) bool{
 	"user.name": anyGitValue, "user.email": anyGitValue,
 	// A diff of the work tree that leaves the index as it found it (WorkspaceChanges).
 	"diff.autorefreshindex": isGitValue("false"),
+	// A patch whose text a program reads keeps one shape (the review JSON's diff).
+	"diff.suppressblankempty": isGitValue("false"), "log.showsignature": isGitValue("false"),
 	// Transport: the worker's own endpoints, and LFS features turned off.
 	"http.followredirects": isGitValue("false"),
 	"lfs.url":              anyGitValue, "lfs.pushurl": anyGitValue, "remote.origin.lfsurl": anyGitValue,

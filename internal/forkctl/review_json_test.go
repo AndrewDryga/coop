@@ -251,3 +251,16 @@ func TestForkReviewJSONIncludesOnlyCompletedSteps(t *testing.T) {
 		t.Fatalf("unexpected task summary: %+v", got)
 	}
 }
+
+// The review JSON's readers parse the diff's text, so a fork's own Git settings must not reshape it.
+func TestReviewDiffArgsPinPatchShape(t *testing.T) {
+	args := strings.Join(reviewDiffArgs("a..b"), " ")
+	for _, want := range []string{"--src-prefix=a/", "--dst-prefix=b/", "-c diff.suppressBlankEmpty=false", "-c log.showSignature=false", "--no-ext-diff"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("review diff command %q lacks %q", args, want)
+		}
+	}
+	if !strings.HasSuffix(args, " a..b") {
+		t.Errorf("review diff command %q does not end with its range", args)
+	}
+}
