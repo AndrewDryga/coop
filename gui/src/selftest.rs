@@ -6946,6 +6946,31 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, vec![]);
         let back = window.update(cx, |s, _, cx| s.agent_open.as_deref() == Some(KEY) && s.agent_input.read(cx).text() == "a draft about everything").unwrap_or(false);
+        // A restart: the draft and a queued message are written and read back under the
+        // conversation's own key, and under no project's.
+        let restarted = window
+            .update(cx, |s, _, cx| {
+                let to = crate::queue::To::Agent(KEY.into());
+                let dir = s.project_threads.get(KEY).map(|t| t.spec.dir.clone()).unwrap_or_default();
+                let id = s.queues.add(to.clone(), crate::queue::Queued { id: 0, text: "queued for all projects".into(), files: Vec::new(), dir: dir.clone() });
+                // Closing the drawer puts the draft with the others, as closing the window does.
+                s.switch_agent(None, cx);
+                let text = s.drafts_text(cx);
+                s.queues.remove(&to, id);
+                s.drafts.remove(&to.key());
+                s.read_drafts(&text);
+                let lines: Vec<String> =
+                    s.queues.lines().filter(|(_, line)| line.items.iter().any(|m| m.text == "queued for all projects")).map(|(to, _)| to.key()).collect();
+                let drafts: Vec<String> = s.drafts.iter().filter(|(_, (text, _))| text == "a draft about everything").map(|(key, _)| key.clone()).collect();
+                let kept_dir = s.queues.line(&to).and_then(|line| line.items.first().map(|m| m.dir == dir && !dir.is_empty())).unwrap_or(false);
+                let ids: Vec<u64> = s.queues.line(&to).map(|line| line.items.iter().map(|m| m.id).collect()).unwrap_or_default();
+                for id in ids {
+                    s.queues.remove(&to, id);
+                }
+                s.show_agent(KEY, cx);
+                lines == [to.key()] && drafts == [to.key()] && kept_dir && s.agent_input.read(cx).text() == "a draft about everything"
+            })
+            .unwrap_or(false);
         let _ = window.update(cx, |s, _, cx| s.send_agent(cx));
         send(cx, vec![]);
         let said_there = window
@@ -6956,6 +6981,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .unwrap_or(false);
         check("All Projects opens its own Super Agent; its draft and message stay out of every project's", opened && away && back && said_there);
+        check("All Projects' draft and queued message come back under its own key after a restart", restarted);
         // Offers: one that names a project is live, one that names none is not, whatever task is open.
         let looks = window
             .update(cx, |s, _, cx| {
@@ -7021,6 +7047,54 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |s, _, cx| {
             s.offers_taken.remove(&(9, 9, 9));
             s.project_threads.remove(KEY);
+            s.switch_agent(None, cx);
+            s.set_scope(None, None, cx);
+            s.go(Page::Overview, cx);
+        });
+        send(cx, vec![]);
+    }
+    // A search hit in a long conversation opens at its message, not at the end; a message
+    // that is gone leaves the conversation alone.
+    {
+        let said = |n: usize| format!("Message {n} of a long conversation.\n\nIt has a second paragraph, so each row is a few lines tall.");
+        let items: Vec<acp::Item> = (0..120).map(|n| if n % 2 == 0 { acp::Item::You(said(n)) } else { acp::Item::Agent(said(n)) }).collect();
+        let long = acp::Thread::shown(items, acp::State::Off);
+        let had = window
+            .update(cx, |s, _, cx| {
+                s.set_scope(Some("ledger".into()), None, cx);
+                let had = s.project_threads.insert("ledger".into(), long.clone());
+                s.show_agent("ledger", cx);
+                had
+            })
+            .ok()
+            .flatten();
+        for _ in 0..3 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        }
+        let at_end = window.update(cx, |s, _, _| f32::from(s.scroll("agent-thread").handle.offset().y)).unwrap_or(0.0);
+        // The file had three items the app does not keep before it: the place is off by three.
+        let _ = window.update(cx, |s, _, cx| s.show_said(Some(long.clone()), Some((43, crate::search::text_mark(&said(40)))), cx));
+        for _ in 0..4 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        }
+        let (offset, max, marked, waiting, drawn) = window
+            .update(cx, |s, _, _| {
+                let handle = s.scroll("agent-thread").handle;
+                (f32::from(handle.offset().y), f32::from(handle.max_offset().y), s.talk_marked.get().map(|m| m.1), s.talk_goto.get().is_some(), s.talk_drawn.get())
+            })
+            .unwrap_or_default();
+        let shown = marked == Some(40) && !waiting && offset < -1.0 && offset > at_end + 1.0 && drawn.1 <= 40 && drawn.1 + drawn.0 > 40 && drawn.0 < 120;
+        let _ = window.update(cx, |s, _, cx| s.show_said(Some(long.clone()), Some((40, crate::search::text_mark("words nobody said"))), cx));
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let left = window.update(cx, |s, _, _| s.talk_goto.get().is_none() && (f32::from(s.scroll("agent-thread").handle.offset().y) - offset).abs() < 0.5).unwrap_or(false);
+        println!("     hit message: offset {offset:.0} of {max:.0} (end {at_end:.0}), marked {marked:?}, drawn {drawn:?}; gone message left alone {left}");
+        check("a search hit in a conversation opens at its message and marks it; a message that is gone moves nothing", shown && left);
+        let _ = window.update(cx, |s, _, cx| {
+            match had {
+                Some(thread) => s.project_threads.insert("ledger".into(), thread),
+                None => s.project_threads.remove("ledger"),
+            };
+            s.talk_marked.set(None);
             s.switch_agent(None, cx);
             s.set_scope(None, None, cx);
             s.go(Page::Overview, cx);

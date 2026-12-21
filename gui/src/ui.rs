@@ -1320,6 +1320,12 @@ pub struct Shell {
     pub talk_heights: Rc<RefCell<TalkHeights>>,
     /// How many rows the last conversation drawn drew, and the first of them, for the self-test.
     pub talk_drawn: Cell<(usize, usize)>,
+    /// A message a conversation is to be scrolled to once its rows are measured: the
+    /// conversation's key, the message, and how many frames are left to try.
+    pub talk_goto: Cell<Option<(usize, crate::search::Said, u8)>>,
+    /// The row a search hit opened at, lit for a moment: the conversation's key, the row's
+    /// first item and when the light goes out.
+    pub talk_marked: Cell<Option<(usize, usize, f64)>>,
     /// Where each place that shows a conversation last drew it: the conversation's key, the
     /// top of its rows on screen, its scroll offset then, and its width.
     pub talk_places: RefCell<HashMap<&'static str, TalkPlace>>,
@@ -2021,6 +2027,8 @@ impl Shell {
             talks_let_go: Default::default(),
             talk_rows: RefCell::default(),
             talk_heights: Rc::default(),
+            talk_goto: Cell::new(None),
+            talk_marked: Cell::new(None),
             talk_drawn: Cell::new((0, 0)),
             talk_places: RefCell::default(),
             readers: RefCell::new(HashMap::new()),
@@ -4501,6 +4509,20 @@ impl Shell {
         self.open_task(project, id, cx);
         self.thread_follow.set(true);
         self.scroll("task-body").handle.scroll_to_bottom();
+        cx.notify();
+    }
+
+    /// Shows the message a search hit is in, in a conversation that was just opened. The
+    /// conversation stops following its end; a message that is gone leaves it there.
+    pub fn show_said(&mut self, thread: Option<Arc<crate::acp::Thread>>, at: Option<crate::search::Said>, cx: &mut Context<Self>) {
+        let (Some(thread), Some(at)) = (thread, at) else { return };
+        if said_at(&thread.items(), at).is_none() {
+            return;
+        }
+        self.agent_follow.set(false);
+        self.thread_follow.set(false);
+        self.fork_follow.set(false);
+        self.talk_goto.set(Some((thread.key(), at, 30)));
         cx.notify();
     }
 
@@ -8164,6 +8186,13 @@ impl Shell {
         link_inside_a_root(file, &roots)
     }
 
+    /// Whether a path written inside a project or an agent's folder leads out of it now.
+    fn link_left_its_root(&self, path: &str) -> bool {
+        let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
+        roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
+        link_left_its_root(std::path::Path::new(path), &roots)
+    }
+
     pub fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {
         self.link_hover = None;
         if let Some(path) = target.strip_prefix("gone:") {
@@ -8176,6 +8205,12 @@ impl Shell {
             let (path, line) = file.rsplit_once(':').map(|(p, l)| (p, l.parse().unwrap_or(1))).unwrap_or((file, 1));
             let lower = path.to_lowercase();
             if is_image(path) {
+                // A picture the person attached may be anywhere. One written as a file of a
+                // project must still be one: a link out of the folder is not shown.
+                if self.mode == Mode::Live && self.link_left_its_root(path) {
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    return self.warn(format!("{name} now leads outside its project folder, so it was not opened."), cx);
+                }
                 return self.open_lightbox(vec![path.to_string()], 0, cx);
             }
             // The link was checked when the message was drawn. The file may have become a link
@@ -12664,6 +12699,23 @@ fn link_inside_a_root(file: &std::path::Path, roots: &[String]) -> bool {
     roots.iter().filter(|root| !root.is_empty() && file.starts_with(root)).any(|root| crate::markdown::stays_inside(file, std::path::Path::new(root)))
 }
 
+/// Which item of a conversation a saved message is now: the one with its text that is nearest
+/// to where it was in the file. Items the app does not keep make the two counts differ.
+pub(crate) fn said_at(items: &[crate::acp::Item], (was, mark): crate::search::Said) -> Option<usize> {
+    use crate::acp::Item;
+    let same = |item: &Item| match item {
+        Item::You(text) | Item::Agent(text) | Item::Tool(text) => crate::search::text_mark(text) == mark,
+        Item::Note(_) | Item::Coop(_) => false,
+    };
+    (0..items.len()).filter(|ix| same(&items[*ix])).min_by_key(|ix| ix.abs_diff(was))
+}
+
+/// A path that is inside one of the roots by its text and inside none of them once its links
+/// are followed. A path that was never inside a root is not this function's to refuse.
+fn link_left_its_root(file: &std::path::Path, roots: &[String]) -> bool {
+    roots.iter().any(|root| !root.is_empty() && file.starts_with(root)) && !link_inside_a_root(file, roots)
+}
+
 /// A project row picked up from the list. It is also what follows the pointer.
 /// What offers may name: see `Shell::note_offers`.
 #[derive(Default)]
@@ -14296,6 +14348,39 @@ mod artifact_tests {
         assert!(!link_inside_a_root(&file, &roots));
         // A file under no known folder never opens.
         assert!(!link_inside_a_root(&root.join("secret.txt"), &roots));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_saved_message_is_found_by_its_text_nearest_to_where_it_was() {
+        use crate::acp::Item;
+        let mark = crate::search::text_mark;
+        let items = vec![Item::You("same".into()), Item::Agent("other".into()), Item::Coop("same".into()), Item::Agent("same".into()), Item::Tool("step".into())];
+        assert_eq!(said_at(&items, (0, mark("same"))), Some(0));
+        // Two messages say the same: the one nearest to its place in the file. A notice is never it.
+        assert_eq!(said_at(&items, (2, mark("same"))), Some(3));
+        assert_eq!(said_at(&items, (9, mark("step"))), Some(4));
+        // A message that changed or is gone is not found, whatever is at its place now.
+        assert_eq!(said_at(&items, (1, mark("gone"))), None);
+        assert_eq!(said_at(&[], (0, mark("same"))), None);
+    }
+
+    #[test]
+    fn a_pressed_picture_link_that_now_leads_out_of_its_project_does_not_open() {
+        let root = std::env::temp_dir().join(format!("coop-gui-picture-{}", std::process::id()));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join("shots")).unwrap();
+        std::fs::write(root.join("outside.png"), "o").unwrap();
+        let shot = project.join("shots/v1.png");
+        std::fs::write(&shot, "p").unwrap();
+        let roots = [project.to_str().unwrap().to_string(), String::new()];
+        // A picture of the project opens, and so does one the person attached from elsewhere.
+        assert!(!link_left_its_root(&shot, &roots));
+        assert!(!link_left_its_root(&root.join("outside.png"), &roots));
+        // The agent swaps the picture it named for a link to a file outside the project.
+        std::fs::remove_file(&shot).unwrap();
+        std::os::unix::fs::symlink(root.join("outside.png"), &shot).unwrap();
+        assert!(link_left_its_root(&shot, &roots));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

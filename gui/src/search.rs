@@ -146,13 +146,33 @@ pub struct Note {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Place {
     Task { project: String, id: String },
-    /// A task's conversation.
-    TaskChat { project: String, id: String },
-    ProjectChat { project: String },
-    ForkChat { project: String, fork: String },
+    /// A task's conversation. `at` is the message the words are in: see `Said`.
+    TaskChat { project: String, id: String, at: Option<Said> },
+    ProjectChat { project: String, at: Option<Said> },
+    ForkChat { project: String, fork: String, at: Option<Said> },
     Fork { project: String, fork: String },
     Commit { project: String, sha: String },
     File { dir: String, path: String, line: u32 },
+}
+
+/// One message of a saved conversation: where it was in the file and a mark of its text, so
+/// the conversation can be opened at it and a message that changed since is not mistaken for it.
+pub type Said = (usize, u64);
+
+/// The mark of a message's text, for `Said`.
+pub fn text_mark(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+impl Place {
+    fn at(self, said: Said) -> Place {
+        match self {
+            Place::TaskChat { project, id, .. } => Place::TaskChat { project, id, at: Some(said) },
+            Place::ProjectChat { project, .. } => Place::ProjectChat { project, at: Some(said) },
+            Place::ForkChat { project, fork, .. } => Place::ForkChat { project, fork, at: Some(said) },
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -375,11 +395,11 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
             // Only a conversation the app would still open: this project's agent, a fork it
             // lists, a task it lists.
             let (title, open) = if of == "project" {
-                ("Super Agent".to_string(), Place::ProjectChat { project: place.name.clone() })
+                ("Super Agent".to_string(), Place::ProjectChat { project: place.name.clone(), at: None })
             } else if let Some(fork) = of.strip_prefix("fork-").filter(|f| place.forks.iter().any(|have| have == f)) {
-                (format!("Fork {fork}"), Place::ForkChat { project: place.name.clone(), fork: fork.to_string() })
+                (format!("Fork {fork}"), Place::ForkChat { project: place.name.clone(), fork: fork.to_string(), at: None })
             } else if let Some(task) = place.tasks.iter().find(|t| t.id == of) {
-                (task.title.clone(), Place::TaskChat { project: place.name.clone(), id: task.id.clone() })
+                (task.title.clone(), Place::TaskChat { project: place.name.clone(), id: task.id.clone(), at: None })
             } else {
                 continue;
             };
@@ -393,7 +413,7 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
                 continue;
             }
             let Some(saved) = read_real(&file, MOST_THREAD_FILE).and_then(|t| serde_json::from_slice::<serde_json::Value>(&t).ok()) else { continue };
-            for item in saved["items"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            for (index, item) in saved["items"].as_array().map(Vec::as_slice).unwrap_or_default().iter().enumerate() {
                 let said = item["text"].as_str().unwrap_or_default();
                 let detail = item["detail"].as_str().unwrap_or_default();
                 let (who, text) = match item["kind"].as_str().unwrap_or_default() {
@@ -407,7 +427,7 @@ fn search_chats(query: &Query, places: &[Where], threads: &Path, stop: &AtomicBo
                     continue;
                 }
                 let (snippet, mark) = snippet(&text, &query.terms);
-                take.push(Hit { source: Source::Chats, project: place.name.clone(), title: title.clone(), part: who.to_string(), snippet, mark, place: open.clone() });
+                take.push(Hit { source: Source::Chats, project: place.name.clone(), title: title.clone(), part: who.to_string(), snippet, mark, place: open.clone().at((index, text_mark(said))) });
             }
         }
     }
@@ -627,7 +647,7 @@ pub fn simulated(query: &Query, places: &[Where]) -> Found {
             "Super Agent".to_string(),
             "Agent",
             format!("The {term} is checked before the body is parsed, in internal/api/handler.go."),
-            Place::ProjectChat { project: place.name.clone() },
+            Place::ProjectChat { project: place.name.clone(), at: None },
         ),
         (
             Source::Notes,

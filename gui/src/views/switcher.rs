@@ -298,7 +298,7 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
             let project = match &place {
                 Place::Task { project, .. }
                 | Place::TaskChat { project, .. }
-                | Place::ProjectChat { project }
+                | Place::ProjectChat { project, .. }
                 | Place::ForkChat { project, .. }
                 | Place::Fork { project, .. }
                 | Place::Commit { project, .. } => Some(project.clone()),
@@ -309,9 +309,20 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
             }
             match place {
                 Place::Task { project, id } => shell.open_task(&project, &id, cx),
-                Place::TaskChat { project, id } => shell.open_task_talk(&project, &id, cx),
-                Place::ProjectChat { project } => shell.show_agent(&project, cx),
-                Place::ForkChat { project, fork } | Place::Fork { project, fork } => shell.open_fork(&project, &fork, cx),
+                // A conversation opens at the message the words are in, when it is still there.
+                Place::TaskChat { project, id, at } => {
+                    shell.open_task_talk(&project, &id, cx);
+                    shell.show_said(shell.open_thread(), at, cx);
+                }
+                Place::ProjectChat { project, at } => {
+                    shell.show_agent(&project, cx);
+                    shell.show_said(shell.project_threads.get(&project).cloned(), at, cx);
+                }
+                Place::ForkChat { project, fork, at } => {
+                    shell.open_fork(&project, &fork, cx);
+                    shell.show_said(shell.fork_thread(&project, &fork), at, cx);
+                }
+                Place::Fork { project, fork } => shell.open_fork(&project, &fork, cx),
                 Place::Commit { project, sha } => shell.open_commit(&project, &sha, cx),
                 Place::File { dir, path, line } => shell.open_link(&format!("file:{dir}/{path}:{line}"), cx),
             }

@@ -6521,6 +6521,11 @@ pub fn said(
     let mut skipped: Option<(f32, Vec<f32>)> = None;
     let mut asked = 0;
     let mut drawn = (0, usize::MAX);
+    // A search hit's message: how far down its row starts, once every row above it is measured.
+    let goto = shell.talk_goto.get().filter(|g| g.0 == key);
+    let target = goto.and_then(|g| crate::ui::said_at(&items, g.1));
+    let (mut goto_row, mut measured) = (None, true);
+    let lit = shell.talk_marked.get().filter(|m| m.0 == key && m.2 > crate::model::now()).map(|m| m.1);
     for &(ix, end) in talk.rows.iter() {
         let last = !busy && talk.last_said == Some(ix);
         let opened = crate::steps_unfolded() || shell.steps_open.borrow().contains(&(key, ix));
@@ -6534,6 +6539,15 @@ pub fn said(
         };
         let known = shell.talk_heights.borrow().get(&(key, ix)).copied();
         let height = known.map_or(0.0, |k| k.2);
+        if let Some(target) = target
+            && goto_row.is_none()
+        {
+            if (ix..end).contains(&target) {
+                goto_row = Some((ix, y));
+            } else if known.is_none() {
+                measured = false;
+            }
+        }
         let fresh = known.is_some_and(|k| k.0 == shows && (place.is_none() || (k.1 - width).abs() < 0.5));
         let near = band.is_none_or(|(from, to)| y + height >= from && y <= to);
         y += height + TALK_GAP;
@@ -6940,7 +6954,40 @@ pub fn said(
         let measure = move |bounds: gpui::Bounds<gpui::Pixels>, _: &mut gpui::Window, _: &mut gpui::App| {
             heights.borrow_mut().insert((key, ix), (shows, f32::from(bounds.size.width), f32::from(bounds.size.height)));
         };
-        out = out.child(div().relative().child(row).child(gpui::canvas(measure, |_, _, _, _| {}).absolute().inset_0()));
+        out = out.child(
+            div()
+                .relative()
+                .when(lit == Some(ix), |d| d.rounded(px(theme::RADIUS_12)).bg(alpha(theme::amber(), 0.10)))
+                .child(row)
+                .child(gpui::canvas(measure, |_, _, _, _| {}).absolute().inset_0()),
+        );
+    }
+    if let Some((_, said, tries)) = goto {
+        let moved = match (&place, goto_row) {
+            (Some((handle, at)), Some((row, row_y))) if measured && at.get().0 == key => {
+                let (_, top, used, _) = at.get();
+                let offset = handle.offset();
+                // Where the row is on screen now, and the scrolling that puts it near the top.
+                let first = top + f32::from(offset.y) - used + TALK_GAP;
+                let want = f32::from(handle.bounds().top()) + 16.0;
+                let max = f32::from(handle.max_offset().y);
+                handle.set_offset(gpui::point(offset.x, px((f32::from(offset.y) - (first + row_y - want)).clamp(-max, 0.0))));
+                shell.talk_marked.set(Some((key, row, crate::model::now() + 1.6)));
+                // The light goes out by itself.
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(1700)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+                true
+            }
+            _ => false,
+        };
+        // A message that is gone, or rows that never get measured, leave the conversation where it is.
+        shell.talk_goto.set((!moved && tries > 1 && target.is_some()).then_some((key, said, tries - 1)));
+        // The rows near the new place are drawn in the next frame.
+        let id = cx.entity_id();
+        out = out.child(gpui::canvas(move |_, window, _| window.on_next_frame(move |_, cx| cx.notify(id)), |_, _, _, _| {}).absolute().size(px(1.)));
     }
     if let Some((height, stops)) = skipped.take() {
         out = out.child(blank(height, stops));
