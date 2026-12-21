@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::approve::{Part, Review, Row};
-use crate::live;
+use crate::live::{self, flag, list, text};
 
 pub struct Session {
     pub project: String,
@@ -602,18 +602,6 @@ pub fn probe(dir: &str, answers: &str) -> i32 {
     if session.done() == Some(true) { 0 } else { 1 }
 }
 
-fn text(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
-}
-
-fn list(v: &Value, k: &str) -> Vec<Value> {
-    v.get(k).and_then(Value::as_array).cloned().unwrap_or_default()
-}
-
-fn flag(v: &Value, k: &str) -> bool {
-    v.get(k).and_then(Value::as_bool).unwrap_or(false)
-}
-
 /// A question a review asks.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Ask {
@@ -780,7 +768,7 @@ fn parts(doc: &Value) -> Vec<Part> {
     let files = list(doc, "secret_files");
     if !files.is_empty() {
         let mut rows = Vec::new();
-        for file in &files {
+        for file in files {
             rows.push(row('+', 0, text(file, "path")));
             let listed =
                 if flag(file, "requested") { "Requested in .agent/project.yaml." } else { "Not requested in .agent/project.yaml." };

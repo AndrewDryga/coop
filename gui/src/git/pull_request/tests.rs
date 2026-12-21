@@ -865,7 +865,11 @@ fn worktree_pr_follows_open_branch_and_only_matches_history_at_the_exact_tip() {
     open["state"] = json!("open");
     open["head"]["sha"] = json!("c".repeat(40));
     open["base"]["ref"] = json!("release");
+    let mut draft = open.clone();
+    draft["draft"] = json!(true);
+    assert!(lookup(vec![draft]).unwrap().draft, "GitHub's draft mark is read");
     let found = lookup(vec![merged, open]).unwrap();
+    assert!(!found.draft);
     assert_eq!((found.link.number(), found.state, found.link.base()), (34, PrState::Open, "release"));
     assert_eq!(found.remote_head(), "c".repeat(40));
 }
@@ -921,11 +925,18 @@ case "$5" in
         test "$6" = POST && test "$4" = repos/example/product/pulls || exit 3
         cat "$8" >> '{0}'
         exit 1;;
+    "")
+        test "$4" = repos/example/product || exit 5
+        echo '{{"default_branch":"main"}}';;
     *) exit 4;;
 esac"#,
             request.display()
         ),
     );
+    assert!(super::base_is_default("main", "main").is_ok());
+    let wrong = super::base_is_default("develop", "main").unwrap_err().to_string();
+    assert!(wrong.contains("develop") && wrong.contains("main"), "{wrong}");
+    assert!(super::base_is_default("", "main").is_err());
     assert!(source.worktree_pr(&gh).unwrap().is_none());
     s.ok(&work, &["config", "branch.local.merge", "refs/heads/other"]);
     assert!(source.worktree_pr(&gh).is_err());

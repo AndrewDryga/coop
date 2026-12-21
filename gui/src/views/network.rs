@@ -2400,6 +2400,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let loaded = !sources.is_empty() || shell.mode == Mode::Demo || run.is_some_and(|r| r.ssh_only.is_some());
     let failed = !loaded && crate::live::record_failed(&id);
     let totals = sources.first().map(|&i| w.net.sources[i].totals).unwrap_or_default();
+    let dropped = sources.first().and_then(|&i| w.net.sources[i].refusals.packets);
     let hosts: Vec<Reached> = reached(w, &Scope { project: Some(project.clone()), run: None, also: Vec::new() }, &sources)
         .into_iter()
         .filter(|r| !r.unused)
@@ -2536,6 +2537,19 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     ))
                     .child(tile(None, "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
             )
+            // Packets the filter dropped with no detail row: said in words, so the run does not
+            // read as one where nothing was blocked.
+            .when_some(dropped.filter(|p| blocked == 0 && *p > 0), |d, p| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .mx(px(theme::SPACE_20))
+                        .mt(px(theme::SPACE_12))
+                        .type_sm()
+                        .text_color(theme::muted())
+                        .child(format!("{}, with no detail recorded.", crate::model::blocked_label(0, Some(p)))),
+                )
+            })
             .child(
                 div()
                     .id("record-body")

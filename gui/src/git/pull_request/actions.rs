@@ -92,9 +92,11 @@ impl Run {
         } else {
             // Closed PRs can lose their association. A branch name alone
             // isn't unique across forks of this repository.
-            matches!(self.event.as_str(), "pull_request" | "pull_request_target" | "push")
-                && self.head_repository.as_ref().is_some_and(|head| head.full_name.eq_ignore_ascii_case(repo))
-                && self.head_branch.as_deref() == Some(branch)
+            let ours = self.head_repository.as_ref().is_some_and(|head| head.full_name.eq_ignore_ascii_case(repo));
+            // Code scanning runs on the pull request's own ref, under an event of its own.
+            let own_ref = [format!("refs/pull/{number}/head"), format!("refs/pull/{number}/merge")];
+            let on_ref = self.head_branch.as_ref().is_some_and(|b| own_ref.contains(b));
+            ours && (on_ref || (matches!(self.event.as_str(), "pull_request" | "pull_request_target" | "push") && self.head_branch.as_deref() == Some(branch)))
         }
     }
 }
@@ -483,6 +485,23 @@ mod tests {
         let runs = page(vec![pr, external, branch]);
         assert_eq!(runs.summary(REPO, SHA, None).unwrap().outcome, Outcome::Failed);
         assert_eq!(runs.summary(REPO, SHA, Some((32, "coop/topic"))).unwrap().outcome, Outcome::Failed);
+    }
+
+    #[test]
+    fn a_code_scanning_run_on_the_pull_requests_ref_counts_as_its_check() {
+        // GitHub lists it with an event of its own, no pull request and the PR's ref as its branch.
+        let mut scan = run(7, 9, "failure");
+        scan["event"] = json!("dynamic");
+        scan["pull_requests"] = json!([]);
+        scan["head_branch"] = json!("refs/pull/32/head");
+        scan["head_repository"] = json!({"full_name": REPO});
+        let mut another = scan.clone();
+        another["id"] = json!(8);
+        another["head_branch"] = json!("refs/pull/44/head");
+        let runs = page(vec![run(2, 1, "success"), scan]);
+        assert_eq!(runs.summary(REPO, SHA, Some((32, "coop/topic"))).unwrap().outcome, Outcome::Failed);
+        let runs = page(vec![run(2, 1, "success"), another]);
+        assert_eq!(runs.summary(REPO, SHA, Some((32, "coop/topic"))).unwrap().outcome, Outcome::Passed);
     }
 
     #[test]

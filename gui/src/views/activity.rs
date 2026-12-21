@@ -36,7 +36,7 @@ pub struct Activity {
     pub(crate) search: Entity<TextInput>,
     filters: Vec<Filter>,
     oldest: bool,
-    /// Coop's own checks of the network setup are listed too. They are not an agent's attempts.
+    /// co:op's own checks of the network setup are listed too. They are not an agent's attempts.
     pub setup: bool,
     scroll: UniformListScrollHandle,
     cached: RefCell<Option<(u64, Rc<Results>)>>,
@@ -244,7 +244,7 @@ struct Host {
 struct Results {
     attempts: Vec<Row>,
     hosts: Vec<Host>,
-    /// Coop's own setup checks left out of the list, while they are hidden.
+    /// co:op's own setup checks left out of the list, while they are hidden.
     hidden_setup: usize,
     distribution: Option<Distribution>,
 }

@@ -36,7 +36,7 @@ struct Quote {
 }
 
 fn bounds(p: &Preview, from: usize, to: usize) -> (usize, usize) {
-    // Selectable hunks no longer have visible @@ rows. Their starts include
+    // Selectable hunks have no visible @@ rows. Their starts include
     // leading context, which precedes the first edit with a floating toolbar.
     let k = p.hunks.partition_point(|h| h.start <= from);
     let lo = k.checked_sub(1).map_or(0, |i| p.hunks[i].start);

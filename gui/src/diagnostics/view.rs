@@ -293,7 +293,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
     let timestamp = event.timestamp();
     let duration = event.duration();
     let copy = format!("{timestamp} · {} · {} · {} · {duration}", event.project, event.step, event.result());
-    // Only a row whose output Coop still keeps opens anything: the table shows all the rest.
+    // Only a row whose output co:op still keeps opens anything: the table shows all the rest.
     let base = crate::controls::probe(line().id(("diagnostic-row", id)), || format!("diagnostic row {}", event.step));
     let base = match kept(shell, event) {
         Some(output) => interactive(base)
@@ -376,7 +376,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
         )
 }
 
-/// What Coop still keeps of an event beyond its row: a command's output, an agent's startup
+/// What co:op still keeps of an event beyond its row: a command's output, an agent's startup
 /// steps or a branch action's log. Only this session's events can have it.
 #[derive(Clone)]
 enum Kept {

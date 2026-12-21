@@ -1,7 +1,7 @@
 //! The welcome page of a first launch, and the page that sets one project up.
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, img, prelude::*, px, uniform_list};
 
-use crate::controls::{ButtonSize, action, button, icon_button, idle_button, toggle_chip, toggle_chip_lead};
+use crate::controls::{ButtonSize, action, button, icon_button, idle_button, toggle_chip};
 use crate::model::*;
 use crate::onboard::{FixStage, Setup, Step, ToolFix};
 use crate::setup::{self, Runtime};
@@ -214,7 +214,8 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
 /// A bar that fills as a build goes through its steps. Before Docker names the first step it
 /// shows a short piece, so the line reads as started.
 fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
-    let done = step.map_or(0.03, |(n, of)| (n as f32 / of as f32).clamp(0.03, 1.0));
+    // The fill moves from step to step. A build that starts again draws a frame later, from its start.
+    let done = eased("setup-progress", step.map_or(0.03, |(n, of)| (n as f32 / of as f32).clamp(0.03, 1.0)), MOVE);
     div()
         .mt(px(theme::SPACE_8))
         .h(px(4.))
@@ -222,6 +223,7 @@ fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
         .rounded(px(theme::RADIUS_2))
         .bg(theme::white(0.08)) // wash: a progress bar's empty track
         .child(div().h_full().w(gpui::relative(done)).rounded(px(theme::RADIUS_2)).bg(theme::cyan()))
+        .child(opening_frames().absolute())
         .into_any_element()
 }
 
@@ -363,7 +365,7 @@ fn choose_runtime(cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-/// One button per runtime Coop works with, each opening its download page.
+/// One button per runtime co:op works with, each opening its download page.
 fn get_runtimes(cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let focus = runtime_focus(cx);
     vec![
@@ -533,11 +535,11 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     let (new, changed) = (plan.files().filter(|c| !c.changes).count(), plan.files().filter(|c| c.changes).count());
     let look = || {
-        crate::controls::probe(button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false), || "setup review")
+        crate::controls::probe(button("setup-review", if s.reviewing { "Hide the files" } else { "Review the files" }, false), || "setup review")
             .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
             .into_any_element()
     };
-    // A project Coop set up before is done here, unless the person accepted a change to it.
+    // A project co:op set up before is done here, unless the person accepted a change to it.
     if !s.writes(plan) {
         return set_up_part(plan, commit_unchecked(s));
     }
@@ -550,7 +552,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     part(if s.planning { Mark::Busy } else { Mark::Todo }, detail, vec![look()])
 }
 
-/// The Project files line once Coop's files are written: set up, or not yet while some of them
+/// The Project files line once co:op's files are written: set up, or not yet while some of them
 /// are not committed, which the part under it lists.
 fn set_up_part(plan: &setup::Plan, unchecked: bool) -> Part {
     match set_up_words(plan.uncommitted.len(), unchecked, fork_box_waits(plan).as_deref()) {
@@ -583,7 +585,7 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     }
     let plan = s.plan.as_ref()?;
     let Some((title, detail)) = plan.tools_question.clone() else {
-        // Coop will not guess a version the project does not name, so it says what to write.
+        // co:op will not guess a version the project does not name, so it says what to write.
         let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build"))?.clone();
         let again = button("setup-tools-replan", "Check again", false)
             .tooltip(tip("Reads the project again, after .tool-versions names the version."))
@@ -594,7 +596,7 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     Some(part(Mark::Todo, format!("{title}. {detail}"), vec![add.into_any_element()]))
 }
 
-/// Coop's offer to add its instructions to an AGENTS.md the project already had. Preview changes
+/// co:op's offer to add its instructions to an AGENTS.md the project already had. Preview changes
 /// shows the change below the line and chooses nothing; only its Accept adds the change to the
 /// files to write. `None` when the file is coop's own or already has the section.
 fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
@@ -730,7 +732,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     })
 }
 
-/// What went wrong with the setup commit: the notice's title and Coop's or Git's reason. With
+/// What went wrong with the setup commit: the notice's title and co:op's or Git's reason. With
 /// every setup file committed, the last commit could not be read; otherwise the commit failed.
 fn commit_problem(s: &Setup) -> Option<(&'static str, String)> {
     let why = s.commit_error.as_deref()?;
@@ -807,10 +809,10 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
         .collect()
 }
 
-/// How Coop's notice about a fork's box starts: "A fork's box cannot be built until <file> is committed".
+/// How co:op's notice about a fork's box starts: "A fork's box cannot be built until <file> is committed".
 const FORK_BOX_WAITS: &str = "A fork's box cannot be built"; // text: coop init's own words
 
-/// The file a fork's box waits for, named by Coop's notice, while a set-up project's last commit
+/// The file a fork's box waits for, named by co:op's notice, while a set-up project's last commit
 /// lacks it (the line `fork_box_row` draws). None when nothing waits.
 fn fork_box_waits(plan: &setup::Plan) -> Option<String> {
     let title = plan.notices.iter().map(|(title, _)| title).find(|title| plan.set_up() && title.starts_with(FORK_BOX_WAITS))?;
@@ -939,7 +941,7 @@ fn diff_content(
 const TOOLS_UNCHECKED: (&str, &str) = ("co:op could not check the project’s tools", "The sandbox is built.");
 
 /// The Sandbox line once the sandbox is built: its last phase, the check of the project's tools.
-/// The line is done only when that check is. `None` for a project with no language Coop knows.
+/// The line is done only when that check is. `None` for a project with no language co:op knows.
 fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty())?;
     if s.checking_tools {
@@ -1102,7 +1104,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
     }
 }
 
-/// The Sandbox line's first phase on a Mac that has no Coop image: its build, which a sign-in
+/// The Sandbox line's first phase on a Mac that has no co:op image: its build, which a sign-in
 /// needs too. `None` when the Mac had the image or this page built it.
 fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     if !s.base_started {
@@ -1260,12 +1262,6 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             (plan.groups().len() as f32 * GROUP_ROW + files as f32 * theme::HEIGHT_REGULAR + 2. * theme::SPACE_6 + 2.).min(380.)
         }
     };
-    let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
-        let (on, agent) = (plan.agents.contains(agent), agent.clone());
-        let mark = agent_icon(&agent, RunKind::Run, theme::ICON_SM, if on { theme::cyan() } else { theme::muted() });
-        toggle_chip_lead(("setup-agent", i), Some(mark.into_any_element()), setup::agent_name(&agent), None, on, theme::cyan())
-            .on_click(cx.listener(move |this, _, _, cx| this.setup_toggle_agent(&agent, cx)))
-    });
     let services = plan.services_available.iter().enumerate().map(|(i, service)| {
         let (on, service) = (plan.services.contains(service), service.clone());
         let label = match service.as_str() {
@@ -1286,13 +1282,27 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     });
     let checked = plan.groups().iter().any(|(p, _)| *p == setup::Purpose::Check);
     let effects: Vec<&setup::Effect> = plan.effects.iter().filter(|e| !(checked && e.kind == "git_config")).collect();
-    // What a choice is for is in its label's tooltip: the chips say enough by themselves.
+    // What a choice is for is behind the mark beside its label: the chips say enough by themselves.
     let choice = |label: &'static str, hint: &'static str, chips: Vec<AnyElement>| {
         div()
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(div().id(label).w(px(84.)).flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).tooltip(tip(hint)).child(label))
+            .child(
+                div()
+                    .id(label)
+                    .w(px(84.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .type_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::body())
+                    .tooltip(fact_tip(move || Facts::from_lines(hint)))
+                    .child(label)
+                    .child(icon(Glyph::Info, theme::ICON_XS, theme::muted())),
+            )
             .child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(theme::SPACE_6)).children(chips))
     };
     Some(
@@ -1310,13 +1320,8 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     // The groups below say what setup adds. A plan that changes no file says so here.
                     .when(plan.groups().is_empty(), |d| d.child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary())))
                     .child(choice(
-                        "Agents",
-                        "Each gets its own instructions and skills folder.",
-                        agents.map(|c| c.into_any_element()).collect(),
-                    ))
-                    .child(choice(
                         "Services",
-                        "Databases and helpers your agents can start. Turn off if the project has its own.",
+                        "co:op starts these beside the sandbox for your agents.\nTurn one off if the project has its own.\nAdd or remove one later: ask the Super Agent or edit .agent/compose.yml.\nPublish a port to use one from your Mac too.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
                     .when_some(s.build_offer(), |d, (_, pins)| {
@@ -1475,7 +1480,9 @@ fn change_viewer(
         .py(px(theme::SPACE_6))
         .flex()
         .flex_col()
-        .children(items);
+        .children(items)
+        // With its own place the list takes the wheel alone until its end, and the page under it stays.
+        .scrolled(&shell.scroll(&format!("{id}-files")));
     let shown = plan.files().find(|c| open == Some(c.path.as_str()));
     let content: AnyElement = match shown {
         Some(c) if c.kind == "link" => {
@@ -1614,7 +1621,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         // A fork's folder is set up through its checkout, which the Git line opens.
         Step::Write | Step::Prepare | Step::Open if in_fork(s) => {
             let label = match step {
-                Step::Write => "Save the setup",
+                Step::Write => "Commit the files",
                 Step::Prepare => prepare_label(s),
                 _ => "Open the project",
             };
@@ -1628,15 +1635,23 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         }
         // The files are written only after they were on screen.
         Step::Write if !s.reviewing => {
-            HERO.button("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
+            HERO.button("setup-next", "Review the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
         }
         Step::Write if s.instructions_preview.is_some() => {
             HERO.idle("setup-next", "Review the agent instructions", "Accept or cancel the preview first.").into_any_element()
         }
         Step::Write => {
             let review = s.review_action();
-            let label = if review.as_ref().is_some_and(|r| r.build.is_some()) { "Save the setup and build" } else { "Save the setup" };
+            let builds = review.as_ref().is_some_and(|r| r.build.is_some());
+            let label = if builds { "Commit the files and build" } else { "Commit the files" };
+            // The press commits too (`--apply --commit-changes`), so the words say it.
+            let does = if builds {
+                "Writes the files listed above into the project folder and commits only those files. Your other changes stay uncommitted. Then builds the sandbox."
+            } else {
+                "Writes the files listed above into the project folder and commits only those files. Your other changes stay uncommitted."
+            };
             HERO.button("setup-next", label, true)
+                .tooltip(tip(does))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(review) = &review {
                         this.setup_apply(Some(review), cx);
@@ -2108,7 +2123,7 @@ mod tests {
         assert!(!line.contains(title) && !line.contains("could not"), "the line does not repeat the notice: {line}");
     }
 
-    /// The file a fork's box waits for comes from Coop's own notice, and only once the project is set up.
+    /// The file a fork's box waits for comes from co:op's own notice, and only once the project is set up.
     #[test]
     fn a_fork_box_names_the_file_it_waits_for() {
         let mut plan = Plan { ready: true, initialized: true, ..Plan::default() };

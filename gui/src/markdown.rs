@@ -22,6 +22,14 @@ pub const INK_SHIFT: u16 = 10;
 /// Figures of one width: a numbered list's marks, so "1." and "2." end at the same place and
 /// their items' text starts at one x.
 pub const FIGURES: u16 = 1 << 14;
+/// Set by a terminal, as a command asked: italic keeps the face it has, `STRIKE` strikes the text
+/// in its own colour, and two flags that mean nothing in a terminal's text are read as the two
+/// below.
+pub const TERM: u16 = 1 << 15;
+/// With `TERM`: underlined.
+pub const TERM_UNDERLINE: u16 = LINK;
+/// With `TERM`: the text's colour as its ground.
+pub const TERM_INVERSE: u16 = ADDED;
 
 /// Text with the ranges to set apart and the ranges that open something when clicked. Spans
 /// come in order and never overlap.
@@ -406,11 +414,6 @@ pub fn answers(text: &str) -> Option<(Vec<Answer>, String)> {
 }
 
 /// Whether a file is a picture the window can draw.
-pub fn is_image(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|ext| lower.ends_with(ext))
-}
-
 /// The lines of a diff: added and removed lines carry their colour.
 pub fn code_spans(lang: &str, body: &str) -> Vec<(Range<usize>, u16)> {
     let mut spans = Vec::new();
@@ -775,7 +778,7 @@ fn pictures(line: &str, base: Option<&Path>) -> Option<Vec<(String, String)>> {
         rest = rest.strip_prefix('\\').unwrap_or(rest);
         let (caption, target, len) = link_at(rest.strip_prefix('!')?)
             .or_else(|| rest.strip_prefix("![](").and_then(|r| r.find(')').map(|end| ("", &r[..end], 3 + end + 1))))?;
-        let file = local(target, base).filter(|f| is_image(f))?;
+        let file = local(target, base).filter(|f| crate::model::is_image(f))?;
         found.push((line_text(caption), file));
         rest = rest[1 + len..].trim_start();
     }
@@ -1130,7 +1133,7 @@ fn file_target(target: &str, label: &str, base: Option<&Path>) -> Option<String>
     let line = named.or(mark).or_else(labelled).unwrap_or(1);
     // A picture may sit anywhere on this Mac. Any other file opens only from the project folder.
     let inside = |file: &str| base.is_some_and(|base| Path::new(file).starts_with(base) && stays_inside(Path::new(file), base));
-    local(path, base).filter(|file| is_image(file) || inside(file)).map(|file| format!("file:{file}:{line}"))
+    local(path, base).filter(|file| crate::model::is_image(file) || inside(file)).map(|file| format!("file:{file}:{line}"))
 }
 
 /// `path` or `path:line` that names a file in the project folder, as a link target.

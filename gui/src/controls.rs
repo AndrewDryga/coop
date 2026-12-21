@@ -282,6 +282,24 @@ pub fn placed<E: ParentElement + Styled>(base: E, key: impl Into<SharedString>) 
 pub const OPEN_QUICK: f32 = 0.16;
 /// How long a side panel or the drawer takes to slide in.
 pub const OPEN_PANEL: f32 = 0.20;
+/// How long a tooltip takes to fade in: short, as it follows the pointer.
+pub const OPEN_TIP: f32 = 0.10;
+/// How long a bar's fill takes to reach a new value.
+pub const MOVE: f32 = 0.28;
+
+/// A value on its way from where it was drawn to where it is going.
+struct Tween {
+    from: f32,
+    to: f32,
+    since: std::time::Instant,
+    frame: u64,
+}
+
+impl Tween {
+    fn at(&self, now: std::time::Instant, secs: f32) -> f32 {
+        self.from + (self.to - self.from) * eased_open((now - self.since).as_secs_f32() / secs)
+    }
+}
 
 thread_local! {
     /// The window's frame count, which `opening` reads to tell a first frame from a later one.
@@ -290,6 +308,8 @@ thread_local! {
     static OPENED: std::cell::RefCell<std::collections::HashMap<u64, (std::time::Instant, u64)>> = Default::default();
     /// Whether an element drawn this frame is still opening, so one more frame is needed.
     static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Each moving value by its key (`eased`).
+    static EASED: std::cell::RefCell<std::collections::HashMap<u64, Tween>> = Default::default();
 }
 
 /// Counts one frame of the window: called once at the top of each render.
@@ -299,6 +319,10 @@ pub fn next_frame() {
         f.get()
     });
     PLACES.with_borrow_mut(|m| m.retain(|_, (_, drawn)| *drawn + 1 >= frame));
+    // A value not drawn for a while starts at its place when it is drawn again, so it is dropped.
+    if frame % 512 == 0 {
+        EASED.with_borrow_mut(|m| m.retain(|_, t| t.frame + 512 >= frame));
+    }
 }
 
 /// The window's frame count: an element drawn again after a frame without it is new.
@@ -330,6 +354,34 @@ pub fn opening(key: impl std::hash::Hash, secs: f32) -> f32 {
         OPENING.with(|o| o.set(true));
     }
     t
+}
+
+/// `target`, reached over `secs` from the value drawn before, eased out: a bar's fill moves to a
+/// new value and does not jump. It is at `target` at once when it is first drawn, when a frame
+/// went by without it (a row scrolled back into view), and when held still. The element that
+/// draws it carries `opening_frames`.
+pub fn eased(key: impl std::hash::Hash, target: f32, secs: f32) -> f32 {
+    use std::hash::Hasher;
+    if crate::charts::still() {
+        return target;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let (now, frame) = (std::time::Instant::now(), FRAME.with(|f| f.get()));
+    let (value, moving) = EASED.with_borrow_mut(|m| {
+        let tween = m.entry(hasher.finish()).or_insert(Tween { from: target, to: target, since: now, frame });
+        if tween.frame + 1 < frame {
+            *tween = Tween { from: target, to: target, since: now, frame };
+        } else if tween.to != target {
+            *tween = Tween { from: tween.at(now, secs), to: target, since: now, frame };
+        }
+        tween.frame = frame;
+        (tween.at(now, secs), (now - tween.since).as_secs_f32() < secs && tween.from != tween.to)
+    });
+    if moving {
+        OPENING.with(|o| o.set(true));
+    }
+    value
 }
 
 /// Ease out: fast at first, settling at the end.
@@ -1323,6 +1375,22 @@ mod tests {
         next_frame();
         let reopened = opening("test-menu", 0.05);
         assert!(reopened < 0.5, "{reopened}");
+    }
+
+    #[test]
+    fn an_eased_value_starts_at_its_place_and_moves_to_a_new_one() {
+        next_frame();
+        assert_eq!(eased("test-bar", 0.2, 0.05), 0.2, "first drawn: no motion");
+        next_frame();
+        let started = eased("test-bar", 0.8, 0.05);
+        assert!((0.2..0.5).contains(&started), "{started}");
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        next_frame();
+        assert_eq!(eased("test-bar", 0.8, 0.05), 0.8);
+        // A frame went by without it: it is at its new place at once.
+        next_frame();
+        next_frame();
+        assert_eq!(eased("test-bar", 0.1, 0.05), 0.1);
     }
 
     #[test]

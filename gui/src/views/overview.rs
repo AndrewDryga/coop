@@ -194,7 +194,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                         .right(px(-4.))
                         .bottom(px(-4.))
                         .size(px(14.))
-                        .child(charts::pulse(theme::working(), ix as f32 * 0.31).size_full()),
+                        .child(charts::pulse(theme::working()).size_full()),
                 ),
         )
         .child(

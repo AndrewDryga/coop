@@ -303,6 +303,15 @@ impl Lightbox {
         self.fit();
     }
 
+    /// Shows two chosen pictures compared, `left` beside `right`, with their differences marked.
+    pub fn compare_pair(&mut self, left: usize, right: usize) {
+        self.reset_selection();
+        self.picking = false;
+        (self.at, self.other) = (left.min(self.shots.len().saturating_sub(1)), Some(right.min(self.shots.len().saturating_sub(1))));
+        self.marks = true;
+        self.fit();
+    }
+
     /// The changes marked on the pictures shown: none unless Differences is on and the comparison
     /// of this pair found some.
     fn regions(&self) -> Option<&[(u32, u32, u32, u32)]> {
@@ -659,6 +668,11 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .text_color(theme::muted())
                     .clipped_as(name_of(path), path.clone()),
             )
+            // Which picture of how many, so the arrows have a known end either way.
+            .when(many, |d| {
+                let at = if i == 1 { view.other } else { Some(view.at) }.unwrap_or(0);
+                d.child(div().flex_none().type_sm().font_features(theme::tnum()).text_color(theme::muted()).child(format!("{} of {}", at + 1, view.shots.len())))
+            })
             .when(many, |d| {
                 d.child(div().flex().flex_none().child(step(("pane-prev", i), Glyph::Left, -1, cx)).child(step(
                     ("pane-next", i),
@@ -854,7 +868,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 if m.share < 0.001 { "under 0.1%".to_string() } else { format!("{:.1}%", m.share * 100.0) },
                 if m.same_size { "" } else { " · sizes differ" }
             ),
-            pink,
+            theme::body(),
         )),
     });
     let side = (!comparing).then(|| shot_label(&left)).flatten();
@@ -868,6 +882,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .right_0()
             .bottom_0()
             .occlude()
+            .opacity(opening("lightbox", OPEN_QUICK)) // opacity: the viewer fades in as it opens
+            .child(opening_frames().absolute())
             .bg(alpha(theme::bg(), 0.97))
             // A drag keeps going when the pointer leaves the pane.
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {

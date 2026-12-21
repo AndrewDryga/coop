@@ -26,7 +26,7 @@ pub fn glyphs(key: &gpui::KeybindingKeystroke) -> String {
 }
 
 /// The key the keymap shows for an action: the one bound last, as a menu shows it.
-fn shown_key(keymap: &gpui::Keymap, action: &dyn gpui::Action) -> Option<String> {
+pub(crate) fn shown_key(keymap: &gpui::Keymap, action: &dyn gpui::Action) -> Option<String> {
     keymap.bindings_for_action(action).last().and_then(|b| b.keystrokes().first()).map(glyphs)
 }
 

@@ -133,10 +133,46 @@ impl Question {
     }
 }
 
-/// The letter an option starts with, as in "A. Drop the button", and the text after it.
+/// The letter an option starts with and the text after it, by coop's own rule (`optionLabel` in
+/// internal/tasks/channel.go): one or two capital letters, then a period, a colon, a dash or the
+/// end, as in "A. Drop the button", "A — Keep one file" and "**B:** SQLite"; or "Option B, since".
+/// Plain words carry no letter: "A new database", "Add a cache".
 pub fn option_letter(option: &str) -> Option<(&str, &str)> {
-    let (letter, rest) = option.split_once(". ")?;
-    (!letter.is_empty() && letter.len() <= 2 && letter.chars().all(|c| c.is_ascii_uppercase())).then_some((letter, rest))
+    let body = option.trim();
+    let body = body.strip_prefix("**").unwrap_or(body);
+    let capitals = |s: &str| s.bytes().take_while(u8::is_ascii_uppercase).count();
+    let labelled = |s: &'_ str| -> Option<(usize, usize)> {
+        // (the letter's length, where the text after the label starts)
+        let n = capitals(s);
+        if !(1..=2).contains(&n) {
+            return None;
+        }
+        let after = s[n..].strip_prefix("**").unwrap_or(&s[n..]);
+        let at = s.len() - after.len();
+        let spaces = after.len() - after.trim_start_matches([' ', '\t']).len();
+        let dashed = &after[spaces..];
+        if after.is_empty() || after.starts_with('\n') {
+            Some((n, at))
+        } else if after.starts_with(['.', ':']) {
+            Some((n, at + 1))
+        } else if let Some(c) = dashed.chars().next().filter(|c| matches!(c, '—' | '–')) {
+            Some((n, at + spaces + c.len_utf8()))
+        } else if spaces > 0 && dashed.starts_with('-') && dashed[1..].starts_with(char::is_whitespace) {
+            Some((n, at + spaces + 1))
+        } else {
+            None
+        }
+    };
+    if let Some((n, rest)) = labelled(body) {
+        return Some((&body[..n], body[rest..].trim().trim_start_matches("**").trim_start()));
+    }
+    // "Option B, since …": the letter only has to end there.
+    let named = body.strip_prefix("Option").or_else(|| body.strip_prefix("option"))?;
+    let letter = named.trim_start();
+    let n = capitals(letter);
+    let rest = &letter[n..];
+    let ends = rest.chars().next().is_none_or(|c| !c.is_ascii_alphanumeric());
+    (named.len() > letter.len() && (1..=2).contains(&n) && ends).then(|| (&letter[..n], rest.trim_start_matches(|c: char| !c.is_alphanumeric()).trim()))
 }
 
 impl OpenDecision {
@@ -293,6 +329,12 @@ pub struct Task {
 }
 
 impl Task {
+    /// When the task entered done: its log's note, else its last change.
+    pub fn closed_at(&self) -> SystemTime {
+        let noted = self.more.state_periods.iter().rev().find(|p| p.state == TaskState::Done).map(|p| p.since);
+        noted.or(self.more.changed).unwrap_or(std::time::UNIX_EPOCH)
+    }
+
     pub fn priority_order(&self) -> u8 {
         match self.more.priority.as_str() {
             "high" => 0,
@@ -466,8 +508,7 @@ impl Fork {
             "session" => "Reserved for a session",
             "parked" => "Waiting",
             "conflict" => "Merge conflict",
-            "changed" | "changed after review" => "Changed after review",
-            "legacy" => "Older fork format",
+            "changed" => "Changed after review",
             _ if self.running => "Running",
             "failed" => "Failed",
             _ if !self.error.is_empty() => "Failed",
@@ -1309,8 +1350,24 @@ pub struct Refused {
     pub unnamed: bool,
 }
 
+impl Refused {
+    /// A request a broker of co:op refused, as opposed to a connection the filter blocked.
+    pub fn is_request(&self) -> bool {
+        self.kind == "Admission"
+    }
+}
+
+/// What a run's blocked figure says. Packets dropped with no detail row are counted in packets,
+/// so such a run does not read "0 blocked".
+pub fn blocked_label(attempts: usize, packets: Option<u64>) -> String {
+    match (attempts, packets) {
+        (0, Some(p)) if p > 0 => format!("{} {} dropped", fmt_count(p), if p == 1 { "packet" } else { "packets" }),
+        (n, _) => format!("{} blocked", fmt_count(n as u64)),
+    }
+}
+
 impl Refusals {
-    /// The attempts an agent made. Coop's own checks of the network setup are blocked on purpose
+    /// The attempts an agent made. co:op's own checks of the network setup are blocked on purpose
     /// and left out, as Blocked activity leaves them out until asked, so every figure that opens
     /// that page counts what it lists.
     pub fn agent_attempts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> impl Iterator<Item = &'a Refused> {
@@ -1329,9 +1386,11 @@ impl Refusals {
     /// Blocked activity's By host. An attempt whose destination coop could not read (`unnamed`, such
     /// as "Unknown destination") names no host: it counts as an attempt and is listed under Every
     /// attempt, but is no host row anywhere.
+    /// A request co:op's sign-in or secret broker refused is not a blocked host: the site was
+    /// reached, and no rule changes the answer.
     pub fn by_host<'a>(attempts: impl Iterator<Item = &'a Refused>) -> std::collections::HashMap<&'a str, u32> {
         let mut hosts = std::collections::HashMap::new();
-        for target in attempts.filter(|t| !t.unnamed) {
+        for target in attempts.filter(|t| !t.unnamed && !t.is_request()) {
             *hosts.entry(target.host.as_str()).or_default() += 1;
         }
         hosts
@@ -1355,7 +1414,7 @@ pub fn reason_label(code: &str) -> String {
         "dns_type_unsupported" => "Unsupported DNS record type",
         "dns_ttl_expired" => "Address expired before use",
         "enforcement_unavailable" => "Network filter unavailable",
-        "credential_broker_upstream_unavailable" => "Provider sign-in unavailable",
+        "credential_broker_upstream_unavailable" => "Site not reached through co:op’s broker",
         "native_broker_request_refused" => "Request the sign-in may not carry",
         "native_broker_account_refused" => "Request for another account",
         "native_broker_revoked" => "Sign-in stopped for this run",
@@ -1858,6 +1917,9 @@ pub struct Shipped {
     pub subject: String,
     /// The task id from the commit's Coop-Task trailer.
     pub task: String,
+    /// The other tasks the commit names, when it has several trailers. It is listed under `task`
+    /// and is the closing commit of each of these too.
+    pub also: Vec<String>,
     pub files: u32,
     pub added: u32,
     pub removed: u32,
@@ -2080,6 +2142,44 @@ pub const NO_NEWLINE: &str = "No newline at the end of the file";
 pub const NEW_FILE: &str = "New file";
 pub const NEW_EMPTY_FILE: &str = "New empty file";
 pub const DELETED_FILE: &str = "Deleted";
+/// A file became a symbolic link, or a link became a file: Git prints it as a delete and an add.
+pub const TYPE_CHANGED: &str = "Type changed";
+pub const LINE_ENDINGS: &str = "Only line endings changed";
+
+/// The removed and added lines of one file with their line endings set aside, to tell a change of
+/// line endings alone: the same lines both ways, with a different number of carriage returns.
+#[derive(Default)]
+struct Endings {
+    removed: Vec<u64>,
+    added: Vec<u64>,
+    cr: (usize, usize),
+    unread: bool,
+}
+
+impl Endings {
+    fn line(&mut self, body: &str, cr: bool, added: bool) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        body.hash(&mut h);
+        if added {
+            self.added.push(h.finish());
+            self.cr.1 += cr as usize;
+        } else {
+            self.removed.push(h.finish());
+            self.cr.0 += cr as usize;
+        }
+    }
+
+    /// The note for the file just read, when only its line endings changed.
+    fn close(&mut self, rows: &mut Vec<DiffRow>) {
+        let was = std::mem::take(self);
+        if was.unread || was.removed.is_empty() || was.removed != was.added || was.cr.0 == was.cr.1 {
+            return;
+        }
+        let detail = if was.cr.0 > was.cr.1 { "CRLF → LF" } else { "LF → CRLF" };
+        rows.push(DiffRow { kind: RowKind::Note, text: LINE_ENDINGS.into(), old: None, new: None, counts: (0, 0), detail: Some(detail.into()) });
+    }
+}
 
 pub fn is_file_kind_note(row: &DiffRow) -> bool {
     row.kind == RowKind::Note && matches!(row.text.as_str(), NEW_FILE | NEW_EMPTY_FILE | DELETED_FILE)
@@ -2381,12 +2481,22 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     let mut old_mode: Option<String> = None;
     // The "New file" note of the file being read, until a hunk or a binary line shows it has content.
     let mut new_note: Option<usize> = None;
+    // Set between the two sections Git prints for one path whose type changed.
+    let mut retyped = false;
+    let mut endings = Endings::default();
     let say_empty = |rows: &mut Vec<DiffRow>, note: &mut Option<usize>| {
         if let Some(i) = note.take() {
             rows[i].text = NEW_EMPTY_FILE.into();
         }
     };
-    for line in text.lines() {
+    for raw in text.split_inclusive('\n') {
+        // Git ends each of its lines with a bare newline, so a carriage return before it belongs
+        // to the file's own line. It is not drawn, and is counted to tell a change of line endings.
+        let raw = raw.strip_suffix('\n').unwrap_or(raw);
+        let (line, cr) = match raw.strip_suffix('\r') {
+            Some(line) => (line, true),
+            None => (raw, false),
+        };
         if max_rows.is_some_and(|limit| rows.len() >= limit) {
             // The file may go on past the cut: do not call it empty.
             new_note = None;
@@ -2409,6 +2519,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
                 rows.push(DiffRow { kind: RowKind::Note, text: "File preview truncated".into(), old: None, new: None, counts: (0, 0), detail: None });
             }
             line.hash(tails.entry(i).or_default());
+            endings.unread = true;
             // Keep the file and review totals accurate even past the preview.
             if line.starts_with('+') {
                 d.added += 1;
@@ -2437,6 +2548,24 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             rows.push(DiffRow { kind: RowKind::Note, text: NO_NEWLINE.into(), old: None, new: None, counts: (0, 0), detail: Some(side.into()) });
         } else if let (Some(from), Some(i)) = (line.strip_prefix("rename from "), file_row.filter(|_| !in_hunk)) {
             rows[i].detail = Some(git_path(from));
+        } else if let (Some(to), Some(i)) = (line.strip_prefix("rename to "), file_row.filter(|_| !in_hunk)) {
+            // The header joins both paths with a space, so a path with " b/" in it reads whole only here.
+            rows[i].text = git_path(to);
+        } else if let (Some(to), Some(i)) = (line.strip_prefix("+++ "), file_row.filter(|_| !in_hunk)) {
+            // Git ends an unquoted path that has a space with a tab.
+            if let Some(path) = git_path(to.strip_suffix('\t').unwrap_or(to)).strip_prefix("b/") {
+                rows[i].text = path.to_string();
+            }
+        } else if let (true, Some(mode), Some(i)) = (retyped, line.strip_prefix("new file mode "), file_row.filter(|_| !in_hunk)) {
+            retyped = false;
+            match rows[i + 1..].iter_mut().find(|r| r.kind == RowKind::Note && r.text == DELETED_FILE) {
+                Some(note) => {
+                    let was = note.detail.as_deref().and_then(|d| d.strip_prefix("Mode ")).unwrap_or("").to_string();
+                    note.text = TYPE_CHANGED.into();
+                    note.detail = Some(format!("Mode {was} → {mode}"));
+                }
+                None => rows.push(DiffRow { kind: RowKind::Note, text: TYPE_CHANGED.into(), old: None, new: None, counts: (0, 0), detail: Some(format!("Mode {mode}")) }),
+            }
         } else if let (false, Some(mode), Some(_)) = (local, line.strip_prefix("new file mode "), file_row.filter(|_| !in_hunk)) {
             // Uncommitted changes says a file is new in its file list, and reads its own "New file"
             // note as the start of an untracked file's lines: only commit and fork diffs add these.
@@ -2458,6 +2587,14 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             in_hunk = false;
             old_mode = None;
             let path = header_path(rest);
+            // A file whose type changed comes as two sections for one path: a delete, then an
+            // add. It is one file, with one row, one Viewed mark and both sections' lines.
+            if file_row.is_some_and(|i| rows[i].text == path) {
+                retyped = true;
+                continue;
+            }
+            retyped = false;
+            endings.close(&mut rows);
             d.files += 1;
             file_row = Some(rows.len());
             rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0), detail: None });
@@ -2487,6 +2624,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             if let Some(i) = file_row {
                 rows[i].counts.0 += 1;
             }
+            endings.line(body, cr, true);
             rows.push(DiffRow { kind: RowKind::Add, text: body.replace('\t', "    "), old: None, new: Some(new), counts: (0, 0), detail: None });
             new += 1;
         } else if let Some(body) = line.strip_prefix('-') {
@@ -2494,6 +2632,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             if let Some(i) = file_row {
                 rows[i].counts.1 += 1;
             }
+            endings.line(body, cr, false);
             rows.push(DiffRow { kind: RowKind::Del, text: body.replace('\t', "    "), old: Some(old), new: None, counts: (0, 0), detail: None });
             old += 1;
         } else if let Some(body) = line.strip_prefix(' ') {
@@ -2503,6 +2642,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
         }
     }
     say_empty(&mut rows, &mut new_note);
+    endings.close(&mut rows);
     if local {
         rows.retain(|r| r.kind != RowKind::File);
     } else if max_rows.is_none() {
@@ -2797,7 +2937,7 @@ pub fn short(text: &str, max: usize) -> String {
 }
 
 /// A folder name never contains a slash. Only collisions across queues use a
-/// queue-qualified key in the window. Coop takes the two parts separately.
+/// queue-qualified key in the window. co:op takes the two parts separately.
 pub fn task_target(key: &str) -> (Option<&str>, &str) {
     key.rsplit_once('/').map_or((None, key), |(queue, id)| (Some(queue), id))
 }
@@ -2838,7 +2978,7 @@ pub fn task_flags(key: &str) -> Vec<String> {
     flags
 }
 
-/// Coop parses flags even after positional arguments and has no end-of-options
+/// co:op parses flags even after positional arguments and has no end-of-options
 /// marker here. It trims titles and answers after parsing, so protect leading dashes.
 pub fn task_text_arg(text: &str) -> String {
     if text.starts_with('-') { format!(" {text}") } else { text.to_owned() }
@@ -3455,21 +3595,46 @@ pub(crate) struct WorldIndex {
     shipped: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
     /// Each backlog idea's place in its project's backlog, by project and the idea's folder.
     ideas: std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+    /// The done tasks that share an id with another done task of their project (one id in two
+    /// queues), by project and id: each one's folder and when it was done. Nearly always empty.
+    twins: std::collections::HashMap<String, std::collections::HashMap<String, Vec<(String, SystemTime)>>>,
 }
 
 impl WorldIndex {
     fn build(w: &World) -> WorldIndex {
         let mut shipped: std::collections::HashMap<String, std::collections::HashMap<String, usize>> = Default::default();
         for (at, c) in w.shipped.iter().enumerate().filter(|(_, c)| !c.task.is_empty()) {
-            shipped.entry(c.project.clone()).or_default().entry(c.task.clone()).or_insert(at);
+            let of = shipped.entry(c.project.clone()).or_default();
+            for task in std::iter::once(&c.task).chain(&c.also) {
+                of.entry(task.clone()).or_insert(at);
+            }
         }
         let ideas = w
             .projects
             .iter()
             .map(|p| (p.name.clone(), p.backlog.iter().enumerate().rev().map(|(at, t)| (t.path.clone(), at)).collect()))
             .collect();
-        WorldIndex { revision: Some(w.revision), shipped, ideas }
+        let mut twins: std::collections::HashMap<String, std::collections::HashMap<String, Vec<(String, SystemTime)>>> = Default::default();
+        for p in &w.projects {
+            let mut by_id: std::collections::HashMap<&str, Vec<&Task>> = Default::default();
+            for t in p.tasks.iter().filter(|t| t.state == TaskState::Done) {
+                by_id.entry(t.id.as_str()).or_default().push(t);
+            }
+            for (id, same) in by_id.into_iter().filter(|(_, same)| same.len() > 1) {
+                twins.entry(p.name.clone()).or_default().insert(id.to_string(), same.iter().map(|t| (t.path.clone(), t.closed_at())).collect());
+            }
+        }
+        WorldIndex { revision: Some(w.revision), shipped, ideas, twins }
     }
+}
+
+/// Which of several done tasks of one id a commit written at `written` closed, by task folder.
+/// The trailer holds only the id. A task is marked done after its commit, so the commit belongs
+/// to the task that was done first at or after it, and a commit written after all of them to the
+/// one done last. `coop status` applies the same rule (closingOwner in internal/cli/status_git.go).
+fn closing_owner(written: SystemTime, twins: &[(String, SystemTime)]) -> Option<&str> {
+    let after = twins.iter().filter(|(_, closed)| *closed >= written).min_by_key(|(_, closed)| *closed);
+    after.or_else(|| twins.iter().max_by_key(|(_, closed)| *closed)).map(|(path, _)| path.as_str())
 }
 
 /// Simulated data only: one request for changes on a fork.
@@ -3531,7 +3696,7 @@ impl Throughput {
 ///
 /// Only the end a chart draws: the newest `n` sums, or from the last sum before `since` when that
 /// reaches further back. Each series is in time order, so only its own newest points can add to
-/// those sums, and a frame no longer adds up every series' whole history.
+/// those sums, so a frame never adds up a series' whole history.
 pub fn sum_tail<'a>(list: impl Iterator<Item = &'a Series>, n: usize, since: f64) -> Vec<(f64, f32)> {
     let key = |t: f64| (t * 1000.0).round() as i64;
     let since = key(since);
@@ -3583,10 +3748,29 @@ impl World {
         self.index.borrow()
     }
 
+    /// Whether commit `c` closed task `t` of `project`: it names the task's id, and when two done
+    /// tasks of the project share that id it is the one `closing_owner` gives the commit to.
+    pub fn closes(&self, project: &str, t: &Task, c: &Shipped) -> bool {
+        if c.project != project || !(c.task == t.id || c.also.iter().any(|a| *a == t.id)) {
+            return false;
+        }
+        let index = self.index();
+        let Some(twins) = index.twins.get(project).and_then(|ids| ids.get(&t.id)) else { return true };
+        closing_owner(c.authored, twins).is_none_or(|path| path == t.path)
+    }
+
+    /// The commit that closed `t`: the newest in `shipped` that `closes` it.
+    pub fn closing_commit(&self, project: &str, t: &Task) -> Option<&Shipped> {
+        if self.index().twins.get(project).is_none_or(|ids| !ids.contains_key(&t.id)) {
+            return self.task_commit(project, &t.id);
+        }
+        self.shipped.iter().find(|c| self.closes(project, t, c))
+    }
+
     /// The commit that closed a task: the newest in `shipped` with its trailer.
     pub fn task_commit(&self, project: &str, task: &str) -> Option<&Shipped> {
         let at = *self.index().shipped.get(project)?.get(task)?;
-        self.shipped.get(at).filter(|c| c.project == project && c.task == task)
+        self.shipped.get(at).filter(|c| c.project == project && (c.task == task || c.also.iter().any(|t| t == task)))
     }
 
     /// The backlog idea kept in the folder `path`, the first the backlog lists.
@@ -5317,7 +5501,7 @@ impl Project {
 
 /// The `key: value` lines of a task file's "---" header.
 pub fn task_header(task_md: &str) -> Vec<(String, String)> {
-    // A title-only add starts with Coop's instructions for filling in the task.
+    // A title-only add starts with co:op's instructions for filling in the task.
     let mut start = task_md.trim_start();
     while let Some(comment) = start.strip_prefix("<!--") {
         let Some((_, rest)) = comment.split_once("-->") else { return Vec::new() };
@@ -5711,24 +5895,6 @@ pub fn read_files(folder: &std::path::Path) -> Vec<Artifact> {
     out
 }
 
-/// The models `coop models` lists, by agent in lower case. It prints each agent's name on a
-/// line of its own and the models under it, indented and joined by " · ".
-pub fn parse_models(text: &str) -> std::collections::HashMap<String, Vec<String>> {
-    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
-    let mut agent: Option<String> = None;
-    for line in text.lines() {
-        if line.starts_with("  ") {
-            if let Some(a) = &agent {
-                out.entry(a.clone()).or_default().extend(line.split(" · ").map(|m| m.trim().to_string()).filter(|m| !m.is_empty()));
-            }
-        } else {
-            let t = line.trim();
-            agent = (!t.is_empty() && !t.contains(' ')).then(|| t.to_lowercase());
-        }
-    }
-    out
-}
-
 /// What `coop net blocked <host> --json` says about one host: why each attempt was refused, and
 /// the entry to add to the project's file to allow it, when the record proves one.
 #[derive(Default, Clone)]
@@ -6054,6 +6220,7 @@ pub enum TaskGroup {
 #[test]
 fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
     let commit = |project: &str, sha: &str| Shipped {
+        also: Vec::new(),
         project: project.into(),
         sha: sha.into(),
         at: SystemTime::now(),
@@ -6154,6 +6321,39 @@ mod op_tests {
         for raw in ["@@ nonsense @@", "diff --git a/x b/x", "@@ -x +1 @@", "@@ -1 +1"] {
             assert_eq!(label(raw), None, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_type_change_is_one_file_and_a_path_reads_whole_from_its_own_line() {
+        // The shape Git prints when a symbolic link became a file (raw status T).
+        let patch = "diff --git a/link b/link\ndeleted file mode 120000\nindex 1de5659..0000000\n--- a/link\n+++ /dev/null\n@@ -1 +0,0 @@\n-target\n\\ No newline at end of file\ndiff --git a/link b/link\nnew file mode 100644\nindex 0000000..ce01362\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+hello\n";
+        let d = parse_patch(patch, None, false);
+        assert_eq!((d.files, d.added, d.removed), (1, 1, 1));
+        assert_eq!(d.rows.iter().filter(|r| r.kind == RowKind::File).count(), 1);
+        assert_eq!(d.spans.len(), 1);
+        let note = d.rows.iter().find(|r| r.text == TYPE_CHANGED).expect("a Type changed note");
+        assert_eq!(note.detail.as_deref(), Some("Mode 120000 → 100644"));
+        assert!(!d.rows.iter().any(|r| r.text == DELETED_FILE || r.text == NEW_FILE));
+
+        // The header cannot say where a path with " b/" in it starts: the +++ line can.
+        let spaced = "diff --git a/x b/y b/x b/y\nindex 1..2 100644\n--- a/x b/y\t\n+++ b/x b/y\t\n@@ -1 +1 @@\n-a\n+b\n";
+        let d = parse_patch(spaced, None, false);
+        assert_eq!(d.rows[0].text, "x b/y");
+        let renamed = "diff --git a/old b/new b/name\nsimilarity index 100%\nrename from old\nrename to new b/name\n";
+        let d = parse_patch(renamed, None, false);
+        assert_eq!((d.rows[0].text.as_str(), d.rows[0].detail.as_deref()), ("new b/name", Some("old")));
+    }
+
+    #[test]
+    fn a_change_of_line_endings_alone_is_named() {
+        let patch = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-one\r\n-two\r\n+one\n+two\n";
+        let d = parse_patch(patch, None, false);
+        let note = d.rows.iter().find(|r| r.text == LINE_ENDINGS).expect("the note");
+        assert_eq!(note.detail.as_deref(), Some("CRLF → LF"));
+        assert_eq!((d.added, d.removed), (2, 2));
+        assert!(d.rows.iter().all(|r| !r.text.ends_with('\r')));
+        let real = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-one\r\n+uno\n";
+        assert!(!parse_patch(real, None, false).rows.iter().any(|r| r.text == LINE_ENDINGS));
     }
 
     #[test]
@@ -6852,6 +7052,7 @@ mod preset_tests {
         assert_eq!(top.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.rs", "c.rs", "d.rs"]);
         let at = std::time::SystemTime::now();
         let mut c = Shipped {
+            also: Vec::new(),
             sha: "0123456789abcdef".into(),
             project: "p".into(),
             at,
@@ -7008,6 +7209,7 @@ mod world_index_tests {
 
     fn commit(project: &str, task: &str, n: usize) -> Shipped {
         Shipped {
+            also: Vec::new(),
             project: project.into(),
             sha: format!("{n:040x}"),
             at: UNIX_EPOCH + Duration::from_secs(n as u64),
@@ -7044,6 +7246,33 @@ mod world_index_tests {
         w
     }
 
+    /// One task id done in two queues of a project: a commit belongs to the task that was done
+    /// first at or after it, and neither task shows the other's commit.
+    #[test]
+    fn one_id_done_in_two_queues_keeps_each_tasks_own_commit() {
+        let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(secs);
+        let done = |path: &str, closed: u64| {
+            let mut t = task("same".into(), path.into());
+            t.more.changed = Some(at(closed));
+            t
+        };
+        let written = |n: usize, secs: u64| Shipped { authored: at(secs), ..commit("p", "same", n) };
+        let mut w = World::default();
+        let (root, portal) = (done("/p/.agent/tasks/99_done/same", 300), done("/p/portal/.agent/tasks/99_done/same", 100));
+        w.projects.push(Project { name: "p".into(), tasks: vec![root.clone(), portal.clone(), task("alone".into(), "/p/alone".into())].into(), ..Default::default() });
+        // Newest first, as `shipped` is: one written after both, the root's, the portal's.
+        w.shipped = vec![written(3, 450), written(2, 290), written(1, 90), commit("p", "alone", 0)];
+        let shas = |t: &Task| w.shipped.iter().filter(|c| w.closes("p", t, c)).map(|c| c.sha.clone()).collect::<Vec<_>>();
+        assert_eq!(shas(&root), [format!("{:040x}", 3), format!("{:040x}", 2)]);
+        assert_eq!(shas(&portal), [format!("{:040x}", 1)]);
+        assert_eq!(w.closing_commit("p", &portal).map(|c| c.sha.clone()), Some(format!("{:040x}", 1)));
+        assert_eq!(w.closing_commit("p", &root).map(|c| c.sha.clone()), Some(format!("{:040x}", 3)));
+        // A task whose id is its own keeps the plain lookup, and no other project's commit counts.
+        let alone = w.projects[0].tasks[2].clone();
+        assert_eq!(w.closing_commit("p", &alone).map(|c| c.sha.clone()), Some(format!("{:040x}", 0)));
+        assert!(!w.closes("q", &alone, &w.shipped[3]));
+    }
+
     #[test]
     fn the_index_answers_as_a_scan_and_follows_each_change() {
         let shared = Shared::default();
@@ -7051,7 +7280,7 @@ mod world_index_tests {
         let check = |w: &World| {
             for p in &w.projects {
                 for t in p.tasks.iter() {
-                    let scan = w.shipped.iter().find(|c| c.project == p.name && c.task == t.id).map(|c| &c.sha);
+                    let scan = w.shipped.iter().find(|c| c.project == p.name && (c.task == t.id || c.also.contains(&t.id))).map(|c| &c.sha);
                     assert_eq!(w.task_commit(&p.name, &t.id).map(|c| &c.sha), scan, "{} {}", p.name, t.id);
                 }
                 for t in p.backlog.iter() {
@@ -7188,6 +7417,18 @@ mod network_ask_tests {
 
     /// The sidebar's Network row counts the waiting panel's rows: services with no rules are one,
     /// and unapproved MCP servers or dependencies take that project's row first.
+    #[test]
+    fn a_refused_broker_request_is_not_a_blocked_host() {
+        let attempt = |host: &str, kind: &str| Refused { host: host.into(), kind: kind.into(), ..Default::default() };
+        let all = [attempt("api.openai.com", "Admission"), attempt("example.com", "TLS"), attempt("example.com", "DNS")];
+        let hosts = Refusals::by_host(all.iter());
+        assert_eq!(hosts.len(), 1);
+        assert_eq!(hosts.get("example.com"), Some(&2));
+        assert_eq!(blocked_label(0, Some(38)), "38 packets dropped");
+        assert_eq!(blocked_label(0, Some(0)), "0 blocked");
+        assert_eq!(blocked_label(3, Some(38)), "3 blocked");
+    }
+
     #[test]
     fn services_with_no_rules_wait_on_the_network_page() {
         let mut p = Project::default();

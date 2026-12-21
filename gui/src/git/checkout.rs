@@ -507,15 +507,7 @@ impl ForkWrite {
 }
 
 pub(super) fn ensure_idle(dir: &str) -> Result<()> {
-    let mut result = crate::ui::run_coop(&["coop".into(), "__desktop-checkout-status".into()], dir)?;
-    // An unbundled development build can have an older coop on PATH.
-    if !result.status.success()
-        && crate::live::bundle_dir().is_none()
-        // text: coop's own error text
-        && String::from_utf8_lossy(&result.stderr).contains("Unknown command \"coop __desktop-checkout-status\"")
-    {
-        result = crate::ui::run_coop(&["coop".into(), "status".into(), "--json".into()], dir)?;
-    }
+    let result = crate::ui::run_coop(&["coop".into(), "__desktop-checkout-status".into()], dir)?;
     ensure!(result.status.success(), "Could not check for a running loop.");
     let v: serde_json::Value = serde_json::from_slice(&result.stdout)?;
     ensure!(
@@ -630,7 +622,7 @@ pub fn apply(dir: &str, before: &Snapshot, selected: &Selection, message: Option
 }
 
 // Kept separate so a scratch repository can exercise the Git operation
-// without starting Coop or relying on a running desktop.
+// without starting co:op or relying on a running desktop.
 #[cfg(test)]
 pub(super) fn apply_selection(dir: &str, before: &Snapshot, selected: &[usize], message: Option<&str>) -> Result<()> {
     write(dir, before, &selected.iter().map(|&i| (i, Pick::File)).collect(), message).map(|_| ())

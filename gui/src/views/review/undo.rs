@@ -170,6 +170,7 @@ mod tests {
     fn shipped(sha: &str, task: &str, secs: u64) -> Shipped {
         let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
         Shipped {
+            also: Vec::new(),
             sha: sha.into(),
             project: "app".into(),
             at,

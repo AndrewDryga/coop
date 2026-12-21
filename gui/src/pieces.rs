@@ -149,7 +149,7 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
         .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
 }
 
-struct Tip(SharedString);
+struct Tip(SharedString, std::time::Instant);
 
 /// How wide a tooltip can be.
 pub(crate) const TIP: f32 = 340.;
@@ -188,8 +188,26 @@ pub(crate) fn tip_frame() -> Div {
 
 // GPUI puts the tooltip one point from the pointer and can flip it above the cursor.
 // Leave the hovered control visible on either side, including near window edges.
-fn pointer_gap(card: Div) -> Div {
-    div().py(px(theme::SPACE_16)).child(card)
+fn pointer_gap(card: Div, born: std::time::Instant) -> Div {
+    let shown = if charts::still() { 1. } else { eased_open(born.elapsed().as_secs_f32() / OPEN_TIP) };
+    div()
+        .py(px(theme::SPACE_16))
+        .opacity(shown) // opacity: a tooltip fades in as it opens
+        .when(shown < 1., |d| d.child(gpui::canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| {}).absolute().size_0()))
+        .child(card)
+}
+
+/// A dialog in the middle of the window, over a backdrop of `dim` that fades in with it: the card
+/// rises a few points into place as it opens. `key` names the dialog's place, so one dialog that
+/// replaces another there does not open again.
+pub fn dialog_entry<E: Styled + ParentElement>(key: &'static str, dim: f32, card: E) -> (Hsla, E) {
+    let shown = opening(key, OPEN_QUICK);
+    let card = card
+        .relative()
+        .top(px(theme::SPACE_8 * (1. - shown)))
+        .opacity(shown) // opacity: a dialog fades in as it opens
+        .child(opening_frames().absolute());
+    (alpha(theme::bg(), dim * shown), card)
 }
 
 impl Render for Tip {
@@ -198,14 +216,14 @@ impl Render for Tip {
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
-        frame.child(self.0.clone()).map(pointer_gap)
+        frame.child(self.0.clone()).map(|card| pointer_gap(card, self.1))
     }
 }
 
 /// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+    move |_, cx| cx.new(|_| Tip(text.clone(), std::time::Instant::now())).into()
 }
 
 /// What to pass to `.tooltip(..)` for what a control does and the command it runs.
@@ -450,11 +468,11 @@ pub fn fact_card(facts: &Facts, window: &mut Window) -> Div {
         }))
 }
 
-struct FactsTip(Facts);
+struct FactsTip(Facts, std::time::Instant);
 
 impl Render for FactsTip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        fact_card(&self.0, window).map(pointer_gap)
+        fact_card(&self.0, window).map(|card| pointer_gap(card, self.1))
     }
 }
 
@@ -464,7 +482,7 @@ impl Render for FactsTip {
 pub fn fact_tip(facts: impl Fn() -> Facts + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         let facts = facts();
-        cx.new(|_| FactsTip(facts)).into()
+        cx.new(|_| FactsTip(facts, std::time::Instant::now())).into()
     }
 }
 
@@ -715,6 +733,11 @@ pub fn meter(frac: f32, color: Hsla) -> Div {
         .child(div().h_full().rounded(px(theme::RADIUS_2)).bg(color).w(relative(frac.clamp(0.0, 1.0))))
 }
 
+/// `meter` whose fill moves to a new value and does not jump. `key` names what it measures.
+pub fn meter_moving(key: impl Hash, frac: f32, color: Hsla) -> Div {
+    meter(eased(("meter", key), frac.clamp(0.0, 1.0), MOVE), color).child(opening_frames().absolute())
+}
+
 pub fn mono(text: impl Into<SharedString>) -> Div {
     div().font_family(MONO).type_sm().font_weight(FontWeight::NORMAL).child(text.into())
 }
@@ -845,7 +868,13 @@ pub fn stat_tile_of(glyph: impl Into<Option<Drawn>>, label: &str, value: Div, ca
 /// Stands where a figure will be while it is read: characters that keep changing.
 pub fn scramble(chars: usize, seed: usize) -> Div {
     const GLYPHS: &[u8] = b"abcdef0123456789#%&*+=<>/\\";
-    let tick = if charts::still() { 0 } else { (now() * 14.0) as u64 };
+    let tick = if charts::still() {
+        0
+    } else {
+        // Drawn from the clock: it asks the frame loop for its next frame, as a moving mark does.
+        charts::mark_moved();
+        (now() * 14.0) as u64
+    };
     let text: String = (0..chars)
         .map(|i| {
             // Each place changes at its own pace, so the line shimmers and does not blink.

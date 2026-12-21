@@ -104,7 +104,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
     };
     ask(
         &mut stdin,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false, "_meta": {"terminal_output_delta": true}}}}),
     )?;
     let mut fresh = true;
     let mut tools = std::collections::HashMap::<String, usize>::new();
@@ -226,6 +226,17 @@ pub enum Item {
     Note(String),
     /// Something coop said in the session, such as that it is rebuilding the box.
     Coop(String),
+}
+
+/// What the app says under an answer that ended for another reason than being finished or
+/// stopped. The sentences are the app's own: nothing the agent sent is shown.
+pub fn stop_line(reason: &str) -> Option<&'static str> {
+    match reason {
+        "max_tokens" => Some("The answer was cut off: the agent reached its output limit."),
+        "max_turn_requests" => Some("The agent stopped: it reached its limit of steps for one answer."),
+        "refusal" => Some("The agent declined to answer."),
+        _ => None,
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -446,6 +457,8 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
+    /// The commands the agent says it takes after `/`, each with what it does.
+    commands: Mutex<Arc<Vec<(String, String)>>>,
     speed: Mutex<Option<Speed>>,
     closing: AtomicBool,
     /// Handed to another thread, which owns the file from then on.
@@ -495,6 +508,10 @@ pub struct Thread {
     /// What the agent sent with a step, as markdown: its command or file edit and what came back.
     /// Keyed by where the step is in `items`.
     details: Mutex<std::collections::HashMap<usize, String>>,
+    /// The steps the agent reported as failed, by where each is in `items`.
+    failed: Mutex<std::collections::HashSet<usize>>,
+    /// What a command printed, sent piece by piece beside its step (Codex), and how it ended.
+    terminal: Mutex<std::collections::HashMap<usize, (String, Option<String>, usize)>>,
     /// Set when the saved conversation was held with another agent than the one named now: the
     /// name to show when the next message goes out.
     handed: Mutex<Option<String>>,
@@ -639,6 +656,10 @@ fn step_detail(update: &Value) -> Option<String> {
     if result.is_empty() {
         match update.get("rawOutput") {
             Some(Value::String(out)) if !out.trim().is_empty() => result.push(fenced("", out)),
+            // An agent that reports only how a step ended: one plain line, not a JSON block.
+            Some(Value::Object(only)) if only.len() == 1 && only.get("exit_code").is_some_and(Value::is_number) => {
+                result.push(format!("Exit code {}", only["exit_code"]))
+            }
             Some(out @ (Value::Object(_) | Value::Array(_))) => {
                 result.push(fenced("json", &serde_json::to_string_pretty(out).unwrap_or_default()))
             }
@@ -682,6 +703,7 @@ impl Thread {
     pub fn open(spec: Spec) -> Arc<Thread> {
         let kept = std::fs::read_to_string(&spec.file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
         let mut details = std::collections::HashMap::new();
+        let mut failed = std::collections::HashSet::new();
         let items = kept.get("items").and_then(Value::as_array).map(|a| {
             let mut items = Vec::new();
             for i in a {
@@ -692,6 +714,9 @@ impl Thread {
                 };
                 if let Some(detail) = i.get("detail").and_then(Value::as_str).filter(|d| !d.is_empty()) {
                     details.insert(items.len(), detail.to_string());
+                }
+                if i.get("failed").and_then(Value::as_bool) == Some(true) {
+                    failed.insert(items.len());
                 }
                 items.push(match kind {
                     "you" => Item::You(text),
@@ -725,6 +750,8 @@ impl Thread {
             command: Mutex::new(spec.argv.clone()),
             changing_target: AtomicBool::new(false),
             details: Mutex::new(details),
+            failed: Mutex::new(failed),
+            terminal: Mutex::new(Default::default()),
             handed: Mutex::new(handed),
             spec,
             settled: std::sync::atomic::AtomicUsize::new(items.len()),
@@ -735,6 +762,7 @@ impl Thread {
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
+            commands: Mutex::new(Arc::new(Vec::new())),
             speed: Mutex::new(None),
             closing: AtomicBool::new(false),
             retired: AtomicBool::new(false),
@@ -783,6 +811,68 @@ impl Thread {
     /// Whether the step at `at` has more to show than its title.
     pub fn has_detail(&self, at: usize) -> bool {
         locked(&self.details).contains_key(&at)
+    }
+
+    /// Collects a command's output, which some agents send in pieces beside the step
+    /// (`_meta.terminal_output_delta`) with how it ended (`_meta.terminal_exit`), and shows it as
+    /// the step's result. The kept output is bounded like every other result.
+    pub fn note_terminal(&self, at: usize, update: &Value) {
+        let delta = update.pointer("/_meta/terminal_output_delta/data").and_then(Value::as_str);
+        let exit = update.pointer("/_meta/terminal_exit").filter(|e| e.is_object());
+        if delta.is_none() && exit.is_none() {
+            return;
+        }
+        let mut terminal = locked(&self.terminal);
+        let kept = terminal.entry(at).or_default();
+        if let Some(delta) = delta {
+            let room = DETAIL_MAX.saturating_sub(kept.0.chars().count());
+            kept.0.extend(delta.chars().take(room));
+            // What does not fit is counted, so the step says its output goes on.
+            kept.2 += delta.chars().count().saturating_sub(room);
+        }
+        if let Some(exit) = exit {
+            kept.1 = match (exit.get("exit_code").and_then(Value::as_i64), exit.get("signal").and_then(Value::as_str)) {
+                (Some(code), _) => Some(format!("Exit code {code}")),
+                (None, Some(signal)) if signal.chars().all(|c| c.is_ascii_alphanumeric()) => Some(format!("Ended by signal {signal}")),
+                _ => None,
+            };
+        }
+        let mut result: Vec<String> = Vec::new();
+        if !kept.0.trim().is_empty() {
+            result.push(fenced("", &kept.0));
+        }
+        if kept.2 > 0 {
+            result.push(format!("… ({} more characters of output not shown)", kept.2));
+        }
+        result.extend(kept.1.clone());
+        if result.is_empty() {
+            return;
+        }
+        let mut details = locked(&self.details);
+        let input = details.get(&at).filter(|old| old.starts_with(INPUT_MARK)).map(|old| old.split(RESULT_MARK).next().unwrap_or(old).trim_end().to_string());
+        let shown = format!("{RESULT_MARK}\n\n{}", result.join("\n\n"));
+        details.insert(at, match input {
+            Some(input) => format!("{input}\n\n{shown}"),
+            None => shown,
+        });
+    }
+
+    /// Whether the agent reported this step as failed.
+    pub fn step_failed(&self, at: usize) -> bool {
+        locked(&self.failed).contains(&at)
+    }
+
+    /// Keeps a step's reported status. A later update of the same step can clear a failure.
+    pub fn note_status(&self, at: usize, update: &Value) {
+        match update.get("status").and_then(Value::as_str) {
+            Some("failed") => {
+                locked(&self.failed).insert(at);
+            }
+            Some(_) => {
+                locked(&self.failed).remove(&at);
+            }
+            None => {}
+        }
     }
 
     /// Keeps what came with a step. A later update of the same step replaces the part it names.
@@ -1162,6 +1252,7 @@ impl Thread {
             return false;
         }
         let items = locked(&self.items).clone();
+        let failed = locked(&self.failed).clone();
         let details = {
             let all = locked(&self.details);
             let mut kept = std::collections::HashMap::new();
@@ -1186,10 +1277,16 @@ impl Thread {
                 Item::You(t) if unsent == Some(at) => json!({"kind": "note", "text": format!("Not sent\n\n{t}")}),
                 Item::You(t) => json!({"kind": "you", "text": t}),
                 Item::Agent(t) => json!({"kind": "agent", "text": t}),
-                Item::Tool(t) => match details.get(&at) {
-                    Some(detail) => json!({"kind": "tool", "text": t, "detail": detail}),
-                    None => json!({"kind": "tool", "text": t}),
-                },
+                Item::Tool(t) => {
+                    let mut step = json!({"kind": "tool", "text": t});
+                    if let Some(detail) = details.get(&at) {
+                        step["detail"] = json!(detail);
+                    }
+                    if failed.contains(&at) {
+                        step["failed"] = json!(true);
+                    }
+                    step
+                }
                 Item::Note(t) => json!({"kind": "note", "text": t}),
                 Item::Coop(t) => json!({"kind": "coop", "text": t}),
             })
@@ -1377,6 +1474,12 @@ impl Thread {
 
     pub fn set_speed(&self, speed: Option<Speed>) {
         *locked(&self.speed) = speed;
+    }
+
+    /// The commands the agent offers after `/`. The names and what they do are the agent's own
+    /// text: shown as plain text, and a name is kept only if it is one plain word.
+    pub fn commands(&self) -> Arc<Vec<(String, String)>> {
+        locked(&self.commands).clone()
     }
 
     pub fn speeds(&self) -> Option<Speeds> {
@@ -1661,7 +1764,7 @@ impl Thread {
             Err(format!("{}. The connection to co:op closed during startup.", self.startup_label()))
         };
         setup(
-            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false, "_meta": {"terminal_output_delta": true}}}}),
         )?;
         let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": self.spec.dir, "mcpServers": []}});
         // While an earlier session loads, the agent repeats what was said in it. That is
@@ -1759,8 +1862,14 @@ impl Thread {
                 (None, Some(id)) if *locked(&self.turn) == Some(id) => {
                     *locked(&self.turn) = None;
                     self.unconfirmed.store(false, Ordering::Release);
-                    let cancelled = v.pointer("/result/stopReason").and_then(Value::as_str) == Some("cancelled");
+                    let reason = v.pointer("/result/stopReason").and_then(Value::as_str);
+                    let cancelled = reason == Some("cancelled");
                     *locked(&self.cut) = error.clone().or_else(|| cancelled.then(|| "The agent was stopped".to_string()));
+                    if error.is_none()
+                        && let Some(line) = reason.and_then(stop_line)
+                    {
+                        self.push(Item::Note(line.to_string()));
+                    }
                     if let Some(why) = error {
                         if self.spec.project_agent {
                             crate::diagnostics::note(&self.spec.dir, "Agent response", self.busy_for(), "ACP returned an error");
@@ -1788,7 +1897,23 @@ impl Thread {
                     self.set(State::Waiting);
                     self.keep();
                 }
-                (Some("session/update"), _) if !loading => {
+                // Sent when a session opens or reopens, so it is read while one loads too.
+                (Some("session/update"), _) if v.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("available_commands_update") => {
+                    let listed = v.pointer("/params/update/availableCommands").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+                    let commands: Vec<(String, String)> = listed
+                        .iter()
+                        .take(200)
+                        .filter_map(|c| {
+                            let name = c.get("name").and_then(Value::as_str)?.trim_start_matches('/');
+                            let does = c.get("description").and_then(Value::as_str).unwrap_or_default();
+                            crate::suggest::plain_name(name).then(|| (name.to_string(), crate::suggest::one_line(does)))
+                        })
+                        .collect();
+                    *locked(&self.commands) = Arc::new(commands);
+                }
+                // A reopening conversation replays what the window already has, so only what coop
+                // says itself is read then: that the box is rebuilt, or needs something.
+                (Some("session/update"), _) if !loading || coop_notice(&v) => {
                     let update = v.pointer("/params/update").cloned().unwrap_or(Value::Null);
                     match update.get("sessionUpdate").and_then(Value::as_str).unwrap_or_default() {
                         "agent_message_chunk" => {
@@ -1796,17 +1921,18 @@ impl Thread {
                                 // coop marks what it says itself. That a session's network is
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
-                                    if !text.trim_start().starts_with("**Network access is filtered.**") {
+                                    let text = notice_shown(text);
+                                    if !text.is_empty() {
                                         let mut kept = locked(&self.items);
                                         let items = Arc::make_mut(&mut kept);
-                                        let said = said_again(items.last(), text.trim());
+                                        let said = said_again(items.last(), &text);
                                         match said {
                                             Again::Same => {}
                                             Again::More => {
                                                 items.pop();
-                                                items.push(Item::Coop(text.trim().to_string()));
+                                                items.push(Item::Coop(text));
                                             }
-                                            Again::New => items.push(Item::Coop(text.trim().to_string())),
+                                            Again::New => items.push(Item::Coop(text)),
                                         }
                                         drop(kept);
                                         self.touch();
@@ -1880,6 +2006,8 @@ impl Thread {
                                 tools.insert(id.to_string(), at);
                             }
                             self.note_detail(at, &update);
+                            self.note_terminal(at, &update);
+                            self.note_status(at, &update);
                             self.push(Item::Tool(title));
                         }
                         // A tool starts under its kind ("Terminal") and gets its real title,
@@ -1893,6 +2021,8 @@ impl Thread {
                             let at = update.get("toolCallId").and_then(Value::as_str).and_then(|id| tools.get(id));
                             if let Some(at) = at {
                                 self.note_detail(*at, &update);
+                                self.note_terminal(*at, &update);
+                                self.note_status(*at, &update);
                                 self.touch();
                             }
                             if let (Some(title), Some(at)) = (title, at) {
@@ -1965,8 +2095,33 @@ impl Thread {
     }
 }
 
+/// Whether a `session/update` is something coop says itself, not the agent.
+fn coop_notice(v: &Value) -> bool {
+    v.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
+        && v.pointer("/params/update/messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-"))
+}
+
+/// What a coop notice shows. coop joins its sections with a rule; that a session's network is
+/// filtered is on the Network page, so that section is left out and the others stay.
+fn notice_shown(text: &str) -> String {
+    let kept: Vec<&str> =
+        text.split("\n\n---\n\n").map(str::trim).filter(|s| !s.is_empty() && *s != "---" && !s.starts_with("**Network access is filtered.**")).collect();
+    kept.join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_coop_notice_keeps_every_section_but_the_filtered_network_one() {
+        let filtered = "**Network access is filtered.** New runs reach only approved sites.";
+        assert_eq!(notice_shown(filtered), "");
+        assert_eq!(notice_shown(&format!("{filtered}\n\n---\n\nThe box is being rebuilt.")), "The box is being rebuilt.");
+        assert_eq!(notice_shown(&format!("The box needs Docker.\n\n---\n\n{filtered}")), "The box needs Docker.");
+        assert_eq!(notice_shown("One.\n\n---\n\nTwo."), "One.\n\nTwo.");
+        let said = |id: &str| json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "messageId": id}}});
+        assert!(coop_notice(&said("coop-notice-1")) && !coop_notice(&said("msg_1")));
+    }
+
     use super::*;
 
     #[test]
@@ -2346,6 +2501,58 @@ mod tests {
         assert!(items[2_999] == Item::Tool("step 999".into()));
         assert!(back.has_detail(2_999), "the newest step keeps what it ran");
         assert!(!back.has_detail(2), "the oldest step keeps only its title");
+    }
+
+    /// The wire shape coop's own client reads (internal/sessionsvc/activity.go): the command in
+    /// rawInput, its output in pieces under `_meta.terminal_output_delta`, its end under
+    /// `_meta.terminal_exit`.
+    #[test]
+    fn a_command_s_output_sent_in_pieces_is_the_step_s_result() {
+        let t = Thread::shown(vec![Item::Tool("Run ls".into())], State::Waiting);
+        t.note_detail(0, &json!({"toolCallId": "c1", "rawInput": {"command": ["ls", "-la"]}}));
+        for piece in ["total 8\n", "drwxr-xr-x  2 me  staff  64 a\n"] {
+            let update = json!({"toolCallId": "c1", "_meta": {"terminal_output_delta": {"terminal_id": "t1", "data": piece}}});
+            t.note_detail(0, &update);
+            t.note_terminal(0, &update);
+        }
+        // The last update carries only how it ended, with a rawOutput that must not replace the output.
+        let end = json!({"toolCallId": "c1", "status": "completed", "rawOutput": {"exit_code": 0},
+            "_meta": {"terminal_exit": {"terminal_id": "t1", "exit_code": 0, "signal": null}}});
+        t.note_detail(0, &end);
+        t.note_terminal(0, &end);
+        let detail = t.detail(0).unwrap();
+        assert!(detail.starts_with(INPUT_MARK) && detail.contains("ls -la"), "{detail}");
+        assert!(detail.contains("total 8\ndrwxr-xr-x  2 me  staff  64 a"), "{detail}");
+        assert!(detail.ends_with("Exit code 0"), "{detail}");
+        assert_eq!(detail.matches(RESULT_MARK).count(), 1);
+        // A flood is cut at the same bound as any other result.
+        let flood = json!({"_meta": {"terminal_output_delta": {"data": "x".repeat(DETAIL_MAX * 3)}}});
+        t.note_terminal(0, &flood);
+        assert!(t.detail(0).unwrap().len() < DETAIL_MAX * 2);
+        let killed = json!({"_meta": {"terminal_exit": {"exit_code": null, "signal": "SIGKILL"}}});
+        t.note_terminal(0, &killed);
+        assert!(t.detail(0).unwrap().ends_with("Ended by signal SIGKILL"));
+    }
+
+    #[test]
+    fn a_failed_step_is_kept_and_a_later_status_clears_it() {
+        let t = Thread::shown(vec![Item::Tool("mcp start".into()), Item::Tool("ls".into())], State::Waiting);
+        t.note_status(0, &json!({"status": "failed"}));
+        t.note_status(1, &json!({"status": "in_progress"}));
+        t.note_status(1, &json!({"title": "ls -la"}));
+        assert!(t.step_failed(0) && !t.step_failed(1));
+        t.note_status(0, &json!({"status": "completed"}));
+        assert!(!t.step_failed(0));
+    }
+
+    #[test]
+    fn only_an_unusual_stop_reason_gets_a_line() {
+        for reason in ["max_tokens", "max_turn_requests", "refusal"] {
+            assert!(stop_line(reason).is_some(), "{reason}");
+        }
+        for reason in ["end_turn", "cancelled", "<b>made up</b>"] {
+            assert!(stop_line(reason).is_none(), "{reason}");
+        }
     }
 
     #[test]

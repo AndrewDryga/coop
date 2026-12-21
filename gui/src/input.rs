@@ -88,6 +88,10 @@ pub enum Nudge {
     Escape,
     /// Backspace with nothing left to delete.
     BackspaceEmpty,
+    /// Return or Tab while a list is open over the field: take its picked row.
+    Pick,
+    /// Escape while a list is open over the field: close the list and keep the field.
+    Dismiss,
 }
 
 impl EventEmitter<Nudge> for TextInput {}
@@ -102,6 +106,17 @@ pub enum Carried {
 pub struct Pasted(pub Vec<Carried>);
 
 impl EventEmitter<Pasted> for TextInput {}
+
+/// A reader's selection came to rest, or was dropped: after a drag, a double click or a selection
+/// key. Whatever is built around the reader asks `has_selection` and `selected`.
+pub struct Picked;
+
+impl EventEmitter<Picked> for TextInput {}
+
+/// Return in a reader that holds a selection: reply to the selected words.
+pub struct ReplyAsked;
+
+impl EventEmitter<ReplyAsked> for TextInput {}
 
 /// A click on a link in a reader: a web address, or `file:<path>:<line>`.
 pub struct OpenLink(pub String);
@@ -266,10 +281,13 @@ impl TextInput {
             hovered: None,
             snug: false,
             chips: false,
+            picking: false,
             last_area: Default::default(),
             last_line_height: px(20.),
             measured: Default::default(),
             wrapped: Default::default(),
+            shaped: Default::default(),
+            columns: Default::default(),
             blink: std::cell::Cell::new((0, 0, std::time::Instant::now())),
         }
     }
@@ -313,6 +331,11 @@ impl TextInput {
     }
 
     /// Text to read, select and copy, in the fixed-width face: nothing typed changes it.
+    /// How many letters fit in one row of a reader set in the one-width face. 0 until it is drawn.
+    pub fn columns(&self) -> usize {
+        self.columns.get()
+    }
+
     pub fn reader(mut self) -> Self {
         self.focus_handle = self.focus_handle.tab_stop(false);
         (self.reader, self.area) = (true, true);
@@ -551,9 +574,36 @@ impl TextInput {
         self.cursor_offset()
     }
 
+    /// Whether the last change was one typed character.
+    pub fn just_typed(&self) -> bool {
+        self.typed_last
+    }
+
+    /// Whether a list is open over the field and takes its Up, Down, Return, Tab and Escape.
+    pub fn set_picking(&mut self, on: bool) {
+        self.picking = on;
+    }
+
+    /// Selects a part of the text, so the next `insert` takes its place.
+    pub fn select(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        if range.end <= self.content.len() && self.content.is_char_boundary(range.start) && self.content.is_char_boundary(range.end) {
+            self.selected_range = range;
+            self.selection_reversed = false;
+            cx.notify();
+        }
+    }
+
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.cancel_drag();
         self.selected_range = 0..0;
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    /// Lets go of the selection, with no word to whatever listens: it asked for this.
+    pub fn drop_selection(&mut self, cx: &mut Context<Self>) {
+        let at = self.cursor_offset();
+        self.selected_range = at..at;
         self.selection_reversed = false;
         cx.notify();
     }
@@ -580,6 +630,9 @@ impl TextInput {
     }
 
     fn tab_next(&mut self, _: &TabNext, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking {
+            return cx.emit(Nudge::Pick);
+        }
         if self.tab_adds && !self.content.trim().is_empty() {
             return cx.emit(Submitted);
         }
@@ -588,6 +641,16 @@ impl TextInput {
     }
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking {
+            return cx.emit(Nudge::Pick);
+        }
+        if self.prose {
+            // A reader sends nothing; with words selected, Return asks to reply to them.
+            if !self.selected_range.is_empty() {
+                cx.emit(ReplyAsked);
+            }
+            return;
+        }
         if self.area && !self.sends {
             return self.replace_text_in_range(None, "\n", window, cx);
         }
@@ -627,6 +690,8 @@ pub struct TextInput {
     snug: bool,
     /// A field where a file is named as `[@name]`: each is drawn as a tag and deleted whole.
     chips: bool,
+    /// A list is open over the field: Up, Down, Return, Tab and Escape go to the list.
+    picking: bool,
     /// The parts of a reader's text set apart: see the flags in `markdown`.
     spans: Vec<(std::ops::Range<usize>, u16)>,
     /// The parts of a reader's text that open something when clicked.
@@ -641,6 +706,10 @@ pub struct TextInput {
     /// a long document again at each frame made every frame as slow as the document is long.
     measured: Rc<Kept<Same, Measure, Size<Pixels>>>,
     wrapped: Kept<Same, Shape, Rc<Area>>,
+    /// How many letters of the reader's one-width face fit in a row, as last drawn. 0 before that.
+    columns: std::cell::Cell<usize>,
+    /// The area's lines as last shaped, each by what it is made from.
+    shaped: Rc<RefCell<Shaped>>,
     last_line_height: Pixels,
     /// Where the caret was and how much text there was when it last moved, and when: the blink starts over from there.
     blink: std::cell::Cell<(usize, usize, std::time::Instant)>,
@@ -810,14 +879,14 @@ impl TextInput {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
-        if self.area {
+        if self.area && !self.picking {
             return self.move_row(false, false, window, cx);
         }
         cx.emit(Nudge::Up);
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
-        if self.area {
+        if self.area && !self.picking {
             return self.move_row(true, false, window, cx);
         }
         cx.emit(Nudge::Down);
@@ -826,6 +895,9 @@ impl TextInput {
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.is_some() {
             return self.unmark_text(window, cx);
+        }
+        if self.picking {
+            return cx.emit(Nudge::Dismiss);
         }
         window.blur(cx);
         cx.emit(Nudge::Escape);
@@ -906,6 +978,9 @@ impl TextInput {
             cx.emit(OpenLink(target));
         }
         self.cancel_drag();
+        if self.prose {
+            cx.emit(Picked);
+        }
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -978,6 +1053,9 @@ impl TextInput {
         self.goal_x = None;
         self.revealed = None;
         self.typed_last = false;
+        if self.prose && !self.is_selecting && !self.selected_range.is_empty() {
+            cx.emit(Picked); // a key dropped the selection
+        }
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -1019,6 +1097,9 @@ impl TextInput {
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
         window.notify_text_selection_changed(&self.focus_handle);
+        if self.prose && !self.is_selecting {
+            cx.emit(Picked); // a selection key; a drag says so when the button comes up
+        }
         cx.notify()
     }
 
@@ -1251,7 +1332,7 @@ impl EntityInputHandler for TextInput {
 }
 
 /// The lines of an area: where each starts in the text, the line, and how far down it sits.
-type Area = Vec<(usize, gpui::WrappedLine, Pixels)>;
+type Area = Vec<(usize, Rc<gpui::WrappedLine>, Pixels)>;
 
 fn area_point(area: &Area, height: Pixels, index: usize) -> Point<Pixels> {
     let row = area.partition_point(|l| l.0 <= index);
@@ -1285,6 +1366,88 @@ impl PartialEq for Same {
 /// would be made each time; a new text lets go of what was kept for the others. Nothing is kept
 /// when `make` gives nothing.
 type Kept<T, K, V> = RefCell<Vec<((T, K), V)>>;
+
+/// An area's shaped lines by what each is made from: its letters, how they are set and the width.
+/// A long text that changes, as a console's does with each line a command prints, shapes only the
+/// lines that are new.
+#[derive(Default)]
+struct Shaped {
+    calls: u32,
+    lines: std::collections::HashMap<u64, (Rc<gpui::WrappedLine>, u32)>,
+}
+
+/// Under this many lines a text is shaped whole: there is too little to save.
+const SHAPED_APART: usize = 24;
+
+fn shape_area(
+    window: &mut Window,
+    text: &SharedString,
+    runs: &[TextRun],
+    font_size: Pixels,
+    width: Pixels,
+    shaped: &RefCell<Shaped>,
+) -> Option<Vec<Rc<gpui::WrappedLine>>> {
+    use std::hash::{Hash, Hasher};
+    if text.bytes().filter(|b| *b == b'\n').take(SHAPED_APART).count() < SHAPED_APART {
+        let lines = window.text_system().shape_text(text.clone(), font_size, runs, Some(width), None).ok()?;
+        return Some(lines.into_iter().map(Rc::new).collect());
+    }
+    let mut shaped = shaped.borrow_mut();
+    shaped.calls = shaped.calls.wrapping_add(1);
+    let calls = shaped.calls;
+    let ink = |h: &mut std::collections::hash_map::DefaultHasher, c: gpui::Hsla| [c.h, c.s, c.l, c.a].map(f32::to_bits).hash(h);
+    let mut rest = runs.iter().filter(|run| run.len > 0);
+    let mut run = rest.next().cloned();
+    let (mut out, mut own) = (Vec::new(), Vec::<TextRun>::new());
+    for line in text.split('\n') {
+        // This line's part of the runs, which are given for the whole text.
+        own.clear();
+        let mut left = line.len();
+        while left > 0 {
+            let Some(from) = run.as_mut() else { break };
+            let len = from.len.min(left);
+            own.push(TextRun { len, ..from.clone() });
+            from.len -= len;
+            left -= len;
+            if from.len == 0 {
+                run = rest.next().cloned();
+            }
+        }
+        // The line's end belongs to a run too.
+        if let Some(from) = run.as_mut() {
+            from.len -= 1;
+            if from.len == 0 {
+                run = rest.next().cloned();
+            }
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (line, f32::from(font_size).to_bits(), f32::from(width).to_bits()).hash(&mut h);
+        for run in &own {
+            (run.len, &run.font, run.underline.is_some(), run.strikethrough.is_some(), run.background_color.is_some()).hash(&mut h);
+            ink(&mut h, run.color);
+            for c in [run.background_color, run.underline.and_then(|u| u.color), run.strikethrough.and_then(|s| s.color)].into_iter().flatten() {
+                ink(&mut h, c);
+            }
+        }
+        let key = h.finish();
+        if let Some((was, used)) = shaped.lines.get_mut(&key)
+            && was.text.as_ref() == line
+        {
+            *used = calls;
+            out.push(was.clone());
+            continue;
+        }
+        let made = window.text_system().shape_text(SharedString::new(line), font_size, &own, Some(width), None).ok()?;
+        let made = Rc::new(made.into_iter().next()?);
+        shaped.lines.insert(key, (made.clone(), calls));
+        out.push(made);
+    }
+    // An area is measured at more than one width in a frame: keep what the last few calls used.
+    if shaped.lines.len() > out.len() * 4 + 64 {
+        shaped.lines.retain(|_, (_, used)| calls.wrapping_sub(*used) < 4);
+    }
+    Some(out)
+}
 
 fn kept<T: PartialEq, K: PartialEq, V: Clone>(slot: &Kept<T, K, V>, key: (T, K), make: impl FnOnce() -> Option<V>) -> Option<V> {
     if let Some((_, value)) = slot.borrow().iter().find(|(was, _)| *was == key) {
@@ -1352,6 +1515,7 @@ impl Element for TextElement {
             let least = if input.low { 1 } else { 2 };
             let snug = input.snug;
             let measured = input.measured.clone();
+            let shaped = input.shaped.clone();
             let id = window.request_measured_layout(style, move |known, available, window, _| {
                 let width = known.width.or(match available.width {
                     gpui::AvailableSpace::Definite(w) => Some(w),
@@ -1369,7 +1533,7 @@ impl Element for TextElement {
                 let runs = styled_runs(text.len(), &run, &spans);
                 let key = (Same(text.clone()), (runs.clone(), font_size, width, line_height, least, snug));
                 kept(&measured, key, || {
-                    let lines = window.text_system().shape_text(text.clone(), font_size, &runs, Some(width), None).ok()?;
+                    let lines = shape_area(window, &text, &runs, font_size, width, &shaped)?;
                     // A snug reader is only as wide as its longest line, when no line wraps.
                     let width = if snug && lines.iter().all(|l| l.wrap_boundaries.is_empty()) {
                         lines.iter().map(|l| l.unwrapped_layout.width).fold(px(0.), |a, b| a.max(b)) + px(2.)
@@ -1467,9 +1631,17 @@ impl Element for TextElement {
         if input.area {
             let line_height = window.line_height();
             let width = bounds.size.width;
+            if input.reader && !input.prose {
+                let font = window.text_system().resolve_font(&style.font());
+                if let Ok(cell) = window.text_system().em_advance(font, font_size)
+                    && cell > px(0.)
+                {
+                    input.columns.set((width / cell) as usize);
+                }
+            }
             let key = (Same(display_text.clone()), (runs.clone(), font_size, width, line_height));
             let area = kept(&input.wrapped, key, || {
-                let shaped = window.text_system().shape_text(display_text.clone(), font_size, &runs, Some(width), None).ok()?;
+                let shaped = shape_area(window, &display_text, &runs, font_size, width, &input.shaped)?;
                 let mut area = Vec::new();
                 let (mut start, mut top) = (0usize, px(0.));
                 for line in shaped {
@@ -1594,7 +1766,7 @@ impl Element for TextElement {
         // Only the lines in view are painted: a long document sits in a scrolling area that shows a
         // screenful of it.
         let view = window.content_mask().bounds;
-        let span = |(_, line, top): &(usize, gpui::WrappedLine, Pixels)| (*top, *top + line.size(line_height).height);
+        let span = |(_, line, top): &(usize, Rc<gpui::WrappedLine>, Pixels)| (*top, *top + line.size(line_height).height);
         let shown = in_view(&area, span, view.top() - bounds.top(), view.bottom() - bounds.top());
         for (_, line, top) in &area[shown] {
             // A tag's fill goes under its letters.
@@ -1727,12 +1899,16 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
             runs.push(TextRun { len: range.start - at, ..base.clone() });
         }
         let mut run = TextRun { len: range.len(), ..base.clone() };
+        let term = kind & md::TERM != 0;
         if kind & md::BOLD != 0 {
             run.font.weight = gpui::FontWeight::SEMIBOLD;
         }
         if kind & md::ITALIC != 0 {
             // The window's face has no slanted cut: the system's, drawn to the same lines, has.
-            run.font.family = crate::theme::SYSTEM.into();
+            // A terminal's text keeps its face, so its columns stay in line.
+            if !term {
+                run.font.family = crate::theme::SYSTEM.into();
+            }
             run.font.style = gpui::FontStyle::Italic;
         }
         if kind & md::MONO != 0 {
@@ -1741,14 +1917,14 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
         if kind & md::FIGURES != 0 {
             run.font.features = crate::theme::tnum();
         }
-        if kind & md::STRIKE != 0 {
+        if kind & md::STRIKE != 0 && !term {
             run.color = crate::theme::muted();
             run.strikethrough = Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(crate::theme::muted()) });
         }
-        if kind & md::LINK != 0 {
+        if kind & md::LINK != 0 && !term {
             run.color = crate::theme::cyan();
         }
-        if kind & md::ADDED != 0 {
+        if kind & md::ADDED != 0 && !term {
             run.color = crate::theme::success();
         }
         if kind & md::REMOVED != 0 {
@@ -1769,7 +1945,18 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
             7 | 15 => run.color = crate::theme::text(),
             _ => run.color = crate::theme::muted(),
         }
-        if kind & md::CHIP != 0 {
+        if term {
+            if kind & md::STRIKE != 0 {
+                run.strikethrough = Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(run.color) });
+            }
+            if kind & md::TERM_UNDERLINE != 0 {
+                run.underline = Some(UnderlineStyle { color: Some(run.color), thickness: px(1.), wavy: false });
+            }
+            if kind & md::TERM_INVERSE != 0 {
+                run.background_color = Some(run.color);
+                run.color = crate::theme::rail();
+            }
+        } else if kind & md::CHIP != 0 {
             run.background_color = Some(crate::theme::white(0.10)); // wash: a file tag drawn as a highlight inside text, stronger than a tag's fill since it has no padding
             // A tag whose file is gone keeps its muted, struck-through name.
             run.color = if kind & md::STRIKE != 0 { crate::theme::muted() } else { crate::theme::text() };

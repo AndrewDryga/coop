@@ -20,14 +20,14 @@ pub struct Setup {
     pub name: String,
     pub choices: Choices,
     pub plan: Option<Plan>,
-    /// The project had no Coop files when this page opened: finishing files its setup task.
+    /// The project had no co:op files when this page opened: finishing files its setup task.
     pub fresh: bool,
     pub plan_error: Option<String>,
     pub planning: bool,
     pub check: Option<Check>,
     /// The file list and the diff are open.
     pub reviewing: bool,
-    /// Look at the files was pressed and the page has not moved to the list yet: the first
+    /// Review the files was pressed and the page has not moved to the list yet: the first
     /// frame that lays the list out moves it there and clears this (`views::setup::files_reveal`).
     /// Shared with that frame's paint step, which cannot reach the page's state.
     pub reveal_files: std::rc::Rc<std::cell::Cell<bool>>,
@@ -99,7 +99,7 @@ pub struct Setup {
     pub scroll: gpui::UniformListScrollHandle,
     /// A screenshot or test asked for the look of a Mac with no account signed in.
     pub staged_signed_out: bool,
-    /// Coop's instructions for AGENTS.md, shown for reading and not chosen: the plan's files
+    /// co:op's instructions for AGENTS.md, shown for reading and not chosen: the plan's files
     /// stay as they are until the person accepts the change.
     pub instructions_preview: Option<Proposal>,
     /// The AGENTS.md change the person accepted. A plan that would write anything else to the file
@@ -178,7 +178,7 @@ impl Proposal {
 /// Where a repair of the box's missing tools is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum FixStage {
-    /// Coop works out which files change.
+    /// co:op works out which files change.
     Planning,
     /// The changes are on screen, waiting for the person's yes.
     Review,
@@ -335,7 +335,7 @@ pub enum Step {
 }
 
 impl Setup {
-    /// Finishing files the setup task: the project had no Coop files when the page opened, and
+    /// Finishing files the setup task: the project had no co:op files when the page opened, and
     /// has them now. A project that had them is left without a default first task.
     pub fn files_task(&self) -> bool {
         self.fresh && self.plan.as_ref().is_some_and(|p| p.initialized)
@@ -521,10 +521,10 @@ impl Setup {
             Err(why) => return fix.fail("co:op could not work out the change", why),
         };
         if !plan.ready || !plan.files().any(|c| c.path == ".tool-versions") {
-            // Coop will not write the pins: it names why, as a notice, where it can.
+            // co:op will not write the pins: it names why, as a notice, where it can.
             let why = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build")).map(|(_, why)| why.clone());
             let why = why.unwrap_or_else(|| {
-                "Add them to .tool-versions by hand, then check again.".into()
+                "Add them to .tool-versions yourself, then check again.".into()
             });
             fix.plan = Some(plan);
             return fix.fail("co:op cannot add these tools by itself", why);
@@ -849,7 +849,7 @@ impl Shell {
         self.bare(&w)
     }
 
-    /// Opens folders as projects. One Coop already set up joins the list at once; any other
+    /// Opens folders as projects. One co:op already set up joins the list at once; any other
     /// opens the setup page, where nothing is written until the person has seen it.
     pub fn open_folders(&mut self, folders: Vec<String>, cx: &mut Context<Self>) {
         for dir in folders {
@@ -1315,9 +1315,9 @@ impl Shell {
                             s.built = Some(["coop", "net", "setup"].map(String::from).to_vec());
                         }
                     }
-                    // Every sign-in and every agent starts from Coop's box image, and a Mac that
-                    // never ran Coop takes minutes to build it. So the build starts as soon as it
-                    // can, while the person reads the page. It builds Coop's own image only: a
+                    // Every sign-in and every agent starts from co:op's box image, and a Mac that
+                    // never ran co:op takes minutes to build it. So the build starts as soon as it
+                    // can, while the person reads the page. It builds co:op's own image only: a
                     // project's Dockerfile is built after the person has seen it.
                     let ready = s.check.as_ref().is_some_and(|c| c.runtime == Runtime::Ready);
                     let first = !s.base_started && s.login.is_none() && s.prepare.is_none() && s.plan.is_some() && ready;
@@ -1386,17 +1386,6 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn setup_toggle_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let Some(s) = self.setup.as_mut() else { return };
-        let mut chosen = s.choices.agents.clone().or_else(|| s.plan.as_ref().map(|p| p.agents.clone())).unwrap_or_default();
-        match chosen.iter().position(|a| a == agent) {
-            Some(at) => drop(chosen.remove(at)),
-            None => chosen.push(agent.to_string()),
-        }
-        s.choices.agents = Some(chosen);
-        self.setup_replan(cx);
-    }
-
     pub fn setup_toggle_service(&mut self, service: &str, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
         match s.choices.services.iter().position(|a| a == service) {
@@ -1421,7 +1410,7 @@ impl Shell {
         self.setup_replan(cx);
     }
 
-    /// Shows the change Coop's instructions make to the project's own AGENTS.md, for reading. It
+    /// Shows the change co:op's instructions make to the project's own AGENTS.md, for reading. It
     /// is asked for as a plan of its own: the plan the page writes stays as it is until the person
     /// accepts the change.
     pub fn setup_preview_instructions(&mut self, cx: &mut Context<Self>) {
@@ -1672,7 +1661,7 @@ impl Shell {
         }
     }
 
-    /// Commits the .tool-versions on screen, and only it, under the digest it was shown with. Coop
+    /// Commits the .tool-versions on screen, and only it, under the digest it was shown with. co:op
     /// refuses when the file changed since, and then the page reads the plan again.
     pub fn setup_commit_tool_versions(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
@@ -1718,7 +1707,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Asks coop to run each detected language's version command in the project's box. Coop
+    /// Asks coop to run each detected language's version command in the project's box. co:op
     /// gives the box no network, builds nothing and changes no file.
     pub fn setup_check_tools(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
@@ -1818,11 +1807,11 @@ impl Shell {
         }
     }
 
-    /// Writes the files of the plan on screen. Coop refuses when the folder changed since.
+    /// Writes the files of the plan on screen. co:op refuses when the folder changed since.
     pub fn setup_apply(&mut self, review: Option<&SetupReview>, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
         if review.is_some() && review != s.review_action().as_ref() {
-            return self.say("The setup changed. Look at the files and the build again.", cx);
+            return self.say("The setup changed. Review the files and the build again.", cx);
         }
         let Some(plan) = s.plan.as_ref().filter(|p| {
             s.reviewing
@@ -2052,7 +2041,7 @@ impl Shell {
 
     /// Builds the box image every agent starts from, without opening its output: the Sandbox
     /// line shows how far it is. It runs from the home folder, where `coop build --egress open`
-    /// builds Coop's own image and reads nothing of a project.
+    /// builds co:op's own image and reads nothing of a project.
     pub fn setup_build_base(&mut self, cx: &mut Context<Self>) {
         self.setup_build(false, cx);
     }
@@ -2684,7 +2673,7 @@ enum Opened {
     Refused(String),
 }
 
-/// A folder Coop set up joins the list; any other opens the setup page. A fork never joins the
+/// A folder co:op set up joins the list; any other opens the setup page. A fork never joins the
 /// list: its agent writes the .git/config the project's Git buttons would obey, so its setup page
 /// names the checkout instead.
 fn route_opened(dir: &str, plan: Result<Plan, String>, has_tasks: bool) -> Opened {
@@ -2693,7 +2682,7 @@ fn route_opened(dir: &str, plan: Result<Plan, String>, has_tasks: bool) -> Opene
     match plan {
         Ok(plan) if plan.done() && plan.fork.is_none() => Opened::Ready(plan.root),
         Ok(plan) => Opened::Setup(Box::new(plan)),
-        // Coop could not work out what setup would change, which it does for a large project.
+        // co:op could not work out what setup would change, which it does for a large project.
         // One it set up before needs no setup, so it is added.
         Err(_) if has_tasks && !in_forks => Opened::Ready(dir.to_string()),
         Err(why) => Opened::Refused(why),
@@ -2924,7 +2913,7 @@ mod tests {
         let other = Plan { changes: vec![agents_change("<!-- edited -->\n")], ..Plan::default() };
         assert!(!s.keep_accepted(&other));
         assert!(!s.choices.add_instructions && s.accepted_instructions.is_none() && s.instructions_note.is_some());
-        // A plan without the change, for a file that changed into one Coop will not edit, too.
+        // A plan without the change, for a file that changed into one co:op will not edit, too.
         let mut s = previewed("<!-- coop -->\n");
         s.accept_instructions().unwrap();
         assert!(!s.keep_accepted(&Plan::default()) && !s.choices.add_instructions);

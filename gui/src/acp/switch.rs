@@ -54,7 +54,8 @@ fn next<'a>(options: &Value, wanted: &Target<'a>) -> Result<Option<(&'static str
     if current(options, "coop_account") != Some(wanted.account) {
         return Err(());
     }
-    let effort = if option(options, "reasoning_effort").is_some() { "reasoning_effort" } else { "effort" };
+    // Each agent names its effort option its own way.
+    let effort = ["reasoning_effort", "thought_level"].into_iter().find(|id| option(options, id).is_some()).unwrap_or("effort");
     for (key, value) in [("model", wanted.model), (effort, wanted.effort)] {
         if let Some(value) = value
             && current(options, key) != Some(value)

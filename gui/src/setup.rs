@@ -1,5 +1,5 @@
-//! Setting a project up for Coop: what `coop init --plan`, `--check` and `--apply` print, read
-//! into the facts the setup page shows. Coop decides what a project needs and makes every
+//! Setting a project up for co:op: what `coop init --plan`, `--check` and `--apply` print, read
+//! into the facts the setup page shows. co:op decides what a project needs and makes every
 //! change; this file only asks and reads the answers.
 use std::process::{Command, Stdio};
 
@@ -54,17 +54,17 @@ pub struct Change {
     pub after: Option<String>,
 }
 
-/// Coop's instructions for agents, which a project's own AGENTS.md lacks.
+/// co:op's instructions for agents, which a project's own AGENTS.md lacks.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Instructions {
-    /// Coop can add the section after the project's text. Otherwise `reason` says why not.
+    /// co:op can add the section after the project's text. Otherwise `reason` says why not.
     pub available: bool,
     /// The plan adds it: AGENTS.md is among the plan's changes.
     pub selected: bool,
     pub reason: String,
     /// The section, for a person who adds it by hand.
     pub text: String,
-    /// The file holds an unedited section from another Coop version: the offer replaces it.
+    /// The file holds an unedited section from another co:op version: the offer replaces it.
     pub update: bool,
 }
 
@@ -289,8 +289,8 @@ impl Plan {
         self.changes.iter().filter(|c| c.kind != "folder")
     }
 
-    /// Coop set this project up before. What the plan still lists is what setup would add now,
-    /// such as files a newer Coop writes: the project works without them, so they are an offer.
+    /// co:op set this project up before. What the plan still lists is what setup would add now,
+    /// such as files a newer co:op writes: the project works without them, so they are an offer.
     pub fn set_up(&self) -> bool {
         self.ready && self.initialized
     }
@@ -522,7 +522,7 @@ pub fn check(dir: &str) -> Result<Check, String> {
     parse_check(&v).ok_or_else(|| "co:op printed a check this app cannot read. Update the app.".to_string())
 }
 
-/// Runs each detected language's version command in the project's box, with no network. Coop
+/// Runs each detected language's version command in the project's box, with no network. co:op
 /// builds no image and changes no project file for it.
 pub fn check_tools(dir: &str) -> Result<ToolCheck, String> {
     let (v, _) = init_json(dir, &["--check-tools".to_string(), "--json".into()])?;
@@ -536,7 +536,7 @@ pub enum Committed {
     Stale,
 }
 
-/// Commits the setup files the plan listed under this digest, and nothing else. Coop runs no
+/// Commits the setup files the plan listed under this digest, and nothing else. co:op runs no
 /// commit hook for it.
 pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
     let (v, _) = init_json(dir, &["--commit", digest, "--sign", "--json"].map(String::from))?;
@@ -549,7 +549,7 @@ pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
     Ok(Committed::Done(strings(&v["paths"]).len()))
 }
 
-/// Commits the project's own `.tool-versions` as shown under this digest, and nothing else. Coop
+/// Commits the project's own `.tool-versions` as shown under this digest, and nothing else. co:op
 /// runs no commit hook for it, and refuses another version that is staged.
 pub fn commit_tool_versions(dir: &str, digest: &str) -> Result<Committed, String> {
     if let Some(why) = live::damaged() {
@@ -830,6 +830,10 @@ fn command_steps(command: &str) -> Option<Vec<Vec<String>>> {
 
 /// The sentence under the page's title: what coop found, from files that are there.
 pub fn found(plan: &Plan) -> String {
+    // Nothing recognized: "co:op found a project" says nothing, so the page says nothing.
+    if plan.stacks.is_empty() && plan.subprojects.is_empty() {
+        return String::new();
+    }
     let stack = match plan.stacks.as_slice() {
         [] => "a project".to_string(),
         [one] => format!("{} project", article(&stack_name(one))),
@@ -895,7 +899,7 @@ pub fn agent_name(agent: &str) -> String {
 }
 
 /// The app that runs containers on this Mac, when one is installed: its name and how to
-/// open it. Coop works with any Docker engine; these two are the ones with an app to start.
+/// open it. co:op works with any Docker engine; these two are the ones with an app to start.
 pub fn runtime_app() -> Option<(&'static str, &'static str)> {
     [("OrbStack", "/Applications/OrbStack.app"), ("Docker Desktop", "/Applications/Docker.app")]
         .into_iter()
@@ -920,7 +924,7 @@ fn step_of(line: &str) -> Option<(u32, u32)> {
     (of > 0 && n <= of).then_some((n, of))
 }
 
-/// The external agent may have no Coop skill, internet access or CLI on PATH.
+/// The external agent may have no co:op skill, internet access or CLI on PATH.
 pub fn agent_prompt(dir: &str, choices: &Choices) -> String {
     let coop = live::find("coop");
     let executable = coop.to_string_lossy();
@@ -936,14 +940,14 @@ fn setup_prompt(dir: &str, executable: &str, choices: &Choices) -> String {
     let mut prompt = format!(
         "Use the guide below to prepare my project for co:op. Stop at the proposal for my review.\nProject folder (JSON string)\n{project}\n\n"
     );
-    let cli = shell_quote(executable);
+    let cli = crate::model::shell_quote(executable);
     let options = choices.args();
     for line in SETUP_GUIDE.lines() {
         if let Some(args) = line.strip_prefix("coop init ") {
             prompt.push_str(&format!("{cli} init {args}"));
             for arg in &options {
                 prompt.push(' ');
-                prompt.push_str(&shell_quote(arg));
+                prompt.push_str(&crate::model::shell_quote(arg));
             }
         } else {
             prompt.push_str(line);
@@ -951,13 +955,6 @@ fn setup_prompt(dir: &str, executable: &str, choices: &Choices) -> String {
         prompt.push('\n');
     }
     prompt
-}
-
-fn shell_quote(text: &str) -> String {
-    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-,".contains(c)) {
-        return text.to_string();
-    }
-    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 #[cfg(test)]
@@ -1072,7 +1069,7 @@ mod tests {
         assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "co:op can add golang 1.27.0.".to_string())));
         assert_eq!(found(&plan), "co:op found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
-        // A project set up before is set up whatever a newer Coop would still add to it.
+        // A project set up before is set up whatever a newer co:op would still add to it.
         let mut again = plan.clone();
         (again.ready, again.initialized) = (true, true);
         assert!(again.set_up() && !again.done());

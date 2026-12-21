@@ -110,6 +110,19 @@ during a redraw and restores them as the cursor moves down. `rows` joins the vis
 text and styles for selection. Count new rows only when output extends the screen.
 Full-screen applications still use an external terminal.
 
+The console's terminal is as wide as its panel: the reader reports how many letters of its
+one-width face fit (`TextInput::columns`), `sync_console` sends that to the running command
+(`live::resize_terminal`) and a new command starts at it (`live::terminal_cols`). Rows stay 40.
+A tab moves to the next eighth column. Charset choices and strings for the terminal itself
+print nothing. A pen carries underline, inverse and strikethrough through `markdown::TERM`,
+which changes how three shared flags are read; a colour by number or by parts becomes the
+nearest of the 16 named ones, and a ground's colour is left out. A reader of 24 lines or more
+shapes each line once (`input::shape_area`), so a new line of output does not shape the other
+799 again. A burst of 200 new lines since the last draw is drawn ten times a second, and new
+output holds the window at 30 frames a second for 300 ms. Check a change against a reference
+emulator: record a command's bytes at 120 by 40 and compare `ConsoleText::rows` with pyte's
+screen. The two differ only where a real terminal breaks a row at its last column.
+
 Log readers freeze the displayed text while paused. Count complete lines at
 ingestion because the terminal and fork readers evict old lines. A task add
 returns a path ending in `task.md`. Reopen the card by that folder, since two
@@ -576,7 +589,28 @@ shell renders. Its SVG mask matches the segment width because GPUI preserves the
 ratio. Reserve three points for each other visible segment before rounding the width.
 `Shell::loading_state` centers a label and a turning `Glyph::Loading` inside the waiting pane.
 Draw a working mark with `charts::working(glyph, size, color)`: it moves the glyph's own
-`Glyph::motion` and holds its still form under Reduce Motion. GPUI defaults to full motion,
+`Glyph::motion` and holds its still form under Reduce Motion. A mark drawn from the clock never
+calls `window.request_animation_frame`: that rebuilds the whole window at the display's rate (120
+a second for one icon, a quarter of a core). It calls `charts::mark_moved`, and the frame loop
+draws at `charts::MARK_FRAME` while `charts::marks_moving`. Only a motion that ends by itself
+(`opening`, `eased`, a tooltip's fade) asks for the next frame. A window that is not the active
+one draws worker events ten times a second at most. Only the Network page and a Boxes log draw 30
+frames a second by themselves; the Overview draws 15 like the rest, because any running box (an
+open agent session is one) keeps its motion on all day. A worker that polls a slow command for what
+only the screen shows asks `charts::window_active()` and polls less often behind another app (the
+container figures, the list of network records). `Shell::window_active` sets it from the
+activation observer, because a window behind another app may draw no frame for minutes. Before
+adding a timed poll of `coop`, look for a file time or a change in what is already read that says
+the answer changed: `coop net runs --all-projects` every ten seconds was 9% of a core. Measure before changing any of this:
+`COOP_GUI_PERF=<frames>` with `--shot` prints the cost of one frame of that page, and
+`COOP_GUI_FPS=<seconds>` opens a real window behind the others and prints how many times it built
+its page each second (`COOP_GUI_FPS_FRONT=1` makes it the active window). A command that follows
+a log (`live::follow_log`) is ended by `live::stop_followers` when the app quits. Work that only
+counts time (a busy thread, a running console, a running operation) is not motion: `Shell::counts_time`
+gives it a 500 ms tick (`WORK_TICK`) for elapsed-time labels, its text arrives through
+`changes::wake`, and its dot (`charts::pulse`) is two SVG masks that GPUI animates with a timed
+transformation. Anything drawn from `now()` on a canvas must call `charts::mark_moved`, or it
+stops moving when nothing else asks for frames (`pieces::scramble` does). GPUI defaults to full motion,
 so `main.rs` reads Reduce Motion from NSWorkspace at startup and on window activation.
 A time axis is motion too: the throughput chart and the Network page's per-host seconds take
 their right edge from `charts::time_edge`, which trails the clock while moving and sits on the
@@ -1250,5 +1284,9 @@ number.
 - 2026-12-18 — a file dragged in after a key press: GPUI's input kind ignores `FileDrop`; `pointer_watch` sends a pointer move.
 - 2026-12-18 — one-way scrolling areas read turns across them unless `restrict_scroll_to_axis`; the Tasks board moved with its columns.
 - 2026-12-18 — the file split: the shared display pieces moved from `ui.rs` and `views/tasks.rs` to `pieces.rs`, the scroll helpers to `scroll.rs`.
+- 2026-12-20 — helper commands: the network record list is read on a change, not every ten seconds; container polling slows behind another app.
+- 2026-12-20 — frame rates: moving marks draw at 30 a second through the frame loop, the perf and FPS hooks, log followers end at quit.
 - 2026-12-20 — `Shell::spinner` and `charts::pushing` gave way to `charts::working`, which moves each glyph by its own `Glyph::motion`.
 - 2026-12-20 — a held chart's time axis: `charts::time_edge` puts the right edge on the newest sample under Reduce Motion; the self-test compares the throughput chart.
+- 2026-12-20 — console: terminal width follows the panel, tab stops, underline/inverse/strike, 256 and 24-bit colours to the nearest named one, per-line shaping, burst cap.
+- 2026-12-20 — work that only counts time ticks at 500 ms (`Shell::counts_time`), the working dot is a GPU-animated SVG; reply to selected words (`Shell::passage`, `quoted_reply`); `World::closes` tells apart one task id done in two queues.

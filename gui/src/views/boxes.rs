@@ -671,7 +671,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex_none()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .child(charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
+                        .child(charts::pulse(theme::working()).size(px(theme::ICON_XS)))
                         .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })

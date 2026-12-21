@@ -449,6 +449,8 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         // The project splits in two: one side goes on as the project (a node), the other is its
         // copy in a box. Its Y shape keeps it apart from the L of a branch or a merge.
         "fork" => icon!(r#"<circle cx="12" cy="18" r="3"/> <path d="M12 15v-3"/> <path d="M18 9.5v1.5c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/> <circle cx="6" cy="6" r="3"/> <rect x="14.5" y="2.5" width="7" height="7" rx="1.5"/>"#),
+        // Two steps of a pipeline and the line a job takes from one to the next.
+        "pipeline" => icon!(r#"<rect x="2" y="3" width="6" height="6" rx="1.5"/> <rect x="16" y="15" width="6" height="6" rx="1.5"/> <path d="M8 6h2a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2h2"/>"#),
         // A track with one arrowhead, and the one task in hand riding on it.
         "loop-track" => icon!(
             r#"<path d="M15 5h1a7 7 0 0 1 0 14H8A7 7 0 0 1 8 5h3"/> <path d="m12 2 3 3-3 3"/> <circle cx="12" cy="19" r="1.5" fill="currentColor"/>"#

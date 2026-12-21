@@ -868,7 +868,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             link.conns += older;
         }
     }
-    // Coop's own check of the rules when a box starts: blocked on purpose, not by an agent.
+    // co:op's own check of the rules when a box starts: blocked on purpose, not by an agent.
     if let Some(first) = w.runs.first() {
         let probe = Dest { host: "example.org".into(), port: 443, proto: "TLS".into(), verdict: Verdict::Blocked, group: "Blocked", reason: String::new() };
         let mut refusals = Refusals { setup: true, session: "setup-check".into(), ..Default::default() };
@@ -1867,6 +1867,7 @@ fn shipped(project: &str, subject: &str, sha: &str, at: SystemTime) -> Shipped {
         at,
         subject: subject.to_string(),
         task: format!("{}-{}", iso_day(local_day(at)), slug(subject)),
+        also: Vec::new(),
         files: diff.files,
         added: diff.added,
         removed: diff.removed,
@@ -1915,7 +1916,7 @@ pub fn answer(w: &mut World, project: &str, id: &str, number: Option<usize>, tex
             t.more.decision = None;
             t.state = TaskState::Todo;
             t.needs_answer = false;
-            // Coop notes the move out of blocked, which ends the open period.
+            // co:op notes the move out of blocked, which ends the open period.
             if let Some(open) = t.more.blocked_periods.last_mut().filter(|b| b.until.is_none()) {
                 open.until = Some(SystemTime::now());
             }
@@ -3522,7 +3523,7 @@ fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
             assert_eq!(map.iter().find(|(h, _)| h == host).map(|r| r.1 as usize), Some(*n), "{host}");
         }
     }
-    // Coop's own network checks are in the record but in none of the figures.
+    // co:op's own network checks are in the record but in none of the figures.
     let setup = w.net.sources.iter().find(|s| s.refusals.setup).expect("the demo has a setup check");
     let all = w.sources_in(&Scope::default());
     let without = all.iter().filter(|&&i| !w.net.sources[i].refusals.setup).count();

@@ -217,6 +217,18 @@ impl Source {
     }
 }
 
+/// A worktree's pull request goes to the branch its checkout compares against. When that is not
+/// the repository's default branch on GitHub, the local guess is wrong, and the pull request would
+/// target a branch nobody meant.
+pub(crate) fn base_is_default(default: &str, base: &str) -> Result<()> {
+    ensure!(!default.is_empty(), "GitHub did not say which branch is this repository’s default.");
+    ensure!(
+        default == base,
+        "GitHub’s default branch is {default}, but this worktree compares against {base}. Run “git remote set-head origin --auto” in the project, then open this again."
+    );
+    Ok(())
+}
+
 impl Draft {
     pub fn prepare(source: Source, resume: Option<u64>) -> Result<Self> {
         let review = if source.tracked.is_none() { Some(read_review(&source)?) } else { None };
@@ -317,6 +329,9 @@ impl Draft {
         };
         draft.prepare_objects()?;
         if draft.source.tracked.is_some() {
+            // A worktree's target is read from origin/HEAD, which a clone can lack or have wrong.
+            let repo = draft.api(&format!("repos/{}", draft.repository), None)?;
+            base_is_default(repo["default_branch"].as_str().unwrap_or_default(), &draft.source.base)?;
             draft.edit_body = true;
             return Ok(draft);
         }

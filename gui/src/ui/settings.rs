@@ -120,7 +120,7 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
     }
 }
 
-/// The next step for a runtime problem Settings cannot name more closely: what Coop found, on Boxes.
+/// The next step for a runtime problem Settings cannot name more closely: what co:op found, on Boxes.
 fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
     let button = button("runtime-diagnostics", "Show Diagnostics", false).on_click(cx.listener(|this, _, _, cx| this.open_diagnostics(cx)));
     crate::controls::probe(button, || "settings diagnostics")
@@ -566,6 +566,7 @@ impl Shell {
 
 /// The dimmed backdrop a sheet's card sits on. A click beside the card closes the sheet.
 fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let (dim, card) = dialog_entry("sheet", 0.78, div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card));
     div()
         .id("settings-sheet")
         .absolute()
@@ -574,10 +575,10 @@ fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
         .flex()
         .items_center()
         .justify_center()
-        .bg(alpha(theme::bg(), 0.78))
+        .bg(dim)
         .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
         .child(div().absolute().inset_0().id("settings-backdrop").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))))
-        .child(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card))
+        .child(card)
 }
 
 #[cfg(test)]

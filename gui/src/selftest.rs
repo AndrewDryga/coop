@@ -467,23 +467,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("removing the selected worktree returns to its parent", restored.unwrap_or(false) && names(cx) == before);
         let _ = window.update(cx, |shell, _, cx| shell.set_scope(None, None, cx));
     }
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-1");
     press_drawn(cx, "tile-shipped").await;
     check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-1");
     press_drawn(cx, "limit line 0").await;
     snap(cx, "limit-row");
     check("an account's limit on the Overview opens the Accounts page", state(cx).0 == Page::Accounts);
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-1");
     check("Option-Command-1 returns to the Overview", state(cx).0 == Page::Overview);
     // A long list keeps the rows it drew across a change of page, as it keeps its scroll place.
     let _ = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 37, 100));
-    key(cx, "alt-cmd-3");
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-3");
+    key(cx, "ctrl-1");
     let rows = window.update(cx, |shell, _, _| shell.rows_shown("column-selftest", 10, 100)).unwrap_or(0);
     check("a list keeps its drawn rows across a change of page", rows == 37);
-    key(cx, "alt-cmd-3");
-    key(cx, "alt-cmd-4");
+    key(cx, "ctrl-3");
+    key(cx, "ctrl-4");
     key(cx, "cmd-[");
     check("cmd-[ goes back to the page before", state(cx).0 == Page::Tasks);
     key(cx, "cmd-]");
@@ -1041,15 +1041,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         model::run_spec("codex", Some("gpt-6-astra"), Some("high"), Some("personal")) == "codex:gpt-6-astra/high@personal"
             && model::run_spec("claude", None, Some("low"), None) == "claude/low"
             && model::run_spec("grok", None, None, None) == "grok",
-    );
-    let listed = model::parse_models(
-        "Refreshing…\nClaude\n  sonnet · opus\n\nCodex\n  gpt-6.2-sol · gpt-6.2-astra\n  gpt-6-luna\n\nStart Claude with a model\n  → coop claude:opus\n",
-    );
-    check(
-        "the model list is read per agent",
-        listed.get("claude") == Some(&vec!["sonnet".to_string(), "opus".to_string()])
-            && listed.get("codex").map(Vec::len) == Some(3)
-            && listed.len() == 2,
     );
     // Picking tasks together: two picks show the selection, Escape drops it, one run takes both.
     let todo: Vec<(String, String)> = window
@@ -2015,7 +2006,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let kept = window.update(cx, |shell, _, cx| shell.doc_reader_texts(cx).len()).unwrap_or(1);
     check("closing the task drops the fields that held its text", kept == 0);
     check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-1");
     press_drawn(cx, "rail project atlas-api").await;
     check("a click on a project narrows to it", scope(cx).project.as_deref() == Some("atlas-api") && scope(cx).run.is_none());
     press_drawn(cx, "rail agent a41c").await;
@@ -2278,7 +2269,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         pinned && activity(cx).is_none() && window.update(cx, |s, _, _| s.record.as_ref().is_some_and(|r| r.1 == "c2d8")).unwrap_or(false),
     );
     key(cx, "escape");
-    key(cx, "alt-cmd-6");
+    key(cx, "ctrl-6");
     check("cmd-6 opens Boxes", state(cx).0 == Page::Boxes);
     // Boxes: coop's helpers are folded, a click opens a log, and a project's
     // services stop and start.
@@ -2307,7 +2298,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let restored = diagnostics(cx);
     press_drawn(cx, "page root").await;
     check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
-    // A row opens what Coop kept of its event; a row the table already shows in full opens nothing.
+    // A row opens what co:op kept of its event; a row the table already shows in full opens nothing.
     let checks = crate::ui::Console::ran("Project checks · ledger", "make check", "", &["1 of 214 tests failed"], Some(2));
     crate::diagnostics::stage_demo_events(&checks.text);
     let _ = window.update(cx, |s, _, cx| {
@@ -2726,7 +2717,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     let _ = window.update(cx, |shell, _, cx| shell.set_scope(scope.0, scope.1, cx));
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
-    key(cx, "alt-cmd-4");
+    key(cx, "ctrl-4");
     let review = window
         .update(cx, |shell, _, _| {
             (shell.page, shell.landing.clone(), shell.review.as_ref().map(|r| (r.commits.len(), r.diff.rows.len())).unwrap_or((0, 0)))
@@ -3822,7 +3813,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.send_answer(cx);
     });
     check("after the last answer the panel closes", blocked(cx) + 2 == before_answer && (open_now(cx).is_none() || blocked(cx) > 0));
-    key(cx, "alt-cmd-1");
+    key(cx, "ctrl-1");
     check("Option-Command-1 opens Overview", state(cx).0 == Page::Overview);
 
     // Point at a blocked attempt on the throughput chart. The chart scrolls with the clock, its
@@ -6790,7 +6781,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.go(Page::Overview, cx);
     });
     send(cx, vec![]);
-    key(cx, "cmd-k");
+    key(cx, "cmd-p");
     let open = window
         .update(cx, |s, window, cx| {
             s.run_menu == Some(views::switcher::MENU) && gpui::Focusable::focus_handle(s.menu_filter.read(cx), cx).is_focused(window)
@@ -6816,7 +6807,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .unwrap_or(false);
     check("cmd-k opens the switcher; typing, Down and Return open the fork it found", open && on_row && forked);
     // Down past the rows in view scrolls the focused one into view under the filter field.
-    key(cx, "cmd-k");
+    key(cx, "cmd-p");
     for _ in 0..20 {
         key(cx, "down");
     }
@@ -6829,7 +6820,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
     // A press on the switcher's scrollbar, beside its thumb or on it and dragged, scrolls the
     // rows and opens none: the rows keep clear of the bar's strip.
-    key(cx, "cmd-k");
+    key(cx, "cmd-p");
     send(cx, vec![]);
     let rows = window.update(cx, |s, _, _| s.scroll("switch-rows").handle).ok();
     // From the first row, so the thumb is at the top of its strip.
@@ -6931,7 +6922,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     // The switcher's empty field says where it goes; a menu that shares the field still says "Filter".
     let placeholder = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.menu_filter.read(cx).placeholder().to_string()).unwrap_or_default();
-    key(cx, "cmd-k");
+    key(cx, "cmd-p");
     let switcher = placeholder(cx);
     key(cx, "escape");
     let _ = window.update(cx, |s, window, cx| s.toggle_filter_menu("labels", window, cx));
@@ -6956,12 +6947,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
     });
     send(cx, vec![]);
-    key(cx, "cmd-k");
+    key(cx, "cmd-p");
     write(cx, "bulk task 2999");
     let drawn = window
         .update(cx, |s, _, cx| {
             let typed = s.menu_filter.read(cx).text();
-            let find = |typed: &str| s.switcher.borrow().as_ref().map(|i| (i.entries.len(), views::switcher::find(&i.entries, typed)));
+            let find = |typed: &str| s.switcher.borrow().as_ref().map(|i| (i.entries.len(), views::switcher::find(&i.entries, typed, &s.scope)));
             find(&typed).zip(find("")).map(|((all, found), (_, page))| (all, found.1, page.0.len()))
         })
         .ok()
@@ -7135,7 +7126,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .unwrap_or((false, false, None))
     };
-    // A project that kept its own AGENTS.md gets the offer to add Coop's instructions, and the
+    // A project that kept its own AGENTS.md gets the offer to add co:op's instructions, and the
     // change is among the files to read once the person asked for it.
     let offer = |cx: &mut gpui::AsyncApp| {
         window
@@ -7348,7 +7339,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let open = asked(cx);
     key(cx, "escape");
     check("a fork start in a project with uncommitted setup files asks first, and Escape cancels", open == Some(5) && asked(cx).is_none());
-    // The setup task is filed for a project that got its first Coop files on this page, and
+    // The setup task is filed for a project that got its first co:op files on this page, and
     // for no other: not before the files are written, and not for a project that had them.
     let files_task = |cx: &mut gpui::AsyncApp, written: bool| {
         window
@@ -7444,7 +7435,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }).ok();
     if !moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0) { println!("      {moved:?}"); }
     check(
-        "Look at the files brings the file list into view",
+        "Review the files brings the file list into view",
         moved.is_some_and(|(y, max, open)| open == Some(true) && max > 0.0 && y < 0.0),
     );
     let prepare = stage(cx, "prepare");

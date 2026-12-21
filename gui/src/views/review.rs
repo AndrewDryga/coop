@@ -211,9 +211,8 @@ fn standing_rank(standing: &str) -> Option<u8> {
 }
 
 /// A status word as this page draws it: a dot and the word in its tone, or for work in progress
-/// the motion of its work (`work`), else a pulse in the working color. `phase` keeps neighbouring
-/// pulses out of step.
-pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, phase: f32, work: Option<Glyph>) -> Div {
+/// the motion of its work (`work`), else a pulse in the working color.
+pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, work: Option<Glyph>) -> Div {
     if !busy {
         return status(word, tone);
     }
@@ -224,15 +223,15 @@ pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, pha
         .gap(px(theme::SPACE_6))
         .child(match work {
             Some(glyph) => charts::working(glyph, theme::ICON_XS, tone),
-            None => div().size(px(theme::ICON_XS)).flex_none().child(charts::pulse(tone, phase).size_full()),
+            None => div().size(px(theme::ICON_XS)).flex_none().child(charts::pulse(tone).size_full()),
         })
         .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
 }
 
 /// A fork's standing as this page draws it, from the one table.
-fn standing_status(standing: &'static str, phase: f32) -> Div {
+fn standing_status(standing: &'static str) -> Div {
     let (tone, busy, _) = standing_look(standing).unwrap_or((theme::muted(), false, 0));
-    busy_or(standing, tone, busy, phase, (standing == "Merging").then_some(Glyph::Merged))
+    busy_or(standing, tone, busy, (standing == "Merging").then_some(Glyph::Merged))
 }
 
 /// What a branch that waits to be pushed reads, in the list and in its header alike: the push at
@@ -348,7 +347,7 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option
         return Some(match at {
             // A list row's push icon moves instead: no word beside the branch name.
             Some((now, _)) if now == project && !counts => return None,
-            Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0., Some(if signing { Glyph::Loading } else { Glyph::Push })),
+            Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, Some(if signing { Glyph::Loading } else { Glyph::Push })),
             _ => status("Waiting to push", theme::muted()),
         });
     }
@@ -2028,7 +2027,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(!open, |d| d.tooltip(tip("Shows the list of changed files")))
                 // The meter always shows, and the count keeps the width of its widest value, so
                 // nothing beside them moves when a file is viewed or a comment is added.
-                .child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
+                .child(div().w(px(48.)).min_w_0().child(meter_moving(("viewed", files.len()), viewed as f32 / files.len() as f32, theme::success())))
                 .child(
                     div()
                         .min_w(px(viewed_w(files.len())))
@@ -2345,7 +2344,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             "Reviewed" | "Done" => icon(Glyph::TaskDone, theme::ICON_MD, color).into_any_element(),
             "Blocked" => icon(Glyph::Blocked, theme::ICON_MD, color).into_any_element(),
             "In review" => icon(Glyph::Look, theme::ICON_MD, color).into_any_element(),
-            "In progress" if f.running => charts::pulse(color, i as f32 * 0.4).size(px(theme::ICON_MD)).into_any_element(),
+            "In progress" if f.running => charts::pulse(color).size(px(theme::ICON_MD)).into_any_element(),
             _ => icon(Glyph::Idle, theme::ICON_MD, color).into_any_element(),
         };
         let (name, id) = (project.name.clone(), t.id.clone());
@@ -2437,7 +2436,7 @@ fn refused_for_checkout(op: &Op, exit: Option<i32>) -> bool {
     op.kind == OpKind::Merge && exit == Some(MERGE_CHECKOUT_CHANGED)
 }
 
-// Coop records full commit IDs. A review can display an abbreviated one.
+// co:op records full commit IDs. A review can display an abbreviated one.
 fn same_commit(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
 }
@@ -3179,7 +3178,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                     .px(px(theme::SPACE_28))
                     .pt(px(theme::SPACE_6))
                     .pb(px(theme::SPACE_16))
-                    .child(div().w_full().max_w(px(READING_W)).mx_auto().child(super::tasks::said(shell, w, t, false, cx)))
+                    .child(div().w_full().max_w(px(READING_W)).mx_auto().child(super::tasks::said(shell, w, t, false, &shell.fork_input, cx)))
                     .scrolled(&shell.scroll("fork-thread")),
             )
         }
@@ -3250,7 +3249,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             )
         })
         .children(super::tasks::queued(shell, to, cx))
-        .child(crate::pieces::message_box(
+        .child(div().relative().children(crate::ui::suggest_list(shell, 2, cx)).child(crate::pieces::message_box(
             shell.fork_input.clone(),
             editing,
             thread.as_ref().is_some_and(|t| t.busy()),
@@ -3262,7 +3261,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             },
             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_fork(cx)),
             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_fork_thread(cx)),
-        ));
+        )));
 
     div()
         .flex_1()
@@ -3359,7 +3358,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     )
                     .child(div().flex_1())
                     .when(f.detached, |d| {
-                        d.child(standing_status(f.standing(), 0.))
+                        d.child(standing_status(f.standing()))
                 }),
         )
         .child(if !loaded {
@@ -4161,7 +4160,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
                 .when(tasks_total > 0, |d| {
                     part(d)
-                        .child(div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).child(meter(tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
+                        .child(div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).child(meter_moving(("fork-tasks", &f.name), tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
                         .when(f.reviewing > 0, |d| d.child(status(format!("{} in review", f.reviewing), theme::cyan())))
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::attention())))
                 })
@@ -4540,7 +4539,7 @@ fn worktree_standing(p: &Project, b: &Branch, pr: Option<&Incoming>) -> Div {
         return status("Uncommitted changes", theme::warning());
     }
     if let Some(pr) = pr.filter(|_| b.ahead.is_empty()) {
-        return pr.state.badge(Some(pr.link.number()));
+        return pr.state.badge(Some(pr.link.number()), pr.draft);
     }
     let (label, color) = worktree_push(b);
     status(label, color)
@@ -6122,14 +6121,14 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                     match pr.state {
                                         PrState::Open if pr.diverged => status("Versions differ", theme::warning()),
                                         PrState::Open if pr.count > 0 => status("PR updated", theme::attention()),
-                                        _ => pr.state.badge(Some(pr.link.number())),
+                                        _ => pr.state.badge(Some(pr.link.number()), pr.draft),
                                     }
                                 } else if standing == "Ready to merge"
                                     && let Some(link) = selected.as_ref().and_then(|s| shell.displayed_link(s))
                                 {
                                     status(format!("PR #{}", link.number()), theme::muted())
                                 } else {
-                                    standing_status(standing, i as f32 * 0.3)
+                                    standing_status(standing)
                                 })
                                 .when_some(published.and_then(|pr| shell.actions.pr(pr, &p.name, &p.path)), |d, summary| {
                                     d.child(actions::badge(shell, ("fork-actions", i), summary, true, cx))
@@ -9036,7 +9035,7 @@ mod shipped_tests {
         // Every standing coop's fork states give, and the two `standing_of` adds.
         let raw = [
             "launch-wait", "elsewhere", "unknown", "cleanup", "partly-removed", "landing", "session", "parked", "conflict",
-            "changed", "legacy", "failed", "ready", "idle",
+            "changed", "failed", "ready", "idle",
         ];
         let mut all: Vec<&str> = raw.iter().map(|state| Fork { state: state.to_string(), ..Default::default() }.standing()).collect();
         all.push(Fork { running: true, ..Default::default() }.standing());
@@ -9146,6 +9145,7 @@ mod shipped_tests {
     fn commit(project: &str, sha: &str, mins: u64, task: &str) -> Shipped {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - mins * 60);
         Shipped {
+            also: Vec::new(),
             sha: sha.into(),
             project: project.into(),
             at,

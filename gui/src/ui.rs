@@ -186,6 +186,15 @@ enum StripTab {
     Fork(String),
 }
 
+/// This many new lines since the console was last drawn is a burst, drawn again only after the gap.
+const CONSOLE_BURST: usize = 200;
+const CONSOLE_BURST_GAP: Duration = Duration::from_millis(100);
+/// How long after its last new output a console keeps the window at 30 frames a second.
+const CONSOLE_FRESH: Duration = Duration::from_millis(300);
+/// How often a window is built again while work on screen only counts time: twice a second, so
+/// a label of whole seconds never skips one.
+const WORK_TICK: Duration = Duration::from_millis(500);
+
 pub struct Console {
     /// What it is for, as its tab says: "Loop · Say hi", "Push · coop".
     pub label: String,
@@ -409,8 +418,10 @@ fn kept_conflicts() -> HashMap<String, BranchConflict> {
     }
     conflicts
 }
+mod complete;
+pub use complete::suggest_list;
 mod settings;
-mod shortcuts;
+pub(crate) mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
 pub(crate) use shortcuts::need_key;
 #[cfg(test)]
@@ -1156,7 +1167,7 @@ pub struct Shell {
     /// The option the person chose for the open question, with the answer field's draft key it
     /// belongs to: another question or task does not show it.
     pub(crate) answer_choice: Option<(String, String)>,
-    /// Coop's reason for refusing the last answer, keyed the same way. The answer stays.
+    /// co:op's reason for refusing the last answer, keyed the same way. The answer stays.
     pub(crate) answer_refused: Option<(String, String)>,
     /// Comments on a commit that closed a task go out as a new task, not as that task reopened.
     pub review_as_new: bool,
@@ -1238,6 +1249,12 @@ pub struct Shell {
     /// The project whose agent was last talked to: the ask line stands for it while no project is selected.
     agent_last: Option<String>,
     agent_focus: Cell<bool>,
+    /// The reader of an agent message that holds selected words, by its key: the message offers
+    /// Reply. With it, the composer of the conversation that message was last drawn in.
+    pub passage: Option<(usize, usize, usize)>,
+    pub(crate) passage_box: RefCell<Option<gpui::Entity<crate::input::TextInput>>>,
+    /// Return was pressed in that reader: the next frame, which has the window, replies.
+    reply_asked: Cell<bool>,
     /// A field that shows each agent message as text to select and copy, by conversation and
     /// place in it, with a hash of the last text, formatting and link targets.
     pub(crate) readers: RefCell<Readers>,
@@ -1327,6 +1344,9 @@ pub struct Shell {
     pub message_files: Vec<(String, String)>,
     /// Where the open task's message area starts, down the window: a drop under it is for the message.
     pub composer_top: Rc<Cell<f32>>,
+    /// The list open over a message box while a file or a command is being named.
+    pub suggest: Option<complete::Open>,
+    listed: complete::Listed,
     pub fork_drawn: Cell<u64>,
     pub fork_follow: Cell<bool>,
     /// The conversation with an agent about each task, by (project, task id).
@@ -1511,6 +1531,8 @@ pub struct Shell {
     pub(super) output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
     pub console_scroll: ScrollHandle,
     console_seen: Cell<usize>,
+    /// When the console's text was last copied, and how many lines the command had ended by then.
+    console_synced: Cell<(std::time::Instant, usize)>,
     console_focus: Cell<bool>,
     /// The open fork's loop output, read while its Output tab shows.
     pub fork_tail: Option<Arc<LogTail>>,
@@ -1579,6 +1601,7 @@ impl Shell {
             // A message sent just now is in a save of its own: the file gets it before the app ends.
             crate::acp::finish_saves(Duration::from_secs(5));
             stop_thumbnails();
+            live::stop_followers();
             if let Some(session) = this.session_guard.take() {
                 session.finish();
             }
@@ -1656,15 +1679,30 @@ impl Shell {
                         cx.notify();
                     }
                     first = false;
-                    (motion, this.frame_interval())
+                    let label = if !motion && this.counts_time() {
+                        if now() - this.last_frame >= WORK_TICK.as_secs_f64() {
+                            cx.notify();
+                        }
+                        Some(WORK_TICK)
+                    } else {
+                        None
+                    };
+                    (motion, this.frame_interval(), this.focused, label)
                 });
-                let Ok((motion, rate)) = wait else { break };
+                let Ok((motion, rate, focused, label)) = wait else { break };
                 // Cap bursts of terminal writes at the display rate. An idle
                 // window can sleep until the next event or maintenance tick.
                 if motion {
                     cx.background_executor().timer(rate).await;
                 } else {
-                    let until = next_sync.saturating_duration_since(std::time::Instant::now());
+                    // A window behind another one draws what workers report ten times a second
+                    // at most: an agent that writes fast kept it drawing at the display's rate.
+                    // A focused one draws them thirty times a second at most.
+                    cx.background_executor().timer(Duration::from_millis(if focused { 33 } else { 100 })).await;
+                    let mut until = next_sync.saturating_duration_since(std::time::Instant::now());
+                    if let Some(label) = label {
+                        until = until.min(label);
+                    }
                     events.wait(cx.background_executor().timer(until)).await;
                 }
             }
@@ -1713,14 +1751,14 @@ impl Shell {
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
-            cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task", cx).area().sends().bare().low().chips());
+            cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task. @ names a file, / a command", cx).area().sends().bare().low().chips());
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_task_agent(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_thread(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, pasted: &crate::input::Pasted, cx| this.attach_pasted(&pasted.0, 0, cx)).detach();
-        let fork_input = cx.new(|cx| crate::input::TextInput::new("Message the fork’s agent", cx).area().sends().bare().low().chips());
+        let fork_input = cx.new(|cx| crate::input::TextInput::new("Message the fork’s agent. @ names a file, / a command", cx).area().sends().bare().low().chips());
         cx.subscribe(&fork_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_fork(cx)).detach();
         let agent_input = cx.new(|cx| {
-            crate::input::TextInput::new("Ask about this project, or tell the agent what to file or change", cx)
+            crate::input::TextInput::new("Ask about this project, or say what to file or change. @ names a file, / a command", cx)
                 .area()
                 .sends()
                 .bare()
@@ -1830,6 +1868,8 @@ impl Shell {
         })
         .detach();
         for (slot, input) in [(0, &thread_input), (1, &agent_input), (2, &fork_input)] {
+            cx.observe(input, move |this: &mut Shell, _, cx| this.suggest_typed(slot, cx)).detach();
+            cx.subscribe(input, move |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| this.suggest_nudge(slot, *nudge, cx)).detach();
             cx.subscribe(input, move |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
                 if *nudge == crate::input::Nudge::Escape
                     && let Some(to) = this.composer_to(slot)
@@ -1901,6 +1941,8 @@ impl Shell {
             offer_facts: RefCell::new(OfferFacts::default()),
             message_files: Vec::new(),
             composer_top: Rc::new(Cell::new(f32::MAX)),
+            suggest: None,
+            listed: Default::default(),
             parsed: RefCell::new(HashMap::new()),
             said: RefCell::new(HashMap::new()),
             fork_threads: HashMap::new(),
@@ -1937,6 +1979,9 @@ impl Shell {
             agent_drawn: Cell::new(0),
             agent_follow: Cell::new(true),
             agent_focus: Cell::new(false),
+            passage: None,
+            passage_box: RefCell::new(None),
+            reply_asked: Cell::new(false),
             fork_drawn: Cell::new(0),
             fork_follow: Cell::new(true),
             threads: HashMap::new(),
@@ -2219,6 +2264,7 @@ impl Shell {
             output_fields: RefCell::new(HashMap::new()),
             console_scroll: ScrollHandle::new(),
             console_seen: Cell::new(0),
+            console_synced: Cell::new((std::time::Instant::now(), 0)),
             console_focus: Cell::new(false),
             fork_tail: None,
             fork_tail_scroll: ScrollHandle::new(),
@@ -2269,11 +2315,20 @@ impl Shell {
         };
         let busy = self.focused
             && (charts
-                || self.mode == Mode::Demo
+                || charts::marks_moving()
+                || (self.mode == Mode::Demo && !crate::counting_frames())
                 || self.setup.is_some()
                 || self.approve.as_ref().is_some_and(|s| !s.told.load(Ordering::Relaxed))
-                || self.op_running()
-                || self.opening.is_some()
+                || self.opening.is_some());
+        (revision, busy)
+    }
+
+    /// Whether something on screen only counts time: an agent, a command or an operation that
+    /// is working. Its dot moves on the GPU and its text arrives as an event, so the window is
+    /// built again for it only as often as an elapsed-time label changes (`WORK_TICK`).
+    fn counts_time(&self) -> bool {
+        self.focused
+            && (self.op_running()
                 || self
                     .agent_open
                     .as_ref()
@@ -2281,8 +2336,7 @@ impl Shell {
                     .is_some_and(|t| t.busy() || t.state() == crate::acp::State::Preparing)
                 || self.open_thread().is_some_and(|t| t.state() == crate::acp::State::Preparing)
                 || self.threads.values().chain(self.fork_threads.values()).any(|t| t.busy())
-                || self.console.as_ref().is_some_and(|c| c.text.lock().is_ok_and(|t| t.exit.is_none())));
-        (revision, busy)
+                || self.console.as_ref().is_some_and(|c| c.text.lock().is_ok_and(|t| t.exit.is_none())))
     }
 
     fn watch_commands(&self) {
@@ -2328,11 +2382,24 @@ impl Shell {
     }
 
     /// Active charts and conversations use their own animation rates.
+    /// The window became the active one or stopped being it. A frame reads this too, but a window
+    /// that goes behind another app may draw no frame for a long time, and the workers that
+    /// poll less often then (`charts::window_active`) kept their front-window pace.
+    pub fn window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.focused = active;
+        charts::set_window_active(active);
+        cx.notify();
+    }
+
     fn frame_interval(&self) -> Duration {
         Duration::from_millis(match (self.focused, self.page) {
             (false, _) => 200,
-            (true, Page::Network) if !self.activity.open => 16,
-            (true, Page::Overview | Page::Boxes) => 33,
+            (true, Page::Network | Page::Boxes) => 33,
+            (true, _) if charts::marks_moving() => charts::MARK_FRAME,
+            // A console that printed just now: its lines arrive as steadily as a terminal's.
+            (true, _) if self.console.is_some() && self.console_synced.get().0.elapsed() < CONSOLE_FRESH => 33,
+            // The Overview too: its traffic line moves under two points a second, and a box
+            // that only sits there (an open agent session) kept the window at 30 frames.
             (true, _) => 66,
         })
     }
@@ -3254,10 +3321,6 @@ impl Shell {
             // Its row is found again when the fork's diff is read.
             let landing = Landing::Fork { project: project.to_string(), name: name.to_string() };
             let list = Arc::make_mut(self.comments.entry(landing).or_default());
-            // An agent's note saved more than once, before notes were matched without their line.
-            if c["noted"].as_bool().unwrap_or(false) && list.iter().any(|k| k.noted && k.file == file && k.text == said) {
-                continue;
-            }
             list.push(Comment {
                 row: None,
                 file: file.to_string(),
@@ -3739,7 +3802,11 @@ impl Shell {
             work: Default::default(),
         });
         let text = console.text.clone();
-        text.lock().unwrap_or_else(|e| e.into_inner()).last_output = Some(started);
+        {
+            let mut text = text.lock().unwrap_or_else(|e| e.into_inner());
+            text.last_output = Some(started);
+            text.set_cols(live::terminal_cols());
+        }
         let project = dir.to_owned();
         let built_in = (argv.first().is_some_and(|a| a == "coop") && argv.get(1).is_some_and(|a| a == "build")).then(|| dir.to_string());
         std::thread::spawn(move || {
@@ -4428,14 +4495,17 @@ impl Shell {
         // What is hidden while a project is selected: (label, project, console or agent).
         let mut others: Vec<(String, String, StripTab)> = Vec::new();
 
-        let ask = line.as_ref().map(|project| {
+        // Another folder's setup page has no agent of its own, so the tab of the project behind
+        // it is hidden there unless its drawer is already open.
+        let ask = line.as_ref().filter(|_| self.setup.is_none() || self.agent_open.is_some()).map(|project| {
             let thread = self.project_threads.get(project);
             let open = self.agent_open.as_ref() == Some(project);
             // Every tab reads the same way: a mark for its state, an icon for its kind, its name.
             let state = thread.map_or(TabState::Idle, |t| TabState::of_thread(t));
-            let mark = tab_mark(state, 0.);
-            // The project is named only while every project shows. While the agent works, what it is at follows.
-            let name_of = if scoped.is_some() { "Super Agent".to_string() } else { format!("Super Agent · {project}") };
+            let mark = tab_mark(state);
+            // The project is named while every project shows, and beside another folder's setup,
+            // where the agent is not the page's own. While the agent works, what it is at follows.
+            let name_of = if scoped.is_some() && self.setup.is_none() { "Super Agent".to_string() } else { format!("Super Agent · {project}") };
             let (says, lit) = match thread {
                 Some(t) if t.busy() && !open => (
                     format!(
@@ -4508,7 +4578,7 @@ impl Shell {
                             .when(!menu, |d| d.tooltip(tip("Another project’s Super Agent")))
                             // Another project's agent that is answering, or has replied, shows here.
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
-                                Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s, 0.3))
+                                Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s))
                             }))
                             .child(icon(Glyph::OpensBelow, theme::ICON_XS, theme::muted()))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -4649,7 +4719,7 @@ impl Shell {
                         (_, _, true) => "This task’s agent replied. Opens the task at its conversation.",
                         _ => "This task’s agent waits for your next message. Opens the task at its conversation.",
                     }))
-                    .child(tab_mark(state, i as f32 * 0.29))
+                    .child(tab_mark(state))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { Glyph::Fork } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().type_sm().font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
                         TabState::Running => "working",
@@ -4721,7 +4791,7 @@ impl Shell {
                     .when(open, |d| d.bg(theme::wash_selected()))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip(if open { format!("{says}. Collapses its output.") } else { format!("{says}. Shows its output.") }))
-                    .child(tab_mark(state, i as f32 * 0.37))
+                    .child(tab_mark(state))
                     .child(icon(Glyph::Console, theme::ICON_SM, theme::muted()))
                     .child(
                         div()
@@ -4820,7 +4890,7 @@ impl Shell {
                 .text_color(theme::muted())
                 .gap(px(theme::SPACE_6))
                 .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
-                .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state, 0.2)))
+                .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state)))
                 .font_features(tnum())
                 .child(format!("+{} more", folded.len()))
                 .when(folded_failed > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {folded_failed} failed"))))
@@ -4829,7 +4899,7 @@ impl Shell {
                     d.child(gpui::deferred(
                         crate::pieces::menu_card("menu-strip-more", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.).children(
                             folded.into_iter().enumerate().map(|(i, (label, project, tab, state))| {
-                                let mark = Some(tab_mark(state, i as f32 * 0.31).into_any_element());
+                                let mark = Some(tab_mark(state).into_any_element());
                                 let note = match state {
                                     TabState::Failed => Some("failed".to_string()),
                                     TabState::Running => Some("running".to_string()),
@@ -4876,7 +4946,7 @@ impl Shell {
                 .type_sm()
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
-                .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(theme::ICON_XS)).flex_none()))
+                .when(at_work, |d| d.child(crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)).flex_none()))
                 .font_features(tnum())
                 .child(format!("+{} in other projects", others.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
@@ -4957,16 +5027,43 @@ impl Shell {
         cx.notify();
     }
 
+    /// The per-frame work `COOP_GUI_PERF` times with the frame.
+    pub fn perf_tick(&mut self, cx: &mut Context<Self>) {
+        self.sync_console(cx);
+    }
+
     /// Copies what the console printed into the text a person selects from: its last 800 lines.
+    /// New output is drawn 30 times a second, see `frame_interval`.
     fn sync_console(&mut self, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else { return };
         Self::feed_op(&console);
         let (shown, spans) = {
-            let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+            let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+            // The command's terminal is as wide as the panel: a table or a progress line it
+            // draws fits the rows the panel has.
+            let fits = self.console_text.read(cx).columns();
+            if fits != 0
+                && text.exit.is_none()
+                && let Some(keys) = console.keys.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            {
+                let cols = live::panel_cols(fits);
+                if cols != text.cols() {
+                    live::resize_terminal(keys, cols);
+                    text.set_cols(cols);
+                }
+            }
             let scroll = self.scroll_on("console-output", &self.console_scroll);
+            // A command that prints faster than anyone reads, such as a verbose build, replaces
+            // every line in view at each frame: such a burst is shown ten times a second.
+            let (at, lines) = self.console_synced.get();
+            let burst = text.completed.wrapping_sub(lines) >= CONSOLE_BURST && at.elapsed() < CONSOLE_BURST_GAP;
+            if burst && text.exit.is_none() && self.console_seen.get() != usize::MAX {
+                return;
+            }
             if !scroll.follow(0, text.completed, &self.console_text, cx) || self.console_seen.replace(text.revision) == text.revision {
                 return;
             }
+            self.console_synced.set((std::time::Instant::now(), text.completed));
             // A repaint can change the wrapped height without appending a line.
             self.console_scroll.scroll_to_bottom();
             let (mut shown, mut spans) = (String::new(), Vec::new());
@@ -5030,7 +5127,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
+                .child(crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)))
                 .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
             None if console.follows => div().flex_none(),
             None => div()
@@ -5038,7 +5135,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
+                .child(crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)))
                 .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
             Some(0) => status(
                 match console.title.as_str() {
@@ -5900,9 +5997,9 @@ impl Shell {
     /// tmp/attachments, which coop removes when the task is done. The project conversation's is
     /// the project's .agent/tmp/attachments, where the window's daily cleanup removes a file older
     /// than a week that no saved conversation or draft names. A fork's goes with its checkout.
-    fn message_folder(&self, to: u8) -> Option<(String, String)> {
+    pub(crate) fn message_folder(&self, to: u8) -> Option<(String, String)> {
         // A task can be handed over to its fork agent. Use the checkout reported
-        // by Coop, including a fork whose location differs from the usual sibling.
+        // by co:op, including a fork whose location differs from the usual sibling.
         let fork = match to {
             2 => {
                 let Some(Landing::Fork { project, name }) = &self.landing else { return None };
@@ -7254,7 +7351,7 @@ impl Shell {
                                         }))
                                         .px(px(theme::PAGE_GUTTER))
                                         .pb(px(theme::SPACE_8))
-                                        .child(views::tasks::said(self, w, &thread, false, cx))
+                                        .child(views::tasks::said(self, w, &thread, false, &self.agent_input, cx))
                                         .scrolled(&self.scroll("agent-thread")),
                                     )
                                 )
@@ -7276,7 +7373,8 @@ impl Shell {
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).pt(px(theme::SPACE_6)).child(
                                     div().w_full().max_w(px(900.)).mx_auto().children(views::tasks::queued(self, to, cx)).child({
                                         let stop = project.clone();
-                                        crate::pieces::message_box(
+                                        let list = suggest_list(self, 1, cx);
+                                        div().relative().children(list).child(crate::pieces::message_box(
                                             self.agent_input.clone(),
                                             editing,
                                             thread.busy(),
@@ -7284,7 +7382,7 @@ impl Shell {
                                             "Type a message first.",
                                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_agent(cx)),
                                             cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.stop_agent(&stop, cx)),
-                                        )
+                                        ))
                                     }),
                                 )),
                         )
@@ -7460,10 +7558,11 @@ impl Shell {
         } else {
             col = col
                 .child(div().mx(px(theme::SPACE_16)).mt(px(theme::SPACE_8)).h(px(4.)).flex_none().flex().gap(px(theme::SPACE_2)).children(
-                    parts.iter().filter(|p| p.0 > 0).map(|(n, color, _)| {
-                        div().h_full().min_w(px(3.)).flex_basis(px(0.)).flex_grow(*n as f32).rounded(px(theme::RADIUS_2)).bg(*color)
+                    // Each part's share moves to its new size as a task changes state.
+                    parts.iter().map(|(n, color, part)| (eased(("tasks-bar", part), *n as f32, MOVE), color)).filter(|(share, _)| *share > 0.01).map(|(share, color)| {
+                        div().h_full().min_w(px(3.)).flex_basis(px(0.)).flex_grow(share).rounded(px(theme::RADIUS_2)).bg(*color)
                     }),
-                ))
+                ).child(opening_frames().absolute()))
                 .child(
                     div()
                         .id("agent-side-queue-counts")
@@ -7502,7 +7601,7 @@ impl Shell {
             let (name, id) = (project.to_string(), t.id.clone());
             let mark = match kind {
                 0 => icon(Glyph::Ticked, theme::ICON_SM, theme::success()).into_any_element(),
-                1 => charts::pulse(theme::working(), ix as f32 * 0.37).size(px(12.)).into_any_element(),
+                1 => charts::pulse(theme::working()).size(px(12.)).into_any_element(),
                 _ => div().size(px(8.)).m(px(2.)).rounded_full().border_1().border_color(theme::faint()).into_any_element(),
             };
             let figure = match (kind, at) {
@@ -7681,6 +7780,33 @@ impl Shell {
                 this.hover_link(&field, hover.0.clone(), cx)
             })
             .detach();
+            // Words selected in an agent's message can be replied to. A person's own message
+            // (`usize::MAX`) cannot.
+            if key.2 != usize::MAX {
+                cx.subscribe(&field, move |this, field, _: &crate::input::Picked, cx| {
+                    let holds = field.read(cx).has_selection();
+                    if holds && this.passage != Some(key) {
+                        // One selection at a time: the reader that held the last one lets go.
+                        if let Some((old, _)) = this.passage.and_then(|k| this.readers.borrow().get(&k).cloned()) {
+                            old.update(cx, |f, cx| f.drop_selection(cx));
+                        }
+                        // The composer is named again by the conversation that draws this message.
+                        (this.passage, *this.passage_box.borrow_mut()) = (Some(key), None);
+                        cx.notify();
+                    } else if !holds && this.passage == Some(key) {
+                        (this.passage, *this.passage_box.borrow_mut()) = (None, None);
+                        cx.notify();
+                    }
+                })
+                .detach();
+                cx.subscribe(&field, move |this, _, _: &crate::input::ReplyAsked, cx| {
+                    if this.passage == Some(key) {
+                        this.reply_asked.set(true);
+                        cx.notify();
+                    }
+                })
+                .detach();
+            }
             (field, usize::MAX)
         });
         let signature = signature.unwrap_or_else(|| {
@@ -7860,7 +7986,7 @@ impl Shell {
         if let Some(file) = target.strip_prefix("file:") {
             let (path, line) = file.rsplit_once(':').map(|(p, l)| (p, l.parse().unwrap_or(1))).unwrap_or((file, 1));
             let lower = path.to_lowercase();
-            if crate::markdown::is_image(path) {
+            if is_image(path) {
                 return self.open_lightbox(vec![path.to_string()], 0, cx);
             }
             // The link was checked when the message was drawn. The file may have become a link
@@ -8211,24 +8337,6 @@ impl Shell {
         };
         let sha = full.as_deref().unwrap_or(sha);
         let want = Landing::Commit { project: project.to_string(), sha: sha.to_string() };
-        // Old versions saved notes against Git's %h and the branch's short id.
-        // Only migrate a matching key in this project, and keep any newer draft.
-        let note = want.note_key();
-        if sha.len() >= 40 && !self.drafts.contains_key(&note) {
-            let prefix = format!("review\tcommit\t{project}\t");
-            let old = self
-                .drafts
-                .keys()
-                .filter_map(|key| key.strip_prefix(&prefix))
-                .filter(|short| short.len() >= 4 && sha.starts_with(short))
-                .max_by_key(|short| short.len());
-            if let Some(old) = old
-                && self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).commit_id(project, old) == Some(sha)
-                && let Some(draft) = self.drafts.remove(&format!("{prefix}{old}"))
-            {
-                self.drafts.insert(note, draft);
-            }
-        }
         // An unpushed commit belongs to its branch wherever it was opened from.
         let unpushed = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -8976,7 +9084,7 @@ impl Shell {
     pub(crate) fn screens_named(own: &str, about: &str, known: impl Fn(&str) -> bool) -> Vec<(String, String)> {
         let mut named: Vec<(String, String)> = Vec::new();
         for word in about.split_whitespace() {
-            let task = match word.split_once('/').filter(|(p, id)| !id.is_empty() && known(p)) {
+            let task = match word.rsplit_once('/').filter(|(p, id)| !id.is_empty() && known(p)) {
                 Some((p, id)) => (p.to_string(), id.to_string()),
                 None => (own.to_string(), word.to_string()),
             };
@@ -9348,7 +9456,7 @@ impl Shell {
         if folders.is_empty() {
             return self.say("Only a folder can be a project.", cx);
         }
-        // A folder Coop is set up in joins the list; any other opens its setup first.
+        // A folder co:op is set up in joins the list; any other opens its setup first.
         self.open_folders(folders, cx);
     }
 
@@ -9449,7 +9557,7 @@ impl Shell {
         if let Err(err) = fill_state_template(dir, id) {
             return self.warn(format!("Could not prepare this task for closing: {err}"), cx);
         }
-        self.run_quiet(dir.to_string(), force_close_argv(id), "Closed as it stands. Its log says what was open.".into(), cx);
+        self.run_quiet(dir.to_string(), force_close_argv(id), "Closed with open items. Its log lists them.".into(), cx);
     }
 
     // Status can arrive after selection, including when restoring the window.
@@ -10278,6 +10386,9 @@ impl Shell {
     }
 }
 
+/// How far back, in seconds, the Network row counts refused sites.
+const RECENT_BLOCKS: u64 = 15 * 60;
+
 impl Shell {
     fn rail(&self, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = views::needs::row_count(w, &w.needs_in(&self.scope).collect::<Vec<_>>());
@@ -10299,10 +10410,24 @@ impl Shell {
             // A row ends in a number, and in a bar split by kind where the split says something:
             // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
+            let mut refused = false;
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
                 Page::Network => {
                     let asks = views::network::pending_access(w, &self.scope).count();
+                    // With nothing to approve, the row counts the sites refused in the last
+                    // quarter of an hour: an agent is stopped by the filter right now.
+                    if asks == 0 {
+                        let since = std::time::SystemTime::now() - Duration::from_secs(RECENT_BLOCKS);
+                        let mut hosts: Vec<&str> =
+                            w.net.blocks.iter().filter(|e| !e.aside && e.at >= since && self.scope.has_run(&e.project, &e.run)).map(|e| e.host.as_str()).collect();
+                        hosts.sort_unstable();
+                        hosts.dedup();
+                        if !hosts.is_empty() {
+                            figure = hosts.len().to_string();
+                            refused = true;
+                        }
+                    }
                     (Vec::new(), asks as u32, true)
                 }
                 Page::Needs => (Vec::new(), waiting as u32, true),
@@ -10316,6 +10441,17 @@ impl Shell {
                         .flat_map(|p| p.forks.iter())
                         .filter(|f| f.needs_review())
                         .count();
+                    // With no fork to read, the row says what is not pushed yet: the next thing
+                    // this page is opened for. A worktree counts what its base lacks.
+                    let unpushed: usize = w
+                        .projects
+                        .iter()
+                        .filter(|p| self.scope.has_project(&p.name))
+                        .map(|p| p.branch.as_ref().map_or(0, |b| b.ahead.len()) + p.worktree.as_ref().map_or(0, |t| t.missing.len()))
+                        .sum();
+                    if waits == 0 && unpushed > 0 {
+                        figure = format!("↑{unpushed}");
+                    }
                     (Vec::new(), waits as u32, true)
                 }
                 Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).count() as u32, false),
@@ -10385,7 +10521,13 @@ impl Shell {
                             .type_xs()
                             .font_features(tnum())
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if warn { theme::attention() } else { theme::muted() })
+                            .text_color(if warn {
+                                theme::attention()
+                            } else if refused {
+                                theme::danger()
+                            } else {
+                                theme::muted()
+                            })
                             .child(figure.clone()),
                     )
                 })
@@ -10461,7 +10603,7 @@ impl Shell {
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
                     .child(rail_glyph(if running > 0 {
-                        charts::pulse(theme::working(), i as f32 * 0.23).size(px(theme::ICON_SM)).into_any_element()
+                        charts::pulse(theme::working()).size(px(theme::ICON_SM)).into_any_element()
                     } else {
                         div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element()
                     }))
@@ -10702,7 +10844,7 @@ impl Shell {
                                             .gap(px(theme::SPACE_8))
                                             .text_color(theme::muted())
                                             .type_base()
-                                            .child(crate::charts::pulse(theme::muted(), 0.0).size(px(theme::ICON_XS)))
+                                            .child(crate::charts::pulse(theme::muted()).size(px(theme::ICON_XS)))
                                             .child("Reading projects…"),
                                     );
                                 }
@@ -10934,10 +11076,27 @@ fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
     .size_0()
 }
 
+/// How long `Shell::render` took in all, in nanoseconds, and how many times it ran: read by the
+/// shot mode's COOP_GUI_PERF report.
+pub static RENDERED: (std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
+
+struct RenderTime(std::time::Instant);
+
+impl Drop for RenderTime {
+    fn drop(&mut self) {
+        RENDERED.0.fetch_add(self.0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        RENDERED.1.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _time = RenderTime(std::time::Instant::now());
         crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);
+        if self.reply_asked.take() {
+            self.reply_to_passage(window, cx);
+        }
         // Memory follows what is on screen, not how far the person scrolled: a thumbnail the last
         // frame did not draw lets go of its decoded picture. Its file stays, so showing it again
         // only decodes it.
@@ -10948,6 +11107,8 @@ impl Render for Shell {
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
         charts::set_still(self.still(cx));
+        charts::set_window_active(self.focused);
+        charts::set_figures_shown(matches!(self.page, Page::Overview | Page::Network | Page::Boxes));
         next_frame();
         if window.focused(cx).is_some() {
             self.drawer_escaped = false;
@@ -11200,7 +11361,8 @@ impl Render for Shell {
                         .bottom_0()
                         .left(px(RAIL))
                         .right(px(PANEL_WIDTH))
-                        .bg(theme::scrim())
+                        .bg(theme::scrim().opacity(opening("network-scrim", OPEN_PANEL))) // opacity: the page dims as the panel slides in
+                        .child(opening_frames().absolute())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clear_network_panel();
                             if let Some(session) = this.start_review.take() {
@@ -11590,7 +11752,7 @@ pub fn force_close_argv(id: &str) -> Vec<String> {
     ["/usr/bin/script", "-q", "/dev/null", "coop", "tasks", "done", id, "--force"].iter().map(|s| s.to_string()).collect()
 }
 
-// A diagnostic may quote project text. Only accept Coop's two host actions
+// A diagnostic may quote project text. Only accept co:op's two host actions
 // and the exact checkout prefix printed by box.CommandIn. Never invoke a shell.
 pub fn host_action(line: &str, origin: &str) -> Option<(String, Vec<String>)> {
     let line = line.trim();
@@ -11936,7 +12098,7 @@ pub(crate) fn read_docs(path: &str) -> TaskDocs {
     TaskDocs {
         task: without_template(&read("task.md")),
         state: read("state.md"),
-        // Coop writes decision.md under a comment of instructions: its first line is not the question.
+        // co:op writes decision.md under a comment of instructions: its first line is not the question.
         decision: without_comments(&read("decision.md")),
         log: log_entries(&read("log.md")),
         shots,
@@ -12054,9 +12216,9 @@ impl TabState {
 
 /// A tab's state by shape as well as color: a breathing ring at work, a filled cyan dot for an
 /// unread reply, a red alert for a failure, a faint dot otherwise.
-fn tab_mark(state: TabState, phase: f32) -> Div {
+fn tab_mark(state: TabState) -> Div {
     let mark = match state {
-        TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(theme::ICON_XS)).into_any_element(),
+        TabState::Running => crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)).into_any_element(),
         TabState::Failed => icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
         TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element(),

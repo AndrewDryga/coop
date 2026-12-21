@@ -33,6 +33,7 @@ mod setup;
 mod shelltool;
 mod shot_diff;
 mod start;
+mod suggest;
 mod theme;
 mod ui;
 mod updater;
@@ -66,6 +67,8 @@ actions!(
         GoNetwork,
         GoBoxes,
         GoAccounts,
+        PreviousPage,
+        NextPage,
         OpenProject,
         InstallCommand,
         AboutCoop,
@@ -172,7 +175,7 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-,", Settings, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
-        KeyBinding::new("cmd-k", QuickSwitch, None),
+        KeyBinding::new("cmd-p", QuickSwitch, None),
         KeyBinding::new("cmd-shift-u", NextUnviewed, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-n", NewTask, None),
@@ -184,13 +187,19 @@ fn window_keys() -> Vec<KeyBinding> {
         // Cmd and Return, so it also works from the answer field, where Return starts a new line.
         KeyBinding::new("cmd-enter", SendOrApprove, None),
         KeyBinding::new("cmd-o", OpenProject, None),
-        KeyBinding::new("alt-cmd-1", GoOverview, None),
-        KeyBinding::new("alt-cmd-2", GoNeeds, None),
-        KeyBinding::new("alt-cmd-3", GoTasks, None),
-        KeyBinding::new("alt-cmd-4", GoReview, None),
-        KeyBinding::new("alt-cmd-5", GoNetwork, None),
-        KeyBinding::new("alt-cmd-6", GoBoxes, None),
-        KeyBinding::new("alt-cmd-7", GoAccounts, None),
+        KeyBinding::new("ctrl-1", GoOverview, None),
+        KeyBinding::new("ctrl-2", GoNeeds, None),
+        KeyBinding::new("ctrl-3", GoTasks, None),
+        KeyBinding::new("ctrl-4", GoReview, None),
+        KeyBinding::new("ctrl-5", GoNetwork, None),
+        KeyBinding::new("ctrl-6", GoBoxes, None),
+        KeyBinding::new("ctrl-7", GoAccounts, None),
+        // Shift with [ arrives as "{" on some layouts and as shift-[ on others; the second form is
+        // bound last so the guide shows it.
+        KeyBinding::new("cmd-{", PreviousPage, None),
+        KeyBinding::new("cmd-}", NextPage, None),
+        KeyBinding::new("cmd-shift-[", PreviousPage, None),
+        KeyBinding::new("cmd-shift-]", NextPage, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-\\", ToggleList, None),
         KeyBinding::new("cmd-]", GoForward, None),
@@ -211,6 +220,39 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("up", LineUp, Some("Diff")),
         KeyBinding::new("down", LineDown, Some("Diff")),
         KeyBinding::new("enter", LineComment, Some("Diff")),
+    ]
+}
+
+/// What the palette can run besides opening something: each is an action the window already has,
+/// so its key, when it has one, is read from the keymap and shown beside it.
+pub fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
+    fn c(label: &'static str, action: impl Action) -> (&'static str, Box<dyn Action>) {
+        (label, Box::new(action))
+    }
+    vec![
+        c("New task", NewTask),
+        c("Ask the Super Agent", AskAgent),
+        c("Open the next thing that needs you", NextNeed),
+        c("Go to Overview", GoOverview),
+        c("Go to Needs you", GoNeeds),
+        c("Go to Tasks", GoTasks),
+        c("Go to Review", GoReview),
+        c("Go to Network", GoNetwork),
+        c("Go to Boxes", GoBoxes),
+        c("Go to Accounts", GoAccounts),
+        c("Go back", GoBack),
+        c("Go forward", GoForward),
+        c("Search this page", Find),
+        c("Hide or show the side list", ToggleList),
+        c("Add a project", OpenProject),
+        c("Refresh", Refresh),
+        c("Settings", Settings),
+        c("Keyboard shortcuts", Shortcuts),
+        c("Check for updates", CheckForUpdates),
+        c("Diagnostics", Diagnostics),
+        c("Show logs", ShowLogs),
+        c("Documentation", Documentation),
+        c("Report an issue", ReportIssue),
     ]
 }
 
@@ -239,8 +281,9 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                         Box::new(GoAccounts),
                     ],
                 ),
+                row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
-                row("Go to a project, fork, task or tab by typing", vec![Box::new(QuickSwitch)]),
+                row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
                 row("Super Agent", vec![Box::new(AskAgent)]),
                 row("The next thing that needs you", vec![Box::new(NextNeed)]),
             ],
@@ -395,7 +438,8 @@ mod key_tests {
     }
 
     /// A key without Cmd would fire while a text field has the cursor: only these move focus or
-    /// close, and a text field takes the ones it has a use for first. Return opens a chosen need
+    /// close, and a text field takes the ones it has a use for first. The page keys are Control
+    /// with a digit, which a text field has no use for. Return opens a chosen need
     /// only with no button or field focused, and otherwise goes on to them. The keys for daily
     /// actions carry Cmd and take no key the app or its text fields already had.
     #[test]
@@ -403,7 +447,9 @@ mod key_tests {
         let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down", "enter"];
         for binding in window_keys().iter().filter(|b| b.predicate().is_none()) {
             let cmd = binding.keystrokes().iter().all(|k| k.modifiers().platform);
-            assert!(cmd || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
+            // Control with a digit types nothing in a text field and is no editing key there.
+            let page = binding.keystrokes().iter().all(|k| k.modifiers().control && k.key().len() == 1 && k.key().as_bytes()[0].is_ascii_digit());
+            assert!(cmd || page || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
         }
         let all: Vec<KeyBinding> = window_keys().into_iter().chain(input::keys()).collect();
         for key in ["cmd-n", "cmd-shift-n", "cmd-r", "cmd-f", "cmd-m", "cmd-/", "cmd-enter", "cmd-w"] {
@@ -489,6 +535,21 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
         with_window(cx, |shell, window, cx| shell.open_step(window, cx))
     });
     cx.on_action(|_: &QuickSwitch, cx| with_window(cx, |shell, window, cx| shell.toggle_switcher(window, cx)));
+    for (action_by, by) in [(true, -1isize), (false, 1)] {
+        let step = move |cx: &mut App| {
+            with_shell(cx, move |shell, cx| {
+                const PAGES: [Page; 7] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Network, Page::Boxes, Page::Accounts];
+                if let Some(at) = PAGES.iter().position(|p| *p == shell.page).filter(|_| !shell.is_bare()) {
+                    shell.go(PAGES[(at as isize + by).rem_euclid(7) as usize], cx)
+                }
+            })
+        };
+        if action_by {
+            cx.on_action(move |_: &PreviousPage, cx| step(cx));
+        } else {
+            cx.on_action(move |_: &NextPage, cx| step(cx));
+        }
+    }
     go_on::<GoOverview>(cx, Page::Overview);
     go_on::<GoNeeds>(cx, Page::Needs);
     go_on::<GoTasks>(cx, Page::Tasks);
@@ -600,11 +661,12 @@ OPTIONS
                     the window, for real, and print what was printed
 
 KEYS
-  alt-cmd-1 to 7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
+  ctrl-1 to 7       Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the Super Agent
   cmd-,             settings
-  cmd-k             go to a project, fork, task or command tab by typing
+  cmd-shift-[ and ] the page before and the page after
+  cmd-p             go to anything or run a command by typing
   cmd-shift-u       next file in a checkout, next unviewed file or comment in a review
   Tab, Shift-Tab    move keyboard focus
   cmd-w, cmd-q      close the window and quit
@@ -1024,7 +1086,7 @@ fn main() {
             titlebar: Some(TitlebarOptions { title: Some("co:op".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }),
             window_min_size: Some(size(px(1180.), px(720.))),
             show: visible,
-            focus: visible,
+            focus: visible && (fps_report().is_none() || std::env::var_os("COOP_GUI_FPS_FRONT").is_some()),
             ..Default::default()
         };
         let (mode, page, shot, shot_after, open_task, selftest, scope, notify_test, answer_test) = (args.mode, args.page, args.shot.clone(), args.shot_after, args.open_task, args.selftest, args.scope.clone(), args.notify_test, args.answer_test.clone());
@@ -1035,6 +1097,7 @@ fn main() {
         let checks_available = mode == Mode::Live && options.show && !notify_test;
         let window = cx.open_window(options, move |window, cx| cx.new(|cx| {
             cx.observe_window_activation(window, |shell: &mut Shell, window, cx| {
+                shell.window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
                     cx.set_reduce_motion(reduce_motion());
                     shell.refresh_linked_pr(Duration::from_secs(5), cx);
@@ -1302,6 +1365,25 @@ fn main() {
                 let _ = window.update(cx, |shell, _, cx| shell.scope_by_name(&scope, cx));
             }
             let Some(path) = shot else {
+                // COOP_GUI_FPS=<seconds>: the window opens behind the others, prints how many times
+                // it built its page in each second, then quits. An idle window builds none.
+                if let Some(secs) = fps_report() {
+                    std::thread::spawn(move || {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        let mut last = ui::RENDERED.1.load(Relaxed);
+                        for _ in 0..secs {
+                            std::thread::sleep(Duration::from_secs(1));
+                            let now = ui::RENDERED.1.load(Relaxed);
+                            println!("fps: {}", now - last);
+                            last = now;
+                        }
+                        std::process::exit(0);
+                    });
+                    if std::env::var_os("COOP_GUI_FPS_FRONT").is_some() {
+                        cx.update(|cx| cx.activate(true));
+                    }
+                    return;
+                }
                 cx.update(|cx| cx.activate(true));
                 return;
             };
@@ -1313,7 +1395,7 @@ fn main() {
             // COOP_GUI_SETUP shows one stage of a first launch: welcome, first, stopped, connect, review, look, prepare, ready or add.
             #[cfg(feature = "shots")]
             if let Ok(stage) = std::env::var("COOP_GUI_SETUP") {
-                // "look" is the review stage reached by pressing Look at the files.
+                // "look" is the review stage reached by pressing Review the files.
                 let fixture = match stage.as_str() {
                     "look" => "review",
                     "instructions-look" => "instructions",
@@ -1495,7 +1577,10 @@ fn main() {
                                 let n = n.parse::<usize>().unwrap_or(0);
                                 for k in 1..=n {
                                     let fails = if how == "consoles-failed" && k == n.saturating_sub(1).max(1) { "; exit 2" } else { "" };
-                                    let argv = ["sh".to_string(), "-c".to_string(), format!("echo check {k}{fails}")];
+                                    // COOP_GUI_CONSOLE_CMD: what the last one runs, to draw a console
+                                    // full of real output and measure it.
+                                    let script = std::env::var("COOP_GUI_CONSOLE_CMD").ok().filter(|_| k == n).unwrap_or_else(|| format!("echo check {k}{fails}"));
+                                    let argv = ["sh".to_string(), "-c".to_string(), script];
                                     if let Some(c) = shell.start_console(&format!("Check {k} · atlas-api"), "/tmp", &argv, false, cx) {
                                         shell.show_console(c, cx);
                                     }
@@ -1708,6 +1793,13 @@ fn main() {
                                 if how == "long" {
                                     shell.attach_files(vec!["/tmp/before.png".into()], 1, cx);
                                     shell.agent_input.update(cx, |f, cx| f.insert("what about this one?", cx));
+                                }
+                                // "agent=file" and "agent=command": the list of files or commands open
+                                // over the message box, its second row picked.
+                                if let Some(text) = match how { "file" => Some("compare this with @lim"), "command" => Some("/"), _ => None } {
+                                    shell.agent_input.update(cx, |f, cx| f.insert(text, cx));
+                                    shell.suggest_open(1, cx);
+                                    shell.suggest_nudge(1, input::Nudge::Down, cx);
                                 }
                             }
                             // Several cards picked: "pick=todo" two todo tasks, "pick=mixed" one with an idea.
@@ -2683,11 +2775,11 @@ fn main() {
                 }
                 // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
                 // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step),
-                // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r", "cmd-w", "cmd-/",
+                // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-p", "cmd-r", "cmd-w", "cmd-/",
                 // "cmd-enter", "cmd-up" and "cmd-down" (the viewer's changes). Tab lights the focus ring for a picture.
                 if mode == Mode::Demo && kind == "key" {
                     let keys = [
-                        "tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r",
+                        "tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-p", "cmd-r",
                         "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down",
                     ];
                     let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
@@ -2781,6 +2873,28 @@ fn main() {
                 cx.update(|cx| cx.quit());
                 return;
             }
+            // COOP_GUI_PERF=<frames>: the page is drawn again that many times and the cost of one
+            // frame is printed: all of it, and the part that builds the page's elements.
+            if let Some(frames) = std::env::var("COOP_GUI_PERF").ok().and_then(|n| n.parse::<u32>().ok()).filter(|n| *n > 0) {
+                use std::sync::atomic::Ordering::Relaxed;
+                let mut times = Vec::new();
+                let built = (ui::RENDERED.0.load(Relaxed), ui::RENDERED.1.load(Relaxed));
+                for _ in 0..frames {
+                    let at = std::time::Instant::now();
+                    // What the frame loop does before a frame counts too: an open console copies
+                    // its new output into the text it draws.
+                    let _ = window.update(cx, |shell, _, cx| {
+                        shell.perf_tick(cx);
+                        cx.notify()
+                    });
+                    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+                    times.push(at.elapsed().as_secs_f64() * 1000.);
+                }
+                times.sort_by(|a, b| a.total_cmp(b));
+                let renders = (ui::RENDERED.1.load(Relaxed) - built.1).max(1);
+                let build = (ui::RENDERED.0.load(Relaxed) - built.0) as f64 / 1e6 / renders as f64;
+                println!("perf: frame {:.2} ms median, {:.2} ms worst of {frames}; building the page {build:.2} ms", times[times.len() / 2], times[times.len() - 1]);
+            }
             let result = cx.update_window(any, |_, window, cx| {
                 window.draw(cx).clear(cx);
                 capture(window)
@@ -2797,6 +2911,16 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Whether this run counts its frames (`COOP_GUI_FPS`). The sample data then moves only when it
+/// changes, as real data does, so the count is the one a real project gives.
+pub(crate) fn counting_frames() -> bool {
+    fps_report().is_some()
+}
+
+fn fps_report() -> Option<u32> {
+    std::env::var("COOP_GUI_FPS").ok().and_then(|s| s.parse().ok()).filter(|s| *s > 0)
 }
 
 /// What the open viewer still waits for: the one or two pictures it shows, their comparison, and

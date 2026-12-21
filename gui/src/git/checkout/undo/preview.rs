@@ -16,11 +16,7 @@ impl Undo {
         let (file, after) = info.files.get(index).context(STALE)?;
         ensure!(safe_path(&file.path) && file.selectable(), "Invalid saved path.");
         if info.hunk_line.is_some() {
-            let hunk = read_hunk(&self.folder, info)?;
-            if !hunk.preview.is_empty() {
-                return Ok(hunk.preview);
-            }
-            return legacy_hunk(dir, info, file, after, |text| hunk.work.restore(text));
+            return Ok(read_hunk(&self.folder, info)?.preview);
         }
 
         let work = self.folder.join("files");
@@ -30,7 +26,7 @@ impl Undo {
         let saved = File::open(&work)?;
         ensure!(fingerprint(&saved, &file.path, &file.status).ok() == file.fingerprint, "The saved file changed.");
         if info.partial.contains_key(&file.path) {
-            return legacy_hunk(dir, info, file, after, |_| Ok(String::from_utf8(contents(&saved, &file.path)?.0)?));
+            return picked_lines(dir, info, file, after, String::from_utf8(contents(&saved, &file.path)?.0)?);
         }
 
         // The saved working file may differ from both the commit and the
@@ -60,15 +56,9 @@ impl Undo {
     }
 }
 
-// Earlier receipts kept only the reverse edit or the whole previous file.
+// A discard of picked lines in several files keeps each whole previous file.
 // Compare against the exact remaining bytes, never against a subsequent edit.
-fn legacy_hunk(
-    dir: &str,
-    info: &Receipt,
-    file: &Change,
-    after: &[u8; 32],
-    restore: impl FnOnce(String) -> Result<String>,
-) -> Result<String> {
+fn picked_lines(dir: &str, info: &Receipt, file: &Change, after: &[u8; 32], previous: String) -> Result<String> {
     // A discarded last hunk leaves the index blob on disk. Its object ID
     // still identifies the right lines even if HEAD or the file has moved.
     let current = contents(&File::open(dir)?, &file.path).ok().filter(|(data, mode)| file_digest(data, *mode) == *after);
@@ -77,16 +67,16 @@ fn legacy_hunk(
     } else {
         let blob = info.partial.get(&file.path).and_then(|s| s.split_whitespace().nth(1)).context(STALE)?;
         ensure!(object_id(blob), "Invalid saved blob.");
-        let data = hunks::blob(dir, blob).context("The saved version is unavailable for this older discard.")?.into_bytes();
+        let data = hunks::blob(dir, blob).context("The saved version is unavailable for this discard.")?.into_bytes();
         ensure!(
             [0o100644, 0o100755].iter().any(|&mode| file_digest(&data, mode) == *after),
-            "The file changed since this older discard. Its exact lines are unavailable."
+            "The file changed since this discard. Its exact lines are unavailable."
         );
         data
     };
     let view = op_view(dir)?;
     fs::write(view.dir.join("remaining"), &data)?;
-    fs::write(view.dir.join("discarded"), restore(String::from_utf8(data)?)?)?;
+    fs::write(view.dir.join("discarded"), previous)?;
     let mut cmd = local(&view, PATCH_ARGS);
     cmd.current_dir(&view.dir).args(["--no-index", "--", "remaining", "discarded"]);
     let mut text = String::new();

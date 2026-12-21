@@ -19,9 +19,7 @@ use crate::model::*;
 /// opens gets a reader while it is open.
 const MAX_PROJECTS: usize = 40;
 
-// A development build can run beside an older CLI. Only a packaged app
-// always has the matching private reader.
-const STATUS: &str = if RELEASE { "__desktop-status" } else { "status" };
+const STATUS: &str = "__desktop-status";
 
 // ---- running commands ----
 
@@ -504,7 +502,7 @@ pub fn clone_repo(url: &str, into: &Path, made: Made, progress: &Mutex<String>, 
     }
 }
 
-fn text(v: &Value, key: &str) -> String {
+pub(crate) fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
@@ -517,11 +515,11 @@ fn number(v: &Value, key: &str) -> u64 {
     }
 }
 
-fn flag(v: &Value, key: &str) -> bool {
+pub(crate) fn flag(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
 }
 
@@ -533,6 +531,8 @@ struct Commit {
     at: SystemTime,
     subject: String,
     task: String,
+    /// The other tasks it names, after the first.
+    also: Vec<String>,
     files: u32,
     added: u32,
     removed: u32,
@@ -1018,6 +1018,7 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime, history: bo
         at: c.at,
         subject: c.subject.clone(),
         task: c.task.clone(),
+        also: c.also.clone(),
         files: c.files,
         added: c.added,
         removed: c.removed,
@@ -1064,10 +1065,20 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime, history: bo
 
 /// What waits for a person in the projects: hand-offs, open questions, forks to review,
 /// approvals and signatures.
+/// Since when a blocked task waits for its answer: the start of its open blocked period, else its
+/// standing's, else when the task last changed.
+fn asked_since(t: &Task) -> Option<SystemTime> {
+    let open = t.more.blocked_periods.iter().rev().find(|b| b.until.is_none()).map(|b| b.since);
+    open.or(t.more.standing.as_ref().and_then(|s| s.since)).or(t.more.changed)
+}
+
 fn project_needs(parts: &Parts) -> Vec<Need> {
     let mut needs = Vec::new();
     for p in &parts.projects {
         for t in p.project.tasks.iter() {
+            // A question waits since the task was blocked. Its `updated:` header is older: a task
+            // made in July and blocked in December was listed as waiting since July.
+            let asked = asked_since(t);
             if let Some(reason) = &t.more.needs_host {
                 needs.push(Need {
                     kind: NeedKind::Host,
@@ -1093,7 +1104,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                     title: q.1.question.clone(),
                     project: p.project.name.clone(),
                     detail: format!("Question {} · {} of {} answered · {}", q.1.number, q.0.answered, q.0.total, if q.1.why.is_empty() { format!("Blocks: {}", t.title) } else { q.1.why.clone() }),
-                    since: t.more.changed,
+                    since: asked,
                     action: "Answer",
                     argv: vec!["coop".into(), "tasks".into(), "unblock".into(), t.id.clone(), "--question".into(), q.1.number.to_string(), "<your answer>".into()],
                     task: Some(t.id.clone()),
@@ -1115,7 +1126,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                     Some(d) => format!("{} · {detail}", d.label()),
                     None => detail,
                 },
-                since: t.more.changed,
+                since: asked,
                 action: "Answer",
                 argv: task_answer_command(&t.id, "<your answer>"),
                 task: Some(t.id.clone()),
@@ -1165,7 +1176,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                 kind: NeedKind::Unsigned,
                 title: "Commits wait for your signature".into(),
                 project: p.project.name.clone(),
-                // Coop does not record where a commit was made, so this claims no origin.
+                // co:op does not record where a commit was made, so this claims no origin.
                 detail: "Commits made in a box arrive unsigned".into(),
                 since: None,
                 action: "Sign",
@@ -1261,6 +1272,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
     if !matches!(change, Change::Auxiliary) || parts.built.as_ref().is_none_or(|b| b.until.is_some_and(|at| at <= now)) {
         let history = parts.built.is_none() || !matches!(change, Change::Status);
         parts.built = Some(build_projects(parts, w, now, history));
+        name_forks(&parts.projects);
     }
     let parts = &*parts;
     w.demo = false;
@@ -1754,7 +1766,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             .find(|p| p.project.path == run.path || p.project.forks.iter().any(|f| f.path == run.path))
             .map(|p| p.project.name.clone())
             .or_else(|| parts.runs.find(&run.record).map(|r| r.project.clone()))
-            .unwrap_or_else(|| Path::new(&run.path).file_name().unwrap_or_default().to_string_lossy().into_owned());
+            .unwrap_or_else(|| owner_of(&run.path, ""));
         let event = |at, host: &str, port, proto: &str, verdict, bytes, note: String, unnamed| NetEvent {
             aside: false,
             record: run.record.clone(),
@@ -1926,7 +1938,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             counts[3] += number(c, "done") as u32;
         }
     }
-    // Coop resolves a dependency across queues only when exactly one task matches.
+    // co:op resolves a dependency across queues only when exactly one task matches.
     // A waiting card names the task it waits for by that task's title.
     let (mut states, mut titles) = (HashMap::new(), HashMap::new());
     for task in list(v, "tasks") {
@@ -2057,7 +2069,7 @@ fn qualify_collisions(tasks: &mut [Task], backlog: &mut [Task]) -> HashSet<Strin
 
 fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs: &mut [Running]) {
     let collisions = qualify_collisions(tasks, backlog);
-    // Runs carry the bare id. Only Coop's validated execution binding can say
+    // Runs carry the bare id. Only co:op's validated execution binding can say
     // which of the identically named cards is actually being worked on.
     for t in list(status, "tasks").iter().filter(|t| t["id"].as_str().is_some_and(|id| collisions.contains(id))) {
         for execution in list(t, "executions") {
@@ -2211,7 +2223,7 @@ fn new_on_top(page: &[Commit], before: &[Commit]) -> Option<usize> {
 
 /// One header a commit: what it is and who wrote it. `count_changes` reads what it changed.
 fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option<Vec<Commit>> {
-    let format = "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x20)%x1f%at%x1f%an\
+    let format = "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Coop-Task,valueonly,separator=%x1d)%x1f%at%x1f%an\
                   %x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)";
     let mut args = vec!["log"];
     args.extend_from_slice(filter);
@@ -2230,7 +2242,10 @@ fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option
             sha: f[0].to_string(),
             at: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
             subject: f[2].to_string(),
-            task: f[3].trim().to_string(),
+            // A commit that names two tasks is listed under the first: joined, the two ids read
+            // as one task that does not exist. It is the closing commit of the others too.
+            task: f[3].split('\x1d').map(str::trim).find(|id| !id.is_empty()).unwrap_or("").to_string(),
+            also: f[3].split('\x1d').map(str::trim).filter(|id| !id.is_empty()).skip(1).map(String::from).collect(),
             files: 0,
             added: 0,
             removed: 0,
@@ -2248,6 +2263,9 @@ fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option
 
 /// The path after a rename, from numstat's "old => new" or "dir/{old => new}/file".
 fn renamed_to(file: &str) -> String {
+    // Git quotes a path with a tab, a quote or a byte outside ASCII: "caf\303\251".
+    let file = crate::model::git_path(file);
+    let file = file.as_str();
     if let (Some(open), Some(close)) = (file.find('{'), file.rfind('}'))
         && let Some((_, new)) = file.get(open + 1..close).and_then(|inner| inner.split_once(" => "))
     {
@@ -2264,19 +2282,27 @@ fn release_states(path: &str, head: &str, shas: &[String]) -> HashMap<String, Re
     if shas.is_empty() {
         return states;
     }
-    let mut args = vec!["name-rev", "--tags", "--name-only"];
+    // Only tags shaped like a release name one: a repository also tags its parts ("runner-v0.32.0"),
+    // and the earliest tag that held a commit was often one of those.
+    let mut args = vec!["name-rev", "--tags", "--refs=v[0-9]*.[0-9]*.[0-9]*", "--refs=[0-9]*.[0-9]*.[0-9]*", "--name-only"];
     args.extend(shas.iter().map(String::as_str));
     // One name a line, in the order asked: "v1.2.0~3", or "undefined" when no tag holds it.
     if let Some(names) = crate::git::read(path, &args) {
         for (sha, name) in shas.iter().zip(names.lines()) {
             let tag = name.trim().trim_start_matches("tags/").split(['~', '^']).next().unwrap_or("");
-            if !tag.is_empty() && tag != "undefined" {
+            if is_release(tag) {
                 states.insert(sha.clone(), Release::In(tag.to_string()));
             }
         }
     }
+    // A branch that follows no remote branch has pushed what any remote branch holds.
     let range = format!("@{{upstream}}..{head}");
-    if let Some(ahead) = crate::git::read(path, &["rev-list", &range, "--"]) {
+    let ahead = crate::git::read(path, &["rev-list", &range, "--"]).or_else(|| {
+        // With no remote branch at all there is nothing a commit could have been pushed to.
+        crate::git::read(path, &["for-each-ref", "--count=1", "refs/remotes"]).filter(|refs| !refs.trim().is_empty())?;
+        crate::git::read(path, &["rev-list", head, "--not", "--remotes", "--"])
+    });
+    if let Some(ahead) = ahead {
         let ahead: HashSet<&str> = ahead.lines().map(str::trim).collect();
         for sha in shas {
             let state = if ahead.contains(sha.as_str()) { Release::NotPushed } else { Release::Pushed };
@@ -2319,8 +2345,17 @@ fn release_tags(out: &str) -> Vec<(String, SystemTime, String)> {
         let Ok(secs) = at.trim().parse::<u64>() else { continue };
         tags.push((name.to_string(), SystemTime::UNIX_EPOCH + Duration::from_secs(secs), commit.to_string()));
     }
-    tags.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    // Tags cut in the same second are in version order: as text, v0.15.0 came before v0.9.0.
+    tags.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| version_order(&a.0).cmp(&version_order(&b.0))).then_with(|| a.0.cmp(&b.0)));
     tags
+}
+
+/// A release name's place among others: its three numbers, then a prerelease before the release.
+fn version_order(name: &str) -> (Vec<u64>, bool) {
+    let name = name.strip_prefix('v').unwrap_or(name);
+    let rest = name.split_once('+').map_or(name, |(r, _)| r);
+    let (core, pre) = rest.split_once('-').map_or((rest, None), |(c, p)| (c, Some(p)));
+    (core.split('.').map(|n| n.parse().unwrap_or(0)).collect(), pre.is_none())
 }
 
 /// The commits in `from..to`, or all of `to` with no release before it, and the distinct
@@ -2393,12 +2428,43 @@ impl Releases {
 
 /// The main branch: the target of origin/HEAD, else the local main, else master.
 fn main_branch(path: &str) -> Option<String> {
-    let wanted = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"];
+    let wanted = ["refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"];
     let out = crate::git::read(path, &[&["for-each-ref", "--format=%(refname) %(symref)"][..], &wanted].concat())?;
-    let refs: Vec<(&str, &str)> = out.lines().map(|l| l.split_once(' ').unwrap_or((l, ""))).collect();
+    main_of(&out, || cloned_from_folder(path))
+}
+
+/// Whether the repository at `path` was cloned from a folder on this Mac: its origin is a path,
+/// or it borrows another repository's objects. Such a clone's origin can be pointed at the real
+/// remote afterwards, and the borrowed objects still say where it came from.
+fn cloned_from_folder(path: &str) -> bool {
+    let url = crate::git::read(path, &["config", "--get", "remote.origin.url"]).unwrap_or_default();
+    if is_folder_url(&url) {
+        return true;
+    }
+    let Some(borrowed) = crate::git::read(path, &["rev-parse", "--git-path", "objects/info/alternates"]) else { return false };
+    std::fs::metadata(Path::new(path).join(borrowed.trim())).is_ok_and(|m| m.len() > 0)
+}
+
+fn is_folder_url(url: &str) -> bool {
+    let url = url.trim();
+    url.starts_with('/') || url.starts_with("file://") || url.starts_with('.')
+}
+
+/// `main_branch` from its `for-each-ref` output. `from_folder` is asked only when it decides.
+fn main_of(refs: &str, from_folder: impl FnOnce() -> bool) -> Option<String> {
+    let refs: Vec<(&str, &str)> = refs.lines().map(|l| l.split_once(' ').unwrap_or((l, ""))).collect();
     let origin = refs.iter().find(|r| r.0 == "refs/remotes/origin/HEAD").and_then(|r| r.1.strip_prefix("refs/remotes/origin/"));
-    let local = ["main", "master"].into_iter().find(|b| refs.iter().any(|r| r.0.strip_prefix("refs/heads/") == Some(b)));
-    origin.or(local).map(String::from)
+    let named = |prefix: &str| ["main", "master"].into_iter().find(|b| refs.iter().any(|r| r.0.strip_prefix(prefix) == Some(b)));
+    // A clone made from a folder on this Mac takes that folder's checked-out branch as the
+    // remote's HEAD, whatever branch it was. The remote's own main is the main branch there.
+    if let (Some(head), Some(main)) = (origin, named("refs/remotes/origin/"))
+        && head != "main"
+        && head != "master"
+        && from_folder()
+    {
+        return Some(main.to_string());
+    }
+    origin.or(named("refs/heads/")).map(String::from)
 }
 
 /// Each commit's patch id, from one `git log -p` piped into `git patch-id --stable`. A commit
@@ -2491,13 +2557,28 @@ impl Landings {
                 moves.iter().position(|m| m.2 >= cutoff).unwrap_or(moves.len()).max(1)
             }
         };
+        let parents_out: String;
         let mut changes: Vec<(u64, Vec<String>, Vec<String>)> = Vec::new();
+        // A move with one of these reasons adds one commit on the move before it, unless a tool
+        // wrote the reason itself: a re-sign rewrites hundreds of commits under "commit:". So the
+        // new commit's parents are read, in one call, and the reason is trusted only when the
+        // move before is one of them.
+        let one = ["commit:", "commit (initial):", "commit (cherry-pick):", "cherry-pick:"];
+        let single: Vec<&str> = (from..moves.len()).filter(|k| one.iter().any(|r| moves[*k].3.starts_with(r))).map(|k| moves[k].1).collect();
+        let parents: HashMap<&str, Vec<&str>> = if single.is_empty() {
+            HashMap::new()
+        } else {
+            let mut args = vec!["rev-list", "--no-walk=unsorted", "--parents"];
+            args.extend(&single);
+            args.push("--");
+            parents_out = crate::git::read(path, &args).unwrap_or_default();
+            parents_out.lines().filter_map(|l| l.split_once(' ').or(Some((l, "")))).map(|(sha, rest)| (sha, rest.split(' ').collect())).collect()
+        };
         for k in from..moves.len() {
             let ((_, before, ..), (_, sha, at, reason)) = (moves[k - 1], moves[k]);
-            let one = ["commit:", "commit (initial):", "commit (cherry-pick):", "cherry-pick:"];
             let (added, removed) = if reason.starts_with("commit (amend):") {
                 (vec![sha.to_string()], vec![before.to_string()])
-            } else if one.iter().any(|r| reason.starts_with(r)) {
+            } else if one.iter().any(|r| reason.starts_with(r)) && parents.get(sha).is_some_and(|p| p.contains(&before)) {
                 (vec![sha.to_string()], Vec::new())
             } else if sha == before {
                 continue;
@@ -2547,8 +2628,11 @@ impl Landings {
         let off: HashSet<String> = if branch == main {
             HashSet::new()
         } else {
-            let range = format!("{main}..HEAD");
-            let Some(out) = crate::git::read(path, &["rev-list", "--since=15 days ago", &range, "--"]) else { return HashMap::new() };
+            // On main when the local branch or the remote's has it: a local main that was not
+            // pulled left merged pull requests reading "not on main". A clone can lack either ref.
+            let remote = main.replacen("refs/heads/", "refs/remotes/origin/", 1);
+            let args = ["rev-list", "--since=15 days ago", "--ignore-missing", "HEAD", "--not", &main, &remote, "--"];
+            let Some(out) = crate::git::read(path, &args) else { return HashMap::new() };
             out.lines().map(|l| l.trim().to_string()).collect()
         };
         let name = branch.strip_prefix("refs/heads/").unwrap_or("");
@@ -2737,9 +2821,32 @@ fn remotes(path: &str) -> Vec<(String, String)> {
 // Patch comparisons omit merge commits and equivalent changes. Resolve
 // the upstream itself for Actions, even with local commits waiting to push.
 fn worktree_upstream(path: &str) -> Option<(String, String)> {
-    let refs = crate::git::read(path, &["rev-parse", "--revs-only", "@{upstream}", "--symbolic-full-name", "@{upstream}", "--"])?;
-    let (sha, name) = refs.trim_end().split_once('\n')?;
-    Some((name.strip_prefix("refs/remotes/")?.to_owned(), sha.to_owned()))
+    let live = crate::git::read(path, &["rev-parse", "--revs-only", "@{upstream}", "--symbolic-full-name", "@{upstream}", "--"]).and_then(|refs| {
+        let (sha, name) = refs.trim_end().split_once('\n')?;
+        Some((name.strip_prefix("refs/remotes/")?.to_owned(), sha.to_owned()))
+    });
+    live.or_else(|| {
+        // The branch's upstream is set, but its remote branch is gone: deleted after a merge and
+        // pruned. The pull request is then looked up by the branch the checkout was following.
+        let head = crate::git::read(path, &["symbolic-ref", "--quiet", "HEAD"])?;
+        let format = "--format=%(upstream:remotename)%0a%(upstream:remoteref)%0a%(objectname)";
+        gone_upstream(&crate::git::read(path, &["for-each-ref", format, head.trim()])?)
+    })
+}
+
+/// The branch a checkout follows by its settings, and the checkout's own tip, from
+/// `for-each-ref`'s remote name, remote ref and commit: only a branch of origin. The tip stands
+/// for the remote branch's last commit, so a pull request is taken for this checkout's only when
+/// GitHub says it ended at this very commit.
+fn gone_upstream(out: &str) -> Option<(String, String)> {
+    let mut lines = out.lines();
+    let (remote, branch, tip) = (lines.next()?, lines.next()?.strip_prefix("refs/heads/")?, lines.next()?);
+    // One branch only: a HEAD written by hand as a pattern would list several.
+    if lines.next().is_some() {
+        return None;
+    }
+    let sha = tip.len() == 40 && tip.bytes().all(|b| b.is_ascii_hexdigit());
+    (remote == "origin" && !branch.is_empty() && sha).then(|| (format!("origin/{branch}"), tip.to_string()))
 }
 
 fn read_worktree(live: &Live, path: &str) {
@@ -2853,16 +2960,128 @@ pub fn more_history(path: &str) {
     });
 }
 
-fn project_name(path: &str) -> String {
+fn bare_name(path: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
+/// The folders the window knows, each with the name of the project it belongs to: a listed
+/// project's own folder (`names`) and its forks' folders (`forks`). A project's name is its
+/// identity everywhere in the window, so two folders never share one.
+#[derive(Default)]
+struct Owners {
+    names: HashMap<String, String>,
+    forks: HashMap<String, String>,
+    /// Every name given to a folder since the app started, by folder. A name stays with its
+    /// folder while the app runs, and no other folder gets it, even after the first one left the
+    /// list: conversations, drafts and open reviews are kept by project name, so a name that
+    /// moved to another folder would send a message or a discard to the wrong project.
+    given: HashMap<String, String>,
+}
+
+static OWNERS: Mutex<Option<Owners>> = Mutex::new(None);
+
+/// The name the window gives a listed project's folder: its last part, or with a parent folder
+/// in front when an earlier folder of the list has that name already.
+fn project_name(path: &str) -> String {
+    let owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    owners.as_ref().and_then(|o| o.names.get(path)).cloned().unwrap_or_else(|| bare_name(path))
+}
+
+/// One name for each folder, in the order given: the folder's last part, then with one parent in
+/// front ("os/protectorate"), then two, then the whole path. The first folder keeps the short name.
+#[cfg(test)]
+fn unique_names(paths: &[String]) -> HashMap<String, String> {
+    kept_names(paths, &mut HashMap::new())
+}
+
+/// `unique_names` that keeps every name in `given` with its folder and gives none of them to
+/// another folder; the names it makes are added to `given`.
+fn kept_names(paths: &[String], given: &mut HashMap<String, String>) -> HashMap<String, String> {
+    let mut taken: HashSet<String> = given.values().cloned().collect();
+    let mut names = HashMap::new();
+    for path in paths {
+        let name = given.get(path).cloned().unwrap_or_else(|| {
+            let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+            (1..=3)
+                .map(|n| parts[parts.len().saturating_sub(n)..].join("/"))
+                .find(|n| !n.is_empty() && !taken.contains(n))
+                .unwrap_or_else(|| path.clone())
+        });
+        taken.insert(name.clone());
+        given.insert(path.clone(), name.clone());
+        names.insert(path.clone(), name);
+    }
+    names
+}
+
+/// The project a recorded folder belongs to: the listed project with that folder, or the one
+/// whose fork it is. Any other folder gets a label no listed project has, so a run of a temporary
+/// checkout named like a project is never listed under that project.
+fn owner_label(owners: &Owners, path: &str, recorded: &str) -> String {
+    if let Some(name) = owners.names.get(path).or_else(|| owners.forks.get(path)) {
+        return name.clone();
+    }
+    let said = if recorded.is_empty() { bare_name(path) } else { recorded.to_string() };
+    if !owners.names.values().any(|n| *n == said) {
+        return said;
+    }
+    if path.is_empty() {
+        // A record with a listed project's name and no folder: it is not known to be that project's.
+        return format!("{said} (unknown folder)");
+    }
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let two = parts[parts.len().saturating_sub(2)..].join("/");
+    if owners.names.values().any(|n| *n == two) { path.to_string() } else { two }
+}
+
+fn owner_of(path: &str, recorded: &str) -> String {
+    let owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    match owners.as_ref() {
+        Some(owners) => owner_label(owners, path, recorded),
+        None if recorded.is_empty() => bare_name(path),
+        None => recorded.to_string(),
+    }
+}
+
+/// Set when the list of projects or of their forks changed: recorded runs are then listed again,
+/// since each was given its project by folder.
+static OWNERS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Names the listed folders. The saved order decides which of two same-named folders gets the
+/// short name when the app starts; a folder not in it yet comes after. Once given, a name stays
+/// with its folder until the app quits (`Owners::given`), whatever is dragged, hidden or removed.
+fn name_projects(wanted: &[String], order: &[String]) {
+    let place: HashMap<&str, usize> = order.iter().enumerate().map(|(i, o)| (o.as_str(), i)).collect();
+    let mut sorted: Vec<String> = wanted.to_vec();
+    sorted.sort_by(|a, b| (place.get(a.as_str()).copied().unwrap_or(usize::MAX), a).cmp(&(place.get(b.as_str()).copied().unwrap_or(usize::MAX), b)));
+    let mut owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    let owners = owners.get_or_insert_with(Owners::default);
+    let names = kept_names(&sorted, &mut owners.given);
+    if owners.names != names {
+        owners.names = names;
+        OWNERS_CHANGED.store(true, Ordering::Release);
+    }
+}
+
+/// Keeps which project each fork's folder belongs to.
+fn name_forks(projects: &[ProjectPart]) {
+    let forks: HashMap<String, String> = projects
+        .iter()
+        .flat_map(|p| p.project.forks.iter().filter(|f| !f.path.is_empty()).map(|f| (f.path.clone(), p.project.name.clone())))
+        .collect();
+    let mut owners = OWNERS.lock().unwrap_or_else(|e| e.into_inner());
+    let owners = owners.get_or_insert_with(Owners::default);
+    if owners.forks != forks {
+        owners.forks = forks;
+        OWNERS_CHANGED.store(true, Ordering::Release);
+    }
 }
 
 /// Every project the list shows, in the order it was dragged into, from the ones coop was run in
 /// (the one used last first) and the ones added by hand, and the ones among them that get a git
 /// reader: every project added by hand, every one with a box running and the folders `opened`,
 /// then the rest by when coop last ran in them, up to `MAX_PROJECTS`. Two folders with one name
-/// would be told apart nowhere: the one first in the saved order is kept, the same one after every
-/// start.
+/// are both listed: `name_projects` gives the later one its parent folder in front.
 fn pick_projects(
     known: &[String],
     added: &[String],
@@ -2875,10 +3094,10 @@ fn pick_projects(
     let place: HashMap<&str, usize> = order.iter().enumerate().map(|(i, o)| (o.as_str(), i)).collect();
     let mut candidates: Vec<&String> = known.iter().chain(added).collect();
     candidates.sort_by_key(|c| place.get(c.as_str()).copied().unwrap_or(usize::MAX));
-    let mut names = HashSet::new();
+    let mut seen = HashSet::new();
     let mut all: Vec<&String> = Vec::new();
     for path in candidates {
-        if !hidden.contains(path) && exists(path) && names.insert(project_name(path)) {
+        if !hidden.contains(path) && exists(path) && seen.insert(path) {
             all.push(path);
         }
     }
@@ -2952,6 +3171,7 @@ fn projects_loop(live: Arc<Live>) {
                 let (added, hidden) = chosen();
                 let order = order();
                 let (wanted, read) = pick_projects(&known, &added, &running, &hidden, &order, &opened, |p| Path::new(p).is_dir());
+                name_projects(&wanted, &order);
                 let named: HashSet<&String> = order.iter().collect();
                 if wanted.iter().any(|w| !named.contains(w)) {
                     let listed: HashSet<&String> = wanted.iter().collect();
@@ -2961,6 +3181,7 @@ fn projects_loop(live: Arc<Live>) {
                 }
                 (wanted, read)
             } else {
+                name_projects(&parts.fixed_paths, &parts.fixed_paths);
                 (parts.fixed_paths.clone(), parts.fixed_paths.iter().cloned().collect())
             }
         };
@@ -2975,6 +3196,14 @@ fn projects_loop(live: Arc<Live>) {
             live.update(|parts| {
                 let listed: HashSet<&String> = wanted.iter().collect();
                 parts.projects.retain(|p| listed.contains(&p.project.path));
+                // A folder keeps its name while it is listed, unless the folder that had the
+                // short name left the list.
+                for p in &mut parts.projects {
+                    let name = project_name(&p.project.path);
+                    if p.project.name != name {
+                        p.project.name = name;
+                    }
+                }
                 for (path, (worktree_of, copy_of)) in fresh.iter().zip(worktrees) {
                     parts.projects.push(ProjectPart {
                         project: Project {
@@ -3049,11 +3278,6 @@ fn projects_loop(live: Arc<Live>) {
                 for &(agent, host) in PROVIDER_HOSTS {
                     let matches = match &allowed {
                         Some(hosts) => hosts.iter().any(|h| h == host),
-                        // Development builds may use an older CLI from PATH.
-                        None if !RELEASE => live
-                            .coop(&["net", "check", host, "--json"], Some(&path))
-                            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                            .is_some_and(|v| flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty()),
                         None => return,
                     };
                     if matches {
@@ -3077,8 +3301,13 @@ fn projects_loop(live: Arc<Live>) {
 impl Record {
     fn traffic(&self) -> String {
         let data = self.totals.bytes_label();
-        let blocked = format!("{} blocked", self.refusals.events.len());
-        format!("{} connections · {data} transferred · {blocked}", self.totals.connections_label())
+        let blocked = crate::model::blocked_label(self.refusals.events.len(), self.refusals.packets);
+        // Connections co:op could not tie to a rule are named apart, so the two counts add up.
+        let apart = match self.conns.iter().filter(|c| !c.attributed).count() {
+            0 => String::new(),
+            n => format!(" ({} not attributed)", fmt_count(n as u64)),
+        };
+        format!("{} connections{apart} · {data} transferred · {blocked}", self.totals.connections_label())
     }
 }
 
@@ -3153,6 +3382,11 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
             recv: number(c, "received_bytes"),
             at: parse_time(&text(c, "started_at")).or_else(|| parse_time(&text(c, "observed_at"))),
         });
+    }
+    // The proxy's counter and the listed rows count different things (run f982422e: 0 above 94
+    // rows). The record shows one figure: the larger, which is never less than what it lists.
+    if !r.conns.is_empty() {
+        r.totals.connections = Some(r.totals.connections.unwrap_or(0).max(r.conns.len() as u64));
     }
     r.refusals.events = list(observed, "denials").iter().map(parse_refusal).collect();
     Some(r)
@@ -3347,7 +3581,7 @@ pub fn blocked_history() -> Option<BlockedHistory> {
     let mut sources = Vec::new();
     for row in data["runs"].as_array()? {
         let dir = text(row, "project");
-        let project = Path::new(&dir).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let project = owner_of(&dir, "");
         let record = text(row, "id");
         sources.push(NetSource {
             agent: text(row, "agent"),
@@ -3482,7 +3716,8 @@ fn network_runs(v: &Value) -> (NetRuns, HashMap<String, String>) {
         runs.push(NetRun {
             id,
             ssh_only,
-            project: text(row, "project_name"),
+            // By folder: a run of another checkout with a project's folder name is not its run.
+            project: owner_of(&text(row, "project_path"), &text(row, "project_name")),
             started: parse_time(&text(row, "started_at")).unwrap_or_else(SystemTime::now),
             live,
         });
@@ -3493,6 +3728,7 @@ fn network_runs(v: &Value) -> (NetRuns, HashMap<String, String>) {
 fn network_loop(live: Arc<Live>) {
     let index = coop_state_dir().join("network/run-index.json");
     let mut seen_mtime = u128::MAX;
+    let mut seen_boxes = String::new();
     let mut listed_at: Option<Instant> = None;
     loop {
         if !live.shared.is_active() {
@@ -3503,10 +3739,25 @@ fn network_loop(live: Arc<Live>) {
         // would reread every retained run on each tick. The index changes on new
         // runs, watch() follows live ones, and the periodic read covers missed updates.
         let m = mtime(&index);
-        let any_live = live.parts.lock().unwrap_or_else(|e| e.into_inner()).runs.live().next().is_some();
-        let due = listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if any_live { 10 } else { 45 }));
-        if m != seen_mtime || due {
+        // The listing reads every record coop keeps, about a second of CPU with a few thousand, so
+        // it is asked for when something says it changed: the index (a new run) or the set of
+        // records the running boxes name (one started or ended). The timed read is only the net
+        // under those, and it was the app's largest cost at one read every ten seconds.
+        let (any_live, boxes) = {
+            let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+            let mut boxes: Vec<&str> = parts.net_box.keys().map(String::as_str).collect();
+            boxes.sort_unstable();
+            (parts.runs.live().next().is_some(), boxes.join(" "))
+        };
+        let every = match (any_live, crate::charts::window_active()) {
+            (true, true) => 60,
+            (true, false) => 180,
+            (false, _) => 120,
+        };
+        let due = listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(every));
+        if m != seen_mtime || boxes != seen_boxes || due || OWNERS_CHANGED.swap(false, Ordering::AcqRel) {
             seen_mtime = m;
+            seen_boxes = boxes;
             if let Some(v) =
                 live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
             {
@@ -4158,7 +4409,32 @@ fn apple_rows(cli: &Path, stats: bool) -> Option<Vec<Value>> {
     serde_json::from_str(&run(cli, args, None)?).ok()
 }
 
+/// The labels read from a Docker container. Docker prints all of a container's labels as one
+/// text joined by commas, and a real value holds commas (Compose's `depends_on`), so a value could
+/// read as a second label: `note=x,coop.execution=…` would make a stranger's container one coop
+/// started. Each of these is asked for by name instead.
+const DOCKER_LABELS: [&str; 10] = [
+    "coop",
+    "coop.execution",
+    "coop.filesystem.parent",
+    "coop.filesystem.role",
+    "coop.network.role",
+    "coop.network.run",
+    "coop.serves",
+    "com.docker.compose.project",
+    "com.docker.compose.project.working_dir",
+    "com.docker.compose.service",
+];
+
+/// One line per container: its row, a tab, then `DOCKER_LABELS` as a JSON object. JSON writes a
+/// tab inside a text as `\t`, so the tab between the two is the only one.
+fn docker_ps_format() -> String {
+    let labels: Vec<String> = DOCKER_LABELS.iter().map(|key| format!("\"{key}\":{{{{json (.Label \"{key}\")}}}}")).collect(); // text: a Go template, not a sentence
+    format!("{{{{json .}}}}\t{{{}}}", labels.join(","))
+}
+
 fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<Value>> {
+    let format = docker_ps_format();
     let args = if let Some(known) = stats {
         // Unqualified stats makes Docker collect metrics for every container on the Mac.
         if known.is_empty() {
@@ -4168,7 +4444,7 @@ fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<
         args.extend(known.keys().map(String::as_str));
         args
     } else {
-        vec!["ps", "--no-trunc", "--format", "{{json .}}"]
+        vec!["ps", "--no-trunc", "--format", &format]
     };
     let lines = run(cli, &args, None)?;
     if stats.is_some() {
@@ -4179,7 +4455,16 @@ fn docker_rows(cli: &Path, stats: Option<&HashMap<String, Seen>>) -> Option<Vec<
 }
 
 fn docker_inventory(lines: &str) -> Option<Vec<Value>> {
-    lines.lines().filter(|s| !s.trim().is_empty()).map(|s| serde_json::from_str(s).ok()).collect()
+    lines
+        .lines()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            let (row, labels) = s.split_once('\t').unwrap_or((s, "{}"));
+            let mut row: Value = serde_json::from_str(row).ok()?;
+            row["ExactLabels"] = serde_json::from_str(labels).ok()?;
+            Some(row)
+        })
+        .collect()
 }
 
 fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, String>) {
@@ -4187,7 +4472,13 @@ fn box_identity(v: &Value, apple: bool) -> (String, String, HashMap<String, Stri
         let config = &v["configuration"];
         return (text(v, "id"), text(&config["image"], "reference"), serde_json::from_value(config["labels"].clone()).unwrap_or_default());
     }
-    let labels = text(v, "Labels").split(',').filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect();
+    // Docker gives an empty text for a label the container does not have.
+    let labels = v["ExactLabels"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().filter(|v| !v.is_empty()).map(|v| (k.clone(), v.to_owned())))
+        .collect();
     (text(v, "Names"), text(v, "Image"), labels)
 }
 
@@ -4286,7 +4577,10 @@ fn container_loop(live: Arc<Live>) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        if listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
+        // Behind another app nobody reads the figures: the containers are listed and measured a
+        // few times a minute, enough for what the app does by itself.
+        let front = crate::charts::window_active();
+        if listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if front { 4 } else { 15 })) {
             listed_at = Some(Instant::now());
             let selected = runtime_selection(None);
             if selected.path != cli {
@@ -4429,7 +4723,7 @@ fn container_loop(live: Arc<Live>) {
                 None => {
                     live.update_aux(|parts| {
                         parts.runtime_issue = selected.issue;
-                        parts.note("docker", Some("The container runtime did not answer. Container figures may be stale.".into()))
+                        parts.note("docker", Some("The container runtime did not answer. Container figures may be out of date.".into()))
                     });
                     listed_at = None;
                     live.shared.pause(Duration::from_secs(4));
@@ -4517,10 +4811,23 @@ fn container_loop(live: Arc<Live>) {
             });
         }
         let spent = started.elapsed();
-        if spent < Duration::from_millis(2000) {
-            live.shared.pause(Duration::from_millis(2000) - spent);
+        let read = crate::charts::figures_read();
+        let cycle = box_cycle(front, read);
+        if spent < cycle {
+            // Coming back to the front, or to a page with the figures, ends the long wait at once.
+            live.shared.pause_until(cycle - spent, || !read && crate::charts::figures_read());
         }
     }
+}
+
+/// How long one round of measuring containers takes at least. Nobody reads the figures behind
+/// another app or on a page without them, so those rounds are far apart.
+fn box_cycle(front: bool, read: bool) -> Duration {
+    Duration::from_secs(match (front, read) {
+        (true, true) => 2,
+        (true, false) => 10,
+        (false, _) => 15,
+    })
 }
 
 /// While a run is live, samples what crossed the filter once a second. Each
@@ -4640,8 +4947,8 @@ pub fn project_paths(paths: &[String]) -> Result<Vec<String>, String> {
                 return Err(format!("Expected a project directory: {arg}"));
             }
             let path = path.into_os_string().into_string().map_err(|_| "Project path is not UTF-8")?;
-            if !names.insert(project_name(&path)) {
-                return Err(format!("Two projects have the same name: {arg}"));
+            if !names.insert(path.clone()) {
+                return Err(format!("The same project folder is named twice: {arg}"));
             }
             Ok(path)
         })
@@ -4681,14 +4988,6 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
             let home = std::env::var("HOME").ok();
             let listed = run(&first.coop, &["__desktop-status", "--projects"], home.as_deref())
                 .and_then(|out| serde_json::from_str::<Vec<String>>(&out).ok())
-                .or_else(|| {
-                    if RELEASE {
-                        return None;
-                    }
-                    let out = run(&first.coop, &["status", "--json", "--all-projects"], home.as_deref())?;
-                    let v: Value = serde_json::from_str(&out).ok()?;
-                    Some(list(&v, "projects").iter().map(|p| text(p, "project")).collect())
-                })
                 .map(|paths| paths.into_iter().filter(|p| is_project(p)).collect::<Vec<_>>());
             let (added, hidden) = chosen();
             let fresh = nothing_to_show(listed.as_deref().unwrap_or_default(), &added, &hidden);
@@ -4793,6 +5092,19 @@ pub fn editor_name() -> String {
 
 /// Read both streams through one pipe to keep the order in which lines arrived.
 /// Polling a fixed-size tail loses the count as soon as it fills up.
+/// The commands that follow a log now, by process id: `coop fork logs --follow` and a container's
+/// log reader never end by themselves, and outlived the app by days when it quit.
+static FOLLOWERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Ends every command that follows a log, for the app's quit.
+pub fn stop_followers() {
+    for pid in FOLLOWERS.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        // SAFETY: kill takes a process id and a signal and touches no memory. The id is a child
+        // this process started and has not waited for, so it names no other process.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    }
+}
+
 pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
     let spawn = move || -> std::io::Result<_> {
         let (read, write) = std::io::pipe()?;
@@ -4809,6 +5121,8 @@ pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
             return tail.loaded.store(true, Ordering::Relaxed);
         }
     };
+    let pid = child.id();
+    FOLLOWERS.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
     std::thread::scope(|scope| {
         scope.spawn(move || {
             for bytes in BufReader::new(read).split(b'\n').map_while(Result::ok) {
@@ -4827,6 +5141,8 @@ pub fn follow_log(mut command: Command, tail: &LogTail, limit: usize) {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        // Off the list before it is waited for: after the wait its id can name another process.
+        FOLLOWERS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != pid);
         let _ = child.kill();
         let _ = child.wait();
     });
@@ -5034,7 +5350,9 @@ fn policy_from(v: &Value) -> Policy {
         let mut rules = Vec::new();
         for r in items {
             let Some(to) = r.get("to") else { continue };
-            let Some(host) = ["domain", "ip", "cidr", "service"].iter().map(|k| text(to, k)).find(|h| !h.is_empty()) else { continue };
+            // A provider rule names no host: it is listed by the provider's name, as the review does.
+            let provider = Some(text(to, "provider")).filter(|p| !p.is_empty()).map(|p| format!("provider {p}"));
+            let Some(host) = ["domain", "ip", "cidr", "service"].iter().map(|k| text(to, k)).find(|h| !h.is_empty()).or(provider) else { continue };
             let ports = list(r, "ports").iter().filter_map(Value::as_u64).filter_map(|n| u16::try_from(n).ok()).collect();
             rules.push(Rule { host, ports, proto: text(r, "protocol").to_uppercase(), pending, ..Default::default() });
         }
@@ -5888,7 +6206,9 @@ fn backlog_from(v: &Value) -> Vec<Task> {
             let Ok(body) = std::fs::read_to_string(dir.join("task.md")) else { continue };
             let id = entry.file_name().to_string_lossy().into_owned();
             let header = task_header(&body);
-            let title = header.iter().find(|f| f.0 == "title").map(|f| f.1.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone());
+            // An idea written by hand has no header: its first heading is its title, as coop reads it.
+            let heading = || body.lines().find_map(|l| l.strip_prefix("# ")).map(|h| h.trim().to_string()).filter(|h| !h.is_empty());
+            let title = header.iter().find(|f| f.0 == "title").map(|f| f.1.clone()).filter(|t| !t.is_empty()).or_else(heading).unwrap_or_else(|| id.clone());
             let subtasks = subtasks_of(&body);
             let (done, total) = (subtasks.iter().filter(|s| s.0).count() as u32, subtasks.len() as u32);
             ideas.push(Task {
@@ -5946,9 +6266,20 @@ pub struct ConsoleText {
     pen: u16,
     params: String,
     escape: u8,
+    /// The terminal's width when it is not the usual one: the console's panel sets it.
+    cols: usize,
 }
 
 impl ConsoleText {
+    /// How many columns the command's terminal has.
+    pub fn cols(&self) -> usize {
+        if self.cols == 0 { TERMINAL_COLS } else { self.cols }
+    }
+
+    pub fn set_cols(&mut self, cols: usize) {
+        self.cols = cols;
+    }
+
     /// An erased tail below the cursor is unused screen space. Blank lines in the
     /// transcript, including intentional paragraph breaks, still count.
     pub fn rows(&self, limit: usize) -> impl Iterator<Item = (&str, &[ConsoleStyle])> {
@@ -5988,8 +6319,11 @@ impl ConsoleText {
                     self.escape = 2;
                     self.params.clear();
                 }
-                (1, ']') => self.escape = 3,
-                (1, _) => self.escape = 0,
+                // A title, or a string for the terminal itself: read to its end and left out.
+                (1, ']' | 'P' | 'X' | '^' | '_') => self.escape = 3,
+                // The choice of a character set and its like: one more character belongs to it.
+                (1, ' ' | '#' | '%' | '(' | ')' | '*' | '+') => self.escape = 5,
+                (1 | 5, _) => self.escape = 0,
                 (2, '@'..='~') => {
                     self.escape = 0;
                     self.control(c);
@@ -6005,7 +6339,7 @@ impl ConsoleText {
                 (_, '\n') => self.next_line(),
                 (_, '\r') => self.column = Some(0),
                 (_, '\x08') => self.column = Some(self.column().saturating_sub(1)),
-                (_, '\t') => self.put("  "),
+                (_, '\t') => self.tab(),
                 _ => {}
             }
         }
@@ -6013,6 +6347,19 @@ impl ConsoleText {
 
     fn column(&self) -> usize {
         self.column.unwrap_or_else(|| cells(&self.partial))
+    }
+
+    /// Moves to the next tab stop, every eighth column. The cells passed stay as they are.
+    fn tab(&mut self) {
+        let at = self.column();
+        let stop = ((at / 8 + 1) * 8).min(self.cols() - 1);
+        if self.column.is_some() {
+            self.column = Some(stop);
+        } else {
+            let pen = std::mem::take(&mut self.pen);
+            self.append(&" ".repeat(stop - at));
+            self.pen = pen;
+        }
     }
 
     fn control(&mut self, c: char) {
@@ -6027,9 +6374,16 @@ impl ConsoleText {
         match c {
             'A' | 'F' => self.move_to(row.saturating_sub(count), if c == 'F' { 0 } else { self.column() }),
             'B' | 'E' => self.move_to(row.saturating_add(count), if c == 'E' { 0 } else { self.column() }),
-            'C' => self.column = Some(self.column().saturating_add(count).min(TERMINAL_COLS - 1)),
+            'C' => self.column = Some(self.column().saturating_add(count).min(self.cols() - 1)),
             'D' => self.column = Some(self.column().saturating_sub(count)),
-            'G' => self.column = Some((count - 1).min(TERMINAL_COLS - 1)),
+            'G' | '`' => self.column = Some((count - 1).min(self.cols() - 1)),
+            'd' => self.move_to(count - 1, self.column()),
+            'X' => {
+                let at = self.column();
+                self.column = Some(at);
+                self.overwrite(&" ".repeat(count.min(self.cols() - at)), 0);
+                self.column = Some(at);
+            }
             'H' | 'f' => {
                 let col = params.next().flatten().unwrap_or(1);
                 self.move_to(count - 1, col.saturating_sub(1));
@@ -6048,7 +6402,7 @@ impl ConsoleText {
             self.below.push((line, styles));
             // Some progress displays erase a row by filling it with spaces
             // before moving up. Don't carry that padding into the next write.
-            if self.partial.len() == TERMINAL_COLS && self.partial.bytes().all(|b| b == b' ') {
+            if self.partial.len() == self.cols() && self.partial.bytes().all(|b| b == b' ') {
                 self.partial.clear();
                 self.partial_styles.clear();
             }
@@ -6056,7 +6410,7 @@ impl ConsoleText {
         for _ in current..row {
             self.next_line();
         }
-        self.column = Some(column.min(TERMINAL_COLS - 1));
+        self.column = Some(column.min(self.cols() - 1));
     }
 
     fn erase(&mut self, mode: usize, screen: bool) {
@@ -6188,52 +6542,138 @@ impl ConsoleText {
         self.partial_styles.insert(0, (0..CUT_MARK.len(), crate::markdown::DIM));
     }
 
-    /// Applies a "select graphic rendition" sequence to the pen: the 16 colours, bold, dim and
-    /// italic. Background colours and anything else are read and left out.
+    /// Applies a "select graphic rendition" sequence to the pen: bold, dim, italic, underline,
+    /// inverse, strikethrough and the text's colour. A colour by number or by parts is drawn as
+    /// the nearest of the 16 named ones. Background colours are read and left out.
     fn set_pen(&mut self) {
-        use crate::markdown::{BOLD, DIM, INK_SHIFT, ITALIC};
+        use crate::markdown::{BOLD, DIM, INK_SHIFT, ITALIC, STRIKE, TERM, TERM_INVERSE, TERM_UNDERLINE};
         let ink = |pen: u16, n: u16| (pen & !(15 << INK_SHIFT)) | (n << INK_SHIFT);
-        let numbers: Vec<u16> = self.params.split([';', ':']).map(|n| n.parse().unwrap_or(0)).collect();
-        let mut at = 0;
-        while at < numbers.len() {
-            match numbers[at] {
+        let params = std::mem::take(&mut self.params);
+        let mut parts = params.split(';');
+        while let Some(part) = parts.next() {
+            // A part with colons holds its own values: "4:3" is a curly underline, "38:2::255:0:0" a colour.
+            let mut own = part.split(':').map(|n| n.parse::<u16>().unwrap_or(0));
+            let n = own.next().unwrap_or(0);
+            let grouped = part.contains(':');
+            match n {
                 0 => self.pen = 0,
                 1 => self.pen |= BOLD,
                 2 => self.pen |= DIM,
                 3 => self.pen |= ITALIC,
+                4 if grouped && own.next() == Some(0) => self.pen &= !TERM_UNDERLINE,
+                4 | 21 => self.pen |= TERM_UNDERLINE,
+                7 => self.pen |= TERM_INVERSE,
+                9 => self.pen |= STRIKE,
                 22 => self.pen &= !(BOLD | DIM),
                 23 => self.pen &= !ITALIC,
+                24 => self.pen &= !TERM_UNDERLINE,
+                27 => self.pen &= !TERM_INVERSE,
+                29 => self.pen &= !STRIKE,
                 // Black on this dark ground is drawn as grey.
                 30 | 90 => self.pen = ink(self.pen, 8),
-                n @ 31..=37 => self.pen = ink(self.pen, n - 30),
-                n @ 91..=97 => self.pen = ink(self.pen, n - 90 + 8),
+                31..=37 => self.pen = ink(self.pen, n - 30),
+                91..=97 => self.pen = ink(self.pen, n - 90 + 8),
                 39 => self.pen = ink(self.pen, 0),
-                // A colour by number or by parts: the first 16 are the named ones, the rest are left out.
-                38 | 48 => {
-                    let fore = numbers[at] == 38;
-                    match numbers.get(at + 1) {
-                        Some(5) => {
-                            if let (true, Some(n @ 0..=15)) = (fore, numbers.get(at + 2).copied()) {
-                                self.pen = ink(
-                                    self.pen,
-                                    match n {
-                                        0 | 8 => 8,
-                                        1..=7 => n,
-                                        n => n,
-                                    },
-                                );
-                            }
-                            at += 2;
+                // The text's colour, its ground's or its underline's, by number or by parts.
+                38 | 48 | 58 => {
+                    let values: Vec<u16> = if grouped {
+                        own.collect()
+                    } else {
+                        let mut next = || parts.next().map(|n| n.parse::<u16>().unwrap_or(0));
+                        match next() {
+                            Some(5) => vec![5, next().unwrap_or(0)],
+                            Some(2) => vec![2, next().unwrap_or(0), next().unwrap_or(0), next().unwrap_or(0)],
+                            _ => Vec::new(),
                         }
-                        Some(2) => at += 4,
-                        _ => {}
+                    };
+                    let named = match values.as_slice() {
+                        [5, n] => Some(numbered_ink(*n)),
+                        // By parts, an unused value for the colour space may come first.
+                        [2, .., r, g, b] => Some(nearest_ink(*r as u8, *g as u8, *b as u8)),
+                        _ => None,
+                    };
+                    if let (38, Some(named)) = (n, named) {
+                        self.pen = ink(self.pen, named);
                     }
                 }
                 _ => {}
             }
-            at += 1;
+        }
+        self.params = params;
+        // The flag says how the three flags a terminal shares with other text are read.
+        self.pen = if self.pen & (ITALIC | STRIKE | TERM_UNDERLINE | TERM_INVERSE) != 0 { self.pen | TERM } else { self.pen & !TERM };
+    }
+}
+
+/// The 16 named colours as most terminals draw them, to find the nearest one to any colour.
+const NAMED_INKS: [(u8, u8, u8); 16] = [
+    (0, 0, 0),
+    (205, 0, 0),
+    (0, 205, 0),
+    (205, 205, 0),
+    (0, 0, 238),
+    (205, 0, 205),
+    (0, 205, 205),
+    (229, 229, 229),
+    (127, 127, 127),
+    (255, 0, 0),
+    (0, 255, 0),
+    (255, 255, 0),
+    (92, 92, 255),
+    (255, 0, 255),
+    (0, 255, 255),
+    (255, 255, 255),
+];
+
+/// The named colour nearest to one given by parts. Black is drawn as grey on this dark ground.
+fn nearest_ink(r: u8, g: u8, b: u8) -> u16 {
+    let far = |(pr, pg, pb): (u8, u8, u8)| {
+        let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
+        d(r, pr) + d(g, pg) + d(b, pb)
+    };
+    let nearest = (0..16).min_by_key(|i| far(NAMED_INKS[*i])).unwrap_or(7) as u16;
+    if nearest == 0 { 8 } else { nearest }
+}
+
+/// The named colour for one of the 256 numbered ones: the first 16 are the named ones, then a
+/// cube of 216 colours and 24 greys.
+fn numbered_ink(n: u16) -> u16 {
+    match n {
+        0 => 8,
+        1..=15 => n,
+        16..=231 => {
+            let step = |v: u16| if v == 0 { 0 } else { (55 + v * 40) as u8 };
+            let n = n - 16;
+            nearest_ink(step(n / 36), step(n / 6 % 6), step(n % 6))
+        }
+        _ => {
+            let grey = (8 + (n.min(255) - 232) * 10) as u8;
+            nearest_ink(grey, grey, grey)
         }
     }
+}
+
+/// The width a new command's terminal gets: the console panel's, as last drawn.
+static PANEL_COLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(TERMINAL_COLS);
+
+pub fn terminal_cols() -> usize {
+    PANEL_COLS.load(Ordering::Relaxed)
+}
+
+/// The columns a terminal gets for a panel that fits `fits` of them: programs draw tables and
+/// progress lines to this width.
+pub fn panel_cols(fits: usize) -> usize {
+    let cols = fits.clamp(40, 400);
+    PANEL_COLS.store(cols, Ordering::Relaxed);
+    cols
+}
+
+/// Tells a running command its terminal is now `cols` wide. The system signals the command.
+pub fn resize_terminal(terminal: &std::fs::File, cols: usize) {
+    use std::os::fd::AsRawFd;
+    let size = libc::winsize { ws_row: TERMINAL_ROWS as u16, ws_col: cols as u16, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: the descriptor is open for as long as the file is borrowed, and the call reads `size`.
+    unsafe { libc::ioctl(terminal.as_raw_fd(), libc::TIOCSWINSZ, &size) };
 }
 
 fn cell_width(c: char) -> usize {
@@ -6334,7 +6774,7 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::process::CommandExt;
     let (mut ours, mut theirs) = (0, 0);
-    let mut size = libc::winsize { ws_row: TERMINAL_ROWS as u16, ws_col: TERMINAL_COLS as u16, ws_xpixel: 0, ws_ypixel: 0 };
+    let mut size = libc::winsize { ws_row: TERMINAL_ROWS as u16, ws_col: terminal_cols() as u16, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: openpty writes two descriptors into the integers it is given.
     if unsafe { libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -6355,7 +6795,7 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
         command.env("COOP_DESKTOP_STARTUP", "1");
     }
     // Keep a copy of the terminal with the cleanup helper. Otherwise the kernel
-    // hangs up even a shared server before Coop can check its other consumers.
+    // hangs up even a shared server before co:op can check its other consumers.
     // Every start coop up runs here, the reviewed `coop up [--serve [--watch]] --digest …` too.
     let service_fds = if argv.len() >= 2 && argv[0] == "coop" && argv[1] == "up" && !argv.iter().any(|a| a == "--json") {
         let (life, terminal) = (desktop_lifetime()?, ours.as_raw_fd());
@@ -6661,6 +7101,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn containers_are_measured_rarely_when_nobody_reads_the_figures() {
+        assert_eq!(box_cycle(true, true), Duration::from_secs(2));
+        assert!(box_cycle(true, false) >= Duration::from_secs(10), "a page without the figures");
+        assert!(box_cycle(false, false) >= Duration::from_secs(10), "behind another app");
+    }
+
+    #[test]
     fn a_shared_listing_failure_is_one_short_message() {
         let mut notes = Vec::new();
         for n in 0..27 {
@@ -6791,6 +7238,95 @@ mod tests {
         follow_log(command, &tail, 2);
         assert_eq!(tail.completed.load(Ordering::Relaxed), 3);
         assert_eq!(*tail.lines.lock().unwrap(), ["warning", "last"]);
+    }
+
+    #[test]
+    fn a_tab_moves_to_the_next_eighth_column() {
+        let mut text = ConsoleText::default();
+        text.feed("a\tb\tcc\tddddddddd\te");
+        assert_eq!(text.partial, "a       b       cc      ddddddddd       e");
+        // After a return the tab only moves: what the row holds stays.
+        let mut text = ConsoleText::default();
+        text.feed("12345678901\rab\tZ");
+        assert_eq!(text.partial, "ab345678Z01");
+    }
+
+    #[test]
+    fn codes_for_the_terminal_itself_print_nothing() {
+        let mut text = ConsoleText::default();
+        // A character set's choice, a string for the terminal, a title, and a cursor's shape.
+        text.feed("\x1b(Bplain\x1bPq#0;2;0;0;0\x1b\\ after\x1b]0;title\x07\x1b[?25l\x1b[2 q.");
+        assert_eq!(text.partial, "plain after.");
+        // One split across two reads is still one code.
+        let mut text = ConsoleText::default();
+        text.feed("a\x1b(");
+        text.feed("Bb");
+        assert_eq!(text.partial, "ab");
+    }
+
+    #[test]
+    fn a_pen_underlines_inverts_and_strikes() {
+        use crate::markdown::{BOLD, INK_SHIFT, STRIKE, TERM, TERM_INVERSE, TERM_UNDERLINE};
+        let pen = |code: &str| {
+            let mut text = ConsoleText::default();
+            text.feed(code);
+            text.pen
+        };
+        assert_eq!(pen("\x1b[4m"), TERM | TERM_UNDERLINE);
+        assert_eq!(pen("\x1b[7m"), TERM | TERM_INVERSE);
+        assert_eq!(pen("\x1b[9m"), TERM | STRIKE);
+        assert_eq!(pen("\x1b[1;31;4m"), BOLD | (1 << INK_SHIFT) | TERM | TERM_UNDERLINE);
+        // Each is taken off by its own code, and the flag goes with the last of them.
+        assert_eq!(pen("\x1b[4;7;9m\x1b[24;27;29m"), 0);
+        assert_eq!(pen("\x1b[1;4m\x1b[24m"), BOLD);
+        // A curly underline is an underline, not italic; "4:0" takes it off.
+        assert_eq!(pen("\x1b[4:3m"), TERM | TERM_UNDERLINE);
+        assert_eq!(pen("\x1b[4:3m\x1b[4:0m"), 0);
+    }
+
+    #[test]
+    fn a_colour_by_number_or_parts_is_the_nearest_named_one() {
+        use crate::markdown::INK_SHIFT;
+        let ink = |code: &str| {
+            let mut text = ConsoleText::default();
+            text.feed(code);
+            (text.pen >> INK_SHIFT) & 15
+        };
+        assert_eq!(ink("\x1b[38;5;2m"), 2);
+        assert_eq!(ink("\x1b[38;5;196m"), 9);
+        assert_eq!(ink("\x1b[38;5;21m"), 4);
+        assert_eq!(ink("\x1b[38;5;244m"), 8);
+        assert_eq!(ink("\x1b[38;2;10;200;30m"), 2);
+        assert_eq!(ink("\x1b[38:2::250:250:10m"), 11);
+        assert_eq!(ink("\x1b[38:5:6m"), 6);
+        // Black is grey on this ground, by any spelling.
+        assert_eq!(ink("\x1b[38;5;16m"), 8);
+        assert_eq!(ink("\x1b[38;2;0;0;0m"), 8);
+        // A ground's colour takes its own values and leaves the text's alone.
+        assert_eq!(ink("\x1b[31m\x1b[48;5;21m"), 1);
+        assert_eq!(ink("\x1b[48;2;1;2;3;32m"), 2);
+        assert_eq!(ink("\x1b[31;58:5:4m"), 1);
+    }
+
+    #[test]
+    fn erasing_cells_keeps_the_rest_of_the_row() {
+        let mut text = ConsoleText::default();
+        text.feed("abcdefgh\x1b[3G\x1b[2X");
+        assert_eq!(text.partial, "ab  efgh");
+        text.feed("Z");
+        assert_eq!(text.partial, "abZ efgh");
+    }
+
+    #[test]
+    fn a_terminal_as_wide_as_its_panel_moves_within_that_width() {
+        let mut text = ConsoleText::default();
+        assert_eq!(text.cols(), TERMINAL_COLS);
+        text.set_cols(200);
+        text.feed("\x1b[180Gx");
+        assert_eq!(cells(&text.partial), 180);
+        text.set_cols(60);
+        text.feed("\r\x1b[180Gy");
+        assert_eq!(text.partial.find('y'), Some(59));
     }
 
     #[test]
@@ -6931,13 +7467,16 @@ mod tests {
     #[test]
     fn snapshot_reads_each_blocked_period_and_leaves_an_open_one_open() {
         let data = json!({"tasks":[
-            {"state":"blocked","id":"asked-twice","blocked_periods":[
+            {"state":"blocked","id":"asked-twice","updated_at":"2026-07-13T02:39:35Z","blocked_periods":[
                 {"question":1,"since":"2026-12-10T08:00:00Z","until":"2026-12-10T09:30:00Z"},
                 {"question":2,"since":"2026-12-11T14:00:00-06:00"}]},
-            {"state":"blocked","id":"blocked-before-periods"}
+            {"state":"blocked","id":"blocked-before-periods","updated_at":"2026-07-13T02:39:35Z"}
         ]});
         let (tasks, _) = tasks_from(&data);
         let task = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
+        // A question waits since it was asked, not since the task's header was last written.
+        assert_eq!(asked_since(task("asked-twice")), parse_time("2026-12-11T20:00:00Z"));
+        assert_eq!(asked_since(task("blocked-before-periods")), parse_time("2026-07-13T02:39:35Z"));
         let periods: Vec<_> = task("asked-twice").more.blocked_periods.iter().map(|b| (b.since, b.until)).collect();
         assert_eq!(
             periods,
@@ -7140,6 +7679,23 @@ mod tests {
         .unwrap();
         assert!(record.totals.incomplete);
         assert_eq!(record.totals.connections_label(), "18");
+        // The shape of run f982422e: the counter says 0 above the rows, one of them unexpected.
+        let rows = parse_record(
+            &json!({"observed":{
+                "run_id":"net-2","counters":{"connections":0,"denied_packets":38},
+                "connections":[
+                    {"peer":"1.2.3.4:443","name":"a.example","transport":"tcp"},
+                    {"peer":"192.168.216.16:5432","reason":"unexpected_agent_connection","transport":"tcp"},
+                    {"peer":"127.0.0.11:53","transport":"udp"}
+                ]
+            }}),
+            "app",
+        )
+        .unwrap();
+        assert_eq!(rows.totals.connections_label(), "2");
+        let line = rows.traffic();
+        assert!(line.starts_with("2 connections (1 not attributed)"), "{line}");
+        assert!(line.ends_with("38 packets dropped"), "{line}");
         assert_eq!(record.totals.bytes_label(), "—");
     }
 
@@ -7237,12 +7793,14 @@ mod tests {
         git(&["mv", "src/a.txt", "src/c.txt"]);
         std::fs::write(dir.join("src/c.txt"), format!("{lines}21\n")).unwrap();
         std::fs::write(dir.join("logo.bin"), b"\x00\x02two").unwrap();
-        git(&["commit", "-q", "-am", "Rename a", "-m", "Coop-Task: t2"]);
+        git(&["commit", "-q", "-am", "Rename a", "-m", "Coop-Task: t2\nCoop-Task: t3"]);
         git(&["commit", "-q", "--allow-empty", "-m", "Not a task"]);
         let head = git(&["rev-parse", "HEAD"]);
         let path = dir.to_string_lossy().into_owned();
         let commits = load_commits(&path, &head).unwrap();
         assert_eq!(commits.iter().map(|c| c.task.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
+        // A commit with two trailers is listed under the first and closes the second too.
+        assert_eq!((commits[0].also.as_slice(), commits[1].also.len()), (&["t3".to_string()][..], 0));
         let (renamed, first) = (&commits[0], &commits[1]);
         assert_eq!((renamed.author.as_str(), renamed.coauthors.len()), ("Pat Doe", 0));
         assert_eq!(renamed.top.iter().find(|f| f.counts.is_some()).map(|f| f.path.as_str()), Some("src/c.txt"));
@@ -7254,6 +7812,8 @@ mod tests {
         assert_eq!(renamed_to("src/{a.txt => c.txt}"), "src/c.txt");
         assert_eq!(renamed_to("src/{old => }/x.rs"), "src/x.rs");
         assert_eq!(renamed_to("a.txt => b.txt"), "b.txt");
+        assert_eq!(renamed_to(r#""caf\303\251.txt""#), "café.txt");
+        assert_eq!(renamed_to(r#""src/{a\tb => caf\303\251}/x""#), "src/café/x");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7332,18 +7892,26 @@ mod tests {
         let head = shas[0].clone();
         // No upstream and no tag: nothing to say.
         assert!(states(&head).is_empty());
-        // Change 1 is in v1.0 and in the later v2.0; change 2 only in the annotated v2.0.
-        git(&["tag", "v1.0", &shas[3]]);
-        git(&["tag", "-a", "v2.0", "-m", "Two", &shas[2]]);
+        // Change 1 is in v1.0.0 and in the later v2.0.0; change 2 only in the annotated v2.0.0.
+        // A tag that names a part and no release ("runner-v0.1.0") is never a commit's release.
+        git(&["tag", "v1.0.0", &shas[3]]);
+        git(&["tag", "runner-v0.1.0", &shas[3]]);
+        git(&["tag", "-a", "v2.0.0", "-m", "Two", &shas[2]]);
+        git(&["tag", "nightly", &shas[0]]);
         let s = states(&head);
-        assert_eq!((s.get(&shas[3]), s.get(&shas[2])), (Some(&Release::In("v1.0".into())), Some(&Release::In("v2.0".into()))));
+        assert_eq!((s.get(&shas[3]), s.get(&shas[2])), (Some(&Release::In("v1.0.0".into())), Some(&Release::In("v2.0.0".into()))));
         assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (None, None));
         // The branch's upstream holds change 3, and change 4 is only here.
         git(&["branch", "base", &shas[1]]);
         git(&["branch", "--set-upstream-to=base"]);
         let s = states(&head);
         assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
-        assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0".into())));
+        assert_eq!(s.get(&shas[3]), Some(&Release::In("v1.0.0".into())));
+        // A branch that follows nothing has pushed what a remote branch holds.
+        git(&["branch", "--unset-upstream"]);
+        git(&["update-ref", "refs/remotes/origin/main", &shas[1]]);
+        let s = states(&head);
+        assert_eq!((s.get(&shas[1]), s.get(&shas[0])), (Some(&Release::Pushed), Some(&Release::NotPushed)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7601,6 +8169,21 @@ mod tests {
         let merged = [renamed(&page[0], "m"), before[0].clone(), renamed(&page[0], "older"), before[1].clone()];
         assert_eq!(new_on_top(&merged, &before), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_main_branch_and_release_order_hold_on_what_real_repositories_do() {
+        // A clone made from a folder took that folder's feature branch as the remote's HEAD.
+        let cloned = "refs/remotes/origin/HEAD refs/remotes/origin/analytics/x\nrefs/remotes/origin/main \n";
+        assert_eq!(main_of(cloned, || is_folder_url("/Users/you/Projects/emisar\n")).as_deref(), Some("main"));
+        assert_eq!(main_of(cloned, || is_folder_url("git@github.com:you/emisar.git")).as_deref(), Some("analytics/x"), "a real remote's own default");
+        let plain = "refs/remotes/origin/HEAD refs/remotes/origin/main\nrefs/heads/main \n";
+        assert_eq!(main_of(plain, || unreachable!("not asked when HEAD is main")).as_deref(), Some("main"));
+        assert_eq!(main_of("refs/heads/master \n", || false).as_deref(), Some("master"));
+        // Seven tags cut in one second are in version order.
+        let line = |name: &str| format!("refs/tags/{name}\x1fcommit\x1f\x1f\x1f100\x1fc-{name}\x1f\x1f\n");
+        let tags = release_tags(&["v0.15.0", "v0.9.0", "v0.10.0", "v0.10.0-rc.1"].map(line).concat());
+        assert_eq!(tags.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["v0.9.0", "v0.10.0-rc.1", "v0.10.0", "v0.15.0"]);
     }
 
     #[test]
@@ -7890,6 +8473,20 @@ mod tests {
         let lands: Vec<Option<Landed>> = now.iter().map(|sha| p.get(sha).cloned()).collect();
         assert_eq!(lands, [t + 9100, t + 8200, t + 7300, t + 3600, t + 3600, t + 100, t].map(on_main));
         assert!(!now.contains(&amended) && !now.contains(&direct), "the rebase gave every change a new sha");
+        // Every commit rewritten under a "commit:" reason, as a re-sign of main records it (coop's
+        // own reflog, 6da6153fd to ead11cdfb): each change keeps when it first landed.
+        git(t + 10_500, &["checkout", "-q", "--detach"]);
+        git(t + 10_500, &["rebase", "-q", "--force-rebase", base.as_str()]);
+        let resigned = git(0, &["rev-parse", "HEAD"]);
+        git(t + 10_600, &["checkout", "-q", "main"]);
+        git(t + 10_600, &["update-ref", "-m", "commit: Sign again", "refs/heads/main", resigned.as_str()]);
+        git(t + 10_600, &["reset", "-q", "--hard"]);
+        let p = places(&mut l);
+        let again: Vec<String> = git(0, &["log", "--format=%H", "-7", "HEAD"]).lines().map(String::from).collect();
+        assert!(again[..6].iter().all(|sha| !now.contains(sha)), "the re-sign gave the six changes above the base a new sha");
+        let lands: Vec<Option<Landed>> = again.iter().map(|sha| p.get(sha).cloned()).collect();
+        assert_eq!(lands, [t + 9100, t + 8200, t + 7300, t + 3600, t + 3600, t + 100, t].map(on_main));
+        let now = again;
         // On another branch: what main does not have is off main, and the rest keeps its landing.
         git(t + 11_000, &["checkout", "-q", "-b", "feature-x"]);
         let feature = change(t + 11_000, "feature.txt", "feature\n", "Feature");
@@ -8073,6 +8670,7 @@ mod tests {
             more: TaskMore { not_before: Some(now + Duration::from_secs(if i == 0 { 0 } else { 3600 })), ..Default::default() },
         };
         let commit = |i: usize| Commit {
+            also: Vec::new(),
             sha: format!("{i:040x}"),
             at: now - Duration::from_secs(i as u64 * 60),
             subject: format!("Commit {i}"),
@@ -8196,14 +8794,69 @@ mod tests {
         assert_eq!((shown.len(), read.len()), (45, 45));
     }
 
+    /// The owner's real case: /Projects/os/protectorate had no row because
+    /// /Projects/protectorate/protectorate came first, and runs of a temporary checkout named
+    /// coop were listed under coop.
+    #[test]
+    fn a_gone_upstream_is_read_from_the_branch_settings() {
+        let tip = "a".repeat(40);
+        assert_eq!(gone_upstream(&format!("origin\nrefs/heads/feature/nav\n{tip}\n")), Some(("origin/feature/nav".into(), tip.clone())));
+        // Another remote, no upstream at all, or a ref that is no branch gives nothing.
+        assert_eq!(gone_upstream(&format!("fork\nrefs/heads/nav\n{tip}\n")), None);
+        assert_eq!(gone_upstream(&format!("\n\n{tip}\n")), None);
+        assert_eq!(gone_upstream(&format!("origin\nrefs/tags/v1\n{tip}\n")), None);
+        assert_eq!(gone_upstream("origin\nrefs/heads/nav\nnot-a-commit\n"), None);
+    }
+
+    #[test]
+    fn two_folders_of_one_name_are_two_projects() {
+        let (first, second) = ("/u/Projects/protectorate/protectorate".to_string(), "/u/Projects/os/protectorate".to_string());
+        let known = vec![first.clone(), second.clone(), "/u/Projects/os/coop".to_string()];
+        let (shown, read) = pick_projects(&known, &[], &[], &[], &known, &[], |_| true);
+        assert_eq!((shown.len(), read.len()), (3, 3));
+        let names = unique_names(&shown);
+        assert_eq!((names[&first].as_str(), names[&second].as_str()), ("protectorate", "os/protectorate"));
+        // A third one with the same parent folder name is told apart by one more level.
+        let third = "/v/os/protectorate".to_string();
+        let more = unique_names(&[first.clone(), second.clone(), third.clone()]);
+        assert_eq!(more[&third], "v/os/protectorate");
+
+        let forks = HashMap::from([("/u/Projects/os/coop-forks/fix".to_string(), "coop".to_string())]);
+        let owners = Owners { names: unique_names(&known), forks, given: HashMap::new() };
+        // A run is a project's own by its folder or a fork's folder, whatever name was recorded.
+        assert_eq!(owner_label(&owners, &second, "protectorate"), "os/protectorate");
+        assert_eq!(owner_label(&owners, "/u/Projects/os/coop-forks/fix", "fix"), "coop");
+        // Another checkout with a listed project's folder name gets a label no project has.
+        assert_eq!(owner_label(&owners, "/private/tmp/x/coop", "coop"), "x/coop");
+        assert_eq!(owner_label(&owners, "/private/tmp/y/coop-playground", "coop-playground"), "coop-playground");
+        let scope = Scope { project: Some("coop".into()), run: None, also: Vec::new() };
+        assert!(scope.has_project(&owner_label(&owners, "/u/Projects/os/coop", "coop")));
+        assert!(!scope.has_project(&owner_label(&owners, "/private/tmp/x/coop", "coop")));
+        // A record with that name and no folder is not known to be the listed project's.
+        assert_eq!(owner_label(&owners, "", "coop"), "coop (unknown folder)");
+        assert_eq!(owner_label(&owners, "", "elsewhere"), "elsewhere");
+
+        // A name stays with its folder while the app runs: the second folder dragged first, or
+        // the first one gone from the list, never moves the short name to the other folder.
+        let mut given = HashMap::new();
+        let start = kept_names(&[first.clone(), second.clone()], &mut given);
+        assert_eq!((start[&first].as_str(), start[&second].as_str()), ("protectorate", "os/protectorate"));
+        let dragged = kept_names(&[second.clone(), first.clone()], &mut given);
+        assert_eq!((dragged[&first].as_str(), dragged[&second].as_str()), ("protectorate", "os/protectorate"));
+        let alone = kept_names(&[second.clone()], &mut given);
+        assert_eq!(alone[&second], "os/protectorate");
+        // Nor does a folder that comes later get a name a folder had.
+        assert_eq!(kept_names(&[third.clone()], &mut given)[&third], "v/os/protectorate");
+    }
+
     #[test]
     fn hidden_running_and_open_projects_hold_across_a_refresh() {
         let known: Vec<String> = (0..45).map(|i| format!("/p/{i}")).collect();
-        // A hidden folder, one that is gone and a second folder of one name are not listed.
+        // A hidden folder and one that is gone are not listed. A second folder of one name is.
         let (hidden, twin) = (vec![known[0].clone()], vec!["/q/7".to_string()]);
         let (shown, read) = pick_projects(&known, &twin, &[], &hidden, &known, &[], |p| p != "/p/1");
-        assert_eq!(shown.len(), 43);
-        assert!(!shown.contains(&known[0]) && !shown.contains(&known[1]) && !shown.contains(&twin[0]));
+        assert_eq!(shown.len(), 44);
+        assert!(!shown.contains(&known[0]) && !shown.contains(&known[1]) && shown.contains(&twin[0]));
         assert!(!read.contains(&known[0]));
         // The projects opened last, by name, and their git worktrees are read.
         let row = |path: &str, of: &str| ProjectPart {
@@ -8446,6 +9099,12 @@ mod tests {
     #[test]
     fn a_damaged_container_listing_is_not_an_empty_inventory() {
         assert_eq!(docker_inventory("\n"), Some(vec![]));
+        // A label's value with a comma in it is one value, and never a second label.
+        let line = "{\"Names\":\"web\",\"Labels\":\"note=x,coop.execution=two\"}\t{\"coop.execution\":\"\",\"com.docker.compose.service\":\"web\"}";
+        let rows = docker_inventory(line).unwrap();
+        let (name, _, labels) = box_identity(&rows[0], false);
+        assert_eq!((name.as_str(), labels.len(), labels["com.docker.compose.service"].as_str()), ("web", 1, "web"));
+        assert!(docker_inventory("{\"Names\":\"web\"}\tnot json").is_none());
         assert!(docker_inventory("not json").is_none());
         assert!(docker_inventory("{\"Names\":\"web\"}\ntruncated").is_none());
     }

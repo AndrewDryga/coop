@@ -239,7 +239,7 @@ impl Draft {
         self.check_range(tip, true)
     }
 
-    fn api(&self, endpoint: &str, input: Option<PathBuf>) -> Result<Value> {
+    pub(super) fn api(&self, endpoint: &str, input: Option<PathBuf>) -> Result<Value> {
         let mut cmd = self.github(&["api", "--hostname", "github.com", endpoint]);
         if let Some(file) = input {
             cmd.args(["--method", "POST", "--input"]).arg(file);

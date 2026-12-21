@@ -1531,48 +1531,6 @@ fn checkout_history_previews_the_saved_commit_after_head_moves() {
 }
 
 #[test]
-fn checkout_legacy_hunk_preview_requires_the_exact_remaining_content() {
-    use checkout::hunks::{self, Pick, Selection};
-    use checkout::undo::latest;
-    use sha2::{Digest, Sha256};
-
-    let s = Scratch::new("checkout-older-hunk");
-    let repo = s.dir.join("work");
-    std::fs::create_dir(&repo).unwrap();
-    let dir = repo.to_str().unwrap();
-    s.ok(&repo, &["init", "-q"]);
-    let file = repo.join("edit");
-    std::fs::write(&file, "port = 3000\n").unwrap();
-    s.ok(&repo, &["add", "."]);
-    s.ok(&repo, &["commit", "-m", "base"]);
-    std::fs::write(&file, "port = 3001\n").unwrap();
-    let data = checkout::inspect(dir).unwrap();
-    let f = &data.files[0];
-    let digest = hunks::digest(f, &checkout::preview(dir, f).unwrap()).unwrap();
-    checkout::write(dir, &data, &Selection::from([(0, Pick::Hunks { digest, ids: [0].into() })]), None).unwrap();
-
-    // Simulate the older format that stored just the changed digit.
-    let entry = latest(dir).unwrap();
-    let delta = entry.backup().join("hunk.json");
-    let receipt = entry.backup().join("complete.json");
-    let mut saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&delta).unwrap()).unwrap();
-    saved.as_object_mut().unwrap().remove("preview");
-    let bytes = serde_json::to_vec(&saved).unwrap();
-    let mut info: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
-    info["patch"] = serde_json::json!(Sha256::digest(&bytes).to_vec());
-    std::fs::write(&delta, bytes).unwrap();
-    std::fs::write(&receipt, serde_json::to_vec(&info).unwrap()).unwrap();
-    let preview = || latest(dir).unwrap().preview(dir, 0);
-    assert!(preview().unwrap().contains("-port = 3000\n+port = 3001"));
-    std::fs::write(&file, "later edit\n").unwrap();
-    assert!(preview().unwrap().contains("-port = 3000\n+port = 3001"));
-    info["files"][0][1] = serde_json::json!(vec![1; 32]);
-    std::fs::write(&receipt, serde_json::to_vec(&info).unwrap()).unwrap();
-    assert!(preview().is_err());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "later edit\n");
-}
-
-#[test]
 fn checkout_hunk_history_keeps_only_the_selected_patch_and_reverse_edits() {
     use checkout::hunks::{self, Pick, Selection};
     use checkout::undo::{assess, history, restore_selection};

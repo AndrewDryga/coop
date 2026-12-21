@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::live;
+use crate::live::{self, list, text};
 
 mod settings;
 pub use settings::Settings;
@@ -510,14 +510,6 @@ fn digest(doc: &Value) -> String {
     doc.get("digest").and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn list(v: &Value, k: &str) -> Vec<Value> {
-    v.get(k).and_then(Value::as_array).cloned().unwrap_or_default()
-}
-
-fn text(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
-}
-
 /// A box.ssh host as `host:port`, as coop names it in its answers.
 fn address(host: &Value) -> String {
     format!("{}:{}", text(host, "host"), host.get("port").and_then(Value::as_i64).unwrap_or(22))
@@ -636,7 +628,7 @@ fn host_keys_part(keys: &Value) -> Part {
             _ => {}
         }
         let plain = common.as_ref().is_some_and(|(known, _)| known == "match" || known == "new");
-        for k in &read {
+        for k in read {
             let head = format!("{}  {}", text(k, "type"), text(k, "fingerprint"));
             let (mark, line) = match text(k, "known").as_str() {
                 _ if plain => (' ', head),
@@ -739,7 +731,20 @@ fn rule_line(rule: &Value) -> String {
     let ports: Vec<i64> =
         rule.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
     let proto = rule.get("protocol").and_then(Value::as_str).unwrap_or("");
-    destination_line(&place, &ports, proto)
+    let mut line = destination_line(&place, &ports, proto);
+    // An ICMP rule names message types, and codes for some: both are part of what a yes saves.
+    let words = |k: &str| -> Vec<String> {
+        let items = rule.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        items.iter().filter_map(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string()))).collect()
+    };
+    let (types, codes) = (words("types"), words("codes"));
+    if !types.is_empty() {
+        line.push_str(&format!(" · {} {}", if types.len() == 1 { "type" } else { "types" }, types.join(", ")));
+    }
+    if !codes.is_empty() {
+        line.push_str(&format!(" · {} {}", if codes.len() == 1 { "code" } else { "codes" }, codes.join(", ")));
+    }
+    line
 }
 
 /// A rule's row and, for an address range, how many addresses it reaches and whether a private
@@ -796,6 +801,12 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
     let after = doc.get("approve").unwrap_or(&empty);
     let list = |v: &Value, k: &str| v.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut parts = Vec::new();
+    // coop's own sentence for why it asks, as a terminal prints it under "Why approval is needed".
+    // One row whatever it holds: a line break inside it must not read as a second row of the app's.
+    let why = text(doc, "why").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !why.is_empty() {
+        parts.push(Part { title: "Why approval is needed".into(), legend: String::new(), rows: vec![Row { mark: ' ', depth: 0, text: why }] });
+    }
     if !after.is_null() {
         let mode = |v: &Value| v.get("mode").and_then(Value::as_str).unwrap_or("").to_string();
         let said = |m: &str| match m {
@@ -823,10 +834,30 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         }
         parts.push(Part { title: "Network rules".into(), legend: "+ new, − removed".into(), rows });
 
+        // A service rule pins its Compose definition by a digest. A definition that changed asks
+        // again with the same rules, so the change is said here: only the name, never the digest.
+        let pinned = |v: &Value| v.get("services").and_then(Value::as_object).cloned().unwrap_or_default();
+        let (was, now) = (pinned(before), pinned(after));
+        let mut rows = Vec::new();
+        for (name, digest) in &now {
+            match was.get(name) {
+                Some(old) if old == digest => {}
+                Some(_) => rows.push(Row { mark: '+', depth: 0, text: format!("service {name}: its definition changed") }),
+                None => rows.push(Row { mark: '+', depth: 0, text: format!("service {name}: its definition") }),
+            }
+        }
+        rows.extend(was.keys().filter(|name| !now.contains_key(*name)).map(|name| Row { mark: '-', depth: 0, text: format!("service {name}: its definition") }));
+        if !rows.is_empty() {
+            parts.push(Part { title: "Service definitions".into(), legend: "+ new or changed, − removed".into(), rows });
+        }
+
         let secrets = |v: &Value| v.get("secrets").and_then(Value::as_object).cloned().unwrap_or_default();
         let (was, now) = (secrets(before), secrets(after));
+        // A secret the project marks optional: a box starts without it when it is not set.
+        let optional = |v: &Value| list(v, "optional_secrets").iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+        let (was_optional, now_optional) = (optional(before), optional(after));
         let mut rows = Vec::new();
-        let names: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+        let names: std::collections::BTreeSet<&String> = was.keys().chain(now.keys()).chain(&was_optional).chain(&now_optional).collect();
         for name in names {
             let lines = |m: &serde_json::Map<String, Value>| {
                 m.get(name)
@@ -835,7 +866,15 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
                     .unwrap_or_default()
             };
             let (old, new) = (lines(&was), lines(&now));
-            rows.push(Row { mark: ' ', depth: 0, text: format!("{name} may be used for:") });
+            // Becoming optional or required changes what a yes saves, with the same request lines.
+            let moved = !before.is_null() && was.contains_key(name) && was_optional.contains(name) != now_optional.contains(name);
+            let said = match (moved, now_optional.contains(name)) {
+                (true, true) => format!("{name} (now optional) may be used for:"),
+                (true, false) => format!("{name} (now required) may be used for:"),
+                (false, true) => format!("{name} (optional) may be used for:"),
+                (false, false) => format!("{name} may be used for:"),
+            };
+            rows.push(Row { mark: if moved { '+' } else { ' ' }, depth: 0, text: said });
             rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
             rows.extend(old.iter().filter(|l| !new.contains(l)).map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
         }
@@ -1044,6 +1083,47 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The shape of emisar-nodejs-20261217's review of 2026-12-20: the same mode and rules, and
+    /// only a service's definition changed, with coop's sentence for it.
+    #[test]
+    fn a_review_says_why_and_which_service_definition_changed() {
+        let doc = json!({"version": 2, "pending": true, "digest": "ab",
+            "why": "The definition of the service db changed\nsince you approved it.",
+            "approved": {"mode": "filtered", "rules": [{"to": {"service": "db"}, "protocol": "tcp", "ports": [5432]}],
+                "services": {"db": "sha256:old", "cache": "sha256:same", "gone": "sha256:x"},
+                "secrets": {"API_KEY": ["https://api.example.com"], "EXTRA": ["https://x.example.com"]}},
+            "approve": {"mode": "filtered", "rules": [
+                    {"to": {"service": "db"}, "protocol": "tcp", "ports": [5432]},
+                    {"to": {"ip": "192.0.2.1"}, "protocol": "icmp", "types": ["echo-request"], "codes": [0]}],
+                "services": {"db": "sha256:new", "cache": "sha256:same", "queue": "sha256:q"},
+                "secrets": {"API_KEY": ["https://api.example.com"], "EXTRA": ["https://x.example.com"]},
+                "optional_secrets": ["EXTRA"]}});
+        let parts = parts(&doc, None);
+        let part = |title: &str| parts.iter().find(|p| p.title == title).unwrap_or_else(|| panic!("no part {title}"));
+        assert_eq!(parts[0].title, "Why approval is needed");
+        // One row, whatever line breaks the sentence holds.
+        assert_eq!(parts[0].rows.len(), 1);
+        assert_eq!(parts[0].rows[0].text, "The definition of the service db changed since you approved it.");
+        let services: Vec<(char, &str)> = part("Service definitions").rows.iter().map(|r| (r.mark, r.text.as_str())).collect();
+        assert!(services.contains(&('+', "service db: its definition changed")));
+        assert!(services.contains(&('+', "service queue: its definition")));
+        assert!(services.contains(&('-', "service gone: its definition")));
+        assert!(!services.iter().any(|(_, t)| t.contains("cache") || t.contains("sha256")), "an unchanged service and every digest stay out");
+        let rules: Vec<&str> = part("Network rules").rows.iter().map(|r| r.text.as_str()).collect();
+        assert!(rules.contains(&"icmp://192.0.2.1 · type echo-request · code 0"), "{rules:?}");
+        let secrets: Vec<(char, &str)> = part("Secrets").rows.iter().map(|r| (r.mark, r.text.as_str())).collect();
+        assert!(secrets.contains(&(' ', "API_KEY may be used for:")));
+        // It was required and a yes makes it optional: the row says what changed.
+        assert!(secrets.contains(&('+', "EXTRA (now optional) may be used for:")), "{secrets:?}");
+        // A review with neither has neither part.
+        let plain = parts_of_plain();
+        assert!(!plain.iter().any(|p| p.title == "Why approval is needed" || p.title == "Service definitions"));
+    }
+
+    fn parts_of_plain() -> Vec<Part> {
+        parts(&json!({"version": 2, "pending": true, "approve": {"mode": "filtered", "rules": []}}), None)
+    }
 
     fn offer(add: Value, pending: bool) -> Value {
         json!({"version": 2, "project": "/p", "pending": pending,

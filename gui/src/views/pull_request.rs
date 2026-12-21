@@ -883,8 +883,10 @@ impl PrState {
         icon(symbol, size, color)
     }
 
-    pub(super) fn badge(self, number: Option<u64>) -> Div {
+    /// `draft` is GitHub's mark on an open pull request: it reads "Draft", in a quiet colour.
+    pub(super) fn badge(self, number: Option<u64>, draft: bool) -> Div {
         let (label, _, color) = self.look();
+        let (label, color) = if draft && self == Self::Open { ("Draft", theme::muted()) } else { (label, color) };
         match number {
             Some(n) => status(format!("PR\u{a0}#{n}\u{a0}· {label}"), color),
             None => status(label, color).text_color(theme::body()),
@@ -960,7 +962,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
     let glyph = if let Some(pr) = existing {
         let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
         title = title.child(linked_title(&pr.title, pr.number, url, theme::TEXT_XL, cx));
-        details = details.child(pr.state.badge(None));
+        details = details.child(pr.state.badge(None, false));
         if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.link.number() == pr.number)
             && let Some(summary) = shell.actions.pr(watched, &draft.source.project, &draft.source.dir)
         {
@@ -1299,7 +1301,7 @@ fn compose(
                     Some(two) => (Some(one), two),
                     None => (None, one),
                 };
-                card = card.child(super::tasks::screenshot_group(&group.view, 1, first, latest, group.pictures.len() > 1));
+                card = card.child(super::tasks::screenshot_group(&group.view, 1, first, latest, group.pictures.len() > 1, None));
             }
         }
         if !draft.commits_for(task).is_empty() {

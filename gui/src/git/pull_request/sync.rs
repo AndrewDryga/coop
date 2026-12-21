@@ -29,6 +29,8 @@ pub struct Incoming {
     pub state: PrState,
     pub count: u64,
     pub diverged: bool,
+    /// An open pull request GitHub marks as a draft.
+    pub draft: bool,
 }
 
 fn record(source: &Source) -> Result<PathBuf> {
@@ -136,7 +138,8 @@ impl Link {
         );
         let state = PrState::from_detail(&pr)?;
         let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
-        let pr = Incoming { link: self.clone(), remote: remote.to_owned(), title, count: 0, diverged: false, state };
+        let draft = state == PrState::Open && pr["draft"] == true;
+        let pr = Incoming { link: self.clone(), remote: remote.to_owned(), title, count: 0, diverged: false, state, draft };
         Ok(Some(Remote { pr, view, gh: gh.to_owned() }))
     }
 }
@@ -269,7 +272,8 @@ impl Incoming {
             let base = pr["base"]["ref"].as_str().filter(|s| !s.is_empty()).context("Missing GitHub base branch.")?;
             let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
             let link = Link { repo: repo.into(), number, branch: branch.into(), base: base.into(), synced: head.into() };
-            found = Some(Self { link, remote: remote.into(), title, count: 0, diverged: false, state });
+            let draft = state == PrState::Open && pr["draft"] == true;
+            found = Some(Self { link, remote: remote.into(), title, count: 0, diverged: false, state, draft });
             if state == PrState::Open {
                 break;
             }
@@ -286,7 +290,8 @@ impl Incoming {
             synced: draft.source.head.clone(),
         };
         let title = draft.existing.as_ref().map_or(&draft.title, |pr| &pr.title).clone();
-        Self { link, title, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
+        // The app opens a pull request ready for review; the next read says if GitHub has it as a draft.
+        Self { link, title, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open, draft: false }
     }
 
     /// The demo's pull request for a fork, built in memory: GitHub's branch is at `remote`, and
@@ -419,7 +424,7 @@ impl Incoming {
         let mut merge =
             view.command(&["-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", &self.remote]);
         merge.env("GIT_ALLOW_PROTOCOL", "none");
-        ensure!(merge.output()?.status.success(), "Git could not update the fork. Check for local files in the way.");
+        ensure!(merge.output()?.status.success(), "Git could not update the fork. A local file may block the update.");
         view.finish();
         ensure!(local(&view, &["rev-parse", "HEAD"])? == self.remote, stale);
         let mut updated = self.link.clone();
@@ -617,6 +622,7 @@ mod tests {
             count: 2,
             diverged: false,
             state: PrState::Open,
+            draft: false,
         };
         assert!(merged.advance(&source, url).unwrap_err().to_string().contains("merge commit"));
         assert_eq!(s.ok(&fork, &["rev-parse", "HEAD"]), new);

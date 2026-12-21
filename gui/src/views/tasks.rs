@@ -1141,14 +1141,15 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 false => String::new(),
             });
             if !state.is_empty() {
-                parts.push(("Where it stands", draw_prose(&state, &state_doc, cx).into_any_element()));
+                parts.push(("Current state", draw_prose(&state, &state_doc, cx).into_any_element()));
             }
             parts.push((
                 "Activity",
                 activity(w, project, t, &docs.log, thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element(),
             ));
             if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
-                parts.push(("Conversation", said(shell, w, th, blocked, cx).into_any_element()));
+                let composer = if blocked { &shell.answer_input } else { &shell.thread_input };
+                parts.push(("Conversation", said(shell, w, th, blocked, composer, cx).into_any_element()));
             }
             sections(
                 shell,
@@ -1186,7 +1187,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     shell
                         .undo_ask
                         .as_ref()
-                        .filter(|(p, sha)| *p == project.name && w.shipped.iter().any(|c| c.project == *p && c.sha == *sha && c.task == t.id))
+                        .filter(|(p, sha)| *p == project.name && w.shipped.iter().any(|c| c.sha == *sha && w.closes(p, t, c)))
                         .and_then(|(p, sha)| super::review::undo::card(shell, w, p, sha, cx)),
                 )
                 // Who works on the task and who answers, with the task's actions at the row's right.
@@ -1577,18 +1578,18 @@ fn project_place(w: &World, p: &Project) -> String {
 }
 
 /// What a task's commits changed together: how many commits, lines added and lines removed.
-fn task_delta(w: &World, project: &str, id: &str) -> (usize, u32, u32) {
+fn task_delta(w: &World, project: &str, t: &Task) -> (usize, u32, u32) {
     let mut seen = std::collections::HashSet::new();
     w.shipped
         .iter()
         .chain(&w.history)
-        .filter(|c| c.project == project && c.task == id && seen.insert(c.sha.as_str()))
+        .filter(|c| c.task == t.id && w.closes(project, t, c) && seen.insert(c.sha.as_str()))
         .fold((0, 0, 0), |(n, added, removed), c| (n + 1, added + c.added, removed + c.removed))
 }
 
 /// The commit that closed a task, when one carries its id.
 pub(super) fn proof<'a>(w: &'a World, project: &str, t: &Task) -> Option<&'a Shipped> {
-    w.task_commit(project, &t.id)
+    w.closing_commit(project, t)
 }
 
 /// One task on the board. Beyond its title and progress it shows what is live about it: the agent
@@ -1665,7 +1666,7 @@ impl Render for DragCard {
                     &world,
                     p,
                     t,
-                    CardStyle { labeled: self.labeled, show_state: self.show_state, on: true, picked: false, column: "drag", index: 0 },
+                    CardStyle { labeled: self.labeled, show_state: self.show_state, on: true, picked: false, column: "drag" },
                     None,
                 )
                 .shadow(theme::shadow_float())
@@ -1710,7 +1711,6 @@ struct CardStyle<'a> {
     on: bool,
     picked: bool,
     column: &'a str,
-    index: usize,
 }
 
 /// `shell` and `cx` are there for a card on the board. The copy that follows the pointer while
@@ -1900,7 +1900,7 @@ fn card(
     style: CardStyle<'_>,
     mut cx: Option<&mut Context<Shell>>,
 ) -> gpui::Stateful<Div> {
-    let CardStyle { labeled, show_state, on, picked, column, index: ix } = style;
+    let CardStyle { labeled, show_state, on, picked, column } = style;
     let key = format!("{column}:{}:{}", p.name, t.id);
     let (project, id) = (p.name.clone(), t.id.clone());
     let frac = if t.total > 0 { t.done as f32 / t.total as f32 } else { 0.0 };
@@ -2003,7 +2003,7 @@ fn card(
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(meter(frac, state_color(t.state)).flex_1())
+                            .child(meter_moving(("card", &p.name, &t.id), frac, state_color(t.state)).flex_1())
                             .child(num(format!("{}/{}", t.done, t.total)).type_sm().text_color(theme::muted())),
                     )
                 })
@@ -2041,7 +2041,7 @@ fn card(
                             .when_some(screens.filter(|_| !(show_state || labeled)), |d, (total, new)| d.child(screens_chip(&key, total, new).ml_auto())),
                     )
                 })
-                .child(card_meta(w, &key, p, t, (show_state, labeled), shipped.map(|_| task_delta(w, &p.name, &t.id)), screens.filter(|_| show_state || labeled).map(|(total, new)| screens_chip(&key, total, new).flex_none()))),
+                .child(card_meta(w, &key, p, t, (show_state, labeled), shipped.map(|_| task_delta(w, &p.name, t)), screens.filter(|_| show_state || labeled).map(|(total, new)| screens_chip(&key, total, new).flex_none()))),
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
@@ -2169,7 +2169,7 @@ fn card(
                     .border_color(alpha(theme::working(), 0.22))
                     .bg(alpha(theme::working(), 0.08))
                     .type_sm()
-                    .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(theme::ICON_XS)).flex_none())
+                    .child(charts::pulse(theme::working()).size(px(theme::ICON_XS)).flex_none())
                     .child(agent_icon(&agent, RunKind::Loop, theme::ICON_SM, theme::text()))
                     .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
                     .when(!stage.is_empty(), |d| {
@@ -3163,7 +3163,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
-                        let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
+                        let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key }, Some(cx));
                         // While it is dragged, the card's place is an outline of the same size.
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
                             div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).bg(theme::white(0.02))).into_any_element() // wash: the faint ground of a dragged card's place
@@ -4269,6 +4269,7 @@ pub(super) fn screenshot_group(
     first: Option<(gpui::Stateful<Div>, String)>,
     latest: (gpui::Stateful<Div>, String),
     highlight: bool,
+    compare: Option<gpui::Stateful<Div>>,
 ) -> Div {
     let single = first.is_none();
     let tile = |(picture, label): (gpui::Stateful<Div>, String), highlight| {
@@ -4302,6 +4303,8 @@ pub(super) fn screenshot_group(
                 .flex()
                 .gap(px(theme::SPACE_12))
                 .when_some(first, |d, first| d.child(tile(first, false)))
+                // Between the two pictures: opens them compared.
+                .children(compare)
                 .child(tile(latest, highlight))
                 .when(single, |d| d.child(div().flex_1())),
         )
@@ -4388,7 +4391,31 @@ pub fn screenshots(
         let what = Some(view.what.as_str());
         let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at, what), label(at)));
         let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last, what), label(last));
-        let group = screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0);
+        // Between the tiles: the view's first picture beside the first result not opened yet, or
+        // the latest when all were opened.
+        let compare = from.is_some().then(|| {
+            let right = (1..set.len()).find(|at| !opened.contains(&set[*at])).unwrap_or(last);
+            let (set, of, what) = (set.clone(), feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone())), view.what.clone());
+            let tall = if feed.is_some() { 170. } else { 128. };
+            crate::controls::icon_button(SharedString::from(format!("shot-compare-{i}")), Glyph::Diff, "Compare the first picture with the newest you have not opened")
+                .flex_none()
+                .mt(px((tall - theme::HEIGHT_REGULAR) / 2.))
+                .mx(px(-theme::SPACE_4))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    match &of {
+                        Some((project, id)) => {
+                            this.screens_pair = Some((project.clone(), id.clone(), what.clone()));
+                            this.open_screen(project, id, set.to_vec(), right, cx)
+                        }
+                        None => this.open_lightbox(set.to_vec(), right, cx),
+                    }
+                    if let Some(view) = this.lightbox.as_mut() {
+                        view.compare_pair(0, right);
+                    }
+                    this.lightbox_compared(cx);
+                }))
+        });
+        let group = screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0, compare);
         // In the Screens view each view is a step for Up and Down, in the order drawn.
         let chosen = feed.as_ref().is_some_and(|(project, id, ..)| {
             let step = ListStep::Pair(project.clone(), id.clone(), view.what.clone());
@@ -4495,7 +4522,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .type_base()
-                    .child(charts::pulse(theme::working(), 0.2).size(px(theme::ICON_SM)))
+                    .child(charts::pulse(theme::working()).size(px(theme::ICON_SM)))
                     .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                     .child({
                         let (who, about) = super::overview::run_who(r);
@@ -4610,7 +4637,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         .iter()
         .find(|f| f.tasks.iter().any(|x| x.id == t.id) || t.fork.as_deref() == Some(f.name.as_str()))
         .filter(|f| f.standing() != "No changes");
-    let commits: Vec<&Shipped> = w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).collect();
+    let commits: Vec<&Shipped> = w.shipped.iter().filter(|c| c.task == t.id && w.closes(&p.name, t, c)).collect();
     if fork.is_none() && commits.is_empty() {
         return None;
     }
@@ -4760,7 +4787,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             .child(div().min_w_0().clipped(p.name.clone()))
                             .when(t.total > 0, |d| {
                                 d.child(div().flex_1())
-                                    .child(meter(t.done as f32 / t.total as f32, color).w(px(72.)).flex_none())
+                                    .child(meter_moving(("row", &p.name, &t.id), t.done as f32 / t.total as f32, color).w(px(72.)).flex_none())
                                     .child(num(format!("{}/{}", t.done, t.total)).flex_none())
                             }),
                     ),
@@ -4896,7 +4923,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
         let (name_c, id_c, title_c) = (p.name.clone(), t.id.clone(), t.title.clone());
         let (blocked, done) = (t.state == TaskState::Blocked, t.state == TaskState::Done);
         // A done task's newest commit, which the undo card starts from.
-        let undo = done.then(|| w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).max_by_key(|c| c.at)).flatten();
+        let undo = done.then(|| w.shipped.iter().filter(|c| c.task == t.id && w.closes(&p.name, t, c)).max_by_key(|c| c.at)).flatten();
         let undo = undo.map(|c| (p.name.clone(), c.sha.clone()));
         let has_undo = undo.is_some();
         return Some(
@@ -5121,7 +5148,7 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_thread(cx)),
         cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.stop_thread(cx)),
     );
-    div().children(line).child(card)
+    div().children(line).child(div().relative().children(crate::ui::suggest_list(shell, 0, cx)).child(card))
 }
 
 /// The messages queued in a conversation, oldest first, over its message box. A press on one
@@ -6410,7 +6437,26 @@ fn startup_log_link(id: &'static str, key: usize, label: &'static str) -> gpui::
     crate::controls::quiet_link((id, key), label, ButtonSize::LARGE)
 }
 
-pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
+/// `picked` as a Markdown quote above `draft`: every line quoted, blank ones too, so the quote
+/// stays one block; the words are exactly the ones selected. The draft keeps its text, which
+/// holds its attachments.
+pub fn quoted_reply(picked: &str, draft: &str) -> String {
+    let quote: Vec<String> =
+        picked.trim_matches(['\n', '\r']).lines().map(|line| if line.trim().is_empty() { ">".to_string() } else { format!("> {line}") }).collect();
+    let draft = draft.trim_start_matches(['\n', '\r']);
+    format!("{}\n\n{draft}", quote.join("\n"))
+}
+
+/// The conversation with an agent. `composer` is the field its messages are written in: words
+/// selected in an agent's message are quoted there by Reply.
+pub fn said(
+    shell: &Shell,
+    w: &World,
+    thread: &std::sync::Arc<crate::acp::Thread>,
+    blocked: bool,
+    composer: &gpui::Entity<crate::input::TextInput>,
+    cx: &mut Context<Shell>,
+) -> Div {
     use crate::acp::{Item, State};
     // Read before the items: a change between the two is then drawn again next frame.
     let rev = thread.rev();
@@ -6724,7 +6770,23 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 let blocks = shell.blocks((key, ix), version, text, &thread.spec.dir);
                 // A question can be answered while it is the last thing said.
                 let asking = last.then_some(thread);
+                // Words selected in this message: Reply quotes them in this conversation's composer.
+                // The reader is asked too: a message written anew lets go of its selection silently.
+                let picked = shell.passage.filter(|p| p.0 == key && p.1 == ix).is_some_and(|p| {
+                    shell.readers.borrow().get(&p).is_some_and(|(field, _)| field.read(cx).has_selection())
+                });
+                if picked {
+                    *shell.passage_box.borrow_mut() = Some(composer.clone());
+                }
                 rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), cx)
+                    .when(picked, |d| {
+                        d.child(
+                            ButtonSize::SMALL
+                                .button(("reply-passage", ix), "Reply to selection", false)
+                                .tooltip(crate::pieces::tip("Quotes the selected words in your message · Return"))
+                                .on_click(cx.listener(|this, _, window, cx| this.reply_to_passage(window, cx))),
+                        )
+                    })
                     .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
             }
@@ -6735,11 +6797,13 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 let hidden = if opened { 0 } else { steps };
                 let mut run = div().flex().flex_col().gap(px(theme::SPACE_2));
                 if steps > 0 {
+                    let failed = (ix..end).filter(|at| thread.step_failed(*at)).count();
                     let label = match (opened, steps) {
                         (true, _) => "Hide the steps".to_string(),
                         (false, 1) => "1 step".to_string(),
                         (false, n) => format!("{n} steps"),
                     };
+                    let label = if failed > 0 && !opened { format!("{label} · {failed} failed") } else { label };
                     run = run.child(
                         action(("steps-fold", ix))
                             .flex()
@@ -6764,7 +6828,11 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .flex()
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
-                                .child(div().pt(px(theme::SPACE_4)).child(icon(Glyph::Ticked, theme::ICON_XS, theme::faint())))
+                                .child(div().pt(px(theme::SPACE_4)).child(if thread.step_failed(at) {
+                                    icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element()
+                                } else {
+                                    icon(Glyph::Ticked, theme::ICON_XS, theme::faint()).into_any_element()
+                                }))
                                 // In full, a long step shows all of its text. One whose detail is
                                 // open stays one line: the detail under it has the text in full.
                                 .child(
@@ -6891,7 +6959,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .child(charts::pulse(color, 0.0).size(px(theme::ICON_XS)).flex_none())
+            .child(charts::pulse(color).size(px(theme::ICON_XS)).flex_none())
             .child(
                 div()
                     .min_w_0()
@@ -8544,6 +8612,26 @@ impl Shell {
         cx.notify();
     }
 
+    /// Puts the words selected in an agent's message above the draft of that conversation's
+    /// composer, as a Markdown quote, and moves the keyboard there. Nothing is sent: the quote is
+    /// ordinary draft text, so the person edits or removes it, and it is queued, saved and sent
+    /// as any draft is.
+    pub fn reply_to_passage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.passage.take() else { return };
+        let reader = self.readers.borrow().get(&key).map(|(field, _)| field.clone());
+        let (Some(reader), Some(composer)) = (reader, self.passage_box.borrow().clone()) else { return };
+        let picked = reader.read(cx).selected();
+        if picked.trim().is_empty() {
+            return;
+        }
+        reader.update(cx, |f, cx| f.drop_selection(cx));
+        let draft = composer.read(cx).text();
+        composer.update(cx, |input, cx| input.set_text(&quoted_reply(&picked, &draft), cx));
+        let focus = composer.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     /// Takes back a reply to a note that was not sent.
     pub fn remove_note_reply(&mut self, thread: usize, place: &str, cx: &mut Context<Self>) {
         self.note_drafts.retain(|d| !(d.0 == thread && d.1 == place));
@@ -9070,6 +9158,7 @@ impl Shell {
                 },
                 cx,
             ),
+            Nudge::Pick | Nudge::Dismiss => {}
         }
         cx.notify();
     }
@@ -9632,12 +9721,39 @@ mod choice_tests {
         assert_eq!(crate::model::option_letter("A. Drop the button"), Some(("A", "Drop the button")));
         assert_eq!(crate::model::option_letter("Yes, after you free disk space. Then I run both."), None);
         assert_eq!(crate::model::option_letter("No: you try it yourself."), None);
+        // The forms coop itself takes as a label, as real decisions write them.
+        let letter = crate::model::option_letter;
+        assert_eq!(letter("A — Keep one JSON file and lock it: simplest"), Some(("A", "Keep one JSON file and lock it: simplest")));
+        assert_eq!(letter("B: SQLite"), Some(("B", "SQLite")));
+        assert_eq!(letter("C - One file per counter"), Some(("C", "One file per counter")));
+        assert_eq!(letter("**A.** disk"), Some(("A", "disk")));
+        assert_eq!(letter("**A — disk:** simplest"), Some(("A", "disk:** simplest")));
+        assert_eq!(letter("Option B, since it is safe"), Some(("B", "since it is safe")));
+        assert_eq!(letter("AB"), Some(("AB", "")));
+        for plain in ["A new database", "Add a cache", "ABC. three letters", "Optional step", "A-level work"] {
+            assert_eq!(letter(plain), None, "{plain}");
+        }
     }
 }
 
 #[cfg(test)]
 mod prose_tests {
     use super::*;
+
+    /// Reply quotes exactly the words selected: every line, blank ones too, emoji and long lines
+    /// whole, above a draft that keeps its text and attachments.
+    #[test]
+    fn a_reply_quotes_the_selected_words_above_the_draft() {
+        assert_eq!(quoted_reply("retry five times", "Why five?"), "> retry five times\n\nWhy five?");
+        // Several lines with a blank one stay one quote; code keeps its indent.
+        assert_eq!(quoted_reply("first\n\n    let x = 1;\nlast\n", ""), "> first\n>\n>     let x = 1;\n> last\n\n");
+        // Longer than a preview, with an emoji: nothing is shortened.
+        let long = format!("{} 🚀 end", "word ".repeat(30));
+        assert_eq!(quoted_reply(&long, "ok"), format!("> {long}\n\nok"));
+        // The draft's attachment text and an earlier quote stay as they were, under the new quote.
+        let draft = "> older quote\n\n[@shot.png](file:///tmp/shot.png) see this";
+        assert_eq!(quoted_reply("second", draft), format!("> second\n\n{draft}"));
+    }
 
     #[test]
     fn a_task_file_is_parsed_once_for_each_version() {
@@ -10229,6 +10345,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
                         .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(true, cx))),
                 ),
         );
+    let (dim, card) = dialog_entry("fork-ask", 0.72, card);
     Some(
         div()
             .id("fork-ask-scrim")
@@ -10238,7 +10355,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
             .bottom_0()
             .left_0()
             .right_0()
-            .bg(alpha(theme::bg(), 0.72))
+            .bg(dim)
             .flex()
             .items_center()
             .justify_center()

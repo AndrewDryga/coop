@@ -38,6 +38,7 @@ glyphs! {
     Ticked => "check", "A ticked item, a chosen row, copied.";
     Merged => "merge", "Merged, or to merge.";
     Loading => "spinner", "Loading.";
+    Checking => "pipeline", "A remote check that is running.";
     // Things
     Overview => "overview", "The Overview page.";
     NeedsYou => "tray", "Needs you: what waits for a person.";
@@ -63,7 +64,7 @@ glyphs! {
     LowPriority => "snowflake", "Low priority, the cold side of `flame`.";
     Comment => "comment", "A comment or a conversation.";
     Console => "terminal", "The console, a command.";
-    Background => "activity", "Background work: what the app runs on its own.";
+    Background => "activity", "Background work: what the app runs without being asked.";
     Loop => "loop-track", "A loop run.";
     Run => "box-run", "A plain run in a box: `coop run`, or a task’s run.";
     Editor => "editor", "An editor session.";
@@ -272,6 +273,7 @@ impl Glyph {
             Glyph::Loop => Motion::Flow { part: 0 },
             Glyph::Background => Motion::Flow { part: 0 },
             Glyph::Loading => Motion::Turn,
+            Glyph::Checking => Motion::Flow { part: 2 },
             Glyph::Boxes => Motion::Draw { parts: &[1, 2] },
             Glyph::Agent => Motion::Blink { parts: &[4, 5, 6] },
             Glyph::Ai => Motion::Breathe { parts: &[1, 2] },
@@ -750,8 +752,10 @@ mod tests {
         let raw = raw_beats(&charts[start..end]);
         assert!(raw.is_empty(), "name the beat in glyph::timing:\n{}", raw.join("\n"));
 
-        // Not icon motions: the Tasks bar's running part fades on its own slower beat.
-        let allowed = ["TimedTransformation::new(Duration::from_millis(2400))"];
+        // Not icon motions: the Tasks bar's running part fades on its own slower beat, and a
+        // working dot's ring leaves on the same one (`charts::PULSE`).
+        let allowed =
+            ["TimedTransformation::new(Duration::from_millis(2400))", "TimedTransformation::new(std::time::Duration::from_secs_f64(PULSE))"];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         crate::theme::tests::sources(&root, &root, &mut files);

@@ -41,8 +41,10 @@ use std::time::{Duration, Instant};
 
 /// Settings for every command, above all config. Hooks and the file monitor never run; nothing
 /// packs refs, prunes, writes a commit graph or runs maintenance; and the submodule settings, with
-/// `submodules_off`, keep git out of a submodule.
-const PINS: [(&str, &str); 15] = [
+/// `submodules_off`, keep git out of a submodule. The last three keep a person's own settings from
+/// changing the shape of a diff the app parses: paths without `a/` and `b/`, blank context lines
+/// printed empty, and gpg's lines ahead of a commit's message.
+const PINS: [(&str, &str); 18] = [
     ("core.hooksPath", "/dev/null"),
     ("core.fsmonitor", "false"),
     ("core.pager", "cat"),
@@ -58,6 +60,9 @@ const PINS: [(&str, &str); 15] = [
     ("diff.submodule", "short"),
     ("status.submoduleSummary", "false"),
     ("protocol.ext.allow", "never"),
+    ("diff.noprefix", "false"),
+    ("diff.suppressBlankEmpty", "false"),
+    ("log.showSignature", "false"),
 ];
 
 /// Where the verb is in `args`: after any `-c <setting>` pairs.
@@ -616,7 +621,7 @@ fn records(out: &[u8]) -> Vec<(String, Option<String>)> {
 }
 
 /// The repository config a command may see: data git needs to work on the repository, never a
-/// program or a file to read. Coop's list (internal/forkspace/gitview_config.go), with three changes:
+/// program or a file to read. co:op's list (internal/forkspace/gitview_config.go), with three changes:
 /// no `core.bare`, as the view always names the working tree; no `remote.<name>.prune`, so the
 /// pinned `fetch.prune=false` holds; and what a person's checkout needs to behave as in a terminal:
 /// sparse checkout, `remote.pushDefault`, and `url.<base>.insteadOf` rewrites (data like a remote's

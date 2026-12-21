@@ -562,7 +562,7 @@ fn look(outcome: Outcome) -> (Glyph, gpui::Hsla) {
         Outcome::Failed => (Glyph::Failed, theme::danger()),
         Outcome::Attention => (Glyph::Warning, theme::warning()),
         Outcome::Queued => (Glyph::Waits, theme::muted()),
-        Outcome::Running => (Glyph::Loading, theme::working()),
+        Outcome::Running => (Glyph::Checking, theme::working()),
         Outcome::Cancelled | Outcome::Skipped => (Glyph::Idle, theme::glyph_idle()),
     }
 }

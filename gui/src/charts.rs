@@ -44,8 +44,56 @@ pub fn set_still(still: bool) {
     STILL.store(still, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether the window is the active one. A worker that polls something slow for what only the
+/// screen shows (container figures, the list of network records) asks, and polls less often
+/// behind another app.
+static WINDOW_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_window_active(active: bool) {
+    WINDOW_ACTIVE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn window_active() -> bool {
+    WINDOW_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static FIGURES_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether the open page shows what containers use (Overview, Network, Boxes).
+pub fn set_figures_shown(shown: bool) {
+    FIGURES_SHOWN.store(shown, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether someone can read container figures now: the window is in front on a page that has them.
+pub fn figures_read() -> bool {
+    window_active() && FIGURES_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn still() -> bool {
     STILL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// When a working mark last drew a moving frame, as the bits of `now()`.
+static MARK_MOVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a working mark moved in the last quarter second. The window's frame loop draws its
+/// next frame at `MARK_FRAME` while one does: a mark that asked for every frame of the display
+/// rebuilt the whole window 120 times a second for a 14-point icon.
+pub fn marks_moving() -> bool {
+    let at = f64::from_bits(MARK_MOVED.load(std::sync::atomic::Ordering::Relaxed));
+    at > 0. && now() - at < 0.25
+}
+
+/// The time between two frames of a moving mark, in milliseconds: 30 a second.
+pub const MARK_FRAME: u64 = 33;
+
+/// A mark drew a moving frame. The first one after a rest wakes the frame loop.
+pub(crate) fn mark_moved() {
+    let rested = !marks_moving();
+    MARK_MOVED.store(now().max(f64::MIN_POSITIVE).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if rested {
+        crate::changes::wake();
+    }
 }
 
 fn pt(x: f32, y: f32) -> Point<Pixels> {
@@ -496,20 +544,33 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
     )
 }
 
+/// One pulse of a working dot, in seconds: the pace of the Tasks bar's running part.
+const PULSE: f64 = 2.4;
+
 /// A dot that breathes, for something that is working right now. Held still, its ring rests
 /// at one size, so it still differs in shape from a plain dot.
-pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let c = bounds.center();
-            let (cx, cy) = (f32::from(c.x), f32::from(c.y));
-            let r = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) / 2.0;
-            let s = if still() { 0.6 } else { ((now() as f32 * 0.9 + phase).fract()).clamp(0.0, 1.0) };
-            ring(window, cx, cy, r * (0.45 + 0.55 * s), 1.0, alpha(color, 0.55 * (1.0 - s)));
-            dot(window, cx, cy, r * 0.42, color);
-        },
-    )
+pub fn pulse(color: Hsla) -> Div {
+    use gpui::{Easing, TimedTransformation, Transformation};
+    // Two masks on a 24-unit grid: the dot rests, and GPUI grows and fades the ring between
+    // frames on its shared clock. The window is not built again for it, and every pulse in the
+    // window breathes as one.
+    const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>"#;
+    const RING: &[u8] =
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="none" stroke="black" stroke-width="2.4"/></svg>"#;
+    let part = |mask: &'static [u8]| gpui::svg().data(mask).absolute().inset_0().size_full().text_color(color);
+    let grown = |by: f32| Transformation::scale(size(by, by));
+    let ring = if still() {
+        part(RING).with_transformation(grown(0.78).with_alpha(0.22))
+    } else {
+        part(RING).with_timed_transformation(
+            TimedTransformation::new(std::time::Duration::from_secs_f64(PULSE))
+                .from(grown(0.45).with_alpha(0.55))
+                .to(grown(1.).with_alpha(0.))
+                .with_scale_easing(Easing::EaseOutQuint)
+                .with_max_fps(30.),
+        )
+    };
+    div().relative().child(ring).child(part(DOT))
 }
 
 /// Work under way, drawn by the meaning's own motion (`Glyph::motion`) from its own picture, so
@@ -522,7 +583,7 @@ pub fn working(glyph: Glyph, size: f32, color: Hsla) -> Div {
 /// `working` held still or moving whatever the window says, for the icon sheet's side-by-side.
 pub fn moving(glyph: Glyph, size: f32, color: Hsla, hold: Option<bool>) -> Div {
     let frame = div().size(px(size)).flex_none();
-    let Some(motion) = glyph.motion() else { return frame.child(pulse(color, 0.0).size_full()) };
+    let Some(motion) = glyph.motion() else { return frame.child(pulse(color).size_full()) };
     let held = move || hold.unwrap_or_else(still);
     if motion == Motion::Turn {
         // The mask turns as a whole: GPUI rotates the sprite, with no repaint of the window.
@@ -552,7 +613,7 @@ pub fn moving(glyph: Glyph, size: f32, color: Hsla, hold: Option<bool>) -> Div {
                     return;
                 }
                 window.with_content_mask(Some(ContentMask { bounds }), |window| paint_motion(window, &grid, motion, &parts, color));
-                window.request_animation_frame();
+                mark_moved();
             },
         )
         .size_full(),

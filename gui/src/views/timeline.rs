@@ -1415,7 +1415,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 _ => spot.tooltip(commits_tip(&list, shell.stack_card.clone())),
                             }
                         }))
-                        .when(done && w.task_commit(&p.name, &t.id).is_none(), |d| {
+                        .when(done && w.closing_commit(&p.name, t).is_none(), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(theme::RADIUS_4)).bg(theme::success()))
                         })
                         .when_some(live, |d, (from, to)| {
@@ -1431,7 +1431,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .absolute()
                                     .top(px(9.))
                                     .left(px(to - 9.))
-                                    .child(charts::pulse(theme::working(), i as f32 * 0.31).size(px(theme::ICON_LG))),
+                                    .child(charts::pulse(theme::working()).size(px(theme::ICON_LG))),
                             )
                         })
                         .child(
@@ -1903,6 +1903,7 @@ fn every_blocked_period_is_a_wait_and_counts_toward_the_share() {
 #[cfg(test)]
 fn timeline_commit(sha: &str, at: SystemTime) -> Shipped {
     Shipped {
+        also: Vec::new(),
         sha: sha.into(),
         project: "p".into(),
         at,
