@@ -422,6 +422,15 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 1 {
 			return agents.Names()
 		}
+		// Only an agent that can use another inference server has options here.
+		provider, _, _ := strings.Cut(prev[1], "@")
+		if ag, ok := agents.Get(provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
+			return nil
+		}
+		if last := prev[len(prev)-1]; last == "--server" || last == "--model" {
+			return nil // a value the person types
+		}
+		return backendLoginOptions
 	case "models":
 		if len(prev) == 1 {
 			return appendCompletionCandidates(agents.Names(), modelsOptions)

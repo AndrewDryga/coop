@@ -21,6 +21,8 @@ import (
 // backendLoginUsage is the syntax of binding a Codex account to another inference server.
 const backendLoginUsage = "coop login codex@<account> --router | --server <url> [--key] [--model <alias>=<id>...]"
 
+var backendLoginOptions = []string{"--router", "--server", "--key", "--model"}
+
 // backendLogin is what `coop login` was asked to bind an account to, when it was.
 type backendLogin struct {
 	router bool
@@ -38,6 +40,9 @@ func splitBackendLogin(args []string) (backendLogin, []string, bool, error) {
 	args = splitEqualsOptions(args, "--server", "--model")
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; arg {
+		case "--":
+			// Everything after it is the target, never an option.
+			return opts, append(rest, args[i:]...), bound, nil
 		case "--router":
 			opts.router, bound = true, true
 		case "--key":

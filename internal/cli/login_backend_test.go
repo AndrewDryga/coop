@@ -185,3 +185,25 @@ func TestFetchBackendModels(t *testing.T) {
 		t.Error("a 404 listed models")
 	}
 }
+
+// Completion offers the inference-server options only for an agent that can use one, and nothing
+// where the person types a value.
+func TestLoginCompletionOffersBackendOptions(t *testing.T) {
+	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}}
+	if got := a.completionCandidates([]string{"login", "codex@local"}); !slices.Equal(got, backendLoginOptions) {
+		t.Errorf("codex: %v, want %v", got, backendLoginOptions)
+	}
+	for _, prev := range [][]string{{"login", "claude@work"}, {"login", "codex@local", "--server"}, {"login", "codex@local", "--model"}} {
+		if got := a.completionCandidates(prev); len(got) != 0 {
+			t.Errorf("%v: completion offers %v, want nothing", prev, got)
+		}
+	}
+}
+
+// After "--" nothing is an inference-server option.
+func TestSplitBackendLoginStopsAtDoubleDash(t *testing.T) {
+	opts, rest, bound, err := splitBackendLogin([]string{"codex@x", "--", "--router"})
+	if err != nil || bound || opts.router || !slices.Equal(rest, []string{"codex@x", "--", "--router"}) {
+		t.Fatalf("split = %+v, %v, %v, %v", opts, rest, bound, err)
+	}
+}
