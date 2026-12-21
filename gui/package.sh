@@ -151,7 +151,9 @@ if [ -n "$sparkle" ]; then
 fi
 sign "$app/Contents/MacOS/coop"
 sign "$app/Contents/MacOS/coop-network-history"
-sign "$app"
+# The app itself asks for the microphone when a message is dictated: under the hardened runtime
+# only an app signed with this entitlement is given it.
+sign --entitlements assets/entitlements.plist "$app"
 codesign --verify --strict --deep "$app"
 
 # The bundle answers for itself before anything wraps it.

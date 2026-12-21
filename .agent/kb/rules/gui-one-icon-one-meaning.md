@@ -57,6 +57,7 @@ and up, `merge` at 11 only in the Merging button beside its word, and `bot@worki
 | opens below (a menu, an open fold) | `chevron-down`; a closed fold is `right` |
 | previous and next | `left`/`right` across (`left` is also back), `up`/`down` down a list |
 | send a message | `send-horizontal` |
+| dictate a message | `mic` |
 | sort order | `arrow-up-narrow-wide` ascending (oldest first), `arrow-down-wide-narrow` descending (newest first) |
 | AI writes or suggests | `sparkles` |
 | commits that wait to be signed (a Needs you row) | `stamp` |

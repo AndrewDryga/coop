@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, a message can be dictated. The message box of a task, a fork and the Super Agent has a microphone: it shows what it hears beside Stop and Cancel, and Stop puts the text at the caret, where it stays yours to edit and send. Speech is recognized on the Mac itself; no audio is kept or sent, and a Mac that cannot do that for its language gets no dictation. macOS asks for the microphone and for speech recognition the first time you use it. Leaving the conversation, Cancel or Escape ends it with nothing inserted.
+
 - In the desktop app, a text search hit in a conversation opens the conversation at the message that holds the words and marks it for a moment. A message that is gone leaves the conversation at its end.
 - In the desktop app, a picture link in a message is not opened when its file has become a link leading out of its project folder. Pictures you attached from elsewhere still open.
 

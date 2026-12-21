@@ -7053,6 +7053,106 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, vec![]);
     }
+    // Dictation, with a recognizer driven by hand: the transcript goes in once, where the
+    // caret is, and only into the conversation it was started in.
+    {
+        use crate::voice::{Fake, Heard};
+        let fake = std::sync::Arc::new(Fake::default());
+        let settle = async |cx: &mut gpui::AsyncApp, ms: u64| {
+            cx.background_executor().timer(Duration::from_millis(ms)).await;
+        };
+        let draft = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.agent_input.read(cx).text()).unwrap_or_default();
+        let on = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.voice.as_ref().map(|v| (v.stage, v.partial.clone()))).ok().flatten();
+        let (had_ledger, had_atlas) = window
+            .update(cx, |s, _, cx| {
+                s.voice_fake = Some(fake.clone());
+                s.set_scope(None, None, cx);
+                let had = (s.project_threads.contains_key("ledger"), s.project_threads.contains_key("atlas-api"));
+                s.show_agent("ledger", cx);
+                s.agent_input.update(cx, |i, cx| i.set_text("Fix the tests, please", cx));
+                // The caret after "tests": the transcript goes there, not at the end.
+                s.agent_input.update(cx, |i, cx| i.select(13..13, cx));
+                s.agent_files = vec![("a.png".into(), "/tmp/a.png".into())];
+                s.voice_start(1, cx);
+                had
+            })
+            .unwrap_or((true, true));
+        // Until the microphone is on, words are not heard and Stop only ends it.
+        fake.hear(Heard::Partial("too early".into()));
+        settle(cx, 60).await;
+        let starting = on(cx) == Some((crate::voice::Stage::Starting, String::new()));
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("and the".into()));
+        settle(cx, 60).await;
+        let listening = on(cx) == Some((crate::voice::Stage::Listening, "and the".to_string())) && draft(cx) == "Fix the tests, please";
+        let _ = window.update(cx, |s, _, cx| s.voice_stop(cx));
+        let asked = fake.asked();
+        // The recognizer answers twice: only the first is used.
+        fake.hear(Heard::Final("and the docs".into()));
+        fake.hear(Heard::Final("and the docs".into()));
+        settle(cx, 60).await;
+        let once = draft(cx) == "Fix the tests and the docs, please"
+            && on(cx).is_none()
+            && window.update(cx, |s, _, _| s.agent_files.len() == 1).unwrap_or(false);
+        println!("     dictation: listening {listening}, asked {asked:?}, draft {:?}", draft(cx));
+        check("dictation shows what it hears beside the message and inserts the transcript once, at the caret, on Stop", starting && listening && asked == ["stop"] && once);
+        // Cancel, then a late transcript: nothing changes.
+        let before = draft(cx);
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("never mind".into()));
+        settle(cx, 60).await;
+        let late = fake.tell.lock().unwrap().clone();
+        let _ = window.update(cx, |s, _, cx| s.voice_cancel(cx));
+        if let Some(late) = late {
+            late(Heard::Final("never mind".into()));
+        }
+        settle(cx, 60).await;
+        let cancelled = draft(cx) == before && on(cx).is_none() && fake.asked().contains(&"cancel");
+        // A refusal, as when the microphone is not allowed, and a microphone that goes away.
+        *fake.refuse.lock().unwrap() = Some("The microphone is turned off for co:op.".into());
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        let denied = on(cx).is_none() && draft(cx) == before;
+        *fake.refuse.lock().unwrap() = None;
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("half a".into()));
+        fake.hear(Heard::Failed("The microphone stopped. Nothing was inserted.".into()));
+        settle(cx, 60).await;
+        let lost = on(cx).is_none() && draft(cx) == before;
+        check("a cancelled, refused or interrupted dictation leaves the draft as it was, and a late transcript is ignored", cancelled && denied && lost);
+        // Another conversation opens while it listens: the session ends and its words go nowhere.
+        let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("for ledger only".into()));
+        settle(cx, 60).await;
+        let late = fake.tell.lock().unwrap().clone();
+        let _ = window.update(cx, |s, _, cx| s.show_agent("atlas-api", cx));
+        settle(cx, 600).await;
+        if let Some(late) = late {
+            late(Heard::Final("for ledger only".into()));
+        }
+        settle(cx, 60).await;
+        let other = draft(cx);
+        let _ = window.update(cx, |s, _, cx| s.show_agent("ledger", cx));
+        let moved = on(cx).is_none() && !other.contains("for ledger only") && draft(cx) == before;
+        check("dictation ends when its conversation is left, and its words reach neither conversation", moved);
+        let _ = window.update(cx, |s, _, cx| {
+            s.voice_cancel(cx);
+            s.voice_fake = None;
+            s.agent_files.clear();
+            s.agent_input.update(cx, |i, cx| i.set_text("", cx));
+            s.switch_agent(None, cx);
+            if !had_ledger {
+                s.project_threads.remove("ledger");
+            }
+            if !had_atlas {
+                s.project_threads.remove("atlas-api");
+            }
+            s.go(Page::Overview, cx);
+        });
+        send(cx, vec![]);
+    }
     // A search hit in a long conversation opens at its message, not at the end; a message
     // that is gone leaves the conversation alone.
     {

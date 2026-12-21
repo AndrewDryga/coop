@@ -1,0 +1,607 @@
+//! Dictating a message: the microphone and the Mac's own speech recognition, on the device
+//! only. Nothing is recorded to a file and no audio leaves this Mac: a Mac that cannot
+//! recognize speech on the device gets no dictation. One session at a time, tied to the
+//! conversation it was started in; what it hears is put in that conversation's message once,
+//! when the person stops it, and stays theirs to edit and send.
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Div, div, prelude::*, px};
+
+use crate::controls::{ButtonSize, ClippedLabel, action, disabled, quiet_link};
+use crate::glyph::Glyph;
+use crate::pieces::icon;
+use crate::theme::{self, Typeset};
+use crate::ui::{Shell, tip};
+
+/// What a recognizer reports. The sentences are the app's own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Heard {
+    /// The microphone is on and the recognizer is listening. Until then nothing said is heard.
+    Ready,
+    /// What it has so far. Shown beside the controls, never put in the message.
+    Partial(String),
+    /// The whole transcript, once, after Stop.
+    Final(String),
+    /// It could not start or it stopped by itself: why.
+    Failed(String),
+}
+
+enum Cmd {
+    Stop,
+    Cancel,
+}
+
+/// A running recognizer. Dropping it cancels.
+pub struct Ear(Sender<Cmd>);
+
+impl Ear {
+    /// No more audio: the transcript follows as `Heard::Final`.
+    pub fn stop(&self) {
+        let _ = self.0.send(Cmd::Stop);
+    }
+
+    /// Ends it. Nothing more is reported.
+    pub fn cancel(&self) {
+        let _ = self.0.send(Cmd::Cancel);
+    }
+}
+
+pub type Tell = Arc<dyn Fn(Heard) + Send + Sync>;
+
+/// A recognizer a test drives by hand: what the window told it, and the way to answer.
+#[derive(Default)]
+pub struct Fake {
+    pub tell: Mutex<Option<Tell>>,
+    cmds: Mutex<Option<Receiver<Cmd>>>,
+    /// Why the next start is refused, as a missing permission would.
+    pub refuse: Mutex<Option<String>>,
+    pub started: std::sync::atomic::AtomicUsize,
+}
+
+impl Fake {
+    fn listen(&self, tell: Tell) -> Result<Ear, String> {
+        if let Some(why) = self.refuse.lock().unwrap().clone() {
+            return Err(why);
+        }
+        let (tx, rx) = channel();
+        *self.tell.lock().unwrap() = Some(tell);
+        *self.cmds.lock().unwrap() = Some(rx);
+        self.started.fetch_add(1, Ordering::Relaxed);
+        Ok(Ear(tx))
+    }
+
+    pub fn hear(&self, heard: Heard) {
+        let tell = self.tell.lock().unwrap().clone();
+        if let Some(tell) = tell {
+            tell(heard);
+        }
+    }
+
+    /// What the window asked of the last recognizer since the last call: "stop", "cancel".
+    pub fn asked(&self) -> Vec<&'static str> {
+        let cmds = self.cmds.lock().unwrap();
+        let Some(rx) = cmds.as_ref() else { return Vec::new() };
+        let mut asked = Vec::new();
+        loop {
+            match rx.try_recv() {
+                Ok(Cmd::Stop) => asked.push("stop"),
+                Ok(Cmd::Cancel) => asked.push("cancel"),
+                // The window let go of it, which cancels.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    asked.push("dropped");
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        asked
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    /// The Mac is asking for permission or starting the microphone: nothing is heard yet.
+    Starting,
+    Listening,
+    /// Stop was pressed: the transcript is on its way.
+    Finishing,
+}
+
+/// The one dictation in progress.
+pub struct Session {
+    pub id: u64,
+    /// Which message box: 0 the open task's, 1 the Super Agent's, 2 the open fork's.
+    pub slot: u8,
+    /// The conversation it was started in, as its draft is keyed.
+    pub target: String,
+    pub stage: Stage,
+    pub partial: String,
+    since: Instant,
+    ear: Ear,
+}
+
+/// How long the transcript may take after Stop before what was heard so far is used.
+const FINISH_WAIT: Duration = Duration::from_secs(5);
+
+/// The text to insert for a transcript: itself, after a space when it follows a word.
+pub fn spaced(before: &str, heard: &str) -> String {
+    let heard = heard.trim();
+    match before.chars().last() {
+        Some(last) if !last.is_whitespace() && !heard.is_empty() => format!(" {heard}"),
+        _ => heard.to_string(),
+    }
+}
+
+impl Shell {
+    /// The message box of a slot and the conversation it writes to now.
+    fn voice_target(&self, slot: u8) -> Option<(gpui::Entity<crate::input::TextInput>, String)> {
+        use crate::queue::To;
+        match slot {
+            0 => self.task.clone().map(|(project, id)| (self.thread_input.clone(), self.queues.draft_key(&To::Task(project, id)))),
+            1 => self.agent_open.clone().map(|project| (self.agent_input.clone(), self.queues.draft_key(&To::Agent(project)))),
+            2 => match self.landing.clone() {
+                Some(crate::ui::Landing::Fork { project, name }) => Some((self.fork_input.clone(), self.queues.draft_key(&To::Fork(project, name)))),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Starts dictating into a slot's message. The Mac asks for the microphone and for speech
+    /// recognition here, the first time, and nowhere earlier.
+    pub fn voice_start(&mut self, slot: u8, cx: &mut Context<Self>) {
+        self.voice_cancel(cx);
+        let Some((_, target)) = self.voice_target(slot) else { return };
+        let (tx, rx) = async_channel::unbounded::<Heard>();
+        let tell: Tell = Arc::new(move |heard| {
+            let _ = tx.try_send(heard);
+        });
+        let ear = match &self.voice_fake {
+            Some(fake) => fake.listen(tell),
+            None => native::listen(tell),
+        };
+        let ear = match ear {
+            Ok(ear) => ear,
+            Err(why) => return self.warn(why, cx),
+        };
+        self.voice_seq += 1;
+        let id = self.voice_seq;
+        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), since: Instant::now(), ear });
+        // What it hears, in order. A session that ended hears nothing more: its id is gone.
+        cx.spawn(async move |this, cx| {
+            while let Ok(heard) = rx.recv().await {
+                let last = !matches!(heard, Heard::Partial(_) | Heard::Ready);
+                if this.update(cx, |this, cx| this.voice_heard(id, heard, cx)).is_err() || last {
+                    break;
+                }
+            }
+        })
+        .detach();
+        // Its conversation may close under it, and a transcript may never come.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                if !this.update(cx, |this, cx| this.voice_watch(id, cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Stop: no more audio. The transcript is inserted when it arrives.
+    pub fn voice_stop(&mut self, cx: &mut Context<Self>) {
+        // Before it listens there is nothing to keep.
+        if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Starting) {
+            return self.voice_cancel(cx);
+        }
+        if let Some(voice) = self.voice.as_mut().filter(|v| v.stage == Stage::Listening) {
+            voice.stage = Stage::Finishing;
+            voice.since = Instant::now();
+            voice.ear.stop();
+            cx.notify();
+        }
+    }
+
+    /// Cancel: the session ends and nothing is inserted.
+    pub fn voice_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(voice) = self.voice.take() {
+            voice.ear.cancel();
+            cx.notify();
+        }
+    }
+
+    fn voice_heard(&mut self, id: u64, heard: Heard, cx: &mut Context<Self>) {
+        // A late word from a session that was cancelled or replaced.
+        if self.voice.as_ref().is_none_or(|v| v.id != id) {
+            return;
+        }
+        match heard {
+            Heard::Ready => {
+                if let Some(voice) = self.voice.as_mut().filter(|v| v.stage == Stage::Starting) {
+                    voice.stage = Stage::Listening;
+                    voice.since = Instant::now();
+                }
+                cx.notify();
+            }
+            // Words before it was ready belong to nothing.
+            Heard::Partial(_) | Heard::Final(_) if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Starting) => {}
+            Heard::Partial(text) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.partial = text;
+                }
+                cx.notify();
+            }
+            // A transcript nobody asked for yet is only what was heard so far.
+            Heard::Final(text) if self.voice.as_ref().is_some_and(|v| v.stage == Stage::Listening) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.partial = text;
+                }
+                self.voice_stop(cx);
+                self.voice_finish(id, cx);
+            }
+            Heard::Final(text) => {
+                if let Some(voice) = self.voice.as_mut() {
+                    voice.partial = text;
+                }
+                self.voice_finish(id, cx);
+            }
+            Heard::Failed(why) => {
+                self.voice_cancel(cx);
+                self.warn(why, cx);
+            }
+        }
+    }
+
+    /// Ends the session and puts what it heard in its message, once, if that message is
+    /// still the one it was started in.
+    fn voice_finish(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(voice) = self.voice.take_if(|v| v.id == id) else { return };
+        voice.ear.cancel();
+        let heard = voice.partial.trim().to_string();
+        cx.notify();
+        if heard.is_empty() {
+            return self.say("Nothing was heard.", cx);
+        }
+        let Some((field, _)) = self.voice_target(voice.slot).filter(|(_, target)| *target == voice.target) else {
+            return self.warn("The dictation was dropped: its conversation is no longer open.", cx);
+        };
+        field.update(cx, |field, cx| {
+            let before = field.before_caret().to_string();
+            field.insert(&spaced(&before, &heard), cx);
+        });
+    }
+
+    /// The session's upkeep, four times a second. False once it is over.
+    fn voice_watch(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(voice) = self.voice.as_ref().filter(|v| v.id == id) else { return false };
+        let (slot, stage, waited) = (voice.slot, voice.stage, voice.since.elapsed());
+        let here = self.voice_target(slot).is_some_and(|(_, target)| target == self.voice.as_ref().map_or("", |v| v.target.as_str()));
+        if !here {
+            self.voice_cancel(cx);
+            self.say("Dictation stopped: its conversation was closed. Nothing was inserted.", cx);
+            return false;
+        }
+        if stage == Stage::Finishing && waited > FINISH_WAIT {
+            self.voice_finish(id, cx);
+            return false;
+        }
+        true
+    }
+}
+
+/// What a message box shows for dictation: the microphone, or the session's state with Stop
+/// and Cancel while this box is the one being dictated into.
+pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
+    if shell.voice_fake.is_none() && !native::possible() {
+        return None;
+    }
+    let row = div().flex().items_center().gap(px(theme::SPACE_8)).min_w_0();
+    let mic = action(("voice-start", slot as usize)).size(px(theme::HEIGHT_REGULAR)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8));
+    Some(match &shell.voice {
+        Some(voice) if voice.slot == slot => {
+            let listening = voice.stage == Stage::Listening;
+            let said = match voice.stage {
+                Stage::Starting => "Starting the microphone…".to_string(),
+                _ if !voice.partial.is_empty() => voice.partial.clone(),
+                Stage::Finishing => "Finishing…".to_string(),
+                Stage::Listening => "Listening…".to_string(),
+            };
+            row.child(crate::charts::pulse(if listening { theme::danger() } else { theme::muted() }).size(px(theme::ICON_XS)).flex_none())
+                .child(div().min_w_0().max_w(px(360.)).type_sm().text_color(theme::muted()).clipped(said))
+                .when(listening, |d| {
+                    d.child(
+                        ButtonSize::SMALL
+                            .button(("voice-stop", slot as usize), "Stop", false)
+                            .tooltip(tip("Stops listening and puts what was heard at the caret. Nothing is sent."))
+                            .on_click(cx.listener(|this, _, _, cx| this.voice_stop(cx))),
+                    )
+                })
+                .child(
+                    quiet_link(("voice-cancel", slot as usize), "Cancel", ButtonSize::SMALL)
+                        .tooltip(tip("Stops listening. Nothing is inserted."))
+                        .on_click(cx.listener(|this, _, _, cx| this.voice_cancel(cx))),
+                )
+        }
+        Some(_) => row.child(disabled(mic, "Dictation is running in another message.").child(icon(Glyph::Mic, theme::ICON_MD, theme::text_disabled()))),
+        None => row.child(
+            mic.hover(|s| s.bg(theme::wash_hover()))
+                .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
+                .tooltip(tip("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent."))
+                .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx))),
+        ),
+    })
+}
+
+/// The Mac's recognizer: AVAudioEngine's input into an on-device SFSpeechRecognizer.
+mod native {
+    use super::*;
+    use block2::RcBlock;
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::msg_send;
+    use objc2_foundation::NSString;
+    use std::ffi::CStr;
+    use std::ptr::NonNull;
+
+    const LISTENING: u8 = 0;
+    const STOPPING: u8 = 1;
+    const OVER: u8 = 2;
+
+    fn framework(path: &CStr, class: &CStr) -> Option<&'static AnyClass> {
+        // SAFETY: a system framework by its absolute path, kept loaded for the process's life.
+        if unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) }.is_null() {
+            return None;
+        }
+        AnyClass::get(class)
+    }
+
+    fn info(key: &str) -> bool {
+        // SAFETY: NSBundle.mainBundle and a string key.
+        unsafe {
+            let Some(bundle_class) = AnyClass::get(c"NSBundle") else { return false };
+            let bundle: Option<Retained<AnyObject>> = msg_send![bundle_class, mainBundle];
+            let Some(bundle) = bundle else { return false };
+            let value: Option<Retained<AnyObject>> = msg_send![&*bundle, objectForInfoDictionaryKey: &*NSString::from_str(key)];
+            value.is_some()
+        }
+    }
+
+    /// Whether this build can ask at all: macOS ends a program that asks for the microphone
+    /// without saying why in its bundle, so only the packaged app offers dictation.
+    pub fn possible() -> bool {
+        static POSSIBLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *POSSIBLE.get_or_init(|| cfg!(target_os = "macos") && info("NSMicrophoneUsageDescription") && info("NSSpeechRecognitionUsageDescription"))
+    }
+
+    pub fn listen(tell: Tell) -> Result<Ear, String> {
+        if !possible() {
+            return Err("Dictation works in the installed app.".to_string());
+        }
+        let speech = framework(c"/System/Library/Frameworks/Speech.framework/Speech", c"SFSpeechRecognizer");
+        let capture = framework(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", c"AVCaptureDevice");
+        let (Some(speech), Some(capture)) = (speech, capture) else {
+            return Err("This Mac’s speech recognition could not be loaded.".to_string());
+        };
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("voice".into())
+            .spawn(move || {
+                autoreleasepool(|_| {
+                    // SAFETY: see `run`.
+                    if let Err(why) = unsafe { run(speech, capture, &tell, &rx) } {
+                        tell(Heard::Failed(why));
+                    }
+                })
+            })
+            .map_err(|_| "Dictation could not start.".to_string())?;
+        Ok(Ear(tx))
+    }
+
+    fn cancelled(rx: &Receiver<Cmd>) -> bool {
+        // Stop before anything was heard is a cancel too.
+        !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+    }
+
+    /// One session, on its own thread, from the permission questions to the last word.
+    ///
+    /// SAFETY: every selector and its argument and return types follow Apple's headers for
+    /// SFSpeechRecognizer, SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionTask,
+    /// AVCaptureDevice, AVAudioEngine, AVAudioNode and AVAudioFormat. The objects live on this
+    /// thread until it returns; the blocks hold their own references.
+    unsafe fn run(speech: &'static AnyClass, capture: &'static AnyClass, tell: &Tell, rx: &Receiver<Cmd>) -> Result<(), String> {
+        unsafe {
+            // Speech recognition: asked once, the first time.
+            let mut allowed: isize = msg_send![speech, authorizationStatus];
+            if allowed == 0 {
+                let (answer, asked) = channel::<isize>();
+                let block = RcBlock::new(move |status: isize| {
+                    let _ = answer.send(status);
+                });
+                let _: () = msg_send![speech, requestAuthorization: &*block];
+                allowed = asked.recv().unwrap_or(1);
+            }
+            if allowed != 3 {
+                return Err("Speech recognition is turned off for co:op. Turn it on in System Settings, under Privacy & Security, Speech Recognition.".to_string());
+            }
+            // The microphone, the same way.
+            let audio = NSString::from_str("soun");
+            let mut mic: isize = msg_send![capture, authorizationStatusForMediaType: &*audio];
+            if mic == 0 {
+                let (answer, asked) = channel::<bool>();
+                let block = RcBlock::new(move |granted: Bool| {
+                    let _ = answer.send(granted.as_bool());
+                });
+                let _: () = msg_send![capture, requestAccessForMediaType: &*audio, completionHandler: &*block];
+                mic = if asked.recv().unwrap_or(false) { 3 } else { 2 };
+            }
+            if mic != 3 {
+                return Err("The microphone is turned off for co:op. Turn it on in System Settings, under Privacy & Security, Microphone.".to_string());
+            }
+            if cancelled(rx) {
+                return Ok(());
+            }
+            let allocated: objc2::rc::Allocated<AnyObject> = msg_send![speech, alloc];
+            let recognizer: Option<Retained<AnyObject>> = msg_send![allocated, init];
+            let Some(recognizer) = recognizer else {
+                return Err("Speech recognition does not know this Mac’s language.".to_string());
+            };
+            let on_device: bool = msg_send![&*recognizer, supportsOnDeviceRecognition];
+            let ready: bool = msg_send![&*recognizer, isAvailable];
+            if !on_device {
+                return Err("This Mac cannot recognize speech in its language without sending audio away, so dictation is off.".to_string());
+            }
+            if !ready {
+                return Err("Speech recognition is not available right now.".to_string());
+            }
+            let (Some(request_class), Some(engine_class)) = (AnyClass::get(c"SFSpeechAudioBufferRecognitionRequest"), AnyClass::get(c"AVAudioEngine")) else {
+                return Err("This Mac’s speech recognition could not be loaded.".to_string());
+            };
+            let allocated: objc2::rc::Allocated<AnyObject> = msg_send![request_class, alloc];
+            let request: Retained<AnyObject> = msg_send![allocated, init];
+            let _: () = msg_send![&*request, setShouldReportPartialResults: true];
+            // The audio never leaves this Mac.
+            let _: () = msg_send![&*request, setRequiresOnDeviceRecognition: true];
+            let allocated: objc2::rc::Allocated<AnyObject> = msg_send![engine_class, alloc];
+            let engine: Retained<AnyObject> = msg_send![allocated, init];
+            let input: Retained<AnyObject> = msg_send![&*engine, inputNode];
+            let format: Retained<AnyObject> = msg_send![&*input, outputFormatForBus: 0usize];
+            let rate: f64 = msg_send![&*format, sampleRate];
+            let channels: u32 = msg_send![&*format, channelCount];
+            if rate <= 0.0 || channels == 0 {
+                return Err("No microphone was found.".to_string());
+            }
+            // The microphone's buffers go straight to the recognizer. Nothing is written down.
+            let feed = request.clone();
+            let tap = RcBlock::new(move |buffer: NonNull<AnyObject>, _when: *mut AnyObject| {
+                let _: () = msg_send![&*feed, appendAudioPCMBuffer: buffer.as_ref()];
+            });
+            // No format is named: the tap takes the input's own, so a microphone that changed
+            // since it was read above cannot make this call throw.
+            let _: () = msg_send![&*input, installTapOnBus: 0usize, bufferSize: 1024u32, format: Option::<&AnyObject>::None, block: &*tap];
+            let _: () = msg_send![&*engine, prepare];
+            let mut error: *mut AnyObject = std::ptr::null_mut();
+            let running: bool = msg_send![&*engine, startAndReturnError: &mut error];
+            if !running {
+                let _: () = msg_send![&*input, removeTapOnBus: 0usize];
+                return Err("The microphone could not be started.".to_string());
+            }
+            let stage = Arc::new(AtomicU8::new(LISTENING));
+            let last = Arc::new(Mutex::new(String::new()));
+            let (heard_stage, heard_last, heard_tell) = (stage.clone(), last.clone(), tell.clone());
+            let handler = RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
+                if heard_stage.load(Ordering::SeqCst) == OVER {
+                    return;
+                }
+                if let Some(result) = result.as_ref() {
+                    let best: Option<Retained<AnyObject>> = msg_send![result, bestTranscription];
+                    let text: Option<Retained<NSString>> = match &best {
+                        Some(best) => msg_send![&**best, formattedString],
+                        None => None,
+                    };
+                    let text = text.map(|t| t.to_string()).unwrap_or_default();
+                    *heard_last.lock().unwrap_or_else(|e| e.into_inner()) = text.clone();
+                    let done: bool = msg_send![result, isFinal];
+                    if done {
+                        heard_stage.store(OVER, Ordering::SeqCst);
+                        return heard_tell(Heard::Final(text));
+                    }
+                    heard_tell(Heard::Partial(text));
+                }
+                if !error.is_null() {
+                    match heard_stage.swap(OVER, Ordering::SeqCst) {
+                        // After Stop an error only says there is no more: what was heard stands.
+                        STOPPING => heard_tell(Heard::Final(heard_last.lock().unwrap_or_else(|e| e.into_inner()).clone())),
+                        // While listening it is a failure, and nothing is inserted for the person.
+                        LISTENING => heard_tell(Heard::Failed("Speech recognition stopped by itself. Nothing was inserted.".to_string())),
+                        _ => {}
+                    }
+                }
+            });
+            let task: Option<Retained<AnyObject>> = msg_send![&*recognizer, recognitionTaskWithRequest: &*request, resultHandler: &*handler];
+            tell(Heard::Ready);
+            let quiet = |engine: &AnyObject, input: &AnyObject| {
+                let _: () = msg_send![engine, stop];
+                let _: () = msg_send![input, removeTapOnBus: 0usize];
+            };
+            let mut stopped: Option<Instant> = None;
+            loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(Cmd::Stop) if stopped.is_none() => {
+                        stage.compare_exchange(LISTENING, STOPPING, Ordering::SeqCst, Ordering::SeqCst).ok();
+                        quiet(&engine, &input);
+                        let _: () = msg_send![&*request, endAudio];
+                        stopped = Some(Instant::now());
+                    }
+                    Ok(Cmd::Stop) => {}
+                    Ok(Cmd::Cancel) | Err(RecvTimeoutError::Disconnected) => {
+                        stage.store(OVER, Ordering::SeqCst);
+                        if let Some(task) = &task {
+                            let _: () = msg_send![&**task, cancel];
+                        }
+                        if stopped.is_none() {
+                            quiet(&engine, &input);
+                        }
+                        return Ok(());
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if stage.load(Ordering::SeqCst) == OVER {
+                            if stopped.is_none() {
+                                quiet(&engine, &input);
+                                stopped = Some(Instant::now());
+                            }
+                            // The window cancels once it has the transcript; wait for that.
+                            continue;
+                        }
+                        // The microphone went away, or the Mac slept.
+                        let alive: bool = msg_send![&*engine, isRunning];
+                        if stopped.is_none() && !alive {
+                            stage.store(OVER, Ordering::SeqCst);
+                            let _: () = msg_send![&*input, removeTapOnBus: 0usize];
+                            if let Some(task) = &task {
+                                let _: () = msg_send![&**task, cancel];
+                            }
+                            return Err("The microphone stopped. Nothing was inserted.".to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transcript_follows_a_word_after_one_space_and_starts_a_line_bare() {
+        assert_eq!(spaced("", " hello there "), "hello there");
+        assert_eq!(spaced("Fix the tests", "and the docs"), " and the docs");
+        assert_eq!(spaced("Fix the tests ", "and the docs"), "and the docs");
+        assert_eq!(spaced("line\n", "next"), "next");
+        // Nothing heard adds nothing, not even a space.
+        assert_eq!(spaced("word", "  "), "");
+    }
+
+    #[test]
+    fn a_fake_recognizer_reports_what_it_was_asked() {
+        let fake = Fake::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let seen = heard.clone();
+        let ear = fake.listen(Arc::new(move |h| seen.lock().unwrap().push(h))).unwrap();
+        fake.hear(Heard::Ready);
+        fake.hear(Heard::Partial("one".into()));
+        ear.stop();
+        assert_eq!(fake.asked(), ["stop"]);
+        drop(ear);
+        assert_eq!(fake.asked(), ["dropped"]);
+        assert_eq!(*heard.lock().unwrap(), [Heard::Ready, Heard::Partial("one".into())]);
+        *fake.refuse.lock().unwrap() = Some("no microphone".into());
+        assert!(fake.listen(Arc::new(|_| {})).is_err());
+    }
+}

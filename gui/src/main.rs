@@ -39,6 +39,7 @@ mod theme;
 mod ui;
 mod updater;
 mod views;
+mod voice;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -890,7 +891,7 @@ const TASK_STEPS: &[&str] = &[
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
     "fork-shots", "answer", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
-    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent",
+    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "voice",
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
@@ -1670,6 +1671,19 @@ fn main() {
                                 }
                                 if how == "handoff" {
                                     shell.preview_handoff((0, 0, 0), "ledger Find why the csv-export fork fails its checks and fix it. Start with the output of the failing check.", cx);
+                                }
+                            }
+                            // "voice": the Super Agent's message box while it is dictated into;
+                            // "voice=idle" the same box with only its microphone.
+                            ("voice", how) => {
+                                let fake = std::sync::Arc::new(voice::Fake::default());
+                                shell.voice_fake = Some(fake.clone());
+                                shell.show_agent("atlas-api", cx);
+                                shell.agent_input.update(cx, |i, cx| i.set_text("Fix the failing test first.", cx));
+                                if how != "idle" {
+                                    shell.voice_start(1, cx);
+                                    fake.hear(voice::Heard::Ready);
+                                    fake.hear(voice::Heard::Partial("Then update the changelog and".into()));
                                 }
                             }
                             // The drawer with a project's conversation.

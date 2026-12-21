@@ -85,6 +85,7 @@ glyphs! {
     Push => "arrow-up-from-line", "Push, to push, traffic sent.";
     Fetch => "arrow-down-to-line", "Fetch, clone, traffic received.";
     Send => "send-horizontal", "Send a message.";
+    Mic => "mic", "Dictate a message.";
     Undo => "undo", "Undo.";
     Retry => "retry", "Try again, rework.";
     Add => "plus", "Add, zoom in.";

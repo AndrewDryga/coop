@@ -1505,6 +1505,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
 /// (such as which agent answers) and the button that sends. Return sends too. While the agent
 /// works the button queues the message for after its answer, and a second button stops it.
 pub fn message_box(
+    tools: Option<Div>,
     input: gpui::Entity<crate::input::TextInput>,
     editing: bool,
     busy: bool,
@@ -1532,7 +1533,7 @@ pub fn message_box(
     };
     let actions =
         div().flex().gap(px(theme::SPACE_6)).child(submit).when(busy, |d| d.child(compose_stop("message-stop", "Stop the agent").on_click(stop)));
-    compose_card(input, None, actions, 12.)
+    compose_card(input, tools, actions, 12.)
 }
 
 pub(crate) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Stateful<Div> {

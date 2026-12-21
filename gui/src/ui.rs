@@ -1255,6 +1255,11 @@ pub struct Shell {
     pub all_picking: bool,
     /// A handoff from that conversation, shown before it is sent.
     pub handoff: Option<views::all_projects::Handoff>,
+    /// The dictation in progress, when there is one: see `voice`.
+    pub voice: Option<crate::voice::Session>,
+    pub(crate) voice_seq: u64,
+    /// A recognizer driven by hand, for the self-test and the pictures.
+    pub voice_fake: Option<Arc<crate::voice::Fake>>,
     agent_focus: Cell<bool>,
     /// The reader of an agent message that holds selected words, by its key: the message offers
     /// Reply. With it, the composer of the conversation that message was last drawn in.
@@ -1975,6 +1980,9 @@ impl Shell {
             all_left_out: views::all_projects::left_out(),
             all_picking: false,
             handoff: None,
+            voice: None,
+            voice_seq: 0,
+            voice_fake: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
             timeline_starts: RefCell::new(HashMap::new()),
@@ -7573,6 +7581,7 @@ impl Shell {
                                         let stop = project.clone();
                                         let list = suggest_list(self, 1, cx);
                                         div().relative().children(list).child(crate::pieces::message_box(
+                                            crate::voice::tools(self, 1, cx),
                                             self.agent_input.clone(),
                                             editing,
                                             thread.busy(),
@@ -10202,6 +10211,8 @@ impl Shell {
             self.cancel_fork_ask(cx)
         } else if self.handoff.is_some() {
             self.cancel_handoff(cx)
+        } else if self.voice.is_some() {
+            self.voice_cancel(cx)
         } else if self.lightbox.is_some() {
             self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {

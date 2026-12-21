@@ -3250,6 +3250,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
         })
         .children(super::tasks::queued(shell, to, cx))
         .child(div().relative().children(crate::ui::suggest_list(shell, 2, cx)).child(crate::pieces::message_box(
+            crate::voice::tools(shell, 2, cx),
             shell.fork_input.clone(),
             editing,
             thread.as_ref().is_some_and(|t| t.busy()),
