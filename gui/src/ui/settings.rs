@@ -560,21 +560,13 @@ impl Shell {
                     .child(hint("One at a time, and only a box whose files you already approved. Files that wait for your review are never built this way.")),
             );
             // The microphone dictation listens to: the Mac's default, or one chosen here.
-            let mics = crate::voice::mics();
-            if !mics.is_empty() {
-                let chosen = crate::voice::chosen_mic().filter(|id| mics.iter().any(|m| m.0 == *id));
-                let mut list = group().child(heading("Dictation microphone"));
-                let choices = std::iter::once((None, "The Mac’s default input".to_string())).chain(mics.iter().map(|(id, name)| (Some(id.clone()), name.clone())));
-                for (n, (id, name)) in choices.enumerate() {
-                    let on = chosen == id;
-                    list = list.child(checkbox(("mic", n), name, on).on_click(cx.listener(move |this, _, _, cx| {
-                        if crate::voice::choose_mic(id.clone()).is_err() {
-                            this.warn("Could not save the microphone choice.", cx);
-                        }
-                        cx.notify();
-                    })));
-                }
-                card = card.child(list.child(hint("Used the next time you dictate a message. The default follows System Settings, Sound.")));
+            if !crate::voice::mics().is_empty() {
+                card = card.child(
+                    group()
+                        .child(heading("Dictation microphone"))
+                        .child(div().flex().child(crate::voice::mic_select(self, cx)))
+                        .child(hint("Used the next time you dictate a message. The default follows System Settings, Sound.")),
+                );
             }
         }
         sheet_frame(card, cx)

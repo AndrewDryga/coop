@@ -60,7 +60,8 @@ pub fn mics() -> Vec<(String, String)> {
     match &*seen {
         Some((at, list)) if at.elapsed() < Duration::from_secs(2) => list.clone(),
         _ => {
-            let list = native::mics();
+            // AVAudioEngine makes a private aggregate device of its own while it runs: not a microphone.
+            let list: Vec<(String, String)> = native::mics().into_iter().filter(|(_, name)| !name.starts_with("CADefaultDeviceAggregate")).collect();
             *seen = Some((Instant::now(), list.clone()));
             list
         }
@@ -555,10 +556,48 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                                 }),
                             ),
                     )
-                    .when(open, |d| d.child(gpui::deferred(mic_choices(shell.voice_fake.is_some(), cx)))),
+                    .when(open, |d| d.child(gpui::deferred(mic_choices(shell.voice_fake.is_some(), true, cx)))),
             )
         }
     })
+}
+
+/// What was said so far, from a recognizer that starts its transcript over after each pause: the
+/// utterances already ended, and the one being spoken.
+#[derive(Default)]
+struct Said {
+    ended: String,
+    now: String,
+}
+
+impl Said {
+    /// The whole transcript after the recognizer reports `text`. A report that is much shorter
+    /// than the last one, or shorter with another first word, is a new utterance: the last one
+    /// ended and is kept. A revision of the same utterance replaces it. An empty report changes
+    /// nothing, so a pause never takes words away.
+    fn hear(&mut self, text: &str) -> String {
+        let text = text.trim();
+        if !text.is_empty() {
+            let (was, is) = (self.now.chars().count(), text.chars().count());
+            let first = |s: &str| s.split_whitespace().next().unwrap_or_default().to_lowercase();
+            if is * 2 < was || (is < was && first(text) != first(&self.now)) {
+                if !self.ended.is_empty() {
+                    self.ended.push(' ');
+                }
+                self.ended.push_str(&self.now);
+            }
+            self.now = text.to_string();
+        }
+        self.all()
+    }
+
+    fn all(&self) -> String {
+        match (self.ended.is_empty(), self.now.is_empty()) {
+            (true, _) => self.now.clone(),
+            (false, true) => self.ended.clone(),
+            (false, false) => format!("{} {}", self.ended, self.now),
+        }
+    }
 }
 
 /// The menu of one message box's microphone icon.
@@ -574,13 +613,15 @@ fn mic_menu(slot: u8) -> &'static str {
 /// The microphones to dictate from, above the icon: the Mac's default input and each one it has,
 /// with a check on the one chosen. The default row names the microphone used in its place when
 /// the default is not one.
-fn mic_choices(simulated: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn mic_choices(simulated: bool, above: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     // A simulated window never names the person's devices.
     let mics = if simulated { vec![("demo".to_string(), "MacBook Pro Microphone".to_string())] } else { mics() };
     let chosen = chosen_mic().filter(|id| !simulated && mics.iter().any(|m| m.0 == *id));
     let instead = (!simulated).then(|| native::in_place_of_default(&mics)).flatten().and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone()));
     let choices = std::iter::once((None, "The Mac’s default input".to_string(), instead)).chain(mics.iter().map(|(id, name)| (Some(id.clone()), name.clone(), None)));
-    let mut card = menu_card("menu-mic", theme::MENU_LIST, cx).bottom(gpui::relative(1.)).left_0().above_gap(4.).child(menu_head("Dictation microphone"));
+    let card = menu_card("menu-mic", theme::MENU_LIST, cx).left_0();
+    // Above the icon in a message box, with its name; under the control in Settings, which names it.
+    let mut card = if above { card.bottom(gpui::relative(1.)).above_gap(4.).child(menu_head("Dictation microphone")) } else { card.top(gpui::relative(1.)).below_gap(4.) };
     for (n, (id, name, note)) in choices.enumerate() {
         let on = chosen == id;
         card = card.child(menu_row(("mic-choice", n), None, name, note, on).on_click(cx.listener(move |this, _, _, cx| {
@@ -592,6 +633,29 @@ fn mic_choices(simulated: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> 
         })));
     }
     card
+}
+
+/// The microphone choice as one control for Settings: the chosen microphone, and the list under it.
+pub fn mic_select(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    const MENU: &str = "mic-select";
+    let simulated = shell.voice_fake.is_some();
+    let mics = mics();
+    let chosen = chosen_mic().and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone()));
+    let open = shell.run_menu == Some(MENU);
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            ButtonSize::REGULAR
+                .chevron()
+                .button(MENU, chosen.unwrap_or_else(|| "The Mac’s default input".to_string()), false)
+                .when(open, |d| d.bg(theme::wash_control_hover()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_menu = if this.run_menu == Some(MENU) { None } else { Some(MENU) };
+                    cx.notify();
+                })),
+        )
+        .when(open, |d| d.child(gpui::deferred(mic_choices(simulated, true, cx))))
 }
 
 /// The Mac's recognizer: AVAudioEngine's input into an on-device SFSpeechRecognizer.
@@ -976,7 +1040,7 @@ mod native {
                 return Err("The microphone could not be started.".to_string());
             }
             let stage = Arc::new(AtomicU8::new(LISTENING));
-            let last = Arc::new(Mutex::new(String::new()));
+            let last = Arc::new(Mutex::new(Said::default()));
             let (heard_stage, heard_last, heard_tell) = (stage.clone(), last.clone(), tell.clone());
             let handler = RcBlock::new(move |result: *mut AnyObject, error: *mut AnyObject| {
                 if heard_stage.load(Ordering::SeqCst) == OVER {
@@ -988,8 +1052,8 @@ mod native {
                         Some(best) => msg_send![&**best, formattedString],
                         None => None,
                     };
-                    let text = text.map(|t| t.to_string()).unwrap_or_default();
-                    *heard_last.lock().unwrap_or_else(|e| e.into_inner()) = text.clone();
+                    // The on-device recognizer starts its transcript over after a pause.
+                    let text = heard_last.lock().unwrap_or_else(|e| e.into_inner()).hear(&text.map(|t| t.to_string()).unwrap_or_default());
                     let done: bool = msg_send![result, isFinal];
                     if done {
                         heard_stage.store(OVER, Ordering::SeqCst);
@@ -1000,7 +1064,7 @@ mod native {
                 if !error.is_null() {
                     match heard_stage.swap(OVER, Ordering::SeqCst) {
                         // After Stop an error only says there is no more: what was heard stands.
-                        STOPPING => heard_tell(Heard::Final(heard_last.lock().unwrap_or_else(|e| e.into_inner()).clone())),
+                        STOPPING => heard_tell(Heard::Final(heard_last.lock().unwrap_or_else(|e| e.into_inner()).all())),
                         // While listening it is a failure, and nothing is inserted for the person.
                         LISTENING => heard_tell(Heard::Failed("Speech recognition stopped by itself.".to_string())),
                         _ => {}
@@ -1105,6 +1169,21 @@ mod device_tests {
     /// Prints this Mac's inputs and the one dictation would take in place of a virtual
     /// default. It reads device names only and opens no microphone. Run by hand:
     /// cargo test --locked which_microphone -- --ignored --nocapture
+    #[test]
+    fn a_pause_keeps_what_was_said() {
+        let mut said = super::Said::default();
+        assert_eq!(said.hear("fix the"), "fix the");
+        assert_eq!(said.hear("fix the failing test"), "fix the failing test");
+        // A revision of the same utterance replaces it.
+        assert_eq!(said.hear("Fix the failing tests"), "Fix the failing tests");
+        // A pause: an empty report, then the recognizer starts over.
+        assert_eq!(said.hear(""), "Fix the failing tests");
+        assert_eq!(said.hear("then"), "Fix the failing tests then");
+        assert_eq!(said.hear("then update the changelog"), "Fix the failing tests then update the changelog");
+        assert_eq!(said.hear("and"), "Fix the failing tests then update the changelog and");
+        assert_eq!(said.all(), "Fix the failing tests then update the changelog and");
+    }
+
     #[test]
     #[ignore]
     fn which_microphone() {
