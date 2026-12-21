@@ -190,7 +190,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [live-provider-evidence-is-optional](live-provider-evidence-is-optional.md) — live provider suites run on demand; no gate, release or committed report depends on them
 - [eval-spend-gates-follow-account-billing](eval-spend-gates-follow-account-billing.md) — eval spending gates follow selected account billing; included subscription allowance needs no new spending prerequisite
 - [full-product-audits-use-every-feature](full-product-audits-use-every-feature.md) — a full audit manually exercises each advertised supported feature on claimed platforms and labels unrun paths honestly
-- [audit-findings-need-practical-impact](audit-findings-need-practical-impact.md) — audit realistic agent access and practical impact; avoid speculative machinery and unproven product-defect claims
+- [audit-findings-need-practical-impact](audit-findings-need-practical-impact.md) — check what co:op already does and show the practical difference each recommendation would make
 - [design-for-real-requirements](design-for-real-requirements.md) — justify complexity with real impact and make design changes required by current behavior
 - [batch-delegated-editorial-decisions](batch-delegated-editorial-decisions.md) — finish delegated editorial work in coherent batches; ask only about material choices
 - [blocked-decisions-are-plain-and-long-term](blocked-decisions-are-plain-and-long-term.md) — a decision.md says in plain English why it is blocked and what to decide, and recommends the option best for the product long term

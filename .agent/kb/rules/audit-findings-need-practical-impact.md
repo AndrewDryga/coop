@@ -1,13 +1,18 @@
 ---
 name: audit-findings-need-practical-impact
-description: audit realistic agent access and practical impact; avoid speculative machinery and unproven product-defect claims
+description: check what co:op already does and show the practical difference each recommendation would make
 scope: agent-workflow
 sources: [AGENTS.md]
 check: none
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 # Require a realistic actor, reachable path, and meaningful impact for audit work
+
+When asked for ideas, check the implementation and tests for the workflow the user means.
+For each recommendation, name what co:op already does, what would change and who benefits.
+If another mode already does it, name that mode and explain the difference. Drop suggestions
+that repeat an existing control. Distinguish code you read from behavior you tested.
 
 Show what the agent controls, the reachable operation, and what additional access or protected
 data it gains. Do not assume prior host/root compromise to justify sandbox repairs. A deliberate
@@ -58,6 +63,12 @@ separate. Reconcile counts before claiming completion, and carry every justified
 requested verification. Neither a low change count nor a large one establishes completeness.
 
 ## Changelog
+
+- 2026-12-21 — The owner said “we already do it” after sandbox advice recommended existing
+  protections. Checked AGENTS.md and the spec, work, investigate and review-board skills.
+  All five support checking existing behavior. Extended that expectation to advice after
+  verifying isolated forks, request brokers and runtime tests. Whether a suggestion adds
+  anything useful requires review.
 
 - 2026-10-28 — the user rejected selected-example adoption of Crapper, Dryer and Mutator findings.
   Swept the existing spec/work/review instructions, pragmatic-design and requested-outcome rules,
