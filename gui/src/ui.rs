@@ -861,7 +861,6 @@ pub struct Shell {
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
     pub secret_add: Option<views::secrets::SecretAdd>,
     pub secret_name: gpui::Entity<crate::input::TextInput>,
-    pub secret_requests: gpui::Entity<crate::input::TextInput>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
     /// The fork whose box was refused, when it was not the project's own checkout.
@@ -1823,7 +1822,6 @@ impl Shell {
         let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
         let blocked_port = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
         let secret_name = cx.new(|cx| crate::input::TextInput::new("Name, such as GH_TOKEN", cx));
-        let secret_requests = cx.new(|cx| crate::input::TextInput::new("One request on each line, such as GET https://api.github.com/**", cx).area());
         cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
@@ -2206,7 +2204,6 @@ impl Shell {
             secret_remove: None,
             secret_add: None,
             secret_name,
-            secret_requests,
             blocked: None,
             blocked_fork: None,
             blocked_info: None,
@@ -8874,6 +8871,7 @@ impl Shell {
         }
         self.blocked = None;
         self.secret_form = None;
+        self.secret_add = None;
         self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
@@ -10282,6 +10280,8 @@ impl Shell {
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sheet.take().is_some() {
             cx.notify();
+        } else if self.secret_add.is_some() {
+            self.close_secret_add(cx)
         } else if self.secret_form.is_some() || self.secret_remove.is_some() {
             self.secret_remove = None;
             self.close_secret(cx)
@@ -11804,6 +11804,7 @@ impl Render for Shell {
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| framed("secret-panel").child(panel)))
+                    .children(views::secrets::add_panel(self, cx).map(|panel| framed("secret-add-panel").child(panel)))
             })
             // Create rule… on Blocked activity opens the blocked panel beside the list.
             .when(self.showing_activity() && !onboarding, |d| {

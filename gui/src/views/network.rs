@@ -1656,7 +1656,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return shell.blocked.is_some();
     }
-    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some()
+    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some() || shell.secret_add.is_some()
 }
 
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.

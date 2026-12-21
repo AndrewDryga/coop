@@ -109,7 +109,20 @@ pub struct SecretAdd {
     pub dir: String,
     pub busy: bool,
     pub error: Option<String>,
+    /// One request on each row: its method and the field its URL is typed in.
+    pub rows: Vec<(&'static str, gpui::Entity<crate::input::TextInput>)>,
+    /// The row whose method menu is open.
+    pub picking: usize,
 }
+
+/// The field one request's URL is typed in.
+fn request_field(cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
+    cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx))
+}
+
+/// The methods a request line can name, as coop's parser reads them.
+pub const METHODS: [&str; 8] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "ANY"];
+const METHOD_MENU: &str = "secret-method";
 
 /// Runs `coop __desktop-secrets list` in the project's folder: Ok when the project file now lists
 /// the secret, or coop's own sentence for why it does not. No value is involved.
@@ -268,31 +281,6 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
                 )
             }),
     );
-    let form = adding.map(|add| {
-        div()
-            .px(px(theme::SPACE_16))
-            .py(px(theme::SPACE_12))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_8))
-            .border_t_1()
-            .border_color(theme::rule())
-            .child(div().w(px(320.)).child(shell.secret_name.clone()))
-            .child(shell.secret_requests.clone())
-            .children(add.error.as_ref().map(|why| div().type_base().text_color(theme::danger()).child(why.clone())))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_8))
-                    .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("Adding grants nothing: you approve the project’s access and type the value next."))
-                    .child(quiet_link("secret-add-cancel", "Cancel", ButtonSize::SMALL).on_click(cx.listener(|this, _, _, cx| {
-                        this.secret_add = None;
-                        cx.notify();
-                    })))
-                    .child(ButtonSize::SMALL.button("secret-add-save", if add.busy { "Adding…" } else { "Add the secret" }, add.busy).on_click(cx.listener(|this, _, _, cx| this.save_secret_add(cx)))),
-            )
-    });
     let Some(secrets) = project.secrets.as_ref().filter(|s| !s.entries.is_empty()) else {
         // A project with none still shows where its secrets would be.
         return Some(
@@ -301,8 +289,7 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
                 .flex()
                 .flex_col()
                 .child(head)
-                .when(form.is_none(), |d| d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child(format!("{} lists no secrets yet.", project.name))))
-                .children(form),
+                .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child(format!("{} lists no secrets yet.", project.name))),
         );
     };
     let rows = secrets.entries.iter().enumerate().map(|(i, entry)| {
@@ -392,9 +379,104 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
             .flex()
             .flex_col()
             .child(head)
-            .children(rows)
-            .children(form),
+            .children(rows),
     )
+}
+
+/// The form beside the Network page that lists a new secret in the project: its name and one row
+/// per request it may be sent with.
+pub fn add_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
+    let add = shell.secret_add.as_ref()?;
+    let close = icon_button("close-secret-add", Glyph::Close, "Closes the form. Nothing is added.").on_click(cx.listener(|this, _, _, cx| this.close_secret_add(cx)));
+    let part = |title: &'static str, body: Div| div().flex().flex_col().gap(px(theme::SPACE_6)).child(label(title)).child(body);
+    let menu_open = shell.run_menu == Some(METHOD_MENU);
+    let rows = div().flex().flex_col().gap(px(theme::SPACE_8)).children(add.rows.iter().enumerate().map(|(i, (method, url))| {
+        let open = menu_open && add.picking == i;
+        let pick = div()
+            .relative()
+            .flex_none()
+            .child(
+                ButtonSize::REGULAR
+                    .chevron()
+                    .button(("secret-method", i), *method, false)
+                    .w(px(104.))
+                    .when(open, |d| d.bg(theme::wash_control_hover()))
+                    .tooltip(tip("The method this request uses. GET also covers HEAD, and ANY covers every method."))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let open = this.run_menu == Some(METHOD_MENU) && this.secret_add.as_ref().is_some_and(|a| a.picking == i);
+                        if let Some(add) = this.secret_add.as_mut() {
+                            add.picking = i;
+                        }
+                        this.run_menu = if open { None } else { Some(METHOD_MENU) };
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                let mut card = menu_card("menu-secret-method", 140., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
+                for (n, name) in METHODS.into_iter().enumerate() {
+                    card = card.child(menu_row(("secret-method-choice", n), None, name.to_string(), None, name == *method).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(row) = this.secret_add.as_mut().and_then(|a| a.rows.get_mut(i)) {
+                            row.0 = name;
+                        }
+                        this.run_menu = None;
+                        cx.notify();
+                    })));
+                }
+                d.child(gpui::deferred(card))
+            });
+        let drop = (add.rows.len() > 1).then(|| {
+            icon_button(("secret-row-drop", i), Glyph::Close, "Takes this request off the list.").on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(add) = this.secret_add.as_mut().filter(|a| a.rows.len() > 1 && i < a.rows.len()) {
+                    add.rows.remove(i);
+                }
+                this.run_menu = None;
+                cx.notify();
+            }))
+        });
+        div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).children(drop)
+    }));
+    let more = div().flex().child(
+        quiet_link("secret-row-add", "Add another request", ButtonSize::SMALL).on_click(cx.listener(|this, _, window, cx| this.secret_add_row(window, cx))),
+    );
+    let body = div()
+        .id("secret-add-body")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(theme::SPACE_20))
+        .py(px(theme::SPACE_20))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_16))
+        .child(part("Name", div().child(shell.secret_name.clone())))
+        .child(
+            part("Its value may be sent only with these requests", rows)
+                .child(more)
+                .child(div().type_sm().text_color(theme::muted()).child("An https URL. * stands for one path segment, ** for every path below. Any query string matches.")),
+        )
+        .when_some(add.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not added", error)))
+        .child(div().type_base().text_color(theme::muted()).child("Adding grants nothing. co:op writes the entry to .agent/project.yaml and shows you the access to approve. You type the value after that."))
+        .scrolled(&shell.scroll("secret-add-body"));
+    let save = match add.busy {
+        true => ButtonSize::LARGE.busy("secret-add-save", "Adding…"),
+        false => ButtonSize::LARGE
+            .button("secret-add-save", "Add and review", true)
+            .tooltip(tip("Writes the entry to the project’s file, then opens the access request for your approval."))
+            .on_click(cx.listener(|this, _, _, cx| this.save_secret_add(cx))),
+    };
+    let foot = div()
+        .flex_none()
+        .px(px(theme::SPACE_20))
+        .py(px(theme::SPACE_16))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .border_t_1()
+        .border_color(theme::rule())
+        .child(div().flex_1())
+        .child(ButtonSize::LARGE.button("secret-add-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_secret_add(cx))))
+        .child(save);
+    Some(super::network::review_frame(("New", theme::muted()), add.project.clone(), None, close, "Add a secret".to_string(), body, Some(foot)))
 }
 
 /// The form beside the Network page that saves one secret's value.
@@ -579,29 +661,49 @@ impl Shell {
         cx.notify();
     }
 
-    /// Opens the form that lists a new secret in a project.
+    /// Opens the form that lists a new secret in a project, beside the Network page.
     pub fn open_secret_add(&mut self, project: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let dir = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(project).map(|p| p.path.clone())
         };
         let Some(dir) = dir else { return };
+        self.clear_network_panel();
+        self.secret_remove = None;
         self.secret_name.update(cx, |i, cx| i.set_text("", cx));
-        self.secret_requests.update(cx, |i, cx| i.set_text("", cx));
-        self.secret_add = Some(SecretAdd { project: project.to_string(), dir, busy: false, error: None });
+        self.secret_add = Some(SecretAdd { project: project.to_string(), dir, busy: false, error: None, rows: vec![("GET", request_field(cx))], picking: 0 });
         let focus = gpui::Focusable::focus_handle(self.secret_name.read(cx), cx);
         window.focus(&focus, cx);
         cx.notify();
     }
 
+    /// One more request row, with the caret in it.
+    pub fn secret_add_row(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let field = request_field(cx);
+        let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy && a.rows.len() < 64) else { return };
+        add.rows.push(("GET", field.clone()));
+        let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    pub fn close_secret_add(&mut self, cx: &mut Context<Self>) {
+        self.secret_add = None;
+        if self.run_menu == Some(METHOD_MENU) {
+            self.run_menu = None;
+        }
+        cx.notify();
+    }
+
     /// Asks coop to list the secret in the project file. coop's parser decides what is allowed.
+    /// Once it is listed, the project's access request opens for the person's approval.
     pub fn save_secret_add(&mut self, cx: &mut Context<Self>) {
         let name = self.secret_name.read(cx).text().trim().to_string();
-        let requests: Vec<String> = self.secret_requests.read(cx).text().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        let requests: Vec<String> = self.secret_add.iter().flat_map(|a| a.rows.iter()).map(|(method, url)| (method, url.read(cx).text().trim().to_string())).filter(|(_, url)| !url.is_empty()).map(|(method, url)| format!("{method} {url}")).collect();
         let demo = self.mode == Mode::Demo;
         let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy) else { return };
         if name.is_empty() || requests.is_empty() {
-            add.error = Some("Give the secret a name and at least one request, such as GET https://api.github.com/**".to_string());
+            add.error = Some("Give the secret a name and at least one request URL, such as https://api.github.com/repos/acme/app/**".to_string());
             return cx.notify();
         }
         if demo {
@@ -610,7 +712,7 @@ impl Shell {
         }
         add.busy = true;
         add.error = None;
-        let dir = add.dir.clone();
+        let (dir, project) = (add.dir.clone(), add.project.clone());
         cx.spawn(async move |this, cx| {
             let said = name.clone();
             let done = cx
@@ -624,7 +726,8 @@ impl Shell {
             let _ = this.update(cx, |this, cx| match done {
                 Ok(()) => {
                     this.secret_add = None;
-                    this.say(format!("{said} is listed. Approve the project’s access, then add its value"), cx);
+                    this.say(format!("{said} is listed. Approve the access, then add its value"), cx);
+                    this.open_approval(&project, cx);
                 }
                 Err(why) => {
                     if let Some(add) = this.secret_add.as_mut() {

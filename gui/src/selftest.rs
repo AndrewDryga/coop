@@ -7139,7 +7139,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let refused = window.update(cx, |s, _, _| s.secret_add.as_ref().is_some_and(|a| a.error.is_some() && !a.busy)).unwrap_or(false);
         let _ = window.update(cx, |s, _, cx| {
             s.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
-            s.secret_requests.update(cx, |i, cx| i.set_text("GET https://api.github.com/**", cx));
+            if let Some((_, url)) = s.secret_add.as_ref().and_then(|a| a.rows.first()) {
+                url.clone().update(cx, |i, cx| i.set_text("https://api.github.com/**", cx));
+            }
             s.save_secret_add(cx);
         });
         let closed = window.update(cx, |s, _, _| s.secret_add.is_none()).unwrap_or(false);

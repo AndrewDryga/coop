@@ -441,11 +441,12 @@ for which sites, and whether the request lines are approved. **Add the value** o
 the page. The form shows the project's request lines and the sites they need. You tick each site
 you trust with the secret, type or paste the value, and save. No site is ticked for you.
 
-**Add** in the panel's head lists a new secret in the project. You give its name and the requests
-it may be sent on, one on each line, such as `GET https://api.github.com/repos/acme/app/**`. co:op
-adds the entry under `box.secrets` in `.agent/project.yaml` and changes no other line. A name or a
-request the project file would refuse is refused here with the same words. Adding grants nothing:
-the new lines wait for your approval, and the secret has no value until you add one.
+**Add** in the panel's head opens a form beside the page that lists a new secret in the project.
+You give its name and one row per request it may be sent with: a method and an `https` URL, such
+as `GET` and `https://api.github.com/repos/acme/app/**`. co:op adds the entry under `box.secrets`
+in `.agent/project.yaml` and changes no other line. A name or a request the project file would
+refuse is refused here with the same words. Adding grants nothing: the app then opens the
+project's access request for your approval, and the secret has no value until you add one.
 
 **Remove** on a secret with no saved value takes its entry out of `.agent/project.yaml`, after it
 asks once more. No other line changes. On a secret with a saved value, **Remove** deletes the value

@@ -1247,10 +1247,11 @@ fn main() {
                         shell.shared().update(|w| demo::secrets(w, project));
                         shell.page = ui::Page::Network;
                         shell.set_scope(Some(project.to_string()), None, cx);
-                        let dir = String::new();
-                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), dir, busy: false, error: None });
+                        let url = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
+                        url.update(cx, |i, cx| i.set_text("https://api.github.com/repos/acme/app/**", cx));
+                        let more = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
+                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), dir: String::new(), busy: false, error: None, rows: vec![("GET", url), ("POST", more)], picking: 0 });
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
-                        shell.secret_requests.update(cx, |i, cx| i.set_text("GET https://api.github.com/repos/acme/app/**", cx));
                     }
                     ("secrets", project) | ("secret-form", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
