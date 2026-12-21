@@ -121,8 +121,7 @@ func hiddenFilesRecordGone(path, key string, now time.Time) bool {
 	if json.Unmarshal(data, &record) != nil {
 		return false
 	}
-	known := record.Version == hiddenFilesVersion || record.Version == hiddenFilesVersionNoRepo
-	if known && len(record.Files) == 0 {
+	if record.Version == hiddenFilesVersion && len(record.Files) == 0 {
 		return true
 	}
 	return record.Version == hiddenFilesVersion && filepath.IsAbs(record.Repo) &&

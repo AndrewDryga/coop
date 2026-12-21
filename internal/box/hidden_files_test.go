@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -219,6 +220,28 @@ func TestAMovedHiddenFileStaysHiddenAfterTheDeviceIsRenumbered(t *testing.T) {
 
 // Only files recorded on the root's own device are re-anchored: one recorded on another filesystem
 // mounted inside the repository keeps its device, so it never names an unrelated file on the root.
+// A record of another version remembers nothing: the rules alone decide, as with no record.
+func TestAHiddenFilesRecordOfAnotherVersionRemembersNothing(t *testing.T) {
+	pinHome(t)
+	repo := t.TempDir()
+	path, err := hiddenFilesPath(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{1, 3} {
+		record := fmt.Sprintf(`{"version":%d,"files":[{"dev":1,"ino":2,"path":".env"}]}`, version)
+		if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if remembered := loadHiddenFiles(repo); remembered != nil {
+			t.Errorf("a version %d record was read: %v", version, remembered)
+		}
+	}
+}
+
 func TestAHiddenFileOnAnotherFilesystemKeepsItsDevice(t *testing.T) {
 	pinHome(t)
 	repo := t.TempDir()

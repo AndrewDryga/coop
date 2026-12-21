@@ -120,9 +120,11 @@ func TestTheSweepRemovesHiddenFilesRecordsOfGoneCheckouts(t *testing.T) {
 	dir := filepath.Dir(goneRecord)
 	oldFull := filepath.Join(dir, hiddenFilesName("/no/such/old-checkout"))
 	oldEmpty := filepath.Join(dir, hiddenFilesName("/no/such/old-empty"))
+	otherEmpty := filepath.Join(dir, hiddenFilesName("/no/such/other-version")) // not this build's version: kept unjudged
 	writeTree(t, dir, map[string]string{
-		filepath.Base(oldFull):  `{"version":1,"files":[{"dev":1,"ino":2,"path":".env"}]}`,
-		filepath.Base(oldEmpty): `{"version":1,"files":null}`,
+		filepath.Base(oldFull):    `{"version":1,"files":[{"dev":1,"ino":2,"path":".env"}]}`,
+		filepath.Base(oldEmpty):   `{"version":2,"files":null}`,
+		filepath.Base(otherEmpty): `{"version":1,"files":null}`,
 	})
 
 	if _, err := SweepGoneHiddenFiles(100, now); err != nil {
@@ -133,7 +135,7 @@ func TestTheSweepRemovesHiddenFilesRecordsOfGoneCheckouts(t *testing.T) {
 			t.Errorf("%s was kept", filepath.Base(path))
 		}
 	}
-	for _, path := range []string{liveRecord, latelyRecord, orphanRecord, heldRecord, heldRecord + ".lock", oldFull} {
+	for _, path := range []string{liveRecord, latelyRecord, orphanRecord, heldRecord, heldRecord + ".lock", oldFull, otherEmpty} {
 		if !exists(path) {
 			t.Errorf("%s was removed", filepath.Base(path))
 		}

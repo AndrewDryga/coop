@@ -35,12 +35,11 @@ import (
 // proof taken when it was hidden (hiddenFileProof), and a file found under its identity counts as
 // that entry only when the proof still matches.
 
-// hiddenFilesVersion 2 adds the repository path (Repo), so the daily sweep can tell a record whose
-// checkout is gone (SweepGoneHiddenFiles). Version 1 is still read; the next launch that hides
-// anything rewrites it as 2 (.agent/kb/rules/one-upgrade-for-old-state.md).
+// A hiddenFilesVersion record carries the repository path (Repo), so the daily sweep can tell a
+// record whose checkout is gone (SweepGoneHiddenFiles). A record of any other version remembers
+// nothing.
 const (
-	hiddenFilesVersion       = 2
-	hiddenFilesVersionNoRepo = 1
+	hiddenFilesVersion = 2
 	// maxHiddenFiles bounds the memory well past any real project's hidden files; past it a launch
 	// remembers nothing new rather than grow the record without bound.
 	maxHiddenFiles = 100000
@@ -56,7 +55,7 @@ type hiddenFile struct {
 
 type hiddenFilesRecord struct {
 	Version int `json:"version"`
-	// Repo is the repository path the record's name is the hash of (hiddenFilesKey), from version 2.
+	// Repo is the repository path the record's name is the hash of (hiddenFilesKey).
 	Repo string `json:"repo,omitempty"`
 	// RootDev is the repository root's device when the record was written. A reboot can renumber
 	// it, so a load re-anchors the files recorded on it to the root's live device; Dev itself is
@@ -174,7 +173,7 @@ func loadHiddenFiles(repo string) rememberedHidden {
 		return nil
 	}
 	var record hiddenFilesRecord
-	if json.Unmarshal(data, &record) != nil || record.Version != hiddenFilesVersion && record.Version != hiddenFilesVersionNoRepo {
+	if json.Unmarshal(data, &record) != nil || record.Version != hiddenFilesVersion {
 		return nil
 	}
 	live, ok := rootDevice(repo)
