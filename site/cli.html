@@ -478,7 +478,7 @@ MODELS AND ACCOUNTS
 
 For a guide to using multiple models and providers together:
   coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-login-sign-in-to-an-agent"><h2>coop login: sign in to an agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop login: sign in to an agent code example" tabindex="0"><code>Usage: coop login &lt;agent&gt;[@&lt;account&gt;]
-       coop login router/codex[@&lt;account&gt;]
+       coop login openrouter/codex[@&lt;account&gt;]
        coop login local/codex[@&lt;account&gt;]
        coop login codex@&lt;account&gt; --server &lt;url&gt; [--key]
 
@@ -488,12 +488,14 @@ AGENTS
 EXAMPLES
   coop login claude
   coop login codex@work
-  coop login router/codex
+  coop login openrouter/codex
   coop login local/codex
   coop login codex@lab --server https://llm.example.com/v1 --key
 
 OTHER INFERENCE SERVERS
-  router/codex           Router; asks for your key; the account is &#34;router&#34;
+  openrouter/codex       OpenRouter; asks for your key; the account is
+                         &#34;openrouter&#34;; without --model it takes OpenRouter&#39;s
+                         &#34;latest&#34; names, such as gpt-mini-latest
   local/codex            a server on this computer, at
                          http://127.0.0.1:11434/v1; the account is &#34;local&#34;
   --server &lt;url&gt;         your own server: https://&lt;domain&gt;/v1

@@ -755,7 +755,7 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	if len(args) > 1 {
 		return 2, ui.UnexpectedArgument(args[1], "coop login", loginUsage)
 	}
-	// router/codex and local/codex name the inference server before the agent.
+	// openrouter/codex and local/codex name the inference server before the agent.
 	var target string
 	if backend.named, target = cutBackendServer(args[0]); backend.named != "" {
 		bound = true

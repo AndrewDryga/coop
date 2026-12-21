@@ -1,13 +1,13 @@
 ---
 name: native-broker-codex-backends
-description: a Codex account bound to Router or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
+description: a Codex account bound to OpenRouter or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
 subsystem: box
 sources: [internal/agent/codex_backend.go, internal/box/native_backend.go, internal/box/native_local.go, internal/networkgateway/native_local.go, internal/networkgateway/native_broker.go, internal/cli/login_backend.go]
 updated: 2026-12-21
 ---
 
-`coop login router/codex`, `local/codex` or `codex@<account> --server <url>` saves one `auth.json` whose `auth_mode`
-is `router` or `selfhosted`, with a `coop_backend` object: endpoint, key, alias table and
+`coop login openrouter/codex`, `local/codex` or `codex@<account> --server <url>` saves one `auth.json` whose `auth_mode`
+is `openrouter` or `selfhosted`, with a `coop_backend` object: endpoint, key, alias table and
 context windows. `inspectCodexNative` turns it into `NativeCredentialState.Backend`.
 
 The account's routes do not come from `Broker.Routes`, which errors for these selections on
@@ -34,6 +34,12 @@ hangs up at 1 MiB unread, which a model request passes often. A close from the h
 helper hand the client what it still holds first. The model check holds the body whole, so
 these routes take at most 32 MiB and no `Content-Encoding`.
 
+A hosted kind (`codexHostedBackends`: `openrouter`) has one fixed endpoint and needs a
+key. OpenRouter's base path is `/api/v1`, so its route is `POST /api/v1/responses` and the box's
+`base_url` carries that path; every other endpoint must end in `/v1`. `codexProviderHost` keeps a
+`--server` account off the hosted names. OpenRouter lists several hundred models, so a login with
+no `--model` takes the `~vendor/name-latest` IDs (`latestModels`).
+
 Traps:
 - `AccountBackendKnown` reads the record without the lock when the account is busy, and reports
   unknown when it cannot read it. Rotation treats unknown as a backend account.
@@ -45,6 +51,8 @@ Traps:
 - A filtered run refuses `COOP_IMAGE`; live checks of filtered mode run without it.
 
 ## Changelog
+- 2026-12-21 — OpenRouter added as a hosted kind and Router (api.router.com) removed on the owner's
+  word, with no tombstone. Login checked against OpenRouter's real model list; no run with a real key.
 - 2026-12-21 — written with the feature. Verified live on Docker with a mock server on
   127.0.0.1:11434 (open, filtered, ACP, tool call, resume, refusals, a 5 MiB request). Not verified: Apple
-  Container, a real Ollama server, Router with a real key.
+  Container, a real Ollama server.

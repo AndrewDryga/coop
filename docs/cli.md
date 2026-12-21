@@ -313,7 +313,7 @@ For a guide to using multiple models and providers together:
 coop login: sign in to an agent
 
 Usage: coop login <agent>[@<account>]
-       coop login router/codex[@<account>]
+       coop login openrouter/codex[@<account>]
        coop login local/codex[@<account>]
        coop login codex@<account> --server <url> [--key]
 
@@ -323,12 +323,14 @@ AGENTS
 EXAMPLES
   coop login claude
   coop login codex@work
-  coop login router/codex
+  coop login openrouter/codex
   coop login local/codex
   coop login codex@lab --server https://llm.example.com/v1 --key
 
 OTHER INFERENCE SERVERS
-  router/codex           Router; asks for your key; the account is "router"
+  openrouter/codex       OpenRouter; asks for your key; the account is
+                         "openrouter"; without --model it takes OpenRouter's
+                         "latest" names, such as gpt-mini-latest
   local/codex            a server on this computer, at
                          http://127.0.0.1:11434/v1; the account is "local"
   --server <url>         your own server: https://<domain>/v1

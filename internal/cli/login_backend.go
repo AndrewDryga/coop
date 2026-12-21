@@ -19,18 +19,18 @@ import (
 )
 
 // backendLoginUsage is the syntax of binding a Codex account to another inference server.
-const backendLoginUsage = "coop login router/codex[@<account>] | local/codex[@<account>] | codex@<account> --server <url> [--key]"
+const backendLoginUsage = "coop login openrouter/codex[@<account>] | local/codex[@<account>] | codex@<account> --server <url> [--key]"
 
 var backendLoginOptions = []string{"--server", "--key", "--model"}
 
 // localBackendServer is the one address a server on this computer is reached at.
 const localBackendServer = "http://127.0.0.1:11434/v1"
 
-// backendServers are the servers a login target can name before the agent, as in router/codex. The
-// name is also the account's when the target gives none.
-var backendServers = []string{"router", "local"}
+// backendServers are the servers a login target can name before the agent, as in openrouter/codex. The
+// name is also the account's when the target gives none. A hosted server's name is its account kind.
+var backendServers = []string{agents.CodexOpenRouter, "local"}
 
-// cutBackendServer splits router/codex@work into "router" and codex@work. A target that names no
+// cutBackendServer splits openrouter/codex@work into "openrouter" and codex@work. A target that names no
 // such server comes back whole.
 func cutBackendServer(target string) (server, rest string) {
 	if name, after, ok := strings.Cut(target, "/"); ok && slices.Contains(backendServers, name) {
@@ -41,7 +41,7 @@ func cutBackendServer(target string) (server, rest string) {
 
 // backendLogin is what `coop login` was asked to bind an account to, when it was.
 type backendLogin struct {
-	// named is the server the target names before the agent: "router", "local", or "".
+	// named is the server the target names before the agent: "openrouter", "local", or "".
 	named  string
 	server string
 	key    bool
@@ -86,7 +86,7 @@ var (
 	listBackendModels    = fetchBackendModels
 )
 
-// loginBackend binds one named Codex account to Ramp Router or to a server the person runs. The
+// loginBackend binds one named Codex account to OpenRouter or a server the person runs. The
 // key is typed at the prompt and saved in the account record on this computer; no box ever holds it.
 func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 	refuse := func(headline, cause string) (int, error) {
@@ -94,13 +94,13 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 			Rows: [][2]string{{"Usage:", backendLoginUsage}, {"Help:", "coop help login"}}}
 	}
 	if ag, ok := agents.Get(t.Provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
-		return refuse("Only Codex can use another inference server", "For example: coop login router/codex")
+		return refuse("Only Codex can use another inference server", "For example: coop login openrouter/codex")
 	}
 	if opts.named != "" && opts.server != "" {
 		return refuse("Choose one server", "Use "+opts.named+"/codex alone, or codex@<account> --server <url>.")
 	}
 	if opts.named == "" && opts.server == "" {
-		return refuse("Name the server", "Use router/codex for Router, local/codex for a server on this computer, or --server <url>.")
+		return refuse("Name the server", "Use openrouter/codex for OpenRouter, local/codex for a server on this computer, or --server <url>.")
 	}
 	// A server named in the target also names the account when the target gives none.
 	if len(t.Accounts) == 0 && opts.named != "" {
@@ -116,12 +116,12 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 	if opts.named == "local" {
 		opts.server = localBackendServer
 	}
-	kind, endpoint, billed, prompt := agents.CodexRouter, "", "Billed by Router", "Router API key: "
-	if opts.named == "router" {
+	kind, billed, prompt := agents.CodexSelfHosted, "Your own server", ""
+	endpoint, hostedName, hosted := agents.CodexHostedEndpoint(opts.named)
+	if hosted {
 		opts.key = true
-		endpoint, _ = agents.CodexBackendEndpoint("https://api.router.com/v1")
+		kind, billed, prompt = opts.named, "Billed by "+hostedName, hostedName+" API key: "
 	} else {
-		kind, billed = agents.CodexSelfHosted, "Your own server"
 		var err error
 		if endpoint, err = agents.CodexBackendEndpoint(opts.server); err != nil {
 			return refuse(fmt.Sprintf("Cannot use %q", ui.SafeInline(opts.server)), sentence(err.Error()))
@@ -137,7 +137,7 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 			return refuse(`"coop login" needs an interactive terminal for a key`, "Run it directly in your terminal and paste the key at the prompt.")
 		}
 		var err error
-		if opts.named != "router" {
+		if !hosted {
 			prompt = "Key for " + endpoint + ": "
 		}
 		key, err = readBackendKey(prompt)
@@ -155,7 +155,11 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 		}
 	}
 	listed, windows, listErr := listBackendModels(context.Background(), endpoint, string(key))
-	models, err := backendModels(opts.models, listed)
+	offered := listed
+	if kind == agents.CodexOpenRouter && len(opts.models) == 0 {
+		offered = latestModels(listed)
+	}
+	models, err := backendModels(opts.models, offered)
 	if err != nil {
 		cause := sentence(err.Error())
 		if listErr != nil && len(opts.models) == 0 {
@@ -259,6 +263,19 @@ func backendModels(named, listed []string) (map[string]string, error) {
 }
 
 const maxBackendListed = 32
+
+// latestModels are the moving names in OpenRouter's list, such as ~openai/gpt-mini-latest: one per
+// model family, each following that family's newest model. OpenRouter lists several hundred models,
+// so an account that names none gets these. A name with a variant after ":" is left out.
+func latestModels(listed []string) []string {
+	var out []string
+	for _, id := range listed {
+		if strings.HasPrefix(id, "~") && strings.HasSuffix(id, "-latest") && !strings.Contains(id, ":") {
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
 // fetchBackendModels asks the server for its model list from this computer, with the account's own
 // key and nothing else. It follows no redirect, so the key reaches only the endpoint it was typed for.

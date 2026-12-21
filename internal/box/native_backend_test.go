@@ -22,19 +22,19 @@ func saveBackendFixture(t *testing.T, cfg *config.Config, account, kind, endpoin
 	}
 }
 
-// A Router account's run serves Router and nothing else. The box gets public settings and a public
+// A OpenRouter account's run serves OpenRouter and nothing else. The box gets public settings and a public
 // marker; the key is only in the guard's snapshot. An OpenAI key in the environment file belongs to
 // the default account's own sign-in and never rides a backend account, whichever account is default.
 func TestBackendAccountRunsOnlyOnItsOwnServer(t *testing.T) {
-	for _, account := range []string{"router", config.DefaultProfile} {
+	for _, account := range []string{"openrouter", config.DefaultProfile} {
 		t.Run(account, func(t *testing.T) {
 			cfg, spec := brokerFixture(t, "OPENAI_API_KEY=openai-env-secret\n")
 			spec.Agent = "codex"
-			saveBackendFixture(t, cfg, account, agents.CodexRouter, "", "router-secret", map[string]string{"coder": "org/coder:8b"})
+			saveBackendFixture(t, cfg, account, agents.CodexOpenRouter, "", "openrouter-secret", map[string]string{"coder": "org/coder:8b"})
 			cfg.SetActiveProfile("codex", account)
 
 			backend := AccountBackend(cfg, "codex", account)
-			if backend == nil || backend.Kind != agents.CodexRouter || backend.Host != "api.router.com" || backend.Models["coder"] != "org/coder:8b" {
+			if backend == nil || backend.Kind != agents.CodexOpenRouter || backend.Host != "openrouter.ai" || backend.Models["coder"] != "org/coder:8b" {
 				t.Fatalf("AccountBackend = %+v", backend)
 			}
 			run := nativeBrokerPlanFixture(t, cfg, spec)
@@ -45,12 +45,12 @@ func TestBackendAccountRunsOnlyOnItsOwnServer(t *testing.T) {
 			if selected.accessOverride != "" || selected.ephemeral != nil {
 				t.Fatal("the environment file's OpenAI key was laid over a backend account")
 			}
-			if len(selected.routes) != 1 || selected.routes[0].Host != "api.router.com" || selected.routes[0].Path != "/v1/responses" || selected.routes[0].Models["coder"] != "org/coder:8b" {
+			if len(selected.routes) != 1 || selected.routes[0].Host != "openrouter.ai" || selected.routes[0].Path != "/api/v1/responses" || selected.routes[0].Models["coder"] != "org/coder:8b" {
 				t.Fatalf("routes = %+v", selected.routes)
 			}
-			assertNativePublicSeed(t, selected.seed, "router-secret", "openai-env-secret")
+			assertNativePublicSeed(t, selected.seed, "openrouter-secret", "openai-env-secret")
 			for _, file := range selected.files {
-				if strings.Contains(file.Content, "router-secret") || strings.Contains(file.Content, "openai-env-secret") {
+				if strings.Contains(file.Content, "openrouter-secret") || strings.Contains(file.Content, "openai-env-secret") {
 					t.Errorf("%s holds a key", file.Path)
 				}
 			}
@@ -76,25 +76,25 @@ func TestBackendAccountRunsOnlyOnItsOwnServer(t *testing.T) {
 				!strings.Contains(binds[1], "target=/etc/codex/coop-models.json") {
 				t.Errorf("settings binds = %q", binds)
 			}
-			if joined := strings.Join(args, "\n"); strings.Contains(joined, "router-secret") || strings.Contains(joined, "openai-env-secret") {
+			if joined := strings.Join(args, "\n"); strings.Contains(joined, "openrouter-secret") || strings.Contains(joined, "openai-env-secret") {
 				t.Error("the box's arguments hold a key")
 			}
 
 			guard, snapshots := nativeBrokerPreparedFixture(t, run)
-			if snapshots["codex"].Credential != "router-secret" {
+			if snapshots["codex"].Credential != "openrouter-secret" {
 				t.Fatalf("guard credential = %q", snapshots["codex"].Credential)
 			}
 			if len(guard.Accounts) != 1 || len(guard.Accounts[0].Origins) != 1 {
 				t.Fatalf("guard accounts = %+v", guard.Accounts)
 			}
 			origin := guard.Accounts[0].Origins[0]
-			if origin.Host != "api.router.com" || len(origin.Requests) != 1 || origin.Requests[0].Models["coder"] != "org/coder:8b" ||
+			if origin.Host != "openrouter.ai" || len(origin.Requests) != 1 || origin.Requests[0].Models["coder"] != "org/coder:8b" ||
 				origin.Requests[0].ClientMarker != selected.seed.Marker || origin.Requests[0].CredentialFree {
 				t.Errorf("guard origin = %+v", origin)
 			}
 
 			rules, err := ProviderAccessRules(t.Context(), cfg, "codex", egress.ClientCLI)
-			if err != nil || len(rules) != 1 || rules[0].To.Domain != "api.router.com" {
+			if err != nil || len(rules) != 1 || rules[0].To.Domain != "openrouter.ai" {
 				t.Errorf("filtered rules = %+v, %v", rules, err)
 			}
 		})
@@ -132,7 +132,7 @@ func TestBackendAccountLeavesOtherAccountsAlone(t *testing.T) {
 	}
 }
 
-// Only coop login router/codex, local/codex or --server binds an account to another server. A sign-in box that
+// Only coop login openrouter/codex, local/codex or --server binds an account to another server. A sign-in box that
 // writes such a record itself is refused, so an ordinary sign-in can never yield one.
 func TestSignInCannotBindABackendAccount(t *testing.T) {
 	cfg, _ := brokerFixture(t, "")

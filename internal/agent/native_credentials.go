@@ -44,7 +44,7 @@ type NativeCredentialState struct {
 // NativeBackend is the inference server one account is bound to. Only the host account record
 // supplies it: no project, environment or box input selects the endpoint, the key or the models.
 type NativeBackend struct {
-	Kind     string            // the account's selection, such as "router" or "selfhosted"
+	Kind     string            // the account's selection, such as "openrouter" or "selfhosted"
 	Endpoint string            // canonical base URL, ending in /v1
 	Host     string            // the endpoint's domain; empty for the host's own loopback server
 	Loopback bool              // the server listens on this computer's loopback address

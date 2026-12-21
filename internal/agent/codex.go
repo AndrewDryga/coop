@@ -101,7 +101,7 @@ func seedCodexBroker(selection string) (NativeBrokerSeed, error) {
 	out.Family = selection
 	// A backend account's box is an API-key box: the public marker rides CODEX_API_KEY and the
 	// launchers pick the key sign-in. Only the trusted hop knows which server and key it means.
-	backend := selection == CodexRouter || selection == CodexSelfHosted
+	backend := CodexBackendKind(selection)
 	if selection != "chatgpt" && selection != "apikey" && !backend {
 		return out, errors.New("unsupported Codex broker selection")
 	}
@@ -139,7 +139,7 @@ func codexBrokerRoutes(selection string) ([]NativeBrokerRoute, error) {
 		}
 		return out, nil
 	}
-	if selection == CodexRouter || selection == CodexSelfHosted {
+	if CodexBackendKind(selection) {
 		// A backend's routes come from its account (Broker.Backend), never from the name of its kind.
 		return nil, errors.New("a Codex backend account's routes need its account")
 	}
@@ -217,7 +217,7 @@ func importCodexNative(data []byte) ([]byte, error) {
 			source.AuthMode = "apikey"
 		}
 	}
-	if source.AuthMode != CodexRouter && source.AuthMode != CodexSelfHosted {
+	if !CodexBackendKind(source.AuthMode) {
 		source.Backend = nil
 	}
 	switch source.AuthMode {
@@ -225,7 +225,7 @@ func importCodexNative(data []byte) ([]byte, error) {
 		source.OpenAIAPIKey = ""
 	case "apikey":
 		source.Tokens, source.LastRefresh = nil, ""
-	case CodexRouter, CodexSelfHosted:
+	case CodexOpenRouter, CodexSelfHosted:
 		source.OpenAIAPIKey, source.Tokens, source.LastRefresh = "", nil, ""
 	default:
 		return nil, errors.New("unsupported Codex credential family")
@@ -240,7 +240,7 @@ func importCodexNative(data []byte) ([]byte, error) {
 
 func codexControllerImport(state NativeCredentialState, files map[string][]byte) error {
 	if state.Backend != nil {
-		return errors.New("a Router or self-hosted account runs only on this computer")
+		return errors.New("an OpenRouter or self-hosted account runs only on this computer")
 	}
 	if !controllerToken(state.AccessToken) {
 		return errors.New("the selected account does not meet Ryker’s token requirements")
@@ -261,7 +261,7 @@ func inspectCodexNative(files map[string][]byte, now time.Time) (NativeCredentia
 	if json.Unmarshal(files["auth.json"], &source) != nil {
 		return NativeCredentialState{}, errors.New("invalid Codex authority")
 	}
-	if source.AuthMode == CodexRouter || source.AuthMode == CodexSelfHosted {
+	if CodexBackendKind(source.AuthMode) {
 		if source.OpenAIAPIKey != "" || source.Tokens != nil {
 			return NativeCredentialState{}, errors.New("invalid Codex backend account")
 		}
@@ -561,8 +561,8 @@ func codexUsageQuota(ctx context.Context, input UsageQuotaInput) (UsageQuota, er
 	}
 	if state.Backend != nil {
 		// The account's key belongs to its own server and is never sent to the provider.
-		if state.Backend.Kind == CodexRouter {
-			return UsageQuota{Auth: "Router"}, nil
+		if _, name, hosted := CodexHostedEndpoint(state.Backend.Kind); hosted {
+			return UsageQuota{Auth: name}, nil
 		}
 		return UsageQuota{Auth: "Your server"}, nil
 	}
@@ -1152,7 +1152,7 @@ type codexSourceCredential struct {
 	OpenAIAPIKey string             `json:"OPENAI_API_KEY"`
 	Tokens       *codexSourceTokens `json:"tokens"`
 	LastRefresh  string             `json:"last_refresh"`
-	// Backend binds the account to another inference server (auth_mode router or selfhosted).
+	// Backend binds the account to another inference server (auth_mode openrouter or selfhosted).
 	Backend *codexBackend `json:"coop_backend,omitempty"`
 }
 

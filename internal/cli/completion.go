@@ -420,7 +420,7 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		return []string{"import"}
 	case "login":
 		if len(prev) == 1 {
-			return append(agents.Names(), "router/codex", "local/codex")
+			return append(agents.Names(), "openrouter/codex", "local/codex")
 		}
 		// Only an agent that can use another inference server has options here, and a server named
 		// in the target needs none of them but --model.

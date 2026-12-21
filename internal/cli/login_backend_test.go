@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -27,57 +28,57 @@ func stubBackendLogin(t *testing.T, key string, listed []string, listErr error) 
 	return &asked
 }
 
-// coop login router/codex saves the account router, bound to Router, with the key typed at the
+// coop login openrouter/codex saves the account openrouter, bound to OpenRouter, with the key typed at the
 // prompt and never on the command line. It becomes no default and joins no automatic rotation.
-func TestLoginBindsACodexAccountToRouter(t *testing.T) {
+func TestLoginBindsACodexAccountToOpenRouter(t *testing.T) {
 	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
 	signInCred(t, cfg, "codex", "work")
-	asked := stubBackendLogin(t, " router-secret\n", []string{"org/coder:8b", "org/mini", "other/mini"}, nil)
+	asked := stubBackendLogin(t, " openrouter-secret\n", []string{"org/coder:8b", "org/mini", "other/mini"}, nil)
 	var code int
 	var err error
 	out := captureStderr(t, func() {
-		code, err = (&app{cfg: cfg}).cmdLogin([]string{"router/codex", "--model", "coder=org/coder:8b"})
+		code, err = (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex", "--model", "coder=org/coder:8b"})
 	})
 	if code != 0 || err != nil {
-		t.Fatalf("coop login router/codex = (%d, %v)\n%s", code, err, out)
+		t.Fatalf("coop login openrouter/codex = (%d, %v)\n%s", code, err, out)
 	}
-	if want := []string{"prompt Router API key: ", "list https://api.router.com/v1 router-secret"}; !slices.Equal(*asked, want) {
+	if want := []string{"prompt OpenRouter API key: ", "list https://openrouter.ai/api/v1 openrouter-secret"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}
-	for _, want := range []string{"✓ Saved codex@router", "Server:  https://api.router.com/v1", "Billing: Billed by Router", "Model:   coder = org/coder:8b", "Start:   coop codex:coder@router"} {
+	for _, want := range []string{"✓ Saved codex@openrouter", "Server:  https://openrouter.ai/api/v1", "Billing: Billed by OpenRouter", "Model:   coder = org/coder:8b", "Start:   coop codex:coder@openrouter"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "router-secret") {
+	if strings.Contains(out, "openrouter-secret") {
 		t.Errorf("the key is printed:\n%s", out)
 	}
-	backend := box.AccountBackend(cfg, "codex", "router")
-	if backend == nil || backend.Kind != agents.CodexRouter || backend.Models["coder"] != "org/coder:8b" || backend.Windows["org/coder:8b"] != 64000 || len(backend.Models) != 1 {
+	backend := box.AccountBackend(cfg, "codex", "openrouter")
+	if backend == nil || backend.Kind != agents.CodexOpenRouter || backend.Models["coder"] != "org/coder:8b" || backend.Windows["org/coder:8b"] != 64000 || len(backend.Models) != 1 {
 		t.Fatalf("saved backend = %+v", backend)
 	}
-	if got := cfg.DefaultProfileOf("codex"); got == "router" || pathExists(cfg.DefaultsFile()) {
-		t.Errorf("the Router account became the default (%q)", got)
+	if got := cfg.DefaultProfileOf("codex"); got == "openrouter" || pathExists(cfg.DefaultsFile()) {
+		t.Errorf("the OpenRouter account became the default (%q)", got)
 	}
-	// Rotation: an unpinned run uses only the provider's own accounts; a pinned one reaches Router.
-	if got := accountsFor(cfg, "codex"); slices.Contains(got, "router") || !slices.Contains(got, "work") {
-		t.Errorf("accountsFor = %q, want work without router", got)
+	// Rotation: an unpinned run uses only the provider's own accounts; a pinned one reaches OpenRouter.
+	if got := accountsFor(cfg, "codex"); slices.Contains(got, "openrouter") || !slices.Contains(got, "work") {
+		t.Errorf("accountsFor = %q, want work without openrouter", got)
 	}
 	rungs, err := expandLadder(cfg, "codex", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, rung := range rungs {
-		if rung.Account() == "router" {
-			t.Errorf("an unpinned ladder runs on Router: %+v", rungs)
+		if rung.Account() == "openrouter" {
+			t.Errorf("an unpinned ladder runs on OpenRouter: %+v", rungs)
 		}
 	}
-	pinned, err := expandLadder(cfg, "codex", []agents.Target{{Provider: "codex", Model: "coder", Accounts: []string{"router"}}})
-	if err != nil || len(pinned) != 1 || pinned[0].Account() != "router" || pinned[0].Model != "coder" {
-		t.Errorf("a pinned Router rung = %+v, %v", pinned, err)
+	pinned, err := expandLadder(cfg, "codex", []agents.Target{{Provider: "codex", Model: "coder", Accounts: []string{"openrouter"}}})
+	if err != nil || len(pinned) != 1 || pinned[0].Account() != "openrouter" || pinned[0].Model != "coder" {
+		t.Errorf("a pinned OpenRouter rung = %+v, %v", pinned, err)
 	}
 	// The account lists its own models, and they never replace Codex's catalog.
-	cfg.SetActiveProfile("codex", "router")
+	cfg.SetActiveProfile("codex", "openrouter")
 	if got := backendModelChoices(cfg, "codex"); !slices.Equal(got, []string{"coder"}) {
 		t.Errorf("model choices = %q", got)
 	}
@@ -126,10 +127,10 @@ func TestLoginBackendRefusals(t *testing.T) {
 	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
 	stubBackendLogin(t, "k", nil, context.DeadlineExceeded)
 	for name, args := range map[string][]string{
-		"another agent":          {"router/claude"},
+		"another agent":          {"openrouter/claude"},
 		"no account":             {"codex", "--server", "http://127.0.0.1:11434/v1"},
-		"both servers":           {"router/codex@x", "--server", "http://127.0.0.1:11434/v1"},
-		"the retired flag":       {"codex@x", "--router"},
+		"both servers":           {"openrouter/codex@x", "--server", "http://127.0.0.1:11434/v1"},
+		"the retired flag":       {"codex@x", "--openrouter"},
 		"an unknown server":      {"groq/codex@x"},
 		"a model alone":          {"codex@x", "--model", "a=b"},
 		"a key alone":            {"codex@x", "--key"},
@@ -152,12 +153,12 @@ func TestLoginBackendRefusals(t *testing.T) {
 	}
 	// A key is never read from a pipe.
 	backendKeyIsTerminal = func() bool { return false }
-	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"router/codex@x"}); code != 2 || err == nil {
+	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex@x"}); code != 2 || err == nil {
 		t.Errorf("a piped key = (%d, %v)", code, err)
 	}
 	// A model the server does not list is refused when the server listed any.
 	stubBackendLogin(t, "k", []string{"real"}, nil)
-	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"router/codex@x", "--model", "fake"}); code == 0 || err == nil {
+	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex@x", "--model", "fake"}); code == 0 || err == nil {
 		t.Errorf("an unlisted model = (%d, %v)", code, err)
 	}
 }
@@ -191,6 +192,57 @@ func TestFetchBackendModels(t *testing.T) {
 
 // Completion offers the inference-server options only for an agent that can use one, and nothing
 // where the person types a value.
+// coop login openrouter/codex saves the account openrouter on OpenRouter's fixed endpoint. With no
+// --model it takes the "latest" names from the several hundred models OpenRouter lists.
+func TestLoginOpenRouterTakesLatestModels(t *testing.T) {
+	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
+	listed := []string{"~anthropic/claude-sonnet-latest", "~openai/gpt-mini-latest", "~z-ai/glm-latest:free", "openai/gpt-oss-120b"}
+	for i := range 40 {
+		listed = append(listed, fmt.Sprintf("vendor/model-%02d", i))
+	}
+	asked := stubBackendLogin(t, "sk-or-v1-secret\n", listed, nil)
+	var code int
+	var err error
+	out := captureStderr(t, func() { code, err = (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex"}) })
+	if code != 0 || err != nil {
+		t.Fatalf("coop login openrouter/codex = (%d, %v)\n%s", code, err, out)
+	}
+	if want := []string{"prompt OpenRouter API key: ", "list https://openrouter.ai/api/v1 sk-or-v1-secret"}; !slices.Equal(*asked, want) {
+		t.Errorf("asked %q, want %q", *asked, want)
+	}
+	for _, want := range []string{"✓ Saved codex@openrouter", "Server:  https://openrouter.ai/api/v1", "Billing: Billed by OpenRouter",
+		"Model:   gpt-mini-latest = ~openai/gpt-mini-latest", "Start:   coop codex:claude-sonnet-latest@openrouter"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "sk-or-v1-secret") {
+		t.Errorf("the key is printed:\n%s", out)
+	}
+	backend := box.AccountBackend(cfg, "codex", "openrouter")
+	if backend == nil || backend.Kind != agents.CodexOpenRouter || backend.Host != "openrouter.ai" || len(backend.Models) != 2 ||
+		backend.Models["claude-sonnet-latest"] != "~anthropic/claude-sonnet-latest" {
+		t.Fatalf("saved backend = %+v", backend)
+	}
+	if got := accountsFor(cfg, "codex"); slices.Contains(got, "openrouter") {
+		t.Errorf("accountsFor = %q: an OpenRouter account joined the rotation", got)
+	}
+	// A named model is taken from the whole list, and a server cannot be given beside the name.
+	stubBackendLogin(t, "sk-or-v1-secret\n", listed, nil)
+	out = captureStderr(t, func() {
+		code, err = (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex@oss", "--model", "oss=openai/gpt-oss-120b"})
+	})
+	if backend := box.AccountBackend(cfg, "codex", "oss"); code != 0 || err != nil || backend == nil || len(backend.Models) != 1 || backend.Models["oss"] != "openai/gpt-oss-120b" {
+		t.Fatalf("named model: (%d, %v) %+v\n%s", code, err, backend, out)
+	}
+	if code, _ := (&app{cfg: cfg}).cmdLogin([]string{"openrouter/codex", "--server", "https://llm.example.com/v1"}); code != 2 {
+		t.Errorf("openrouter/codex with --server = %d, want 2", code)
+	}
+	if code, _ := (&app{cfg: cfg}).cmdLogin([]string{"codex@mine", "--server", "https://openrouter.ai/api/v1", "--key"}); code != 2 {
+		t.Errorf("--server on OpenRouter's host = %d, want 2", code)
+	}
+}
+
 func TestLoginCompletionOffersBackendOptions(t *testing.T) {
 	a := &app{cfg: &config.Config{ConfigDir: t.TempDir()}}
 	if got := a.completionCandidates([]string{"login", "codex@local"}); !slices.Equal(got, backendLoginOptions) {

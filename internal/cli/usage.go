@@ -187,7 +187,7 @@ func (a *app) cmdUsage(args []string) (int, error) {
 		ag, _ := agents.Get(rows[i].provider)
 		price := ag.Usage().Price
 		if rows[i].account != "" && box.AccountBackend(a.cfg, rows[i].provider, rows[i].account) != nil {
-			// The provider's list prices say nothing about Router's bill or a person's own server,
+			// The provider's list prices say nothing about OpenRouter's bill or a person's own server,
 			// even where a model there has an OpenAI model's name.
 			price = func(agents.UsageEvent) (float64, bool) { return 0, false }
 		}

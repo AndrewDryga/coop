@@ -30,10 +30,10 @@ import (
 // first, then the rest as `coop credentials` lists them (alphabetical). An inspectable credential
 // that needs re-login is present but not runnable, so rotation must not spend a request on it.
 //
-// An account bound to another inference server (Router, or the person's own) is never a rotation
+// An account bound to another inference server (OpenRouter, or the person's own) is never a rotation
 // rung by itself: a run reaches one only by naming it. When the default account is one, it is the
 // only rung, so a run on a local server never moves to a hosted model and a hosted run never
-// spends on Router unasked.
+// spends on OpenRouter unasked.
 func accountsFor(cfg *config.Config, agent string) []string {
 	def := cfg.DefaultProfileOf(agent)
 	now := time.Now()

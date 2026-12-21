@@ -12,16 +12,16 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 )
 
-// A Codex account can be bound on the host to an inference server that is not OpenAI's: Ramp
-// Router, or a server the person runs. The binding lives in the account's own auth.json, so one
+// A Codex account can be bound on the host to an inference server that is not OpenAI's:
+// OpenRouter, or a server the person runs. The binding lives in the account's own auth.json, so one
 // record holds the endpoint, its key and its models, and the account's identity is the endpoint.
 // Nothing a project, an environment file or a box supplies can change any of them.
 const (
-	CodexRouter     = "router"
+	CodexOpenRouter = "openrouter"
 	CodexSelfHosted = "selfhosted"
 
-	codexRouterEndpoint   = "https://api.router.com/v1"
-	codexLoopbackEndpoint = "http://127.0.0.1:11434/v1"
+	codexOpenRouterEndpoint = "https://openrouter.ai/api/v1"
+	codexLoopbackEndpoint   = "http://127.0.0.1:11434/v1"
 	// CodexLoopbackHost is the name a box uses for the host's own inference server. It is not a
 	// DNS name: the run's broker terminates it and a host relay reaches the fixed loopback port.
 	CodexLoopbackHost = "inference.coop.internal"
@@ -40,11 +40,29 @@ type codexBackend struct {
 	Windows map[string]int64 `json:"context,omitempty"`
 }
 
-// CodexBackendCredential is the canonical account file for a backend account. kind is CodexRouter
-// or CodexSelfHosted; endpoint is ignored for Router, whose endpoint is fixed.
+// codexHostedBackends are the hosted servers an account can be bound to by name. Each has one fixed
+// endpoint and needs its own key.
+var codexHostedBackends = map[string]struct{ endpoint, name string }{
+	CodexOpenRouter: {codexOpenRouterEndpoint, "OpenRouter"},
+}
+
+// CodexBackendKind reports whether an account selection binds the account to another inference server.
+func CodexBackendKind(selection string) bool {
+	_, hosted := codexHostedBackends[selection]
+	return hosted || selection == CodexSelfHosted
+}
+
+// CodexHostedEndpoint is the fixed endpoint and the name of a hosted server kind.
+func CodexHostedEndpoint(kind string) (endpoint, name string, ok bool) {
+	hosted, ok := codexHostedBackends[kind]
+	return hosted.endpoint, hosted.name, ok
+}
+
+// CodexBackendCredential is the canonical account file for a backend account. kind is
+// CodexOpenRouter or CodexSelfHosted; endpoint is ignored for a hosted kind, whose endpoint is fixed.
 func CodexBackendCredential(kind, endpoint, key string, models map[string]string, windows map[string]int64) ([]byte, error) {
-	if kind == CodexRouter {
-		endpoint = codexRouterEndpoint
+	if hosted, ok := codexHostedBackends[kind]; ok {
+		endpoint = hosted.endpoint
 	}
 	return importCodexNative(mustJSON(codexSourceCredential{AuthMode: kind,
 		Backend: &codexBackend{Endpoint: endpoint, Key: key, Models: models, Windows: windows}}))
@@ -63,22 +81,28 @@ func CodexBackendEndpoint(raw string) (string, error) {
 }
 
 // CodexBackendAlias is the alias a target can spell for an exact model ID: its last path segment,
-// with every character a target reserves replaced. "org/qwen3:8b" becomes "qwen3-8b".
+// with every character an alias cannot hold replaced. "org/qwen3:8b" becomes "qwen3-8b".
 func CodexBackendAlias(id string) string {
 	name := id[strings.LastIndex(id, "/")+1:]
 	return strings.Trim(strings.Map(func(r rune) rune {
-		if r == ':' || r == '@' || r == '+' || unicode.IsSpace(r) {
+		if !codexAliasRune(r) {
 			return '-'
 		}
 		return r
-	}, name), "-")
+	}, name), "-.")
+}
+
+// An alias is printed in commands to copy and typed in targets, so it holds only letters, digits,
+// ".", "_" and "-": nothing a shell or a target reads as syntax, whatever a server lists.
+func codexAliasRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
 }
 
 func validCodexBackendAlias(alias string) bool {
-	if alias == "" || len(alias) > 128 || strings.ContainsAny(alias, ":@/+\\") || strings.HasPrefix(alias, "-") {
+	if alias == "" || len(alias) > 128 || strings.HasPrefix(alias, "-") || strings.HasPrefix(alias, ".") {
 		return false
 	}
-	return strings.IndexFunc(alias, func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsPrint(r) || unicode.IsSpace(r) }) < 0
+	return strings.IndexFunc(alias, func(r rune) bool { return !codexAliasRune(r) }) < 0
 }
 
 func validCodexBackendModel(id string) bool {
@@ -97,15 +121,17 @@ func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
 		return NativeBackend{}, errors.New("invalid Codex backend account")
 	}
 	out := NativeBackend{Kind: kind, Endpoint: stored.Endpoint, Keyless: stored.Key == "", Models: map[string]string{}}
+	hosted, isHosted := codexHostedBackends[kind]
 	parsed, err := url.Parse(stored.Endpoint)
+	// Only a hosted kind's own fixed endpoint may have a path other than /v1.
 	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Opaque != "" ||
-		parsed.Path != "/v1" || parsed.RawPath != "" || parsed.String() != stored.Endpoint {
+		(parsed.Path != "/v1" && !(isHosted && stored.Endpoint == hosted.endpoint)) || parsed.RawPath != "" || parsed.String() != stored.Endpoint {
 		return out, errors.New("a backend endpoint is a base URL that ends in /v1, with no sign-in, query or fragment")
 	}
 	switch {
-	case kind == CodexRouter:
-		if stored.Endpoint != codexRouterEndpoint || !validNativeGrant(stored.Key) {
-			return out, errors.New("a Router account uses " + codexRouterEndpoint + " and its own key")
+	case isHosted:
+		if stored.Endpoint != hosted.endpoint || !validNativeGrant(stored.Key) {
+			return out, errors.New(hosted.name + " accounts use " + hosted.endpoint + " and their own key")
 		}
 		out.Host = parsed.Host
 	case kind != CodexSelfHosted:
@@ -157,9 +183,9 @@ func mapValues(m map[string]string) []string {
 }
 
 // codexProviderHost reports a host another sign-in method owns. A self-hosted account can never
-// name one, so its key cannot reach OpenAI or Router and theirs cannot be re-bound here.
+// name one, so its key cannot reach OpenAI or OpenRouter and theirs cannot be re-bound here.
 func codexProviderHost(host string) bool {
-	for _, owned := range []string{"openai.com", "chatgpt.com", "router.com", "coop.internal"} {
+	for _, owned := range []string{"openai.com", "chatgpt.com", "openrouter.ai", "coop.internal"} {
 		if host == owned || strings.HasSuffix(host, "."+owned) {
 			return true
 		}
@@ -193,8 +219,17 @@ func codexBackendPlan(backend NativeBackend) (NativeBackendPlan, error) {
 	if host == "" || len(backend.Models) == 0 {
 		return NativeBackendPlan{}, errors.New("invalid Codex backend account")
 	}
+	// The box calls the server's own base path, so the trusted hop forwards the path it matched.
+	base := "/v1"
+	if hosted, ok := codexHostedBackends[backend.Kind]; ok {
+		parsed, err := url.Parse(hosted.endpoint)
+		if err != nil || backend.Endpoint != hosted.endpoint {
+			return NativeBackendPlan{}, errors.New("invalid Codex backend account")
+		}
+		base = parsed.Path
+	}
 	return NativeBackendPlan{
-		Routes: []NativeBrokerRoute{{Host: host, Method: "POST", Path: "/v1/responses", Header: "Authorization", HeaderPrefix: "Bearer ", Models: backend.Models}},
+		Routes: []NativeBrokerRoute{{Host: host, Method: "POST", Path: base + "/responses", Header: "Authorization", HeaderPrefix: "Bearer ", Models: backend.Models}},
 		Files: []SystemFile{
 			{Path: codexManagedConfig, Content: codexNoUpdateChecks +
 				"model_provider = \"" + codexBackendProvider + "\"\n" +
@@ -204,7 +239,7 @@ func codexBackendPlan(backend NativeBackend) (NativeBackendPlan, error) {
 				"web_search = \"disabled\"\n\n" +
 				"[model_providers." + codexBackendProvider + "]\n" +
 				"name = \"co:op backend\"\n" +
-				"base_url = \"https://" + host + "/v1\"\n" +
+				"base_url = \"https://" + host + base + "\"\n" +
 				"env_key = \"CODEX_API_KEY\"\n" +
 				"wire_api = \"responses\"\n" +
 				"supports_websockets = false\n\n" +

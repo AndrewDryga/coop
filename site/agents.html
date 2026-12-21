@@ -418,18 +418,20 @@ A provider session can&#39;t use host networking or join another container&#39;s
 co:op also refuses custom provider base URLs and credential types it doesn&#39;t support. See
 <a href="networking.html#provider-credentials-stay-outside-the-box">provider networking</a>.</p>
 <h3 id="other-inference-servers">Other inference servers</h3>
-<p>Codex can also use <a href="https://router.com" target="_blank" rel="nofollow noopener">Router</a> or a server you run that speaks the OpenAI
+<p>Codex can also use <a href="https://openrouter.ai" target="_blank" rel="nofollow noopener">OpenRouter</a> or a server you run that speaks the OpenAI
 Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop login router/codex                                          # Router: asks for your key
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop login openrouter/codex                                      # OpenRouter: asks for your key
 coop login local/codex                                           # a server on this computer
 coop login codex@lab --server https://llm.example.com/v1 --key   # your own HTTPS server, with a key
 coop login local/codex --model coder=qwen3-coder:30b
 </code></pre></div>
-<p><code>router/codex</code> saves the account <code>router</code>, and <code>local/codex</code> saves the account <code>local</code>, which uses
-the server at <code>http://127.0.0.1:11434/v1</code>. Add <code>@&lt;account&gt;</code> to choose another name, as in
-<code>router/codex@work</code>.</p>
+<p><code>openrouter/codex</code> saves the account <code>openrouter</code>, and <code>local/codex</code> saves the account <code>local</code>,
+which uses the server at <code>http://127.0.0.1:11434/v1</code>. Add <code>@&lt;account&gt;</code> to choose another name, as
+in <code>openrouter/codex@work</code>.</p>
 <p>co:op asks the server for its models and gives each a short alias. <code>--model &lt;alias&gt;=&lt;id&gt;</code> names
-the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:</p>
+the models yourself; repeat it for several, up to 64. OpenRouter lists several hundred models, so
+without <code>--model</code> its account gets OpenRouter&#39;s &#34;latest&#34; names, one per model family: for example
+<code>gpt-mini-latest</code> for <code>~openai/gpt-mini-latest</code>. Start a run with an alias and the account:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop codex:coder@local
 coop loop codex:coder@local
 </code></pre></div>
@@ -443,9 +445,9 @@ coop loop codex:coder@local
 </thead>
 <tbody>
 <tr>
-<td>Router</td>
-<td>fixed: <code>https://api.router.com/v1</code></td>
-<td>required, billed by Router</td>
+<td>OpenRouter</td>
+<td>fixed: <code>https://openrouter.ai/api/v1</code></td>
+<td>required, billed by OpenRouter</td>
 </tr>
 <tr>
 <td>A server on this computer</td>
@@ -460,8 +462,9 @@ coop loop codex:coder@local
 </tbody>
 </table></div></div>
 <p>The key is typed at a prompt and saved with the account on your computer. The box gets no key and
-no access to your computer: a broker outside the box sends only <code>POST /v1/responses</code>, only for the
-account&#39;s models, and adds the key itself. A request for another model or another path is refused.
+no access to your computer: a broker outside the box sends only the server&#39;s Responses request
+(<code>POST /v1/responses</code>, or <code>POST /api/v1/responses</code> for OpenRouter), only for the account&#39;s models,
+and adds the key itself. A request for another model or another path is refused.
 Other ports and plain HTTP to another computer aren&#39;t supported.</p>
 <p>These accounts are never used unless you name them. A target without <code>@account</code> skips them, they
 can&#39;t be an agent&#39;s default, and a run on one never switches to another account. When the server

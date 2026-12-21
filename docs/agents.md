@@ -178,22 +178,24 @@ co:op also refuses custom provider base URLs and credential types it doesn't sup
 
 ### Other inference servers
 
-Codex can also use [Router](https://router.com) or a server you run that speaks the OpenAI
+Codex can also use [OpenRouter](https://openrouter.ai) or a server you run that speaks the OpenAI
 Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:
 
 ```bash
-coop login router/codex                                          # Router: asks for your key
+coop login openrouter/codex                                      # OpenRouter: asks for your key
 coop login local/codex                                           # a server on this computer
 coop login codex@lab --server https://llm.example.com/v1 --key   # your own HTTPS server, with a key
 coop login local/codex --model coder=qwen3-coder:30b
 ```
 
-`router/codex` saves the account `router`, and `local/codex` saves the account `local`, which uses
-the server at `http://127.0.0.1:11434/v1`. Add `@<account>` to choose another name, as in
-`router/codex@work`.
+`openrouter/codex` saves the account `openrouter`, and `local/codex` saves the account `local`,
+which uses the server at `http://127.0.0.1:11434/v1`. Add `@<account>` to choose another name, as
+in `openrouter/codex@work`.
 
 co:op asks the server for its models and gives each a short alias. `--model <alias>=<id>` names
-the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:
+the models yourself; repeat it for several, up to 64. OpenRouter lists several hundred models, so
+without `--model` its account gets OpenRouter's "latest" names, one per model family: for example
+`gpt-mini-latest` for `~openai/gpt-mini-latest`. Start a run with an alias and the account:
 
 ```bash
 coop codex:coder@local
@@ -202,13 +204,14 @@ coop loop codex:coder@local
 
 | Server | Address | Key |
 | --- | --- | --- |
-| Router | fixed: `https://api.router.com/v1` | required, billed by Router |
+| OpenRouter | fixed: `https://openrouter.ai/api/v1` | required, billed by OpenRouter |
 | A server on this computer | exactly `http://127.0.0.1:11434/v1` | optional |
 | Your own server | `https://<domain>/v1` on port 443 | optional |
 
 The key is typed at a prompt and saved with the account on your computer. The box gets no key and
-no access to your computer: a broker outside the box sends only `POST /v1/responses`, only for the
-account's models, and adds the key itself. A request for another model or another path is refused.
+no access to your computer: a broker outside the box sends only the server's Responses request
+(`POST /v1/responses`, or `POST /api/v1/responses` for OpenRouter), only for the account's models,
+and adds the key itself. A request for another model or another path is refused.
 Other ports and plain HTTP to another computer aren't supported.
 
 These accounts are never used unless you name them. A target without `@account` skips them, they

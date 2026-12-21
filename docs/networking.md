@@ -341,7 +341,7 @@ co:op accepts some credentials and refuses others:
 | alternate token variables, `XAI_API_KEY` | refused, instead of exposed |
 | Vertex AI and Gemini Enterprise accounts | not supported |
 | a custom provider base URL | refused |
-| a Codex account bound to [Router or your own server](agents.md#other-inference-servers) | supported |
+| a Codex account bound to [OpenRouter or your own server](agents.md#other-inference-servers) | supported |
 
 The host can refresh credentials during a long run without restarting the client. Removing or
 replacing an account stops the old run from using it. A fallback list can include both API-key and
