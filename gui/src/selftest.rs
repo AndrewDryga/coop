@@ -7133,6 +7133,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let kept = on(cx).is_none() && draft(cx) == "mine now";
         let _ = window.update(cx, |s, _, cx| s.agent_input.update(cx, |i, cx| i.set_text(&before, cx)));
         check("a dictation whose words the person changed ends and types no more", kept);
+        // Listing a secret: the form refuses an empty entry and closes once the entry is taken.
+        let _ = window.update(cx, |s, window, cx| s.open_secret_add("atlas-api", window, cx));
+        let _ = window.update(cx, |s, _, cx| s.save_secret_add(cx));
+        let refused = window.update(cx, |s, _, _| s.secret_add.as_ref().is_some_and(|a| a.error.is_some() && !a.busy)).unwrap_or(false);
+        let _ = window.update(cx, |s, _, cx| {
+            s.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
+            s.secret_requests.update(cx, |i, cx| i.set_text("GET https://api.github.com/**", cx));
+            s.save_secret_add(cx);
+        });
+        let closed = window.update(cx, |s, _, _| s.secret_add.is_none()).unwrap_or(false);
+        check("the form that lists a secret refuses an empty entry and closes once the entry is taken", refused && closed);
         // macOS refuses a permission: the message box offers its switch, with no alert, until the next try.
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
         fake.hear(Heard::Off(crate::voice::Access::Speech));
