@@ -197,7 +197,20 @@ fn code(text: impl Into<gpui::SharedString>) -> Div {
 /// The Secrets panel of the Network page: one row per name the selected project lists.
 pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let project = w.project(shell.scope.project.as_deref()?)?;
-    let secrets = project.secrets.as_ref().filter(|s| !s.entries.is_empty())?;
+    let Some(secrets) = project.secrets.as_ref().filter(|s| !s.entries.is_empty()) else {
+        // A project with none still shows where its secrets would be, and how one gets there.
+        return Some(
+            panel()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(panel_head("Secrets", div().type_base().text_color(theme::muted()).child("Agents use them through co:op and never see a value")))
+                .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child(format!(
+                    "{} lists no secrets. Ask the Super Agent to add one, or list it under box.secrets in .agent/project.yaml. You type its value here.",
+                    project.name
+                ))),
+        );
+    };
     let rows = secrets.entries.iter().enumerate().map(|(i, entry)| {
         let (words, color) = state(entry);
         let ask = secrets.asks.iter().find(|a| a.name == entry.name);
