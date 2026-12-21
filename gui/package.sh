@@ -11,8 +11,10 @@
 #   VERSION            the release's name, as in v16.2.0 (default: git describe)
 #   BUILD              the bundle's build number, which must grow with every release
 #                      (default: the number of commits)
-#   CODESIGN_IDENTITY  a "Developer ID Application: ..." identity (default: ad hoc, which
-#                      another Mac opens only after its owner allows it in System Settings)
+#   CODESIGN_IDENTITY  a "Developer ID Application: ..." identity (default: this Mac's own
+#                      Developer ID when it has one; otherwise ad hoc, which another Mac opens
+#                      only after its owner allows it in System Settings)
+#   CODESIGN_ADHOC     set it to sign ad hoc even on a Mac that has a Developer ID
 #   NOTARY_PROFILE     a notarytool keychain profile, or NOTARY_KEY, NOTARY_KEY_ID and
 #                      NOTARY_ISSUER for an App Store Connect API key
 #   SPARKLE_PUBLIC_KEY the EdDSA public key updates are checked against. With it the app
@@ -44,6 +46,13 @@ fi
 VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 identity="${CODESIGN_IDENTITY:--}"
+# A local build takes this Mac's Developer ID when it has one. macOS ties the microphone, speech
+# and folder permissions to the signature, and every ad hoc build is a new app to it, so an ad hoc
+# install loses them each time. A release still has to name its identity.
+if [ "$identity" = - ] && [ "$what" != release ] && [ -z "${CODESIGN_ADHOC:-}" ]; then
+  found="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' | head -n 1)"
+  [ -n "$found" ] && identity="$found"
+fi
 # macOS takes only numbers and dots as a version: v16.2.0-3-gabc123 is 16.2.0 there, and the
 # full name stays in coop's own version.
 short="$(printf '%s' "$VERSION" | sed -E 's/^v//; s/[^0-9.].*$//')"

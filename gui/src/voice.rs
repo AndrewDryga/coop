@@ -377,10 +377,12 @@ impl Shell {
         if heard.is_empty() {
             // Silence from the microphone is a different fault from speech that was not understood.
             let from = if voice.mic.is_empty() { "the microphone".to_string() } else { voice.mic.clone() };
-            return if voice.loud || self.voice_fake.is_some() {
+            return if self.voice_fake.is_some() {
                 self.say("Nothing was heard.", cx)
+            } else if voice.loud {
+                self.warn(format!("Sound came from {from}, but no words were recognized. If you do not speak into {from}, choose your microphone in Settings."), cx)
             } else {
-                self.warn(format!("No sound came from {from}. Choose the input in System Settings, Sound, or check it is not muted."), cx)
+                self.warn(format!("No sound came from {from}. Choose your microphone in Settings, or check it is not muted."), cx)
             };
         }
         let Some((field, _)) = self.voice_target(voice.slot).filter(|(_, target)| *target == voice.target) else {
@@ -709,21 +711,70 @@ mod native {
             // The microphone's buffers go straight to the recognizer. Nothing is written down.
             let feed = request.clone();
             let (level_tell, level_at) = (tell.clone(), Mutex::new(Instant::now()));
+            let (Some(format_class), Some(buffer_class)) = (AnyClass::get(c"AVAudioFormat"), AnyClass::get(c"AVAudioPCMBuffer")) else {
+                return Err("This Mac’s speech recognition could not be loaded.".to_string());
+            };
             let tap = RcBlock::new(move |buffer: NonNull<AnyObject>, _when: *mut AnyObject| {
-                let _: () = msg_send![&*feed, appendAudioPCMBuffer: buffer.as_ref()];
+                let buffer = buffer.as_ref();
+                let data: *const *const f32 = msg_send![buffer, floatChannelData];
+                let frames: u32 = msg_send![buffer, frameLength];
+                let format: Option<Retained<AnyObject>> = msg_send![buffer, format];
+                let (channels, rate): (u32, f64) = match &format {
+                    Some(format) => (msg_send![&**format, channelCount], msg_send![&**format, sampleRate]),
+                    None => (0, 0.),
+                };
+                if data.is_null() || frames == 0 || channels == 0 {
+                    let _: () = msg_send![&*feed, appendAudioPCMBuffer: buffer];
+                    return;
+                }
+                // The channel that carries the voice. An interface or a virtual cable has many
+                // channels and the voice is on one of them; the recognizer hears one.
+                let mut voice: (&[f32], f32) = (&[], -1.);
+                for channel in 0..channels as usize {
+                    let at = *data.add(channel);
+                    if at.is_null() {
+                        continue;
+                    }
+                    let samples = std::slice::from_raw_parts(at, frames as usize);
+                    let peak = samples.iter().fold(0f32, |peak, s| peak.max(s.abs()));
+                    if peak > voice.1 {
+                        voice = (samples, peak);
+                    }
+                }
+                let mono: Option<Retained<AnyObject>> = if channels == 1 || voice.0.is_empty() {
+                    None
+                } else {
+                    // AVAudioPCMFormatFloat32 is 1.
+                    let allocated: objc2::rc::Allocated<AnyObject> = msg_send![format_class, alloc];
+                    let one: Option<Retained<AnyObject>> = msg_send![allocated, initWithCommonFormat: 1usize, sampleRate: rate, channels: 1u32, interleaved: false];
+                    one.and_then(|one| {
+                        let allocated: objc2::rc::Allocated<AnyObject> = msg_send![buffer_class, alloc];
+                        let copy: Option<Retained<AnyObject>> = msg_send![allocated, initWithPCMFormat: &*one, frameCapacity: frames];
+                        let copy = copy?;
+                        let into: *const *mut f32 = msg_send![&*copy, floatChannelData];
+                        if into.is_null() || (*into).is_null() {
+                            return None;
+                        }
+                        std::ptr::copy_nonoverlapping(voice.0.as_ptr(), *into, frames as usize);
+                        let _: () = msg_send![&*copy, setFrameLength: frames];
+                        Some(copy)
+                    })
+                };
+                match &mono {
+                    Some(mono) => {
+                        let _: () = msg_send![&*feed, appendAudioPCMBuffer: &**mono];
+                    }
+                    None => {
+                        let _: () = msg_send![&*feed, appendAudioPCMBuffer: buffer];
+                    }
+                }
                 // The loudest sample of this buffer, told at most eight times a second.
                 let Ok(mut at) = level_at.try_lock() else { return };
                 if at.elapsed() < Duration::from_millis(125) {
                     return;
                 }
                 *at = Instant::now();
-                let data: *const *const f32 = msg_send![buffer.as_ref(), floatChannelData];
-                let frames: u32 = msg_send![buffer.as_ref(), frameLength];
-                if data.is_null() || (*data).is_null() || frames == 0 {
-                    return level_tell(Heard::Level(0.));
-                }
-                let samples = std::slice::from_raw_parts(*data, frames as usize);
-                level_tell(Heard::Level(samples.iter().fold(0f32, |peak, s| peak.max(s.abs()))));
+                level_tell(Heard::Level(voice.1.max(0.)));
             });
             // No format is named: the tap takes the input's own, so a microphone that changed
             // since it was read above cannot make this call throw.
