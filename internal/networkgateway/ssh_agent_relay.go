@@ -89,15 +89,34 @@ func readSSHRelayFrame(r io.Reader) (sshRelayFrame, error) {
 
 // relayBuffer holds one connection's bytes in one direction until its single reader takes them,
 // so the shared stream never waits on one slow connection.
+//
+// The inference relay's buffers wait instead: a model request is often larger than the backlog,
+// and its reader is a server on this computer, so a full buffer holds the shared stream until the
+// reader takes some. Its few connections all go to that one server, so they wait together anyway.
 type relayBuffer struct {
 	mu     sync.Mutex
 	wake   chan struct{} // the reader's signal; it rechecks the state after each
+	space  chan struct{} // the pusher's signal when it waits for room; nil when it never waits
 	data   []byte
 	eof    bool // nothing more will be pushed
 	closed bool // the reader is gone
 }
 
-func newRelayBuffer() *relayBuffer { return &relayBuffer{wake: make(chan struct{}, 1)} }
+func newRelayBuffer(wait bool) *relayBuffer {
+	b := &relayBuffer{wake: make(chan struct{}, 1)}
+	if wait {
+		b.space = make(chan struct{}, 1)
+	}
+	return b
+}
+
+// room tells a waiting pusher to look again.
+func (b *relayBuffer) room() {
+	select {
+	case b.space <- struct{}{}:
+	default:
+	}
+}
 
 func (b *relayBuffer) signal() {
 	select {
@@ -107,16 +126,23 @@ func (b *relayBuffer) signal() {
 }
 
 // push adds p, or reports false when the reader is gone, the writer has ended, or the backlog
-// would pass its bound.
+// would pass its bound. A buffer that waits blocks at the bound until its reader takes some or
+// goes away.
 func (b *relayBuffer) push(p []byte) bool {
-	b.mu.Lock()
-	ok := !b.closed && !b.eof && len(b.data)+len(p) <= maxSSHRelayBacklog
-	if ok {
-		b.data = append(b.data, p...)
+	for {
+		b.mu.Lock()
+		gone := b.closed || b.eof
+		fits := len(b.data)+len(p) <= maxSSHRelayBacklog
+		if !gone && fits {
+			b.data = append(b.data, p...)
+		}
+		b.mu.Unlock()
+		b.signal()
+		if gone || fits || b.space == nil {
+			return !gone && fits
+		}
+		<-b.space
 	}
-	b.mu.Unlock()
-	b.signal()
-	return ok
 }
 
 func (b *relayBuffer) Read(p []byte) (int, error) {
@@ -132,6 +158,7 @@ func (b *relayBuffer) Read(p []byte) (int, error) {
 				b.data = nil
 			}
 			b.mu.Unlock()
+			b.room()
 			return n, nil
 		case b.eof:
 			b.mu.Unlock()
@@ -148,6 +175,7 @@ func (b *relayBuffer) closeWrite() {
 	b.eof = true
 	b.mu.Unlock()
 	b.signal()
+	b.room()
 }
 
 // closeRead drops what is held and fails the reader's reads.
@@ -156,25 +184,36 @@ func (b *relayBuffer) closeRead() {
 	b.closed, b.data = true, nil
 	b.mu.Unlock()
 	b.signal()
+	b.room()
 }
 
 // RunSSHAgentRelay is the helper side: it listens on socketPath, reports ready, and relays every
 // connection over in and out until in ends (coop closed it, or coop is gone), then closes every
 // connection and removes the socket.
 func RunSSHAgentRelay(ctx context.Context, socketPath string, in io.Reader, out io.Writer) error {
+	return runRelay(ctx, socketPath, in, out, false, "ssh_agent_socket_unavailable", "ssh_agent_relay_closed")
+}
+
+// RunLocalInferenceRelay is the same helper on the local inference socket. Its buffers wait for
+// their reader, so a request or an answer of any size crosses whole.
+func RunLocalInferenceRelay(ctx context.Context, in io.Reader, out io.Writer) error {
+	return runRelay(ctx, LocalInferenceSocketPath, in, out, true, "local_inference_socket_unavailable", "local_inference_relay_closed")
+}
+
+func runRelay(ctx context.Context, socketPath string, in io.Reader, out io.Writer, wait bool, noSocket, closed string) error {
 	listener, err := net.Listen("unix", socketPath)
 	if err != nil {
-		return Failure("ssh_agent_socket_unavailable")
+		return Failure(noSocket)
 	}
 	defer listener.Close() // also unlinks the socket
 	// The box's agent user is not the helper's; the run-private, read-only-mounted volume is the
 	// boundary, not the socket's mode.
 	if err := os.Chmod(socketPath, 0o666); err != nil {
-		return Failure("ssh_agent_socket_unavailable")
+		return Failure(noSocket)
 	}
-	h := &sshRelayHelper{out: out, conns: map[uint32]*relayClient{}}
+	h := &sshRelayHelper{out: out, wait: wait, conns: map[uint32]*relayClient{}}
 	if err := h.send(0, sshRelayReady, nil); err != nil {
-		return Failure("ssh_agent_relay_closed")
+		return Failure(closed)
 	}
 	accepting := make(chan struct{})
 	go func() {
@@ -192,7 +231,7 @@ func RunSSHAgentRelay(ctx context.Context, socketPath string, in io.Reader, out 
 	<-accepting
 	h.closeAll()
 	if err != nil && !errors.Is(err, io.EOF) {
-		return Failure("ssh_agent_relay_closed")
+		return Failure(closed)
 	}
 	return nil
 }
@@ -200,6 +239,7 @@ func RunSSHAgentRelay(ctx context.Context, socketPath string, in io.Reader, out 
 type sshRelayHelper struct {
 	writeMu sync.Mutex
 	out     io.Writer
+	wait    bool // buffers wait for their reader
 
 	mu      sync.Mutex
 	conns   map[uint32]*relayClient
@@ -238,7 +278,7 @@ func (h *sshRelayHelper) accept(listener net.Listener) {
 		}
 		h.next++
 		id := h.next
-		client := &relayClient{conn: conn, pending: newRelayBuffer()}
+		client := &relayClient{conn: conn, pending: newRelayBuffer(h.wait)}
 		h.conns[id] = client
 		h.workers.Add(2)
 		h.mu.Unlock()
@@ -277,6 +317,9 @@ func (h *sshRelayHelper) toClient(id uint32, client *relayClient) {
 	for {
 		n, err := client.pending.Read(buffer)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				h.hangUp(id, false) // the host closed, and the client has everything it sent
+			}
 			return
 		}
 		if _, err := client.conn.Write(buffer[:n]); err != nil {
@@ -319,7 +362,15 @@ func (h *sshRelayHelper) readHost(in io.Reader) error {
 				h.hangUp(f.conn, true) // a client that stopped reading
 			}
 		case sshRelayClose:
-			h.hangUp(f.conn, false)
+			h.mu.Lock()
+			client := h.conns[f.conn]
+			h.mu.Unlock()
+			if h.wait && client != nil {
+				// An answer may still wait here for its client: it gets all of it before the close.
+				client.pending.closeWrite()
+			} else {
+				h.hangUp(f.conn, false)
+			}
 		default:
 			return errSSHRelayFrame
 		}
@@ -345,9 +396,18 @@ func (h *sshRelayHelper) closeAll() {
 // call. It returns when from ends, on a broken frame, or when ctx is done; every connection is
 // closed and every handle call has returned by then.
 func ServeSSHAgentRelay(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle func(context.Context, io.ReadWriteCloser)) error {
+	return serveRelay(ctx, from, to, ready, handle, false)
+}
+
+// ServeLocalInferenceRelay is the host side of RunLocalInferenceRelay.
+func ServeLocalInferenceRelay(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle func(context.Context, io.ReadWriteCloser)) error {
+	return serveRelay(ctx, from, to, ready, handle, true)
+}
+
+func serveRelay(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle func(context.Context, io.ReadWriteCloser), wait bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &sshRelayHost{to: to, conns: map[uint32]*sshRelayConn{}}
+	s := &sshRelayHost{to: to, wait: wait, conns: map[uint32]*sshRelayConn{}}
 	done := make(chan error, 1)
 	go func() { done <- s.read(ctx, from, ready, handle) }()
 	var err error
@@ -367,6 +427,7 @@ func ServeSSHAgentRelay(ctx context.Context, from io.Reader, to io.Writer, ready
 type sshRelayHost struct {
 	writeMu sync.Mutex
 	to      io.Writer
+	wait    bool // buffers wait for their reader
 
 	mu       sync.Mutex
 	conns    map[uint32]*sshRelayConn
@@ -432,7 +493,7 @@ func (s *sshRelayHost) open(ctx context.Context, id uint32, handle func(context.
 		_ = s.send(id, sshRelayClose, nil)
 		return
 	}
-	c := &sshRelayConn{host: s, id: id, in: newRelayBuffer()}
+	c := &sshRelayConn{host: s, id: id, in: newRelayBuffer(s.wait)}
 	s.conns[id] = c
 	s.handlers.Add(1)
 	s.mu.Unlock()

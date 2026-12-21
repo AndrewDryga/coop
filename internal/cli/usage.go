@@ -185,7 +185,13 @@ func (a *app) cmdUsage(args []string) (int, error) {
 	rows = deduplicateUsageCredentials(rows)
 	for i := range rows {
 		ag, _ := agents.Get(rows[i].provider)
-		rows[i].value = agents.ValueUsageHistory(rows[i].history, now, ag.Usage().Price)
+		price := ag.Usage().Price
+		if rows[i].account != "" && box.AccountBackend(a.cfg, rows[i].provider, rows[i].account) != nil {
+			// The provider's list prices say nothing about Router's bill or a person's own server,
+			// even where a model there has an OpenAI model's name.
+			price = func(agents.UsageEvent) (float64, bool) { return 0, false }
+		}
+		rows[i].value = agents.ValueUsageHistory(rows[i].history, now, price)
 	}
 	if target.Account() != "" {
 		rows = slices.DeleteFunc(rows, func(row usageCredential) bool { return row.shared || row.account != target.Account() })

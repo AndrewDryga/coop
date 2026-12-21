@@ -235,6 +235,11 @@ func ImportNativeSignIn(ctx context.Context, cfg *config.Config, provider, accou
 	if err != nil {
 		return err
 	}
+	// A sign-in box signs in to the provider. Only coop login --router or --server, through
+	// SaveBackendAccount, binds an account to another server.
+	if state, err := native.Inspect(record.Artifacts, time.Now()); err == nil && state.Backend != nil {
+		return errors.New("a sign-in cannot bind an account to another inference server")
+	}
 	// Explicit fresh sign-in may supersede a renewal whose kept answer cannot be used. The
 	// replacement path revalidates canonical custody and archives that answer; ordinary readers and
 	// automatic renewal still refuse it.

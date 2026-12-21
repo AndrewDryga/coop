@@ -54,6 +54,8 @@ func containerRole(labels map[string]string) string {
 		return ContainerGateway
 	case LabelSSHChannel:
 		return ContainerSSH
+	case LabelInferenceChannel:
+		return ContainerGateway
 	default:
 		return kind
 	}
@@ -103,7 +105,7 @@ func SortContainers(workspaces, runs []string, listed []runtime.ListedContainer)
 			run = owner[key{filesystemLabel, c.Labels[filesystemLabel]}]
 		case container.Role == ContainerService:
 			run = owner[key{LabelHost, c.Labels[LabelHost]}]
-		case container.Role == ContainerSSH && c.Labels[LabelRun] != "":
+		case (container.Role == ContainerSSH || c.Labels[LabelKey] == LabelInferenceChannel) && c.Labels[LabelRun] != "":
 			run = owner[key{LabelRun, c.Labels[LabelRun]}]
 		}
 		if run != "" {

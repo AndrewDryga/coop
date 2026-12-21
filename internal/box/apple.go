@@ -315,6 +315,9 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		if spec.native.appleRelay != nil {
 			channels.Relay = spec.native.appleRelay.dial
 		}
+		if spec.native.appleLocal != nil {
+			channels.Local = spec.native.appleLocal.dial
+		}
 	}
 	if err := b.mcpListeners(routes, open, spec.appleMeter); err != nil {
 		if spec.ssh.active() {

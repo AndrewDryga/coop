@@ -117,7 +117,7 @@ func taskChannelMount(volume string) string {
 	return volume + ":" + taskchannel.BoxSocketDir + ":ro"
 }
 
-// ReapOrphanChannels removes the task-channel and SSH-channel volumes of workspace whose
+// ReapOrphanChannels removes the task, SSH and inference channel volumes of workspace whose
 // supervising host process is provably gone, judged as ReapOrphanBoxes judges a box
 // (supervisorProvablyDead). A run closes its own channels on the way out; one whose coop was killed
 // first — a replaced editor child, a closed terminal, a SIGKILL — leaves the volumes behind, while
@@ -134,7 +134,7 @@ func ReapOrphanChannels(ctx context.Context, rt runtime.Runtime, workspace strin
 		return removed, err
 	}
 	for _, volume := range volumes {
-		if kind := volume.Labels[LabelKey]; kind != LabelTaskChannel && kind != LabelSSHChannel {
+		if kind := volume.Labels[LabelKey]; kind != LabelTaskChannel && kind != LabelSSHChannel && kind != LabelInferenceChannel {
 			continue
 		}
 		ref, ok := parseSupervisorLabel(volume.Labels[LabelHost])

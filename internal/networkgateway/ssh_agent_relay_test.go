@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -518,5 +519,62 @@ func waitForBytes(t *testing.T, b *syncBuffer, want []byte) {
 			t.Fatalf("the host never wrote %x; it wrote %x", want, b.Bytes())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A model request is often larger than the relay's backlog, and its reader may start late. The
+// inference relay waits for the reader both ways, so nothing is cut off; the SSH agent relay
+// would have hung up on this connection.
+func TestLocalInferenceRelayWaitsForASlowReader(t *testing.T) {
+	const size = 6 << 20 // six times the backlog
+	body := bytes.Repeat([]byte("0123456789abcdef"), size/16)
+	dir, err := os.MkdirTemp("/tmp", "coop-infrelay-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "relay.sock")
+	toHelper, helperStdin := io.Pipe()
+	fromHelper, helperStdout := io.Pipe()
+	t.Cleanup(func() { _ = helperStdin.Close() })
+	go func() {
+		_ = runRelay(t.Context(), socket, toHelper, helperStdout, true, "local_inference_socket_unavailable", "local_inference_relay_closed")
+		_ = helperStdout.Close()
+	}()
+	ready := make(chan struct{})
+	handled := make(chan error, 1)
+	go func() {
+		_ = ServeLocalInferenceRelay(context.Background(), fromHelper, helperStdin, func() { close(ready) }, func(_ context.Context, rw io.ReadWriteCloser) {
+			time.Sleep(200 * time.Millisecond) // the whole request is waiting by now
+			got := make([]byte, size)
+			if _, err := io.ReadFull(rw, got); err != nil || !bytes.Equal(got, body) {
+				handled <- fmt.Errorf("the request did not arrive whole: %v", err)
+				return
+			}
+			handled <- nil
+			_, _ = rw.Write(body) // waits for the client, which reads late
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the helper never reported ready")
+	}
+	conn, err := net.DialTimeout("unix", socket, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := conn.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-handled; err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // the answer waits in the helper for this reader
+	got := make([]byte, size)
+	if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("the answer did not arrive whole: %v", err)
 	}
 }

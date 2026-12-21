@@ -21,7 +21,7 @@ func ProviderBrokerHosts(ctx context.Context, cfg *config.Config, provider strin
 		return nil, err
 	}
 	if native && ag.NativeCredentials().Broker.Routes != nil {
-		routes, err := nativeBrokerRoutes(cfg, ag.NativeCredentials(), selection.state.Selection)
+		routes, _, err := nativeAccountRoutes(cfg, ag.NativeCredentials(), selection.state, selection.state.Selection)
 		if err != nil {
 			return nil, err
 		}

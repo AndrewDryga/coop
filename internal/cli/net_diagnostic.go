@@ -1332,6 +1332,7 @@ func netNoDraftReason(explanation netExplanation) string {
 	case "protected_destination", "unsafe_dns_answer", "tls_name_missing", "tls_name_invalid", "dns_type_unsupported",
 		"native_account_unavailable", "native_broker_revoked", "native_broker_request_refused",
 		"native_broker_account_refused", "native_broker_origin_refused", "native_broker_connect_refused",
+		"native_broker_model_refused", "native_broker_body_refused",
 		"secret_request_refused", "secret_path_refused", "secret_upgrade_refused", "secret_method_override_refused",
 		"secret_host_request_refused", "secret_broker_connect_refused",
 		"secret_broker_origin_refused", "secret_broker_encoding_refused":

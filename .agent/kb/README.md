@@ -113,6 +113,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [native-broker-codex-plugin-discovery](native-broker-codex-plugin-discovery.md) — exact Codex startup plugin reads and an offline capture that needs no credential file
 - [native-broker-managed-policy](native-broker-managed-policy.md) — Claude policy retrieval needs its exact native settings route and must retain genuine upstream policy and errors
 - [native-broker-marketplace](native-broker-marketplace.md) — Claude's cold interactive official-marketplace bootstrap uses pointer-gated, bounded public routes on downloads.claude.ai while preserving ordinary policy on every other request
+- [native-broker-codex-backends](native-broker-codex-backends.md) — a Codex account bound to Router or a self-hosted server; the box sends a model alias and the trusted hop rewrites it and refuses every other model, path and method
 - [native-broker-images](native-broker-images.md) — Codex generation and editing require exact image routes for each provider credential family
 - [native-broker-lease-reads](native-broker-lease-reads.md) — the host renews up to 10 minutes ahead, runs on one account take turns retrying, and the held access stays leased through a passing failure; VM lease reads use fresh descriptors and the existing load deadline, never a cached grant
 - [native-helper-file-modes](native-helper-file-modes.md) — native helper read mounts keep their intended modes under a private umask while outer custody remains owner-only

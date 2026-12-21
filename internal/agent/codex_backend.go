@@ -1,0 +1,262 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/AndrewDryga/coop/internal/egress"
+)
+
+// A Codex account can be bound on the host to an inference server that is not OpenAI's: Ramp
+// Router, or a server the person runs. The binding lives in the account's own auth.json, so one
+// record holds the endpoint, its key and its models, and the account's identity is the endpoint.
+// Nothing a project, an environment file or a box supplies can change any of them.
+const (
+	CodexRouter     = "router"
+	CodexSelfHosted = "selfhosted"
+
+	codexRouterEndpoint   = "https://api.router.com/v1"
+	codexLoopbackEndpoint = "http://127.0.0.1:11434/v1"
+	// CodexLoopbackHost is the name a box uses for the host's own inference server. It is not a
+	// DNS name: the run's broker terminates it and a host relay reaches the fixed loopback port.
+	CodexLoopbackHost = "inference.coop.internal"
+	codexKeyless      = "keyless"
+
+	codexBackendProvider  = "coop-backend"
+	codexModelCatalog     = "/etc/codex/coop-models.json"
+	maxCodexBackendModels = 64
+)
+
+type codexBackend struct {
+	Endpoint string            `json:"endpoint"`
+	Key      string            `json:"key,omitempty"`
+	Models   map[string]string `json:"models"`
+	// Windows is each exact model's context window in tokens, where the server reported one.
+	Windows map[string]int64 `json:"context,omitempty"`
+}
+
+// CodexBackendCredential is the canonical account file for a backend account. kind is CodexRouter
+// or CodexSelfHosted; endpoint is ignored for Router, whose endpoint is fixed.
+func CodexBackendCredential(kind, endpoint, key string, models map[string]string, windows map[string]int64) ([]byte, error) {
+	if kind == CodexRouter {
+		endpoint = codexRouterEndpoint
+	}
+	return importCodexNative(mustJSON(codexSourceCredential{AuthMode: kind,
+		Backend: &codexBackend{Endpoint: endpoint, Key: key, Models: models, Windows: windows}}))
+}
+
+func mustJSON(value any) []byte {
+	data, _ := json.Marshal(value)
+	return data
+}
+
+// CodexBackendEndpoint is the canonical form of a self-hosted endpoint a person typed, or why it
+// cannot be used.
+func CodexBackendEndpoint(raw string) (string, error) {
+	backend, err := codexBackendOf(CodexSelfHosted, &codexBackend{Endpoint: strings.TrimSuffix(strings.TrimSpace(raw), "/"), Models: map[string]string{"m": "m"}})
+	return backend.Endpoint, err
+}
+
+// CodexBackendAlias is the alias a target can spell for an exact model ID: its last path segment,
+// with every character a target reserves replaced. "org/qwen3:8b" becomes "qwen3-8b".
+func CodexBackendAlias(id string) string {
+	name := id[strings.LastIndex(id, "/")+1:]
+	return strings.Trim(strings.Map(func(r rune) rune {
+		if r == ':' || r == '@' || r == '+' || unicode.IsSpace(r) {
+			return '-'
+		}
+		return r
+	}, name), "-")
+}
+
+func validCodexBackendAlias(alias string) bool {
+	if alias == "" || len(alias) > 128 || strings.ContainsAny(alias, ":@/+\\") || strings.HasPrefix(alias, "-") {
+		return false
+	}
+	return strings.IndexFunc(alias, func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsPrint(r) || unicode.IsSpace(r) }) < 0
+}
+
+func validCodexBackendModel(id string) bool {
+	if id == "" || len(id) > 256 {
+		return false
+	}
+	return strings.IndexFunc(id, func(r rune) bool {
+		return r > unicode.MaxASCII || !unicode.IsPrint(r) || unicode.IsSpace(r) || r == '"' || r == '\\' || r == '\''
+	}) < 0
+}
+
+// codexBackendOf validates one stored binding. Every refusal here holds at setup, at each read of
+// the account and before each launch, because all three inspect the same record.
+func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
+	if stored == nil {
+		return NativeBackend{}, errors.New("invalid Codex backend account")
+	}
+	out := NativeBackend{Kind: kind, Endpoint: stored.Endpoint, Keyless: stored.Key == "", Models: map[string]string{}}
+	parsed, err := url.Parse(stored.Endpoint)
+	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Opaque != "" ||
+		parsed.Path != "/v1" || parsed.RawPath != "" || parsed.String() != stored.Endpoint {
+		return out, errors.New("a backend endpoint is a base URL that ends in /v1, with no sign-in, query or fragment")
+	}
+	switch {
+	case kind == CodexRouter:
+		if stored.Endpoint != codexRouterEndpoint || !validNativeGrant(stored.Key) {
+			return out, errors.New("a Router account uses " + codexRouterEndpoint + " and its own key")
+		}
+		out.Host = parsed.Host
+	case kind != CodexSelfHosted:
+		return out, errors.New("unsupported Codex backend")
+	case stored.Endpoint == codexLoopbackEndpoint:
+		out.Loopback = true
+	default:
+		host, err := egress.NormalizeDomain(parsed.Host, false)
+		if parsed.Scheme != "https" || err != nil || host != parsed.Host || codexProviderHost(host) {
+			return out, errors.New("a self-hosted endpoint is " + codexLoopbackEndpoint + " or an https:// URL of your own server's name on port 443")
+		}
+		out.Host = host
+	}
+	if stored.Key != "" && (!validNativeGrant(stored.Key) || stored.Key == codexKeyless) {
+		return out, errors.New("invalid backend key")
+	}
+	if len(stored.Models) == 0 || len(stored.Models) > maxCodexBackendModels {
+		return out, fmt.Errorf("a backend account names 1 to %d models", maxCodexBackendModels)
+	}
+	for alias, id := range stored.Models {
+		if !validCodexBackendAlias(alias) || !validCodexBackendModel(id) {
+			return out, fmt.Errorf("invalid backend model %q", alias)
+		}
+		out.Models[alias] = id
+	}
+	for alias, id := range stored.Models {
+		// The trusted hop looks a request's model up as an alias first, so an alias that is also
+		// another entry's ID would send a request for that ID to the wrong model.
+		if other, taken := stored.Models[id]; taken && id != alias && other != id {
+			return out, fmt.Errorf("the alias %q is also the model ID of %q", id, alias)
+		}
+	}
+	out.Windows = stored.Windows
+	for id, window := range stored.Windows {
+		if window < 1024 || window > 1<<31 || !slices.Contains(mapValues(stored.Models), id) {
+			return out, errors.New("invalid backend model context window")
+		}
+	}
+	return out, nil
+}
+
+func mapValues(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for _, value := range m {
+		out = append(out, value)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// codexProviderHost reports a host another sign-in method owns. A self-hosted account can never
+// name one, so its key cannot reach OpenAI or Router and theirs cannot be re-bound here.
+func codexProviderHost(host string) bool {
+	for _, owned := range []string{"openai.com", "chatgpt.com", "router.com", "coop.internal"} {
+		if host == owned || strings.HasSuffix(host, "."+owned) {
+			return true
+		}
+	}
+	return false
+}
+
+func codexBackendState(kind string, stored *codexBackend) (NativeCredentialState, error) {
+	backend, err := codexBackendOf(kind, stored)
+	if err != nil {
+		return NativeCredentialState{}, err
+	}
+	access := stored.Key
+	if access == "" {
+		// The trusted hop still needs something to put where the box's marker was. The person's
+		// own server ignores it.
+		access = codexKeyless
+	}
+	return NativeCredentialState{Selection: kind, Principal: nativeTuple(kind, backend.Endpoint), AccessToken: access,
+		Ready: true, Backend: &backend}, nil
+}
+
+// codexBackendPlan is one run's routes and public settings for a backend account. The only
+// request it serves is the Responses call, and only for the account's own models: a model the
+// client picks by itself, such as the editor adapter's title model, is refused at the trusted hop.
+func codexBackendPlan(backend NativeBackend) (NativeBackendPlan, error) {
+	host := backend.Host
+	if backend.Loopback {
+		host = CodexLoopbackHost
+	}
+	if host == "" || len(backend.Models) == 0 {
+		return NativeBackendPlan{}, errors.New("invalid Codex backend account")
+	}
+	return NativeBackendPlan{
+		Routes: []NativeBrokerRoute{{Host: host, Method: "POST", Path: "/v1/responses", Header: "Authorization", HeaderPrefix: "Bearer ", Models: backend.Models}},
+		Files: []SystemFile{
+			{Path: codexManagedConfig, Content: codexNoUpdateChecks +
+				"model_provider = \"" + codexBackendProvider + "\"\n" +
+				"model_catalog_json = \"" + codexModelCatalog + "\"\n" +
+				// OpenAI's hosted search tool means nothing to another server, and some refuse a
+				// request that lists it.
+				"web_search = \"disabled\"\n\n" +
+				"[model_providers." + codexBackendProvider + "]\n" +
+				"name = \"co:op backend\"\n" +
+				"base_url = \"https://" + host + "/v1\"\n" +
+				"env_key = \"CODEX_API_KEY\"\n" +
+				"wire_api = \"responses\"\n" +
+				"supports_websockets = false\n\n" +
+				codexNoDaemon},
+			{Path: codexModelCatalog, Content: codexBackendCatalog(backend.Models, backend.Windows)},
+		},
+	}, nil
+}
+
+// codexBackendCatalog is the model catalog the box's client reads in place of OpenAI's, so each of
+// the account's models has metadata and none of OpenAI's models is offered on this endpoint. A
+// model goes by its alias, the one name a target, a preset and the editor's menu can all spell;
+// the trusted hop sends the server the exact ID.
+func codexBackendCatalog(models map[string]string, windows map[string]int64) string {
+	type level struct {
+		Effort      string `json:"effort"`
+		Description string `json:"description"`
+	}
+	type entry struct {
+		Slug                     string         `json:"slug"`
+		DisplayName              string         `json:"display_name"`
+		Description              string         `json:"description"`
+		DefaultReasoningLevel    string         `json:"default_reasoning_level"`
+		SupportedReasoningLevels []level        `json:"supported_reasoning_levels"`
+		ShellType                string         `json:"shell_type"`
+		Visibility               string         `json:"visibility"`
+		SupportedInAPI           bool           `json:"supported_in_api"`
+		Priority                 int            `json:"priority"`
+		BaseInstructions         string         `json:"base_instructions"`
+		SupportsReasoningSummary bool           `json:"supports_reasoning_summaries"`
+		SupportVerbosity         bool           `json:"support_verbosity"`
+		TruncationPolicy         map[string]any `json:"truncation_policy"`
+		SupportsParallelTools    bool           `json:"supports_parallel_tool_calls"`
+		ContextWindow            int64          `json:"context_window,omitempty"`
+		ExperimentalTools        []string       `json:"experimental_supported_tools"`
+		InputModalities          []string       `json:"input_modalities"`
+	}
+	var doc struct {
+		Models []entry `json:"models"`
+	}
+	aliases := make([]string, 0, len(models))
+	for alias := range models {
+		aliases = append(aliases, alias)
+	}
+	slices.Sort(aliases)
+	for index, alias := range aliases {
+		id := models[alias]
+		doc.Models = append(doc.Models, entry{Slug: alias, DisplayName: id, DefaultReasoningLevel: "medium",
+			SupportedReasoningLevels: []level{{"low", "Lighter reasoning"}, {"medium", "Balanced reasoning"}, {"high", "Deeper reasoning"}},
+			ShellType:                "shell_command", Visibility: "list", SupportedInAPI: true, Priority: index + 1,
+			TruncationPolicy: map[string]any{"mode": "tokens", "limit": 10000}, ContextWindow: windows[id],
+			ExperimentalTools: []string{}, InputModalities: []string{"text"}})
+	}
+	return string(mustJSON(doc)) + "\n"
+}

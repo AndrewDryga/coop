@@ -172,6 +172,9 @@ func modelChoices(mc modelsCache, ag agents.Agent, now time.Time) ([]string, boo
 // agentModels are the ids to offer for an agent, cache-only — it never fetches, so shell
 // completion stays instant and runtime-free.
 func (a *app) agentModels(agent string, ag agents.Agent) ([]string, bool) {
+	if ids := backendModelChoices(a.cfg, agent); ids != nil {
+		return ids, true
+	}
 	mc, _ := loadModelsCache(a.cfg, agent)
 	return modelChoices(mc, ag, time.Now())
 }
@@ -183,6 +186,9 @@ func (a *app) agentModels(agent string, ag agents.Agent) ([]string, bool) {
 // that fails is never silent, even over a list still inside its refresh age. A catalog that is
 // current and was not just refused says nothing: upkeep that worked is not news.
 func (a *app) modelMenuEntry(agent string, ag agents.Agent, cause string, failed bool) modelMenu {
+	if ids := backendModelChoices(a.cfg, agent); ids != nil {
+		return modelMenu{ids: ids, list: "catalog"}
+	}
 	mc, _ := loadModelsCache(a.cfg, agent)
 	now := time.Now()
 	ids, cached := modelChoices(mc, ag, now)
@@ -223,6 +229,9 @@ type modelMenu struct {
 func (a *app) refreshDueCatalogs(names []string, forced bool) map[string]string {
 	var due []string
 	for _, agent := range names {
+		if backendModelChoices(a.cfg, agent) != nil {
+			continue
+		}
 		mc, _ := loadModelsCache(a.cfg, agent)
 		if forced || mc.due(time.Now()) {
 			due = append(due, agent)

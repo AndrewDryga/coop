@@ -57,6 +57,8 @@ type NativeOriginConfig struct {
 	Requests             []NativeBrokerRequestLine
 	AccountHeaders       map[string]string
 	ClientAccountHeaders map[string]string
+	// Local marks the host's own inference server: its requests go to the host relay socket.
+	Local bool `json:",omitempty"`
 	// Refused is a host the broker refuses outright; it carries no certificate, key or request.
 	Refused bool `json:",omitempty"`
 }
@@ -213,6 +215,7 @@ type nativeRunRuntime struct {
 	usageDir string
 	// secretListen opens NativeSecretAddress; nil binds it. Tests bind an ephemeral port.
 	relayDial    func(context.Context) (net.Conn, error)
+	localDial    func(context.Context) (net.Conn, error) // the host relay for its own inference server; nil dials the socket
 	secretListen func() (net.Listener, error)
 	fallback     http.Handler
 	ordinary     func(string, int) egress.Decision
@@ -320,6 +323,12 @@ func (r *nativeRunRuntime) serve(ctx context.Context, ready func()) error {
 			var relay http.RoundTripper
 			if account.Relay {
 				relay = &nativeRelayTransport{dial: r.relayDial, provider: account.Binding.Provider, upstream: host}
+			}
+			if origin.Local {
+				if account.Relay {
+					return Failure("native_broker_configuration_invalid")
+				}
+				relay = &nativeLocalTransport{dial: r.localDial}
 			}
 			origins = append(origins, NativeBrokerOrigin{Relay: relay, Host: host, Certificate: certificate, Requests: origin.Requests,
 				AccountHeaders: origin.AccountHeaders, ClientAccountHeaders: origin.ClientAccountHeaders,

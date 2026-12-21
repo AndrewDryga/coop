@@ -36,6 +36,10 @@ func run() error {
 		}
 		return networkgateway.RunSSHAgentRelay(context.Background(), os.Args[2], os.Stdin, os.Stdout)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "inference-relay" {
+		// The same binary-safe relay, on the local inference socket: it carries bytes and reads none.
+		return networkgateway.RunLocalInferenceRelay(context.Background(), os.Stdin, os.Stdout)
+	}
 	if len(os.Args) != 2 {
 		return networkgateway.Failure("gateway_role_invalid")
 	}

@@ -29,6 +29,11 @@ import (
 // accountsFor returns agent's runnable accounts in rotation order: the marked-default account
 // first, then the rest as `coop credentials` lists them (alphabetical). An inspectable credential
 // that needs re-login is present but not runnable, so rotation must not spend a request on it.
+//
+// An account bound to another inference server (Router, or the person's own) is never a rotation
+// rung by itself: a run reaches one only by naming it. When the default account is one, it is the
+// only rung, so a run on a local server never moves to a hosted model and a hosted run never
+// spends on Router unasked.
 func accountsFor(cfg *config.Config, agent string) []string {
 	def := cfg.DefaultProfileOf(agent)
 	now := time.Now()
@@ -36,10 +41,18 @@ func accountsFor(cfg *config.Config, agent string) []string {
 	if box.ProfileCredentialReady(cfg, agent, def, now) {
 		out = append(out, def)
 	}
+	// An account whose record cannot be read right now may be a backend account, so it is
+	// treated as one: an unreadable default is the only rung, and another is left out.
+	if backend, known := box.AccountBackendKnown(cfg, agent, def); backend != nil || !known {
+		return out
+	}
 	// A listing error can only drop accounts from the rotation, never add one, so it fails closed.
 	profiles, _ := box.EffectiveProfiles(cfg, agent)
 	for _, c := range profiles {
-		if c != def && box.ProfileCredentialReady(cfg, agent, c, now) {
+		if c == def || !box.ProfileCredentialReady(cfg, agent, c, now) {
+			continue
+		}
+		if backend, known := box.AccountBackendKnown(cfg, agent, c); backend == nil && known {
 			out = append(out, c)
 		}
 	}

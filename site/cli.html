@@ -478,6 +478,8 @@ MODELS AND ACCOUNTS
 
 For a guide to using multiple models and providers together:
   coop help presets</code></pre></div></section><section class="doc-section reference-section" id="coop-login-sign-in-to-an-agent"><h2>coop login: sign in to an agent</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop login: sign in to an agent code example" tabindex="0"><code>Usage: coop login &lt;agent&gt;[@&lt;account&gt;]
+       coop login codex@&lt;account&gt; --router | --server &lt;url&gt; [--key]
+                  [--model &lt;alias&gt;=&lt;id&gt;...]
 
 AGENTS
   antigravity  claude  codex  grok
@@ -485,6 +487,16 @@ AGENTS
 EXAMPLES
   coop login claude
   coop login codex@work
+  coop login codex@router --router
+  coop login codex@local --server http://127.0.0.1:11434/v1
+
+OTHER INFERENCE SERVERS
+  --router               bind the account to Router; asks for the key
+  --server &lt;url&gt;         bind it to your server: http://127.0.0.1:11434/v1
+                         or https://&lt;domain&gt;/v1
+  --key                  ask for the server&#39;s key
+  --model &lt;alias&gt;=&lt;id&gt;   a model to use; repeat for several
+  Only a target that names the account uses it: coop codex:&lt;alias&gt;@&lt;account&gt;
 
 ACCOUNTS
   Without @account, signs in to the agent&#39;s default account.

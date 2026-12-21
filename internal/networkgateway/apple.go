@@ -58,7 +58,7 @@ func ServeAppleProxy(ctx context.Context, listener net.Listener, directory, usag
 	if channels.Meter != nil {
 		r.events = ordinary.events
 	}
-	r.relayDial = channels.Relay
+	r.relayDial, r.localDial = channels.Relay, channels.Local
 	if channels.Direct != nil {
 		r.secretListen = func() (net.Listener, error) { return channels.Direct, nil }
 	}
@@ -70,6 +70,9 @@ func ServeAppleProxy(ctx context.Context, listener net.Listener, directory, usag
 			return Failure("apple_provider_relay_unsupported")
 		}
 		for _, o := range a.Origins {
+			if o.Local && channels.Local == nil {
+				return Failure("apple_local_inference_unsupported")
+			}
 			if !o.Refused {
 				r.dial[o.Host] = channels.Meter.brokerDial(o.Host)
 			}
@@ -186,6 +189,8 @@ type AppleChannels struct {
 	Meter  *AppleMeter
 	Direct net.Listener
 	Relay  func(context.Context) (net.Conn, error)
+	// Local reaches the host's handler for its own inference server.
+	Local func(context.Context) (net.Conn, error)
 }
 
 func StartAppleMCP(ctx context.Context, plan OpenBrokerConfig, creds CredentialBrokerSecrets, listeners []net.Listener, meter *AppleMeter) error {

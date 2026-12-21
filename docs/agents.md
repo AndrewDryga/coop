@@ -176,6 +176,45 @@ A provider session can't use host networking or join another container's network
 co:op also refuses custom provider base URLs and credential types it doesn't support. See
 [provider networking](networking.md#provider-credentials-stay-outside-the-box).
 
+### Other inference servers
+
+Codex can also use [Router](https://router.com) or a server you run that speaks the OpenAI
+Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:
+
+```bash
+coop login codex@router --router                                      # asks for your Router key
+coop login codex@local --server http://127.0.0.1:11434/v1             # a server on this computer
+coop login codex@lab --server https://llm.example.com/v1 --key        # your own HTTPS server, with a key
+coop login codex@local --server http://127.0.0.1:11434/v1 --model coder=qwen3-coder:30b
+```
+
+co:op asks the server for its models and gives each a short alias. `--model <alias>=<id>` names
+the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:
+
+```bash
+coop codex:coder@local
+coop loop codex:coder@local
+```
+
+| Server | Address | Key |
+| --- | --- | --- |
+| Router | fixed: `https://api.router.com/v1` | required, billed by Router |
+| A server on this computer | exactly `http://127.0.0.1:11434/v1` | optional |
+| Your own server | `https://<domain>/v1` on port 443 | optional |
+
+The key is typed at a prompt and saved with the account on your computer. The box gets no key and
+no access to your computer: a broker outside the box sends only `POST /v1/responses`, only for the
+account's models, and adds the key itself. A request for another model or another path is refused.
+Other ports and plain HTTP to another computer aren't supported.
+
+These accounts are never used unless you name them. A target without `@account` skips them, they
+can't be an agent's default, and a run on one never switches to another account. When the server
+doesn't answer, the run stops with that error. It never falls back to a hosted model.
+
+Codex's web search is off on these accounts. With filtered networking, your own HTTPS server must
+have a public address. Run `coop login` again with the same account to change its server, key or
+models.
+
 ### The env file
 
 `~/.config/coop/agents/env` holds API keys and other variables for every box:
@@ -275,6 +314,8 @@ The targets set the order, so there is no account pool to configure:
 - `coop loop claude` uses Claude's default model on every signed-in account, the default first.
 - A target without `@account`, like `claude:opus`, also uses every signed-in account.
 - A target with `@account`, like `claude:opus@work`, uses only that account.
+- An account bound to [another inference server](#other-inference-servers) is used only when a
+  target names it.
 
 co:op tracks limits for each model and account pair, so `claude:opus@personal` stays usable while
 `claude:opus@work` waits for its reset.

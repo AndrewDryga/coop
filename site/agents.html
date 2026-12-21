@@ -116,6 +116,7 @@
 <li><a href="#authentication">Authentication</a></li>
 <li class="reference-subsection"><a href="#sign-in">Sign in</a></li>
 <li class="reference-subsection"><a href="#api-keys">API keys</a></li>
+<li class="reference-subsection"><a href="#other-inference-servers">Other inference servers</a></li>
 <li class="reference-subsection"><a href="#the-env-file">The env file</a></li>
 <li class="reference-subsection"><a href="#what-the-box-receives">What the box receives</a></li>
 <li class="reference-subsection"><a href="#first-run">First run</a></li>
@@ -416,6 +417,55 @@ runs, and neither account&#39;s credentials enter the box.</p>
 A provider session can&#39;t use host networking or join another container&#39;s network.
 co:op also refuses custom provider base URLs and credential types it doesn&#39;t support. See
 <a href="networking.html#provider-credentials-stay-outside-the-box">provider networking</a>.</p>
+<h3 id="other-inference-servers">Other inference servers</h3>
+<p>Codex can also use <a href="https://router.com" target="_blank" rel="nofollow noopener">Router</a> or a server you run that speaks the OpenAI
+Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop login codex@router --router                                      # asks for your Router key
+coop login codex@local --server http://127.0.0.1:11434/v1             # a server on this computer
+coop login codex@lab --server https://llm.example.com/v1 --key        # your own HTTPS server, with a key
+coop login codex@local --server http://127.0.0.1:11434/v1 --model coder=qwen3-coder:30b
+</code></pre></div>
+<p>co:op asks the server for its models and gives each a short alias. <code>--model &lt;alias&gt;=&lt;id&gt;</code> names
+the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop codex:coder@local
+coop loop codex:coder@local
+</code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Other inference servers table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Server</th>
+<th scope="col">Address</th>
+<th scope="col">Key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Router</td>
+<td>fixed: <code>https://api.router.com/v1</code></td>
+<td>required, billed by Router</td>
+</tr>
+<tr>
+<td>A server on this computer</td>
+<td>exactly <code>http://127.0.0.1:11434/v1</code></td>
+<td>optional</td>
+</tr>
+<tr>
+<td>Your own server</td>
+<td><code>https://&lt;domain&gt;/v1</code> on port 443</td>
+<td>optional</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The key is typed at a prompt and saved with the account on your computer. The box gets no key and
+no access to your computer: a broker outside the box sends only <code>POST /v1/responses</code>, only for the
+account&#39;s models, and adds the key itself. A request for another model or another path is refused.
+Other ports and plain HTTP to another computer aren&#39;t supported.</p>
+<p>These accounts are never used unless you name them. A target without <code>@account</code> skips them, they
+can&#39;t be an agent&#39;s default, and a run on one never switches to another account. When the server
+doesn&#39;t answer, the run stops with that error. It never falls back to a hosted model.</p>
+<p>Codex&#39;s web search is off on these accounts. With filtered networking, your own HTTPS server must
+have a public address. Run <code>coop login</code> again with the same account to change its server, key or
+models.</p>
 <h3 id="the-env-file">The env file</h3>
 <p><code>~/.config/coop/agents/env</code> holds API keys and other variables for every box:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="The env file code example" tabindex="0"><code class="language-bash"># ~/.config/coop/agents/env
@@ -510,6 +560,8 @@ limited, the session waits for the first reset. A session on an account you chos
 <li><code>coop loop claude</code> uses Claude&#39;s default model on every signed-in account, the default first.</li>
 <li>A target without <code>@account</code>, like <code>claude:opus</code>, also uses every signed-in account.</li>
 <li>A target with <code>@account</code>, like <code>claude:opus@work</code>, uses only that account.</li>
+<li>An account bound to <a href="#other-inference-servers">another inference server</a> is used only when a
+target names it.</li>
 </ul>
 <p>co:op tracks limits for each model and account pair, so <code>claude:opus@personal</code> stays usable while
 <code>claude:opus@work</code> waits for its reset.</p>

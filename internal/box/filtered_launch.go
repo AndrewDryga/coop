@@ -310,6 +310,7 @@ func (f *filteredExecution) helperOptions(role string) []string {
 	if f.native != nil {
 		options = append(options, "--mount", networkMount("bind", f.native.dir, networkgateway.NativePrivateDirectory, true))
 		options = append(options, f.native.usageMount()...)
+		options = append(options, f.native.localMount()...)
 	}
 	return options
 }

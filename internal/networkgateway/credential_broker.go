@@ -26,6 +26,8 @@ import (
 const (
 	maxCredentialBrokerSecret = MaxCredentialBrokerRoutes * (33 << 10) // a 32 KiB credential and its envelope per route
 	maxCredentialBrokerBody   = 64 << 20
+	maxNativeBrokerModels     = 64
+	maxNativeModelBody        = 32 << 20 // a body held whole for the model check
 	maxBrokerDownloadBody     = 1 << 20
 	maxCredentialBrokerFlows  = 32
 	credentialBrokerTimeout   = 30 * time.Second

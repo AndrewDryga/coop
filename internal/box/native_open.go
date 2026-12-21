@@ -54,6 +54,7 @@ func startNativeOpen(ctx context.Context, cfg *config.Config, rt runtime.Runtime
 		"--memory", "256m", "--pids-limit", "64", "--network", network,
 		"--mount", networkMount("bind", run.dir, networkgateway.NativePrivateDirectory, true)}
 	args = append(args, run.usageMount()...)
+	args = append(args, run.localMount()...)
 	args = append(args, options...)
 	if hostname := run.hostname(); hostname != "" {
 		args = append(args, "--hostname", hostname)

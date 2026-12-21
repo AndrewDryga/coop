@@ -50,6 +50,7 @@ func TestArgumentRefusalsShareOneRule(t *testing.T) {
 		"fork rm":    "coop fork rm <name> [<options>]",
 		"fork logs":  "coop fork logs [<name>] [--follow] [--all]",
 		"build":      "coop build [--egress <mode>]",
+		"login":      "coop login <agent>[@<account>]",
 		"fork":       "coop fork <name> [<target|preset>] [<options>]",
 	}
 	cases := []struct {

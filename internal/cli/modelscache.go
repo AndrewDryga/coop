@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -111,7 +112,12 @@ func loadModelsCache(cfg *config.Config, agent string) (modelsCache, bool) {
 // success and the last attempt, clearing any recorded failure. An empty list is a no-op — a failed
 // fetch must never clobber a good cache.
 func writeModelsCache(cfg *config.Config, agent string, models []agents.Model) error {
+	// An account bound to another inference server lists that server's models, which are the
+	// account record's own: they never replace the provider's catalog.
 	if len(models) == 0 {
+		return nil
+	}
+	if backend, known := box.AccountBackendKnown(cfg, agent, cfg.ActiveProfile(agent)); backend != nil || !known {
 		return nil
 	}
 	now := time.Now()
@@ -156,6 +162,9 @@ func (a *app) fetchModelCatalog(agent string) ([]agents.Model, error) {
 	if a.acpModels != nil {
 		return a.acpModels(agent)
 	}
+	if backendModelChoices(a.cfg, agent) != nil {
+		return nil, errors.New("this account lists its own models; coop login sets them")
+	}
 	account, note, err := modelCatalogAccount(a.cfg, agent)
 	if err != nil {
 		return nil, err
@@ -164,6 +173,22 @@ func (a *app) fetchModelCatalog(agent string) ([]agents.Model, error) {
 		ui.Note("%s", note)
 	}
 	return a.fetchACPModelCatalog(agent, account, spec)
+}
+
+// backendModelChoices are the model aliases of agent's active account when it is bound to another
+// inference server, and nil for any other account. They come from the account record, so they are
+// always current and never cached.
+func backendModelChoices(cfg *config.Config, agent string) []string {
+	backend := box.AccountBackend(cfg, agent, cfg.ActiveProfile(agent))
+	if backend == nil {
+		return nil
+	}
+	out := make([]string, 0, len(backend.Models))
+	for alias := range backend.Models {
+		out = append(out, alias)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // modelCatalogAccount picks the account a catalog is read with: the active one while it is signed
@@ -179,7 +204,8 @@ func modelCatalogAccount(cfg *config.Config, agent string) (account, note string
 		return active, "", nil
 	}
 	for _, other := range accountsFor(cfg, agent) {
-		if other != active {
+		// A backend account lists its own server's models, never the provider's catalog.
+		if other != active && box.AccountBackend(cfg, agent, other) == nil {
 			return other, fmt.Sprintf("Reading %s models with %s. %s", titleName(agent),
 				agents.DisplayTarget(agent+"@"+other), need.Remedy(agent+"@"+active)), nil
 		}

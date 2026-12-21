@@ -41,6 +41,9 @@ type nativeRunAccount struct {
 	record            *accountAuthority
 	seed              agents.NativeBrokerSeed
 	routes            []agents.NativeBrokerRoute
+	files             []agents.SystemFile // a backend account's public settings, read-only in the box
+	backend           *agents.NativeBackend
+	backendKey        string // the account's own key for its server; only the host relay uses it
 	revision          uint64
 	canonicalRevision uint64
 	canonicalAccess   string
@@ -55,6 +58,8 @@ type nativeRun struct {
 	source        *ControllerModels
 	relay         *http.Server
 	appleRelay    *appleListener
+	appleLocal    *appleListener // this computer's own inference server, reached in memory on Apple Container
+	localVolume   string         // the relay socket's volume on Docker, mounted only in the trusted hop
 	cfg           *config.Config
 	runID         string
 	accounts      []*nativeRunAccount
@@ -155,7 +160,7 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 				seed.Env[key] = value
 			}
 		}
-		routes, err := nativeBrokerRoutes(cfg, native, record.Selection)
+		routes, files, err := nativeAccountRoutes(cfg, native, state, record.Selection)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +175,10 @@ func planNativeAccounts(ctx context.Context, cfg *config.Config, rt runtime.Runt
 		} else {
 			seed.StorageHostname, seed.StorageUsername = "coop-native-"+randid.Hex(12), "node"
 		}
-		selected := &nativeRunAccount{agent: ag, account: account, record: record, seed: seed, routes: routes}
+		selected := &nativeRunAccount{agent: ag, account: account, record: record, seed: seed, routes: routes, files: files, backend: state.Backend}
+		if state.Backend != nil && !state.Backend.Keyless {
+			selected.backendKey = state.AccessToken
+		}
 		if !exists {
 			selected.ephemeral = &overlay
 		} else if environment {
@@ -611,6 +619,14 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]s
 		for _, key := range keys {
 			args = append(args, "-e", key+"="+account.seed.Env[key])
 		}
+		for _, file := range account.files {
+			path, err := artifacts.writeFile(artifacts.parent, file.Content)
+			if err != nil {
+				return nil, err
+			}
+			r.publicFiles = append(r.publicFiles, path)
+			args = append(args, publicBind(path, file.Path)...)
+		}
 		if len(account.seed.Helper) > 0 {
 			// The helper contains ONLY the provider's public selector; it cannot
 			// renew or reveal a real grant, even if another process runs it.
@@ -635,6 +651,20 @@ func (r *nativeRun) agentArgs(artifacts compositionArtifactOps, apple bool) ([]s
 		args = append(args, "-e", secret.name+"="+secret.decoy)
 	}
 	return args, nil
+}
+
+// nativeAccountRoutes are one account's routes and, for an account bound to another inference
+// server, the public settings its box reads. A backend's routes come from the account record alone.
+func nativeAccountRoutes(cfg *config.Config, native agents.NativeCredentialSpec, state agents.NativeCredentialState, selection string) ([]agents.NativeBrokerRoute, []agents.SystemFile, error) {
+	if state.Backend == nil {
+		routes, err := nativeBrokerRoutes(cfg, native, selection)
+		return routes, nil, err
+	}
+	if native.Broker.Backend == nil || state.Backend.Kind != selection {
+		return nil, nil, errors.New("this account's inference server cannot be used")
+	}
+	plan, err := native.Broker.Backend(*state.Backend)
+	return plan.Routes, plan.Files, err
 }
 
 // nativeBrokerRoutes are the requests an account's broker forwards in this run. An eval trial must
@@ -785,7 +815,8 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 				}
 				line := networkgateway.NativeBrokerRequestLine{Method: route.Method, Path: route.Path, Query: route.Query, Segment: route.Segment, Suffix: route.Suffix,
 					Header: route.Header, HeaderPrefix: route.HeaderPrefix, ClientHeader: route.Header, ClientPrefix: route.HeaderPrefix, ClientMarker: account.seed.Marker,
-					RejectCredentials: route.RejectCredentials, MaxResponseBytes: route.MaxResponseBytes, SetsPointer: route.SetsPointer, UsesPointer: route.UsesPointer}
+					RejectCredentials: route.RejectCredentials, MaxResponseBytes: route.MaxResponseBytes, SetsPointer: route.SetsPointer, UsesPointer: route.UsesPointer,
+					Models: route.Models}
 				if shape := route.AccountResponse; shape != nil {
 					line.AccountResponse = &networkgateway.NativeBrokerAccountResponse{
 						Header: shape.Header, CollectionKey: shape.CollectionKey, IDKey: shape.IDKey,
@@ -813,7 +844,8 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 				return err
 			}
 			selected.Origins = append(selected.Origins, networkgateway.NativeOriginConfig{Host: host, Certificate: certificate, Key: private, Requests: lines,
-				AccountHeaders: realHeaders, ClientAccountHeaders: publicHeaders})
+				AccountHeaders: realHeaders, ClientAccountHeaders: publicHeaders,
+				Local: account.backend != nil && account.backend.Loopback && host == agents.CodexLoopbackHost})
 		}
 		// An open run's broker is the proxy every proxy-aware client in the box uses, so it refuses
 		// the hosts the adapter never lets its client reach. A filtered run's policy keeps them out.
@@ -947,6 +979,10 @@ func (r *nativeRun) publish(account *nativeRunAccount, record *accountAuthority,
 				snapshot.Expires = state.ExpiresAt
 			}
 			snapshot.Credential = state.AccessToken
+			if account.backend != nil && account.backend.Loopback {
+				// The host end of the relay adds this account's key. The trusted hop never needs it.
+				snapshot.Credential = localInferencePlaceholder
+			}
 			if account.accessOverride != "" {
 				snapshot.Credential = account.accessOverride
 			}

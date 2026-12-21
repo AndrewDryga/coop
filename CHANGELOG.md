@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Codex can run on Router or on a server you run. `coop login codex@<account> --router` or `--server <url>` binds a named account to `https://api.router.com/v1`, to `http://127.0.0.1:11434/v1` on this computer, or to `https://<domain>/v1`. The key stays on your computer: a broker outside the box sends only `POST /v1/responses` for the account's models and adds the key. Such an account is used only by a target that names it (`coop codex:<alias>@<account>`), is never a default or a failover step, and a server that doesn't answer stops the run. The gateway image is rebuilt once after this update.
 - In the desktop app, a message can be dictated. The message box of a task, a fork and the Super Agent has a microphone: it shows what it hears beside Stop and Cancel, and Stop puts the text at the caret, where it stays yours to edit and send. Speech is recognized on the Mac itself; no audio is kept or sent, and a Mac that cannot do that for its language gets no dictation. macOS asks for the microphone and for speech recognition the first time you use it. Leaving the conversation, Cancel or Escape ends it with nothing inserted.
 
 - In the desktop app, a text search hit in a conversation opens the conversation at the message that holds the words and marks it for a moment. A message that is gone leaves the conversation at its end.

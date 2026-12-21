@@ -716,6 +716,8 @@ For more details see:
 	"login": `coop login: sign in to an agent
 
 Usage: coop login <agent>[@<account>]
+       coop login codex@<account> --router | --server <url> [--key]
+                  [--model <alias>=<id>...]
 
 AGENTS
   antigravity  claude  codex  grok
@@ -723,6 +725,16 @@ AGENTS
 EXAMPLES
   coop login claude
   coop login codex@work
+  coop login codex@router --router
+  coop login codex@local --server http://127.0.0.1:11434/v1
+
+OTHER INFERENCE SERVERS
+  --router               bind the account to Router; asks for the key
+  --server <url>         bind it to your server: http://127.0.0.1:11434/v1
+                         or https://<domain>/v1
+  --key                  ask for the server's key
+  --model <alias>=<id>   a model to use; repeat for several
+  Only a target that names the account uses it: coop codex:<alias>@<account>
 
 ACCOUNTS
   Without @account, signs in to the agent's default account.

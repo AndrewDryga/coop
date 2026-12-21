@@ -190,7 +190,7 @@ func ProviderAccessRules(ctx context.Context, cfg *config.Config, provider strin
 		bundle, err := ag.NetworkBundle(agents.NetworkBundleInput{Client: client})
 		return bundle.Core, err
 	}
-	served, err := routes(selection.state.Selection)
+	served, _, err := nativeAccountRoutes(cfg, ag.NativeCredentials(), selection.state, selection.state.Selection)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +276,7 @@ func nativeNetworkBundle(ctx context.Context, cfg *config.Config, ag agents.Agen
 	if err != nil {
 		return egress.Bundle{}, true, err
 	}
-	if _, err := native.Broker.Routes(selection.state.Selection); err != nil {
+	if _, _, err := nativeAccountRoutes(cfg, native, selection.state, selection.state.Selection); err != nil {
 		return egress.Bundle{}, true, err
 	}
 	return egress.Bundle{Provider: ag.Name(), Client: client, Backend: "native-broker", AuthMode: seed.Family,

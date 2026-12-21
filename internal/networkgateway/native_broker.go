@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -59,6 +60,9 @@ type NativeBrokerRequestLine struct {
 	SetsPointer, UsesPointer                 string
 	// Adapter-declared account-discovery identity projection; never guest input.
 	AccountResponse *NativeBrokerAccountResponse
+	// Models, when set, are the only values the JSON body's top-level "model" may have. A key is
+	// replaced with its value, the server's exact model ID; a value is forwarded as it is.
+	Models map[string]string
 }
 
 // NativeBrokerAccountResponse declares literal object keys for the fixed
@@ -182,6 +186,14 @@ func (line NativeBrokerRequestLine) valid() bool {
 		line.MaxResponseBytes < 0 || line.MaxResponseBytes > maxNativeBrokerResponseBytes ||
 		line.SetsPointer != "" && line.UsesPointer != "" {
 		return false
+	}
+	if len(line.Models) > maxNativeBrokerModels || len(line.Models) > 0 && (line.Method != http.MethodPost || line.CredentialFree || line.ClientMarker == "") {
+		return false
+	}
+	for alias, model := range line.Models {
+		if alias == "" || len(alias) > 256 || model == "" || len(model) > 256 || strings.ContainsAny(alias+model, "\x00\r\n") {
+			return false
+		}
 	}
 	if line.SetsPointer != "" && (!validNativePointerName(line.SetsPointer) || !line.RejectCredentials || line.Method != http.MethodGet ||
 		line.Segment != "" || line.Suffix != "" || line.Query != "" || len(line.Queries) != 0 ||
@@ -796,6 +808,31 @@ func (b *NativeBroker) serveNative(w http.ResponseWriter, request *http.Request)
 			}
 			request = request.WithContext(context.WithValue(request.Context(), nativeAccessKey{}, access))
 			request.Body = http.MaxBytesReader(w, request.Body, maxCredentialBrokerBody)
+			if len(route.line.Models) > 0 {
+				// The account is bound to these models. The model is read here, at the trusted hop,
+				// so a client that picks another one by itself never reaches the server with it.
+				if encoding := request.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
+					b.refuse(w, request, host, "native_broker_body_refused", "send the request body without compression")
+					return
+				}
+				// The whole body is held to check it, so it has a smaller bound than a streamed one.
+				raw, err := io.ReadAll(http.MaxBytesReader(w, request.Body, maxNativeModelBody))
+				_ = request.Body.Close()
+				if err != nil {
+					b.refuse(w, request, host, "native_broker_body_refused", "the request body could not be read, or is over 32 MiB")
+					return
+				}
+				if raw, err = nativeBodyModel(raw, route.line.Models); err != nil {
+					b.refuse(w, request, host, "native_broker_model_refused", "this account does not serve that model")
+					return
+				}
+				request.Body, request.ContentLength, request.TransferEncoding = io.NopCloser(bytes.NewReader(raw)), int64(len(raw)), nil
+				request.Header.Set("Content-Length", strconv.Itoa(len(raw)))
+				// The bytes checked above are plain JSON. The server must read them as that, so no
+				// encoding the client names can make it read another body.
+				request.Header.Del("Content-Encoding")
+				request.Header.Set("Content-Type", "application/json")
+			}
 		}
 		route.proxy.ServeHTTP(w, request)
 		return
@@ -805,6 +842,64 @@ func (b *NativeBroker) serveNative(w http.ResponseWriter, request *http.Request)
 		return
 	}
 	b.refuse(w, request, host, "native_broker_request_refused", "native route refused")
+}
+
+// nativeBodyModel returns a JSON request body whose one top-level "model" is an exact model ID of
+// the account: an alias is replaced with its ID. A body that names the model twice, or under
+// another spelling a lenient server would also read, or names any other model, is refused.
+func nativeBodyModel(raw []byte, models map[string]string) ([]byte, error) {
+	refused := Failure("native_broker_model_refused")
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return nil, refused
+	}
+	out, found := bytes.NewBuffer(make([]byte, 0, len(raw)+256)), false
+	out.WriteByte('{')
+	for decoder.More() {
+		key, err := decoder.Token()
+		name, isString := key.(string)
+		var value json.RawMessage
+		if err != nil || !isString || decoder.Decode(&value) != nil {
+			return nil, refused
+		}
+		if strings.EqualFold(name, "model") {
+			var model string
+			if found || name != "model" || json.Unmarshal(value, &model) != nil {
+				return nil, refused
+			}
+			exact, alias := models[model]
+			if !alias {
+				for _, id := range models {
+					if id == model {
+						exact, alias = id, true
+					}
+				}
+			}
+			if !alias {
+				return nil, refused
+			}
+			found, value = true, mustMarshal(exact)
+		}
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		out.Write(mustMarshal(name))
+		out.WriteByte(':')
+		out.Write(value)
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim('}') || !found {
+		return nil, refused
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, refused
+	}
+	out.WriteByte('}')
+	return out.Bytes(), nil
+}
+
+func mustMarshal(value any) []byte {
+	data, _ := json.Marshal(value)
+	return data
 }
 
 func (b *NativeBroker) refusePublicOrigin(w http.ResponseWriter, host, portText string) {

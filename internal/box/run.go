@@ -1174,6 +1174,31 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := spec.native.prepare(nativeCtx, artifacts.parent); err != nil {
 		return -1, err
 	}
+	// An account on this computer's own inference server gets its relay now, before the trusted hop
+	// that mounts the relay's socket starts. This defer runs after the ones registered below, so
+	// the relay and its volume go once that hop is gone.
+	var localInference func() error
+	defer func() {
+		if localInference != nil {
+			if err := localInference(); err != nil {
+				ui.Warning("co:op could not remove the box's local inference relay", err.Error(), "")
+			}
+		}
+	}()
+	if _, local := spec.native.localBackend(); local {
+		image := ""
+		if filtered != nil {
+			image = filtered.record.GatewayImage
+		} else if !rt.AppleReady() {
+			if image, err = ensureOpenBrokerImage(nativeCtx, cfg, rt, sections.brokerImage); err != nil {
+				return -1, err
+			}
+		}
+		localInference, err = spec.native.startLocalInference(nativeCtx, rt, image, spec.RunID, supervisorLabelValue(supervisorScope(spec), os.Getpid()))
+		if err != nil {
+			return -1, err
+		}
+	}
 	var filesystemBinding *runtime.Docker
 	if filtered != nil {
 		filesystemBinding, _ = filtered.docker.(*runtime.Docker)

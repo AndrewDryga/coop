@@ -738,12 +738,19 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	if len(args) == 0 {
 		return 2, ui.MissingArgument("agent", "coop login", loginUsage)
 	}
-	// An option-shaped token stays an OPTION error — login accepts none, so point at its help
-	// rather than calling a flag a stray positional.
+	// The only options bind a Codex account to another inference server; any other option-shaped
+	// token stays an OPTION error, not a stray positional.
+	backend, args, bound, err := splitBackendLogin(args)
+	if err != nil {
+		return 2, err
+	}
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop login", nil)
+			return 2, unknownOptionErr(arg, "coop login", []string{"--router", "--server", "--key", "--model"})
 		}
+	}
+	if len(args) == 0 {
+		return 2, ui.MissingArgument("agent", "coop login", loginUsage)
 	}
 	if len(args) > 1 {
 		return 2, ui.UnexpectedArgument(args[1], "coop login", loginUsage)
@@ -758,6 +765,9 @@ func (a *app) cmdLogin(args []string) (int, error) {
 			Headline: `"coop login" does not take a model`,
 			Rows:     [][2]string{{"Usage:", loginUsage}, {"Help:", "coop help login"}},
 		}
+	}
+	if bound {
+		return a.loginBackend(t, backend)
 	}
 	acct, err := singleAccount(t, "coop login")
 	if err != nil {

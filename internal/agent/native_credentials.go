@@ -36,6 +36,27 @@ type NativeCredentialState struct {
 	Refreshable bool
 	Ready       bool
 	APIKey      bool
+	// Backend is set for an account a person bound on the host to an inference server that is not
+	// the provider's own. Its key, when it has one, is AccessToken.
+	Backend *NativeBackend
+}
+
+// NativeBackend is the inference server one account is bound to. Only the host account record
+// supplies it: no project, environment or box input selects the endpoint, the key or the models.
+type NativeBackend struct {
+	Kind     string            // the account's selection, such as "router" or "selfhosted"
+	Endpoint string            // canonical base URL, ending in /v1
+	Host     string            // the endpoint's domain; empty for the host's own loopback server
+	Loopback bool              // the server listens on this computer's loopback address
+	Keyless  bool              // the server takes no credential
+	Models   map[string]string // alias a target can spell -> the server's exact model ID
+	Windows  map[string]int64  // exact model ID -> context window in tokens, where known
+}
+
+// NativeBackendPlan is what one run of a backend account needs beyond its selection's seed.
+type NativeBackendPlan struct {
+	Routes []NativeBrokerRoute
+	Files  []SystemFile // public settings, read-only in the box
 }
 
 type NativeCredentialSpec struct {
@@ -71,7 +92,10 @@ type NativeBrokerSpec struct {
 	CheckFiles          []NativeCredentialArtifact
 	Seed                func(string) (NativeBrokerSeed, error)
 	Routes              func(string) ([]NativeBrokerRoute, error)
-	Check               func(map[string][]byte, NativeBrokerSeed) error
+	// Backend plans a run of an account bound to another inference server. Routes refuses such a
+	// selection, so a caller that never learned of backends serves nothing for one.
+	Backend func(NativeBackend) (NativeBackendPlan, error)
+	Check   func(map[string][]byte, NativeBrokerSeed) error
 	// RefusedHosts are hosts an open run's broker refuses outright when the client asks its proxy
 	// for them, such as a telemetry intake the client has no switch for. A filtered run's policy
 	// already allows them no rule.
@@ -95,6 +119,9 @@ type NativeBrokerRoute struct {
 	AccountHeader             string
 	MaxResponseBytes          int64
 	SetsPointer, UsesPointer  string
+	// Models, when set, are the only values the request body's top-level "model" may have: each
+	// alias, which the trusted hop replaces with its exact model ID, and each exact ID itself.
+	Models map[string]string
 	// Alias the selected identity in account discovery without changing routing.
 	AccountResponse *NativeBrokerAccountResponse
 	// WebSearch marks a route only the client's web search uses. An eval trial, which must not

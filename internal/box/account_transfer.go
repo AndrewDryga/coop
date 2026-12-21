@@ -133,6 +133,9 @@ func ExportAccount(ctx context.Context, cfg *config.Config, provider, account, i
 	if !state.Ready || (state.Refreshable && current.Epoch != confirmedEpoch) {
 		return "", "", errors.New("the source account changed; start export again")
 	}
+	if state.Backend != nil {
+		return "", "", errors.New("an account bound to another inference server cannot be transferred; run coop login on the other computer")
+	}
 	if err := transferAllowed(inv.Destination, native, state, files); err != nil {
 		return "", "", err
 	}
@@ -225,6 +228,9 @@ func (r *AccountReceiver) ImportAs(ctx context.Context, cfg *config.Config, prov
 		return errors.New("invalid account data")
 	}
 	state, err := native.Inspect(record.Artifacts, time.Now())
+	if err == nil && state.Backend != nil {
+		return errors.New("invalid account data")
+	}
 	if err != nil || (!state.Refreshable && !state.APIKey && !state.ExpiresAt.After(time.Now())) {
 		return errors.New("this bundle has expired")
 	}
