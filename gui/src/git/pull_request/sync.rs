@@ -24,7 +24,7 @@ pub struct Link {
 #[derive(Clone, PartialEq)]
 pub struct Incoming {
     pub link: Link,
-    remote: String,
+    pub(super) remote: String,
     pub title: String,
     pub state: PrState,
     pub count: u64,

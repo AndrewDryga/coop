@@ -617,6 +617,10 @@ pub struct Worktree {
     pub base: String,
     /// Remote-tracking ref and its exact commit, independent of the patch comparison.
     pub upstream: Option<(String, String)>,
+    /// The commit of origin's branch with this checkout's own branch name, when origin has one and
+    /// its branches are fetched under their own names: where a pull request of a branch that
+    /// follows the base branch, or nothing, is looked for.
+    pub own: Option<String>,
     pub unknown: bool,
     /// Commits with changes the base lacks, newest first.
     pub missing: Vec<Ahead>,

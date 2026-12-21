@@ -2834,6 +2834,23 @@ fn worktree_upstream(path: &str) -> Option<(String, String)> {
     })
 }
 
+/// The commit of `origin/<this checkout's branch>`, when origin's branches are fetched under their
+/// own names: with any other fetch rule that ref could be another remote's or another branch's.
+fn worktree_own(path: &str) -> Option<String> {
+    let rules = crate::git::read(path, &["config", "--get-regexp", r"^remote\..*\.fetch$"])?;
+    if !crate::git::pull_request::origin_refs_are_origins(&rules) {
+        return None;
+    }
+    let head = crate::git::read(path, &["symbolic-ref", "--quiet", "HEAD"])?;
+    let branch = head.trim().strip_prefix("refs/heads/")?;
+    let sha = crate::git::read(path, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{branch}^{{commit}}")])?;
+    let sha = Some(sha.trim().to_owned()).filter(|sha| !sha.is_empty())?;
+    // A branch of the same name with unrelated work is somebody else's: this checkout's commit
+    // and the remote branch must lie on one line of history.
+    let on_line = |a: &str, b: &str| crate::git::read(path, &["merge-base", "--is-ancestor", a, b]).is_some();
+    (on_line(&sha, "HEAD") || on_line("HEAD", &sha)).then_some(sha)
+}
+
 /// The branch a checkout follows by its settings, and the checkout's own tip, from
 /// `for-each-ref`'s remote name, remote ref and commit: only a branch of origin. The tip stands
 /// for the remote branch's last commit, so a pull request is taken for this checkout's only when
@@ -2861,6 +2878,7 @@ fn read_worktree(live: &Live, path: &str) {
     let dirty = crate::git::read(path, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
     let read = Worktree {
         upstream: worktree_upstream(path),
+        own: worktree_own(path),
         base: main.strip_prefix("origin/").unwrap_or(&main).to_owned(),
         unknown: missing.is_none() || dirty.is_none(),
         missing: missing.unwrap_or_default(),

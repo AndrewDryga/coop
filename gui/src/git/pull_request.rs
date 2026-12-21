@@ -5,6 +5,19 @@ mod evidence;
 mod publish;
 mod sync;
 mod worktree;
+
+/// The fetch rule under which `refs/remotes/origin/<name>` is origin's branch `<name>`.
+pub const DEFAULT_FETCH: &str = "+refs/heads/*:refs/remotes/origin/*";
+
+/// Whether `origin/<branch>` can only be origin's branch of that name, from what
+/// `config --get-regexp ^remote\..*\.fetch$` prints: origin's one standard rule, and no rule
+/// of any remote besides it that writes under `refs/remotes/origin/`.
+pub fn origin_refs_are_origins(rules: &str) -> bool {
+    let mut into_origin = rules.lines().filter(|l| l.split_once(' ').is_some_and(|(_, rule)| rule.contains(":refs/remotes/origin/")));
+    let mut of_origin = rules.lines().filter(|l| l.starts_with("remote.origin.fetch "));
+    let standard = format!("remote.origin.fetch {DEFAULT_FETCH}");
+    into_origin.next() == Some(&standard) && into_origin.next().is_none() && of_origin.next() == Some(&standard) && of_origin.next().is_none()
+}
 pub use sync::{Incoming, Link};
 #[cfg(test)]
 mod tests;

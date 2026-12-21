@@ -11,14 +11,23 @@ pub struct Tracked {
     repository: String,
     local: String,
     pub(super) branch: String,
+    /// Found by the checkout's own branch name on origin, not by its upstream: the checkout
+    /// follows the base branch or nothing. Its pull request is shown; nothing is published.
+    own: bool,
 }
 
 impl Source {
     pub fn worktree(p: &Project) -> Option<Self> {
-        let (upstream, head) = p.tracked_branch()?;
-        let branch = upstream.strip_prefix("origin/")?;
         let base = &p.worktree.as_ref()?.base;
         let local = &p.branch.as_ref()?.name;
+        let followed = p.tracked_branch().and_then(|(upstream, head)| Some((upstream.strip_prefix("origin/")?, head, false)));
+        // A branch pushed under its own name that follows the base branch, or nothing.
+        let own = || {
+            let upstream = &p.branch.as_ref()?.upstream;
+            let head = p.worktree.as_ref()?.own.as_deref()?;
+            (upstream.is_empty() || upstream.strip_prefix("origin/") == Some(base)).then_some((local.as_str(), head, true))
+        };
+        let (branch, head, own) = followed.filter(|(branch, ..)| branch != base).or_else(own)?;
         if p.worktree_of.is_empty()
             || p.github.is_empty()
             || local.is_empty()
@@ -38,7 +47,7 @@ impl Source {
             base: base.clone(),
             isolated: false,
             done: 0,
-            tracked: Some(Tracked { repository: p.github.clone(), local: local.clone(), branch: branch.into() }),
+            tracked: Some(Tracked { repository: p.github.clone(), local: local.clone(), branch: branch.into(), own }),
         })
     }
 
@@ -52,6 +61,11 @@ impl Tracked {
     // A custom fetch refspec can map an unrelated remote or branch to
     // refs/remotes/origin/<name>. Check the source before asking GitHub.
     fn check_mapping(&self, view: &OpView) -> Result<()> {
+        if self.own {
+            let rules = local(view, &["config", "--get-regexp", r"^remote\..*\.fetch$"])?;
+            ensure!(super::origin_refs_are_origins(&rules), PreviewIssue::Branch("Check how this repository fetches from origin."));
+            return Ok(());
+        }
         let remote = local(
             view,
             &["for-each-ref", "--format=%(upstream:remotename)%0a%(upstream:remoteref)", &format!("refs/heads/{}", self.local)],
@@ -86,10 +100,18 @@ impl Tracked {
         );
         let out = output_within(cmd, Duration::from_secs(15))?;
         ensure!(out.status.success(), "Could not check pull requests on GitHub.");
-        Incoming::for_branch(&repo, &self.branch, head, serde_json::from_slice(&out.stdout)?)
+        let found = Incoming::for_branch(&repo, &self.branch, head, serde_json::from_slice(&out.stdout)?)?;
+        // By name alone, a finished pull request is this checkout's only when it ended at the
+        // commit the checkout is on.
+        if self.own && found.as_ref().is_some_and(|pr| pr.state != super::PrState::Open) {
+            let tip = local(view, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+            return Ok(found.filter(|pr| pr.remote == tip));
+        }
+        Ok(found)
     }
 
     pub(super) fn verify(&self, view: &OpView, head: &str) -> Result<()> {
+        ensure!(!self.own, PreviewIssue::Branch("Set this branch to follow its own branch on origin before creating a pull request."));
         self.check_mapping(view)?;
         let refs = local(view, &["rev-parse", "--revs-only", "HEAD", "@{upstream}", "--symbolic-full-name", "HEAD", "@{upstream}", "--"])?;
         ensure!(

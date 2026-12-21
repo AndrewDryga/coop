@@ -977,3 +977,75 @@ esac"#,
     s.ok(&work, &["remote", "set-url", "origin", "https://github.com/other/product.git"]);
     assert!(source.worktree_pr(&gh).is_err());
 }
+
+// A worktree branch pushed under its own name that follows the base branch: its pull request is
+// found by that name, a finished one only at the commit the checkout is on, and nothing is
+// published from it.
+#[test]
+fn worktree_pr_is_found_by_the_branchs_own_name_when_it_follows_the_base() {
+    use crate::model::{Branch, Project, Worktree};
+    let s = Scratch::new("pr-own-name");
+    let repo = s.dir.join("project");
+    let work = s.dir.join("linked");
+    s.ok(&s.dir, &["init", "-q", "project"]);
+    s.ok(&repo, &["commit", "--allow-empty", "-qm", "base"]);
+    s.ok(&repo, &["remote", "add", "origin", "https://github.com/example/product.git"]);
+    s.ok(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    s.ok(&repo, &["worktree", "add", "-qb", "topic", "../linked"]);
+    s.ok(&work, &["commit", "--allow-empty", "-qm", "Fix navigation"]);
+    let tip = s.ok(&work, &["rev-parse", "HEAD"]);
+    s.ok(&work, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    s.ok(&work, &["branch", "--set-upstream-to", "origin/main"]);
+    let main = s.ok(&work, &["rev-parse", "origin/main"]);
+    let mut p = Project {
+        name: "linked".into(),
+        path: work.to_str().unwrap().into(),
+        worktree_of: "project".into(),
+        github: "example/product".into(),
+        branch: Some(Branch { name: "topic".into(), upstream: "origin/main".into(), ..Default::default() }),
+        worktree: Some(Worktree { base: "main".into(), upstream: Some(("origin/main".into(), main)), own: Some(tip.clone()), ..Default::default() }),
+        ..Default::default()
+    };
+    let source = Source::worktree(&p).unwrap();
+    assert_eq!(source.head, tip);
+    // No branch of that name on origin, or a branch that follows a third one: no source.
+    p.worktree.as_mut().unwrap().own = None;
+    assert!(Source::worktree(&p).is_none());
+    p.worktree.as_mut().unwrap().own = Some(tip.clone());
+    p.branch.as_mut().unwrap().upstream = "origin/other".into();
+    assert!(Source::worktree(&p).is_none());
+
+    let gh = s.dir.join("fake-gh");
+    let answer = |state: &str, merged: Value, sha: &str| {
+        let pr = json!({"number":7,"title":"Navigation","state":state,"merged_at":merged,
+            "head":{"ref":"topic","sha":sha,"repo":{"full_name":"example/product"}},
+            "base":{"ref":"main","repo":{"full_name":"example/product"}}});
+        write_program(&gh, &format!(r#"test "$8" = 'head=example:topic' || exit 2; echo '[{pr}]'"#));
+    };
+    answer("open", Value::Null, &tip);
+    assert_eq!(source.worktree_pr(&gh).unwrap().unwrap().link.number(), 7);
+    // Nothing is published from a branch that follows the base.
+    let refused = Draft::build(source.clone(), None, gh.clone(), None).err().unwrap().to_string();
+    assert!(refused.contains("follow its own branch"), "{refused}");
+    // A merged pull request is this checkout's only at the commit it is on.
+    answer("closed", json!("2026-12-20T00:00:00Z"), &tip);
+    assert_eq!(source.worktree_pr(&gh).unwrap().unwrap().state, PrState::Merged);
+    s.ok(&work, &["commit", "--allow-empty", "-qm", "Later work"]);
+    assert!(source.worktree_pr(&gh).unwrap().is_none());
+    // With another fetch rule the ref may be another branch's: the lookup is refused.
+    s.ok(&work, &["config", "remote.origin.fetch", "+refs/heads/release/*:refs/remotes/origin/*"]);
+    answer("open", Value::Null, &tip);
+    assert!(source.worktree_pr(&gh).is_err());
+}
+
+#[test]
+fn origin_refs_count_as_origins_only_with_its_one_standard_rule() {
+    let standard = format!("remote.origin.fetch {DEFAULT_FETCH}");
+    assert!(origin_refs_are_origins(&standard));
+    assert!(origin_refs_are_origins(&format!("{standard}\nremote.fork.fetch +refs/heads/*:refs/remotes/fork/*")));
+    // Another remote that writes under origin's names could plant `origin/<branch>`.
+    assert!(!origin_refs_are_origins(&format!("{standard}\nremote.fork.fetch +refs/heads/*:refs/remotes/origin/*")));
+    assert!(!origin_refs_are_origins(&format!("{standard}\nremote.origin.fetch +refs/pull/*:refs/remotes/origin/pr/*")));
+    assert!(!origin_refs_are_origins("remote.origin.fetch +refs/heads/main:refs/remotes/origin/main"));
+    assert!(!origin_refs_are_origins(""));
+}
