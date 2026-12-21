@@ -256,6 +256,7 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            menu: None,
             pressed_link: None,
             goal_x: None,
             scroll_x: px(0.),
@@ -719,6 +720,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// Where a right click opened the Copy menu, in the window.
+    menu: Option<gpui::Point<Pixels>>,
     pressed_link: Option<String>,
     // Preserve the intended column through shorter visual rows.
     goal_x: Option<Pixels>,
@@ -2026,6 +2029,23 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    // A right click outside the selection of a field that can be typed in moves
+                    // the caret there, as a Mac field does; a selection is kept for Copy.
+                    if this.selected_range.is_empty() && !this.reader {
+                        let at = this.index_for_mouse_position(event.position);
+                        this.move_to(at, window, cx);
+                    }
+                    let focus = this.focus_handle.clone();
+                    window.focus(&focus, cx);
+                    this.menu = Some(event.position);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .children(self.menu.map(|at| self.context_menu(at, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.cancel_drag()))
             .on_mouse_move(cx.listener(|this, event, window, cx| {
@@ -2086,6 +2106,65 @@ impl Render for TextInput {
                     text.into_any_element()
                 }
             })
+    }
+}
+
+impl TextInput {
+    /// The right-click menu: what the Edit menu's keys do, for a hand already on the mouse.
+    fn context_menu(&self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let picked = !self.selected_range.is_empty();
+        let filled = !self.content.is_empty();
+        let row = |id: &'static str, label: &'static str, key: &'static str, on: bool| {
+            div()
+                .id(id)
+                .h(px(28.))
+                .px(px(crate::theme::SPACE_8))
+                .rounded(px(crate::theme::RADIUS_6))
+                .flex()
+                .items_center()
+                .gap(px(crate::theme::SPACE_12))
+                .text_color(if on { crate::theme::body() } else { crate::theme::muted() })
+                .when(on, |d| d.cursor_pointer().hover(|s| s.bg(crate::theme::wash_control_hover())))
+                .child(div().flex_1().child(label))
+                .child(div().text_color(crate::theme::muted()).child(key))
+        };
+        let me = cx.entity().downgrade();
+        let act = move |f: fn(&mut TextInput, &mut Window, &mut Context<TextInput>)| {
+            let me = me.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, app: &mut App| {
+                app.stop_propagation();
+                let _ = me.update(app, |this, cx| {
+                    this.menu = None;
+                    f(this, window, cx);
+                    cx.notify();
+                });
+            }
+        };
+        let mut card = crate::pieces::float_card()
+            .id("field-menu")
+            .w(px(176.))
+            .p(px(crate::theme::SPACE_4))
+            .flex()
+            .flex_col()
+            .font_family(crate::theme::SANS)
+            .type_md()
+            .cursor(CursorStyle::Arrow)
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }));
+        if !self.reader {
+            card = card.child(row("field-menu-cut", "Cut", "⌘X", picked).when(picked, |d| d.on_click(act(|this, window, cx| this.cut(&Cut, window, cx)))));
+        }
+        card = card.child(row("field-menu-copy", "Copy", "⌘C", picked).when(picked, |d| d.on_click(act(|this, window, cx| this.copy(&Copy, window, cx)))));
+        if !self.reader {
+            card = card.child(row("field-menu-paste", "Paste", "⌘V", true).on_click(act(|this, window, cx| this.paste(&Paste, window, cx))));
+        }
+        card = card
+            .child(row("field-menu-all", "Select All", "⌘A", filled).when(filled, |d| d.on_click(act(|this, window, cx| this.select_all(&SelectAll, window, cx)))));
+        gpui::deferred(gpui::anchored().position(at).snap_to_window().child(card)).with_priority(2)
     }
 }
 

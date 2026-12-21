@@ -2290,6 +2290,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
     let before_stop = boxes(cx).4;
     let diagnostics = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.diagnostics.open).unwrap_or(false);
+    // Show Diagnostics is the last row of the background work list.
+    press_drawn(cx, "strip-work").await;
     press_drawn(cx, "boxes diagnostics").await;
     let opened = diagnostics(cx);
     key(cx, "cmd-[");
@@ -2297,7 +2299,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "cmd-]");
     let restored = diagnostics(cx);
     press_drawn(cx, "page root").await;
-    check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
+    check("Diagnostics opens from the background work list and shares navigation history", opened && returned && restored && !diagnostics(cx));
     // A row opens what co:op kept of its event; a row the table already shows in full opens nothing.
     let checks = crate::ui::Console::ran("Project checks · ledger", "make check", "", &["1 of 214 tests failed"], Some(2));
     crate::diagnostics::stage_demo_events(&checks.text);

@@ -65,7 +65,7 @@ pub fn send(dir: String, argv: Vec<String>, root: String, prompt: String, done: 
         let end = match talk(&out, &dir, &argv, &root, &prompt) {
             Ok(()) => Stage::Done,
             Err(why) => {
-                crate::approve::probe_files(&dir);
+                crate::approve::probe_refused(&dir, &why);
                 Stage::Failed(why)
             }
         };
@@ -119,7 +119,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
         if let Some(error) = v.get("error").filter(|_| method.is_none()) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(error.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+            return Err(refusal(error));
         }
         match (method, id) {
             // The answers to what this side asked, in order.
@@ -1449,7 +1449,7 @@ impl Thread {
             match end {
                 Err(why) => {
                     // coop may have refused the box for file access: it says whether that review waits.
-                    crate::approve::probe_files(&this.spec.dir);
+                    crate::approve::probe_refused(&this.spec.dir, &why);
                     this.set(State::Failed(why))
                 }
                 Ok(()) => this.set(State::Off),
@@ -1789,7 +1789,7 @@ impl Thread {
             let error = v
                 .get("error")
                 .filter(|_| method.is_none())
-                .map(|e| e.get("message").and_then(Value::as_str).unwrap_or("The agent refused").to_string());
+                .map(refusal);
             let options = match method {
                 Some("session/update") => v.pointer("/params/update/configOptions"),
                 None => v.pointer("/result/configOptions"),
@@ -2120,8 +2120,37 @@ fn notice_shown(text: &str) -> String {
     kept.join("\n\n")
 }
 
+/// What an agent's JSON-RPC error says. An adapter answers any exception it did not expect with
+/// the bare words "Internal error" and puts the cause in `data`, so those two words alone tell the
+/// person nothing: the cause is added, as one bounded line of plain text.
+fn refusal(error: &Value) -> String {
+    let said = error.get("message").and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty()).unwrap_or("The agent refused");
+    if said != "Internal error" {
+        return said.to_string();
+    }
+    let data = error.get("data");
+    let cause = data
+        .and_then(Value::as_str)
+        .or_else(|| data.and_then(|d| d.get("details")).and_then(Value::as_str))
+        .or_else(|| data.and_then(|d| d.get("message")).and_then(Value::as_str))
+        .map(str::to_string)
+        .or_else(|| data.filter(|d| !d.is_null()).map(Value::to_string))
+        .unwrap_or_default();
+    let cause: String = cause.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(300).collect();
+    if cause.is_empty() { said.to_string() } else { format!("{said}: {cause}") }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bare_internal_error_names_its_cause() {
+        assert_eq!(refusal(&json!({"code": -32603, "message": "Internal error", "data": {"details": "model\nnot found"}})), "Internal error: model not found");
+        assert_eq!(refusal(&json!({"message": "Internal error", "data": {"http_status": 402}})), "Internal error: {\"http_status\":402}");
+        assert_eq!(refusal(&json!({"message": "Internal error"})), "Internal error");
+        assert_eq!(refusal(&json!({"message": "Rate limited", "data": "x"})), "Rate limited");
+        assert_eq!(refusal(&json!({})), "The agent refused");
+    }
+
     #[test]
     fn a_coop_notice_keeps_every_section_but_the_filtered_network_one() {
         let filtered = "**Network access is filtered.** New runs reach only approved sites.";

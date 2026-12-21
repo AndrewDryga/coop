@@ -157,7 +157,7 @@ const RULES_QUESTION: &str = "Add these rules and approve them for new runs and 
 /// coop's question when only file access waits (netCaseExposurePrompt, internal/cli/net_approve.go).
 const FILES_QUESTION: &str = "Remember this file access for future runs and service starts using mount protection?";
 /// What approving file access does, under its paths.
-const FILES_NOTE: &str = "A box could open these hidden files under another spelling of their names. Approving remembers this access for new runs and service starts, with mount protection.";
+const FILES_NOTE: &str = "This applies only where co:op hides files with mount protection, such as on Apple Container. It cannot cover every spelling of these names there, so a box could read them under another letter case. With eBPF protection they stay hidden. Approving accepts this for new runs and service starts.";
 /// The flag of coop's file-access review.
 pub const FILES_FLAG: &str = "--case-exposure";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
@@ -1216,6 +1216,16 @@ fn files_asked(doc: &Value) -> usize {
     if pending(doc) { list(doc, "file_access_display").len() } else { 0 }
 }
 
+/// Asks coop about the project in `dir` when what a failed launch printed is coop's refusal for
+/// file access. The words only say when to ask: a launch with kernel (eBPF) file protection is
+/// never refused for this, yet coop's review lists the same paths there, so asking after every
+/// failure would show a review nobody needs. What waits is still coop's answer alone.
+pub fn probe_refused(dir: &str, said: &str) {
+    if said.contains("coop approve --case-exposure") || said.contains("co:op cannot hide ") {
+        probe_files(dir);
+    }
+}
+
 /// Asks coop, in the background, whether the project in `dir` has a file-access review waiting.
 /// Called after a launch there failed or its review was answered: the read walks the project's
 /// files, which is too slow to repeat with every status read. It changes nothing.
@@ -1255,7 +1265,7 @@ pub fn files_need(project: &str, paths: usize) -> crate::model::Need {
         kind: crate::model::NeedKind::Approval,
         title: "File access waits for your review".into(),
         project: project.to_string(),
-        detail: format!("{files} could be read under another spelling of the name. co:op starts no box here until you review them."),
+        detail: format!("{files} cannot be covered under every spelling with mount protection. co:op refused a launch here until you review them."),
         since: None,
         action: "Review",
         argv: ["coop", "approve", FILES_FLAG].map(String::from).to_vec(),

@@ -2317,11 +2317,12 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
             .iter()
             .map(|&state| {
                 let mut tasks: Vec<At> = shown.iter().copied().filter(|a| task(a).state == state).collect();
-                // Ids start with the day a task was filed: open work oldest first, the archive newest first.
+                // Open work in queue order, then oldest filed first; the archive by when each task was finished.
                 tasks.sort_by(|a, b| {
                     let (a, b) = (task(a), task(b));
                     if state == TaskState::Done {
-                        task_target(&b.id).1.cmp(task_target(&a.id).1)
+                        // Last finished first, as each card's time says; filing day settles a tie.
+                        b.closed_at().cmp(&a.closed_at()).then_with(|| task_target(&b.id).1.cmp(task_target(&a.id).1))
                     } else {
                         a.queue_order().cmp(&b.queue_order()).then_with(|| task_target(&a.id).1.cmp(task_target(&b.id).1))
                     }

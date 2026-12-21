@@ -3010,7 +3010,7 @@ impl Shell {
         let text = text.into();
         // The launch may have been refused for file access: coop says whether that review waits.
         if self.mode == Mode::Live {
-            crate::approve::probe_files(dir);
+            crate::approve::probe_refused(dir, output);
         }
         // A toast goes away, so Diagnostics keeps every failure for later: the history what the
         // person was doing and how it ended, this session's row the sentence too.
@@ -4393,6 +4393,30 @@ impl Shell {
         for (i, r) in done.iter().enumerate() {
             card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx));
         }
+        // Diagnostics is the long record of the same work, so its door is here.
+        card = card.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(
+            crate::controls::probe(
+                action("strip-work-diagnostics")
+                    .h(px(30.))
+                    .flex_none()
+                    .px(px(theme::SPACE_8))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .rounded(px(theme::RADIUS_6))
+                    .type_md()
+                    .text_color(theme::body())
+                    .hover(|s| s.bg(theme::wash_control_hover()))
+                    .child(icon(Glyph::Usage, theme::ICON_SM, theme::muted()))
+                    .child("Show Diagnostics"),
+                || "boxes diagnostics",
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.run_menu = None;
+                this.show_diagnostics(cx);
+            })),
+        );
         control.child(gpui::deferred(card))
     }
 
@@ -5583,7 +5607,7 @@ impl Shell {
                 self.start_handed = None;
             }
             if !lines.is_empty() && self.mode == Mode::Live {
-                crate::approve::probe_files(session.dir());
+                crate::approve::probe_refused(session.dir(), &lines.join("\n"));
             }
             if !lines.is_empty() && self.start_review.is_none() && session.refused(&lines) {
                 self.start_review = Some(session);
@@ -7404,7 +7428,20 @@ impl Shell {
     /// What is beside a project's conversation when the drawer is wide: what waits for the
     /// person there, what runs, and questions worth asking, each one press away.
     fn agent_side(&self, w: &World, project: &str, width: f32, cx: &mut Context<Self>) -> Div {
-        let title = |text: &'static str| section_label(text, None).px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).pb(px(theme::SPACE_6));
+        // A size above the rows: a title here shares its line with a button.
+        let title = |text: &'static str| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .type_md()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child(text)
+                .px(px(theme::SPACE_16))
+                .pt(px(theme::SPACE_12))
+                .pb(px(theme::SPACE_6))
+        };
         let mut col = div()
             .id("agent-side")
             .w(px(width))
@@ -10475,7 +10512,8 @@ impl Shell {
                     }
                     (Vec::new(), waits as u32, true)
                 }
-                Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).count() as u32, false),
+                // Boxes, not containers: co:op's helper containers come and go with each box.
+                Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).filter(|b| !b.internal).count() as u32, false),
                 Page::Accounts => {
                     let q = w.quota();
                     if let Some(used) = q.average_used() {
@@ -10514,6 +10552,10 @@ impl Shell {
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+                // The bar holds open work only, so a long project's finished tasks never fill it.
+                .when(page == Page::Tasks && open > 0, |d| {
+                    d.tooltip(tip(format!("{} in progress · {} blocked · {} to do", queue[0], queue[1], queue[2])))
+                })
                 .child(rail_glyph(icon(page.icon().at(rail_state(on, page == Page::Needs && number == 0)), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
                 .when(total > 0, |d| {
@@ -10605,7 +10647,8 @@ impl Shell {
                 None => !elsewhere && self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
             };
             let running = w.runs_for(&p.name);
-            let needs = views::needs::row_count(w, &w.needs.iter().filter(|n| n.project == p.name).collect::<Vec<_>>());
+            let (waits, waits_words) = views::needs::kind_counts(w, &w.needs.iter().filter(|n| n.project == p.name).collect::<Vec<_>>());
+            let needs: usize = waits.iter().map(|k| k.1).sum();
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
             self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
@@ -10636,7 +10679,33 @@ impl Shell {
                             .font_weight(FontWeight::MEDIUM)
                             .clipped_as(shown, p.name.clone()),
                     )
-                    .when(needs > 0, |d| d.child(waiting_count(needs as usize)))
+                    // What waits, by kind: an icon and a count for the first two kinds, the rest as one number.
+                    .when(needs > 0, |d| {
+                        let shown = if waits.len() > 3 { 2 } else { waits.len() };
+                        let rest: usize = waits[shown..].iter().map(|k| k.1).sum();
+                        d.child(
+                            div()
+                                .id(("rail-waits", i))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(theme::SPACE_8))
+                                .type_sm()
+                                .font_features(tnum())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::attention())
+                                .children(waits[..shown].iter().map(|(kind, n)| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(theme::SPACE_2))
+                                        .child(icon(need_look(*kind).0, theme::ICON_SM, theme::attention()))
+                                        .child(n.to_string())
+                                }))
+                                .when(rest > 0, |d| d.child(format!("+{rest}")))
+                                .tooltip(tip(format!("Waiting for you: {waits_words}"))),
+                        )
+                    })
                     .when(needs == 0 && open > 0, |d| {
                         d.child(
                             div()
@@ -11031,9 +11100,6 @@ impl Shell {
             )
             .when(self.diagnostics.open && side == 0., |d| {
                 d.child(button("diagnostic-logs", "Show logs in Finder", false).on_click(cx.listener(|this, _, _, cx| this.show_logs(cx))))
-            })
-            .when(self.page == Page::Boxes && !self.diagnostics.open && side == 0., |d| {
-                d.child(crate::controls::probe(button("boxes-diagnostics", "Show Diagnostics", false), || "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
             })
             // Beside a session's or a host's panel it stays, and pressing it shows the settings in that
             // panel's place; only the settings panel itself hides it.

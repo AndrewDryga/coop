@@ -88,6 +88,19 @@ pub fn row_count(w: &World, needs: &[&Need]) -> usize {
     groups(w, needs).len()
 }
 
+/// The rows a project has on this page, counted by kind in the page's own order, and the same in
+/// words: "2 questions · 1 approval".
+pub fn kind_counts(w: &World, needs: &[&Need]) -> (Vec<(NeedKind, usize)>, String) {
+    let groups = groups(w, needs);
+    let counts: Vec<(NeedKind, usize)> = KINDS
+        .iter()
+        .map(|(kind, _)| (*kind, groups.iter().filter(|g| g.items[0].1.kind == *kind).count()))
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    let words = counts.iter().map(|(kind, n)| format!("{n} {}", kind_words(*kind, *n))).collect::<Vec<_>>().join(" · ");
+    (counts, words)
+}
+
 /// What a group of `n` needs of one kind is called in its title.
 fn kind_words(kind: NeedKind, n: usize) -> &'static str {
     let one = n == 1;

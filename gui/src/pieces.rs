@@ -1437,6 +1437,33 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     this.go(Page::Accounts, cx);
                                 }));
                             }
+                            // How much of each of its limits is left, under its name: the reason to
+                            // pick one account over another.
+                            let now = std::time::SystemTime::now();
+                            let left: Vec<_> = a
+                                .limits
+                                .iter()
+                                .filter_map(|l| l.used.filter(|_| l.resets.is_none_or(|at| at > now)).map(|used| (l.label.clone(), used)))
+                                .take(3)
+                                .collect();
+                            let row = if left.is_empty() {
+                                row
+                            } else {
+                                row.h_auto().py(px(theme::SPACE_6)).flex_wrap().child(
+                                    div().w_full().pt(px(theme::SPACE_4)).flex().flex_col().gap(px(theme::SPACE_4)).children(left.into_iter().map(|(label, used)| {
+                                        let (color, _) = limit_look(Some(used));
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(theme::SPACE_8))
+                                            .type_xs()
+                                            .text_color(theme::muted())
+                                            .child(div().w(px(76.)).flex_none().clipped(label))
+                                            .child(meter(used / 100.0, color).flex_1())
+                                            .child(div().w(px(52.)).flex_none().flex().justify_end().font_features(tnum()).child(format!("{:.0}% left", (100.0 - used).clamp(0.0, 100.0))))
+                                    })),
+                                )
+                            };
                             row.on_click({
                                 // The default account is picked as "none picked": it follows the default.
                                 let value: Option<String> = (!a.default).then(|| a.name.clone());
