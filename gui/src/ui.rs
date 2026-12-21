@@ -1271,6 +1271,8 @@ pub struct Shell {
     pub(crate) passage_box: RefCell<Option<gpui::Entity<crate::input::TextInput>>>,
     /// Return was pressed in that reader: the next frame, which has the window, replies.
     reply_asked: Cell<bool>,
+    /// The agent whose startup steps are open in the list of background work, by its conversation.
+    pub(crate) startup_shown: Option<usize>,
     /// A paragraph's reply mark was pressed in a reader: its key and the paragraph's text. The
     /// next frame, which has the window, quotes it.
     reply_para: RefCell<Option<((usize, usize, usize), String)>>,
@@ -2060,6 +2062,7 @@ impl Shell {
             passage: None,
             passage_box: RefCell::new(None),
             reply_asked: Cell::new(false),
+            startup_shown: None,
             reply_para: RefCell::new(None),
             composers: RefCell::new(HashMap::new()),
             fork_drawn: Cell::new(0),
@@ -4289,7 +4292,7 @@ impl Shell {
     }
 
     /// Opens the list of background work. Opening it is seeing how each action ended.
-    fn toggle_work_list(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_work_list(&mut self, cx: &mut Context<Self>) {
         let (_, done) = self.background_work(None);
         for row in &done {
             match &row.work {
@@ -4431,10 +4434,17 @@ impl Shell {
                                 }),
                         ),
                 );
+            // An agent's startup opens in place: its steps and their times, with its output a press further.
+            let steps = matches!(row.work, Work::Startup(..));
             if first { crate::controls::probe(base, || format!("work row {}", row.label)) } else { base }
-                .tooltip(tip("Shows its output"))
+                .tooltip(tip(if steps { "Shows each step and the time it took" } else { "Shows its output" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
+                    if let Work::Startup(agent, _) = &work {
+                        let key = agent.key();
+                        this.startup_shown = (this.startup_shown != Some(key)).then_some(key);
+                        return cx.notify();
+                    }
                     this.run_menu = None;
                     work.open(this, cx);
                 }))
@@ -4447,8 +4457,12 @@ impl Shell {
         }));
         // Running first, then what waits for its turn, then what ended, newest first: each row's
         // own word says which it is.
+        let steps_of = |r: &WorkRow, cx: &mut Context<Self>| match &r.work {
+            Work::Startup(agent, project) if self.startup_shown == Some(agent.key()) => self.startup_steps(agent, project, cx),
+            _ => None,
+        };
         for (i, r) in running.iter().enumerate() {
-            card = card.child(row(i, r, named.insert(r.label.clone()), cx));
+            card = card.child(row(i, r, named.insert(r.label.clone()), cx)).children(steps_of(r, cx));
         }
         for (i, (what, project, why, goes)) in self.waiting_work(w).into_iter().enumerate() {
             card = card.child(
@@ -4497,7 +4511,7 @@ impl Shell {
             );
         }
         for (i, r) in done.iter().enumerate() {
-            card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx));
+            card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx)).children(steps_of(r, cx));
         }
         // Diagnostics is the long record of the same work, so its door is here.
         card = card.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(
@@ -7428,18 +7442,44 @@ impl Shell {
             }))
     }
 
-    /// A conversation's "Startup · 8.3s": the steps and their times are its hover card, which Tab
-    /// reaches too. None before the first step has a time.
-    pub fn startup_line(&self, key: usize, timing: &[(&str, f64)]) -> Option<Div> {
-        let says = startup_says(timing)?;
-        let total = timing.iter().map(|(_, t)| t).sum::<f64>();
-        let line = div()
-            .id(("startup-details", key))
-            .type_sm()
-            .text_color(theme::muted())
-            .hover(|s| s.text_color(theme::text()))
-            .child(format!("Startup · {total:.1}s"));
-        Some(div().child(probe(crate::controls::detailed(line, says), || "startup line")))
+    /// The steps of an agent's startup and the time each took, under its row in the list of
+    /// background work, with the way to its output. None before the first step has a time.
+    fn startup_steps(&self, agent: &Arc<crate::acp::Thread>, project: &str, cx: &mut Context<Self>) -> Option<Div> {
+        let timing = agent.startup_breakdown();
+        if timing.is_empty() {
+            return None;
+        }
+        let (work, key) = (Work::Startup(agent.clone(), project.to_string()), agent.key());
+        Some(
+            probe(div(), || "startup steps")
+                // Under the row's words, past its mark.
+                .pl(px(theme::SPACE_8 + theme::ICON_SM + theme::SPACE_8))
+                .pr(px(theme::SPACE_8))
+                .pb(px(theme::SPACE_6))
+                .flex()
+                .flex_none()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .type_sm()
+                .children(timing.iter().map(|(name, secs)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_12))
+                        .child(div().flex_1().min_w_0().text_color(theme::body()).clipped(name.to_string()))
+                        .child(num(format!("{secs:.2}s")).flex_none().text_color(theme::muted()))
+                }))
+                .child(
+                    crate::controls::quiet_link(("startup-output", key), "Show its output", crate::controls::ButtonSize::SMALL)
+                        .self_start()
+                        .mt(px(theme::SPACE_2))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.run_menu = None;
+                            work.open(this, cx);
+                        })),
+                ),
+        )
     }
 }
 
@@ -7479,7 +7519,6 @@ impl Shell {
             } else {
                 0.0
             };
-        let timing = thread.startup_breakdown();
         let all = project == views::all_projects::KEY;
         let side = (room >= 620.0 + AGENT_SIDE)
             .then(|| if all { self.all_side(w, Some(AGENT_SIDE), cx) } else { self.agent_side(w, &project, AGENT_SIDE, cx) });
@@ -7531,7 +7570,6 @@ impl Shell {
                                 }))
                         }))
                         .child(div().flex_1())
-                        .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
                         .child(
                             icon_button("agent-fold", Glyph::Dock, "Collapses the drawer. Its tab stays below.")
@@ -12849,20 +12887,6 @@ impl Render for DragProject {
 
 /// The startup steps of a conversation with their times, one line each, in the order they ran:
 /// the hover card of its "Startup" line. None before the first step has a time.
-pub fn startup_says(timing: &[(&str, f64)]) -> Option<String> {
-    (!timing.is_empty()).then(|| timing.iter().map(|(name, secs)| format!("{name} · {secs:.2}s")).collect::<Vec<_>>().join("\n"))
-}
-
-#[test]
-fn the_startup_card_lists_every_step_in_order_with_its_time() {
-    let timing = [("Checking the project", 0.45), ("Checking for abandoned boxes", 0.333), ("Starting box helpers", 1.82)];
-    assert_eq!(
-        startup_says(&timing).as_deref(),
-        Some("Checking the project · 0.45s\nChecking for abandoned boxes · 0.33s\nStarting box helpers · 1.82s")
-    );
-    assert_eq!(startup_says(&[]), None, "no line and no card before the first step has a time");
-}
-
 /// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
 /// as (folder, project). A repository's worktrees share its remote branches, so a group is pulled
 /// one checkout at a time.

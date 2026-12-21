@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, an agent's startup time is no longer shown in its conversation. Its row in the Background work list opens the steps and the time each took, with a link to its output.
 - In the desktop app, the preview of a handoff from the All projects Super Agent is a card in the conversation's drawer, above the message box, so the conversation stays in view. Send and Cancel work as before.
 - In the desktop app, the Projects list beside the All projects conversation is one line per project, with its figures in aligned columns. In the sidebar, a project with open tasks and nothing waiting shows the Tasks icon and a count, and the icons beside a project are drawn as quietly as the page icons.
 - Fixed: in the desktop app, the agent drawer no longer slides open again when you return to the window from another app.
@@ -28,7 +29,7 @@
 - In the desktop app, a worktree whose branch was pushed under its own name but follows the base branch shows its pull request. Creating one from such a branch is refused until the branch follows its own branch on origin.
 - In the desktop app, Review lists a new folder with more than 200 files as one row with a "List N files" button, so a checkout with tens of thousands of new files opens at once. Its files are listed, and can be staged or discarded, after you open it.
 - A record of hidden files in the older format, without the project's path, is no longer read. The next launch hides what the project's rules name and remembers from there (see `MIGRATING.md`).
-- In the desktop app, each paragraph, list item and code block of an agent's message ends with a faint reply mark: press it to quote that paragraph above your draft in that conversation. To quote selected words, press Return or choose "Reply to selection" in the right-click menu. Nothing is sent until you send it.
+- In the desktop app, each paragraph, list item and code block of an agent's message ends with a faint reply mark: press it to quote that paragraph after your draft in that conversation, with the caret under the quote. To quote selected words, press Return or choose "Reply to selection" in the right-click menu. Nothing is sent until you send it.
 - In the desktop app, two project folders with the same name are two projects: each has its own row, tasks and network records. Before, only the first was shown.
 - In the desktop app, a tool step that failed shows a red mark and a folded run of steps says how many failed; an answer the agent stopped early (a token limit, a turn limit or a refusal) says so under it.
 - In the desktop app, a Codex command step shows its output and exit code.

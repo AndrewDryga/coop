@@ -667,12 +667,10 @@ fn sections(
                 .child(num(format!("{done} of {total}")).type_sm().text_color(theme::body()))
         })
     };
-    let startup = shell.open_thread().map(|th| (th.key(), th.startup_breakdown()));
     let right = |title: &str| match title {
         "Subtasks" => count(),
         // Where the person's attention is needed: the questions still open, in yellow.
         "Decision" => waiting.map(waiting_count),
-        "Conversation" => startup.as_ref().and_then(|(key, timing)| shell.startup_line(*key, timing)),
         _ => listed(title),
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
@@ -6452,10 +6450,17 @@ fn startup_log_link(id: &'static str, key: usize, label: &'static str) -> gpui::
 /// stays one block; the words are exactly the ones selected. The draft keeps its text, which
 /// holds its attachments.
 pub fn quoted_reply(picked: &str, draft: &str) -> String {
-    let quote: Vec<String> =
+    let quote = quote_lines(picked);
+    // After what is already written, and ready for the answer under it: the caret lands there.
+    let draft = draft.trim_end();
+    if draft.is_empty() { format!("{quote}\n\n") } else { format!("{draft}\n\n{quote}\n\n") }
+}
+
+/// Words as a Markdown quote: every line marked, a blank one too, so the quote stays one block.
+pub fn quote_lines(picked: &str) -> String {
+    let lines: Vec<String> =
         picked.trim_matches(['\n', '\r']).lines().map(|line| if line.trim().is_empty() { ">".to_string() } else { format!("> {line}") }).collect();
-    let draft = draft.trim_start_matches(['\n', '\r']);
-    format!("{}\n\n{draft}", quote.join("\n"))
+    lines.join("\n")
 }
 
 /// The conversation with an agent. `composer` is the field its messages are written in: words
@@ -9843,18 +9848,18 @@ mod prose_tests {
     use super::*;
 
     /// Reply quotes exactly the words selected: every line, blank ones too, emoji and long lines
-    /// whole, above a draft that keeps its text and attachments.
+    /// whole, after a draft that keeps its text and attachments, with a free line for the answer.
     #[test]
-    fn a_reply_quotes_the_selected_words_above_the_draft() {
-        assert_eq!(quoted_reply("retry five times", "Why five?"), "> retry five times\n\nWhy five?");
+    fn a_reply_quotes_the_selected_words_after_the_draft() {
+        assert_eq!(quoted_reply("retry five times", "Why five?"), "Why five?\n\n> retry five times\n\n");
         // Several lines with a blank one stay one quote; code keeps its indent.
         assert_eq!(quoted_reply("first\n\n    let x = 1;\nlast\n", ""), "> first\n>\n>     let x = 1;\n> last\n\n");
         // Longer than a preview, with an emoji: nothing is shortened.
         let long = format!("{} 🚀 end", "word ".repeat(30));
-        assert_eq!(quoted_reply(&long, "ok"), format!("> {long}\n\nok"));
-        // The draft's attachment text and an earlier quote stay as they were, under the new quote.
+        assert_eq!(quoted_reply(&long, "ok"), format!("ok\n\n> {long}\n\n"));
+        // The draft's attachment text and an earlier quote stay as they were, above the new quote.
         let draft = "> older quote\n\n[@shot.png](file:///tmp/shot.png) see this";
-        assert_eq!(quoted_reply("second", draft), format!("> second\n\n{draft}"));
+        assert_eq!(quoted_reply("second", draft), format!("{}\n\n> second\n\n", draft.trim_end()));
     }
 
     #[test]

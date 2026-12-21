@@ -4,7 +4,7 @@ use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, 
 
 use crate::theme::{self, Typeset, alpha};
 use crate::glyph::{Drawn, Glyph, State};
-use crate::ui::{Facts, Page, Shell, fact_tip, icon, num, tip};
+use crate::ui::{Page, Shell, icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
 /// the actual ellipsis after shaping, including on a clamped final line.
@@ -567,16 +567,6 @@ fn reasoned(base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> St
         .tooltip(tip(why.clone()))
         .tooltip_show_delay(WHY_DELAY);
     shown_on_focus(base, "Disabled", why)
-}
-
-/// A control whose rarely needed detail, such as the startup steps and their times, is in its
-/// tooltip under the pointer, and beside it when Tab reaches it (`focused_why`): a hover card
-/// the keyboard reaches too. A line of `says` is a row of the card, "label · value" a labelled fact.
-pub fn detailed(base: Stateful<Div>, says: impl Into<SharedString>) -> Stateful<Div> {
-    let says = says.into();
-    let facts = Facts::from_lines(&says);
-    let base = base.tab_index(0).focus_visible(|s| s.shadow(focus_ring())).tooltip(fact_tip(move || facts.clone()));
-    shown_on_focus(base, "Detail", says)
 }
 
 /// Names `says` and where `base` is drawn in its key context, for `focused_why`.

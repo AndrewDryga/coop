@@ -13,7 +13,8 @@ use gpui::{Context, Div, FontWeight, Stateful, div, prelude::*, px};
 
 use crate::controls::{ClippedLabel, button, checkbox, idle_button};
 use crate::model::*;
-use crate::pieces::{Tone, notice};
+use crate::glyph::Glyph;
+use crate::pieces::{Tone, icon, notice};
 use crate::theme::{self, Typeset, tnum};
 use crate::ui::{Mode, Shell, tip};
 
@@ -149,7 +150,7 @@ pub fn handoff_message(excerpt: &str, message: &str) -> String {
     if excerpt.trim().is_empty() {
         format!("{from}\n\n{}", message.trim())
     } else {
-        format!("{from}\n\n{}", super::tasks::quoted_reply(excerpt, message.trim()))
+        format!("{from}\n\n{}\n\n{}", super::tasks::quote_lines(excerpt), message.trim())
     }
 }
 
@@ -421,59 +422,65 @@ impl Shell {
 /// is sent until Send is pressed.
 pub fn handoff_card(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
     let h = shell.handoff.as_ref()?;
-    let part = |title: &'static str, text: String| {
-        div()
-            .flex()
-            .gap(px(theme::SPACE_12))
-            .child(div().w(px(96.)).flex_none().type_sm().text_color(theme::muted()).child(title))
-            .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).child(text))
-    };
     let busy = shell.agent_at_work(&h.project);
+    // The look of a question that waits in the conversation: this too waits for the person.
     Some(
         div()
             .id("handoff")
-            .rounded(px(theme::RADIUS_8))
+            .p(px(theme::SPACE_16))
+            .rounded(px(theme::RADIUS_10))
             .border_1()
-            .border_color(theme::ring())
-            .bg(theme::wash_hover())
+            .bg(theme::alpha(theme::attention(), 0.05))
+            .border_color(theme::alpha(theme::attention(), 0.28))
             .flex()
             .flex_col()
+            .gap(px(theme::SPACE_12))
             .child(
                 div()
-                    .h(px(44.))
-                    .flex_none()
-                    .pl(px(theme::SPACE_12))
-                    .pr(px(theme::SPACE_8))
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .child(div().flex_none().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Hand off to {}", h.project)))
-                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped_path(h.dir.clone()))
+                    .child(icon(Glyph::Agent, theme::ICON_SM, theme::attention()))
+                    .child(div().flex_none().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Hand off to {}", h.project)))
+                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped_path(h.dir.clone())),
+            )
+            .child(
+                div()
+                    .id("handoff-body")
+                    .max_h(px(120.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_8))
+                    // The words picked out of the conversation, as the quote they are sent as.
+                    .children((!h.excerpt.is_empty()).then(|| {
+                        div()
+                            .flex()
+                            .gap(px(theme::SPACE_12))
+                            .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
+                            .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(h.excerpt.clone()))
+                    }))
+                    .child(div().type_read().text_color(theme::text()).child(h.message.clone()))
+                    .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(if busy {
+                        format!("{}’s agent is busy, so the message waits in its queue.", h.project)
+                    } else {
+                        format!("Goes to {}’s own Super Agent. Nothing else from this conversation is sent.", h.project)
+                    }))
                     .child(button("handoff-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_handoff(cx))))
                     .child(if h.error.is_some() {
                         idle_button("handoff-send", "Send", "Cancel and ask the agent again: the project changed.")
                     } else {
                         button("handoff-send", "Send", true)
-                            .tooltip(tip("Sends this message to that project’s Super Agent, which works there with that project’s access, and opens its conversation. Nothing else from this conversation is sent."))
+                            .tooltip(tip("Sends this message to that project’s Super Agent, which works there with that project’s access, and opens its conversation."))
                             .on_click(cx.listener(|this, _, _, cx| this.send_handoff(cx)))
                     }),
-            )
-            .child(
-                div()
-                    .id("handoff-body")
-                    .max_h(px(132.))
-                    .overflow_y_scroll()
-                    .px(px(theme::SPACE_12))
-                    .pb(px(theme::SPACE_12))
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_8))
-                    .children((!h.excerpt.is_empty()).then(|| part("Selected words", h.excerpt.clone())))
-                    .child(part("Instructions", h.message.clone()))
-                    .children(busy.then(|| {
-                        div().type_sm().text_color(theme::muted()).child(format!("{}’s agent is busy, so the message waits in its queue.", h.project))
-                    }))
-                    .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why))),
             ),
     )
 }

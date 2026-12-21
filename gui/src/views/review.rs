@@ -4287,7 +4287,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let ran = run_read(shell, &project.name, f);
     let check_mark = checks_mark(ran.as_ref(), f, &head, dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()));
     let thread = shell.fork_thread(&project.name, &f.name);
-    let mut bar = tabs(
+    let bar = tabs(
         shell,
         compact,
         vec![
@@ -4300,14 +4300,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         ],
         cx,
     );
-    // The startup time beside the tabs, its steps in its hover card. A different fork has its
-    // own timing history.
-    if shell.tab == Tab::Activity
-        && let Some(thread) = thread
-        && let Some(line) = shell.startup_line(thread.key(), &thread.startup_breakdown())
-    {
-        bar = bar.child(div().flex_1()).child(line.flex_none());
-    }
     // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
     let looping = project.background_loop == Some(true) || w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
 
