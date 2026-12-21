@@ -1513,6 +1513,8 @@ pub struct Shell {
     pub switcher: RefCell<Option<Rc<views::switcher::Index>>>,
     /// The focus handles of the quick switcher's rows, and the row that had focus last frame.
     pub switch_rows: RefCell<(Vec<gpui::FocusHandle>, Option<usize>)>,
+    /// The palette's search of text (`?` and words): what was asked last and what it found.
+    pub text_search: views::switcher::TextSearch,
     /// The open task's documents as drawn, kept until their text changes.
     pub task_prose: views::tasks::ProseKept,
     /// The console that is open, of `consoles`. None while they are all collapsed.
@@ -1833,7 +1835,11 @@ impl Shell {
         let file_filter = cx.new(|cx| crate::input::TextInput::new("Find files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
-        cx.observe(&menu_filter, |_, _, cx| cx.notify()).detach();
+        cx.observe(&menu_filter, |this: &mut Shell, _, cx| {
+            this.text_search_typed(cx);
+            cx.notify();
+        })
+        .detach();
         // Escape in the filter closes its menu, and focus goes back to what opened it.
         cx.subscribe(&menu_filter, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
             if *nudge == crate::input::Nudge::Escape {
@@ -2290,6 +2296,7 @@ impl Shell {
             board: RefCell::default(),
             switcher: RefCell::default(),
             switch_rows: RefCell::default(),
+            text_search: Default::default(),
             task_prose: RefCell::default(),
             console: None,
             consoles: Vec::new(),
@@ -8440,6 +8447,10 @@ impl Shell {
     }
 
     pub fn open_commit(&mut self, project: &str, sha: &str, cx: &mut Context<Self>) {
+        // A commit is named by its id or the start of one, never by other text.
+        if sha.len() < 4 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return;
+        }
         self.dismiss_transient_controls();
         self.clear_network_panel();
         self.stash_drafts(cx);
@@ -10208,6 +10219,10 @@ impl Shell {
             self.delete_armed = None;
             self.discard_asked = false;
             self.run_menu_shut = (menu, now());
+            if menu == views::switcher::MENU {
+                // A closed palette keeps no search running and none of what it found.
+                self.text_search.forget();
+            }
         }
         cx.notify();
     }

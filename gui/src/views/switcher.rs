@@ -1,14 +1,15 @@
 //! The palette: cmd-p opens one filtered list of every command, project, fork, task and command
 //! tab, and Return opens or runs the one picked. What belongs to the project in view comes before
 //! the other projects', and a first character narrows the list to one kind: `#` tasks, `@`
-//! projects and forks, `>` commands.
+//! projects and forks, `>` commands. `?` searches text instead: the words after it are looked for
+//! in task files, saved conversations, review notes, commit messages and files (`crate::search`).
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Focusable, FontWeight, IntoElement, Window, div, prelude::*, px};
 
-use crate::controls::menu_row;
+use crate::controls::{ClippedLabel, menu_row};
 use crate::model::*;
 use crate::theme::{self, Typeset};
 use crate::ui::{Console, Glyph, Shell, agent_icon, icon};
@@ -19,7 +20,7 @@ type Matches = (Vec<usize>, usize);
 /// The menu's name in `Shell::run_menu`.
 pub const MENU: &str = "switch";
 /// What the switcher's filter field says while it is empty.
-pub const PLACEHOLDER: &str = "Go to a task, project or fork, or run a command";
+pub const PLACEHOLDER: &str = "Go to a task, project or fork, run a command, or ? to search text";
 
 /// The rows drawn at most. Past them a line counts the rest, and typing narrows the list.
 pub const SHOWN: usize = 50;
@@ -32,7 +33,35 @@ pub enum Pick {
     Console(Arc<Console>),
     /// A command, by its place in `main::palette_commands`.
     Command(usize),
+    /// Where a text search found its words.
+    Hit(crate::search::Place),
 }
+
+/// The palette's text search: the words after `?`, looked for in the background. A new text
+/// stops the search before it, and only the newest search's answer is kept.
+#[derive(Default)]
+pub struct TextSearch {
+    typed: String,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    pub running: bool,
+    pub found: Option<Rc<crate::search::Found>>,
+}
+
+impl TextSearch {
+    /// Stops the search in flight and drops what was found.
+    pub fn forget(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        *self = Self::default();
+    }
+}
+
+/// The words after the `?` that asks for a text search, when the palette's text starts with it.
+pub fn text_query(typed: &str) -> Option<&str> {
+    typed.trim_start().strip_prefix('?')
+}
+
+/// How long typing rests before a text search starts.
+const TEXT_SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(180);
 
 pub struct Entry {
     pub pick: Pick,
@@ -124,6 +153,7 @@ impl Entry {
             (Pick::Task { .. }, Only::Tasks) => true,
             (Pick::Project(_) | Pick::Fork { .. }, Only::Places) => true,
             (Pick::Command(_) | Pick::Console(_), Only::Commands) => true,
+            (Pick::Hit(_), _) => false,
             _ => false,
         }
     }
@@ -239,6 +269,9 @@ fn found(index: &Index, typed: &str, scope: &Scope) -> Rc<Matches> {
 
 /// The best row for what is typed, which Return in the filter opens.
 pub fn first(shell: &Shell, w: &World, typed: &str) -> Option<Pick> {
+    if text_query(typed).is_some() {
+        return shell.text_search.found.as_ref().and_then(|f| f.hits.first()).map(|h| Pick::Hit(h.place.clone()));
+    }
     let index = index_for(shell, w);
     let rows = found(&index, typed, &shell.scope);
     rows.0.first().map(|&i| index.entries[i].pick.clone())
@@ -258,6 +291,31 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
         }
         Pick::Task { project, id } => shell.open_task(&project, &id, cx),
         Pick::Console(console) => shell.show_console(console, cx),
+        Pick::Hit(place) => {
+            use crate::search::Place;
+            // Each of these checks again that what it opens is still there and still inside its
+            // project: a hit is only where the words were when the search ran.
+            let project = match &place {
+                Place::Task { project, .. }
+                | Place::TaskChat { project, .. }
+                | Place::ProjectChat { project }
+                | Place::ForkChat { project, .. }
+                | Place::Fork { project, .. }
+                | Place::Commit { project, .. } => Some(project.clone()),
+                Place::File { .. } => None,
+            };
+            if let Some(project) = project.filter(|p| !shell.scope.has_project(p) || shell.scope.run.is_some()) {
+                shell.set_scope(Some(project), None, cx);
+            }
+            match place {
+                Place::Task { project, id } => shell.open_task(&project, &id, cx),
+                Place::TaskChat { project, id } => shell.open_task_talk(&project, &id, cx),
+                Place::ProjectChat { project } => shell.show_agent(&project, cx),
+                Place::ForkChat { project, fork } | Place::Fork { project, fork } => shell.open_fork(&project, &fork, cx),
+                Place::Commit { project, sha } => shell.open_commit(&project, &sha, cx),
+                Place::File { dir, path, line } => shell.open_link(&format!("file:{dir}/{path}:{line}"), cx),
+            }
+        }
         Pick::Command(at) => {
             // The action's own handler reaches the window, which this call still holds: run it after.
             if let Some((_, action)) = crate::palette_commands().into_iter().nth(at) {
@@ -272,6 +330,9 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let index = index_for(shell, w);
     let typed = shell.menu_filter.read(cx).text();
+    if let Some(words) = text_query(&typed) {
+        return render_text_search(shell, words, window, cx);
+    }
     // Return in the filter opens the first row, so that row shows the highlight while it has focus.
     let filter_focused = shell.menu_filter.read(cx).focus_handle(cx).is_focused(window);
     let rows = found(&index, &typed, &shell.scope);
@@ -296,22 +357,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let line = |text: String| {
         div().h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().type_sm().text_color(theme::muted()).child(text)
     };
-    let field = &shell.menu_filter;
-    let input = div()
-        .h(px(44.))
-        .px(px(theme::SPACE_12))
-        .mb(px(theme::SPACE_6))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme::SPACE_8))
-        .rounded(px(theme::RADIUS_8))
-        .bg(theme::wash_hover())
-        .border_1()
-        .map(|d| crate::input::framed(d, field, theme::ring()))
-        .type_lg()
-        .child(icon(Glyph::Search, theme::ICON_MD, theme::muted()))
-        .child(div().flex_1().min_w_0().child(field.clone()));
+    let input = palette_field(shell);
     let card = crate::pieces::menu_card("menu-switch", PALETTE_WIDTH, cx)
         .relative()
         .max_h(px(560.))
@@ -331,7 +377,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             Pick::Fork { .. } => agent_icon(&e.agent, RunKind::Fork, theme::ICON_SM, theme::muted()),
             Pick::Task { .. } => icon(if e.note.starts_with("Done") { Glyph::TaskDone } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()),
             Pick::Console(_) => icon(Glyph::Console, theme::ICON_SM, theme::muted()),
-            Pick::Command(_) => icon(Glyph::Right, theme::ICON_SM, theme::muted()),
+            Pick::Command(_) | Pick::Hit(_) => icon(Glyph::Right, theme::ICON_SM, theme::muted()),
         };
         // The project is named only where it tells rows apart: on another project's row, and on
         // every row while all projects are in view.
@@ -381,6 +427,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .child(hint("#", "Tasks"))
         .child(hint("@", "Projects and forks"))
         .child(hint(">", "Commands"))
+        .child(hint("?", "Search text"))
         .child(div().flex_1())
         .child(hint("↑↓", "Move"))
         .child(hint("↵", "Open"));
@@ -388,10 +435,256 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     div().absolute().top(px(88.)).left_0().right_0().flex().justify_center().child(card).into_any_element()
 }
 
+/// The palette's field, as both of its lists draw it.
+fn palette_field(shell: &Shell) -> Div {
+    let field = &shell.menu_filter;
+    div()
+        .h(px(44.))
+        .px(px(theme::SPACE_12))
+        .mb(px(theme::SPACE_6))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_8))
+        .bg(theme::wash_hover())
+        .border_1()
+        .map(|d| crate::input::framed(d, field, theme::ring()))
+        .type_lg()
+        .child(icon(Glyph::Search, theme::ICON_MD, theme::muted()))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+/// The palette while it searches text: what was found, a heading per source, each row with the
+/// words around the match and where they are.
+fn render_text_search(shell: &Shell, words: &str, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
+    use crate::search::{Place, Source};
+    let query = crate::search::parse(words);
+    let state = &shell.text_search;
+    let found = state.found.clone().unwrap_or_default();
+    let filter_focused = shell.menu_filter.read(cx).focus_handle(cx).is_focused(window);
+    let scroll = shell.scroll("switch-rows");
+    let handles = {
+        let mut kept = shell.switch_rows.borrow_mut();
+        while kept.0.len() < found.hits.len() {
+            kept.0.push(cx.focus_handle().tab_index(0).tab_stop(true));
+        }
+        let at = kept.0.iter().take(found.hits.len()).position(|h| h.is_focused(window));
+        if let Some(at) = at.filter(|_| at != kept.1) {
+            // Each source's heading is a child of the list too.
+            let mut sources: Vec<Source> = found.hits[..=at].iter().map(|h| h.source).collect();
+            sources.dedup();
+            scroll.handle.scroll_to_item(at + sources.len());
+        }
+        kept.1 = at;
+        kept.0.clone()
+    };
+    let line = |text: String| div().min_h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().type_sm().text_color(theme::muted()).child(text);
+    let many = !shell.scope.project.is_some();
+    let mut items: Vec<AnyElement> = Vec::new();
+    let mut last = None;
+    for (n, hit) in found.hits.iter().enumerate() {
+        if last != Some(hit.source) {
+            last = Some(hit.source);
+            let more = found.more.iter().find(|m| m.0 == hit.source).map_or(0, |m| m.1);
+            let count = found.hits.iter().filter(|h| h.source == hit.source).count();
+            let says = if more > 0 { format!("{} · {count} of {}", hit.source.title(), count + more) } else { hit.source.title().to_string() };
+            items.push(line(says).mt(px(theme::SPACE_4)).font_weight(FontWeight::MEDIUM).into_any_element());
+        }
+        let mark = match (&hit.place, hit.source) {
+            (Place::Task { .. }, _) => Glyph::Tasks,
+            (_, Source::Chats) => Glyph::Agent,
+            (_, Source::Notes) => Glyph::Comment,
+            (_, Source::Commits) => Glyph::Commit,
+            _ => Glyph::File,
+        };
+        let (before, at, after) = (&hit.snippet[..hit.mark.start], &hit.snippet[hit.mark.clone()], &hit.snippet[hit.mark.end..]);
+        // The words found, with the term in the text colour and a wash under it.
+        let words = div()
+            .flex()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .type_md()
+            .text_color(theme::body())
+            .child(div().flex_none().child(before.to_string()))
+            .child(div().flex_none().rounded(px(theme::RADIUS_2)).bg(theme::attention().opacity(0.22)).text_color(theme::text()).child(at.to_string())) // opacity: the mark under a found term
+            .child(div().flex_1().min_w_0().clipped(after.to_string()));
+        let mut at_what = vec![hit.title.clone(), hit.part.clone()];
+        if many {
+            at_what.push(hit.project.clone());
+        }
+        let place = hit.place.clone();
+        items.push(
+            crate::controls::action(("text-hit", n))
+                .px(px(theme::SPACE_8))
+                .py(px(theme::SPACE_6))
+                .flex()
+                .flex_none()
+                .gap(px(theme::SPACE_8))
+                .rounded(px(theme::RADIUS_6))
+                .when(n == 0 && filter_focused, |d| d.bg(theme::wash_control_hover()))
+                .hover(|s| s.bg(theme::wash_control_hover()))
+                .focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(crate::controls::focus_ring()))
+                .child(div().flex_none().pt(px(theme::SPACE_2)).child(icon(mark, theme::ICON_SM, theme::muted())))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_2))
+                        .child(words)
+                        .child(div().type_sm().text_color(theme::muted()).clipped(at_what.join(" · "))),
+                )
+                .track_focus(&handles[n])
+                .on_click(cx.listener(move |this, _, _, cx| open(this, Pick::Hit(place.clone()), cx)))
+                .into_any_element(),
+        );
+    }
+    let asked = !query.terms.is_empty();
+    let says = if !asked {
+        Some("Type a word of two letters or more. Quotes keep a phrase together.".to_string())
+    } else if state.running && found.hits.is_empty() {
+        Some("Searching…".to_string())
+    } else if found.hits.is_empty() {
+        Some(if shell.scope.project.is_some() { "Nothing found in this project".to_string() } else { "Nothing found in any project".to_string() })
+    } else {
+        None
+    };
+    let list = div()
+        .id("switch-rows")
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .children(says.map(line))
+        .children(items)
+        .children(found.notes.iter().map(|note| line(note.clone())));
+    let list = crate::pieces::menu_scrolled_with(list, &scroll);
+    let hint = |key: &'static str, says: &'static str| {
+        div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).child(crate::pieces::keycap(key, theme::muted())).child(says)
+    };
+    let foot = div()
+        .mt(px(theme::SPACE_6))
+        .pt(px(theme::SPACE_8))
+        .pb(px(theme::SPACE_2))
+        .px(px(theme::SPACE_8))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_16))
+        .border_t_1()
+        .border_color(theme::rule())
+        .type_sm()
+        .text_color(theme::muted())
+        .child(hint("in:", "tasks, chats, notes, commits, files"))
+        .child(hint("project:", "name"))
+        .child(div().flex_1())
+        .child(hint("↑↓", "Move"))
+        .child(hint("↵", "Open"));
+    let card = crate::pieces::menu_card("menu-switch", PALETTE_WIDTH, cx).relative().max_h(px(560.)).child(palette_field(shell)).child(list).child(foot);
+    div().absolute().top(px(88.)).left_0().right_0().flex().justify_center().child(card).into_any_element()
+}
+
 /// How wide the palette is: room for a task's whole title beside what it is.
 const PALETTE_WIDTH: f32 = 720.;
 
 impl Shell {
+    /// The palette's text changed: a text search starts for the words after `?`, once typing
+    /// rests, and the search before it stops. Any other text ends the search.
+    pub fn text_search_typed(&mut self, cx: &mut Context<Self>) {
+        use std::sync::atomic::Ordering;
+        let typed = self.menu_filter.read(cx).text();
+        let words = (self.run_menu == Some(MENU)).then(|| text_query(&typed)).flatten().map(str::to_string);
+        let Some(words) = words else {
+            if !self.text_search.typed.is_empty() || self.text_search.found.is_some() {
+                self.text_search.stop.store(true, Ordering::Relaxed);
+                self.text_search = TextSearch::default();
+            }
+            return;
+        };
+        if words == self.text_search.typed {
+            return;
+        }
+        self.text_search.stop.store(true, Ordering::Relaxed);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let query = crate::search::parse(&words);
+        self.text_search.typed = words;
+        self.text_search.stop = stop.clone();
+        self.text_search.running = !query.terms.is_empty();
+        if query.terms.is_empty() {
+            self.text_search.found = None;
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TEXT_SEARCH_WAIT).await;
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            // What the app lists now, in the projects in view: only that is searched.
+            let Ok((places, notes, simulated)) = this.update(cx, |this: &mut Shell, _| {
+                let shared = this.shared().clone();
+                let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                let places: Vec<crate::search::Where> = world
+                    .projects
+                    .iter()
+                    .filter(|p| this.scope.has_project(&p.name))
+                    .map(|p| crate::search::Where {
+                        name: p.name.clone(),
+                        dir: p.path.clone(),
+                        tasks: p
+                            .tasks
+                            .iter()
+                            .map(|t| (t, t.state.label()))
+                            .chain(p.backlog.iter().map(|t| (t, "Backlog")))
+                            .map(|(t, state)| crate::search::TaskAt { id: t.id.clone(), title: t.title.clone(), state: state.to_string(), path: t.path.clone() })
+                            .collect(),
+                        forks: p.forks.iter().map(|f| f.name.clone()).collect(),
+                    })
+                    .collect();
+                let notes: Vec<crate::search::Note> = this
+                    .comments
+                    .iter()
+                    .filter_map(|(landing, list)| match landing {
+                        crate::ui::Landing::Fork { project, name } => Some((project, name, list)),
+                        _ => None,
+                    })
+                    .flat_map(|(project, fork, list)| {
+                        list.iter().map(move |c| crate::search::Note {
+                            project: project.clone(),
+                            fork: fork.clone(),
+                            at: format!("{}:{}", c.file, c.line),
+                            text: std::iter::once(c.text.as_str()).chain(c.replies.iter().map(|r| r.text.as_str())).collect::<Vec<_>>().join("\n"),
+                        })
+                    })
+                    .collect();
+                (places, notes, this.mode == crate::ui::Mode::Demo)
+            }) else {
+                return;
+            };
+            let flag = stop.clone();
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    if simulated {
+                        crate::search::simulated(&query, &places)
+                    } else {
+                        crate::search::run(&query, &places, &notes, &crate::search::threads_dir(), &flag)
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this: &mut Shell, cx| {
+                // An answer to a text typed over since is dropped.
+                if !stop.load(Ordering::Relaxed) && Arc::ptr_eq(&this.text_search.stop, &stop) {
+                    this.text_search.found = Some(Rc::new(found));
+                    this.text_search.running = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// cmd-p: opens the palette with its filter empty and focused, or closes it.
     pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_none() && self.setup.is_none() && self.sheet.is_none() && !self.is_bare() {
@@ -517,5 +810,16 @@ mod tests {
         let key = Key::of(&ps, &[]);
         ps[1].tasks = vec![task("2026-12-09-z", "New", TaskState::Todo)].into();
         assert!(!key.same(&Key::of(&ps, &[])));
+    }
+
+    #[test]
+    fn only_a_leading_question_mark_asks_for_a_text_search() {
+        assert_eq!(text_query("?retry budget"), Some("retry budget"));
+        assert_eq!(text_query("  ? in:chats quota"), Some(" in:chats quota"));
+        assert_eq!(text_query("?"), Some(""));
+        // A question mark later in the text is part of a name, and the other prefixes keep their lists.
+        assert_eq!(text_query("why?"), None);
+        assert_eq!(text_query("#?"), None);
+        assert_eq!(text_query(""), None);
     }
 }

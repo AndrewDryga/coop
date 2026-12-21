@@ -6909,7 +6909,8 @@ pub fn terminal_app() -> Option<(&'static str, Vec<&'static str>)> {
 /// diff, holds only hand-resolved lines, so a clean merge would read as no change.
 pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     let show = ["show", "--format=%b%x00", "--no-color", "--patch", "-M", "--diff-merges=first-parent"];
-    let show = [&show[..], &["--no-textconv", "--no-ext-diff", sha]].concat();
+    // What follows the mark is a revision, whatever it looks like.
+    let show = [&show[..], &["--no-textconv", "--no-ext-diff", "--end-of-options", sha]].concat();
     let out = crate::git::reader(dir, &show).and_then(|mut cmd| cmd.stderr(Stdio::null()).output());
     let failed = !out.as_ref().is_ok_and(|o| o.status.success());
     let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();

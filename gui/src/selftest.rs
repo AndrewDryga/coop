@@ -6913,6 +6913,48 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     send(cx, vec![]);
     check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
+    // A leading "?" searches text: Return in the field opens the first match, and Down then
+    // Return opens the row the keyboard is on.
+    let searched = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.text_search.found.as_ref().map_or(0, |f| f.hits.len())).unwrap_or(0);
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Overview, cx));
+    key(cx, "cmd-p");
+    write(cx, "?webhook");
+    for _ in 0..60 {
+        if searched(cx) > 0 {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+    }
+    send(cx, vec![]);
+    let hits = searched(cx);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let first_opened = window.update(cx, |s, _, _| s.run_menu.is_none() && s.page == Page::Tasks && s.text_search.found.is_none()).unwrap_or(false);
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Overview, cx));
+    key(cx, "cmd-p");
+    write(cx, "?webhook");
+    for _ in 0..60 {
+        if searched(cx) > 0 {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+    }
+    send(cx, vec![]);
+    for _ in 0..3 {
+        key(cx, "down");
+    }
+    send(cx, vec![]);
+    let on_third = window.update(cx, |s, _, _| s.switch_rows.borrow().1).unwrap_or(None);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let row_opened = window
+        .update(cx, |s, _, _| s.run_menu.is_none() && s.page == Page::Review && matches!(s.landing, Some(ui::Landing::Fork { .. })))
+        .unwrap_or(false);
+    check(
+        "\"?\" in the switcher searches text; Return opens the first match and Down then Return the focused one",
+        hits == 5 && first_opened && on_third == Some(2) && row_opened,
+    );
+    println!("     text search: {hits} hits; first opened {first_opened}; focused row {on_third:?}; row opened {row_opened}");
     // A press on the switcher's scrollbar, beside its thumb or on it and dragged, scrolls the
     // rows and opens none: the rows keep clear of the bar's strip.
     key(cx, "cmd-p");

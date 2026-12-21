@@ -28,6 +28,7 @@ mod pieces;
 mod probes;
 mod queue;
 mod scroll;
+mod search;
 mod selftest;
 mod setup;
 mod shelltool;

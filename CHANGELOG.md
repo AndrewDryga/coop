@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, a `?` at the start of the palette (Command-P) searches text: task files, saved conversations, review notes, commit messages and the project's files. It takes words, `"quoted phrases"`, `in:tasks|chats|notes|commits|files` and `project:name`, shows each match with the words around it under a heading per source, and opens the task, conversation, fork, commit or file. It searches only the projects in view and only what the app lists; ignored files, dot files and files named like credentials are left out. Nothing is indexed or stored.
 - `coop tasks rm --old-locks` no longer removes the lock that marks a loop running over a folder. That lock is empty and names no task, so it counted as an old lock; removing it at the wrong moment could let a second loop start in the same checkout.
 - In the desktop app, `@` in a message also lists the project's folders. A pick puts one folder tag in the message, and the agent gets the folder's path from the checkout; nothing in the folder is copied or attached. A folder that is gone or leads outside the checkout is refused when it is picked and again when the message is sent.
 - In the desktop app, the Review row in the sidebar shows how many files have uncommitted changes (`±N`) beside its forks and unpushed commits, for the project in scope or all projects. A read that failed shows `±?`, not a clean checkout.
