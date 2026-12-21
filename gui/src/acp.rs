@@ -848,6 +848,10 @@ impl Thread {
         if result.is_empty() {
             return;
         }
+        // For a check against a real agent (`COOP_GUI_STEPS=open`): sizes only, never the output.
+        if crate::steps_unfolded() {
+            eprintln!("terminal step {at}: {} characters of output kept, exit {:?}", kept.0.chars().count(), kept.1);
+        }
         let mut details = locked(&self.details);
         let input = details.get(&at).filter(|old| old.starts_with(INPUT_MARK)).map(|old| old.split(RESULT_MARK).next().unwrap_or(old).trim_end().to_string());
         let shown = format!("{RESULT_MARK}\n\n{}", result.join("\n\n"));

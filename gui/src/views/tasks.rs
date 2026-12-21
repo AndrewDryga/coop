@@ -6520,7 +6520,7 @@ pub fn said(
     let mut drawn = (0, usize::MAX);
     for &(ix, end) in talk.rows.iter() {
         let last = !busy && talk.last_said == Some(ix);
-        let opened = shell.steps_open.borrow().contains(&(key, ix));
+        let opened = crate::steps_unfolded() || shell.steps_open.borrow().contains(&(key, ix));
         let shows = {
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -6822,7 +6822,7 @@ pub fn said(
                         // A step that came with more (a command, an edit, output) opens on a click.
                         let more = thread.has_detail(at);
                         let dkey = (key, at + (1 << 40));
-                        let shown = more && shell.steps_open.borrow().contains(&dkey);
+                        let shown = more && (crate::steps_unfolded() || shell.steps_open.borrow().contains(&dkey));
                         run = run.child(
                             action_if(("step", at), more)
                                 .flex()

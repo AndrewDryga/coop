@@ -9601,7 +9601,9 @@ impl Shell {
     /// While the window is in the background, builds the boxes that need no review, one at a
     /// time. Never the explicit build: that one approves files and takes a press.
     fn build_waiting_boxes(&mut self, cx: &mut Context<Self>) {
-        if self.mode != Mode::Live || self.setup.is_some() {
+        // Not a window made for a picture or a check: it is never the active window, and it
+        // would build beside the app a person has open.
+        if self.mode != Mode::Live || self.setup.is_some() || crate::HIDDEN_WINDOW.load(Ordering::Relaxed) {
             return;
         }
         let at_rest = !self.focused && self.preferences.build_idle && !self.box_building();

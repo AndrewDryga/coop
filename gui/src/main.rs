@@ -1081,6 +1081,7 @@ fn main() {
             _ => Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx),
         };
         let visible = args.shot.is_none() && !args.selftest && args.live_probes() == 0;
+        HIDDEN_WINDOW.store(!visible, std::sync::atomic::Ordering::Relaxed);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions { title: Some("co:op".into()), appears_transparent: true, traffic_light_position: Some(point(px(18.), px(18.))) }),
@@ -2917,6 +2918,17 @@ fn main() {
 /// changes, as real data does, so the count is the one a real project gives.
 pub(crate) fn counting_frames() -> bool {
     fps_report().is_some()
+}
+
+/// For a picture (`COOP_GUI_STEPS=open`): every run of steps and every step's detail is drawn
+/// unfolded, to show what a real agent's steps carry without a click.
+/// Set for a window made for a picture or a check: nobody sees it, and it must not start
+/// work beside the app a person has open.
+pub(crate) static HIDDEN_WINDOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn steps_unfolded() -> bool {
+    static OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OPEN.get_or_init(|| cfg!(feature = "shots") && std::env::var("COOP_GUI_STEPS").is_ok_and(|v| v == "open"))
 }
 
 fn fps_report() -> Option<u32> {
