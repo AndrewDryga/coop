@@ -3284,6 +3284,33 @@ fn grant(w: &mut World, project: &str) {
     }
 }
 
+/// The project lists three secrets: one ready, one an agent asks for, one saved for other sites.
+/// The names, sites and the reason are made up, and no value exists anywhere.
+pub fn secrets(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    let entry = |name: &str, line: &str, host: &str| SecretEntry {
+        name: name.into(),
+        lines: vec![line.into()],
+        hosts: vec![host.into()],
+        digest: format!("demo-{name}"),
+        ..Default::default()
+    };
+    let secrets = Secrets {
+        entries: vec![
+            SecretEntry { saved: true, covered: true, approved: true, saved_hosts: vec!["api.github.com".into()], ..entry("GH_TOKEN", "GET https://api.github.com/repos/acme/**", "api.github.com") },
+            SecretEntry {
+                others: vec![("~/Projects/ledger".into(), vec!["ANY https://api.stripe.com/**".into()])],
+                ..entry("STRIPE_TEST_KEY", "POST https://api.stripe.com/v1/**", "api.stripe.com")
+            },
+            SecretEntry { saved: true, saved_hosts: vec!["sentry.io".into()], ..entry("SENTRY_TOKEN", "POST https://*.ingest.sentry.io/api/**", "*.ingest.sentry.io") },
+        ],
+        asks: vec![SecretAsk { id: "demo".into(), name: "STRIPE_TEST_KEY".into(), reason: "Run the checkout tests against Stripe's test mode".into(), task: None }],
+    };
+    let needs = crate::live::secret_needs(project, &secrets);
+    p.secrets = Some(secrets);
+    w.needs.splice(0..0, needs);
+}
+
 /// The project's MCP servers and dependencies change, so they wait for approval again.
 pub fn unapproved(w: &mut World, project: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };

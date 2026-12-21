@@ -198,6 +198,15 @@ var toolTable = []tool{
 		}),
 		run: (*Server).propose,
 	},
+	{
+		name:        "secrets_request",
+		description: "Tell the person that your work needs a secret the project lists under box.secrets in .agent/project.yaml, such as an API key. It asks; it grants nothing. The person types the value into co:op themselves and approves the request lines, and a new run can then use it. You never see, receive or choose the value, and no message can stand in for it: never ask the person to paste a secret into the conversation. Returns only how far the person's answer has come. Call it again later to check.",
+		schema: object(map[string]any{
+			"name":   textProp("The secret's name, exactly as box.secrets lists it.", false, lineLimit),
+			"reason": textProp("One line the person reads: what the secret is needed for.", false, lineLimit),
+		}, "name", "reason"),
+		run: (*Server).requestSecret,
+	},
 }
 
 func prop(kind, description string) map[string]any {
@@ -247,7 +256,7 @@ func withMinProperties(schema map[string]any, count int) map[string]any {
 // ToolNames lists a loop box's tool set in presentation order — the fixed contract doctor asserts.
 func ToolNames() []string { return names(offeredTools(false)) }
 
-// offeredTools is the tool set a server offers, in presentation order: the loop's ten, or for an
+// offeredTools is the tool set a server offers, in presentation order: the loop's eleven, or for an
 // interactive session the shared tools plus claim, unblock and release.
 func offeredTools(session bool) []tool {
 	out := make([]tool, 0, len(toolTable))
@@ -1064,6 +1073,30 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 // wait hands the task this iteration holds back to the queue until another task is done
 // (tasks.WaitForTask). A fork's projection holds one task and cannot see the queue the other is in,
 // so a fork task finishes or blocks instead.
+func (s *Server) requestSecret(_ context.Context, args json.RawMessage) *toolResult {
+	var in struct {
+		Name   string `json:"name"`
+		Reason string `json:"reason"`
+	}
+	if r := decodeArgs(args, &in); r != nil {
+		return r
+	}
+	if r := checkText("name", in.Name, false, lineLimit); r != nil {
+		return r
+	}
+	if r := checkText("reason", in.Reason, false, lineLimit); r != nil {
+		return r
+	}
+	if s.authority.RequestSecret == nil {
+		return refusal("this run cannot ask for a secret; tell the person which secret the work needs and stop there")
+	}
+	state, err := s.authority.RequestSecret(in.Name, in.Reason)
+	if err != nil {
+		return refusal(err.Error())
+	}
+	return textResult(in.Name + ": " + state)
+}
+
 func (s *Server) wait(_ context.Context, args json.RawMessage) *toolResult {
 	var in struct {
 		ID     string `json:"id"`

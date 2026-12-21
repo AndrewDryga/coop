@@ -6,12 +6,13 @@ use crate::ui::*;
 
 /// The kinds in the order the page lists them: what holds a running agent back first, then what
 /// holds queued work back, then finished work that waits to land.
-pub const KINDS: [(NeedKind, &str); 10] = [
+pub const KINDS: [(NeedKind, &str); 11] = [
     // A full disk stops every agent at once.
     (NeedKind::Disk, "Disk space"),
     (NeedKind::Build, "Box builds"),
     (NeedKind::Files, "Service files"),
     (NeedKind::Approval, "Approvals"),
+    (NeedKind::Secret, "Secrets"),
     (NeedKind::SignIn, "Sign-ins"),
     (NeedKind::Decision, "Decisions"),
     (NeedKind::Host, "Outside a box"),
@@ -115,6 +116,7 @@ fn kind_words(kind: NeedKind, n: usize) -> &'static str {
         NeedKind::Review => if one { "review" } else { "reviews" },
         NeedKind::Unsigned => if one { "branch to push" } else { "branches to push" },
         NeedKind::Disk => "low disk space",
+        NeedKind::Secret => if one { "secret to save" } else { "secrets to save" },
     }
 }
 

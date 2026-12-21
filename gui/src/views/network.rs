@@ -1239,6 +1239,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 )
                 .child(runs(shell, w, cx).when(narrow, |d| d.w_full())),
         )
+        .children(super::secrets::section(shell, w, cx))
         .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("network"))
 }
@@ -1545,7 +1546,7 @@ fn review_part(part: &crate::approve::Part) -> Div {
 
 /// A review beside the page: its status and project, a close button, its headline, then its body
 /// and the foot that answers it.
-fn review_frame(
+pub(super) fn review_frame(
     (label, color): (&'static str, gpui::Hsla),
     name: String,
     also: Option<Div>,
@@ -1655,7 +1656,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return shell.blocked.is_some();
     }
-    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some()
+    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some()
 }
 
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.

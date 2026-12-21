@@ -434,6 +434,36 @@ the value until they stop. A project that still lists the secret in `box.secrets
 until you save the secret again, or remove it from `box.secrets` and run `coop approve`. An
 optional secret only goes missing from the next box.
 
+### In the desktop app
+
+The Network page of a project lists every secret its `box.secrets` names: whether a value is saved,
+for which sites, and whether the request lines are approved. **Add the value** opens a form beside
+the page. The form shows the project's request lines and the sites they need. You tick each site
+you trust with the secret, type or paste the value, and save. No site is ticked for you.
+
+When another project's approval already holds lines for the same name, the form lists that project
+and its lines. A saved value is that project's to use at its next run, for the sites you ticked.
+
+Saving a value approves nothing. The request lines still wait for your approval under Needs you,
+as with `coop approve`. **Remove** deletes the saved value for every project that uses the name,
+after it asks once more.
+
+The value goes from the form to co:op's store and nowhere else. The app keeps it out of drafts,
+undo, the clipboard, search, diagnostics and the files it writes for agents.
+
+### When an agent needs a secret
+
+An agent can't save or receive a secret. It has one tool, `secrets_request`, which tells you that
+its work needs a secret the project file lists, with one line of reason. The request appears in the
+desktop app under Needs you and on the project's Network page, with the agent's reason shown as its
+own words. You save the value there, or decline.
+
+The tool tells the agent only how far your answer has come: waiting, saved, ready or declined. It
+never tells the agent which secrets are saved on your computer or for which sites. A name the
+project file doesn't list is refused, and a fork asks for its project, so a secret added only in
+a fork has to land before anyone is asked. A project can hold 8 open requests, and a request you
+don't answer goes away after 7 days.
+
 ### What happens to a request
 
 In filtered and open runs, co:op's broker reads every request the box sends to a host listed in

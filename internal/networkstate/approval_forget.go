@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 )
 
 // ApprovalRecord is one remembered approval and the id it is filed under. It is
@@ -137,4 +140,33 @@ func (s *Store) Forget(ctx context.Context, record ApprovalRecord) (bool, error)
 	// After the withdrawal is in place, as in Approve: a running editor session admits again and
 	// finds this project withdrawn.
 	return true, s.announceApprovalChange(ctx)
+}
+
+// ApprovalsWithSecrets lists, by approval id, the secret names every readable approval in this
+// store holds request lines for. It answers one question for a person about to save a value:
+// which approvals would start using it. A record that cannot be read is skipped.
+func (s *Store) ApprovalsWithSecrets() (map[string][]string, error) {
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, entry := range entries {
+		id, ok := strings.CutPrefix(entry.Name(), "approval-")
+		id, isRecord := strings.CutSuffix(id, ".json")
+		if !ok || !isRecord || approvalRecord(id) != entry.Name() {
+			continue
+		}
+		approval, err := s.approval(id)
+		if err != nil || approval == nil || len(approval.Secrets) == 0 {
+			continue
+		}
+		out[id] = slices.Sorted(maps.Keys(approval.Secrets))
+	}
+	return out, nil
 }

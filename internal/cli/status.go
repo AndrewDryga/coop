@@ -57,6 +57,10 @@ type statusJSON struct {
 	Worktree *statusWorktree `json:"worktree,omitempty"`
 	// Network is coop net --json's.
 	Network *netAccessJSON `json:"network,omitempty"`
+	// Secrets is the project's secret review: what box.secrets lists, what is saved and approved,
+	// and what an agent asked for. Desktop only, and absent when the project lists no secret and
+	// nothing is asked. It holds no value.
+	Secrets *box.SecretReview `json:"secrets,omitempty"`
 	// Unapproved names what else coop approve reviews and nobody approved on this computer: "uses",
 	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
 	// servers, which runs start without until then.
@@ -463,7 +467,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					continue
 				}
 				if time.Since(w.readAt) < w.reread() {
-					if statusStamp(repo, a.tickQueues(repo, w), w.gitDir, a.desktopStatus) == w.stamp {
+					if statusStamp(repo, a.tickQueues(repo, w), w.gitDir, a.desktopStatus)+a.secretsStamp() == w.stamp {
 						continue
 					}
 				}
@@ -494,7 +498,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 						read.gitDir = w.gitDir // keep watching refs across a transient Git failure
 					}
 					queues, err := a.statusQueues(repo)
-					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus)
+					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus) + a.secretsStamp()
 					read.doc = a.readStatus(repo, queues, err)
 					read.digest, read.err = statusDigest(read.doc)
 					// The folder can go between the listing and the read; the next listing drops it.
@@ -533,6 +537,21 @@ const (
 // (box_build), and the project's network approval records and its uses: and mcp: approval (an
 // approve or a forget, which change no file in the project but its marker). Only a reader starts
 // Git, even when the last lookup failed and gitDir is empty.
+// secretsStamp is the part of a desktop watch's stamp that sees a secret saved, removed or asked
+// for: those records are machine-wide, outside every project folder.
+func (a *app) secretsStamp() string {
+	if !a.desktopStatus {
+		return ""
+	}
+	var b strings.Builder
+	for _, path := range box.SecretReviewFiles(a.cfg) {
+		if info, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&b, "%s %d %d\n", path, info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	return b.String()
+}
+
 func statusStamp(repo string, roots []string, gitDir string, desktop bool) string {
 	var b strings.Builder
 	b.WriteString(tasks.QueueStamps(roots))
@@ -761,6 +780,13 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 		problem("network", read.err)
 	} else {
 		doc.Network = read.network
+	}
+	if desktop {
+		if review, err := box.ReviewSecrets(a.cfg, repo); err != nil {
+			problem("secrets", err)
+		} else if len(review.Secrets) != 0 || len(review.Requests) != 0 {
+			doc.Secrets = &review
+		}
 	}
 	reviews := unapproved()
 	doc.DevServer = reviews.serve.Command != ""

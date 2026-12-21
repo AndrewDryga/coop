@@ -79,6 +79,11 @@ type Authority struct {
 	// host imports the outbox when the fork lands (tasks.ImportForkProposals). It lies inside
 	// Workspace.
 	ProposalOutbox string
+	// RequestSecret records that the agent's work needs a secret the project lists, for the person
+	// to answer on the host, and returns how far their answer has come. The host binds the project
+	// and the task; the agent supplies only the name and one line of reason. It grants nothing.
+	// Nil where no person can be asked, and the tool then refuses.
+	RequestSecret func(name, reason string) (string, error)
 	// Owner identifies the leases the server takes on tasks other than Assigned.
 	Owner tasks.TaskLeaseOwner
 	// Session, when set, makes this the server of an interactive session — an editor's `coop acp`

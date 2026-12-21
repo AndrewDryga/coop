@@ -853,6 +853,10 @@ pub struct Shell {
     pub approval_fork: Option<(String, String)>,
     /// The open request is the project's file-access review (`coop approve --case-exposure`).
     pub approval_files: bool,
+    /// The form that saves a secret's value, open beside the Network page.
+    pub secret_form: Option<views::secrets::SecretForm>,
+    /// The saved secret whose Remove was pressed once, as (project, name): the next press deletes it.
+    pub secret_remove: Option<(String, String)>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
     /// The fork whose box was refused, when it was not the project's own checkout.
@@ -2178,6 +2182,8 @@ impl Shell {
             preset_cache: HashMap::new(),
             run_preset_agents: HashMap::new(),
             preset_agents_cache: HashMap::new(),
+            secret_form: None,
+            secret_remove: None,
             blocked: None,
             blocked_fork: None,
             blocked_info: None,
@@ -2626,6 +2632,7 @@ impl Shell {
     }
 
     pub fn dismiss_transient_controls(&mut self) {
+        self.secret_remove = None;
         self.diagnostics.close();
         self.close_pr_preview();
         self.sheet = None;
@@ -8799,6 +8806,7 @@ impl Shell {
             live::pin_record(None);
         }
         self.blocked = None;
+        self.secret_form = None;
         self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
@@ -10207,6 +10215,9 @@ impl Shell {
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sheet.take().is_some() {
             cx.notify();
+        } else if self.secret_form.is_some() || self.secret_remove.is_some() {
+            self.secret_remove = None;
+            self.close_secret(cx)
         } else if self.fork_ask.is_some() {
             self.cancel_fork_ask(cx)
         } else if self.handoff.is_some() {
@@ -11714,6 +11725,7 @@ impl Render for Shell {
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
+                    .children(views::secrets::form_panel(self, w, cx).map(|panel| framed("secret-panel").child(panel)))
             })
             // Create rule… on Blocked activity opens the blocked panel beside the list.
             .when(self.showing_activity() && !onboarding, |d| {
@@ -12884,6 +12896,7 @@ pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {
         NeedKind::Files => (Glyph::File, theme::attention()),
         NeedKind::Reply => (Glyph::Comment, theme::attention()),
         NeedKind::Disk => (Glyph::Usage, theme::attention()),
+        NeedKind::Secret => (Glyph::SignIn, theme::attention()),
     }
 }
 
@@ -12930,6 +12943,8 @@ pub enum NeedRoute {
     SignIn(String),
     /// The Mac's own storage settings, where the person sees what fills the disk.
     Storage,
+    /// The form that saves a value for the named secret.
+    Secret(String),
     Page(Page),
 }
 
@@ -12956,6 +12971,7 @@ pub fn need_route(n: &Need, running: bool) -> NeedRoute {
         (_, _, NeedKind::Build) => NeedRoute::Build,
         (_, _, NeedKind::Approval) => NeedRoute::Approval,
         (_, _, NeedKind::Disk) => NeedRoute::Storage,
+        (_, _, NeedKind::Secret) => n.argv.first().map_or(NeedRoute::Page(Page::Network), |name| NeedRoute::Secret(name.clone())),
         (_, _, NeedKind::SignIn) => login_target(&n.argv).map_or(NeedRoute::Page(Page::Accounts), NeedRoute::SignIn),
         // A row that names no fork or task opens the page that lists them.
         (_, _, NeedKind::Review) => NeedRoute::Page(Page::Review),
@@ -13025,6 +13041,7 @@ pub fn need_row_in(
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
         NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk. co:op deletes nothing.".to_string(),
+        NeedRoute::Secret(name) => format!("Opens the form where you type the value for {name}. No agent sees it."),
         NeedRoute::Page(Page::Accounts) => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
         NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),
     };
@@ -13054,6 +13071,7 @@ pub fn need_row_in(
             NeedRoute::Approval => this.open_approval(&project, cx),
             NeedRoute::SignIn(target) => this.sign_in(target, cx),
             NeedRoute::Storage => this.open_storage_settings(cx),
+            NeedRoute::Secret(name) => this.open_secret(&project, name, cx),
             NeedRoute::Page(page) => this.go(*page, cx),
         })
     };

@@ -2,8 +2,8 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/egress/secret_lines.go, internal/box/gitenv.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
-updated: 2026-11-30
+sources: [internal/box/secret_review.go, internal/cli/secrets_desktop.go, gui/src/views/secrets.rs, internal/egress/secret_lines.go, internal/box/gitenv.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
+updated: 2026-12-21
 ---
 
 Three authorities, one per question, so no single file can widen a secret:
@@ -104,7 +104,40 @@ a secret line covering a rewritten repo gets a launch note instead. The broker s
 Basic auth; `TestSecretBrokerCarriesAGitPushToGitHubWithTheRealToken` drives a real `git push`
 through it to `git http-backend`, and its helper text is a copy of the box's (no import across).
 
+## The desktop app and the agent's request (internal/box/secret_review.go)
+
+The app adds no fourth authority. It is a second way to write authority 1 (the store), for a
+program with a trusted form and no terminal:
+
+- `ReviewSecrets(cfg, repo)` is the picture a person saves against: per name the canonical lines,
+  the hosts they need, what is saved, `covered`, `approved`, and **every other approval that holds
+  the name** (`other_projects` for `KnownProjectPaths`, `other_approvals` for folders coop no longer
+  knows, read with `Store.ApprovalsWithSecrets`). That list exists because an approval can hold an
+  optional name before any value is saved: saving the value through project A completes the grant
+  for project B with no further step in B. Each entry has a `digest` over all of it.
+- `SaveReviewedSecret` checks the digest and that every host is one the review showed (asked or
+  already saved), under the store lock. A stale form saves nothing. `coop __desktop-secrets
+  review|save|decline` (hidden) is its command; `save` reads the value from stdin and refuses any
+  process with a terminal, so `echo value | coop …` in a shell never works. `coop secrets add` still
+  refuses a pipe.
+- `coop status --json` carries the review as `secrets` only for the desktop watch
+  (`__desktop-status`), and that watch stamps `SecretReviewFiles` so a save or a request shows at once.
+- `RequestSecret` (the `secrets_request` tool, `Authority.RequestSecret` in taskmcp) writes a note to
+  `<state>/coop/secret-requests.json`. **It must stay an oracle of nothing:** it answers "waiting"
+  whatever the store holds, "saved" only for a request the person answered and only while the
+  project still lists the lines it was answered for, and "ready" only when the box gets the secret
+  anyway. Errors about the store or the approval records become one fixed sentence; only the
+  project file's own faults are shown. A fork's request is filed under, and checked against, its
+  project (`forkspace.ResolveProjectBinding`).
+- In the app, `gui/src/brief.rs` `told()` keeps every `NeedKind::Secret` row out of the files
+  agents read: the project file chooses the names and hosts, so a brief that said which have a
+  value would list the store. `views/secrets.rs` `SecretValue` is not a `TextInput`: fixed
+  buffer, wiped on pop, clear and drop, no copy, cut, undo, draft or dictation.
+
 ## Changelog
+- 2026-12-21 — the desktop app's secret form, the review and its digest, and `secrets_request`
+  (task 2026-12-17-add-and-manage-a-project-s-secrets-in-the-app). Two security reviews; the
+  second found the brief leak and the lines oracle, both fixed with tests.
 - 2026-11-30 — github.com credential helper for git over HTTPS (spec slice 8 of the box.ssh task).
 - 2026-11-30 — refusal reasons split so `coop net blocked` can name the missing line, and the network rule for a refusal that carried no secret.
 - 2026-11-28 — overlap compares sign-in hosts only; download upstreams may be secret hosts.

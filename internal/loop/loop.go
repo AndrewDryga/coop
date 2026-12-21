@@ -1179,6 +1179,10 @@ reviewAgain:
 			}
 			taskTools, toolsErr := taskmcp.New(taskmcp.Authority{
 				Workspace: repo, QueueRoots: hosts, Assigned: assigned.Item.ID, ProposalOutbox: c.proposalOutboxPath(repo),
+				RequestSecret: func(name, reason string) (string, error) {
+					state, err := box.RequestSecret(c.cfg, repo, assigned.Item.ID, name, reason)
+					return string(state), err
+				},
 				Owner: tasks.TaskLeaseOwner{RunID: c.runID, PID: os.Getpid(), Provider: agent, Target: RecordedTarget(c.cfg, target)},
 				ValidateAssignedCompletion: func(claim taskmcp.CompletionClaim) error {
 					completionClaim.Store(nil)

@@ -606,6 +606,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 			return 1, err
 		}
 		return 0, nil
+	case "__desktop-secrets":
+		return a.cmdDesktopSecrets(rest, os.Stdin)
 	case "__desktop-status":
 		if len(rest) == 1 && rest[0] == "--projects" {
 			return 0, json.NewEncoder(os.Stdout).Encode(box.KnownProjectPaths())

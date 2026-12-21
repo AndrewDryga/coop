@@ -11,6 +11,7 @@ pub mod overview;
 pub mod preview;
 pub mod pull_request;
 pub mod review;
+pub mod secrets;
 pub mod setup;
 pub mod switcher;
 pub mod tasks;

@@ -564,6 +564,61 @@ pub struct Policy {
     pub missing_files: Vec<(String, String)>,
 }
 
+/// One name under `box.secrets`, as coop's secret review reports it. It never holds a value.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct SecretEntry {
+    pub name: String,
+    pub optional: bool,
+    /// The request lines the project file lists, in coop's canonical text.
+    pub lines: Vec<String>,
+    /// The hosts those lines send it to.
+    pub hosts: Vec<String>,
+    pub saved: bool,
+    pub saved_hosts: Vec<String>,
+    /// Every host the lines need is one the value is saved for.
+    pub covered: bool,
+    pub approved: bool,
+    /// Other projects whose approval already holds lines for this name, as (folder, lines): a
+    /// saved value is theirs to use at their next run.
+    pub others: Vec<(String, Vec<String>)>,
+    /// Approvals that hold the name for a folder coop no longer knows.
+    pub other_approvals: usize,
+    /// coop's digest of this entry: a save names it and is refused once the entry changed.
+    pub digest: String,
+}
+
+impl SecretEntry {
+    pub fn usable(&self) -> bool {
+        self.saved && self.covered
+    }
+}
+
+/// An agent's note that its work needs a secret. The reason is the agent's words: plain text only.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct SecretAsk {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+    pub task: Option<String>,
+}
+
+/// `secrets` of `coop status --json`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Secrets {
+    pub entries: Vec<SecretEntry>,
+    pub asks: Vec<SecretAsk>,
+}
+
+impl Secrets {
+    /// The names a person has to act on: a required one with no usable value, or one an agent asked for.
+    pub fn waiting(&self) -> impl Iterator<Item = (&SecretEntry, Option<&SecretAsk>)> {
+        self.entries.iter().filter_map(|e| {
+            let ask = self.asks.iter().find(|a| a.name == e.name);
+            ((!e.optional && !e.usable()) || (ask.is_some() && !e.usable())).then_some((e, ask))
+        })
+    }
+}
+
 /// Why the project's box has to be built before a box starts, and the command that builds it.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct BoxBuild {
@@ -1159,6 +1214,8 @@ pub struct Project {
     /// What else `coop approve` reviews and you have not approved (`unapproved` in `coop status
     /// --json`): "uses", the project's dependencies, and "mcp", its MCP servers.
     pub unapproved: Vec<String>,
+    /// What the project's `box.secrets` lists and what agents asked for; None when it lists none.
+    pub secrets: Option<Secrets>,
     /// Set while no box with restricted network access starts until the project's box is built.
     pub box_build: Option<BoxBuild>,
     /// The project defines services in a Compose file.
@@ -1257,6 +1314,8 @@ pub enum NeedKind {
     Reply,
     /// This Mac's disk is nearly full: when it fills, the container runtime and every agent stop.
     Disk,
+    /// A secret the project lists has no usable value on this Mac. `argv` is its name alone.
+    Secret,
 }
 
 /// Below this much free space on the disk that holds the projects and the container runtime,

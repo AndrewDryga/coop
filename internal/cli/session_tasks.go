@@ -81,6 +81,10 @@ func newSessionTaskTools(cfg *config.Config, repo, provider string, claimant int
 	actor.Target = loop.RecordedTarget(cfg, agents.Target{Provider: provider, Accounts: []string{cfg.ActiveProfile(provider)}})
 	server, err := taskmcp.New(taskmcp.Authority{
 		Workspace: repo, QueueRoots: roots, Session: &actor,
+		RequestSecret: func(name, reason string) (string, error) {
+			state, err := box.RequestSecret(cfg, repo, "", name, reason)
+			return string(state), err
+		},
 		Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: provider, Target: actor.Target},
 	})
 	if err != nil {

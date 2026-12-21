@@ -3,11 +3,13 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
-A loop work box is told to change task state through the `coop-tasks` MCP server (ten tools:
-`tasks_list/get/update_state/append_log/set_subtasks/complete/block/wait/set_waits_on/propose`), not by moving folders
+A loop work box is told to change task state through the `coop-tasks` MCP server (eleven tools:
+`tasks_list/get/update_state/append_log/set_subtasks/complete/block/wait/set_waits_on/propose` and
+`secrets_request`, which only notes for the person that the work needs a listed secret; see
+`project-secrets.md`), not by moving folders
 or writing outbox JSON — its prompt says so (internal/loop/prompts.go). Nothing physically stops a
 move: a work box mounts the repository writable, `.agent/tasks` included, and only review stages
 remount the task queues read-only (`RepoReadOnlyPaths`, from `reviewReadOnlyPaths` in

@@ -1171,6 +1171,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
             });
         }
         needs.extend(p.project.policy.iter().flat_map(|policy| missing_file_needs(&p.project.name, policy)));
+        needs.extend(p.project.secrets.iter().flat_map(|secrets| secret_needs(&p.project.name, secrets)));
         if p.unsigned {
             needs.push(Need {
                 kind: NeedKind::Unsigned,
@@ -5421,6 +5422,61 @@ fn box_build_from(v: &Value) -> Option<BoxBuild> {
     Some(BoxBuild { reason: text(b, "reason"), command, refused: flag(b, "refused"), approved: flag(b, "approved") })
 }
 
+/// `secrets` of `coop status --json`: coop's review of the project's `box.secrets`.
+fn secrets_from(v: &Value) -> Option<Secrets> {
+    let s = v.get("secrets").filter(|s| s.is_object())?;
+    let words = |v: &Value, key: &str| -> Vec<String> { list(v, key).iter().filter_map(|w| w.as_str().map(String::from)).collect() };
+    let entries = list(s, "secrets")
+        .iter()
+        .map(|e| SecretEntry {
+            name: text(e, "name"),
+            optional: flag(e, "optional"),
+            lines: words(e, "lines"),
+            hosts: words(e, "hosts"),
+            saved: flag(e, "saved"),
+            saved_hosts: words(e, "saved_hosts"),
+            covered: flag(e, "covered"),
+            approved: flag(e, "approved"),
+            others: list(e, "other_projects").iter().map(|o| (text(o, "path"), words(o, "lines"))).collect(),
+            other_approvals: e.get("other_approvals").and_then(Value::as_u64).unwrap_or(0) as usize,
+            digest: text(e, "digest"),
+        })
+        .filter(|e| !e.name.is_empty())
+        .collect();
+    let asks = list(s, "requests")
+        .iter()
+        .map(|r| SecretAsk { id: text(r, "id"), name: text(r, "name"), reason: text(r, "reason"), task: Some(text(r, "task")).filter(|t| !t.is_empty()) })
+        .filter(|r| !r.id.is_empty())
+        .collect();
+    Some(Secrets { entries, asks })
+}
+
+/// One item for each secret a person has to save before agents can use it.
+pub fn secret_needs(project: &str, secrets: &Secrets) -> Vec<Need> {
+    secrets
+        .waiting()
+        .map(|(entry, ask)| Need {
+            kind: NeedKind::Secret,
+            title: match (entry.saved, ask) {
+                (true, _) => format!("{} is saved for other sites than the project asks for", entry.name),
+                (false, Some(_)) => format!("An agent asks for {}", entry.name),
+                (false, None) => format!("{} has no value on this Mac", entry.name),
+            },
+            project: project.to_string(),
+            detail: if entry.optional {
+                "The project lists it as optional. Agents run without it until you save a value".into()
+            } else {
+                "The project lists it under box.secrets. No box starts until you save a value".into()
+            },
+            since: None,
+            action: "Add the value",
+            argv: vec![entry.name.clone()],
+            task: None,
+            fork: None,
+        })
+        .collect()
+}
+
 pub fn missing_file_needs(project: &str, policy: &Policy) -> Vec<Need> {
     let need = |(service, path): &(String, String)| Need {
         kind: NeedKind::Files,
@@ -5531,6 +5587,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
     let box_build = box_build_from(&v);
     let unapproved: Vec<String> = list(&v, "unapproved").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    let secrets = secrets_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
         upstream: text(b, "upstream"),
@@ -5598,6 +5655,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
             p.project.policy = policy;
         }
         p.project.box_build = box_build;
+        p.project.secrets = secrets;
         p.project.dev_server = dev_server;
         p.project.serve_ports = serve_ports;
         if !approvals_failed {

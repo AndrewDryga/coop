@@ -1,0 +1,124 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
+)
+
+const desktopSecretValue = "fixture_desktop_value_1"
+
+func desktopSecretsApp(t *testing.T, terminal bool) (*app, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := "box:\n  secrets:\n    API_KEY:\n      - POST https://api.example.com/v1/**\n"
+	if err := os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := secretSaveHasTerminal
+	secretSaveHasTerminal = func() bool { return terminal }
+	t.Cleanup(func() { secretSaveHasTerminal = old })
+	return &app{cfg: &config.Config{ConfigDir: t.TempDir(), BoxHome: filepath.Join(t.TempDir(), "coop"), Egress: "open", RepoOverride: repo}}, repo
+}
+
+func desktopSecretDigest(t *testing.T, a *app, repo string) string {
+	t.Helper()
+	review, err := box.ReviewSecrets(a.cfg, repo)
+	if err != nil || len(review.Secrets) != 1 {
+		t.Fatalf("review = %+v, %v", review, err)
+	}
+	return review.Secrets[0].Digest
+}
+
+// The app's save takes the value from a pipe and says only whether it was saved: the value is in
+// no output, and the review it prints afterwards holds none either.
+func TestDesktopSecretSaveReadsThePipeAndNeverPrintsTheValue(t *testing.T) {
+	a, repo := desktopSecretsApp(t, false)
+	digest := desktopSecretDigest(t, a, repo)
+	var code int
+	var err error
+	out := captureStdout(t, func() {
+		code, err = a.cmdDesktopSecrets([]string{"save", "API_KEY", digest, "api.example.com"}, strings.NewReader(desktopSecretValue))
+	})
+	var result desktopSecretResult
+	if code != 0 || err != nil || json.Unmarshal([]byte(out), &result) != nil || !result.Saved || result.Replaced {
+		t.Fatalf("save = %d, %v, %q", code, err, out)
+	}
+	review := captureStdout(t, func() {
+		if code, err := a.cmdDesktopSecrets([]string{"review"}, strings.NewReader("")); code != 0 || err != nil {
+			t.Fatalf("review = %d, %v", code, err)
+		}
+	})
+	if strings.Contains(out+review, desktopSecretValue) {
+		t.Fatalf("the value is in the output:\n%s\n%s", out, review)
+	}
+	var doc box.SecretReview
+	if json.Unmarshal([]byte(review), &doc) != nil || len(doc.Secrets) != 1 || !doc.Secrets[0].Saved || !doc.Secrets[0].Covered {
+		t.Fatalf("review after the save = %s", review)
+	}
+	// The form's review is now out of date: sending it again saves nothing and says so.
+	out = captureStdout(t, func() {
+		code, err = a.cmdDesktopSecrets([]string{"save", "API_KEY", digest, "api.example.com"}, strings.NewReader("another_fixture_value"))
+	})
+	var stale desktopSecretResult
+	if code != 1 || err != nil || json.Unmarshal([]byte(out), &stale) != nil || !stale.Changed || stale.Saved {
+		t.Fatalf("a stale save = %d, %v, %q", code, err, out)
+	}
+}
+
+func TestDesktopSecretSaveRefusesATerminalAndBadInput(t *testing.T) {
+	a, repo := desktopSecretsApp(t, true)
+	digest := desktopSecretDigest(t, a, repo)
+	if code, err := a.cmdDesktopSecrets([]string{"save", "API_KEY", digest, "api.example.com"}, strings.NewReader(desktopSecretValue)); code != 2 || err == nil || !strings.Contains(err.Error(), "not for a terminal") {
+		t.Fatalf("a save from a terminal = %d, %v", code, err)
+	}
+	secretSaveHasTerminal = func() bool { return false }
+	for name, tc := range map[string]struct {
+		args  []string
+		value string
+	}{
+		"a line break in the value": {[]string{"save", "API_KEY", digest, "api.example.com"}, desktopSecretValue + "\n"},
+		"a value that is too long":  {[]string{"save", "API_KEY", digest, "api.example.com"}, strings.Repeat("v", desktopSecretValueLimit+10)},
+		"no value":                  {[]string{"save", "API_KEY", digest, "api.example.com"}, ""},
+		"a host the review lacks":   {[]string{"save", "API_KEY", digest, "evil.example.net"}, desktopSecretValue},
+		"no host":                   {[]string{"save", "API_KEY", digest}, desktopSecretValue},
+	} {
+		var code int
+		var err error
+		out := captureStdout(t, func() { code, err = a.cmdDesktopSecrets(tc.args, strings.NewReader(tc.value)) })
+		if code == 0 || strings.Contains(out, desktopSecretValue) || (err != nil && strings.Contains(err.Error(), desktopSecretValue)) {
+			t.Errorf("%s: %d, %v, %q", name, code, err, out)
+		}
+	}
+	if names := box.SecretNames(a.cfg); len(names) != 0 {
+		t.Fatalf("a refused save stored %q", names)
+	}
+}
+
+func TestDesktopSecretDeclineClosesARequest(t *testing.T) {
+	a, repo := desktopSecretsApp(t, false)
+	if _, err := box.RequestSecret(a.cfg, repo, "", "API_KEY", "call the billing API"); err != nil {
+		t.Fatal(err)
+	}
+	id := box.SecretRequests(repo)[0].ID
+	out := captureStdout(t, func() {
+		if code, err := a.cmdDesktopSecrets([]string{"decline", id}, strings.NewReader("")); code != 0 || err != nil {
+			t.Fatalf("decline = %d, %v", code, err)
+		}
+	})
+	if !strings.Contains(out, `"declined":true`) || len(box.SecretRequests(repo)) != 0 {
+		t.Fatalf("decline = %q, open %v", out, box.SecretRequests(repo))
+	}
+}

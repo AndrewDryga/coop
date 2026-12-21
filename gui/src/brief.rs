@@ -13,6 +13,14 @@ use std::time::{Instant, SystemTime};
 /// The folder, from the project's own.
 pub const FOLDER: &str = ".agent/tmp/app";
 
+/// Whether a need may be written into a brief, which an agent reads. A secret's row says whether
+/// the person's store holds a value and for which sites, and a project's own file decides which
+/// names and sites are asked about: written here, an agent could list the store by editing that
+/// file. So no brief ever mentions one.
+fn told(n: &crate::model::Need) -> bool {
+    n.kind != NeedKind::Secret
+}
+
 fn need_word(kind: NeedKind) -> &'static str {
     match kind {
         NeedKind::Decision => "decision",
@@ -25,6 +33,7 @@ fn need_word(kind: NeedKind) -> &'static str {
         NeedKind::Files => "missing file",
         NeedKind::Reply => "reply",
         NeedKind::Disk => "low disk space",
+        NeedKind::Secret => "secret to save",
     }
 }
 
@@ -158,7 +167,7 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
             );
         }
     }
-    let needs: Vec<_> = w.needs.iter().filter(|n| n.project == p.name).collect();
+    let needs: Vec<_> = w.needs.iter().filter(|n| n.project == p.name && told(n)).collect();
     if !needs.is_empty() {
         out.push_str("\nWaiting for the person:\n");
         for n in needs {
@@ -202,7 +211,7 @@ pub fn status(w: &World, project: &str, copies: &[(String, &'static str)]) -> St
             for f in &o.forks {
                 let _ = writeln!(out, "- fork `{}`: {}{}", f.name, f.state, if f.ready() { ", ready to merge" } else { "" });
             }
-            for n in w.needs.iter().filter(|n| n.project == o.name) {
+            for n in w.needs.iter().filter(|n| n.project == o.name && told(n)) {
                 let _ = writeln!(out, "- waiting for the person, {}: {}", need_word(n.kind), n.title);
             }
             out.push('\n');
@@ -521,7 +530,7 @@ fn overview_of(w: &World, included: &dyn Fn(&str) -> bool, written: &str, real: 
             p.backlog.len(),
             if looping { "running" } else { "not running" }
         );
-        if p.tasks.is_empty() && p.forks.is_empty() && !w.needs.iter().any(|n| n.project == p.name) {
+        if p.tasks.is_empty() && p.forks.is_empty() && !w.needs.iter().any(|n| n.project == p.name && told(n)) {
             out.push_str("Nothing is open here: no task, no fork, nothing waiting.\n");
         }
         // Work under way and waiting comes before the cut, so a long Todo cannot hide it.
@@ -559,7 +568,7 @@ fn overview_of(w: &World, included: &dyn Fn(&str) -> bool, written: &str, real: 
             }
             let _ = writeln!(out, "- fork `{}`: {}", f.name, facts.join(", "));
         }
-        for n in w.needs.iter().filter(|n| n.project == p.name) {
+        for n in w.needs.iter().filter(|n| n.project == p.name && told(n)) {
             let _ = writeln!(out, "- waiting for the person, {}: {}", need_word(n.kind), n.title);
         }
         // The whole queue, done work too, for a question the summary above is too short for.
@@ -656,6 +665,26 @@ mod tests {
         assert_eq!(lines.len(), LISTED + 1);
         assert_eq!(lines[LISTED], "- and 12 more");
         assert!(!out.contains("t52"));
+    }
+
+    // A project's own file chooses which secret names and sites are asked about, so a brief that
+    // said which of them have a value would let an agent list the person's store.
+    #[test]
+    fn no_brief_says_anything_about_a_secret() {
+        let mut w = World::default();
+        w.projects = vec![Project { name: "atlas".into(), ..Default::default() }, Project { name: "ledger".into(), ..Default::default() }];
+        let entry = |saved, covered| crate::model::SecretEntry { name: "STRIPE_LIVE_KEY".into(), hosts: vec!["api.stripe.com".into()], saved, covered, ..Default::default() };
+        let mut briefs = Vec::new();
+        for (saved, covered) in [(false, false), (true, false), (true, true)] {
+            let secrets = crate::model::Secrets { entries: vec![entry(saved, covered)], asks: Vec::new() };
+            w.needs = crate::live::secret_needs("atlas", &secrets);
+            briefs.push((status(&w, "atlas", &[]), status(&w, "ledger", &[]), {
+                let o = overview_of(&w, &|_| true, "now", false);
+                (o.status, o.lists)
+            }));
+        }
+        assert!(briefs.iter().all(|b| b == &briefs[0]), "a brief differs with the store's state");
+        assert!(!format!("{:?}", briefs[0]).contains("STRIPE"));
     }
 
     #[test]

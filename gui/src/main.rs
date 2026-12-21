@@ -895,7 +895,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["secrets", "secret-form", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1240,6 +1240,16 @@ fn main() {
                         }
                     }
                     ("autoreview", _) => shell.first_read(cx),
+                    // "secrets:<project>": the project lists secrets (demo only); "secret-form:<project>"
+                    // also opens the save form of the one an agent asks for.
+                    ("secrets", project) | ("secret-form", project) if mode == Mode::Demo => {
+                        shell.shared().update(|w| demo::secrets(w, project));
+                        shell.page = ui::Page::Network;
+                        shell.set_scope(Some(project.to_string()), None, cx);
+                        if what.starts_with("secret-form") {
+                            shell.open_secret(project, "STRIPE_TEST_KEY", cx);
+                        }
+                    }
                     // The open fork's pull request panel while its preview is prepared.
                     ("pr-preview", _) => shell.stage_pr_preview(cx),
                     // "pr:<state>": the open fork's pull request in that state, built in memory (demo only).

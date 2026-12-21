@@ -121,7 +121,8 @@ impl Shell {
         // accident: while another field has the keyboard, such as a search or the drawer's message
         // box, the request waits for its button. That includes the port fields of the blocked and
         // approval panels.
-        if crate::input::typing(window) {
+        // The secret form's field is not a text input, and its Save has its own key.
+        if crate::input::typing(window) || self.secret_form.is_some() {
             return;
         }
         let first = |r: &crate::approve::Review| r.question.is_some() && r.answered.is_empty() && r.done.is_none();
@@ -212,6 +213,7 @@ impl Shell {
                 }
             }
             NeedRoute::Approval => self.open_approval(project, cx),
+            NeedRoute::Secret(name) => self.open_secret(project, &name, cx),
             NeedRoute::Page(page) => self.go(page, cx),
             NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) | NeedRoute::Storage => {}
         }
