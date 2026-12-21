@@ -891,7 +891,7 @@ const TASK_STEPS: &[&str] = &[
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
     "fork-shots", "answer", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
-    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "voice",
+    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "all-say", "all-wait", "all-handoff", "all-wait2", "all-remember", "all-queue", "all-draft", "all-show", "voice",
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
@@ -2884,6 +2884,83 @@ fn main() {
                 });
                 let secs = after("then-wait=").and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
                 cx.background_executor().timer(Duration::from_secs_f32(secs.clamp(0.0, 900.0))).await;
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            }
+            // "all-say=<text>", "all-wait=<seconds>", "all-handoff=<project> <message>" and
+            // "all-wait2=<seconds>" in COOP_GUI_TASKS: a real message to the All Projects
+            // conversation, then a handoff sent to the named project's own agent. Both
+            // conversations are printed after, so a check reads what really happened.
+            // "all-remember": this window keeps and restores drafts as the everyday window does.
+            // "all-show": after that restore, the All Projects conversation's draft and every
+            // queued message are printed. For a check that starts the app a second time.
+            if std::env::var("COOP_GUI_TASKS").is_ok_and(|v| v.split(',').any(|k| k == "all-remember")) {
+                let _ = window.update(cx, |shell, _, cx| shell.restore_last(cx));
+            }
+            if std::env::var("COOP_GUI_TASKS").is_ok_and(|v| v.split(',').any(|k| k == "all-show")) {
+                let _ = window.update(cx, |shell, _, cx| {
+                    shell.set_scope(None, None, cx);
+                    shell.show_agent(views::all_projects::KEY, cx);
+                    eprintln!("RESTORED draft of {}: {:?}", views::all_projects::KEY, shell.agent_input.read(cx).text());
+                    for (to, line) in shell.queues.lines() {
+                        let who = match to {
+                            queue::To::Agent(project) => format!("agent {project}"),
+                            queue::To::Task(project, task) => format!("task {project}/{task}"),
+                            queue::To::Fork(project, fork) => format!("fork {project}/{fork}"),
+                        };
+                        eprintln!("RESTORED queue of {who}: {:?}", line.items.iter().map(|m| m.text.as_str()).collect::<Vec<_>>());
+                    }
+                });
+            }
+            if let Some(text) = after("all-say=") {
+                let seconds = |given: Option<String>| given.and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 900.0);
+                let _ = window.update(cx, |shell, _, cx| {
+                    shell.set_scope(None, None, cx);
+                    shell.show_agent(views::all_projects::KEY, cx);
+                    shell.agent_input.update(cx, |i, cx| i.set_text(&text, cx));
+                    shell.send_agent(cx);
+                    // "all-queue=<text>": a second message while the first is answered, so it waits.
+                    // "all-draft=<text>": words left unsent in the box.
+                    if let Some(queued) = after("all-queue=") {
+                        shell.agent_input.update(cx, |i, cx| i.set_text(&queued, cx));
+                        shell.send_agent(cx);
+                    }
+                    if let Some(draft) = after("all-draft=") {
+                        shell.agent_input.update(cx, |i, cx| i.set_text(&draft, cx));
+                    }
+                });
+                cx.background_executor().timer(Duration::from_secs_f32(seconds(after("all-wait=")))).await;
+                let handed = after("all-handoff=");
+                if let Some(about) = &handed {
+                    let _ = window.update(cx, |shell, _, cx| {
+                        shell.preview_handoff((0, 0, 0), about, cx);
+                        eprintln!("HANDOFF preview: {:?}", shell.handoff.as_ref().map(|h| (&h.project, &h.dir, &h.message)));
+                        shell.send_handoff(cx);
+                        eprintln!("HANDOFF after send: {:?}", shell.handoff.as_ref().map(|h| &h.error));
+                    });
+                    cx.background_executor().timer(Duration::from_secs_f32(seconds(after("all-wait2=")))).await;
+                }
+                let _ = window.update(cx, |shell, _, _| {
+                    let mut names = vec![views::all_projects::KEY.to_string()];
+                    names.extend(handed.as_deref().and_then(|about| about.split_whitespace().next()).map(String::from));
+                    for name in names {
+                        match shell.project_threads.get(&name) {
+                            Some(thread) => {
+                                eprintln!("THREAD {name}:");
+                                for item in thread.items().iter() {
+                                    let (who, text) = match item {
+                                        acp::Item::You(t) => ("you", t),
+                                        acp::Item::Agent(t) => ("agent", t),
+                                        acp::Item::Tool(t) => ("tool", t),
+                                        acp::Item::Note(t) => ("note", t),
+                                        acp::Item::Coop(t) => ("coop", t),
+                                    };
+                                    eprintln!("  [{who}] {text}");
+                                }
+                            }
+                            None => eprintln!("THREAD {name}: none"),
+                        }
+                    }
+                });
                 let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
             }
             // "grow" in COOP_GUI_TASKS: the open task's text gets longer after it was drawn, as when
