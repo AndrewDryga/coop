@@ -284,6 +284,17 @@ fn status(dir: &str) -> Result<Vec<u8>> {
     output(reader(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?)
 }
 
+/// How many files of the checkout have uncommitted changes: a file staged and edited again counts
+/// once, and each new file counts, also inside a wholly new folder. No file is opened or hashed.
+pub fn changed_count(dir: &str) -> Result<usize> {
+    Ok(count_entries(&status(dir)?))
+}
+
+/// The entries of a `git status --porcelain=v1 -z --no-renames`: one per path.
+fn count_entries(raw: &[u8]) -> usize {
+    raw.split(|b| *b == 0).filter(|entry| entry.len() > 3).count()
+}
+
 /// A new folder with more files than this is one row until it is opened (`open_folder`).
 pub const FOLDER_ROWS: usize = 200;
 

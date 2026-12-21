@@ -1558,6 +1558,9 @@ pub struct Shell {
     notified: HashSet<String>,
     /// Whether this is the frontmost window, as of the last frame.
     focused: bool,
+    /// Files with uncommitted changes per checkout folder, read in the background for the Review
+    /// row. `None` is a read that failed, which is not a clean checkout.
+    pub changed: HashMap<String, Option<usize>>,
     /// Values that glide toward their target from frame to frame, by key, with the frame each was last
     /// drawn in. One a frame no longer draws, such as the path of a run that ended, is dropped.
     pub(crate) eased: RefCell<HashMap<u64, (f32, f64)>>,
@@ -1608,6 +1611,38 @@ impl Shell {
                 session.finish();
             }
             std::future::ready(())
+        })
+        .detach();
+        // The Review row's count of files with uncommitted changes, for the checkouts in scope.
+        // One checkout is read every few seconds; many are read less often, and none while the
+        // window is behind another app.
+        cx.spawn(async move |this, cx| {
+            let mut round = 0u32;
+            loop {
+                let dirs = this.update(cx, |this: &mut Shell, _| if this.focused { this.checkouts_in_scope() } else { Vec::new() }).unwrap_or_default();
+                if !dirs.is_empty() && (dirs.len() <= 3 || round % 8 == 0) {
+                    let read = cx
+                        .background_executor()
+                        .spawn(async move { dirs.into_iter().map(|d| { let n = crate::git::checkout::changed_count(&d).ok(); (d, n) }).collect::<Vec<_>>() })
+                        .await;
+                    if this
+                        .update(cx, |this: &mut Shell, cx| {
+                            let mut moved = false;
+                            for (dir, n) in read {
+                                moved |= this.changed.insert(dir, n) != Some(n);
+                            }
+                            if moved {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                round = round.wrapping_add(1);
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+            }
         })
         .detach();
         cx.spawn(async move |this, cx| {
@@ -2283,6 +2318,7 @@ impl Shell {
             hovered_blocks: Cell::new(0),
             notified: HashSet::new(),
             focused: true,
+            changed: HashMap::new(),
             eased: RefCell::new(HashMap::new()),
             last_frame: now(),
             frame_dt: 0.0,
@@ -3520,6 +3556,16 @@ impl Shell {
         );
         cx.write_to_clipboard(ClipboardItem::new_string(info));
         self.say("Copied debug info", cx);
+    }
+
+    /// The folders of the checkouts in scope, each once: what the Review row counts changes in.
+    fn checkouts_in_scope(&self) -> Vec<String> {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dirs: Vec<String> =
+            world.projects.iter().filter(|p| self.scope.has_project(&p.name) && std::path::Path::new(&p.path).is_dir()).map(|p| p.path.clone()).collect();
+        dirs.sort_unstable();
+        dirs.dedup();
+        dirs
     }
 
     pub fn project_path(&self, project: &str) -> Option<String> {
@@ -10489,6 +10535,9 @@ impl Shell {
             // A row ends in a number, and in a bar split by kind where the split says something:
             // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
+            // A second, quiet figure before the first, and what the row's figures mean.
+            let mut extra = String::new();
+            let mut explain = String::new();
             let mut refused = false;
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
@@ -10531,6 +10580,31 @@ impl Shell {
                     if waits == 0 && unpushed > 0 {
                         figure = format!("↑{unpushed}");
                     }
+                    // Files with uncommitted changes, in the checkouts in scope only, each once.
+                    // A failed read is not a clean checkout: the row says it does not know.
+                    let mut dirs: Vec<&str> = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).map(|p| p.path.as_str()).collect();
+                    dirs.sort_unstable();
+                    dirs.dedup();
+                    let reads: Vec<Option<usize>> = dirs.iter().filter_map(|d| self.changed.get(*d).copied()).collect();
+                    let files: usize = reads.iter().flatten().sum();
+                    if files > 0 {
+                        extra = format!("±{files}");
+                    } else if reads.iter().any(Option::is_none) {
+                        extra = "±?".into();
+                    }
+                    let mut said = Vec::new();
+                    if files > 0 {
+                        said.push(format!("{files} {} with uncommitted changes", if files == 1 { "file" } else { "files" }));
+                    } else if !extra.is_empty() {
+                        said.push("Uncommitted changes could not be read".to_string());
+                    }
+                    if waits > 0 {
+                        said.push(format!("{waits} {} waiting for review", if waits == 1 { "fork" } else { "forks" }));
+                    }
+                    if unpushed > 0 {
+                        said.push(format!("{unpushed} unpushed {}", if unpushed == 1 { "commit" } else { "commits" }));
+                    }
+                    explain = said.join(" · ");
                     (Vec::new(), waits as u32, true)
                 }
                 // Boxes, not containers: co:op's helper containers come and go with each box.
@@ -10594,6 +10668,10 @@ impl Shell {
                             }
                         }),
                     ))
+                })
+                .when(!explain.is_empty(), |d| d.tooltip(tip(explain.clone())))
+                .when(!extra.is_empty(), |d| {
+                    d.child(div().flex_none().whitespace_nowrap().type_xs().font_features(tnum()).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(extra.clone()))
                 })
                 .when(!figure.is_empty(), |d| {
                     d.child(

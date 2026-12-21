@@ -1423,6 +1423,36 @@ fn checkout_badge_and_file_list_agree_on_replacements_and_untracked_files() {
     assert!(checkout::list(work.join("new").to_str().unwrap()).is_err());
 }
 
+// The Review row's count: a file staged and edited again is one, each new file counts also inside
+// a folder the list would show as one row, an ignored file does not, and a clean checkout is zero.
+// A folder that is no checkout is a failed read, not zero.
+#[test]
+fn the_changed_file_count_counts_each_file_once() {
+    let s = Scratch::new("checkout-count");
+    s.ok(&s.dir, &["init", "-q", "work"]);
+    let work = s.dir.join("work");
+    let dir = work.to_str().unwrap();
+    std::fs::write(work.join("one"), "tracked").unwrap();
+    std::fs::write(work.join("gone"), "tracked").unwrap();
+    std::fs::write(work.join(".gitignore"), "ignored\n").unwrap();
+    s.ok(&work, &["add", "."]);
+    s.ok(&work, &["commit", "-qm", "base"]);
+    assert_eq!(checkout::changed_count(dir).unwrap(), 0);
+    std::fs::write(work.join("one"), "staged").unwrap();
+    s.ok(&work, &["add", "one"]);
+    std::fs::write(work.join("one"), "edited again").unwrap();
+    std::fs::remove_file(work.join("gone")).unwrap();
+    std::fs::write(work.join("ignored"), "x").unwrap();
+    std::fs::write(work.join("a name with spaces"), "x").unwrap();
+    std::fs::create_dir_all(work.join("big")).unwrap();
+    for n in 0..checkout::FOLDER_ROWS + 1 {
+        std::fs::write(work.join("big").join(format!("f{n:04}")), "x").unwrap();
+    }
+    // one, gone, the spaced name, and every file of the new folder.
+    assert_eq!(checkout::changed_count(dir).unwrap(), 3 + checkout::FOLDER_ROWS + 1);
+    assert!(checkout::changed_count(s.dir.to_str().unwrap()).is_err());
+}
+
 // A new folder with more files than FOLDER_ROWS is one row that names its count and cannot be
 // acted on; a small one is listed file by file. Opened, the large one lists every file, and an
 // action takes exactly the files picked: one added to the folder afterwards is left alone.

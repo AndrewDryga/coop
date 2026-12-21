@@ -871,7 +871,7 @@ fn args() -> Args {
 const TASK_STEPS: &[&str] = &[
     "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
-    "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "console", "discard",
+    "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
@@ -1590,6 +1590,14 @@ fn main() {
                             // "work=running|failed|seen": background work in the bottom bar's list, run by
                             // nothing: two running and one finished; or one failed the person has not
                             // seen, or has. "work-list" opens the list.
+                            // "uncommitted=N": every project's checkout has N files with uncommitted
+                            // changes; "uncommitted=?" is a read that failed.
+                            ("uncommitted", n) => {
+                                let paths: Vec<String> = shell.shared().world.lock().map(|w| w.projects.iter().map(|p| p.path.clone()).collect()).unwrap_or_default();
+                                for path in paths {
+                                    shell.changed.insert(path, n.parse().ok());
+                                }
+                            }
                             ("work", how) => {
                                 let at = |p: &str| shell.project_path(p).unwrap_or_default();
                                 let ran = |label: &str, p: &str, exit, ago, took| {
