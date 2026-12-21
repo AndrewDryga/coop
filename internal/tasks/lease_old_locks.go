@@ -72,7 +72,9 @@ func isOldLeaseLock(info os.FileInfo, now time.Time) bool {
 
 // removeOldLeaseLock deletes one old lock while this process holds it shared, taken without
 // waiting. Every lease, completion and window owner holds its lock exclusively, so this fails on
-// any lock a process holds; observers and receipt reads hold it shared for an instant and so are
+// any lock such a process holds. A folder's run lock is the exception: a close holds it shared,
+// and it is empty for good. Its own record keeps it from being listed (lockLoopRun), and one from
+// before that record is taken again by its holder if it is unlinked meanwhile; observers and receipt reads hold it shared for an instant and so are
 // never made to see a busy lock, which could move a done task out of done (the daily sweep's
 // exclusive lock is safe only for a gone queue). A process that opened the file meanwhile finds it
 // unlinked once it holds it and locks a new one (lockLeaseAuthorityWith). A lock that gained an
@@ -94,8 +96,11 @@ func removeOldLeaseLock(registry *os.Root, key string, now time.Time) (bool, err
 	if linked, err := registry.Lstat(key + ".lock"); err != nil || !os.SameFile(info, linked) {
 		return false, nil
 	}
-	if _, err := registry.Lstat(key + ".task.json"); !errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	// The two records a lock can gain after it was listed: a task lock's identity and a run lock's mark.
+	for _, record := range []string{".task.json", loopRunMarkSuffix} {
+		if _, err := registry.Lstat(key + record); !errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
 	}
 	if err := registry.Remove(key + ".lock"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err

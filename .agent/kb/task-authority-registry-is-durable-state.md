@@ -3,7 +3,7 @@ name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks, daily gone queues' locks and, by hand, old unnamed locks are unlinked under an inode re-check
 subsystem: tasks
 sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/lease_old_locks.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -105,6 +105,12 @@ come back. A lock from before identity records names nothing and stays until a l
 again: on 2026-12-14 the owner's registry held 87,905 such locks, about 74k from September test
 queues, which no record can tie to a queue.
 
+**A folder's run lock has a record of its own.** `lockLoopRun` (`internal/tasks/audit.go`) never
+writes to its lock and a close holds it shared, so it looked like an old lock nobody holds. Taking
+it with create writes `<key>.run.json`, which keeps it out of the removal below, and the lock is
+taken again when its file was unlinked meanwhile. A run lock from before 2026-12-20 has no record
+until it is next taken.
+
 **Old locks go only by a person's hand.** `coop tasks rm --old-locks`
 (`internal/tasks/lease_old_locks.go`, owner decision 2026-12-14: never automatic) lists `<key>.lock`
 files that are regular, empty, at least a day old and the only file of their key, shows the count,
@@ -191,3 +197,4 @@ completion-window scan treat that task as changed, which can move it out of done
   four-authority map this registry backs.
 - 2026-08-09 — sources repointed: the sessions service moved out of `internal/cli/session_*.go` into `internal/sessionsvc/`; the facts here are unchanged (a move-only extraction).
 - 2026-08-09 — created: registry moved out of `os.UserCacheDir()` to the session store's state-root family, with one-shot locked adoption and a post-flock inode identity recheck at every authority lock site.
+- 2026-12-20 — the run lock's own record (`<key>.run.json`) and its re-check after locking: the removal of old locks could unlink a run lock a close held shared, or one a loop was about to take.

@@ -133,3 +133,64 @@ func TestRemoveOldLeaseLocksArguments(t *testing.T) {
 		t.Errorf("an empty registry = (%d, %v):\n%s", code, err, out)
 	}
 }
+
+// A folder's run lock is empty and names no task, so only its own record keeps it from the removal
+// of old locks: taking it writes that record, and the lock stays however old it is.
+func TestOldLockRemovalKeepsARunLock(t *testing.T) {
+	registry := t.TempDir()
+	t.Setenv(TestLeaseAuthorityRootEnv, registry)
+	folder := t.TempDir()
+	file, err := lockLoopRun(folder, true, syscall.LOCK_SH|syscall.LOCK_NB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unlockLeaseFile(file); err != nil {
+		t.Fatal(err)
+	}
+	locks, err := filepath.Glob(filepath.Join(registry, "*.lock"))
+	if err != nil || len(locks) != 1 {
+		t.Fatalf("run locks = %v, %v", locks, err)
+	}
+	key := strings.TrimSuffix(filepath.Base(locks[0]), ".lock")
+	if _, err := os.Stat(filepath.Join(registry, key+loopRunMarkSuffix)); err != nil {
+		t.Fatalf("the run lock has no record of its own: %v", err)
+	}
+	september := time.Date(2026, 9, 3, 12, 0, 0, 0, time.Local)
+	if err := os.Chtimes(locks[0], september, september); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	found, err := findOldLeaseLocks(root, time.Now())
+	if err != nil || len(found) != 0 {
+		t.Fatalf("old locks listed = %v, %v", found, err)
+	}
+	// Asked for by key all the same, as after a listing made before the record was written.
+	if gone, err := removeOldLeaseLock(root, key, time.Now()); err != nil || gone {
+		t.Fatalf("removed a run lock: %v, %v", gone, err)
+	}
+	// A run lock from before the record is removed while unheld; its next holder then locks the
+	// file that is there, not the one that went.
+	if err := os.Remove(filepath.Join(registry, key+loopRunMarkSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := removeOldLeaseLock(root, key, time.Now()); err != nil || !gone {
+		t.Fatalf("an unheld old lock stayed: %v, %v", gone, err)
+	}
+	again, err := lockLoopRun(folder, true, syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlockLeaseFile(again)
+	held, err := again.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := os.Lstat(locks[0])
+	if err != nil || !os.SameFile(held, linked) {
+		t.Fatalf("the run lock held is not the file its name has: %v", err)
+	}
+}
