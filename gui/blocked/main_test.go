@@ -109,3 +109,31 @@ exit 1
 		t.Fatalf("misreported invalid config: %+v", got)
 	}
 }
+
+// A run reads as live only while its supervisor runs: 43 records with a snapshot that never
+// became terminal read as live on 2026-12-20 while coop net runs listed one.
+func TestRunLiveNeedsARunningSupervisor(t *testing.T) {
+	old := supervisorRunning
+	t.Cleanup(func() { supervisorRunning = old })
+	running := true
+	supervisorRunning = func(networkstate.Supervisor) bool { return running }
+	open := networkstate.Execution{ID: "open"}
+	if !runLive(open) {
+		t.Error("a run with a running supervisor and no last snapshot is live")
+	}
+	running = false
+	if runLive(open) {
+		t.Error("a run whose supervisor is gone is not live")
+	}
+	running = true
+	ended := open
+	ended.Snapshot.Terminal = true
+	if runLive(ended) {
+		t.Error("a run with its last snapshot is not live")
+	}
+	final := open
+	final.Receipt = &networkview.Receipt{Finality: "final"}
+	if runLive(final) {
+		t.Error("a run with a final receipt is not live")
+	}
+}

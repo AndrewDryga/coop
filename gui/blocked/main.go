@@ -79,7 +79,7 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 			if s.AsOf.Before(h.since) && record.StartedAt.Before(h.since) {
 				return
 			}
-			r.Live = !s.Terminal
+			r.Live = runLive(record)
 			for _, c := range s.Connections {
 				unexpected := c.Reason == "unexpected_agent_connection"
 				// A connection with no name is the filter's own traffic, such as its resolver.
@@ -250,4 +250,18 @@ func main() {
 	if err != nil || json.NewEncoder(os.Stdout).Encode(h) != nil {
 		os.Exit(1)
 	}
+}
+
+// supervisorRunning is box.NetworkSupervisorRunning, replaced in tests.
+var supervisorRunning = box.NetworkSupervisorRunning
+
+// runLive reports whether a run still runs, as coop net runs decides it: it has no final receipt,
+// its last snapshot was not its last, and the process that supervises it is alive. A run whose
+// supervisor died keeps a snapshot that never became terminal, and would otherwise read as live
+// for as long as its record is kept.
+func runLive(record networkstate.Execution) bool {
+	if record.Snapshot.Terminal || (record.Receipt != nil && record.Receipt.Finality == "final") {
+		return false
+	}
+	return supervisorRunning(record.Supervisor)
 }

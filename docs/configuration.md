@@ -614,7 +614,7 @@ seconds it checks the times of the task queue folders, each open task's `task.md
 and `screenshots/`, each backlog idea's `task.md`, the fork and running-box records, each fork's and the branch's Git log and refs,
 `.agent/project.yaml`, the box Dockerfile and the record of its last build, and the project's network, `uses:` and `mcp:` approvals, and reads the project again when one moved. For changes no file time
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
-otherwise.
+otherwise. While a box runs and those reads find nothing new, the wait doubles up to two minutes; any change sets it back to 30 seconds.
 
 With `--all-projects`, the document is `version`, `generated_at` and `projects`: the status
 document of every project co:op was run in on this computer, the most recently used first. co:op

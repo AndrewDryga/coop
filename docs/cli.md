@@ -2190,6 +2190,7 @@ OPTIONS
   --json          print the records for scripts
 
   By default, shows this project's 25 newest runs.
+  With --json, --all-projects prints every run of every project.
   Use a run's ID or a unique prefix with other network commands.
 
 EXAMPLES
