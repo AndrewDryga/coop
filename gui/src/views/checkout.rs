@@ -963,8 +963,14 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             .filter(|_| f.selectable());
                         let enabled = f.selectable() && !r.loading && !this.checkout_writing;
                         let shown = f.shown();
-                        let (name, parent) = shown.rsplit_once('/').map_or((shown, ""), |(dir, file)| (file, dir));
+                        // A folder row's path ends with its slash, which stays on the name.
+                        let (name, parent) = match shown.trim_end_matches('/').rfind('/') {
+                            Some(at) => (&shown[at + 1..], &shown[..at]),
+                            None => (shown, ""),
+                        };
+                        let folder = f.folder.map(|files| (f.path.clone(), files));
                         let (state, color) = match f.status.trim() {
+                            _ if f.folder.is_some() => ("New folder", theme::success()),
                             _ if !f.selectable() => ("Read only", theme::muted()),
                             "??" => ("New", theme::success()),
                             "A" | "AM" => ("Added", theme::success()),
@@ -1068,6 +1074,20 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                             this.checkout_click(&preview, i, m.platform || m.control, m.shift, cx);
                                         })),
                                 )
+                                // A folder kept as one row: its files are listed, and can be acted on, once opened.
+                                .when_some(folder.filter(|_| !r.loading && !this.checkout_writing), |d, (path, files)| {
+                                    d.child(
+                                        ghost_button(("checkout-folder", i), format!("List {}", crate::setup::count(files, "file")), false)
+                                            .flex_none()
+                                            .tooltip(tip("Lists every file in this folder, so you can review, stage or discard them"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                let Some(dir) = this.checkout.as_ref().map(|r| r.dir.clone()) else { return };
+                                                checkout::open_folder(&dir, &path);
+                                                this.reload_checkout(cx);
+                                            })),
+                                    )
+                                })
                                 // The right click's menu for the keyboard: a Tab stop that takes no room and
                                 // shows only while the keyboard is on it.
                                 .when(enabled, |d| {

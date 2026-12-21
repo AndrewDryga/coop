@@ -1423,6 +1423,53 @@ fn checkout_badge_and_file_list_agree_on_replacements_and_untracked_files() {
     assert!(checkout::list(work.join("new").to_str().unwrap()).is_err());
 }
 
+// A new folder with more files than FOLDER_ROWS is one row that names its count and cannot be
+// acted on; a small one is listed file by file. Opened, the large one lists every file, and an
+// action takes exactly the files picked: one added to the folder afterwards is left alone.
+#[test]
+fn a_large_new_folder_is_one_row_until_it_is_opened() {
+    let s = Scratch::new("checkout-folder");
+    s.ok(&s.dir, &["init", "-q", "work"]);
+    let work = s.dir.join("work");
+    let dir = work.to_str().unwrap();
+    std::fs::write(work.join("one"), "tracked").unwrap();
+    s.ok(&work, &["add", "."]);
+    s.ok(&work, &["commit", "-qm", "base"]);
+    std::fs::write(work.join("one"), "edited").unwrap();
+    // A name Git would read as pathspec magic unless it is passed literally.
+    for (folder, files) in [(":(top)big", checkout::FOLDER_ROWS + 1), ("small/deep", 2)] {
+        std::fs::create_dir_all(work.join(folder)).unwrap();
+        for n in 0..files {
+            std::fs::write(work.join(folder).join(format!("f{n:04}")), format!("content {n}")).unwrap();
+        }
+    }
+    let snapshot = checkout::inspect(dir).unwrap();
+    let names: Vec<_> = snapshot.files.iter().map(|f| f.path.as_str()).collect();
+    // Git's order: the changed tracked file first, then the untracked paths.
+    assert_eq!(names, ["one", ":(top)big/", "small/deep/f0000", "small/deep/f0001"]);
+    let big = &snapshot.files[1];
+    assert_eq!((big.folder, big.selectable(), big.status.as_str()), (Some(checkout::FOLDER_ROWS + 1), false, "??"));
+    assert!(big.read_only_why().is_some_and(|why| why.contains("folder")));
+    assert!(snapshot.files.iter().filter(|f| f.path != big.path).all(|f| f.selectable() && f.folder.is_none()));
+    // The badge's list has the same rows.
+    assert!(checkout::list(dir).unwrap().iter().map(|f| &f.path).eq(snapshot.files.iter().map(|f| &f.path)));
+    // The folder row cannot be staged.
+    assert!(checkout::apply_selection(dir, &snapshot, &[1], None).is_err());
+
+    checkout::open_folder(dir, ":(top)big/");
+    let open = checkout::inspect(dir).unwrap();
+    assert_eq!(open.files.len(), checkout::FOLDER_ROWS + 1 + 3);
+    assert!(open.files.iter().all(|f| f.selectable() && f.folder.is_none()));
+    std::fs::write(work.join(":(top)big/later"), "added after the list").unwrap();
+    let picked: Vec<usize> = (0..open.files.len()).filter(|&i| open.files[i].path.starts_with(":(top)big/")).collect();
+    checkout::apply_selection(dir, &open, &picked, None).unwrap();
+    let after = checkout::inspect(dir).unwrap();
+    // Discard (no message) removed exactly the files that were picked.
+    let left: Vec<_> = after.files.iter().filter(|f| f.path.starts_with(":(top)big/")).map(|f| (f.path.as_str(), f.status.as_str())).collect();
+    assert_eq!(left, [(":(top)big/later", "??")]);
+    assert_eq!(std::fs::read_dir(work.join(":(top)big")).unwrap().count(), 1);
+}
+
 #[test]
 fn checkout_history_restores_an_older_action_and_refuses_conflicts() {
     use checkout::undo::{assess, history, restore_selection};

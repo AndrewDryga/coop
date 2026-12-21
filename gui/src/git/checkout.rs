@@ -31,6 +31,10 @@ pub struct Change {
     /// Its `path` is then only the row's key, never a file name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unsafe_name: Option<String>,
+    /// For a new folder listed as one row (`collapsed`): how many new files it holds. Its `path`
+    /// ends with a slash and it is never selectable: its files are acted on after it is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<usize>,
 }
 
 impl Change {
@@ -43,6 +47,7 @@ impl Change {
     pub fn read_only_why(&self) -> Option<&'static str> {
         match (self.selectable(), &self.unsafe_name) {
             (true, _) => None,
+            _ if self.folder.is_some() => Some("A new folder with many files. List its files to review, stage or discard them,\nor add the folder to .gitignore."),
             // Two short lines: a diff area's note row does not wrap.
             (false, Some(_)) => Some("Read only: its name holds characters co:op cannot pass to Git safely.\nRename the file and try again."),
             (false, None) => Some("Read only. This file is large, conflicted, or not a regular file."),
@@ -121,7 +126,7 @@ impl Snapshot {
         for (path, status, record) in
             [(from, "D ", format!(":100644 000000 {id} {zero} D")), (to, "A ", format!(":000000 100644 {zero} {id} A"))]
         {
-            self.files.push(Change { path: path.into(), status: status.into(), fingerprint: Some([0; 32]), unsafe_name: None });
+            self.files.push(Change { path: path.into(), status: status.into(), fingerprint: Some([0; 32]), unsafe_name: None, folder: None });
             self.staged.extend(record.bytes().chain([0]).chain(path.bytes()).chain([0]));
         }
     }
@@ -146,7 +151,7 @@ impl Snapshot {
 pub fn simulated(paths: &[String]) -> Snapshot {
     Snapshot {
         branch: "refs/heads/main".into(),
-        files: paths.iter().map(|path| Change { path: path.clone(), status: " M".into(), fingerprint: Some([0; 32]), unsafe_name: None }).collect(),
+        files: paths.iter().map(|path| Change { path: path.clone(), status: " M".into(), fingerprint: Some([0; 32]), unsafe_name: None, folder: None }).collect(),
         ..Snapshot::default()
     }
 }
@@ -223,7 +228,7 @@ fn paths(raw: &[u8], root: Option<&File>, wanted: Option<&HashSet<&str>>) -> Res
         let fingerprint = root
             .filter(|_| safe && wanted.is_none_or(|set| set.contains(path.as_str())))
             .and_then(|root| fingerprint(root, &path, status).ok());
-        files.push(Change { path, status: status.into(), fingerprint, unsafe_name });
+        files.push(Change { path, status: status.into(), fingerprint, unsafe_name, folder: None });
     }
     Ok(files)
 }
@@ -279,13 +284,94 @@ fn status(dir: &str) -> Result<Vec<u8>> {
     output(reader(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"])?)
 }
 
+/// A new folder with more files than this is one row until it is opened (`open_folder`).
+pub const FOLDER_ROWS: usize = 200;
+
+/// The new folders a person opened, as (checkout, folder path with its slash), for as long as the
+/// app runs.
+static OPENED: std::sync::Mutex<Option<HashSet<(String, String)>>> = std::sync::Mutex::new(None);
+
+/// Lists the files of a folder row from the next read of `dir` on.
+pub fn open_folder(dir: &str, folder: &str) {
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert((dir.into(), folder.into()));
+}
+
+fn opened(dir: &str, folder: &str) -> bool {
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|set| set.contains(&(dir.to_owned(), folder.to_owned())))
+}
+
+/// The status list for showing, with each large new folder as one row: a checkout can hold tens
+/// of thousands of new files under one folder, and listing and hashing each froze Review. Git
+/// names a wholly new folder once (`--untracked-files=normal`); one more read counts the files
+/// under those folders. A folder of up to `FOLDER_ROWS` files, or one a person opened, is listed
+/// file by file as before. The second value holds the rows of the folders kept whole. A write
+/// never reads this list: it reads every file (`status`).
+fn collapsed(dir: &str) -> Result<(Vec<u8>, Vec<Change>)> {
+    let normal = output(reader(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"])?)?;
+    let folders: Vec<&[u8]> =
+        normal.split(|&b| b == 0).filter(|row| row.starts_with(b"?? ") && row.ends_with(b"/")).map(|row| &row[3..]).collect();
+    if folders.is_empty() {
+        return Ok((normal, Vec::new()));
+    }
+    // Not UTF-8: Git takes a path as bytes, and `paths` marks the name unsafe afterwards.
+    let Ok(names) = folders.iter().map(|f| std::str::from_utf8(f)).collect::<Result<Vec<_>, _>>() else { return Ok((status(dir)?, Vec::new())) };
+    let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard", "--"];
+    args.extend(&names);
+    let mut list = reader(dir, &args)?;
+    list.env("GIT_LITERAL_PATHSPECS", "1");
+    // Too many folders for one command line, or any other failure: the full list still works.
+    let Ok(listed) = output(list) else { return Ok((status(dir)?, Vec::new())) };
+    let mut inside: HashMap<&str, Vec<&[u8]>> = HashMap::new();
+    for file in listed.split(|&b| b == 0).filter(|f| !f.is_empty()) {
+        // Folders Git names are disjoint, so a file is under at most one.
+        if let Some(folder) = names.iter().find(|folder| file.starts_with(folder.as_bytes())) {
+            inside.entry(folder).or_default().push(file);
+        }
+    }
+    let (mut raw, mut whole) = (Vec::new(), Vec::new());
+    for row in normal.split(|&b| b == 0).filter(|row| !row.is_empty()) {
+        let folder = row.strip_prefix(b"?? ").filter(|name| name.ends_with(b"/")).and_then(|name| std::str::from_utf8(name).ok());
+        match folder.map(|name| (name, inside.get(name).map_or(&[][..], Vec::as_slice))) {
+            Some((name, files)) if files.len() > FOLDER_ROWS && !opened(dir, name) && safe_path(name.trim_end_matches('/')) => {
+                whole.push(Change { path: name.into(), status: "??".into(), fingerprint: None, unsafe_name: None, folder: Some(files.len()) });
+            }
+            // A folder Git lists no file under (a nested repository) keeps the row Git gave it.
+            Some((_, files)) if !files.is_empty() => {
+                for file in files {
+                    raw.extend_from_slice(b"?? ");
+                    raw.extend_from_slice(file);
+                    raw.push(0);
+                }
+            }
+            _ => {
+                raw.extend_from_slice(row);
+                raw.push(0);
+            }
+        }
+    }
+    Ok((raw, whole))
+}
+
+/// `paths` over the list for showing, with the folder rows put where Git's order has them.
+fn shown_paths(dir: &str, root: Option<&File>) -> Result<Vec<Change>> {
+    let (raw, whole) = collapsed(dir)?;
+    let mut files = paths(&raw, root, None)?;
+    if !whole.is_empty() {
+        // Git lists untracked paths last, in byte order: only that tail is put in order again.
+        let tail = files.iter().position(|f| f.status == "??").unwrap_or(files.len());
+        files.extend(whole);
+        files[tail..].sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    }
+    Ok(files)
+}
+
 /// Why a checkout on no branch is not read.
 pub const NO_BRANCH: &str = "Switch to a branch to review local changes.";
 
 // Share the list's path handling, without opening and hashing each changed file for a badge.
 pub fn list(dir: &str) -> Result<Vec<Change>> {
     checkout_root(dir)?;
-    paths(&status(dir)?, None, None)
+    shown_paths(dir, None)
 }
 
 fn staged_args(head: &str) -> [&str; 8] {
@@ -310,7 +396,8 @@ fn inspect_paths(dir: &str, wanted: Option<&HashSet<&str>>) -> Result<Snapshot> 
     ensure!(branch.starts_with("refs/heads/"), NO_BRANCH);
     let (head, branch) = (head.to_owned(), branch.to_owned());
     let staged = read(&staged_args(&head))?;
-    let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?), wanted)?;
+    let root = File::open(&repo.work)?;
+    let mut files = if wanted.is_some() { paths(&status(dir)?, Some(&root), wanted)? } else { shown_paths(dir, Some(&root))? };
     // Even a literal Git pathspec includes a directory's descendants. A file
     // replaced by a staged subtree (or vice versa) cannot be acted on alone.
     // With --no-renames the raw diff alternates a header and one path.
