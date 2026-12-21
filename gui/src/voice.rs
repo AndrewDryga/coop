@@ -16,6 +16,57 @@ use crate::pieces::icon;
 use crate::theme::{self, Typeset};
 use crate::ui::{Shell, tip};
 
+/// The microphone the person chose in Settings, by the id the Mac gives it. None is the Mac's
+/// default input. Kept per Mac, in the state folder: another Mac has other microphones.
+static CHOSEN: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+fn mic_file() -> std::path::PathBuf {
+    crate::live::state_dir().join("microphone")
+}
+
+pub fn chosen_mic() -> Option<String> {
+    let mut chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());
+    chosen
+        .get_or_insert_with(|| std::fs::read_to_string(mic_file()).ok().map(|id| id.trim().to_string()).filter(|id| !id.is_empty()))
+        .clone()
+}
+
+/// Chooses a microphone for the next dictation, or the Mac's default with None.
+pub fn choose_mic(id: Option<String>) -> std::io::Result<()> {
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+    let file = mic_file();
+    match id {
+        Some(id) => {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            crate::files::replace(&file, &id)
+        }
+        None => match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// The microphones this Mac has, as (id, name), read again every two seconds at most. Empty
+/// where dictation is not possible, so a simulated window never names the person's devices.
+pub fn mics() -> Vec<(String, String)> {
+    static SEEN: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
+    if !native::possible() {
+        return Vec::new();
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    match &*seen {
+        Some((at, list)) if at.elapsed() < Duration::from_secs(2) => list.clone(),
+        _ => {
+            let list = native::mics();
+            *seen = Some((Instant::now(), list.clone()));
+            list
+        }
+    }
+}
+
 /// What a recognizer reports. The sentences are the app's own.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Heard {
@@ -172,7 +223,7 @@ impl Shell {
         });
         let ear = match &self.voice_fake {
             Some(fake) => fake.listen(tell),
-            None => native::listen(tell),
+            None => native::listen(tell, chosen_mic()),
         };
         let ear = match ear {
             Ok(ear) => ear,
@@ -416,7 +467,87 @@ mod native {
         *POSSIBLE.get_or_init(|| cfg!(target_os = "macos") && info("NSMicrophoneUsageDescription") && info("NSSpeechRecognitionUsageDescription"))
     }
 
-    pub fn listen(tell: Tell) -> Result<Ear, String> {
+    /// The Mac's audio inputs as (id, name). Listing them asks for no permission.
+    pub fn mics() -> Vec<(String, String)> {
+        let Some(capture) = framework(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", c"AVCaptureDevice") else {
+            return Vec::new();
+        };
+        // SAFETY: `devicesWithMediaType:` returns an NSArray of AVCaptureDevice, whose
+        // `uniqueID` and `localizedName` are NSStrings, per Apple's headers.
+        unsafe {
+            autoreleasepool(|_| {
+                let audio = NSString::from_str("soun");
+                let devices: Option<Retained<AnyObject>> = msg_send![capture, devicesWithMediaType: &*audio];
+                let Some(devices) = devices else { return Vec::new() };
+                let count: usize = msg_send![&*devices, count];
+                (0..count)
+                    .filter_map(|i| {
+                        let device: Option<Retained<AnyObject>> = msg_send![&*devices, objectAtIndex: i];
+                        let device = device?;
+                        let id: Option<Retained<NSString>> = msg_send![&*device, uniqueID];
+                        let name: Option<Retained<NSString>> = msg_send![&*device, localizedName];
+                        Some((id?.to_string(), name?.to_string()))
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    #[repr(C)]
+    struct PropertyAddress {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyData(
+            object: u32,
+            address: *const PropertyAddress,
+            qualifier_size: u32,
+            qualifier: *const std::ffi::c_void,
+            size: *mut u32,
+            data: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioUnitSetProperty(unit: *mut std::ffi::c_void, property: u32, scope: u32, element: u32, data: *const std::ffi::c_void, size: u32) -> i32;
+    }
+
+    /// Makes the engine's input listen to the microphone with this id. False when the Mac no
+    /// longer has it or refuses: the engine then keeps the default input.
+    ///
+    /// SAFETY: `input` is an AVAudioInputNode. The calls follow CoreAudio's headers:
+    /// kAudioHardwarePropertyTranslateUIDToDevice takes a CFString (an NSString is one) as its
+    /// qualifier and gives an AudioDeviceID; kAudioOutputUnitProperty_CurrentDevice takes one.
+    unsafe fn use_mic(input: &AnyObject, id: &str) -> bool {
+        unsafe {
+            let uid = NSString::from_str(id);
+            let uid_ref: *const NSString = &*uid;
+            // 'uidd' on the system object, global scope, main element.
+            let address = PropertyAddress { selector: 0x7569_6464, scope: 0x676c_6f62, element: 0 };
+            let (mut device, mut size) = (0u32, 4u32);
+            let found = AudioObjectGetPropertyData(
+                1,
+                &address,
+                std::mem::size_of::<*const NSString>() as u32,
+                (&raw const uid_ref).cast(),
+                &mut size,
+                (&raw mut device).cast(),
+            );
+            if found != 0 || device == 0 {
+                return false;
+            }
+            let unit: *mut std::ffi::c_void = msg_send![input, audioUnit];
+            // kAudioOutputUnitProperty_CurrentDevice, global scope.
+            !unit.is_null() && AudioUnitSetProperty(unit, 2000, 0, 0, (&raw const device).cast(), 4) == 0
+        }
+    }
+
+    pub fn listen(tell: Tell, mic: Option<String>) -> Result<Ear, String> {
         if !possible() {
             return Err("Dictation works in the installed app.".to_string());
         }
@@ -431,7 +562,7 @@ mod native {
             .spawn(move || {
                 autoreleasepool(|_| {
                     // SAFETY: see `run`.
-                    if let Err(why) = unsafe { run(speech, capture, &tell, &rx) } {
+                    if let Err(why) = unsafe { run(speech, capture, mic.as_deref(), &tell, &rx) } {
                         tell(Heard::Failed(why));
                     }
                 })
@@ -451,7 +582,7 @@ mod native {
     /// SFSpeechRecognizer, SFSpeechAudioBufferRecognitionRequest, SFSpeechRecognitionTask,
     /// AVCaptureDevice, AVAudioEngine, AVAudioNode and AVAudioFormat. The objects live on this
     /// thread until it returns; the blocks hold their own references.
-    unsafe fn run(speech: &'static AnyClass, capture: &'static AnyClass, tell: &Tell, rx: &Receiver<Cmd>) -> Result<(), String> {
+    unsafe fn run(speech: &'static AnyClass, capture: &'static AnyClass, wanted: Option<&str>, tell: &Tell, rx: &Receiver<Cmd>) -> Result<(), String> {
         unsafe {
             // Speech recognition: asked once, the first time.
             let mut allowed: isize = msg_send![speech, authorizationStatus];
@@ -507,6 +638,9 @@ mod native {
             let allocated: objc2::rc::Allocated<AnyObject> = msg_send![engine_class, alloc];
             let engine: Retained<AnyObject> = msg_send![allocated, init];
             let input: Retained<AnyObject> = msg_send![&*engine, inputNode];
+            // The chosen microphone, before the input's format is read. One that is gone or
+            // refused leaves the Mac's default, and the row names the one that listens.
+            let chose = wanted.filter(|id| use_mic(&input, id)).and_then(|id| mics().into_iter().find(|m| m.0 == id)).map(|m| m.1);
             let format: Retained<AnyObject> = msg_send![&*input, outputFormatForBus: 0usize];
             let rate: f64 = msg_send![&*format, sampleRate];
             let channels: u32 = msg_send![&*format, channelCount];
@@ -581,8 +715,8 @@ mod native {
                 Some(device) => msg_send![&**device, localizedName],
                 None => None,
             };
-            if let Some(name) = name {
-                tell(Heard::Mic(name.to_string()));
+            if let Some(name) = chose.or(name.map(|n| n.to_string())) {
+                tell(Heard::Mic(name));
             }
             tell(Heard::Ready);
             let quiet = |engine: &AnyObject, input: &AnyObject| {

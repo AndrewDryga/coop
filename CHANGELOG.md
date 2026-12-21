@@ -4,7 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- In the desktop app, dictation shows the microphone it listens to and a live input level. When no sound arrives, it says so and names the microphone, where it said "Nothing was heard".
+- In the desktop app, Settings has a Dictation microphone list: the Mac's default input or one microphone you choose. Dictation shows the microphone it listens to and a live input level. When no sound arrives, it says so and names the microphone, where it said "Nothing was heard".
 - Fixed: in the desktop app, a task's Activity showed a log sentence wrapped over several lines as several entries. A wrapped line now stays with its entry.
 - In the desktop app, an agent's startup time is no longer shown in its conversation. Its row in the Background work list opens the steps and the time each took, with a link to its output.
 - In the desktop app, the preview of a handoff from the All projects Super Agent is a card in the conversation's drawer, above the message box, so the conversation stays in view. Send and Cancel work as before.
