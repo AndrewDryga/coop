@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, div, prelude::*, px};
 
-use crate::controls::{ButtonSize, ClippedLabel, action, disabled, quiet_link};
+use crate::controls::{ButtonSize, ClippedLabel, action, disabled, menu_row, quiet_link};
 use crate::glyph::Glyph;
-use crate::pieces::icon;
+use crate::pieces::{MenuGap, icon, menu_card, menu_head};
 use crate::theme::{self, Typeset};
 use crate::ui::{Shell, tip};
 
@@ -533,13 +533,65 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                 })),
             )
         }
-        None => row.child(
-            mic.hover(|s| s.bg(theme::wash_hover()))
-                .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
-                .tooltip(tip("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent."))
-                .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx))),
-        ),
+        None => {
+            let menu = mic_menu(slot);
+            let open = shell.run_menu == Some(menu);
+            row.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        mic.hover(|s| s.bg(theme::wash_hover()))
+                            .when(open, |d| d.bg(theme::wash_control_hover()))
+                            .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
+                            .tooltip(tip("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone."))
+                            .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx)))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.run_menu = if this.run_menu == Some(menu) { None } else { Some(menu) };
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .when(open, |d| d.child(gpui::deferred(mic_choices(shell.voice_fake.is_some(), cx)))),
+            )
+        }
     })
+}
+
+/// The menu of one message box's microphone icon.
+fn mic_menu(slot: u8) -> &'static str {
+    match slot {
+        0 => "mic-menu-0",
+        1 => "mic-menu-1",
+        2 => "mic-menu-2",
+        _ => "mic-menu",
+    }
+}
+
+/// The microphones to dictate from, above the icon: the Mac's default input and each one it has,
+/// with a check on the one chosen. The default row names the microphone used in its place when
+/// the default is not one.
+fn mic_choices(simulated: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    // A simulated window never names the person's devices.
+    let mics = if simulated { vec![("demo".to_string(), "MacBook Pro Microphone".to_string())] } else { mics() };
+    let chosen = chosen_mic().filter(|id| !simulated && mics.iter().any(|m| m.0 == *id));
+    let instead = (!simulated).then(|| native::in_place_of_default(&mics)).flatten().and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone()));
+    let choices = std::iter::once((None, "The Mac’s default input".to_string(), instead)).chain(mics.iter().map(|(id, name)| (Some(id.clone()), name.clone(), None)));
+    let mut card = menu_card("menu-mic", theme::MENU_LIST, cx).bottom(gpui::relative(1.)).left_0().above_gap(4.).child(menu_head("Dictation microphone"));
+    for (n, (id, name, note)) in choices.enumerate() {
+        let on = chosen == id;
+        card = card.child(menu_row(("mic-choice", n), None, name, note, on).on_click(cx.listener(move |this, _, _, cx| {
+            if !simulated && choose_mic(id.clone()).is_err() {
+                this.warn("Could not save the microphone choice.", cx);
+            }
+            this.run_menu = None;
+            cx.notify();
+        })));
+    }
+    card
 }
 
 /// The Mac's recognizer: AVAudioEngine's input into an on-device SFSpeechRecognizer.
@@ -633,6 +685,44 @@ mod native {
         fn AudioUnitSetProperty(unit: *mut std::ffi::c_void, property: u32, scope: u32, element: u32, data: *const std::ffi::c_void, size: u32) -> i32;
     }
 
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IOServiceMatching(name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+        fn IOServiceGetMatchingService(port: u32, matching: *mut std::ffi::c_void) -> u32;
+        fn IORegistryEntryCreateCFProperty(entry: u32, key: *const std::ffi::c_void, allocator: *const std::ffi::c_void, options: u32) -> *const std::ffi::c_void;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFBooleanGetValue(boolean: *const std::ffi::c_void) -> u8;
+        fn CFGetTypeID(value: *const std::ffi::c_void) -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFRelease(value: *const std::ffi::c_void);
+    }
+
+    /// Whether this Mac is a laptop with its lid closed. Its built-in microphone is off then.
+    pub fn lid_closed() -> bool {
+        // SAFETY: IOServiceGetMatchingService consumes the matching dictionary and gives an
+        // object to release; IORegistryEntryCreateCFProperty takes a CFString (an NSString is
+        // one) and gives a value to release, read only when it is a CFBoolean.
+        unsafe {
+            let power = IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr()));
+            if power == 0 {
+                return false;
+            }
+            let key = NSString::from_str("AppleClamshellState");
+            let state = IORegistryEntryCreateCFProperty(power, (&raw const *key).cast(), std::ptr::null(), 0);
+            IOObjectRelease(power);
+            if state.is_null() {
+                return false;
+            }
+            let closed = CFGetTypeID(state) == CFBooleanGetTypeID() && CFBooleanGetValue(state) != 0;
+            CFRelease(state);
+            closed
+        }
+    }
+
     /// The CoreAudio device with this id, as the capture devices name it.
     ///
     /// SAFETY: kAudioHardwarePropertyTranslateUIDToDevice takes a CFString (an NSString is one)
@@ -666,6 +756,7 @@ mod native {
     /// The microphone to listen to when the person chose none and the Mac's default input is
     /// not a microphone: a virtual cable or an aggregate carries other programs' sound, so
     /// dictation would hear nothing said. The built-in microphone first, then any real one.
+    /// A laptop with its lid closed has its built-in microphone off, so it is passed over.
     /// None when the default is a real input, and it is used.
     pub fn in_place_of_default(mics: &[(String, String)]) -> Option<String> {
         // SAFETY: 'dIn ' (kAudioHardwarePropertyDefaultInputDevice) on the system object and
@@ -675,7 +766,9 @@ mod native {
             if !matches!(number(default, TRANSPORT)?, VIRTUAL | AGGREGATE) {
                 return None;
             }
-            let kinds: Vec<(&String, u32)> = mics.iter().filter_map(|(id, _)| Some((id, number(device_of(id)?, TRANSPORT)?))).collect();
+            let closed = lid_closed();
+            let kinds: Vec<(&String, u32)> =
+                mics.iter().filter_map(|(id, _)| Some((id, number(device_of(id)?, TRANSPORT)?))).filter(|(_, kind)| !(closed && *kind == BUILT_IN)).collect();
             kinds
                 .iter()
                 .find(|(_, kind)| *kind == BUILT_IN)
@@ -1020,6 +1113,7 @@ mod device_tests {
             println!("input: {name} ({} chars of id)", id.len());
         }
         let instead = super::native::in_place_of_default(&mics);
+        println!("lid closed: {}", super::native::lid_closed());
         println!("in place of the default: {:?}", instead.and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone())));
     }
 }

@@ -1694,13 +1694,15 @@ fn main() {
                                 }
                             }
                             // "voice": the Super Agent's message box while it is dictated into;
-                            // "voice=idle" the same box with only its microphone.
+                            // "voice=idle" the same box with only its microphone, "voice=menu" with its menu open.
                             ("voice", how) => {
                                 let fake = std::sync::Arc::new(voice::Fake::default());
                                 shell.voice_fake = Some(fake.clone());
                                 shell.show_agent("atlas-api", cx);
                                 shell.agent_input.update(cx, |i, cx| i.set_text("Fix the failing test first.", cx));
-                                if how != "idle" {
+                                if how == "menu" {
+                                    shell.run_menu = Some("mic-menu-1");
+                                } else if how != "idle" {
                                     shell.voice_start(1, cx);
                                     fake.hear(voice::Heard::Ready);
                                     fake.hear(voice::Heard::Partial("Then update the changelog and".into()));
