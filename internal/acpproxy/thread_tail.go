@@ -15,6 +15,62 @@ const noticeIDPrefix = "coop-notice-"
 
 var noticeIDs atomic.Uint64
 
+// agentNoticeIDPrefix goes in front of a message id an agent sent that starts with noticeIDPrefix.
+const agentNoticeIDPrefix = "agent-"
+
+// ownMessageID returns a line from the box with every message id that claims noticeIDPrefix renamed.
+// An editor may draw a message with that prefix as Coop's own words, so only Coop may send one; an
+// agent's message keeps its text and gets another id. The line is read as plain values, not into
+// fields: a reader that matches names by case, or merges objects whose names differ only by case,
+// would see another line than a strict editor does. So any "messageId", in any spelling and at any
+// depth, is renamed, and a line with a repeated name is dropped, since parsers disagree on which
+// value it has. A line that cannot hold the prefix comes back byte for byte.
+func ownMessageID(line []byte) []byte {
+	// Without an escape the prefix can only be spelled out.
+	if !bytes.Contains(line, []byte(noticeIDPrefix)) && !bytes.Contains(line, []byte(`\`)) {
+		return line
+	}
+	if !json.Valid(line) {
+		return line // no editor reads a field from it either
+	}
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.UseNumber()
+	value, plain := readPlainValue(decoder)
+	if !plain {
+		return nil
+	}
+	if !renameNoticeIDs(value) {
+		return line
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(value) != nil {
+		return nil
+	}
+	return out.Bytes()
+}
+
+// renameNoticeIDs renames the claimed message ids under value and reports whether it renamed any.
+func renameNoticeIDs(value any) bool {
+	renamed := false
+	switch v := value.(type) {
+	case map[string]any:
+		for key, member := range v {
+			if id, ok := member.(string); ok && strings.EqualFold(key, "messageId") && strings.HasPrefix(id, noticeIDPrefix) {
+				v[key], renamed = agentNoticeIDPrefix+id, true
+				continue
+			}
+			renamed = renameNoticeIDs(member) || renamed
+		}
+	case []any:
+		for _, member := range v {
+			renamed = renameNoticeIDs(member) || renamed
+		}
+	}
+	return renamed
+}
+
 // threadTail is what the editor is written through, so a Coop message that continues a running agent
 // message opens with a rule, whoever built it and however late. An editor appends one to the other, so
 // without the rule it reads as more of the agent's reply. Only here is the order the editor sees known.

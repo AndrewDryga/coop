@@ -1466,6 +1466,11 @@ func (p *proxy) pumpChild(child *Child, br *bufio.Reader) {
 			return nil
 		}
 		traceLine("box→editor", line)
+		// Before anything keeps or forwards the line: a held line is released as it was read here.
+		if line = ownMessageID(line); len(line) == 0 {
+			Trace("dropped a box line whose message id could not be renamed")
+			return nil
+		}
 		if p.noHostAccess && refuseEditorHostAccess(child, line, p.noLinks) {
 			return nil
 		}

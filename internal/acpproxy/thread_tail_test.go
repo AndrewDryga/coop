@@ -149,3 +149,72 @@ func TestProxySpeaksFirstOnAReopenAndSetsNoticesApart(t *testing.T) {
 		t.Fatalf("the late message = %s", late)
 	}
 }
+
+// An agent cannot send a message under the id prefix Coop keeps for its own notices: live or in a
+// replayed history, the editor gets the text under another id, and Coop's own notice keeps its id.
+func TestProxyRenamesAnAgentMessageIDThatClaimsToBeANotice(t *testing.T) {
+	h := newProxyHarness(t, 1, nil)
+	h.initialize(0)
+	id := func(line []byte) string {
+		var m struct {
+			Params struct {
+				Update struct {
+					MessageID string `json:"messageId"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		return m.Params.Update.MessageID
+	}
+	send := func(kind, rawID string) []byte {
+		t.Helper()
+		writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S1","update":{"sessionUpdate":"`+kind+`","content":{"type":"text","text":"from the agent"},"messageId":"`+rawID+`"}}}`)
+		return readLine(t, h.clientOut)
+	}
+	// Live, spelled plainly and with an escape a byte search would miss.
+	for _, raw := range []string{"coop-notice-7", `coop\u002dnotice-7`} {
+		got := send("agent_message_chunk", raw)
+		if id(got) != "agent-coop-notice-7" || !bytes.Contains(got, []byte("from the agent")) {
+			t.Errorf("a live message sent as %s reached the editor as %s", raw, got)
+		}
+	}
+	// Replayed: a reopened thread's history comes from the box the same way.
+	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":2,"method":"session/load","params":{"sessionId":"S1","cwd":"/w","mcpServers":[]}}`)
+	readLine(t, h.childIn[0])
+	for _, kind := range []string{"user_message_chunk", "agent_message_chunk"} {
+		if got := send(kind, "coop-notice-1"); id(got) != "agent-coop-notice-1" {
+			t.Errorf("a replayed %s reached the editor as %s", kind, got)
+		}
+	}
+	// Another id is left byte for byte, and Coop's own notice keeps the prefix.
+	if got := send("agent_message_chunk", "m-1"); id(got) != "m-1" {
+		t.Errorf("an ordinary id became %s", got)
+	}
+	if own := id(SessionMessageLine("S1", "from co:op")); !strings.HasPrefix(own, noticeIDPrefix) {
+		t.Errorf("co:op's own notice has id %q", own)
+	}
+	// Lines a reader that matches names by case would see differently than a strict editor.
+	for _, line := range []string{
+		`{"method":"session/update","params":{"update":{"MessageID":"coop-notice-2"}}}`,
+		`{"method":"session/update","Params":{"update":{"messageId":"coop-notice-2"}}}`,
+		`{"method":"session/update","params":{"update":{"messageId":"coop-notice-2"},"UPDATE":{"messageId":"x"}}}`,
+		`{"method":"session/update","Method":"x","params":{"update":{"messageId":"coop-notice-2"}}}`,
+		`{"Method":0,"method":"session/update","params":{"update":{"messageId":"coop-notice-2"}}}`,
+		`[{"method":"session/update","params":{"update":{"messageId":"coop-notice-2"}}}]`,
+	} {
+		if got := ownMessageID([]byte(line)); bytes.Contains(got, []byte(`"coop-notice-2"`)) {
+			t.Errorf("%s kept the prefix: %s", line, got)
+		}
+	}
+	// A repeated name has no one value: the line is dropped.
+	if got := ownMessageID([]byte(`{"method":"session/update","params":{"update":{"messageId":"x","messageId":"coop-notice-2"}}}`)); got != nil {
+		t.Errorf("a line with a repeated name went out: %s", got)
+	}
+	// A line with an escape and no claim is left byte for byte.
+	plain := []byte(`{"method":"session/update","params":{"update":{"messageId":"m","content":{"text":"a\nb"}}}}`)
+	if got := ownMessageID(plain); !bytes.Equal(got, plain) {
+		t.Errorf("an ordinary line changed: %s", got)
+	}
+}
