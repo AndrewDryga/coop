@@ -5533,11 +5533,18 @@ fn rich_view(
     dir: &str,
     asking: Option<&std::sync::Arc<crate::acp::Thread>>,
     answered: Option<&[crate::markdown::Answer]>,
+    reply: bool,
     cx: &mut Context<Shell>,
 ) -> Div {
+    use crate::input::Replies;
     use crate::markdown::{self as md, Block, Rich};
-    let reader =
-        |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
+    // A paragraph, a list item, a quote and a code block carry a reply mark; a heading does not.
+    let reader_with = |part: usize, rich: &Rich, marks: Replies, cx: &mut Context<Shell>| {
+        let field = shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
+        field.update(cx, |f, cx| f.set_replies(if reply { marks } else { Replies::No }, cx));
+        field
+    };
+    let reader = |part: usize, rich: &Rich, cx: &mut Context<Shell>| reader_with(part, rich, Replies::Lines, cx);
     let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).type_read().font_features(theme::features_read()).text_color(theme::text());
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
@@ -5557,7 +5564,7 @@ fn rich_view(
                     2 => theme::SPACE_8,
                     _ => theme::SPACE_2,
                 })))
-                .child(reader(part, rich, cx)),
+                .child(reader_with(part, rich, Replies::No, cx)),
             Block::Code { lang, body } => {
                 let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
                 let copy = code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx);
@@ -5587,7 +5594,7 @@ fn rich_view(
                                 .child(copy),
                         )
                     })
-                    .child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader(part, &rich, cx)))
+                    .child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx)))
                     .when(!named, |d| {
                         d.child(
                             code_copy(shell, ("code-copy-bare", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx)
@@ -6796,16 +6803,10 @@ pub fn said(
                 if picked {
                     *shell.passage_box.borrow_mut() = Some(composer.clone());
                 }
-                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), cx)
-                    .when(picked, |d| {
-                        d.child(
-                            ButtonSize::SMALL
-                                .button(("reply-passage", ix), "Reply to selection", false)
-                                .self_start()
-                                .tooltip(crate::pieces::tip("Quotes the selected words in your message · Return"))
-                                .on_click(cx.listener(|this, _, window, cx| this.reply_to_passage(window, cx))),
-                        )
-                    })
+                shell.composers.borrow_mut().insert(key, composer.clone());
+                // A message still being written gets no reply marks: its paragraphs are not final.
+                let settled = !(last && busy);
+                rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), settled, cx)
                     .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
             }
@@ -6887,7 +6888,7 @@ pub fn said(
                                     .border_l_1()
                                     .border_color(theme::white(0.10)) // wash: the line that ties a step's detail to it
                                     .type_base()
-                                    .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, cx)),
+                                    .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, false, cx)),
                             );
                         }
                     }
@@ -8714,6 +8715,20 @@ impl Shell {
         reader.update(cx, |f, cx| f.drop_selection(cx));
         let draft = composer.read(cx).text();
         composer.update(cx, |input, cx| input.set_text(&quoted_reply(&picked, &draft), cx));
+        let focus = composer.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Puts one paragraph of an agent's message above the draft of that conversation's composer,
+    /// as a Markdown quote, and moves the keyboard there. Nothing is sent.
+    pub fn reply_to_paragraph(&mut self, conversation: usize, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = self.composers.borrow().get(&conversation).cloned() else { return };
+        if text.trim().is_empty() {
+            return;
+        }
+        let draft = composer.read(cx).text();
+        composer.update(cx, |input, cx| input.set_text(&quoted_reply(text, &draft), cx));
         let focus = composer.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();

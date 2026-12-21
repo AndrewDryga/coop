@@ -87,6 +87,7 @@ glyphs! {
     Send => "send-horizontal", "Send a message.";
     Mic => "mic", "Dictate a message.";
     Undo => "undo", "Undo.";
+    Reply => "reply", "Reply to a passage.";
     Retry => "retry", "Try again, rework.";
     Add => "plus", "Add, zoom in.";
     Less => "minus", "Zoom out.";

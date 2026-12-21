@@ -116,6 +116,21 @@ impl EventEmitter<Picked> for TextInput {}
 /// Return in a reader that holds a selection: reply to the selected words.
 pub struct ReplyAsked;
 
+/// The reply mark at the end of a paragraph was pressed: the paragraph's text as shown.
+pub struct ReplyPara(pub String);
+
+impl EventEmitter<ReplyPara> for TextInput {}
+
+/// Which parts of a reader carry a reply mark: none, each line of its text (a paragraph or a
+/// list item), or the text as a whole (a code block).
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Replies {
+    #[default]
+    No,
+    Lines,
+    Whole,
+}
+
 impl EventEmitter<ReplyAsked> for TextInput {}
 
 /// A click on a link in a reader: a web address, or `file:<path>:<line>`.
@@ -284,6 +299,8 @@ impl TextInput {
             chips: false,
             picking: false,
             last_area: Default::default(),
+            replies: Replies::No,
+            para_hover: None,
             last_line_height: px(20.),
             measured: Default::default(),
             wrapped: Default::default(),
@@ -348,6 +365,78 @@ impl TextInput {
         self.focus_handle = self.focus_handle.tab_stop(false);
         (self.reader, self.area, self.prose, self.low) = (true, true, true, true);
         self
+    }
+
+    /// Sets which parts of this reader carry a reply mark.
+    pub fn set_replies(&mut self, replies: Replies, cx: &mut Context<Self>) {
+        if self.replies != replies {
+            (self.replies, self.para_hover) = (replies, None);
+            cx.notify();
+        }
+    }
+
+    /// The line of the text under a window point, for the reply marks.
+    fn hover_para(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let row = position.and_then(|p| {
+            let bounds = self.last_bounds.as_ref()?;
+            let y = p.y - bounds.top();
+            (bounds.contains(&p) && !self.last_area.is_empty()).then(|| self.last_area.partition_point(|l| l.2 <= y).saturating_sub(1))
+        });
+        if row != self.para_hover {
+            self.para_hover = row;
+            cx.notify();
+        }
+    }
+
+    /// The reply marks: one after the last line of each paragraph, list item or code block. A mark
+    /// is drawn over the reader and takes no room, so the text never moves. It is faint at rest,
+    /// clearer while the pointer is on its paragraph, and full under the pointer.
+    fn reply_marks(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        const MARK: f32 = 14.;
+        let Some(bounds) = self.last_bounds.filter(|_| self.replies != Replies::No && self.menu.is_none()) else { return Vec::new() };
+        let last = self.last_area.len().saturating_sub(1);
+        let mut marks = Vec::new();
+        for (row, (start, line, _)) in self.last_area.iter().enumerate() {
+            let end = (start + line.len()).min(self.content.len());
+            let text = match self.replies {
+                Replies::Whole if row == last => self.content.as_str(),
+                Replies::Lines => self.content.get(*start..end).unwrap_or(""),
+                _ => continue,
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            let at = self.area_point(end);
+            let x = (at.x + px(6.)).min(bounds.size.width - px(MARK)).max(px(0.));
+            let y = at.y + (self.last_line_height - px(MARK)) / 2.;
+            let near = self.replies == Replies::Whole || self.para_hover == Some(row);
+            let text = text.to_string();
+            marks.push(
+                div()
+                    .id(("para-reply", row))
+                    .absolute()
+                    .left(x)
+                    .top(y)
+                    .size(px(MARK))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .opacity(if near { 0.6 } else { 0.15 }) // opacity: a reply mark stays out of the way until the pointer is near
+                    .hover(|s| s.opacity(1.)) // opacity: full under the pointer
+                    .tooltip(crate::pieces::tip("Reply to this paragraph"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(ReplyPara(text.clone()));
+                        }),
+                    )
+                    .child(crate::pieces::icon(crate::glyph::Glyph::Reply, 13., crate::theme::body()))
+                    .into_any_element(),
+            );
+        }
+        marks
     }
 
     /// A field where files are named as `[@name]` tags.
@@ -708,6 +797,9 @@ pub struct TextInput {
     hovered: Option<String>,
     /// The lines the last frame drew, for an area: where each starts in the text, and how far down it sits.
     last_area: Rc<Area>,
+    /// Which parts of this reader can be replied to, and the line the pointer is over.
+    replies: Replies,
+    para_hover: Option<usize>,
     /// An area's size and its shaped lines, kept while what they are made from is the same: shaping
     /// a long document again at each frame made every frame as slow as the document is long.
     measured: Rc<Kept<Same, Measure, Size<Pixels>>>,
@@ -1742,6 +1834,15 @@ impl Element for TextElement {
         if !self.input.read(cx).links.is_empty() {
             PAINTED.with_borrow_mut(|m| m.insert(field.entity_id(), bounds.origin));
         }
+        if self.input.read(cx).para_hover.is_some() {
+            // The pointer left the reader: its reply marks go faint again.
+            let left = field.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Bubble && !bounds.contains(&event.position) {
+                    left.update(cx, |input, cx| input.hover_para(None, cx));
+                }
+            });
+        }
         if self.input.read(cx).hovered.is_some() {
             let (moved, scrolled) = (field.clone(), field.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -2057,11 +2158,16 @@ impl Render for TextInput {
             .children(self.menu.map(|at| self.context_menu(at, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.cancel_drag()))
-            .on_mouse_move(cx.listener(|this, event, window, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                if this.replies != Replies::No {
+                    this.hover_para(Some(event.position), cx);
+                }
                 if !this.is_selecting && !this.links.is_empty() {
                     this.on_mouse_move(event, window, cx);
                 }
             }))
+            .when(self.replies != Replies::No, |d| d.relative())
+            .children(self.reply_marks(cx))
             .when(!self.bare && !self.area && !self.title, |d| {
                 let d = d.h(px(36.)).px(px(crate::theme::SPACE_12)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
                 if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
@@ -2170,6 +2276,12 @@ impl TextInput {
         card = card.child(row("field-menu-copy", "Copy", "⌘C", picked).when(picked, |d| d.on_click(act(|this, window, cx| this.copy(&Copy, window, cx)))));
         if !self.reader {
             card = card.child(row("field-menu-paste", "Paste", "⌘V", true).on_click(act(|this, window, cx| this.paste(&Paste, window, cx))));
+        }
+        // An agent's message: the selected words can be quoted in a reply.
+        if self.replies != Replies::No {
+            card = card.child(
+                row("field-menu-reply", "Reply to selection", "↩", picked).when(picked, |d| d.on_click(act(|_, _, cx| cx.emit(ReplyAsked)))),
+            );
         }
         card = card
             .child(row("field-menu-all", "Select All", "⌘A", filled).when(filled, |d| d.on_click(act(|this, window, cx| this.select_all(&SelectAll, window, cx)))));

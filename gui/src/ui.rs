@@ -1271,6 +1271,11 @@ pub struct Shell {
     pub(crate) passage_box: RefCell<Option<gpui::Entity<crate::input::TextInput>>>,
     /// Return was pressed in that reader: the next frame, which has the window, replies.
     reply_asked: Cell<bool>,
+    /// A paragraph's reply mark was pressed in a reader: its key and the paragraph's text. The
+    /// next frame, which has the window, quotes it.
+    reply_para: RefCell<Option<((usize, usize, usize), String)>>,
+    /// The message box of each conversation drawn, by the conversation's key: where a reply goes.
+    pub(crate) composers: RefCell<HashMap<usize, gpui::Entity<crate::input::TextInput>>>,
     /// A field that shows each agent message as text to select and copy, by conversation and
     /// place in it, with a hash of the last text, formatting and link targets.
     pub(crate) readers: RefCell<Readers>,
@@ -2055,6 +2060,8 @@ impl Shell {
             passage: None,
             passage_box: RefCell::new(None),
             reply_asked: Cell::new(false),
+            reply_para: RefCell::new(None),
+            composers: RefCell::new(HashMap::new()),
             fork_drawn: Cell::new(0),
             fork_follow: Cell::new(true),
             threads: HashMap::new(),
@@ -8030,6 +8037,11 @@ impl Shell {
                     }
                 })
                 .detach();
+                cx.subscribe(&field, move |this, _, para: &crate::input::ReplyPara, cx| {
+                    *this.reply_para.borrow_mut() = Some((key, para.0.clone()));
+                    cx.notify();
+                })
+                .detach();
                 cx.subscribe(&field, move |this, _, _: &crate::input::ReplyAsked, cx| {
                     if this.passage == Some(key) {
                         this.reply_asked.set(true);
@@ -11455,6 +11467,11 @@ impl Render for Shell {
         if self.reply_asked.take() {
             self.reply_to_passage(window, cx);
         }
+        if let Some((key, text)) = self.reply_para.take() {
+            self.reply_to_paragraph(key.0, &text, window, cx);
+        }
+        // Named again by each conversation this frame draws.
+        self.composers.borrow_mut().clear();
         // Memory follows what is on screen, not how far the person scrolled: a thumbnail the last
         // frame did not draw lets go of its decoded picture. Its file stays, so showing it again
         // only decodes it.
