@@ -245,9 +245,7 @@ func TestActivityEnvelopeKeepsBoundedWireEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := executor.journal.bindEventStream(createCommand(now.Add(time.Minute)), "coop-session-1"); err != nil {
-		t.Fatal(err)
-	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: createCommand(now).SessionRef, PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 	batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
 	if err != nil || len(batches) != 1 || len(batches[0].Events) != 1 {
 		t.Fatalf("activity = %+v, %v", batches, err)

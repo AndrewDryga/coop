@@ -380,12 +380,9 @@ func sessionCompactFailure(result sessionsvc.CompactionResult, err error) error 
 	}
 }
 
-// The statuses `coop sessions check` adds to 0 (usable as it is), 1 (could not check) and 2
-// (invalid arguments), so an upgrade script can tell a one-way conversion from a refusal.
-const (
-	sessionCheckConverts = 3
-	sessionCheckRefused  = 4
-)
+// The status `coop sessions check` adds to 0 (usable as it is), 1 (could not check) and 2
+// (invalid arguments), so an upgrade script can tell a refusal from a check that did not finish.
+const sessionCheckRefused = 4
 
 // connectorJournalDir is where a worker connection keeps its command journal under the state root.
 func connectorJournalDir(state string) string { return filepath.Join(state, "connector") }
@@ -397,7 +394,7 @@ func runSessionCheck(state string) (int, error) {
 	if err != nil {
 		return 1, err // no home folder, or a path it could not resolve: the command could not run
 	}
-	// Holding the root keeps a service from starting and converting the store during the read.
+	// Holding the root keeps a service from starting and writing to the store during the read.
 	release, err := session.HoldStateRoot(state)
 	if errors.Is(err, session.ErrStoreInUse) {
 		return 1, ui.CommandFailed("Could not check session data",
@@ -493,31 +490,18 @@ func reportSessionCheck(state string, store session.StoreCheck, records []worker
 		return 0, nil
 	}
 	schema := strconv.Itoa(store.Version)
-	switch store.Status {
-	case session.StoreEmpty:
+	if store.Status == session.StoreEmpty {
 		schema = "none yet"
-	case session.StoreConverts:
-		schema = fmt.Sprintf("%d → %d", store.Version, session.SchemaVersion)
 	}
 	rows := [][2]string{{"Data", state}, {"Session schema", schema}}
 	if current > 0 {
 		rows = append(rows, [2]string{"Worker records", strconv.Itoa(current)})
 	}
-	if store.Status == session.StoreConverts {
-		ui.Warn("This build will convert the session data")
-	} else {
-		ui.OK("This build can use the session data as it is")
-	}
+	ui.OK("This build can use the session data as it is")
 	for _, row := range rows {
 		ui.Note("  %s  %s", padRight(row[0], sessionLabelWidth(rows)), row[1])
 	}
-	if store.Status != session.StoreConverts {
-		return 0, nil
-	}
-	ui.Note("")
-	ui.Note("  co:op builds with an older session schema can't open it afterwards.")
-	ui.Note("  To keep a way back, back up the data directory while the service is stopped.")
-	return sessionCheckConverts, nil
+	return 0, nil
 }
 
 // serveLocalSession is the private API owned by the controller connection.

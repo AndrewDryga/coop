@@ -38,8 +38,8 @@ func TestSessionCheckFlagsTakeOneStateRoot(t *testing.T) {
 	}
 }
 
-// Each verdict has its own documented exit status, so an upgrade script can tell "swap",
-// "back up, then swap" and "keep the old build" apart, and none of them writes to the data.
+// Each verdict has its own documented exit status, so an upgrade script can tell "swap" and
+// "keep the old build" apart, and none of them writes to the data.
 func TestRunSessionCheckReportsEachVerdictWithoutWriting(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -108,15 +108,14 @@ func TestRunSessionCheckReportsEachVerdictWithoutWriting(t *testing.T) {
 			}
 			return nil
 		}, 0, []string{"This build can use the session data as it is", "1 copied read-only workspace will be quarantined; files and history stay on disk."}},
-		{"older than this build converts", func(t *testing.T, state string) func() {
+		{"older", func(t *testing.T, state string) func() {
 			createSessionStore(t, state)
-			setSessionSchema(t, state, session.OldestSchemaVersion-1)
+			setSessionSchema(t, state, session.SchemaVersion-1)
 			return nil
 		}, sessionCheckRefused, []string{
 			"✗ This build can't use the session data",
-			fmt.Sprintf("      Session schema %d is older than this coop build supports (%d to %d); "+
-				"open it once with a coop build that uses session schema %d and converts older stores (v12.1.0, or any build at or before commit 29133b0e), then upgrade, or start fresh with a new --state folder.",
-				session.OldestSchemaVersion-1, session.OldestSchemaVersion, session.SchemaVersion, session.OldestSchemaVersion),
+			fmt.Sprintf("      The session database <state>/session.sqlite has schema %d, and this coop build reads only schema %d.",
+				session.SchemaVersion-1, session.SchemaVersion),
 		}},
 		{"too new", func(t *testing.T, state string) func() {
 			createSessionStore(t, state)
@@ -124,8 +123,8 @@ func TestRunSessionCheckReportsEachVerdictWithoutWriting(t *testing.T) {
 			return nil
 		}, sessionCheckRefused, []string{
 			"✗ This build can't use the session data",
-			fmt.Sprintf("      Session schema %d is newer than this coop build supports (%d to %d).",
-				session.SchemaVersion+1, session.OldestSchemaVersion, session.SchemaVersion),
+			fmt.Sprintf("      Session schema %d is newer than this coop build supports (%d).",
+				session.SchemaVersion+1, session.SchemaVersion),
 			"  Use a newer coop build, such as the one that wrote this data.",
 		}},
 		{"worker records from a newer build", func(t *testing.T, state string) func() {
@@ -188,44 +187,20 @@ func TestRunSessionCheckReportsEachVerdictWithoutWriting(t *testing.T) {
 	}
 }
 
-// This build converts no older schema, so the converting verdict is rendered from a made-up check:
-// it is what a later build with a lower floor reports.
-func TestSessionCheckReportsAConvertingStore(t *testing.T) {
-	var lines []string
-	ui.SetLiveSink(func(line string) { lines = append(lines, line) })
-	defer ui.SetLiveSink(nil)
-	code, err := reportSessionCheck("/srv/state", session.StoreCheck{Status: session.StoreConverts, Version: session.SchemaVersion - 1}, nil)
-	output := strings.Join(lines, "\n")
-	for _, want := range []string{
-		"⚠ This build will convert the session data",
-		fmt.Sprintf("Session schema  %d → %d", session.SchemaVersion-1, session.SchemaVersion),
-		"co:op builds with an older session schema can't open it afterwards.",
-	} {
-		if !strings.Contains(output, want) {
-			t.Errorf("output lacks %q:\n%s", want, output)
-		}
-	}
-	if code != sessionCheckConverts || err != nil {
-		t.Fatalf("converting store = (%d, %v), want exit %d", code, err, sessionCheckConverts)
-	}
-}
-
-// Nothing a released build writes is too old yet, so this renders the verdict a later build
-// returns once a waypoint is set: the refusal names the converting schema and exits 4.
-func TestSessionCheckRefusesATooOldStoreWithItsWaypoint(t *testing.T) {
-	refusal := errors.New("session schema 24 is older than this coop build supports (25 to 26); " +
-		"open it once with a coop build that uses session schema 25 and converts older stores (v12.1.0, or any build at or before commit 29133b0e), then upgrade, or start fresh with a new --state folder")
-	code, err := reportSessionCheck("/srv/state", session.StoreCheck{Status: session.StoreTooOld, Version: 24, Refusal: refusal},
+// A refusal for an older store does not send the person to a newer build, and a refused store
+// exits 4 even when the worker records beside it are current.
+func TestSessionCheckRefusesAnOlderStoreWithoutNamingANewerBuild(t *testing.T) {
+	refusal := errors.New("the session database /srv/state/session.sqlite has schema 26, and this coop build reads only schema 27")
+	code, err := reportSessionCheck("/srv/state", session.StoreCheck{Status: session.StoreTooOld, Version: 26, Refusal: refusal},
 		[]workerconnector.RecordCheck{{Noun: "worker command receipt", Version: 1, Current: 3}})
 	if code != sessionCheckRefused || err == nil {
-		t.Fatalf("too-old store = (%d, %v), want exit %d with a refusal", code, err, sessionCheckRefused)
+		t.Fatalf("older store = (%d, %v), want exit %d with a refusal", code, err, sessionCheckRefused)
 	}
 	got := usageBlock(t, err)
-	want := "      Session schema 24 is older than this coop build supports (25 to 26); " +
-		"open it once with a coop build that uses session schema 25 and converts older stores (v12.1.0, or any build at or before commit 29133b0e), then upgrade, or start fresh with a new --state folder."
+	want := "      The session database /srv/state/session.sqlite has schema 26, and this coop build reads only schema 27."
 	if !strings.Contains(got, "✗ This build can't use the session data") || !strings.Contains(got, want) ||
 		strings.Contains(got, "newer coop build") {
-		t.Fatalf("too-old refusal:\n%s", got)
+		t.Fatalf("older store refusal:\n%s", got)
 	}
 }
 

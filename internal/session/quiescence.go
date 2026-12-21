@@ -67,7 +67,7 @@ func ReadQuiescence(ctx context.Context, root string) (Quiescence, error) {
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return out, fmt.Errorf("read session schema: %w", err)
 	}
-	if version < OldestSchemaVersion || version > SchemaVersion {
+	if version != SchemaVersion {
 		return out, fmt.Errorf("unsupported session schema %d", version)
 	}
 	// Unknown states stay busy rather than becoming a false idle result after a schema change.

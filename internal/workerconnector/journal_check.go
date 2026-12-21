@@ -36,7 +36,17 @@ func CheckJournal(dir string) ([]RecordCheck, error) {
 		read    func(string) error
 	}{
 		{"worker command receipt", []string{j.dir}, journalVersion, func(path string) error { _, err := j.read(path); return err }},
-		{"worker event stream", []string{j.streams}, eventStreamVersion, func(path string) error { _, err := j.readEventStream(path); return err }},
+		{"worker event stream", []string{j.streams}, eventStreamVersion, func(path string) error {
+			stream, err := j.readEventStream(path)
+			if err != nil {
+				return err
+			}
+			// The connector refuses a stream no create origin stands behind (activityTargets).
+			if _, err := j.loadCreateOrigin(stream.SessionRef); errors.Is(err, os.ErrNotExist) {
+				return errors.New("worker event stream has no create origin")
+			}
+			return nil
+		}},
 		{"worker create origin", []string{j.origins, j.settled}, createOriginVersion, func(path string) error { _, err := j.readCreateOrigin(path); return err }},
 	}
 	checks := make([]RecordCheck, 0, len(kinds))

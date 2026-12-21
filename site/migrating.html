@@ -128,8 +128,19 @@ or remove the named file afterwards. Network approvals and withdrawals that v11.
 earlier saved are no longer looked for: a project that such a file barred is not barred
 by it, so withdraw it again with this version. Fork records that v12.0.0 or earlier kept in
 <code>&lt;repo&gt;-forks/.coop</code> are not read either: stop and merge or remove such forks first.
-Session data on a worker is the exception: run
-<code>coop sessions check</code> with the new build before you swap it.</p>
+A record of the files a launch hid that v17.0.0 or earlier wrote is
+not read: the next launch hides what the project&#39;s rules name and remembers from there. A file
+that was hidden and then moved to a name no rule covers is no longer hidden, so check
+<code>.coopignore</code> before the first launch.
+Session data on a worker is read the same way. Its session store must already be at schema 27,
+which v15.0.0 and every later version write: a store at an older schema is refused and left
+unchanged, and no version converts it any more. Start a worker that last ran a version before
+v15.0.0 once with any version from v15.0.0 to v18.2.0 before you upgrade. Then stop it and run
+<code>coop sessions check</code> with the new build before you swap it. The check exits 0 when the build can
+use the data and 4 when it can&#39;t. It no longer exits 3.
+The check also exits 4 for a worker event stream with no create origin, which only an older
+build wrote. The new worker reports that stream as an error on every poll and still
+runs new commands, so let the old build finish that session before the swap.</p>
 <h3 id="name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</h3>
 <p>Update scripts that call <code>coop tasks block</code> and clients of the <code>tasks_block</code> tool.
 co:op labels options in order starting with A. Begin each recommendation with the

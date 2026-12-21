@@ -184,7 +184,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [host-git-submodule-boundary](host-git-submodule-boundary.md) — explicit per-child deletion checks and exact review of dynamic Git constructors
 - [hermetic-git-tests](hermetic-git-tests.md) — a test that runs git pins `GIT_CONFIG_GLOBAL` *and* `GIT_CONFIG_SYSTEM`; identity envs alone still let the host's config in
 - [test-binaries-isolate-coop-state](test-binaries-isolate-coop-state.md) — every test binary that links config, forkspace or tasks runs under `teststate.Isolate`; a test never points co:op at the developer's real folders
-- [one-upgrade-for-old-state](one-upgrade-for-old-state.md) — co:op reads one version of each on-disk format and refuses any other in plain words; only the session store on workers converts the version before it, checked with coop sessions check before a swap
+- [one-upgrade-for-old-state](one-upgrade-for-old-state.md) — co:op reads one version of each on-disk format and refuses any other in plain words, the session store on workers included; coop sessions check answers for a worker before a swap
 
 **Agent workflow** — how an agent works here, not what it ships
 - [live-provider-evidence-is-optional](live-provider-evidence-is-optional.md) — live provider suites run on demand; no gate, release or committed report depends on them

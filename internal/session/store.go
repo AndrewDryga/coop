@@ -86,7 +86,7 @@ func openStore(root string, settings options, prepareCurrentSchema bool) (*Store
 		if err := verifyWALMode(db); err != nil {
 			return closeOnError(err)
 		}
-		if err := migrate(db); err != nil {
+		if err := migrate(db, databasePath); err != nil {
 			return closeOnError(err)
 		}
 	}
@@ -141,9 +141,8 @@ func (s *Store) Root() string { return s.root }
 
 func (s *Store) ID() string { return s.identity }
 
-// OwnsSessionFork proves that a session row was created with this store's current
-// workspace-owner format. A migrated historical row has no binding and cannot acquire
-// ownership merely because it happens to live in this database now.
+// OwnsSessionFork proves that this store created the session row. A row with no binding, or one
+// bound to another store, cannot acquire ownership merely because it lives in this database now.
 func (s *Store) OwnsSessionFork(ctx context.Context, sessionID string) (bool, error) {
 	var owner string
 	err := s.db.QueryRowContext(ctx, `SELECT store_id FROM session_owner_bindings WHERE session_id = ?`, sessionID).Scan(&owner)
@@ -2319,8 +2318,8 @@ func (s *Store) RotateTurnTarget(ctx context.Context, sessionID, turnID, from, t
 
 // ReconcileInterruptedTurns recovers interrupted turns except for sessions whose external
 // workspace authority is deliberately quarantined by the caller. Exclusion happens inside the
-// same transaction as reconciliation, so startup can leave an unproven legacy session byte-for-
-// byte intact while continuing to recover every independently-authorized session.
+// same transaction as reconciliation, so startup can leave an unproven session byte-for-byte
+// intact while continuing to recover every independently-authorized session.
 func (s *Store) ReconcileInterruptedTurns(ctx context.Context, excludedSessionIDs ...string) ([]Turn, error) {
 	excluded := make(map[string]struct{}, len(excludedSessionIDs))
 	for _, sessionID := range excludedSessionIDs {

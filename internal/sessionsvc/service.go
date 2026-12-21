@@ -44,28 +44,24 @@ const (
 // check) instead of refusing to start for everyone else; its durable history stays untouched.
 var errSessionForkUnproven = errors.New("remote session workspace authority is unproven")
 
-var errLegacySessionForkUnproven = fmt.Errorf("%w: legacy remote session has no store-bound fork ownership proof", errSessionForkUnproven)
-
-// oldSessionRowRefusal names a stored session this build no longer reads: one with no saved job
-// (made before controller jobs), a blank or removed execution mode (readonly, bare), or a blank
-// network mode. Such a row is quarantined at start, never run, resumed or discarded on a guess,
-// and its owner either retires the record or discards the session with a build that still reads it.
-func oldSessionRowRefusal(sess session.Session) error {
+// invalidSessionRow says what a stored session lacks to be run: a saved job, the one execution
+// mode this build runs, or a network mode. The service writes all three on every create, so a row
+// without one is damaged. It is quarantined at start, never run, resumed or discarded on a guess.
+func invalidSessionRow(sess session.Session) error {
 	var what string
 	switch {
 	case sess.JobDigest == "" || len(sess.JobDocument) == 0:
-		what = "has no saved job (it predates controller jobs)"
+		what = "has no saved job"
 	case sess.Mode == "":
-		what = "has no execution mode (it predates session schema 22)"
+		what = "has no execution mode"
 	case sess.Mode != "normal":
-		what = fmt.Sprintf("was created in the removed %q mode", sess.Mode)
+		what = fmt.Sprintf("has execution mode %q, and this build runs only \"normal\"", sess.Mode)
 	case sess.NetworkMode == "":
-		what = "has no network mode (it predates session schema 21)"
+		what = "has no network mode"
 	default:
 		return nil
 	}
-	return fmt.Errorf("session %s %s; retire its record with a retire_quarantined discard, or cancel, close and discard "+
-		"it first with a coop build at or before commit 29133b0e (session schema 26), then upgrade", sess.ID, what)
+	return fmt.Errorf("session %s %s", sess.ID, what)
 }
 
 const (
@@ -752,7 +748,7 @@ func (s *Service) Start(parent context.Context) error {
 		if sessions[index].State == session.SessionDiscarded {
 			continue
 		}
-		if refusal := oldSessionRowRefusal(sessions[index]); refusal != nil {
+		if refusal := invalidSessionRow(sessions[index]); refusal != nil {
 			s.host.warnf("remote session %s is quarantined: %v; its record, workspace, and services were kept", sessions[index].ID, refusal)
 			quarantined[sessions[index].ID] = struct{}{}
 			quarantinedIDs = append(quarantinedIDs, sessions[index].ID)
@@ -976,17 +972,16 @@ func (s *Service) historicalRuntimePending() bool {
 }
 
 func (s *Service) ensureSessionForkAuthority(ctx context.Context, bound session.Session) (session.Session, error) {
-	// Store-level tests and databases created before remote workspaces existed can
-	// contain deliberately unbound sessions. They have no fork to reserve; a
-	// partially populated binding is still corruption and must fail closed.
+	// A session with no workspace has no fork to reserve. A partially populated binding is
+	// corruption and must fail closed.
 	if bound.Repository == "" && bound.Workspace == "" && bound.ForkName == "" && bound.ForkGeneration == "" {
 		return bound, nil
 	}
 	if !validSessionForkBinding(bound) {
 		return session.Session{}, errors.New("session workspace binding is invalid")
 	}
-	if bound.ForkGeneration == "" {
-		return session.Session{}, errLegacySessionForkUnproven
+	if err := requireSessionForkAuthority(bound); err != nil {
+		return session.Session{}, err
 	}
 	owned, err := s.store.OwnsSessionFork(ctx, bound.ID)
 	if err != nil {
@@ -1160,14 +1155,14 @@ func refuseDiscardedSessionChanges(sess session.Session) error {
 }
 
 // requireSessionForkAuthority is the runtime/destructive-operation fence for a persisted session.
-// Fully unbound store-only sessions remain supported, but a bound legacy session cannot touch a
-// workspace until an exact host reservation proves which generation it owns.
+// A session with no workspace passes. One bound to a workspace must name the fork generation it
+// owns, or nothing proves the workspace under that name is still its own.
 func requireSessionForkAuthority(bound session.Session) error {
 	if bound.Repository == "" && bound.Workspace == "" && bound.ForkName == "" && bound.ForkGeneration == "" {
 		return nil
 	}
 	if bound.ForkGeneration == "" {
-		return fmt.Errorf("%w; recreate the session after preserving its workspace", errLegacySessionForkUnproven)
+		return fmt.Errorf("%w: session workspace binding names no fork generation", errSessionForkUnproven)
 	}
 	return nil
 }
@@ -3029,8 +3024,8 @@ func replayPlanDiscard(op session.Operation) (PlanDiscardResult, error) {
 type DiscardRequest struct {
 	PlanOperationID string `json:"plan_operation_id"`
 
-	// RetireQuarantined retires a session the daemon quarantined at start — a legacy record with
-	// no fork ownership proof, or one whose workspace is gone — as a discarded tombstone WITHOUT
+	// RetireQuarantined retires a session the daemon quarantined at start — a damaged record, or
+	// one whose workspace is gone — as a discarded tombstone WITHOUT
 	// touching a workspace or service Coop cannot prove it owns. SessionID and ExpectedRevision
 	// name the exact record; the ordinary plan-then-discard path is refused for such sessions.
 	RetireQuarantined bool   `json:"retire_quarantined,omitempty"`
@@ -3276,8 +3271,8 @@ func validateDiscardSessionBinding(sess session.Session, plan DiscardPlan, store
 	if workspace.Repo != sess.Repository || workspace.Workspace != sess.Workspace || workspace.Name != sess.ForkName {
 		return errors.New("discard plan workspace does not match the session binding")
 	}
-	if sess.ForkGeneration == "" {
-		return errLegacySessionForkUnproven
+	if err := requireSessionForkAuthority(sess); err != nil {
+		return err
 	}
 	expected := forkspace.Identity{Name: sess.ForkName, Generation: forkspace.Generation(sess.ForkGeneration)}
 	if workspace.Fork == nil || *workspace.Fork != expected {

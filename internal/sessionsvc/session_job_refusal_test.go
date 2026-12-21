@@ -97,7 +97,7 @@ func TestVersionOneHistoricalSessionRemainsReadableButCannotExecute(t *testing.T
 	}
 }
 
-// A stored session this build no longer reads is quarantined at start, refused by name, and
+// A stored session that lacks what a run needs is quarantined at start, named in the refusal, and
 // changed in no way: no worker, its queued turn stays queued, the ordinary discard is refused, and
 // only the explicit retire_quarantined discard tombstones the record.
 func TestOldSessionRowsAreQuarantinedByNameAndLeftAlone(t *testing.T) {
@@ -133,7 +133,7 @@ func TestOldSessionRowsAreQuarantinedByNameAndLeftAlone(t *testing.T) {
 			}
 			return clearHistoricalJob(t, store, created.ID)
 		}},
-		{"removed bare mode", `was created in the removed "bare" mode`, func(t *testing.T, store *session.Store) session.Session {
+		{"removed bare mode", `has execution mode "bare"`, func(t *testing.T, store *session.Store) session.Session {
 			document, digest := removedModeJob()
 			created, err := store.CreateSession(context.Background(), "old-row", session.CreateSessionRequest{
 				JobDocument: document, JobDigest: digest, Target: "codex", Mode: "bare", OmitEnv: true, OmitMCP: true,
@@ -180,9 +180,9 @@ func TestOldSessionRowsAreQuarantinedByNameAndLeftAlone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := oldSessionRowRefusal(old); err == nil || !strings.Contains(err.Error(), tc.want) ||
-				!strings.Contains(err.Error(), old.ID) || !strings.Contains(err.Error(), "29133b0e") {
-				t.Fatalf("refusal = %v, want it to name the session, %q and the converting build", err, tc.want)
+			if err := invalidSessionRow(old); err == nil || !strings.Contains(err.Error(), tc.want) ||
+				!strings.Contains(err.Error(), old.ID) {
+				t.Fatalf("refusal = %v, want it to name the session and %q", err, tc.want)
 			}
 			if err := fixture.Start(ctx); err != nil {
 				t.Fatal(err)

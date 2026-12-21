@@ -135,7 +135,7 @@ func (s *Service) reconcileCancelOperation(ctx context.Context, op session.Opera
 		return false, err
 	}
 	if err := requireSessionForkAuthority(bound); err != nil {
-		if errors.Is(err, errLegacySessionForkUnproven) {
+		if errors.Is(err, errSessionForkUnproven) {
 			return true, nil
 		}
 		return false, err

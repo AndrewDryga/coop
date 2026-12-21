@@ -497,11 +497,7 @@ func TestEventStreamScanGivesEveryBoundSessionAChanceToPublish(t *testing.T) {
 		for index := 0; index < 101; index++ {
 			sessionRef := fmt.Sprintf("fair-session-%03d", index)
 			coopSessionID := fmt.Sprintf("coop-session-%03d", index)
-			if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(sessionRef), eventStream{
-				Version: eventStreamVersion, SessionRef: sessionRef, PlacementGeneration: 1, CoopSessionID: coopSessionID,
-			}); err != nil {
-				t.Fatal(err)
-			}
+			bindStreamUnderOrigin(t, executor, eventStream{SessionRef: sessionRef, PlacementGeneration: 1, CoopSessionID: coopSessionID})
 			api.events[coopSessionID] = []workerproto.SessionEvent{{
 				ID: "evt-1", SessionID: coopSessionID, Sequence: 1,
 				Type: "model.thought", Version: 1, OccurredAt: now,
@@ -536,11 +532,7 @@ func TestCompleteEventStreamScanDoesNotRewriteTheCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"session-a", "session-b"} {
-		if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(id), eventStream{
-			Version: eventStreamVersion, SessionRef: id, PlacementGeneration: 1, CoopSessionID: id,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		bindStreamUnderOrigin(t, executor, eventStream{SessionRef: id, PlacementGeneration: 1, CoopSessionID: id})
 		api.events[id] = []workerproto.SessionEvent{{ID: "evt-1", SessionID: id, Sequence: 1, Type: "model.thought", Version: 1, OccurredAt: now}}
 	}
 	if batches := executor.pendingEventBatches(context.Background(), maximumPollBytes); len(batches) != 2 {
@@ -561,11 +553,7 @@ func TestEventStreamScanDeadlinePreservesRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, id := range []string{"session-a", "session-b"} {
-			if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(id), eventStream{
-				Version: eventStreamVersion, SessionRef: id, PlacementGeneration: 1, CoopSessionID: id,
-			}); err != nil {
-				t.Fatal(err)
-			}
+			bindStreamUnderOrigin(t, executor, eventStream{SessionRef: id, PlacementGeneration: 1, CoopSessionID: id})
 		}
 		for index, id := range []string{"session-a", "session-b"} {
 			start := time.Now()

@@ -5,10 +5,8 @@ import (
 	"fmt"
 )
 
-// currentSchema builds a new store at SchemaVersion in one step. Columns keep the order the old
-// step-by-step migrations gave them, so a new store and a converted one have the same shape. A
-// schema change edits this and adds the step that converts the previous schema in migrate; the
-// test TestNewStoreSchemaMatchesAConvertedStore holds the two together.
+// currentSchema builds a new store at SchemaVersion in one step. A schema change edits this and
+// bumps SchemaVersion, so that a store with the previous shape is refused.
 //
 // Why some columns sit where they do: usage is columns on the turn, since each turn has exactly one
 // row of it; ACP reports cost as a cumulative session counter, so the session keeps the last one
@@ -172,15 +170,6 @@ CREATE TABLE session_owner_bindings (
 );
 `
 
-// Schema 27 indexes the lookups that ran on every janitor tick and restore: operations by method
-// and state, events by type. events_replay goes, since UNIQUE(session_id, sequence) already
-// indexes the same columns.
-const schemaV27 = `
-DROP INDEX events_replay;
-CREATE INDEX events_type ON events(type);
-CREATE INDEX operations_method_state ON operations(method, state);
-`
-
 // StoreStatus is what this build does with a session store, decided by its schema version alone.
 // Open acts on it and CheckStore only reports it, so the two cannot disagree about a store.
 type StoreStatus int
@@ -190,61 +179,48 @@ const (
 	StoreEmpty StoreStatus = iota
 	// StoreCurrent: Open uses the store as it is.
 	StoreCurrent
-	// StoreConverts: Open converts the store to SchemaVersion, and builds with an older schema
-	// cannot open it afterwards.
-	StoreConverts
-	// StoreTooOld: the store predates OldestSchemaVersion, so Open refuses it.
+	// StoreTooOld: an older build wrote the store, so Open refuses it.
 	StoreTooOld
 	// StoreTooNew: a newer build wrote the store, so Open refuses it.
 	StoreTooNew
 )
 
-// schemaWindow is the range of store schemas a build opens: it converts oldest up to current.
-type schemaWindow struct{ oldest, current int }
-
-var supportedSchemas = schemaWindow{oldest: OldestSchemaVersion, current: SchemaVersion}
-
-func (w schemaWindow) status(version int) StoreStatus {
+func storeStatus(version int) StoreStatus {
 	switch {
-	case version > w.current:
+	case version > SchemaVersion:
 		return StoreTooNew
-	case version == w.current:
+	case version == SchemaVersion:
 		return StoreCurrent
 	case version == 0:
 		return StoreEmpty
-	case version < w.oldest:
-		return StoreTooOld
 	default:
-		return StoreConverts
+		return StoreTooOld
 	}
 }
 
-// refusal is why Open refuses a store's schema, or nil when Open can use it. A too-old store is
-// told which schema converts it, keyed to the state version because untagged builds are deployed;
-// the release and commit that convert to schema 26 follow as a hint.
-func (w schemaWindow) refusal(version int) error {
-	switch status := w.status(version); {
+// schemaRefusal is why Open refuses the database at path for its schema version, or nil when
+// Open can use it.
+func schemaRefusal(path string, version int) error {
+	switch status := storeStatus(version); {
 	case version < 0:
 		return fmt.Errorf("the session database has an invalid schema version %d", version)
 	case status == StoreTooNew:
-		return fmt.Errorf("session schema %d is newer than this coop build supports (%d to %d)",
-			version, w.oldest, w.current)
+		return fmt.Errorf("session schema %d is newer than this coop build supports (%d)", version, SchemaVersion)
 	case status == StoreTooOld:
-		return fmt.Errorf("session schema %d is older than this coop build supports (%d to %d); "+
-			"open it once with a coop build that uses session schema %d and converts older stores "+
-			"(v12.1.0, or any build at or before commit 29133b0e), then upgrade, "+
-			"or start fresh with a new --state folder",
-			version, w.oldest, w.current, w.oldest)
+		return fmt.Errorf("the session database %s has schema %d, and this coop build reads only schema %d",
+			path, version, SchemaVersion)
 	}
 	return nil
 }
 
-func migrate(db *sql.DB) error {
+// migrate creates the schema in a database that has none and refuses any other version than
+// SchemaVersion. path only names the database in a refusal.
+func migrate(db *sql.DB, path string) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if err := supportedSchemas.refusal(version); err != nil {
+	if err := schemaRefusal(path, version); err != nil {
 		return err
 	}
 	if version == SchemaVersion {
@@ -256,21 +232,11 @@ func migrate(db *sql.DB) error {
 		return fmt.Errorf("begin schema migration: %w", err)
 	}
 	defer tx.Rollback()
-	switch version {
-	case 0:
-		if _, err := tx.Exec(currentSchema); err != nil {
-			return fmt.Errorf("create session schema %d: %w", SchemaVersion, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO store_identity (slot, id) VALUES (1, ?)`, randomID("store")); err != nil {
-			return fmt.Errorf("initialize session store identity: %w", err)
-		}
-	case 26:
-		if _, err := tx.Exec(schemaV27); err != nil {
-			return fmt.Errorf("convert session schema 26 to 27: %w", err)
-		}
-	default:
-		// The refusal above lets through only versions this build has a step for.
-		return fmt.Errorf("no conversion from session schema %d", version)
+	if _, err := tx.Exec(currentSchema); err != nil {
+		return fmt.Errorf("create session schema %d: %w", SchemaVersion, err)
+	}
+	if _, err := tx.Exec(`INSERT INTO store_identity (slot, id) VALUES (1, ?)`, randomID("store")); err != nil {
+		return fmt.Errorf("initialize session store identity: %w", err)
 	}
 	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
 		return fmt.Errorf("set schema version: %w", err)

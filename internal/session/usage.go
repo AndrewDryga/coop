@@ -56,8 +56,8 @@ func ReadUsageSnapshot(ctx context.Context, root string, since, until time.Time)
 	}
 	defer tx.Rollback()
 	var version int
-	// The same window Open accepts: the query below reads columns no older store is promised.
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version > SchemaVersion || version < OldestSchemaVersion {
+	// The one schema Open accepts: the query below reads columns no other schema is promised.
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != SchemaVersion {
 		return out, errors.New("retained session usage schema is unavailable")
 	}
 	rows, err := tx.QueryContext(ctx, `

@@ -4,6 +4,11 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Breaking:** a worker's session store must already be at schema 27. co:op no longer converts a schema 26 store: it refuses a store at any older schema with one sentence that names the database and both versions, and leaves it unchanged. `coop sessions check` no longer exits 3 for "will convert"; it exits 0 or 4. A worker event stream with no create origin is reported as a damaged record and is not sent, and settled create origins left directly in `create-origins/` are no longer moved into `settled/` when the worker starts. A stored session with no saved job, no network mode or another execution mode than `normal` is still quarantined, with a message that no longer names an older build. Open a store from before v15.0.0 once with a version from v15.0.0 to v18.2.0 before you upgrade; see MIGRATING.md.
+- An agent can no longer have its own message shown as a notice from co:op: the editor connection renames a message id an agent sends under the prefix co:op keeps for its notices.
+- In the desktop app, a worktree whose branch was pushed under its own name but follows the base branch shows its pull request. Creating one from such a branch is refused until the branch follows its own branch on origin.
+- In the desktop app, Review lists a new folder with more than 200 files as one row with a "List N files" button, so a checkout with tens of thousands of new files opens at once. Its files are listed, and can be staged or discarded, after you open it.
+- A record of hidden files in the older format, without the project's path, is no longer read. The next launch hides what the project's rules name and remembers from there (see `MIGRATING.md`).
 - In the desktop app, select words in an agent's message and press "Reply to selection" (or Return) to quote exactly those words above your draft in that conversation. Nothing is sent until you send it.
 - In the desktop app, two project folders with the same name are two projects: each has its own row, tasks and network records. Before, only the first was shown.
 - In the desktop app, a tool step that failed shows a red mark and a folded run of steps says how many failed; an answer the agent stopped early (a token limit, a turn limit or a refusal) says so under it.

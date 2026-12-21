@@ -589,10 +589,10 @@ stays unresolved. Missing or conflicting evidence keeps it counted.</li>
 </tbody>
 </table></div></div>
 <h3 id="upgrading-a-worker">Upgrading a worker</h3>
-<p>A new co:op build may need to convert the worker&#39;s session data when it first opens it, and the
-previous build can&#39;t read that data afterwards. Each build can perform only one upgrade step. If
-the data is older than schema 26, the build stops and says which build converts it first.
-Before replacing the worker, check its data with the new build:</p>
+<p>A co:op build reads one version of the worker&#39;s session data and converts no other. If the data
+has an older or a newer session schema, the build refuses it, names the database and both schema
+versions, and leaves the data unchanged. Before replacing the worker, check its data with the new
+build:</p>
 <ol>
 <li>
 <p>Wait for the commands the worker is carrying out, then stop the worker.</p>
@@ -623,14 +623,9 @@ own user.</p>
 <td>Start the new build</td>
 </tr>
 <tr>
-<td><code>3</code></td>
-<td>The new build will convert the data, and older builds can&#39;t open it afterwards</td>
-<td>To keep a way back, copy the stopped state directory aside, then start the new build</td>
-</tr>
-<tr>
 <td><code>4</code></td>
-<td>The data is too old for this build to convert, or was written by a newer build</td>
-<td>Restart the old build. If the data is too old, first upgrade through a build that uses the session schema given in the message, or start fresh with a new <code>--state</code> directory.</td>
+<td>The data was written by an older or a newer build that used another format</td>
+<td>Restart the old build. If the data is older, first run a build that writes the session schema this build reads (see <a href="migrating.html">Upgrading</a>), or start fresh with a new <code>--state</code> directory.</td>
 </tr>
 <tr>
 <td><code>1</code></td>
@@ -646,7 +641,7 @@ own user.</p>
 </table></div></div>
 <p>The command checks both the session database and the connector&#39;s command journal. It doesn&#39;t write
 to the state directory or create SQLite&#39;s <code>-wal</code> and <code>-shm</code> files. While checking, it holds a
-shared state lock to prevent a service from starting and converting the data. If a service is
+shared state lock to prevent a service from starting and writing to the data. If a service is
 already running against that directory, the check refuses to read it, so stop the service first.</p>
 <p>You need this extra cleanup only if the worker ran a development build from co:op&#39;s <code>main</code> branch
 between 2026-09-15 and 2026-09-23. Those builds left a <code>.service-launch.lock</code> file in each
@@ -1595,9 +1590,8 @@ A failure to start uses the code a failed turn would carry:</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>A session stored in <code>readonly</code> or <code>bare</code> mode is quarantined at startup and never runs. A new turn
-returns <code>invalid_session_state</code>. Retire its record as described under quarantine, or close and
-discard it with a co:op build at or before commit 29133b0e.</p>
+<p>A stored session whose mode isn&#39;t <code>normal</code> is quarantined at startup and never runs. A new turn
+returns <code>invalid_session_state</code>. Retire its record as described under quarantine.</p>
 <h4 id="task-binding">Task binding</h4>
 <p><code>POST /v1/sessions/{session_id}/workspace</code> writes one approved task into the session&#39;s workspace
 and binds the session to it. Send it before the first turn. The body holds <code>expected_revision</code>
@@ -2957,9 +2951,10 @@ private ACP state, and saves a record that the session was discarded.</p>
 </tbody>
 </table></div></div>
 <p>At startup, the daemon blocks sessions whose workspace ownership it can&#39;t verify. This includes
-old session records without a store-owner binding, v1 reservations, and sessions whose fork record
-or workspace is missing. It also blocks a stored session this build no longer reads: one with no
-saved job, no execution or network mode, or one created in the removed <code>readonly</code> or <code>bare</code> mode.
+session records without a store-owner binding or a fork generation, v1 reservations, and sessions
+whose fork record
+or workspace is missing. It also blocks a damaged session record: one with no saved job, no network
+mode, or an execution mode other than <code>normal</code>.
 The log identifies the session. These sessions are quarantined: you can&#39;t create or apply a discard
 plan for them because co:op can&#39;t prove it owns the workspace. You can retire the session record
 instead:</p>

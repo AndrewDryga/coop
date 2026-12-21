@@ -457,10 +457,10 @@ Before you restart or replace a worker, stop new submissions at the controller, 
 
 ### Upgrading a worker
 
-A new co:op build may need to convert the worker's session data when it first opens it, and the
-previous build can't read that data afterwards. Each build can perform only one upgrade step. If
-the data is older than schema 26, the build stops and says which build converts it first.
-Before replacing the worker, check its data with the new build:
+A co:op build reads one version of the worker's session data and converts no other. If the data
+has an older or a newer session schema, the build refuses it, names the database and both schema
+versions, and leaves the data unchanged. Before replacing the worker, check its data with the new
+build:
 
 1. Wait for the commands the worker is carrying out, then stop the worker.
 2. Run the check with the new build or image, against the worker's state directory:
@@ -476,14 +476,13 @@ Before replacing the worker, check its data with the new build:
 | Exit | Meaning | Next step |
 | --- | --- | --- |
 | `0` | The new build can use the data unchanged, or the service has initialized its storage without saving any sessions yet | Start the new build |
-| `3` | The new build will convert the data, and older builds can't open it afterwards | To keep a way back, copy the stopped state directory aside, then start the new build |
-| `4` | The data is too old for this build to convert, or was written by a newer build | Restart the old build. If the data is too old, first upgrade through a build that uses the session schema given in the message, or start fresh with a new `--state` directory. |
+| `4` | The data was written by an older or a newer build that used another format | Restart the old build. If the data is older, first run a build that writes the session schema this build reads (see [Upgrading](../MIGRATING.md)), or start fresh with a new `--state` directory. |
 | `1` | The check couldn't finish: the service is still running, the path has no session data, or some data can't be read | Fix the reported problem and check again. A directory that no service has used can't pass, even if it's empty. Check for a mistyped `--state` or a new volume. A worker that has never run has no data to check. |
 | `2` | The arguments are invalid | Fix the command |
 
 The command checks both the session database and the connector's command journal. It doesn't write
 to the state directory or create SQLite's `-wal` and `-shm` files. While checking, it holds a
-shared state lock to prevent a service from starting and converting the data. If a service is
+shared state lock to prevent a service from starting and writing to the data. If a service is
 already running against that directory, the check refuses to read it, so stop the service first.
 
 You need this extra cleanup only if the worker ran a development build from co:op's `main` branch
@@ -1258,9 +1257,8 @@ A failure to start uses the code a failed turn would carry:
 | `500 acp_process_error`, `500 acp_protocol_error` | The agent process failed. |
 | `503 session_cleanup_error` | A runtime is waiting for cleanup. |
 
-A session stored in `readonly` or `bare` mode is quarantined at startup and never runs. A new turn
-returns `invalid_session_state`. Retire its record as described under quarantine, or close and
-discard it with a co:op build at or before commit 29133b0e.
+A stored session whose mode isn't `normal` is quarantined at startup and never runs. A new turn
+returns `invalid_session_state`. Retire its record as described under quarantine.
 
 #### Task binding
 
@@ -2349,9 +2347,10 @@ A refused discard deletes nothing. None of these refusals attempted anything, so
 | `409 invalid_session_state`, `publication must finish before discarding its retained candidate` | A publication of the session's review is still running. | Wait until the publication finishes, then discard again under a new idempotency key. A new plan doesn't help, and the same plan still works if the workspace hasn't changed. |
 
 At startup, the daemon blocks sessions whose workspace ownership it can't verify. This includes
-old session records without a store-owner binding, v1 reservations, and sessions whose fork record
-or workspace is missing. It also blocks a stored session this build no longer reads: one with no
-saved job, no execution or network mode, or one created in the removed `readonly` or `bare` mode.
+session records without a store-owner binding or a fork generation, v1 reservations, and sessions
+whose fork record
+or workspace is missing. It also blocks a damaged session record: one with no saved job, no network
+mode, or an execution mode other than `normal`.
 The log identifies the session. These sessions are quarantined: you can't create or apply a discard
 plan for them because co:op can't prove it owns the workspace. You can retire the session record
 instead:

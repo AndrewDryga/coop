@@ -3,7 +3,7 @@ name: worker-connector
 description: the outbound worker journals every controller command before it runs, resends results until acknowledged, streams large API bodies under the same command identity, and never falls back to local execution
 subsystem: worker
 sources: [internal/session/quiescence.go, internal/cli/session_connect.go, internal/cli/session_cmd.go, internal/workerconnector/connector.go, internal/workerconnector/first_download_waits.go, internal/workerconnector/executor.go, internal/workerconnector/bodies.go, internal/workerconnector/journal.go, internal/workerconnector/receipt_page.go, internal/workerconnector/create_origins.go, internal/workerconnector/create_origin_retries.go, internal/workerconnector/acknowledged_results.go, internal/workerconnector/discarded_create.go, internal/workerconnector/http_transport.go, internal/workerconnector/identity.go, internal/workerconnector/redirect_test.go, internal/workerconnector/event_streams.go, internal/workerconnector/unixapi.go, internal/workerconnector/capabilities.go, internal/workerproto/protocol.go, internal/workerproto/job.go, internal/workerproto/checkpoint_manifest.go, internal/sessionsvc/checkpoint.go, internal/sessionsvc/checkpoint_repository.go, internal/sessionsvc/checkpoint_restore.go, internal/sessionsvc/checkpoint_storage.go, internal/workerconnector/temporary.go, internal/sessionsvc/http.go, internal/sessionsvc/review.go, internal/sessionsvc/worker_connector_test.go, docs/session-api.md, internal/workerconnector/storage.go, internal/workerproto/session_evidence.go, internal/sessionsvc/evidence.go, internal/sessionsvc/capacity.go, internal/sessionsvc/activity.go, internal/box/controller_runtime.go, .agent/kb/controller-project-runtime.md, internal/workerconnector/activity_narration.go, internal/workerconnector/job_sources.go]
-updated: 2026-11-21
+updated: 2026-12-20
 ---
 
 `coop sessions connect --controller <https-url> --token-file <path>` connects this machine to a fleet controller. Its
@@ -170,19 +170,19 @@ The traps the code does not make obvious:
   HTTP status and body. Review reconciliation reads the saved operation and dossier explicitly;
   the connector no longer makes hidden per-method follow-up calls.
 - **Generation markers outlive activity.** Bound/failed origins prevent old receipts from resurrecting
-  a discarded or superseded stream. Legacy v1 streams remain readable; an acknowledged terminal
-  legacy stream stays dormant if it is the only generation floor. Short metadata transitions use a
+  a discarded or superseded stream. A stream is authorized only by a bound origin of its own
+  generation and session: one with no origin is reported as a damaged record and is neither
+  narrated, published nor acknowledged. Short metadata transitions use a
   nonblocking journal lock; network lookups happen outside it and recheck origin identity when binding.
   A corrupt origin suppresses its corresponding stream
-  and reports an error while healthy siblings continue; it never enables legacy fallback.
+  and reports an error while healthy siblings continue.
   Because they are watermarks, settled origins are never deleted. They move into
   `create-origins/settled/`, which no poll lists: the scan lists pending origins and event streams
   and looks up a stream's settled origin by name (stat, then memory while its inode, size and mtime
   are unchanged, `readSettledCreateOrigin`). Every guard reads through `loadCreateOrigin`, which
-  checks both folders (higher generation governs; at the same generation the settled one). Opening
-  the journal moves settled origins left in the flat folder by rename, so it is crash-safe and
-  idempotent. A coop build from before this layout never looks in `settled/` and would miss every
-  settled watermark, so a worker must not go back to one.
+  checks both folders (higher generation governs; at the same generation the settled one). Settling
+  writes the settled file, then removes the pending one; opening the journal removes a pending file
+  a crash left beside the settled record that governs it (`removeSettledPendingOrigins`).
 - **Checkpoints preserve complete custody.** V2 streams raw typed Git objects and LFS payloads,
   including intermediate new history, plus the final tracked tree, untracked files and task state.
   Git object selection explicitly subtracts both the authorized base commit and its tree closure:
@@ -345,3 +345,4 @@ The traps the code does not make obvious:
 - 2026-10-29 - distinguish dormant uncertain discard receipts from executing cleanup; the operation lock proves inactivity without claiming its result.
 
 - 2026-11-21 - an untrusted controller certificate refused by macOS's verifier with an untyped error gets the `--ca-file` block too; a bundle whose own bytes break the checkpoint contract answers restore `400 invalid_request`.
+- 2026-12-20 — a stream with no create origin is a damaged record, not a generation floor; opening the journal no longer moves settled origins out of `create-origins/`, it only removes a pending file its settled record governs.

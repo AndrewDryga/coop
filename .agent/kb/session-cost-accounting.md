@@ -3,7 +3,7 @@ name: session-cost-accounting
 description: logical-turn cost accumulates explicit native-session counter deltas across attempts and provider epochs
 subsystem: session
 sources: [internal/session/store.go, internal/session/turn_usage.go, internal/session/cost_test.go, internal/sessionsvc/acp.go, internal/sessionsvc/service.go, internal/sessionsvc/cost_test.go]
-updated: 2026-11-18
+updated: 2026-12-20
 ---
 
 `Turn.Usage.CostUSD` is accumulated logical-turn spend, including pending validation.
@@ -20,12 +20,13 @@ error prevents generic cancellation/failure from falsely closing the turn. Reser
 requests are replayed unchanged; accumulated cost is never resubmitted as a raw native counter.
 
 Schema 26 normalized retained pending raw counters using the original baseline and reset-event
-ordering. That conversion is gone: a store below schema 26 is refused by name (build at or before
-29133b0e converts it), and a new store is created at the current schema with no costs to convert. Historical
+ordering. That conversion is gone: a store at any other schema than the current one is refused,
+and a new store is created at the current schema with no costs to convert. Historical
 operation receipts stay unchanged: missing or overwritten provider observations cannot be
 reconstructed.
 
 ## Changelog
+- 2026-12-20 — a store below the current schema gets the plain refusal; no older build is named.
 - 2026-11-18 — a new store is created from one current schema, not a migration ladder (task 2026-10-15-collapse-the-session-database-migrations-into-on).
 - 2026-11-04 — removed the schema 26 cost backfill (`cost_migration.go`); the schema floor is 26 (task 2026-11-04-drop-the-old-session-store-row-readers).
 - 2026-10-28 — recorded transactional attempt accounting, native epoch changes, persistence-failure settlement and conservative schema 26 migration; checked real SQLite and ACP regressions.

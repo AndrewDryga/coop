@@ -1168,7 +1168,7 @@ func TestLegacySessionForkAuthorityRejectsSameNameReplacement(t *testing.T) {
 	defer service.Stop()
 	sess, identity := createLegacyBoundSession(t, service, repo, "legacy-replaced", "legacy-session", "foreign-session")
 
-	if _, err := service.ensureSessionForkAuthority(context.Background(), sess); !errors.Is(err, errLegacySessionForkUnproven) {
+	if _, err := service.ensureSessionForkAuthority(context.Background(), sess); !errors.Is(err, errSessionForkUnproven) {
 		t.Fatalf("legacy replacement authority error = %v", err)
 	}
 	persisted, err := service.Store().GetSession(context.Background(), sess.ID)
@@ -1190,7 +1190,7 @@ func TestLegacySessionForkAuthorityDoesNotRelabelExactReservation(t *testing.T) 
 	defer service.Stop()
 	sess, identity := createLegacyBoundSession(t, service, repo, "legacy-exact", "legacy-session", "legacy-session")
 
-	if _, err := service.ensureSessionForkAuthority(context.Background(), sess); !errors.Is(err, errLegacySessionForkUnproven) {
+	if _, err := service.ensureSessionForkAuthority(context.Background(), sess); !errors.Is(err, errSessionForkUnproven) {
 		t.Fatalf("legacy authority error = %v", err)
 	}
 	persisted, err := service.Store().GetSession(context.Background(), sess.ID)
@@ -1404,7 +1404,7 @@ func TestSessionServiceStartupQuarantinesUnprovenLegacySession(t *testing.T) {
 			return err
 		},
 	} {
-		detail := "legacy remote session"
+		detail := "names no fork generation"
 		if name == "close" {
 			detail = "no active or queued turns"
 		}

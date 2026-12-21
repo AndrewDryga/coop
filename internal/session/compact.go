@@ -70,7 +70,7 @@ func (s *Store) compactTurnOperationResults(ctx context.Context, backupPath stri
 	if err != nil {
 		return TurnOperationCompactionResult{}, err
 	}
-	sourceVersion, err := schemaVersion(s.db)
+	sourceVersion, err := schemaVersion(s.db, databasePath)
 	if err != nil {
 		return TurnOperationCompactionResult{}, err
 	}
@@ -91,7 +91,7 @@ func (s *Store) compactTurnOperationResults(ctx context.Context, backupPath stri
 	if err := verifyWALMode(s.db); err != nil {
 		return result, fmt.Errorf("backup retained at %s, but prepare session database: %w", backupPath, err)
 	}
-	if err := migrate(s.db); err != nil {
+	if err := migrate(s.db, databasePath); err != nil {
 		return result, fmt.Errorf("backup retained at %s, but migrate session database: %w", backupPath, err)
 	}
 	if err := s.rewriteLegacyTurnOperationResults(ctx, &result); err != nil {
@@ -365,13 +365,13 @@ func verifySQLiteDatabase(path string, wantVersion int) error {
 	return nil
 }
 
-func schemaVersion(db *sql.DB) (int, error) {
+func schemaVersion(db *sql.DB, path string) (int, error) {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return 0, fmt.Errorf("read session database schema version: %w", err)
 	}
 	// Refuse before the backup is made, with the same answer Open would give.
-	if err := supportedSchemas.refusal(version); err != nil {
+	if err := schemaRefusal(path, version); err != nil {
 		return 0, err
 	}
 	return version, nil

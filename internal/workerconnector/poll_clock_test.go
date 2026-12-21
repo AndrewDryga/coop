@@ -45,9 +45,7 @@ func TestPollClockIsFreshAfterSlowHelloOrActivityWithoutResamplingCapacity(t *te
 				t.Fatal(err)
 			}
 			if !fixture.slowHello {
-				if err := executor.journal.bindEventStream(createCommand(now.Add(time.Hour)), "coop-session-1"); err != nil {
-					t.Fatal(err)
-				}
+				bindStreamUnderOrigin(t, executor, eventStream{SessionRef: createCommand(now).SessionRef, PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 			}
 			measuring := false
 			helloCalls, polls := 0, 0

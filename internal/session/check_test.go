@@ -17,52 +17,20 @@ import (
 	"testing"
 )
 
-// Every schema below the oldest one is refused, never converted; the ones from it up to the current
-// one convert, and a store at the current schema is used as it is.
-func TestSupportedSchemasRefuseEveryHistoricalStore(t *testing.T) {
-	for version := 1; version < OldestSchemaVersion; version++ {
-		if got := supportedSchemas.status(version); got != StoreTooOld {
+// Every schema below the current one is refused, never converted; a store at the current schema is
+// used as it is.
+func TestStoreStatusRefusesEveryOtherSchema(t *testing.T) {
+	for version := 1; version < SchemaVersion; version++ {
+		if got := storeStatus(version); got != StoreTooOld {
 			t.Errorf("schema %d status = %v, want StoreTooOld", version, got)
 		}
 	}
-	for version := OldestSchemaVersion; version < SchemaVersion; version++ {
-		if got := supportedSchemas.status(version); got != StoreConverts {
-			t.Errorf("schema %d status = %v, want StoreConverts", version, got)
-		}
-	}
 	for version, want := range map[int]StoreStatus{0: StoreEmpty, SchemaVersion: StoreCurrent, SchemaVersion + 1: StoreTooNew} {
-		if got := supportedSchemas.status(version); got != want {
+		if got := storeStatus(version); got != want {
 			t.Errorf("schema %d status = %v, want %v", version, got, want)
 		}
-	}
-}
-
-// Once a waypoint is set, the refusal names the schema whose builds convert the store, because
-// the state version, not a release tag, is what an untagged deployment can be checked against.
-func TestSchemaWindowRefusesOutsideItAndNamesTheConvertingSchema(t *testing.T) {
-	window := schemaWindow{oldest: 25, current: 26}
-	cases := []struct {
-		version int
-		status  StoreStatus
-		refusal string
-	}{
-		{0, StoreEmpty, ""},
-		{24, StoreTooOld, "session schema 24 is older than this coop build supports (25 to 26); " +
-			"open it once with a coop build that uses session schema 25 and converts older stores (v12.1.0, or any build at or before commit 29133b0e), then upgrade, or start fresh with a new --state folder"},
-		{25, StoreConverts, ""},
-		{26, StoreCurrent, ""},
-		{27, StoreTooNew, "session schema 27 is newer than this coop build supports (25 to 26)"},
-	}
-	for _, tc := range cases {
-		if got := window.status(tc.version); got != tc.status {
-			t.Errorf("schema %d status = %v, want %v", tc.version, got, tc.status)
-		}
-		got := ""
-		if err := window.refusal(tc.version); err != nil {
-			got = err.Error()
-		}
-		if got != tc.refusal {
-			t.Errorf("schema %d refusal = %q, want %q", tc.version, got, tc.refusal)
+		if refused := schemaRefusal("/state/session.sqlite", version) != nil; refused != (want == StoreTooNew) {
+			t.Errorf("schema %d refused = %v", version, refused)
 		}
 	}
 }
@@ -73,7 +41,6 @@ func TestCheckStoreReportsWithoutWriting(t *testing.T) {
 	cases := []struct {
 		name    string
 		prepare func(t *testing.T, root string)
-		window  schemaWindow
 		status  StoreStatus
 		version int
 	}{
@@ -83,41 +50,34 @@ func TestCheckStoreReportsWithoutWriting(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(root, lockName), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, supportedSchemas, StoreEmpty, 0},
-		{"current", func(t *testing.T, root string) { createStore(t, root) }, supportedSchemas, StoreCurrent, SchemaVersion},
-		{"converts", func(t *testing.T, root string) {
-			stoppedHistoricalStore(t, root, SchemaVersion-1)
-		}, supportedSchemas, StoreConverts, SchemaVersion - 1},
-		{"refused by this build", func(t *testing.T, root string) {
-			stoppedHistoricalStore(t, root, OldestSchemaVersion-1)
-		}, supportedSchemas, StoreTooOld, OldestSchemaVersion - 1},
+		}, StoreEmpty, 0},
+		{"current", func(t *testing.T, root string) { createStore(t, root) }, StoreCurrent, SchemaVersion},
 		{"too old", func(t *testing.T, root string) {
-			stoppedHistoricalStore(t, root, 24)
-		}, schemaWindow{oldest: 25, current: 26}, StoreTooOld, 24},
+			stoppedStoreAtSchema(t, root, SchemaVersion-1)
+		}, StoreTooOld, SchemaVersion - 1},
 		{"too new", func(t *testing.T, root string) {
-			createStore(t, root)
-			setUserVersion(t, filepath.Join(root, databaseName), SchemaVersion+1)
-		}, supportedSchemas, StoreTooNew, SchemaVersion + 1},
+			stoppedStoreAtSchema(t, root, SchemaVersion+1)
+		}, StoreTooNew, SchemaVersion + 1},
 		// A service that did not stop cleanly leaves committed pages in the log: here the main
-		// file still says the old schema, and only the log knows the store was converted.
+		// file says another schema, and only the log knows the current one.
 		{"crash leftovers", func(t *testing.T, root string) {
-			copyLiveStore(t, convertingStore(t), root, true)
+			copyLiveStore(t, storeWithUncheckpointedLog(t), root, true)
 			if got := immutableUserVersion(t, filepath.Join(root, databaseName)); got != SchemaVersion-1 {
-				t.Fatalf("fixture main file schema = %d, want %d left behind by the conversion", got, SchemaVersion-1)
+				t.Fatalf("fixture main file schema = %d, want %d left in the main file", got, SchemaVersion-1)
 			}
-		}, supportedSchemas, StoreCurrent, SchemaVersion},
+		}, StoreCurrent, SchemaVersion},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "state")
 			tc.prepare(t, root)
 			before := stateSnapshot(t, root)
-			check, err := checkStore(root, tc.window)
+			check, err := CheckStore(root)
 			assertSameSnapshot(t, before, stateSnapshot(t, root))
 			if err != nil || check.Status != tc.status || check.Version != tc.version {
 				t.Fatalf("check = %+v, %v; want status %v at schema %d", check, err, tc.status, tc.version)
 			}
-			if want := tc.window.refusal(tc.version); fmt.Sprint(check.Refusal) != fmt.Sprint(want) {
+			if want := schemaRefusal(filepath.Join(root, databaseName), tc.version); fmt.Sprint(check.Refusal) != fmt.Sprint(want) {
 				t.Fatalf("refusal = %v, want %v", check.Refusal, want)
 			}
 		})
@@ -126,15 +86,16 @@ func TestCheckStoreReportsWithoutWriting(t *testing.T) {
 
 // The refusal the check reports is the exact error a service start would hit.
 func TestCheckStoreRefusalIsWhatOpenReturns(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "state")
-	createStore(t, root)
-	setUserVersion(t, filepath.Join(root, databaseName), SchemaVersion+1)
-	check, err := CheckStore(root)
-	if err != nil || check.Refusal == nil {
-		t.Fatalf("check = %+v, %v; want a refusal", check, err)
-	}
-	if _, err := Open(root); err == nil || err.Error() != check.Refusal.Error() {
-		t.Fatalf("Open error = %v, check refusal = %v", err, check.Refusal)
+	for _, version := range []int{SchemaVersion - 1, SchemaVersion + 1} {
+		root := filepath.Join(t.TempDir(), "state")
+		stoppedStoreAtSchema(t, root, version)
+		check, err := CheckStore(root)
+		if err != nil || check.Refusal == nil {
+			t.Fatalf("schema %d check = %+v, %v; want a refusal", version, check, err)
+		}
+		if _, err := Open(root); err == nil || err.Error() != check.Refusal.Error() {
+			t.Fatalf("schema %d Open error = %v, check refusal = %v", version, err, check.Refusal)
+		}
 	}
 }
 
@@ -151,7 +112,7 @@ func TestCheckStoreFailsWithoutWriting(t *testing.T) {
 		{"never used", func(t *testing.T, root string) func() { mkdirPrivate(t, root); return nil }, ErrNoSessionData.Error()},
 		// SQLite opens a FIFO in place of the -shm index in blocking mode: the check would hang.
 		{"index is a FIFO", func(t *testing.T, root string) func() {
-			copyLiveStore(t, convertingStore(t), root, false)
+			copyLiveStore(t, storeWithUncheckpointedLog(t), root, false)
 			if err := syscall.Mkfifo(filepath.Join(root, databaseName+"-shm"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -165,7 +126,7 @@ func TestCheckStoreFailsWithoutWriting(t *testing.T) {
 			return func() { _ = store.Close() }
 		}, ErrStoreInUse.Error()},
 		{"log without its index", func(t *testing.T, root string) func() {
-			copyLiveStore(t, convertingStore(t), root, false)
+			copyLiveStore(t, storeWithUncheckpointedLog(t), root, false)
 			return nil
 		}, "the session service did not stop cleanly"},
 		{"symlinked state root", func(t *testing.T, root string) func() {
@@ -261,14 +222,14 @@ func createStore(t *testing.T, root string) {
 	}
 }
 
-// stoppedHistoricalStore leaves a store at an older schema the way its stopped service did: in
-// write-ahead-log mode, with the log checkpointed and removed by the clean close.
-func stoppedHistoricalStore(t *testing.T, root string, version int) {
+// stoppedStoreAtSchema leaves a store that says another schema version the way a stopped service
+// does: in write-ahead-log mode, with the log checkpointed and removed by the clean close. Open
+// and the check decide by the version alone, so the tables are the current ones.
+func stoppedStoreAtSchema(t *testing.T, root string, version int) {
 	t.Helper()
-	mkdirPrivate(t, root)
+	createStore(t, root)
 	path := filepath.Join(root, databaseName)
-	buildLegacyDatabase(t, path, version)
-	execAndClose(t, path, "PRAGMA journal_mode = WAL")
+	setUserVersion(t, path, version)
 	if _, err := os.Lstat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a clean close left the log behind: %v", err)
 	}
@@ -293,10 +254,10 @@ func execAndClose(t *testing.T, path, statement string) {
 	}
 }
 
-// convertingStore leaves a store whose write-ahead log is newer than its main file: the main file
-// says one schema behind and only the log knows the current one, as after a crash. The returned
-// root stays live until the test ends.
-func convertingStore(t *testing.T) string {
+// storeWithUncheckpointedLog leaves a store whose write-ahead log is newer than its main file: the
+// main file says one schema behind and only the log knows the current one, as after a crash. The
+// returned root stays live until the test ends.
+func storeWithUncheckpointedLog(t *testing.T) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "live")
 	createStore(t, root)

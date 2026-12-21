@@ -149,15 +149,6 @@ func (j *journal) acknowledgeEventsLocked(acknowledgements []workerproto.EventAc
 		}
 		stream.AcknowledgedSequence = acknowledgement.Sequence
 		if stream.TerminalSequence > 0 && acknowledgement.Sequence >= stream.TerminalSequence {
-			origin, err := j.loadCreateOrigin(stream.SessionRef)
-			if errors.Is(err, os.ErrNotExist) || (err == nil && origin.PlacementGeneration < stream.PlacementGeneration) {
-				// A legacy stream is still the only proof of this generation. Keep its
-				// acknowledged terminal cursor as a dormant floor instead of inventing an origin.
-				if err := j.writeEventStream(path, stream); err != nil {
-					return err
-				}
-				continue
-			}
 			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove terminal worker event stream: %w", err)
 			}

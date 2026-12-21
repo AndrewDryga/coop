@@ -2822,8 +2822,7 @@ EXIT STATUS
   1  the check could not finish: the service is still running, there is no
      session data at the path, or some data can't be read
   2  invalid arguments
-  3  this build would convert the data; older builds can't open it afterwards
-  4  this build can't use the data: it is too old or too new
+  4  this build can't use the data: it is from an older or a newer coop build
 
 DEFAULT SESSION DATA
   ~/.local/state/coop/sessions

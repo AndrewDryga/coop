@@ -82,7 +82,7 @@ func openJournal(dir string) (*journal, error) {
 		return nil, fmt.Errorf("protect worker event stream directory: %w", err)
 	}
 	j := &journal{dir: commands, streams: streams, origins: origins, settled: settled}
-	if err := j.moveSettledCreateOrigins(); err != nil {
+	if err := j.removeSettledPendingOrigins(); err != nil {
 		return nil, err
 	}
 	return j, nil

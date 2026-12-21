@@ -69,6 +69,22 @@ func replaceCreateOrigin(t *testing.T, j *journal, origin createOrigin) string {
 	return settled
 }
 
+// bindStreamUnderOrigin writes a stream the way a finished create leaves it: beside the bound
+// origin that authorizes it.
+func bindStreamUnderOrigin(t *testing.T, executor *Executor, stream eventStream) {
+	t.Helper()
+	stream.Version = eventStreamVersion
+	replaceCreateOrigin(t, executor.journal, createOrigin{
+		Version: createOriginVersion, WorkerID: executor.workerID, SessionRef: stream.SessionRef,
+		PlacementGeneration: stream.PlacementGeneration, CommandID: "create:" + stream.SessionRef,
+		CommandDigest: strings.Repeat("a", 64), OperationKey: "key:" + stream.SessionRef,
+		OperationID: "operation:" + stream.SessionRef, State: "bound", CoopSessionID: stream.CoopSessionID,
+	})
+	if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(stream.SessionRef), stream); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func originReceipt(t *testing.T, executor *Executor, command workerproto.Command, resource string) journalEntry {
 	t.Helper()
 	entry, err := executor.journal.begin(command)
@@ -99,9 +115,7 @@ func TestMissingCreateOriginWaitsWithoutRewritingCustodyOrStarvingActivity(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := executor.journal.bindEventStream(workerproto.Command{SessionRef: "healthy", PlacementGeneration: 1}, "coop-session-1"); err != nil {
-		t.Fatal(err)
-	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "healthy", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 	lookups := 0
 	api.lookup = func(context.Context, Request) (json.RawMessage, error) {
 		lookups++
@@ -346,47 +360,53 @@ func TestCreateOriginsFenceGenerationsAndNeverResurrectDiscardedStreams(t *testi
 	}
 }
 
-func TestLegacyTerminalStreamRetainsItsGenerationWithoutInventingAnOrigin(t *testing.T) {
+// A stream no origin authorizes is a damaged record: it is reported, never narrated, published or
+// acknowledged, and it stays on disk as it is. So is a stream above its origin's generation.
+func TestStreamWithoutItsCreateOriginIsRefused(t *testing.T) {
 	for _, lowerOrigin := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lower-origin-%t", lowerOrigin), func(t *testing.T) {
-			executor, _, command := newOriginFixture(t)
-			if lowerOrigin {
-				if _, err := executor.Execute(context.Background(), command); err != nil {
-					t.Fatal(err)
-				}
-			}
+			executor, api, command := newOriginFixture(t)
 			stream := eventStream{Version: eventStreamVersion, SessionRef: command.SessionRef, PlacementGeneration: 2, CoopSessionID: "coop-session-1", LastPublishedSequence: 1, TerminalSequence: 1}
-			if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(command.SessionRef), stream); err != nil {
-				t.Fatal(err)
-			}
-			if err := executor.journal.acknowledgeEvents([]workerproto.EventAcknowledgement{{SessionRef: command.SessionRef, PlacementGeneration: 2, Sequence: 1}}); err != nil {
-				t.Fatal(err)
-			}
-			var entry journalEntry
 			if lowerOrigin {
-				var err error
-				entry, err = executor.journal.read(executor.journal.path(command.CommandID))
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				entry = originReceipt(t, executor, command, `{"session":{"id":"older-session"}}`)
+				bindStreamUnderOrigin(t, executor, eventStream{SessionRef: command.SessionRef, PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 			}
-			if err := executor.journal.preserveCreateOrigin(entry); err != nil {
+			path := executor.journal.eventStreamPath(command.SessionRef)
+			if err := executor.journal.writeEventStream(path, stream); err != nil {
 				t.Fatal(err)
 			}
-			kept, err := executor.journal.readEventStream(executor.journal.eventStreamPath(command.SessionRef))
-			if err != nil || kept.PlacementGeneration != 2 || kept.AcknowledgedSequence != 1 {
-				t.Fatalf("legacy floor lost: %+v, %v", kept, err)
+			bindStreamUnderOrigin(t, executor, eventStream{SessionRef: "healthy", PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if batches, err := executor.collectActivity(context.Background(), maximumPollBytes); err != nil || len(batches) != 0 {
-				t.Fatalf("dormant legacy floor was polled: %v, %v", batches, err)
+			batches, err := executor.collectActivity(context.Background(), maximumPollBytes)
+			if len(batches) != 1 || batches[0].SessionRef != "healthy" {
+				t.Fatalf("batches = %+v, %v; want only the healthy stream", batches, err)
+			}
+			if !lowerOrigin && (err == nil || !strings.Contains(err.Error(), "worker event stream has no create origin")) {
+				t.Fatalf("a stream with no origin was not reported: %v", err)
+			}
+			for _, request := range api.requests {
+				if strings.Contains(request.Path, "/events") && !strings.Contains(request.Path, "coop-session-1") {
+					t.Fatalf("unexpected event read: %s", request.Path)
+				}
+			}
+			if err := executor.journal.publishEventStream(stream, 2, 0); err == nil {
+				t.Fatal("a stream with no origin of its generation was published")
+			}
+			if err := executor.journal.acknowledgeEvents([]workerproto.EventAcknowledgement{{SessionRef: command.SessionRef, PlacementGeneration: 2, Sequence: 1}}); err == nil {
+				t.Fatal("a stream with no origin of its generation was acknowledged")
+			}
+			if after, err := os.ReadFile(path); err != nil || string(after) != string(before) {
+				t.Fatalf("the refused stream changed: %v", err)
 			}
 		})
 	}
 }
 
-func TestLegacyCreateReceiptMigratesBeforeAcknowledgementWithoutResettingCursors(t *testing.T) {
+// A create receipt that arrives when its session's stream already exists binds that exact stream
+// and keeps its cursors.
+func TestCreateReceiptBindsAnExistingStreamWithoutResettingCursors(t *testing.T) {
 	executor, _, command := newOriginFixture(t)
 	originReceipt(t, executor, command, `{"session":{"id":"coop-session-1"}}`)
 	stream := eventStream{Version: eventStreamVersion, SessionRef: command.SessionRef, PlacementGeneration: 1,
@@ -399,14 +419,14 @@ func TestLegacyCreateReceiptMigratesBeforeAcknowledgementWithoutResettingCursors
 	}
 	origin, err := executor.journal.loadCreateOrigin(command.SessionRef)
 	if err != nil || origin.State != "bound" || origin.CoopSessionID != stream.CoopSessionID {
-		t.Fatalf("legacy origin was not preserved: %+v, %v", origin, err)
+		t.Fatalf("origin was not preserved: %+v, %v", origin, err)
 	}
 	current, err := executor.journal.readEventStream(executor.journal.eventStreamPath(command.SessionRef))
 	if err != nil || current != stream {
-		t.Fatalf("legacy cursors changed: %+v, %v", current, err)
+		t.Fatalf("stream cursors changed: %+v, %v", current, err)
 	}
 	if _, err := os.Stat(executor.journal.path(command.CommandID)); !os.IsNotExist(err) {
-		t.Fatal("migrated receipt was not acknowledged")
+		t.Fatal("the receipt was not acknowledged")
 	}
 }
 
@@ -418,9 +438,7 @@ func TestActivityQuarantinesCorruptOriginAndScansPastSlowLookups(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, ref := range []string{"b-corrupt", "c-healthy"} {
-			if err := executor.journal.bindEventStream(workerproto.Command{SessionRef: ref, PlacementGeneration: 1}, "coop-session-1"); err != nil {
-				t.Fatal(err)
-			}
+			bindStreamUnderOrigin(t, executor, eventStream{SessionRef: ref, PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 		}
 		if err := os.WriteFile(executor.journal.createOriginPath("b-corrupt"), []byte("broken"), 0o600); err != nil {
 			t.Fatal(err)
@@ -556,7 +574,7 @@ func TestPollOpensNoSettledCreateOrigin(t *testing.T) {
 		}
 		return origin
 	}
-	// The layout before settled/: every origin in create-origins/. Three sessions are still live.
+	// Two hundred settled sessions whose streams are gone, and three that are still live.
 	var live []string
 	for index := range 203 {
 		origin := settledOrigin(index, "failed")
@@ -569,9 +587,7 @@ func TestPollOpensNoSettledCreateOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := executor.journal.writeActivityRecord(executor.journal.createOriginPath(origin.SessionRef), origin); err != nil {
-			t.Fatal(err)
-		}
+		replaceCreateOrigin(t, executor.journal, origin)
 	}
 	if _, err := executor.Execute(context.Background(), command); err != nil {
 		t.Fatal(err)
@@ -636,10 +652,10 @@ func TestPollOpensNoSettledCreateOrigin(t *testing.T) {
 	}
 }
 
-// The move from the flat layout runs at every start and must survive a crash at any point: a
-// record is renamed, never copied, so it is in one folder or the other, and a pending file a crash
-// left beside its settled twin goes. A second start changes nothing.
-func TestOpeningAJournalMovesSettledOriginsOnceAndSafely(t *testing.T) {
+// A crash while settling leaves the pending file beside its settled record. Opening the journal
+// removes exactly that file: a pending create alone, one of a newer generation and a file that
+// can't be read all stay. A second start changes nothing.
+func TestOpeningAJournalRemovesPendingOriginsTheirSettledRecordGoverns(t *testing.T) {
 	dir := t.TempDir()
 	journal, err := openJournal(dir)
 	if err != nil {
@@ -662,22 +678,16 @@ func TestOpeningAJournalMovesSettledOriginsOnceAndSafely(t *testing.T) {
 		before, after layout
 		governs       createOrigin
 	}{
-		"flat-settled": {layout{pending: at(origin("flat-settled", 1, "failed"))},
-			layout{settled: at(origin("flat-settled", 1, "failed"))}, origin("flat-settled", 1, "failed")},
-		"flat-pending": {layout{pending: at(origin("flat-pending", 1, "pending"))},
-			layout{pending: at(origin("flat-pending", 1, "pending"))}, origin("flat-pending", 1, "pending")},
+		"pending-alone": {layout{pending: at(origin("pending-alone", 1, "pending"))},
+			layout{pending: at(origin("pending-alone", 1, "pending"))}, origin("pending-alone", 1, "pending")},
+		"settled-alone": {layout{settled: at(origin("settled-alone", 1, "failed"))},
+			layout{settled: at(origin("settled-alone", 1, "failed"))}, origin("settled-alone", 1, "failed")},
 		"crash-while-settling": {layout{pending: at(origin("crash-while-settling", 2, "pending")), settled: at(origin("crash-while-settling", 2, "bound"))},
 			layout{settled: at(origin("crash-while-settling", 2, "bound"))}, origin("crash-while-settling", 2, "bound")},
-		"in-both": {layout{pending: at(origin("in-both", 1, "bound")), settled: at(origin("in-both", 1, "bound"))},
-			layout{settled: at(origin("in-both", 1, "bound"))}, origin("in-both", 1, "bound")},
+		"older-pending": {layout{pending: at(origin("older-pending", 1, "pending")), settled: at(origin("older-pending", 2, "bound"))},
+			layout{settled: at(origin("older-pending", 2, "bound"))}, origin("older-pending", 2, "bound")},
 		"newer-pending": {layout{pending: at(origin("newer-pending", 3, "pending")), settled: at(origin("newer-pending", 2, "failed"))},
 			layout{pending: at(origin("newer-pending", 3, "pending")), settled: at(origin("newer-pending", 2, "failed"))}, origin("newer-pending", 3, "pending")},
-		"newer-flat-settled": {layout{pending: at(origin("newer-flat-settled", 3, "bound")), settled: at(origin("newer-flat-settled", 2, "failed"))},
-			layout{settled: at(origin("newer-flat-settled", 3, "bound"))}, origin("newer-flat-settled", 3, "bound")},
-		"older-flat-settled": {layout{pending: at(origin("older-flat-settled", 1, "failed")), settled: at(origin("older-flat-settled", 2, "bound"))},
-			layout{settled: at(origin("older-flat-settled", 2, "bound"))}, origin("older-flat-settled", 2, "bound")},
-		"same-generation-conflict": {layout{pending: at(origin("same-generation-conflict", 2, "failed")), settled: at(origin("same-generation-conflict", 2, "bound"))},
-			layout{pending: at(origin("same-generation-conflict", 2, "failed")), settled: at(origin("same-generation-conflict", 2, "bound"))}, origin("same-generation-conflict", 2, "bound")},
 	}
 	for _, c := range cases {
 		ref := c.governs.SessionRef
@@ -721,7 +731,7 @@ func TestOpeningAJournalMovesSettledOriginsOnceAndSafely(t *testing.T) {
 			}
 		}
 		if _, err := os.Stat(damaged); err != nil {
-			t.Fatalf("start %d moved or removed a damaged origin: %v", start, err)
+			t.Fatalf("start %d removed a damaged origin: %v", start, err)
 		}
 	}
 }

@@ -40,9 +40,7 @@ func TestAcknowledgedConflictYieldsToActivityWithoutLosingCustody(t *testing.T) 
 	}
 	healthy := conflict
 	healthy.SessionRef = "healthy-session"
-	if err := executor.journal.bindEventStream(healthy, "coop-session-1"); err != nil {
-		t.Fatal(err)
-	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: healthy.SessionRef, PlacementGeneration: healthy.PlacementGeneration, CoopSessionID: "coop-session-1"})
 	connector := connect()
 	if err := connector.PollOnce(context.Background()); err == nil {
 		t.Fatal("unresolved custody must be reported")
@@ -216,9 +214,7 @@ func TestAcknowledgedRepairsMakeOneLookupAfterCommandsAndEventACKs(t *testing.T)
 	healthy.Payload = apiPayload("GET", "/v1/sessions/coop-session-1", nil)
 	stream := eventStream{Version: eventStreamVersion, SessionRef: healthy.SessionRef,
 		PlacementGeneration: healthy.PlacementGeneration, CoopSessionID: "coop-session-1", LastPublishedSequence: 1}
-	if err := executor.journal.writeEventStream(executor.journal.eventStreamPath(healthy.SessionRef), stream); err != nil {
-		t.Fatal(err)
-	}
+	bindStreamUnderOrigin(t, executor, stream)
 	lookups := 0
 	api.lookup = func(ctx context.Context, _ Request) (json.RawMessage, error) {
 		lookups++
@@ -402,9 +398,7 @@ func TestAcknowledgedRepairTimesOutWithoutBlockingTheNextActivityPoll(t *testing
 		executor, api, command, original := conflictingReceipt(t)
 		healthy := command
 		healthy.SessionRef = "healthy-session"
-		if err := executor.journal.bindEventStream(healthy, "coop-session-1"); err != nil {
-			t.Fatal(err)
-		}
+		bindStreamUnderOrigin(t, executor, eventStream{SessionRef: healthy.SessionRef, PlacementGeneration: healthy.PlacementGeneration, CoopSessionID: "coop-session-1"})
 		api.lookup = func(ctx context.Context, _ Request) (json.RawMessage, error) { <-ctx.Done(); return nil, ctx.Err() }
 		connector := acknowledgedConflictConnector(t, executor)
 		connector.now = time.Now

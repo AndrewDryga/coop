@@ -16,8 +16,7 @@ import (
 var (
 	// ErrStoreInUse reports that a running session service owns the state root. Its database
 	// could be read without writing, but the read would race the service: one that stops midway
-	// leaves SQLite to create a log file beside the database. A conversion's backup needs the
-	// service stopped anyway.
+	// leaves SQLite to create a log file beside the database.
 	ErrStoreInUse = errors.New("a session service is using this state root")
 	// ErrNoStateRoot reports a state root that does not exist. It is an error rather than an empty
 	// store, so a mistyped path or an unmounted volume cannot pass a pre-upgrade check.
@@ -73,12 +72,8 @@ func HoldStateRoot(root string) (release func(), err error) {
 
 // CheckStore reports what Open would do with the store under root, and changes nothing there: it
 // creates no file and leaves the SQLite sidecars as they are. Call it while holding the root with
-// HoldStateRoot, so a service cannot start and convert the store during the read.
+// HoldStateRoot, so a service cannot start and write to the store during the read.
 func CheckStore(root string) (StoreCheck, error) {
-	return checkStore(root, supportedSchemas)
-}
-
-func checkStore(root string, window schemaWindow) (StoreCheck, error) {
 	if root == "" {
 		return StoreCheck{}, &Error{Code: CodeInvalidRequest, Detail: "state root is required"}
 	}
@@ -95,7 +90,8 @@ func checkStore(root string, window schemaWindow) (StoreCheck, error) {
 	if !info.IsDir() {
 		return StoreCheck{}, errors.New("state root is not a directory")
 	}
-	version, err := readSchemaVersion(filepath.Join(root, databaseName))
+	path := filepath.Join(root, databaseName)
+	version, err := readSchemaVersion(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if _, lockErr := os.Lstat(filepath.Join(root, lockName)); errors.Is(lockErr, os.ErrNotExist) {
 			return StoreCheck{}, ErrNoSessionData
@@ -106,9 +102,9 @@ func checkStore(root string, window schemaWindow) (StoreCheck, error) {
 		return StoreCheck{}, err
 	}
 	if version < 0 {
-		return StoreCheck{}, window.refusal(version) // damaged, not a verdict about its age
+		return StoreCheck{}, schemaRefusal(path, version) // damaged, not a verdict about its age
 	}
-	return StoreCheck{Status: window.status(version), Version: version, Refusal: window.refusal(version)}, nil
+	return StoreCheck{Status: storeStatus(version), Version: version, Refusal: schemaRefusal(path, version)}, nil
 }
 
 // readSchemaVersion reads a stopped store's schema version without writing beside it. With no

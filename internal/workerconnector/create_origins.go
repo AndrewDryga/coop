@@ -147,10 +147,6 @@ func sameCreateOrigin(left, right createOrigin) bool {
 // activity scan lists every poll; once it settles (bound or failed) it moves to
 // create-origins/settled/, which no poll lists. A settled origin is still the generation watermark,
 // so every reader goes through loadCreateOrigin, which looks in both.
-//
-// Coop builds before this layout keep every origin in create-origins/ and never look in settled/:
-// such a build would not see a settled origin, so its watermark would not stop an old command from
-// bringing back a replaced or discarded session. A worker must not go back to one.
 func (j *journal) createOriginPath(sessionRef string) string {
 	return filepath.Join(j.origins, filepath.Base(j.eventStreamPath(sessionRef)))
 }
@@ -202,12 +198,11 @@ func (j *journal) writeCreateOriginLocked(origin createOrigin) error {
 	return nil
 }
 
-// moveSettledCreateOrigins moves the settled origins a build before the settled/ folder left in
-// create-origins/, once, when the journal opens. Each move is a rename within one folder tree, so a
-// crash leaves a record in exactly one place and the next start finishes the rest. A file its
-// settled twin already governs (a pending file left by a crash while settling, an exact copy, an
-// older generation) is removed; a damaged file stays where the scan reports it.
-func (j *journal) moveSettledCreateOrigins() error {
+// removeSettledPendingOrigins removes, when the journal opens, each pending origin file a crash
+// left beside its settled record: settling writes the settled file first and removes the pending
+// one second. A pending create of a newer generation stays, and so does a file that can't be read,
+// which the scan reports.
+func (j *journal) removeSettledPendingOrigins() error {
 	return j.withActivityLock(func() error {
 		entries, err := os.ReadDir(j.origins)
 		if err != nil {
@@ -217,27 +212,17 @@ func (j *journal) moveSettledCreateOrigins() error {
 			if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 				continue
 			}
-			path, settledPath := filepath.Join(j.origins, entry.Name()), filepath.Join(j.settled, entry.Name())
+			path := filepath.Join(j.origins, entry.Name())
 			origin, err := j.readCreateOrigin(path)
-			if err != nil {
+			if err != nil || origin.State != "pending" {
 				continue
 			}
-			settled, err := j.readCreateOrigin(settledPath)
-			switch {
-			case err != nil && !errors.Is(err, os.ErrNotExist):
+			settled, err := j.readCreateOrigin(filepath.Join(j.settled, entry.Name()))
+			if err != nil || origin.PlacementGeneration > settled.PlacementGeneration {
 				continue
-			case err == nil && origin.PlacementGeneration <= settled.PlacementGeneration:
-				if origin.State != "pending" && origin.PlacementGeneration == settled.PlacementGeneration && origin != settled {
-					continue // two different settled records of one generation: keep both, settled/ governs
-				}
-				err = os.Remove(path)
-			case origin.State == "pending":
-				continue
-			default:
-				err = os.Rename(path, settledPath)
 			}
-			if err != nil {
-				return fmt.Errorf("move settled worker create origin %s: %w", entry.Name(), err)
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("remove settled worker create origin %s: %w", entry.Name(), err)
 			}
 		}
 		return nil
@@ -365,12 +350,13 @@ func (e *Executor) activityTargets() ([]activityTarget, error) {
 	apply := func(name string, origin createOrigin, err error) {
 		read[name] = true
 		if errors.Is(err, os.ErrNotExist) {
-			return // a stream from before origins is its own generation floor
+			// Every stream is written under an origin, so one without it is a damaged record.
+			err = errors.New("worker event stream has no create origin")
 		}
 		if err != nil {
 			issues = errors.Join(issues, fmt.Errorf("worker create origin %s: %w", name, err))
-			// The filename, not untrusted decoded identity, determines which legacy
-			// stream must be suppressed. Healthy siblings can still narrate their work.
+			// The filename, not untrusted decoded identity, determines which stream must be
+			// suppressed. Healthy siblings can still narrate their work.
 			if ref, ok := streamNames[name]; ok {
 				delete(targets, ref)
 			}
@@ -381,8 +367,6 @@ func (e *Executor) activityTargets() ([]activityTarget, error) {
 		switch {
 		case origin.WorkerID != e.workerID:
 			target.stream = nil
-		case target.stream != nil && target.stream.PlacementGeneration > origin.PlacementGeneration:
-			// A newer legacy stream is a generation floor, not fabricated operation proof.
 		case origin.State == "pending":
 			target.origin, target.stream = &origin, nil
 		case origin.State == "bound" && target.stream != nil && target.stream.PlacementGeneration == origin.PlacementGeneration && target.stream.CoopSessionID == origin.CoopSessionID:
@@ -396,6 +380,9 @@ func (e *Executor) activityTargets() ([]activityTarget, error) {
 			continue
 		}
 		origin, err := e.journal.readCreateOrigin(filepath.Join(e.journal.origins, file.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // settled since the listing: its stream finds the settled origin below
+		}
 		if err == nil {
 			// A pending file a crash left beside its settled twin yields to it.
 			settled, settledErr := e.readSettledCreateOrigin(file.Name())
@@ -421,7 +408,7 @@ func (e *Executor) activityTargets() ([]activityTarget, error) {
 	result := make([]activityTarget, 0, len(targets))
 	for _, target := range targets {
 		if target.stream != nil && target.stream.TerminalSequence > 0 && target.stream.AcknowledgedSequence >= target.stream.TerminalSequence {
-			continue // an acknowledged legacy stream is only a generation watermark
+			continue // every event of this stream is acknowledged: nothing is left to send
 		}
 		if target.origin != nil || target.stream != nil {
 			result = append(result, target)
@@ -473,8 +460,8 @@ func (e *Executor) readSettledCreateOrigin(name string) (createOrigin, error) {
 
 func (j *journal) eventStreamAuthorized(stream eventStream) bool {
 	origin, err := j.loadCreateOrigin(stream.SessionRef)
-	return errors.Is(err, os.ErrNotExist) || (err == nil && (origin.PlacementGeneration < stream.PlacementGeneration ||
-		(origin.State == "bound" && origin.PlacementGeneration == stream.PlacementGeneration && origin.CoopSessionID == stream.CoopSessionID)))
+	return err == nil && origin.State == "bound" && origin.PlacementGeneration == stream.PlacementGeneration &&
+		origin.CoopSessionID == stream.CoopSessionID
 }
 
 // Separate processes can open one journal. Serialize its short metadata transitions, not API

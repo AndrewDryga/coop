@@ -120,9 +120,7 @@ func TestReceiptPagesRespectCountAndWireBytesAcrossRestart(t *testing.T) {
 			}
 			if fixture.received {
 				command := createCommand(now.Add(time.Minute))
-				if err := executor.journal.bindEventStream(command, "coop-session-1"); err != nil {
-					t.Fatal(err)
-				}
+				bindStreamUnderOrigin(t, executor, eventStream{SessionRef: command.SessionRef, PlacementGeneration: command.PlacementGeneration, CoopSessionID: "coop-session-1"})
 			}
 			requests := make(chan workerproto.Poll, 32)
 			var acknowledge atomic.Bool
@@ -229,9 +227,7 @@ func TestUnsendableReceiptDoesNotBlockSettlementOrCommands(t *testing.T) {
 		return executor
 	}
 	executor := open()
-	if err := executor.journal.bindEventStream(createCommand(now.Add(time.Minute)), "coop-session-1"); err != nil {
-		t.Fatal(err)
-	}
+	bindStreamUnderOrigin(t, executor, eventStream{SessionRef: createCommand(now).SessionRef, PlacementGeneration: 1, CoopSessionID: "coop-session-1"})
 	unsendable := createCommand(now.Add(time.Minute))
 	unsendable.CommandID, unsendable.IdempotencyKey = "command:unsendable", "operation:unsendable"
 	unsendable.Kind, unsendable.Payload = "api_request", apiPayload("GET", "/v1/sessions/session-1", nil)
