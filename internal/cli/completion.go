@@ -420,15 +420,20 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		return []string{"import"}
 	case "login":
 		if len(prev) == 1 {
-			return agents.Names()
+			return append(agents.Names(), "router/codex", "local/codex")
 		}
-		// Only an agent that can use another inference server has options here.
-		provider, _, _ := strings.Cut(prev[1], "@")
+		// Only an agent that can use another inference server has options here, and a server named
+		// in the target needs none of them but --model.
+		server, target := cutBackendServer(prev[1])
+		provider, _, _ := strings.Cut(target, "@")
 		if ag, ok := agents.Get(provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
 			return nil
 		}
 		if last := prev[len(prev)-1]; last == "--server" || last == "--model" {
 			return nil // a value the person types
+		}
+		if server != "" {
+			return []string{"--model"}
 		}
 		return backendLoginOptions
 	case "models":

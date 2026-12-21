@@ -27,7 +27,7 @@ func stubBackendLogin(t *testing.T, key string, listed []string, listErr error) 
 	return &asked
 }
 
-// coop login codex@router --router saves one account bound to Router, with the key typed at the
+// coop login router/codex saves the account router, bound to Router, with the key typed at the
 // prompt and never on the command line. It becomes no default and joins no automatic rotation.
 func TestLoginBindsACodexAccountToRouter(t *testing.T) {
 	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
@@ -36,12 +36,12 @@ func TestLoginBindsACodexAccountToRouter(t *testing.T) {
 	var code int
 	var err error
 	out := captureStderr(t, func() {
-		code, err = (&app{cfg: cfg}).cmdLogin([]string{"codex@router", "--router", "--model", "coder=org/coder:8b"})
+		code, err = (&app{cfg: cfg}).cmdLogin([]string{"router/codex", "--model", "coder=org/coder:8b"})
 	})
 	if code != 0 || err != nil {
-		t.Fatalf("coop login --router = (%d, %v)\n%s", code, err, out)
+		t.Fatalf("coop login router/codex = (%d, %v)\n%s", code, err, out)
 	}
-	if want := []string{"prompt Key for https://api.router.com/v1: ", "list https://api.router.com/v1 router-secret"}; !slices.Equal(*asked, want) {
+	if want := []string{"prompt Router API key: ", "list https://api.router.com/v1 router-secret"}; !slices.Equal(*asked, want) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}
 	for _, want := range []string{"✓ Saved codex@router", "Server:  https://api.router.com/v1", "Billing: Billed by Router", "Model:   coder = org/coder:8b", "Start:   coop codex:coder@router"} {
@@ -126,9 +126,12 @@ func TestLoginBackendRefusals(t *testing.T) {
 	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
 	stubBackendLogin(t, "k", nil, context.DeadlineExceeded)
 	for name, args := range map[string][]string{
-		"another agent":          {"claude@router", "--router"},
-		"no account":             {"codex", "--router"},
-		"both servers":           {"codex@x", "--router", "--server", "http://127.0.0.1:11434/v1"},
+		"another agent":          {"router/claude"},
+		"no account":             {"codex", "--server", "http://127.0.0.1:11434/v1"},
+		"both servers":           {"router/codex@x", "--server", "http://127.0.0.1:11434/v1"},
+		"the retired flag":       {"codex@x", "--router"},
+		"an unknown server":      {"groq/codex@x"},
+		"a model alone":          {"codex@x", "--model", "a=b"},
 		"a key alone":            {"codex@x", "--key"},
 		"plain HTTP elsewhere":   {"codex@x", "--server", "http://gpu.example.com/v1"},
 		"OpenAI as own server":   {"codex@x", "--server", "https://api.openai.com/v1"},
@@ -149,12 +152,12 @@ func TestLoginBackendRefusals(t *testing.T) {
 	}
 	// A key is never read from a pipe.
 	backendKeyIsTerminal = func() bool { return false }
-	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"codex@x", "--router"}); code != 2 || err == nil {
+	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"router/codex@x"}); code != 2 || err == nil {
 		t.Errorf("a piped key = (%d, %v)", code, err)
 	}
 	// A model the server does not list is refused when the server listed any.
 	stubBackendLogin(t, "k", []string{"real"}, nil)
-	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"codex@x", "--router", "--model", "fake"}); code == 0 || err == nil {
+	if code, err := (&app{cfg: cfg}).cmdLogin([]string{"router/codex@x", "--model", "fake"}); code == 0 || err == nil {
 		t.Errorf("an unlisted model = (%d, %v)", code, err)
 	}
 }
@@ -202,8 +205,32 @@ func TestLoginCompletionOffersBackendOptions(t *testing.T) {
 
 // After "--" nothing is an inference-server option.
 func TestSplitBackendLoginStopsAtDoubleDash(t *testing.T) {
-	opts, rest, bound, err := splitBackendLogin([]string{"codex@x", "--", "--router"})
-	if err != nil || bound || opts.router || !slices.Equal(rest, []string{"codex@x", "--", "--router"}) {
+	opts, rest, bound, err := splitBackendLogin([]string{"codex@x", "--", "--key"})
+	if err != nil || bound || opts.key || !slices.Equal(rest, []string{"codex@x", "--", "--key"}) {
 		t.Fatalf("split = %+v, %v, %v, %v", opts, rest, bound, err)
+	}
+}
+
+// local/codex needs no address: a server on this computer is reached at one address only, and the
+// account is named after the server unless the target names another.
+func TestLoginBindsALocalServerByName(t *testing.T) {
+	cfg := openNetwork(&config.Config{ConfigDir: t.TempDir(), BoxHome: t.TempDir(), HomeInBox: "/home/node", Homes: true})
+	asked := stubBackendLogin(t, "", []string{"qwen3:8b"}, nil)
+	for target, account := range map[string]string{"local/codex": "local", "local/codex@lab": "lab"} {
+		var code int
+		var err error
+		out := captureStderr(t, func() { code, err = (&app{cfg: cfg}).cmdLogin([]string{target}) })
+		if code != 0 || err != nil || !strings.Contains(out, "Saved codex@"+account) || !strings.Contains(out, "http://127.0.0.1:11434/v1") {
+			t.Fatalf("coop login %s = (%d, %v)\n%s", target, code, err, out)
+		}
+		if box.AccountBackend(cfg, "codex", account) == nil {
+			t.Fatalf("%s saved no account %s", target, account)
+		}
+	}
+	// No key is asked for a server on this computer.
+	for _, call := range *asked {
+		if strings.HasPrefix(call, "prompt") {
+			t.Errorf("asked %q", call)
+		}
 	}
 }

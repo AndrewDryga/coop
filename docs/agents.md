@@ -182,11 +182,15 @@ Codex can also use [Router](https://router.com) or a server you run that speaks 
 Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:
 
 ```bash
-coop login codex@router --router                                      # asks for your Router key
-coop login codex@local --server http://127.0.0.1:11434/v1             # a server on this computer
-coop login codex@lab --server https://llm.example.com/v1 --key        # your own HTTPS server, with a key
-coop login codex@local --server http://127.0.0.1:11434/v1 --model coder=qwen3-coder:30b
+coop login router/codex                                          # Router: asks for your key
+coop login local/codex                                           # a server on this computer
+coop login codex@lab --server https://llm.example.com/v1 --key   # your own HTTPS server, with a key
+coop login local/codex --model coder=qwen3-coder:30b
 ```
+
+`router/codex` saves the account `router`, and `local/codex` saves the account `local`, which uses
+the server at `http://127.0.0.1:11434/v1`. Add `@<account>` to choose another name, as in
+`router/codex@work`.
 
 co:op asks the server for its models and gives each a short alias. `--model <alias>=<id>` names
 the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:

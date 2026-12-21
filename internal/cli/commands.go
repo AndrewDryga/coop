@@ -746,7 +746,7 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	}
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop login", []string{"--router", "--server", "--key", "--model"})
+			return 2, unknownOptionErr(arg, "coop login", backendLoginOptions)
 		}
 	}
 	if len(args) == 0 {
@@ -755,7 +755,12 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	if len(args) > 1 {
 		return 2, ui.UnexpectedArgument(args[1], "coop login", loginUsage)
 	}
-	t, err := agents.ParseTarget(args[0])
+	// router/codex and local/codex name the inference server before the agent.
+	var target string
+	if backend.named, target = cutBackendServer(args[0]); backend.named != "" {
+		bound = true
+	}
+	t, err := agents.ParseTarget(target)
 	if err != nil {
 		return 2, targetUsage(err, "coop login", loginUsage)
 	}

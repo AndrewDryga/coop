@@ -19,13 +19,30 @@ import (
 )
 
 // backendLoginUsage is the syntax of binding a Codex account to another inference server.
-const backendLoginUsage = "coop login codex@<account> --router | --server <url> [--key] [--model <alias>=<id>...]"
+const backendLoginUsage = "coop login router/codex[@<account>] | local/codex[@<account>] | codex@<account> --server <url> [--key]"
 
-var backendLoginOptions = []string{"--router", "--server", "--key", "--model"}
+var backendLoginOptions = []string{"--server", "--key", "--model"}
+
+// localBackendServer is the one address a server on this computer is reached at.
+const localBackendServer = "http://127.0.0.1:11434/v1"
+
+// backendServers are the servers a login target can name before the agent, as in router/codex. The
+// name is also the account's when the target gives none.
+var backendServers = []string{"router", "local"}
+
+// cutBackendServer splits router/codex@work into "router" and codex@work. A target that names no
+// such server comes back whole.
+func cutBackendServer(target string) (server, rest string) {
+	if name, after, ok := strings.Cut(target, "/"); ok && slices.Contains(backendServers, name) {
+		return name, after
+	}
+	return "", target
+}
 
 // backendLogin is what `coop login` was asked to bind an account to, when it was.
 type backendLogin struct {
-	router bool
+	// named is the server the target names before the agent: "router", "local", or "".
+	named  string
 	server string
 	key    bool
 	models []string
@@ -43,8 +60,6 @@ func splitBackendLogin(args []string) (backendLogin, []string, bool, error) {
 		case "--":
 			// Everything after it is the target, never an option.
 			return opts, append(rest, args[i:]...), bound, nil
-		case "--router":
-			opts.router, bound = true, true
 		case "--key":
 			opts.key, bound = true, true
 		case "--server", "--model":
@@ -79,20 +94,30 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 			Rows: [][2]string{{"Usage:", backendLoginUsage}, {"Help:", "coop help login"}}}
 	}
 	if ag, ok := agents.Get(t.Provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
-		return refuse("Only Codex can use another inference server", "Use codex@<account> with --router or --server.")
+		return refuse("Only Codex can use another inference server", "For example: coop login router/codex")
+	}
+	if opts.named != "" && opts.server != "" {
+		return refuse("Choose one server", "Use "+opts.named+"/codex alone, or codex@<account> --server <url>.")
+	}
+	if opts.named == "" && opts.server == "" {
+		return refuse("Name the server", "Use router/codex for Router, local/codex for a server on this computer, or --server <url>.")
+	}
+	// A server named in the target also names the account when the target gives none.
+	if len(t.Accounts) == 0 && opts.named != "" {
+		t.Accounts = []string{opts.named}
 	}
 	if len(t.Accounts) != 1 {
-		return refuse("Name the account for this server", "For example: coop login codex@router --router")
+		return refuse("Name the account for this server", "For example: coop login codex@lab --server https://llm.example.com/v1")
 	}
 	account := t.Accounts[0]
 	if !validProfileName(account) {
 		return refuse(fmt.Sprintf("Invalid account name %q", account), "Use one name, without \":\", \"@\", \"/\", or \"\\\".")
 	}
-	if opts.router == (opts.server != "") {
-		return refuse("Choose one server", "Use --router for Ramp Router, or --server <url> for your own server.")
+	if opts.named == "local" {
+		opts.server = localBackendServer
 	}
-	kind, endpoint, billed := agents.CodexRouter, "", "Billed by Router"
-	if opts.router {
+	kind, endpoint, billed, prompt := agents.CodexRouter, "", "Billed by Router", "Router API key: "
+	if opts.named == "router" {
 		opts.key = true
 		endpoint, _ = agents.CodexBackendEndpoint("https://api.router.com/v1")
 	} else {
@@ -112,7 +137,10 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 			return refuse(`"coop login" needs an interactive terminal for a key`, "Run it directly in your terminal and paste the key at the prompt.")
 		}
 		var err error
-		key, err = readBackendKey("Key for " + endpoint + ": ")
+		if opts.named != "router" {
+			prompt = "Key for " + endpoint + ": "
+		}
+		key, err = readBackendKey(prompt)
 		if errors.Is(err, ui.ErrCancelled) {
 			ui.Note("\nCancelled. Nothing was saved.")
 			return interruptedStatus, nil

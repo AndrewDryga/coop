@@ -420,11 +420,14 @@ co:op also refuses custom provider base URLs and credential types it doesn&#39;t
 <h3 id="other-inference-servers">Other inference servers</h3>
 <p>Codex can also use <a href="https://router.com" target="_blank" rel="nofollow noopener">Router</a> or a server you run that speaks the OpenAI
 Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:</p>
-<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop login codex@router --router                                      # asks for your Router key
-coop login codex@local --server http://127.0.0.1:11434/v1             # a server on this computer
-coop login codex@lab --server https://llm.example.com/v1 --key        # your own HTTPS server, with a key
-coop login codex@local --server http://127.0.0.1:11434/v1 --model coder=qwen3-coder:30b
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop login router/codex                                          # Router: asks for your key
+coop login local/codex                                           # a server on this computer
+coop login codex@lab --server https://llm.example.com/v1 --key   # your own HTTPS server, with a key
+coop login local/codex --model coder=qwen3-coder:30b
 </code></pre></div>
+<p><code>router/codex</code> saves the account <code>router</code>, and <code>local/codex</code> saves the account <code>local</code>, which uses
+the server at <code>http://127.0.0.1:11434/v1</code>. Add <code>@&lt;account&gt;</code> to choose another name, as in
+<code>router/codex@work</code>.</p>
 <p>co:op asks the server for its models and gives each a short alias. <code>--model &lt;alias&gt;=&lt;id&gt;</code> names
 the models yourself; repeat it for several, up to 64. Start a run with an alias and the account:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Other inference servers code example" tabindex="0"><code class="language-bash">coop codex:coder@local

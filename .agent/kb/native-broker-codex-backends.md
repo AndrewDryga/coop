@@ -6,7 +6,7 @@ sources: [internal/agent/codex_backend.go, internal/box/native_backend.go, inter
 updated: 2026-12-21
 ---
 
-`coop login codex@<account> --router | --server <url>` saves one `auth.json` whose `auth_mode`
+`coop login router/codex`, `local/codex` or `codex@<account> --server <url>` saves one `auth.json` whose `auth_mode`
 is `router` or `selfhosted`, with a `coop_backend` object: endpoint, key, alias table and
 context windows. `inspectCodexNative` turns it into `NativeCredentialState.Backend`.
 

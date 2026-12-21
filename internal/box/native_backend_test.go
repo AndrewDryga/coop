@@ -132,7 +132,7 @@ func TestBackendAccountLeavesOtherAccountsAlone(t *testing.T) {
 	}
 }
 
-// Only coop login --router or --server binds an account to another server. A sign-in box that
+// Only coop login router/codex, local/codex or --server binds an account to another server. A sign-in box that
 // writes such a record itself is refused, so an ordinary sign-in can never yield one.
 func TestSignInCannotBindABackendAccount(t *testing.T) {
 	cfg, _ := brokerFixture(t, "")
