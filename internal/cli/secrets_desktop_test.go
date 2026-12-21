@@ -163,3 +163,22 @@ func TestDesktopSecretListAddsAnEntryAndGrantsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopSecretUnlistTakesTheEntryOut(t *testing.T) {
+	a, repo := desktopSecretsApp(t, true)
+	file := filepath.Join(repo, ".agent", "project.yaml")
+	before, _ := os.ReadFile(file)
+	var code int
+	out := captureStdout(t, func() { code, _ = a.cmdDesktopSecrets([]string{"unlist", "NOT_THERE"}, strings.NewReader("")) })
+	if after, _ := os.ReadFile(file); code == 0 || strings.Contains(out, `"unlisted":true`) || string(after) != string(before) {
+		t.Fatalf("an unknown name: %d, %q", code, out)
+	}
+	out = captureStdout(t, func() { code, _ = a.cmdDesktopSecrets([]string{"unlist", "API_KEY"}, strings.NewReader("")) })
+	if code != 0 || !strings.Contains(out, `"unlisted":true`) {
+		t.Fatalf("unlist = %d, %q", code, out)
+	}
+	review, err := box.ReviewSecrets(a.cfg, repo)
+	if err != nil || len(review.Secrets) != 0 {
+		t.Fatalf("review = %+v, %v", review, err)
+	}
+}

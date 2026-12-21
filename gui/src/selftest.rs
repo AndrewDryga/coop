@@ -7144,6 +7144,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         let closed = window.update(cx, |s, _, _| s.secret_add.is_none()).unwrap_or(false);
         check("the form that lists a secret refuses an empty entry and closes once the entry is taken", refused && closed);
+        // Taking a secret off the list asks once more first; the armed row is forgotten once it acts.
+        let _ = window.update(cx, |s, _, cx| {
+            s.secret_remove = Some(("atlas-api".into(), "GH_TOKEN".into()));
+            s.unlist_secret("atlas-api", "GH_TOKEN", cx);
+        });
+        let disarmed = window.update(cx, |s, _, _| s.secret_remove.is_none()).unwrap_or(false);
+        check("removing a listed secret leaves no armed row behind", disarmed);
         // macOS refuses a permission: the message box offers its switch, with no alert, until the next try.
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
         fake.hear(Heard::Off(crate::voice::Access::Speech));

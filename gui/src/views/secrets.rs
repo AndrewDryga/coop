@@ -125,13 +125,30 @@ fn list_in_project(program: &Path, dir: &str, name: &str, requests: &[String]) -
         .stderr(Stdio::null())
         .output()
         .map_err(|_| FAILED.to_string())?;
-    listed(&out.stdout).map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
+    listed(&out.stdout, "listed").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
 }
 
-/// coop's answer to a listing: done, its own sentence for a refusal, or nothing readable.
-fn listed(answer: &[u8]) -> Result<(), Option<String>> {
+/// Runs `coop __desktop-secrets unlist` in the project's folder: Ok when the project file no longer
+/// lists the secret, or coop's own sentence for why it still does.
+fn unlist_in_project(program: &Path, dir: &str, name: &str) -> Result<(), String> {
+    const FAILED: &str = "co:op could not take the secret off the project. Nothing was written.";
+    let out = Command::new(program)
+        .args(["__desktop-secrets", "unlist", name])
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| FAILED.to_string())?;
+    listed(&out.stdout, "unlisted").map_err(|why| why.unwrap_or_else(|| FAILED.to_string()))
+}
+
+/// coop's answer to a change of the list, done being the field it sets: done, its own sentence for
+/// a refusal, or nothing readable.
+fn listed(answer: &[u8], done: &str) -> Result<(), Option<String>> {
     let answer: serde_json::Value = serde_json::from_slice(answer).map_err(|_| None)?;
-    match (answer["listed"].as_bool(), answer["error"].as_str()) {
+    match (answer[done].as_bool(), answer["error"].as_str()) {
         (Some(true), _) => Ok(()),
         // coop's sentence can quote the project file, which an agent can write: bounded, plain text.
         (_, Some(why)) if !why.is_empty() => Err(Some(why.chars().take(300).collect())),
@@ -298,7 +315,23 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
             .on_click(cx.listener(move |this, _, _, cx| this.open_secret(&at, &name, cx)));
         let (at, name) = (project.name.clone(), entry.name.clone());
         let armed = shell.secret_remove.as_ref() == Some(&(at.clone(), name.clone()));
-        let remove = entry.saved.then(|| {
+        let remove = Some(if !entry.saved {
+            // No value is kept for it: Remove takes the entry out of the project file.
+            if armed {
+                ButtonSize::SMALL
+                    .button(("secret-remove", i), "Remove from the project", false)
+                    .tooltip(tip("Takes this secret out of the project’s file. Runs can no longer ask for it."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.unlist_secret(&at, &name, cx)))
+            } else {
+                ButtonSize::SMALL
+                    .button(("secret-remove", i), "Remove", false)
+                    .tooltip(tip("Asks once more, then takes this secret out of the project’s file."))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.secret_remove = Some((at.clone(), name.clone()));
+                        cx.notify();
+                    }))
+            }
+        } else {
             if armed {
                 ButtonSize::SMALL
                     .button(("secret-remove", i), "Remove for every project", false)
@@ -715,6 +748,33 @@ impl Shell {
         cx.notify();
     }
 
+    /// Takes a secret with no saved value out of the project file. coop decides and writes.
+    pub fn unlist_secret(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        self.secret_remove = None;
+        let Some(dir) = self.project_path(project) else { return };
+        if self.mode == Mode::Demo {
+            return self.say("The demo removes nothing", cx);
+        }
+        let name = name.to_string();
+        cx.spawn(async move |this, cx| {
+            let said = name.clone();
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let done = unlist_in_project(&live::find("coop"), &dir, &name);
+                    live::refresh_now(&dir);
+                    done
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(()) => this.say(format!("{said} is off the project’s list"), cx),
+                Err(why) => this.warn(why, cx),
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Deletes a saved value from this Mac, for every project that uses the name.
     fn remove_secret(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         self.secret_remove = None;
@@ -774,11 +834,13 @@ mod tests {
 
     #[test]
     fn a_listing_is_done_only_when_coop_says_so() {
-        assert_eq!(listed(br#"{"listed":true}"#), Ok(()));
-        assert_eq!(listed(br#"{"error":"The project already lists a secret by this name."}"#), Err(Some("The project already lists a secret by this name.".to_string())));
-        assert_eq!(listed(br#"{"listed":false}"#), Err(None));
-        assert_eq!(listed(b""), Err(None));
-        assert_eq!(listed(b"listed"), Err(None));
+        assert_eq!(listed(br#"{"listed":true}"#, "listed"), Ok(()));
+        assert_eq!(listed(br#"{"error":"The project already lists a secret by this name."}"#, "listed"), Err(Some("The project already lists a secret by this name.".to_string())));
+        assert_eq!(listed(br#"{"listed":false}"#, "listed"), Err(None));
+        assert_eq!(listed(b"", "listed"), Err(None));
+        assert_eq!(listed(b"listed", "listed"), Err(None));
+        assert_eq!(listed(br#"{"unlisted":true}"#, "unlisted"), Ok(()));
+        assert_eq!(listed(br#"{"listed":true}"#, "unlisted"), Err(None));
     }
 
     #[test]

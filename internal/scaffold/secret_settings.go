@@ -99,6 +99,65 @@ func AddProjectSecret(repo, name string, requests []string) error {
 		}
 		return nil
 	}
+	return swapSecretFile(root, before, next)
+}
+
+// ErrSecretNotListed says the project lists no secret by this name.
+var ErrSecretNotListed = errors.New("the project lists no secret by this name")
+
+// RemoveProjectSecret takes one secret out of box.secrets in the project file. It removes the
+// entry's own lines and changes no other. The result is the file co:op's own parser reads back as
+// exactly the old project without this entry, or nothing is written. A value saved for the name
+// stays in the store until the person removes it there.
+func RemoveProjectSecret(repo, name string) error {
+	path, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	before, present, err := readProjectFile(root, project.File, project.File)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return ErrSecretNotListed
+	}
+	defer before.dir.Close()
+	want, err := project.Parse(before.data)
+	if err != nil {
+		return err
+	}
+	if _, listed := want.Box.Secrets[name]; !listed {
+		return ErrSecretNotListed
+	}
+	delete(want.Box.Secrets, name)
+	next, err := removeSecretYAML(before.data, name)
+	if err != nil {
+		return err
+	}
+	got, err := project.Parse(next)
+	if err != nil {
+		return ErrSecretLayout
+	}
+	// An emptied list and an absent one are the same project.
+	if len(want.Box.Secrets) == 0 {
+		want.Box.Secrets = nil
+	}
+	if len(got.Box.Secrets) == 0 {
+		got.Box.Secrets = nil
+	}
+	if !reflect.DeepEqual(got, want) {
+		return ErrSecretLayout
+	}
+	return swapSecretFile(root, before, next)
+}
+
+// swapSecretFile writes next over the project file, unless the file changed since it was read.
+func swapSecretFile(root *os.Root, before projectFileSnapshot, next []byte) error {
 	tmp, err := stageProjectFile(before, project.File, next, writeAndSync)
 	if err != nil {
 		return err
@@ -119,6 +178,52 @@ func AddProjectSecret(repo, name string, requests []string) error {
 		return fmt.Errorf("replace %s: %w", project.File, err)
 	}
 	return nil
+}
+
+// removeSecretYAML drops the lines of one entry of box.secrets: its key line through the last line
+// of its value. The last entry takes the "secrets:" line with it.
+func removeSecretYAML(data []byte, name string) ([]byte, error) {
+	if strings.ContainsAny(strings.ReplaceAll(string(data), "\r\n", ""), "\r\u0085\u2028\u2029") {
+		return nil, ErrSecretLayout
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil || len(doc.Content) == 0 {
+		return nil, ErrSecretLayout
+	}
+	block := func(n *yaml.Node) bool { return n != nil && n.Kind == yaml.MappingNode && n.Style&yaml.FlowStyle == 0 }
+	find := func(n *yaml.Node, key string) (k, v *yaml.Node) {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value == key {
+				return n.Content[i], n.Content[i+1]
+			}
+		}
+		return nil, nil
+	}
+	root := doc.Content[0]
+	if !block(root) {
+		return nil, ErrSecretLayout
+	}
+	_, box := find(root, "box")
+	if !block(box) {
+		return nil, ErrSecretLayout
+	}
+	secretsKey, secrets := find(box, "secrets")
+	if !block(secrets) {
+		return nil, ErrSecretLayout
+	}
+	key, value := find(secrets, name)
+	if key == nil {
+		return nil, ErrSecretLayout
+	}
+	first, last := key.Line, lastNetworkLine(value)
+	if len(secrets.Content) == 2 {
+		first = secretsKey.Line
+	}
+	lines := strings.Split(string(data), "\n")
+	if first < 1 || last > len(lines) || first > last {
+		return nil, ErrSecretLayout
+	}
+	return []byte(strings.Join(slices.Concat(lines[:first-1], lines[last:]), "\n")), nil
 }
 
 // addSecretYAML inserts the entry's lines after the last line of box.secrets, of box, or of the

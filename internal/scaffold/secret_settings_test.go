@@ -98,3 +98,52 @@ func TestAddProjectSecretRefusals(t *testing.T) {
 		t.Errorf("loaded = %+v, %v", p, err)
 	}
 }
+
+// Taking a secret out removes its own lines and changes no other.
+func TestRemoveProjectSecretKeepsTheRestOfTheFile(t *testing.T) {
+	for name, c := range map[string]struct{ before, want string }{
+		"one of two": {"box:\n  secrets:\n    # the first\n    A_KEY:\n      - GET https://a.example.com/x\n    GH_TOKEN:\n      - \"GET https://api.github.com/**\"\n      - GET https://b.example.com/y\n  egress: filtered # keep\n",
+			"box:\n  secrets:\n    # the first\n    A_KEY:\n      - GET https://a.example.com/x\n  egress: filtered # keep\n"},
+		"the only one": {"# mine\nbox:\n  egress: filtered\n  secrets:\n    GH_TOKEN:\n      - GET https://api.github.com/**\nserve:\n  ports:\n    - 3000\n",
+			"# mine\nbox:\n  egress: filtered\nserve:\n  ports:\n    - 3000\n"},
+		"windows line ends": {"box:\r\n  secrets:\r\n    A_KEY:\r\n      - GET https://a.example.com/x\r\n    GH_TOKEN:\r\n      - GET https://api.github.com/**\r\n",
+			"box:\r\n  secrets:\r\n    A_KEY:\r\n      - GET https://a.example.com/x\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, file := secretRepo(t, c.before, true)
+			if err := RemoveProjectSecret(repo, "GH_TOKEN"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != c.want {
+				t.Fatalf("file:\n%q\nwant:\n%q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRemoveProjectSecretRefusals(t *testing.T) {
+	for name, c := range map[string]struct {
+		before  string
+		present bool
+		want    error
+	}{
+		"no file":               {"", false, ErrSecretNotListed},
+		"not listed":            {"box:\n  secrets:\n    A_KEY:\n      - GET https://a.example.com/x\n", true, ErrSecretNotListed},
+		"a flow list":           {"box:\n  secrets: {GH_TOKEN: [\"GET https://api.github.com/**\"]}\n", true, ErrSecretLayout},
+		"a value on many lines": {"box:\n  secrets:\n    GH_TOKEN:\n      - >-\n        GET\n        https://api.github.com/**\n    A_KEY:\n      - GET https://a.example.com/x\n", true, ErrSecretLayout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, file := secretRepo(t, c.before, c.present)
+			if err := RemoveProjectSecret(repo, "GH_TOKEN"); !errors.Is(err, c.want) {
+				t.Fatalf("error = %v, want %v", err, c.want)
+			}
+			if got, _ := os.ReadFile(file); string(got) != c.before {
+				t.Fatalf("the file changed: %q", got)
+			}
+		})
+	}
+}

@@ -447,6 +447,10 @@ adds the entry under `box.secrets` in `.agent/project.yaml` and changes no other
 request the project file would refuse is refused here with the same words. Adding grants nothing:
 the new lines wait for your approval, and the secret has no value until you add one.
 
+**Remove** on a secret with no saved value takes its entry out of `.agent/project.yaml`, after it
+asks once more. No other line changes. On a secret with a saved value, **Remove** deletes the value
+first; a second **Remove** then takes the entry out.
+
 When another project's approval already holds lines for the same name, the form lists that project
 and its lines. A saved value is that project's to use at its next run, for the sites you ticked.
 
