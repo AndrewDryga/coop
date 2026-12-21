@@ -64,7 +64,10 @@ pub fn send(dir: String, argv: Vec<String>, root: String, prompt: String, done: 
     std::thread::spawn(move || {
         let end = match talk(&out, &dir, &argv, &root, &prompt) {
             Ok(()) => Stage::Done,
-            Err(why) => Stage::Failed(why),
+            Err(why) => {
+                crate::approve::probe_files(&dir);
+                Stage::Failed(why)
+            }
         };
         *out.stage.lock().unwrap_or_else(|e| e.into_inner()) = end;
         done();
@@ -1444,7 +1447,11 @@ impl Thread {
             // Saved before it reads as ended, so a window that lets it go reads this back.
             this.keep();
             match end {
-                Err(why) => this.set(State::Failed(why)),
+                Err(why) => {
+                    // coop may have refused the box for file access: it says whether that review waits.
+                    crate::approve::probe_files(&this.spec.dir);
+                    this.set(State::Failed(why))
+                }
                 Ok(()) => this.set(State::Off),
             }
             this.closing.store(false, Ordering::Release);

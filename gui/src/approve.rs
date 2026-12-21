@@ -15,6 +15,12 @@
 //! `coop approve --digest <digest> --host-keys`, the panel shows them and asks which to trust, and the
 //! save passes the answers with the keys' own digest, so it pins only the keys shown.
 //!
+//! A launch coop refuses because hidden files stay readable under another letter case has its own
+//! review, `coop approve --case-exposure --json`. A session made with `start_files` reads and saves
+//! with that flag, so the panel shows the paths in coop's display text and a yes saves that digest.
+//! Whether that review waits is coop's answer to the same command (`probe_files`), asked after a
+//! launch failed: never a guess from what a launch printed, which an agent or a dev server writes too.
+//!
 //! A review coop can answer only at a terminal (`needs_terminal`: a path JSON cannot carry) goes to
 //! `coop approve` in the window's console.
 
@@ -36,6 +42,8 @@ pub struct Session {
     dir: String,
     /// The coop it runs.
     program: PathBuf,
+    /// The file-access review (`--case-exposure`), not the network one.
+    files: bool,
     state: Mutex<State>,
     /// The window has shown this session's end.
     pub told: AtomicBool,
@@ -128,6 +136,8 @@ pub struct Review {
     pub done: Option<bool>,
     /// What coop is doing while no question waits, such as reading host keys.
     pub working: Option<&'static str>,
+    /// The review asks for file access and nothing else.
+    pub files_only: bool,
     /// Every question is shown above its buttons, the first too, and they answer No and Yes: a
     /// review whose headline is not its question, such as coop up's.
     pub asks: bool,
@@ -144,6 +154,12 @@ impl Review {
 /// part of the review; the panel asks once when several wait.
 const QUESTION: &str = "Approve this access for new runs and running editor sessions?";
 const RULES_QUESTION: &str = "Add these rules and approve them for new runs and running editor sessions?";
+/// coop's question when only file access waits (netCaseExposurePrompt, internal/cli/net_approve.go).
+const FILES_QUESTION: &str = "Remember this file access for future runs and service starts using mount protection?";
+/// What approving file access does, under its paths.
+const FILES_NOTE: &str = "A box could open these hidden files under another spelling of their names. Approving remembers this access for new runs and service starts, with mount protection.";
+/// The flag of coop's file-access review.
+pub const FILES_FLAG: &str = "--case-exposure";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
 const MCP_QUESTION: &str = "Run these MCP servers in this project’s boxes?";
 const ALL_QUESTION: &str = "Approve all of the above for this project?";
@@ -157,20 +173,32 @@ impl Session {
         Session::start_with(project, dir, live::find("coop"))
     }
 
+    /// Reads the project's file-access review with `coop approve --case-exposure --json`.
+    pub fn start_files(project: &str, dir: &str) -> Arc<Session> {
+        Session::start_as(project, dir, live::find("coop"), true)
+    }
+
     fn start_with(project: &str, dir: &str, program: PathBuf) -> Arc<Session> {
+        Session::start_as(project, dir, program, false)
+    }
+
+    fn start_as(project: &str, dir: &str, program: PathBuf, files: bool) -> Arc<Session> {
         let session = Arc::new(Session {
             project: project.to_string(),
             dir: dir.to_string(),
             program,
+            files,
             state: Mutex::new(State::default()),
             told: AtomicBool::new(false),
         });
         let shared = session.clone();
         std::thread::spawn(move || {
             let read = shared.read_review();
-            let settings = shared.read_settings();
+            // The file-access review changes no network setting, so it offers none.
+            let settings = if shared.files { Err(String::new()) } else { shared.read_settings() };
             let mut state = shared.lock();
             match settings {
+                _ if shared.files => {}
                 Ok(settings) => state.settings = Some(settings),
                 Err(why) if read.as_ref().is_ok_and(|doc| !pending(doc) && !doc["service_rules"].is_object()) => {
                     state.failed = Some(why);
@@ -202,7 +230,20 @@ impl Session {
             project: project.to_string(),
             dir: String::new(),
             program: PathBuf::new(),
+            files: false,
             state: Mutex::new(State { settings: doc.as_ref().map(Settings::simulated), doc, simulated_keys: keys, ..Default::default() }),
+            told: AtomicBool::new(false),
+        })
+    }
+
+    /// A simulated file-access review: it has no network settings.
+    pub fn simulated_files(project: &str, doc: Value) -> Arc<Session> {
+        Arc::new(Session {
+            project: project.to_string(),
+            dir: String::new(),
+            program: PathBuf::new(),
+            files: true,
+            state: Mutex::new(State { doc: Some(doc), ..Default::default() }),
             told: AtomicBool::new(false),
         })
     }
@@ -276,7 +317,7 @@ impl Session {
         if let Some(digest) = read {
             let shared = self.clone();
             std::thread::spawn(move || {
-                let out = shared.coop(&["approve", "--digest", &digest, "--host-keys"]);
+                let out = shared.coop(&shared.args(&["--digest", &digest, "--host-keys"]));
                 {
                     let mut state = shared.lock();
                     state.reading = false;
@@ -321,7 +362,11 @@ impl Session {
                 return;
             }
             state.saving = true;
-            save_args(&doc, state.keys.as_ref(), &state.ssh)
+            let mut args = save_args(&doc, state.keys.as_ref(), &state.ssh);
+            if self.files {
+                args.insert(1, FILES_FLAG.into());
+            }
+            args
         };
         let shared = self.clone();
         std::thread::spawn(move || {
@@ -343,7 +388,7 @@ impl Session {
             // A line for each part the yes saved, a ✓ or a ⚠ for hosts it left out. A blank line then
             // comes before what coop says about the next review.
             let saved = |text: &str| lines(text.trim_start_matches('\n').split("\n\n").next().unwrap_or(""));
-            let settings = next.as_ref().and_then(|_| shared.read_settings().ok());
+            let settings = next.as_ref().filter(|_| !shared.files).and_then(|_| shared.read_settings().ok());
             let mut state = shared.lock();
             state.saving = false;
             match out {
@@ -402,6 +447,7 @@ impl Session {
         let mut review =
             Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
         review.loaded = state.doc.is_some() || state.failed.is_some();
+        review.files_only = self.files && state.doc.as_ref().is_some_and(|doc| asked(doc) == [FILES_QUESTION]);
         // Keep the clicked preview in place through both writes.
         if state.said_yes && state.done.is_none() && state.settings.as_ref().is_some_and(Settings::changed) {
             review.settings = state.settings.clone();
@@ -594,6 +640,7 @@ fn simulated_after(doc: &Value, ssh: &[(Ssh, String, bool)]) -> Vec<String> {
                 "⚠ Approved, except SSH to {}, which still needs a trusted host key. Runs stop until you approve it.",
                 left.join(" and ")
             ),
+            FILES_QUESTION => "File access approved for future runs and service starts using mount protection".to_string(),
             _ => "Approved for new runs and running editor sessions".to_string(),
         })
         .collect()
@@ -667,8 +714,10 @@ fn pending(doc: &Value) -> bool {
 fn asked(doc: &Value) -> Vec<&'static str> {
     let has = |k: &str| doc.get(k).is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
     let mut parts = Vec::new();
-    if has("approve") || has("file_access") {
+    if has("approve") {
         parts.push(QUESTION);
+    } else if has("file_access") {
+        parts.push(FILES_QUESTION);
     }
     if has("uses") {
         parts.push(USES_QUESTION);
@@ -688,14 +737,38 @@ fn offers_rules(doc: &Value) -> bool {
 impl Session {
     /// `coop approve --json` in the project's folder: the review, or why there is none.
     fn read_review(&self) -> Result<Value, String> {
-        match self.coop(&["approve", "--json"]) {
+        match self.coop(&self.args(&["--json"])) {
             Ok((true, stdout, _)) => {
-                serde_json::from_str::<Value>(&stdout).map_err(|_| "coop approve --json printed no review.".to_string())
+                let doc = serde_json::from_str::<Value>(&stdout).map_err(|_| "coop approve --json printed no review.".to_string())?;
+                // A yes saves `file_access`; the panel draws `file_access_display`. One path
+                // without its display text would be approved unseen.
+                if list(&doc, "file_access").len() != list(&doc, "file_access_display").len() {
+                    return Err("co:op printed a file-access review this panel cannot show in full.".into());
+                }
+                if self.files {
+                    note_files(&self.dir, files_asked(&doc));
+                }
+                Ok(doc)
             }
             Ok((false, stdout, stderr)) => Err(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
                 .unwrap_or_else(|| "coop approve --json failed.".into())),
             Err(err) => Err(format!("Could not run coop: {err}")),
         }
+    }
+
+    /// `coop approve` with `rest`, for this session's review.
+    fn args<'a>(&self, rest: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["approve"];
+        if self.files {
+            args.push(FILES_FLAG);
+        }
+        args.extend(rest);
+        args
+    }
+
+    /// Whether this is the file-access review.
+    pub fn files(&self) -> bool {
+        self.files
     }
 
     /// Runs coop in the project's folder with no terminal: (success, stdout, stderr).
@@ -927,6 +1000,11 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         .filter_map(Value::as_str)
         .map(|p| Row { mark: '+', depth: 0, text: p.to_string() })
         .collect();
+    let mut files = files;
+    if !files.is_empty() {
+        // What a yes does, as coop's question says it (netCaseExposurePrompt).
+        files.push(Row { mark: ' ', depth: 0, text: FILES_NOTE.into() });
+    }
     parts.push(Part { title: "File access".into(), legend: "+ new".into(), rows: files });
     // Dependencies and MCP servers as a terminal lists them, with coop's display text for anything a
     // project file or a path could hide characters in.
@@ -1077,6 +1155,113 @@ pub fn probe(dir: &str, answer: &str) -> i32 {
         show(&session.review());
     }
     if session.done() == Some(true) { 0 } else { 1 }
+}
+
+/// The project folders whose file-access review waits, with how many paths coop lists, as coop
+/// answered the last time the window asked.
+static FILES_WAIT: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
+/// The folders being asked about now, each with whether to ask once more when the answer comes:
+/// an answer read before an approval was saved is out of date.
+static FILES_ASKED: Mutex<std::collections::BTreeMap<String, bool>> = Mutex::new(std::collections::BTreeMap::new());
+/// How long one read may take before it is ended.
+const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Keeps coop's answer for the project in `dir`: how many paths its file-access review asks about.
+fn note_files(dir: &str, asked: usize) {
+    let mut wait = FILES_WAIT.lock().unwrap_or_else(|e| e.into_inner());
+    match asked {
+        0 => wait.remove(dir),
+        n => wait.insert(dir.to_string(), n),
+    };
+}
+
+/// coop's file-access review of `dir`, read with a time limit: how many paths it asks about.
+fn read_files(dir: &str) -> usize {
+    let child = Command::new(live::find("coop"))
+        .args(["approve", FILES_FLAG, "--json"])
+        .current_dir(dir)
+        .env("PATH", live::child_path())
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return 0 };
+    let Some(mut stdout) = child.stdout.take() else { return 0 };
+    let (send, recv) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
+        let _ = send.send(out);
+    });
+    let Ok(out) = recv.recv_timeout(PROBE_LIMIT) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return 0;
+    };
+    // A read coop refuses asks nothing here: its launch error already names the fix.
+    match child.wait() {
+        Ok(status) if status.success() => serde_json::from_slice::<Value>(&out).map_or(0, |doc| files_asked(&doc)),
+        _ => 0,
+    }
+}
+
+/// How many paths the file-access review of the project in `dir` lists, when it waits.
+pub fn files_waiting(dir: &str) -> Option<usize> {
+    FILES_WAIT.lock().unwrap_or_else(|e| e.into_inner()).get(dir).copied()
+}
+
+/// How many paths a file-access review asks about: none when nothing waits.
+fn files_asked(doc: &Value) -> usize {
+    if pending(doc) { list(doc, "file_access_display").len() } else { 0 }
+}
+
+/// Asks coop, in the background, whether the project in `dir` has a file-access review waiting.
+/// Called after a launch there failed or its review was answered: the read walks the project's
+/// files, which is too slow to repeat with every status read. It changes nothing.
+pub fn probe_files(dir: &str) {
+    // A test's stand-in project is never read with the coop on this Mac.
+    if dir.is_empty() || cfg!(test) {
+        return;
+    }
+    {
+        let mut asked = FILES_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(again) = asked.get_mut(dir) {
+            *again = true;
+            return;
+        }
+        asked.insert(dir.to_string(), false);
+    }
+    let dir = dir.to_string();
+    std::thread::spawn(move || {
+        loop {
+            let asked = read_files(&dir);
+            let mut asking = FILES_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            if asking.get(&dir) == Some(&true) {
+                asking.insert(dir.clone(), false);
+                continue;
+            }
+            note_files(&dir, asked);
+            asking.remove(&dir);
+            break;
+        }
+    });
+}
+
+/// The Needs you row of a waiting file-access review.
+pub fn files_need(project: &str, paths: usize) -> crate::model::Need {
+    let files = if paths == 1 { "1 hidden file".to_string() } else { format!("{paths} hidden files") };
+    crate::model::Need {
+        kind: crate::model::NeedKind::Approval,
+        title: "File access waits for your review".into(),
+        project: project.to_string(),
+        detail: format!("{files} could be read under another spelling of the name. co:op starts no box here until you review them."),
+        since: None,
+        action: "Review",
+        argv: ["coop", "approve", FILES_FLAG].map(String::from).to_vec(),
+        task: None,
+        fork: None,
+    }
 }
 
 #[cfg(test)]
@@ -1690,4 +1875,29 @@ esac
         let review = Session::simulated("p", Some(doc)).review();
         assert_eq!((review.question.as_deref(), review.yes), (Some(QUESTION), "Approve"));
     }
+    // The file-access review is read and saved with coop's flag, right after the command's name,
+    // and asks coop's own question for it.
+    #[test]
+    fn a_file_access_review_reads_and_saves_with_its_flag() {
+        let doc = json!({"version": 2, "pending": true, "digest": "d1",
+            "file_access": ["a/Secret.env"], "file_access_display": ["a/Secret.env"]});
+        let session = Session::simulated_files("p", doc.clone());
+        assert!(session.files());
+        assert_eq!(session.args(&["--json"]), ["approve", "--case-exposure", "--json"]);
+        assert_eq!(session.args(&["--digest", "d1", "--host-keys"]), ["approve", "--case-exposure", "--digest", "d1", "--host-keys"]);
+        assert_eq!(Session::simulated("p", None).args(&["--json"]), ["approve", "--json"]);
+        let review = session.review();
+        assert!(review.settings.is_none(), "it changes no network setting");
+        assert_eq!(review.question.as_deref(), Some(FILES_QUESTION));
+        let part = review.parts.iter().find(|p| p.title == "File access").unwrap();
+        assert_eq!(part.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "a/Secret.env"), (' ', FILES_NOTE)]);
+        // With network access in the same review, the question is the access one.
+        let both = json!({"pending": true, "approve": {"mode": "filtered", "rules": []}, "file_access": ["x"], "file_access_display": ["x"]});
+        assert_eq!(asked(&both), [QUESTION]);
+        assert_eq!((files_asked(&doc), files_asked(&json!({"pending": false, "file_access_display": ["x"]})), files_asked(&json!({"pending": true}))), (1, 0, 0));
+        let need = files_need("p", 2);
+        assert_eq!(need.argv, ["coop", "approve", "--case-exposure"]);
+        assert!(need.detail.starts_with("2 hidden files "));
+    }
+
 }

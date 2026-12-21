@@ -34,6 +34,7 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
     let mut indices = std::collections::HashMap::new();
     for (i, &n) in needs.iter().enumerate() {
         let family = match n.kind {
+            NeedKind::Approval if n.argv.iter().any(|a| a == crate::approve::FILES_FLAG) => "File access",
             NeedKind::Approval => "Network access",
             NeedKind::Build | NeedKind::Files => "Box setup",
             NeedKind::Host => "Outside a box",

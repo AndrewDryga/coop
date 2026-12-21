@@ -1290,3 +1290,4 @@ number.
 - 2026-12-20 — a held chart's time axis: `charts::time_edge` puts the right edge on the newest sample under Reduce Motion; the self-test compares the throughput chart.
 - 2026-12-20 — console: terminal width follows the panel, tab stops, underline/inverse/strike, 256 and 24-bit colours to the nearest named one, per-line shaping, burst cap.
 - 2026-12-20 — work that only counts time ticks at 500 ms (`Shell::counts_time`), the working dot is a GPU-animated SVG; reply to selected words (`Shell::passage`, `quoted_reply`); `World::closes` tells apart one task id done in two queues.
+- 2026-12-20 — file-access review in the approval panel: `approve::Session::start_files` reads and saves with `--case-exposure`; whether it waits is coop's answer (`approve::probe_files`, asked after a failed launch and kept per project folder), never text a launch printed; `publish` adds its Needs you row.

@@ -851,6 +851,8 @@ pub struct Shell {
     /// The fork whose own request that is, as (name, folder); none for the project's checkout. A fork
     /// keeps approvals of its own, so its review runs in its folder.
     pub approval_fork: Option<(String, String)>,
+    /// The open request is the project's file-access review (`coop approve --case-exposure`).
+    pub approval_files: bool,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
     /// The fork whose box was refused, when it was not the project's own checkout.
@@ -2027,6 +2029,7 @@ impl Shell {
             activity: views::activity::Activity::new(cx),
             approval: None,
             approval_fork: None,
+            approval_files: false,
             approve: None,
             start_review: None,
             start_handed: None,
@@ -3005,6 +3008,10 @@ impl Shell {
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         let text = text.into();
+        // The launch may have been refused for file access: coop says whether that review waits.
+        if self.mode == Mode::Live {
+            crate::approve::probe_files(dir);
+        }
         // A toast goes away, so Diagnostics keeps every failure for later: the history what the
         // person was doing and how it ended, this session's row the sentence too.
         crate::diagnostics::failure(dir, doing, !dir.is_empty() || !output.is_empty(), &text);
@@ -5574,6 +5581,9 @@ impl Shell {
             };
             if exit.is_some() {
                 self.start_handed = None;
+            }
+            if !lines.is_empty() && self.mode == Mode::Live {
+                crate::approve::probe_files(session.dir());
             }
             if !lines.is_empty() && self.start_review.is_none() && session.refused(&lines) {
                 self.start_review = Some(session);
@@ -8547,6 +8557,7 @@ impl Shell {
         self.blocked_info = None;
         self.approval = None;
         self.approval_fork = None;
+        self.approval_files = false;
         self.approve = None;
         // A start that waited for that approval starts nothing.
         self.start_after_access = None;
@@ -9164,24 +9175,31 @@ impl Shell {
 
     /// Opens a project's waiting access request beside its Network page.
     pub fn open_approval(&mut self, project: &str, cx: &mut Context<Self>) {
-        self.open_review(project, None, cx);
+        self.open_review(project, None, false, cx);
+    }
+
+    /// Opens a project's file-access review in the same panel: the hidden files a box could read
+    /// under another spelling, as `coop approve --case-exposure --json` lists them.
+    pub fn open_file_access(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.open_review(project, None, true, cx);
     }
 
     /// Opens a fork's own access request in the same panel, reviewed in the fork's folder.
     pub fn open_fork_approval(&mut self, project: &str, fork: &str, dir: &str, cx: &mut Context<Self>) {
-        self.open_review(project, Some((fork.to_string(), dir.to_string())), cx);
+        self.open_review(project, Some((fork.to_string(), dir.to_string())), false, cx);
     }
 
-    fn open_review(&mut self, project: &str, fork: Option<(String, String)>, cx: &mut Context<Self>) {
+    fn open_review(&mut self, project: &str, fork: Option<(String, String)>, files: bool, cx: &mut Context<Self>) {
         self.activity.open = false;
         self.page = Page::Network;
-        let same = self.approval.as_deref() == Some(project) && self.approval_fork == fork;
+        let same = self.approval.as_deref() == Some(project) && self.approval_fork == fork && self.approval_files == files;
         if same && self.approve.as_ref().is_some_and(|s| s.done().is_none()) {
             return;
         }
         self.set_scope(Some(project.to_string()), None, cx);
         self.approval = Some(project.to_string());
         self.approval_fork = fork;
+        self.approval_files = files;
         self.service_refused = None;
         self.review_approval(cx);
         cx.notify();
@@ -9204,6 +9222,7 @@ impl Shell {
                 crate::approve::Session::simulated(&project, Some(doc.unwrap_or_else(|| serde_json::json!({"pending": false}))))
             }
             Mode::Live => match self.approval_dir(&project) {
+                Some(dir) if self.approval_files => crate::approve::Session::start_files(&project, &dir),
                 Some(dir) => crate::approve::Session::start(&project, &dir),
                 None => return,
             },
@@ -12663,6 +12682,9 @@ pub fn need_row_in(
         NeedRoute::ShowBuild => "Shows the running build in the console.".into(),
         NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuilds from the files approved before.".into(),
         NeedRoute::Build => "Approves these build files and builds with ordinary networking.".into(),
+        NeedRoute::Approval if n.argv.iter().any(|a| a == crate::approve::FILES_FLAG) => {
+            "Opens the files co:op lists, to approve access to them.".to_string()
+        }
         NeedRoute::Approval if n.action == "Add rules" => "Opens the rules co:op adds for the services, to approve.".to_string(),
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
@@ -12692,6 +12714,7 @@ pub fn need_row_in(
                 Some(console) => this.show_console(console.clone(), cx),
                 None => this.build_box(&project, &argv, cx),
             },
+            NeedRoute::Approval if argv.iter().any(|a| a == crate::approve::FILES_FLAG) => this.open_file_access(&project, cx),
             NeedRoute::Approval => this.open_approval(&project, cx),
             NeedRoute::SignIn(target) => this.sign_in(target, cx),
             NeedRoute::Storage => this.open_storage_settings(cx),

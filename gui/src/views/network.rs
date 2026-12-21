@@ -1706,6 +1706,10 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let preview = review.settings_preview();
     let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
+    } else if review.files_only {
+        "Review file access".into()
+    } else if shell.approval_files && review.settled {
+        "File access".into()
     } else if review.service_rules {
         "Services need network rules".into()
     } else if preview.is_some() || review.settled || review.working.is_some() || review.done.is_some() {
@@ -2717,7 +2721,8 @@ impl Shell {
     /// other approval, SSH host keys after the yes included, is answered in the panel.
     pub fn approve_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.approval_dir(project) else { return };
-        self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
+        let (title, command) = if self.approval_files { ("File access", "coop approve --case-exposure") } else { ("Network rules", "coop approve") };
+        self.console(&format!("{title} · {project}"), &dir, &words(command), false, cx);
     }
 
     /// Opens the project's `.agent/project.yaml` in the editor, for a rule only the person can write.
@@ -2753,6 +2758,7 @@ impl Shell {
         self.declined = None;
         self.approval = None;
         self.approval_fork = None;
+        self.approval_files = false;
         self.approve = None;
         cx.notify();
     }
@@ -2795,6 +2801,14 @@ impl Shell {
                         demo::approve(w, &project);
                     }
                 }),
+                Mode::Live if session.files() => {
+                    // coop says what still waits; the row goes with its answer.
+                    if let Some(dir) = self.approval_dir(&project) {
+                        crate::approve::probe_files(&dir);
+                    }
+                    // The same yes saves network access too when both waited.
+                    self.live.poke.store(true, Ordering::Relaxed)
+                }
                 Mode::Live => {
                     // The sidebar's waiting count clears with the result, not at coop's next read.
                     if self.approval_fork.is_none() {

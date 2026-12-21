@@ -1367,6 +1367,10 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
 
     // What waits for a person: in the projects, as last built, then accounts and blocked hosts.
     let mut needs = parts.built.as_ref().map(|b| b.needs.clone()).unwrap_or_default();
+    // A file-access review coop said waits, after a launch failed there.
+    needs.extend(parts.projects.iter().filter_map(|p| {
+        crate::approve::files_waiting(&p.project.path).map(|paths| crate::approve::files_need(&p.project.name, paths))
+    }));
     // A full disk stops every agent, so its item clears itself once there is room again.
     needs.extend(low_disk_need(parts.free_disk));
     // With no account at all nothing can run, and no account row exists to say so.

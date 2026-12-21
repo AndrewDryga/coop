@@ -205,6 +205,7 @@ impl Session {
                 match read {
                     Ok(doc) => state.doc = Some(doc),
                     Err(why) => {
+                        crate::approve::probe_files(&shared.dir);
                         state.failed = Some(why);
                         state.done = Some(false);
                     }

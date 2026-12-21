@@ -878,7 +878,7 @@ const TASK_STEPS: &[&str] = &[
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
-    "unread-destination", "service-rules", "approval", "blocked", "approval-wait", "approval-saving",
+    "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing",
     "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
@@ -2353,6 +2353,17 @@ fn main() {
                             ("blocked", at) => {
                                 let (project, host) = at.split_once(':').unwrap_or((at, ""));
                                 shell.open_blocked(project, host, None, cx)
+                            }
+                            // The file-access review, as coop approve --case-exposure --json prints it.
+                            ("approval-files", project) => {
+                                shell.open_file_access(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": true, "digest": "d1",
+                                    "file_access": ["config/Credentials.production.json", "deploy/Secrets-Staging.env"],
+                                    "file_access_display": ["config/Credentials.production.json", "deploy/Secrets-Staging.env"]});
+                                // On a real project the panel keeps coop's own review.
+                                if shell.mode == Mode::Demo {
+                                    shell.approve = Some(approve::Session::simulated_files(project, doc));
+                                }
                             }
                             // The panel as it is before coop approve has printed anything.
                             ("approval-wait", project) => {
