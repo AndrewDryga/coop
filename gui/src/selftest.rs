@@ -5749,6 +5749,82 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         println!("     caret: end {end}, after a click at 1040 {near}, at 1090 {far}");
         check("a click in a task's message box moves the caret there", laid_out && near > 0 && near < far && far < end);
     }
+    // Words selected with a drag in an agent's message: Return quotes exactly them above the
+    // draft, which keeps its own text, and the composer takes the keyboard.
+    {
+        let _ = window.update(cx, |shell, _, cx| {
+            if let Some(key) = shell.task.clone() {
+                let items = vec![acp::Item::You("Why five?".into()), acp::Item::Agent("Retry five times, then stop.".into())];
+                shell.threads.insert(key.clone(), acp::Thread::shown(items, acp::State::Waiting));
+                shell.open_task_talk(&key.0, &key.1, cx);
+            }
+            shell.thread_input.update(cx, |i, cx| i.set_text("old draft", cx));
+            shell.toast = None;
+            cx.notify();
+        });
+        let place = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |shell, _, cx| {
+                    shell.readers.borrow().values().find_map(|(field, _)| field.read(cx).drawn().filter(|(_, text)| text.contains("Retry five times")).map(|(bounds, _)| bounds))
+                })
+                .ok()
+                .flatten()
+        };
+        // Drawn means in view: above the composer, at the end of the panel's conversation.
+        let shown = draw_until(any, cx, "the agent's message drawn in the open task", |cx| {
+            place(cx).is_some_and(|b| b.top() > px(100.) && b.bottom() < px(820.))
+        })
+        .await;
+        // The panel settles over a few frames (the jump arrows take their row): the drag needs
+        // the place the message keeps.
+        let mut bounds = place(cx).unwrap_or_default();
+        for _ in 0..20 {
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+            send(cx, Vec::new());
+            let now = place(cx).unwrap_or_default();
+            if now == bounds {
+                break;
+            }
+            bounds = now;
+        }
+        let y = bounds.top() + px(10.);
+        let at = |x: f32| point(bounds.left() + px(x), y);
+        let modifiers = Modifiers::default();
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: at(2.), pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at(2.), modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: at(60.), pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: at(120.), pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at(120.), modifiers, click_count: 1 }),
+            ],
+        );
+        send(cx, Vec::new());
+        let picked = window
+            .update(cx, |shell, _, cx| shell.passage.and_then(|k| shell.readers.borrow().get(&k).map(|(f, _)| f.read(cx).selected())))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        snap(cx, "reply-selection");
+        key(cx, "enter");
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let (draft, kept) = window.update(cx, |shell, _, cx| (shell.thread_input.read(cx).text(), shell.passage.is_some())).unwrap_or_default();
+        snap(cx, "reply-quoted");
+        println!("     the drag picked {picked:?}; the draft is {draft:?}");
+        check(
+            "Return on words selected in an agent's message quotes them above the draft",
+            shown && picked.len() >= 4 && "Retry five times, then stop.".contains(picked.as_str()) && draft == format!("> {picked}\n\nold draft") && !kept,
+        );
+        let _ = window.update(cx, |shell, _, cx| {
+            if let Some(key) = shell.task.clone() {
+                shell.threads.remove(&key);
+            }
+            shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+            cx.notify();
+        });
+    }
     // A reply of several lines goes into the answer field of a blocked task and is drawn.
     {
         let _ = window.update(cx, |shell, _, cx| shell.open_task_titled("Store API keys hashed", cx));

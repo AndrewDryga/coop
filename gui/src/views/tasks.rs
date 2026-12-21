@@ -6784,6 +6784,7 @@ pub fn said(
                         d.child(
                             ButtonSize::SMALL
                                 .button(("reply-passage", ix), "Reply to selection", false)
+                                .self_start()
                                 .tooltip(crate::pieces::tip("Quotes the selected words in your message · Return"))
                                 .on_click(cx.listener(|this, _, window, cx| this.reply_to_passage(window, cx))),
                         )
