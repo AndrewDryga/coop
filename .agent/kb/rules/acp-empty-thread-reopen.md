@@ -4,7 +4,7 @@ description: Start a fresh native session when reopening a known empty editor th
 scope: architecture
 sources: [internal/acpproxy/proxy.go, internal/acpproxy/bindings_test.go, internal/agent/codex.go, internal/agent/antigravity.go]
 check: go test ./internal/acpproxy -run 'TestProxyReopenUnpromptedThread|TestProxyLoadRefusesUnrelatedFailures|TestProxyLoadWithNoTranscript'
-updated: 2026-12-05
+updated: 2026-12-21
 ---
 
 # Let an empty editor thread accept its first prompt after reopening
@@ -20,6 +20,8 @@ native ID (Antigravity answers `Session not found: <id>`, `ACPMissingTranscript`
 Generic internal errors, an unknown thread, and errors naming another ID go back to the editor.
 
 ## Changelog
+- 2026-12-21 — the success answer of a recreated load is marked `_meta.coop.recreated: true`; the
+  reopen still succeeds, and a client that keeps the conversation can send it again.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its missing-session detail names the bound ID
   (`antigravityAgent.ACPMissingTranscript`); dropped the Gemini no-saved-sessions case.
 - 2026-11-26 — checked cold loads, closed sessions in a running proxy, and replacement-child replay.

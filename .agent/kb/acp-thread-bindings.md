@@ -3,7 +3,7 @@ name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
 sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -82,6 +82,11 @@ Not covered: stitching the earlier transcripts into the reopened thread. co:op o
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog
+- 2026-12-21 — a load answered with a fresh session now carries `_meta.coop.recreated: true` in its
+  result (`recreatedMeta` in `internal/acpproxy/proxy.go`). A fresh `coop acp` cannot tell an
+  unprompted thread from one whose transcript was lost (Antigravity after an app restart), so the
+  client decides: the desktop app (`recreated` in `gui/src/acp.rs`) then sends its own copy of the
+  conversation with the next message. Zed ignores the field.
 - 2026-12-14 — Check the persisted native ID after legacy thread recovery on live adapters.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: its missing-session answer is
   `Session not found: <id>`.

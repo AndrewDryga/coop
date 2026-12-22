@@ -1879,12 +1879,27 @@ func (p *proxy) finishReload(child *Child, generation uint64, r reloadAsNew, h h
 	var result map[string]json.RawMessage
 	_ = json.Unmarshal(h.Result, &result)
 	delete(result, "sessionId") // a load answers for the editor's own id
+	// The session behind the load is new and remembers nothing. A client that keeps its own copy
+	// of the conversation reads this to send it again; one that does not ignores the field.
+	result["_meta"] = recreatedMeta(result["_meta"])
 	answer, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.request, "result": result})
 	p.writeControllerResponse(append(answer, '\n'))
 	p.forceSessionFor(child, generation, fresh)
 	if p.hooks != nil && p.hooks.SessionRecreated != nil {
 		p.hooks.SessionRecreated(r.editorID)
 	}
+}
+
+// recreatedMeta is a result's _meta with coop.recreated set, keeping what the adapter put there.
+func recreatedMeta(raw json.RawMessage) json.RawMessage {
+	meta := map[string]json.RawMessage{}
+	_ = json.Unmarshal(raw, &meta)
+	coop := map[string]json.RawMessage{}
+	_ = json.Unmarshal(meta["coop"], &coop)
+	coop["recreated"] = json.RawMessage("true")
+	meta["coop"], _ = json.Marshal(coop)
+	out, _ := json.Marshal(meta)
+	return out
 }
 
 // controlMu is held through gate installation and release.

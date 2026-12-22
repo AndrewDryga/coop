@@ -128,7 +128,11 @@ func TestProxyColdLoadUsesStoredBinding(t *testing.T) {
 		t.Fatalf("replayed history reached the editor as %s, want the editor id S1", update)
 	}
 	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":2,"result":{}}`)
-	if id := idStr(t, readLine(t, h.clientOut)); id != "2" {
+	loaded := readLine(t, h.clientOut)
+	if strings.Contains(string(loaded), "recreated") {
+		t.Fatalf("a session the agent still had was answered %s, marked as new", loaded)
+	}
+	if id := idStr(t, loaded); id != "2" {
 		t.Fatalf("load response id = %q, want 2", id)
 	}
 	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}`)
@@ -260,6 +264,10 @@ func TestProxyLoadWithNoTranscriptStartsAfresh(t *testing.T) {
 	answer := string(readLine(t, h.clientOut))
 	if !strings.Contains(answer, `"id":2`) || !strings.Contains(answer, `"result"`) || strings.Contains(answer, "N2") || strings.Contains(answer, "error") {
 		t.Fatalf("editor's load was answered %s, want success without the native id", answer)
+	}
+	// The session is new: a client that keeps the conversation itself is told to send it again.
+	if !strings.Contains(answer, `"_meta":{"coop":{"recreated":true}}`) {
+		t.Fatalf("editor's load was answered %s, want it marked as a new session", answer)
 	}
 	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}`)
 	if prompt := parse(readLine(t, h.childIn[0])); prompt.Method != "session/prompt" || sessionID(prompt.Params) != "N2" {

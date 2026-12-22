@@ -255,6 +255,12 @@ pub enum State {
     Failed(String),
 }
 
+/// Whether coop answered a `session/load` with a new session, because the agent no longer had
+/// the earlier one. Such a session remembers nothing of the conversation.
+fn recreated(answer: &Value) -> bool {
+    answer.pointer("/result/_meta/coop/recreated").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// A context that held `peak` tokens and now holds `used` was summarised: it fell by more than
 /// two fifths, from a size where that is not a rounding of a small session.
 pub fn summarised(peak: u64, used: u64) -> bool {
@@ -1846,6 +1852,14 @@ impl Thread {
                     if error.is_some() {
                         self.startup_step("Opening a new session", false);
                         setup(new.clone())?;
+                    } else if recreated(&v) {
+                        // coop answered the load with a new session: the agent's own record of
+                        // the conversation is gone. It is told what was said, as any new one is.
+                        *locked(&self.usage) = Default::default();
+                        self.peak.store(0, Ordering::Relaxed);
+                        self.briefed.store(false, Ordering::Relaxed);
+                        self.resumed.store(false, Ordering::Relaxed);
+                        self.opened(&child);
                     } else {
                         // It keeps what was said. It has the instructions only if it was given
                         // these ones: a session opened before it was ever written to has none,
@@ -2163,6 +2177,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_load_coop_answered_with_a_new_session_is_told_apart() {
+        assert!(recreated(&json!({"id": 3, "result": {"modes": {}, "_meta": {"coop": {"recreated": true}}}})));
+        assert!(!recreated(&json!({"id": 3, "result": {"modes": {}}})));
+        assert!(!recreated(&json!({"id": 3, "result": {"_meta": {"coop": {"recreated": "yes"}}}})));
+        assert!(!recreated(&json!({"id": 3, "error": {"code": -32603}})));
+    }
 
     #[test]
     fn task_and_review_startup_report_the_selected_child() {
