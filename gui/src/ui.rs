@@ -11512,6 +11512,7 @@ impl Drop for RenderTime {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.secret_rows_follow(window, cx);
         let _time = RenderTime(std::time::Instant::now());
         crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);

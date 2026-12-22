@@ -117,7 +117,10 @@ pub struct SecretAdd {
 
 /// The field one request's URL is typed in.
 fn request_field(cx: &mut Context<Shell>) -> gpui::Entity<crate::input::TextInput> {
-    cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx))
+    let field = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
+    // The panel follows what is typed: the last row with text gets an empty one after it.
+    cx.observe(&field, |_, _, cx| cx.notify()).detach();
+    field
 }
 
 /// The methods a request line can name, as coop's parser reads them.
@@ -271,7 +274,6 @@ pub fn section(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div>
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(div().type_base().text_color(theme::muted()).child("Agents use them through co:op and never see a value"))
             .when(adding.is_none(), |d| {
                 d.child(
                     ButtonSize::SMALL
@@ -424,7 +426,7 @@ pub fn add_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                 }
                 d.child(gpui::deferred(card))
             });
-        let drop = (add.rows.len() > 1).then(|| {
+        let drop = (i + 1 < add.rows.len()).then(|| {
             icon_button(("secret-row-drop", i), Glyph::Close, "Takes this request off the list.").on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(add) = this.secret_add.as_mut().filter(|a| a.rows.len() > 1 && i < a.rows.len()) {
                     add.rows.remove(i);
@@ -435,9 +437,6 @@ pub fn add_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         });
         div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).children(drop)
     }));
-    let more = div().flex().child(
-        quiet_link("secret-row-add", "Add another request", ButtonSize::SMALL).on_click(cx.listener(|this, _, window, cx| this.secret_add_row(window, cx))),
-    );
     let body = div()
         .id("secret-add-body")
         .flex_1()
@@ -451,11 +450,9 @@ pub fn add_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .child(part("Name", div().child(shell.secret_name.clone())))
         .child(
             part("Its value may be sent only with these requests", rows)
-                .child(more)
                 .child(div().type_sm().text_color(theme::muted()).child("An https URL. * stands for one path segment, ** for every path below. Any query string matches.")),
         )
         .when_some(add.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not added", error)))
-        .child(div().type_base().text_color(theme::muted()).child("Adding grants nothing. co:op writes the entry to .agent/project.yaml and shows you the access to approve. You type the value after that."))
         .scrolled(&shell.scroll("secret-add-body"));
     let save = match add.busy {
         true => ButtonSize::LARGE.busy("secret-add-save", "Adding…"),
@@ -677,14 +674,33 @@ impl Shell {
         cx.notify();
     }
 
-    /// One more request row, with the caret in it.
-    pub fn secret_add_row(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        let field = request_field(cx);
-        let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy && a.rows.len() < 64) else { return };
-        add.rows.push(("GET", field.clone()));
-        let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
-        window.focus(&focus, cx);
-        cx.notify();
+    /// Keeps one empty request row at the end: typing in the last row adds the next one, and
+    /// emptied rows above it go away. The row being typed in is never removed.
+    pub fn secret_rows_follow(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(add) = self.secret_add.as_ref().filter(|a| !a.busy) else { return };
+        let filled: Vec<bool> = add.rows.iter().map(|(_, url)| !url.read(cx).text().trim().is_empty()).collect();
+        let focused: Vec<bool> = add.rows.iter().map(|(_, url)| gpui::Focusable::focus_handle(url.read(cx), cx).is_focused(window)).collect();
+        let last = filled.len().saturating_sub(1);
+        let grow = filled.last() == Some(&true) && filled.len() < 64;
+        let field = grow.then(|| request_field(cx));
+        let Some(add) = self.secret_add.as_mut() else { return };
+        let before = add.rows.len();
+        let mut at = 0;
+        add.rows.retain(|_| {
+            let keep = at == last || filled[at] || focused[at];
+            at += 1;
+            keep
+        });
+        if let Some(field) = field {
+            add.rows.push(("GET", field));
+        }
+        if add.rows.len() != before {
+            add.picking = 0;
+            if self.run_menu == Some(METHOD_MENU) {
+                self.run_menu = None;
+            }
+            cx.notify();
+        }
     }
 
     pub fn close_secret_add(&mut self, cx: &mut Context<Self>) {
