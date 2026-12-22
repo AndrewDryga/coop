@@ -1208,7 +1208,7 @@ fn compose(
         )
     });
     body = body
-        .child(crate::pieces::compose_card(form.summary.clone(), Some(tools), div().children(crate::voice::tools(shell, 10, cx)), 8.).flex_none())
+        .child(crate::pieces::compose_card(form.summary.clone(), Some(tools.children(crate::voice::tools(shell, 10, cx))), div(), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
             // Try again starts the same draft the wand in the field starts.
             let again = match (held, Purpose::Summary.target(shell, w)) {

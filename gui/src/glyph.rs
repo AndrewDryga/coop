@@ -29,6 +29,7 @@ glyphs! {
     Failed => "x-circle", "Failed.";
     Warning => "alert", "A warning: something to look at that has not failed.";
     Info => "info", "Information: a notice, an info event.";
+    Told => "lightbulb", "co:op told the agent something by itself.";
     Blocked => "ban", "Blocked: a task, or a host by a network rule.";
     ApprovalWaits => "shield-asks", "An approval waits.";
     Waits => "clock", "Queued, or waits for a time or another task.";

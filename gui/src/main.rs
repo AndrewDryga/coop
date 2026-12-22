@@ -14,6 +14,7 @@ mod diagnostics;
 mod files;
 mod git;
 mod glyph;
+mod guide;
 mod history;
 mod housekeeping;
 #[cfg(feature = "shots")]
@@ -947,7 +948,7 @@ const TASK_STEPS: &[&str] = &[
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
-    "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
+    "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
@@ -1189,6 +1190,12 @@ fn main() {
                 let _ = me.update(cx, |shell, _| views::overview::input_seen(shell, std::time::SystemTime::now()));
             })
             .detach();
+            // Any key while Control is held closes the held guide and goes on as it would have.
+            let me = cx.entity().downgrade();
+            cx.intercept_keystrokes(move |_, _, cx| {
+                let _ = me.update(cx, |shell, cx| shell.guide_close(cx));
+            })
+            .detach();
             // The viewer's keys that are no action: see `Shell::viewer_key`.
             let me = cx.entity().downgrade();
             cx.intercept_keystrokes(move |e, window, cx| {
@@ -1215,6 +1222,28 @@ fn main() {
                 }
             };
             cx.update(|cx| cx.set_global(Main(window)));
+            // The held guide asks the window for its modifiers: see `Shell::guide_poll`. Often
+            // while Control is down, seldom otherwise, and rarely behind another app.
+            if shot.is_none() {
+                cx.spawn(async move |cx| {
+                    loop {
+                        let Ok(wait) = window.update(cx, |shell, window, cx| {
+                            shell.guide_poll(window, cx);
+                            if !window.is_window_active() {
+                                500
+                            } else if shell.guide.waits() || shell.guide.up() {
+                                30
+                            } else {
+                                120
+                            }
+                        }) else {
+                            break;
+                        };
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                    }
+                })
+                .detach();
+            }
             if shot.is_some() {
                 // A screenshot run shows the person's marks but never adds to them.
                 let _ = window.update(cx, |shell, _, _| shell.save_seen = false);
@@ -2171,6 +2200,8 @@ fn main() {
                                     shell.tab = ui::Tab::Activity;
                                 }
                             }
+                            // "guide": the held guide stays up, as if Control were held.
+                            ("guide", _) => shell.guide_latched = true,
                             // "diagnostics": the Diagnostics page; "diagnostics=events" fills it with simulated
                             // events first, in memory only (demo).
                             ("diagnostics", how) => {

@@ -292,6 +292,7 @@ impl TextInput {
             area: false,
             tab_adds: false,
             tall: false,
+            foot: false,
             sends: false,
             undone: Vec::new(),
             redone: Vec::new(),
@@ -339,6 +340,12 @@ impl TextInput {
 
     pub fn area(mut self) -> Self {
         self.area = true;
+        self
+    }
+
+    /// An area with the dictation microphone in its bottom left corner (`voice::inside`).
+    pub fn dictated(mut self) -> Self {
+        self.foot = true;
         self
     }
 
@@ -772,6 +779,8 @@ pub struct TextInput {
     /// A field that adds one item at a time: Tab adds what is typed, like Enter, and stays.
     tab_adds: bool,
     tall: bool,
+    /// Room under the text for the microphone drawn in the area's bottom left corner.
+    foot: bool,
     sends: bool,
     /// What the text and the selection were before each change, and the changes undone since.
     undone: Vec<(SharedString, Range<usize>)>,
@@ -2194,6 +2203,7 @@ impl Render for TextInput {
                 let d = d.items_start().px(px(crate::theme::SPACE_12)).py(px(crate::theme::SPACE_8)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
                 if self.invalid { d.border_color(crate::theme::danger()) } else if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
+            .when(self.foot && self.area && !self.bare, |d| d.pb(px(crate::theme::SPACE_32)))
             // A bare field and a title have no padding to hold the caret before their text: they
             // take `CARET_ROOM`.
             .when(self.bare || self.title, |d| d.ml(px(-CARET_ROOM)).pl(px(CARET_ROOM)))

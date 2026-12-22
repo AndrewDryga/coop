@@ -1404,7 +1404,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check(
             "the keys line is drawn while the keyboard is in use, for the Tasks page",
             window
-                .update(cx, |shell, _, _| shell.keys_strip().is_some() && matches!(shell.key_place(), crate::keys::Place::Board | crate::keys::Place::Task))
+                .update(cx, |shell, _, _| {
+                    // The line is off unless the person turns it on in Settings.
+                    let off = shell.keys_strip().is_none();
+                    shell.preferences.show_keys = true;
+                    let on = shell.keys_strip().is_some() && matches!(shell.key_place(), crate::keys::Place::Board | crate::keys::Place::Task);
+                    shell.preferences.show_keys = false;
+                    off && on
+                })
                 .unwrap_or(false),
         );
         check(
@@ -8346,6 +8353,91 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         changed && still_open && prefs(cx) == was && window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false) && mouse_sent.get() == mouse,
     );
     // The flows used up needs and forks: the checks after this one start from the seed again.
+    // The held guide, on a clock the test owns: Control alone for 300 ms shows it.
+    let _ = fresh(cx);
+    let read = |cx: &mut gpui::AsyncApp, control: bool, others: bool, active: bool, at: f64| {
+        window
+            .update(cx, |s, _, cx| {
+                s.guide_read(control, others, active, at, cx);
+                s.guide_shown()
+            })
+            .unwrap_or(false)
+    };
+    let early = read(cx, true, false, true, 100.0) || read(cx, true, false, true, 100.299);
+    let shown = read(cx, true, false, true, 100.31);
+    send(cx, vec![]);
+    snap(cx, "held-guide");
+    check("Control held alone for 300 ms shows the guide, and not before", !early && shown);
+    let line = window
+        .update(cx, |s, _, _| {
+            s.preferences.show_keys = true;
+            let hidden = s.keys_strip().is_none();
+            s.preferences.show_keys = false;
+            hidden
+        })
+        .unwrap_or(false);
+    check("the keys line is not drawn while the guide is up", line);
+    // A key while it is up closes it and still does what it does: Control-3 opens Tasks.
+    key(cx, "ctrl-3");
+    send(cx, vec![]);
+    let acted = window.update(cx, |s, _, _| !s.guide_shown() && s.page == Page::Tasks).unwrap_or(false);
+    check("a key while the guide is up closes it and still acts", acted);
+    check("the guide stays away until Control is released", !read(cx, true, false, true, 101.0));
+    // A tap shows nothing, and neither does a key 100 ms into a hold, even after 300 ms.
+    read(cx, false, false, true, 101.1);
+    read(cx, true, false, true, 102.0);
+    let tap = read(cx, false, false, true, 102.1);
+    read(cx, true, false, true, 103.0);
+    key(cx, "ctrl-1");
+    send(cx, vec![]);
+    let after_key = read(cx, true, false, true, 103.5);
+    let ran = window.update(cx, |s, _, _| s.page == Page::Overview).unwrap_or(false);
+    check("a tap shows nothing, and a key during the hold cancels it and runs", !tap && !after_key && ran);
+    // Release closes it; Control with Shift shows nothing.
+    read(cx, false, false, true, 104.0);
+    read(cx, true, false, true, 105.0);
+    let up = read(cx, true, false, true, 105.31);
+    let released = read(cx, false, false, true, 105.4);
+    read(cx, true, true, true, 106.0);
+    let with_shift = read(cx, true, true, true, 106.5) || read(cx, true, false, true, 106.6);
+    check("release closes the guide, and Control with Shift shows nothing", up && !released && !with_shift);
+    // With a text field focused it shows, and the field's text is unchanged.
+    read(cx, false, false, true, 107.0);
+    let _ = window.update(cx, |s, window, cx| {
+        s.page = Page::Tasks;
+        s.find(window, cx);
+        s.task_search.update(cx, |i, cx| i.set_text("log", cx));
+    });
+    send(cx, vec![]);
+    let typed = window.update(cx, |s, _, cx| s.task_search.read(cx).text().to_string()).unwrap_or_default();
+    read(cx, true, false, true, 108.0);
+    let in_field = read(cx, true, false, true, 108.31);
+    let kept = window.update(cx, |s, w, cx| s.task_search.read(cx).text() == typed && crate::input::typing(w)).unwrap_or(false);
+    check("the guide shows with a text field focused, and the field keeps its text", in_field && kept && typed == "log");
+    // A mouse press closes it, and so does the window going behind another one.
+    click(cx, 640., 14.);
+    let pressed = !window.update(cx, |s, _, _| s.guide_shown()).unwrap_or(true);
+    read(cx, false, false, true, 109.0);
+    read(cx, true, false, true, 110.0);
+    let up = read(cx, true, false, true, 110.31);
+    let behind = read(cx, true, false, false, 110.4);
+    check("a mouse press closes the guide, and so does the window losing the keyboard", pressed && up && !behind);
+    // The Settings switch: off, a hold shows nothing.
+    read(cx, false, false, true, 111.0);
+    let off = window
+        .update(cx, |s, _, cx| {
+            let before = s.preferences;
+            s.preferences.show_guide = false;
+            s.guide_read(true, false, true, 112.0, cx);
+            s.guide_read(true, false, true, 112.5, cx);
+            let off = !s.guide_shown();
+            s.preferences = before;
+            s.guide_read(false, false, true, 113.0, cx);
+            s.task_search.update(cx, |i, cx| i.set_text("", cx));
+            off
+        })
+        .unwrap_or(false);
+    check("with the Settings switch off a hold shows no guide", off);
     let _ = fresh(cx);
 
     // The first launch, from a plan saved from a real project. Each stage's main button names

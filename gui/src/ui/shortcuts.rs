@@ -12,7 +12,7 @@ pub fn glyphs(key: &gpui::KeybindingKeystroke) -> String {
     out.push_str(&match key.key() {
         "enter" => "↩".to_string(),
         "escape" => "esc".to_string(),
-        "tab" => "⇥".to_string(),
+        "tab" => "Tab".to_string(),
         "space" => "Space".to_string(),
         "backspace" => "⌫".to_string(),
         "up" => "↑".to_string(),

@@ -43,14 +43,17 @@ pub struct Preferences {
     /// Build a box whose files are already approved while the window is in the background.
     pub build_idle: bool,
     /// The keys line at the right of the bottom bar, drawn while the keyboard is in use.
+    #[serde(rename = "keys_line")]
     pub show_keys: bool,
     /// The one-time note about Control-Tab and the key list was shown on this Mac.
     pub keys_taught: bool,
+    /// The guide to the page's keys, drawn while Control alone is held.
+    pub show_guide: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false, build_idle: true, show_keys: true, keys_taught: false }
+        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false, build_idle: true, show_keys: false, keys_taught: false, show_guide: true }
     }
 }
 
@@ -566,10 +569,14 @@ impl Shell {
             .child(
                 group()
                     .child(heading("Keyboard"))
-                    .child(checkbox("show-keys", "Show keys for the focused panel", prefs.show_keys).on_click(cx.listener(
+                    .child(checkbox("show-keys", "Show the focused panel’s keys in the bottom bar", prefs.show_keys).on_click(cx.listener(
                         move |this, _, _, cx| this.set_preferences(Preferences { show_keys: !prefs.show_keys, ..prefs }, cx),
                     )))
-                    .child(hint("A line at the right of the bottom bar, drawn only while you use the keyboard.")),
+                    .child(hint("A line at the right of the bottom bar, drawn only while you use the keyboard."))
+                    .child(checkbox("show-guide", "Show the guide while Control is held", prefs.show_guide).on_click(cx.listener(
+                        move |this, _, _, cx| this.set_preferences(Preferences { show_guide: !prefs.show_guide, ..prefs }, cx),
+                    )))
+                    .child(hint("Every panel’s keys over the window, until you let go. Nothing is pressed from it.")),
             );
             // The microphone dictation listens to: the Mac's default, or one chosen here.
             if !crate::voice::mics().is_empty() {
@@ -627,7 +634,7 @@ mod tests {
         for bad in ["", "{}", r#"{"runtime":"unknown"}"#, r#"{"idle_minutes":0,"install_idle":true}"#] {
             assert_eq!(Preferences::parse(bad), prefs);
         }
-        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true, build_idle: false, show_keys: false, keys_taught: true };
+        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true, build_idle: false, show_keys: false, keys_taught: true, show_guide: false };
         assert_eq!(Preferences::parse(&serde_json::to_string(&chosen).unwrap()), chosen);
         assert_eq!(chosen.runtime.command(), Some("container"));
         assert_eq!(Runtime::Docker.command(), Some("docker"));

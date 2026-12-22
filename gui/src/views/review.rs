@@ -1304,7 +1304,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                     }))
                 })
                 .when(replying, |d| {
-                    d.child(shell.comment_input.clone()).child(
+                    d.child(crate::voice::inside(shell.comment_input.clone(), crate::voice::tools(shell, 8, cx))).child(
                         div()
                             .flex()
                             .items_center()
@@ -1334,7 +1334,7 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         let number = |ix: usize| rows.get(ix).and_then(|r| r.new.or(r.old));
         Some((number(from)?, number(last)?))
     });
-    let mut buttons: Vec<AnyElement> = crate::voice::tools(shell, 8, cx).map(|mic| mic.into_any_element()).into_iter().collect();
+    let mut buttons: Vec<AnyElement> = Vec::new();
     buttons.push(comment_cancel("comment-cancel").on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))).into_any_element());
     // On a fork: a question to its agent about these lines, which changes nothing.
     if matches!(shell.landing, Some(Landing::Fork { .. })) {
@@ -1353,7 +1353,8 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .into_any_element(),
     );
     let lines = span.map(|(first, last)| format!("Lines {first}–{last}"));
-    comment_field(None, shell.comment_input.clone().into_any_element(), lines, buttons).into_any_element()
+    let field = crate::voice::inside(shell.comment_input.clone(), crate::voice::tools(shell, 8, cx));
+    comment_field(None, field.into_any_element(), lines, buttons).into_any_element()
 }
 
 // GPUI otherwise counts unmeasured rows as zero pixels. Include each file's
@@ -1723,6 +1724,7 @@ pub(super) fn review_menu(
     drops: Option<(usize, bool)>,
     asked: bool,
     discard: fn(&mut Shell, &mut Context<Shell>),
+    mic: Option<Div>,
     actions: Div,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
@@ -1764,7 +1766,7 @@ pub(super) fn review_menu(
         .max_h(px(460.))
         .p(px(theme::SPACE_12))
         .gap(px(theme::SPACE_12))
-        .child(input.clone())
+        .child(crate::voice::inside(input.clone(), mic))
         .child(row)
 }
 
@@ -1857,14 +1859,13 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 .child(crate::controls::probe(stop, || "auto review stop"))
         } else {
             let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
-            div().flex().flex_col().gap(px(theme::SPACE_8)).child(shell.review_ask.clone()).child(
+            div().flex().flex_col().gap(px(theme::SPACE_8)).child(crate::voice::inside(shell.review_ask.clone(), crate::voice::tools(shell, 3, cx))).child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     // Who reviews: the same pickers as under a conversation.
                     .child(crate::pieces::run_pickers(shell, w, 4, dir, cx))
-                    .children(crate::voice::tools(shell, 3, cx))
                     .child(div().flex_1())
                     .child(button("auto-review-start", "Start review", true).tipped("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.").on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
             )
@@ -2099,8 +2100,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(open, |d| {
                     d.child(
                         gpui::deferred(
-                            review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, div()
-                                .children(crate::voice::tools(shell, 4, cx))
+                            review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, crate::voice::tools(shell, 4, cx), div()
                                 .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {

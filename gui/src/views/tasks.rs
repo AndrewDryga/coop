@@ -3439,10 +3439,10 @@ fn form_part(title: &'static str, body: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(title)).child(body)
 }
 
-/// A part of the new-task form whose field takes dictation: the microphone sits at the head's right.
+/// A part of the new-task form whose field takes dictation: the microphone sits in the field's bottom left corner.
 fn dictated(title: &'static str, slot: u8, shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let head = div().flex().items_center().child(div().flex_1().min_w_0().child(form_head(title))).children(crate::voice::tools(shell, slot, cx));
-    div().flex().flex_col().gap(px(theme::SPACE_8)).child(head).child(shell.create_inputs[slot as usize - 4].clone())
+    let field = crate::voice::inside(shell.create_inputs[slot as usize - 4].clone(), crate::voice::tools(shell, slot, cx));
+    div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(title)).child(field)
 }
 
 /// A small picture of a file, square, that opens the full one.
@@ -5226,9 +5226,13 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
     let why_not = shell.send_now_why(&to);
     let busy = matches!(shell.queue_seen(&to), crate::queue::Seen::Busy);
     let now_tip = if busy { "Stops the current answer and sends this message now" } else { "Sends this message now" };
-    let header = (visible.len() > 1).then(|| {
+    // A paused queue says why in its own header, beside the button that sends again: no
+    // second box above the list.
+    let paused = line.paused.clone();
+    let header = (visible.len() > 1 || paused.is_some()).then(|| {
         let all: Vec<u64> = visible.iter().map(|m| m.id).collect();
         let target = to.clone();
+        let many = visible.len() > 1;
         let says = if line.now.is_some() {
             "Sending once the current answer stops".to_string()
         } else {
@@ -5245,17 +5249,31 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.send_now(target.clone(), all.clone(), cx))),
         };
+        let resume = to.clone();
+        let project = matches!(&to, crate::queue::To::Agent(_));
         div()
             .pl(px(theme::SPACE_12))
             .pr(px(theme::SPACE_6))
             .pt(px(theme::SPACE_4))
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(theme::SPACE_8))
             .type_sm()
             .text_color(theme::muted())
-            .child(says)
-            .child(crate::controls::probe(button, || "queued all"))
+            .child(div().flex_none().child(says))
+            .when_some(paused.clone(), |d, why| {
+                d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber())))
+                    .child(div().min_w_0().truncate().text_color(theme::amber()).child(why))
+            })
+            .child(div().flex_1())
+            .when(paused.is_some() && line.editing.is_none(), |d| {
+                d.child(
+                    ButtonSize::SMALL
+                        .button("queued-resume", if project { "Send again" } else { "Send next" }, false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
+                )
+            })
+            .when(many, |d| d.child(crate::controls::probe(button, || "queued all")))
     });
     let rows = visible.into_iter().enumerate().map(|(i, message)| {
         let (id, key) = (message.id, message.id as usize);
@@ -5335,31 +5353,21 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                     .child(icon(Glyph::Close, theme::ICON_XS, theme::muted())),
             )
     });
-    let paused = line.paused.clone().map(|why| {
-        let resume = to.clone();
-        let project = matches!(&to, crate::queue::To::Agent(_));
-        notice(Tone::Warn, if project { "Message waiting to send" } else { "Queued messages are paused" }, why).items_center().when(
-            line.editing.is_none(),
-            |d| {
-                d.child(
-                    button("queued-resume", if project { "Send again" } else { "Send next" }, false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
-                )
-            },
-        )
-    });
+    // A tray pulled up from behind the message box: a little narrower, square at the bottom, and
+    // its lower edge is the box's own top edge.
     Some(
-        div().mb(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_6)).children(paused).child(
-            div()
-                .rounded(px(theme::RADIUS_10))
-                .border_1()
-                .border_color(theme::ring())
-                .bg(theme::wash_hover())
-                .flex()
-                .flex_col()
-                .children(header)
-                .children(rows),
-        ),
+        div()
+            .mx(px(theme::SPACE_12))
+            .rounded_t(px(theme::RADIUS_10))
+            .border_t_1()
+            .border_l_1()
+            .border_r_1()
+            .border_color(theme::ring())
+            .bg(theme::wash_hover())
+            .flex()
+            .flex_col()
+            .children(header)
+            .children(rows),
     )
 }
 
@@ -5821,7 +5829,7 @@ fn rich_view(
                         .when(replying, |d| {
                             let empty = shell.comment_input.read(cx).content.trim().is_empty();
                             d.child(
-                                div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).child(shell.comment_input.clone()).child(
+                                div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).child(crate::voice::inside(shell.comment_input.clone(), crate::voice::tools(shell, 8, cx))).child(
                                     div()
                                         .flex()
                                         .items_center()
@@ -6998,12 +7006,16 @@ pub fn said(
                         }
                         None => quiet_line(Glyph::ApprovalWaits, "Network access waited for your approval".to_string()).into_any_element(),
                     }
+                } else if text.starts_with("**Starting this project's box.**") { // text: coop's own title, matched
+                    // coop's two paragraphs say one thing: one quiet line.
+                    quiet_line(Glyph::Boxes, "Starting this project’s box. Your messages go out once it is ready.".to_string()).into_any_element()
                 } else if text.contains("moved this session to a new box") {
                     // coop's own sentence is three lines long: the app says the same in one.
                     quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()
                 } else if !text.contains('\n') && text.chars().count() <= 120 && thread_command(w, &thread.spec, text).is_none() {
                     // One short line coop said itself, such as what it told the agent: a quiet line.
-                    quiet_line(Glyph::Ticked, text.clone()).into_any_element()
+                    let glyph = if text.starts_with("Told the agent") { Glyph::Told } else { Glyph::Ticked };
+                    quiet_line(glyph, text.clone()).into_any_element()
                 } else {
                 let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
                 let note = Doc::of_note(shell, key, ix);
@@ -7048,7 +7060,17 @@ pub fn said(
             Item::Note(text) => {
                 // coop's note names what changed after a colon: the files go under the title.
                 let (title, detail) = text.split_once(": ").unwrap_or((text.as_str(), ""));
-                notice(Tone::Warn, title.to_string(), detail.to_string()).into_any_element()
+                // One quiet line: the files after the title, cut at the row's end.
+                div()
+                    .min_h(px(20.))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .type_sm()
+                    .child(icon(Glyph::Warning, theme::ICON_SM, theme::amber()))
+                    .child(div().flex_none().text_color(theme::body()).child(title.to_string()))
+                    .child(div().flex_1().min_w_0().truncate().text_color(theme::muted()).child(detail.to_string()))
+                    .into_any_element()
             }
         };
         // Each row notes its height as drawn, for the frames that leave it out.

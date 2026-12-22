@@ -1019,7 +1019,9 @@ fn how_it_works() -> Div {
 /// ones co:op refused, on one scale. Nothing when no run used or was refused a secret yet.
 fn usage_panel(all: &[Named]) -> Option<Div> {
     const HOURS: u64 = 24;
-    const PLOT: f32 = 88.;
+    const PLOT: f32 = 56.;
+    // A bar is a thin stroke in its hour's column, not the column's whole width.
+    const BAR: f32 = 6.;
     // Usage is counted per name, so two values of a name are one series.
     let mut names: Vec<(&str, &SecretEntry)> = Vec::new();
     for n in all {
@@ -1047,7 +1049,7 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
     let most = columns.iter().map(|(sent, refused)| sent.iter().sum::<u64>() + refused).max().unwrap_or(0).max(1) as f32;
     let refused_any = names.iter().any(|(_, e)| e.refused > 0);
     let key = |color: gpui::Hsla, text: String| {
-        div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).child(div().size(px(8.)).rounded(px(theme::RADIUS_2)).bg(color)).child(text)
+        div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).child(div().size(px(6.)).rounded_full().bg(color)).child(text)
     };
     let legend = div()
         .flex()
@@ -1077,22 +1079,23 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
             .h_full()
             .flex()
             .flex_col()
+            .items_center()
             .justify_end()
             .gap(px(1.))
-            .when(refused > 0, |d| d.child(div().w_full().h(part(refused)).rounded(px(theme::RADIUS_2)).bg(theme::danger())))
-            // Drawn top down: the first name sits on the baseline.
-            .children(sent.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(k, n)| div().w_full().h(part(*n)).rounded(px(theme::RADIUS_2)).bg(color(k))))
-            .when(!any, |d| d.child(div().w_full().h(px(2.)).rounded(px(theme::RADIUS_2)).bg(theme::wash_hover())))
+            .when(refused > 0, |d| d.child(div().w(px(BAR)).h(part(refused)).rounded(px(theme::RADIUS_2)).bg(theme::danger())))
+            // Drawn top down: the first name sits on the baseline. An hour with no use draws
+            // nothing: the baseline under the plot is the zero.
+            .children(sent.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(k, n)| div().w(px(BAR)).h(part(*n)).rounded(px(theme::RADIUS_2)).bg(color(k))))
             .when(any, |d| d.tipped(says))
     });
-    let tick = |text: &'static str| div().type_sm().text_color(theme::muted()).child(text);
+    let tick = |text: &'static str| div().type_xs().text_color(theme::faint()).child(text);
     Some(
         panel()
             .flex_none()
             .flex()
             .flex_col()
             .child(head)
-            .child(div().px(px(theme::SPACE_16)).h(px(PLOT)).flex().items_end().gap(px(theme::SPACE_4)).children(bars))
+            .child(div().mx(px(theme::SPACE_16)).h(px(PLOT)).flex().items_end().border_b_1().border_color(theme::rule()).children(bars))
             .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_6)).pb(px(theme::SPACE_12)).flex().justify_between().child(tick("24h ago")).child(tick("12h ago")).child(tick("now"))),
     )
 }

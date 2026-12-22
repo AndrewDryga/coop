@@ -482,7 +482,7 @@ fn review_menu(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> gpui::Stat
         idle_button("review-send", "Send to Super Agent", "Write a comment first.")
     };
     let asked = shell.discard_asked;
-    review::review_menu(&c.summary, count, can_send.then_some((c.saved.len(), note)), asked, discard_review, div().child(send), cx)
+    review::review_menu(&c.summary, count, can_send.then_some((c.saved.len(), note)), asked, discard_review, None, div().child(send), cx)
 }
 
 pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {

@@ -494,6 +494,12 @@ fn level_mic(base: gpui::Hsla, level: f32) -> Div {
         .child(div().absolute().left_0().bottom_0().w(px(size)).h(px(size * level)).overflow_hidden().child(div().absolute().left_0().bottom_0().child(icon(Glyph::Mic, size, theme::amber()))))
 }
 
+/// A text area with its microphone in the bottom left corner, where a message box has it. The
+/// area is made with `TextInput::dictated`, which keeps that corner free of text.
+pub fn inside(field: impl IntoElement, mic: Option<Div>) -> Div {
+    div().relative().child(field).children(mic.map(|mic| div().absolute().left(px(theme::SPACE_4)).bottom(px(theme::SPACE_4)).child(mic)))
+}
+
 /// What a message box shows for dictation: one microphone. Grey, it starts dictation. Lit, it
 /// is listening, fills with the microphone's level, and a click stops it.
 pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {

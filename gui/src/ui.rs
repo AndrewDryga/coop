@@ -1131,6 +1131,14 @@ pub struct Shell {
     panel_last: [Option<gpui::FocusHandle>; 4],
     /// The panels this frame drew.
     panels_shown: Cell<[bool; 4]>,
+    /// Where each panel's root is drawn in the frame being built, and where it was in the one
+    /// before: the held guide outlines them.
+    panel_at: Rc<Cell<[Option<Bounds<Pixels>>; 4]>>,
+    panel_was: Cell<[Option<Bounds<Pixels>>; 4]>,
+    /// The hold of Control that shows the guide to the page's keys.
+    pub(crate) guide: crate::guide::Hold,
+    /// The guide stays up with no key held: for a picture of it.
+    pub guide_latched: bool,
     /// The focus handles of the lists that are one Tab stop each: the sidebar's pages, its
     /// projects, and the page's own list.
     list_focus: [gpui::FocusHandle; 3],
@@ -1970,7 +1978,7 @@ impl Shell {
             }
         })
         .detach();
-        let comment_input = cx.new(|cx| crate::input::TextInput::new("What should the agent change here?", cx).area().tall().sends());
+        let comment_input = cx.new(|cx| crate::input::TextInput::new("What should the agent change here?", cx).area().tall().sends().dictated());
         cx.subscribe(&comment_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| {
             if this.note_replying.is_some() {
                 this.add_note_reply(cx)
@@ -1987,8 +1995,8 @@ impl Shell {
             }
         })
         .detach();
-        let review_note = cx.new(|cx| crate::input::TextInput::new(views::review::REVIEW_PROMPT, cx).area().tall());
-        let review_ask = cx.new(|cx| crate::input::TextInput::new("What should it look for? Leave empty for a general review", cx).area());
+        let review_note = cx.new(|cx| crate::input::TextInput::new(views::review::REVIEW_PROMPT, cx).area().tall().dictated());
+        let review_ask = cx.new(|cx| crate::input::TextInput::new("What should it look for? Leave empty for a general review", cx).area().dictated());
         for input in [&review_ask, &review_note] {
             cx.subscribe(input, |this: &mut Shell, _, action: &crate::input::Nudge, cx| {
                 if *action == crate::input::Nudge::Escape {
@@ -2116,7 +2124,7 @@ impl Shell {
                 .enumerate()
                 .map(|(i, hint)| {
                     cx.new(|cx| {
-                        if i == 0 { crate::input::TextInput::new(hint, cx).title() } else { crate::input::TextInput::new(hint, cx).area() }
+                        if i == 0 { crate::input::TextInput::new(hint, cx).title() } else { crate::input::TextInput::new(hint, cx).area().dictated() }
                     })
                 })
                 .collect();
@@ -2375,6 +2383,10 @@ impl Shell {
             panel_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             panel_last: Default::default(),
             panels_shown: Cell::new([false; 4]),
+            panel_at: Default::default(),
+            panel_was: Default::default(),
+            guide: Default::default(),
+            guide_latched: false,
             // A handle the app tracks on an element is a Tab stop only when the handle says so.
             list_focus: [(); 3].map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             keys_list: Cell::new(None),
@@ -2900,7 +2912,8 @@ impl Shell {
     fn teach_keys(&mut self, cx: &mut Context<Self>) {
         let at = now();
         self.tab_run = tab_run(self.tab_run, at);
-        if self.tab_run.0 < TAB_RUN || self.preferences.keys_taught || self.mode != Mode::Live || self.toast.is_some() {
+        // Off unless the person turned the keys line on: the app names no key unasked.
+        if !self.preferences.show_keys || self.tab_run.0 < TAB_RUN || self.preferences.keys_taught || self.mode != Mode::Live || self.toast.is_some() {
             return;
         }
         let prefs = Preferences { keys_taught: true, ..self.preferences };
@@ -2908,6 +2921,76 @@ impl Shell {
             self.preferences = prefs;
             self.say(format!("{} moves between panels. {} lists every key.", crate::keys::NEXT_PANEL.keys, crate::keys::ALL_KEYS.keys), cx);
         }
+    }
+
+    /// Whether the held guide is drawn.
+    pub(crate) fn guide_shown(&self) -> bool {
+        self.guide_latched || self.guide.up()
+    }
+
+    /// A key, a mouse press or the window going behind another closes the held guide.
+    pub(crate) fn guide_close(&mut self, cx: &mut Context<Self>) {
+        if self.guide.close() {
+            cx.notify();
+        }
+    }
+
+    /// Reads the modifiers for the held guide. A modifier going down reaches only what has the
+    /// keyboard, and often nothing has it, so the window asks instead of listening.
+    pub(crate) fn guide_poll(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let m = window.modifiers();
+        self.guide_read(m.control, m.shift || m.alt || m.platform || m.function, window.is_window_active(), now(), cx);
+    }
+
+    /// The modifiers as read at `at`: Control down, another modifier down, and whether the
+    /// window has the keyboard.
+    pub(crate) fn guide_read(&mut self, control: bool, others: bool, active: bool, at: f64, cx: &mut Context<Self>) {
+        if !active {
+            return self.guide_close(cx);
+        }
+        if self.guide.held(control && self.preferences.show_guide, others, at) {
+            // VoiceOver stops its speech with Control alone: the guide stays away while it runs.
+            if self.guide.up() && crate::guide::voice_over() {
+                self.guide.close();
+            }
+            cx.notify();
+        }
+    }
+
+    /// The held guide's layer, from where the panels were drawn in the frame before.
+    fn guide_layer(&self, window: &Window, cx: &App) -> Option<gpui::Deferred> {
+        if !self.guide_shown() {
+            return None;
+        }
+        let size = window.viewport_size();
+        let request = self.approve.is_some() || self.approval.is_some();
+        let order = [Panel::Sidebar, Panel::Page, Panel::Detail, Panel::Drawer];
+        let was = self.panel_was.get();
+        let page = match self.page {
+            Page::Tasks => "Board",
+            Page::Review => "Forks and commits",
+            page => page.title(),
+        };
+        let detail = match self.page {
+            Page::Tasks => "Task",
+            Page::Review => "Fork",
+            Page::Network if request => "Request",
+            _ => "Detail",
+        };
+        let top = match (self.sheet.is_some(), self.top_layer()) {
+            (true, _) => Some(crate::keys::Place::Sheet),
+            (_, true) => Some(crate::keys::Place::Menu),
+            _ => None,
+        };
+        let seen = crate::guide::Seen {
+            window: (f32::from(size.width), f32::from(size.height)),
+            panels: was.map(|b| b.map(crate::guide::rect)),
+            places: order.map(|p| crate::keys::place(self.page, p, self.tab, request, false, false)),
+            names: ["Sidebar", page, detail, "Super Agent"],
+            at: self.panel_now(window, cx),
+            top,
+        };
+        Some(crate::guide::layer(&seen))
     }
 
     /// What the keyboard is on, as the key table names it.
@@ -2919,7 +3002,7 @@ impl Shell {
     /// The keys line at the right of the bottom bar: the keys of what has the keyboard that a
     /// person would not guess. Drawn only while the keyboard is in use, so the pointer never sees it.
     pub(crate) fn keys_strip(&self) -> Option<Div> {
-        if !crate::controls::keys_in_use() || !self.preferences.show_keys || self.lightbox.is_some() {
+        if !crate::controls::keys_in_use() || !self.preferences.show_keys || self.lightbox.is_some() || self.guide_shown() {
             return None;
         }
         // On a button that grants or destroys, once Return will press it: that and nothing else.
@@ -3105,6 +3188,13 @@ impl Shell {
         self.panels_shown.set(shown);
         let lit = crate::controls::keys_in_use() && !self.top_layer() && self.panel_now(window, cx) == panel;
         let root = root.track_focus(self.panel_handle(panel));
+        let at = self.panel_at.clone();
+        let note = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+            let mut all = at.get();
+            all[panel.ix()] = Some(bounds);
+            at.set(all);
+        };
+        let root = root.child(gpui::canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full());
         let root = match panel {
             // A click in the sidebar gives it the arrow keys, as it always did.
             Panel::Sidebar => root,
@@ -12775,6 +12865,7 @@ impl Render for Shell {
             None => {}
         }
         self.panels_shown.set([false; 4]);
+        self.panel_was.set(self.panel_at.replace([None; 4]));
         self.lists_shown.set([false; 3]);
         crate::controls::strips_frame(|| cx.focus_handle());
         self.column_button.set(false);
@@ -12927,6 +13018,8 @@ impl Render for Shell {
             .font_features(theme::features_ui())
             .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
+            // A mouse press closes the held guide and goes on to the control under it.
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.guide_close(cx)))
             // The Up key coming back up ends a held Up: the press after it is a fresh one.
             .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
                 if e.keystroke.key == "up" {
@@ -13112,6 +13205,7 @@ impl Render for Shell {
                     .child(probe(card, || "focused why"));
                 d.child(gpui::deferred(card).with_priority(11))
             })
+            .children(self.guide_layer(window, cx))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 // Held still, it shows and goes without a fade.

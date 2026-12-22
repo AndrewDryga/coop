@@ -55,8 +55,8 @@ const fn bound(mut row: Row, stroke: &'static str, action: &'static str) -> Row 
 
 const ESC: (&str, &str) = ("escape", "Dismiss");
 const MENU: Row = bound(subtle("⌃↩", "The row’s menu", "Menu"), "ctrl-enter", "RowMenu");
-const ROW_BUTTONS: Row = bound(subtle("⇥", "The row’s buttons", "Row’s buttons"), "tab", "FocusNext");
-const NEXT: Row = bound(row("⇥", "Next control"), "tab", "FocusNext");
+const ROW_BUTTONS: Row = bound(subtle("Tab", "The row’s buttons", "Row’s buttons"), "tab", "FocusNext");
+const NEXT: Row = bound(row("Tab", "Next control"), "tab", "FocusNext");
 const SEARCH: Row = subtle("type", "Search", "Search");
 
 /// The rows of `place`, in the order the guides show them. Only keys that work there today.
@@ -109,7 +109,7 @@ pub fn rows(place: Place) -> &'static [Row] {
         bound(subtle("esc", "Back to the list", "Back"), ESC.0, ESC.1),
     ];
     const REQUEST: &[Row] = &[
-        bound(subtle("⇥", "Decline, then Approve", "Decline, then Approve"), "tab", "FocusNext"),
+        bound(subtle("Tab", "Decline, then Approve", "Decline, then Approve"), "tab", "FocusNext"),
         row("↩", "Press the focused button"),
         bound(subtle("⌘↩", "Approve this request", "Approve this request"), "cmd-enter", "SendOrApprove"),
         bound(subtle("esc", "Back to Network", "Back"), ESC.0, ESC.1),
@@ -146,7 +146,7 @@ pub fn rows(place: Place) -> &'static [Row] {
 }
 
 /// The two rows every keys line ends with: the way to the other panels and to the whole list.
-pub const NEXT_PANEL: Row = bound(subtle("⌃⇥", "The next panel", "Next panel"), "ctrl-tab", "NextPanel");
+pub const NEXT_PANEL: Row = bound(subtle("⌃Tab", "The next panel", "Next panel"), "ctrl-tab", "NextPanel");
 pub const ALL_KEYS: Row = bound(subtle("⌘/", "Every key", "All keys"), "cmd-/", "Shortcuts");
 
 /// The most keys the line names.
@@ -191,14 +191,25 @@ fn of_page(page: Page) -> Place {
 
 /// The ⌘/ guide's first group: the keys that work everywhere, as (caps, words).
 pub const EVERYWHERE: &[Row] = &[
-    bound(row("⌃⇥ ⌃⇧⇥", "The next panel, the panel before"), "ctrl-shift-tab", "PreviousPanel"),
+    bound(row("⌃Tab ⌃⇧Tab", "The next panel, the panel before"), "ctrl-shift-tab", "PreviousPanel"),
     bound(row("↑ ↓ ← →", "Move in a list, a board, tabs or a menu"), "up", "StepUp"),
-    bound(row("⇥ ⇧⇥", "The next control; from a row, its buttons"), "shift-tab", "FocusPrevious"),
+    bound(row("Tab ⇧Tab", "The next control; from a row, its buttons"), "shift-tab", "FocusPrevious"),
     bound(row("↩", "Open the row and go into it, or press the button"), "enter", "OpenStep"),
     row("Space", "Press the button or the switch"),
     bound(row("esc", "One step back"), ESC.0, ESC.1),
     MENU,
     row("type", "Start the list’s search"),
+];
+
+/// The held guide's bottom row: the keys that work in every panel, by their short words.
+pub const GUIDE_EVERYWHERE: &[Row] = &[
+    NEXT_PANEL,
+    bound(subtle("⌃1 – ⌃8", "Go to a page", "Pages"), "ctrl-1", "GoOverview"),
+    bound(subtle("⌘P", "Go to anything", "Go to"), "cmd-p", "QuickSwitch"),
+    bound(subtle("⌘N", "A new task", "New task"), "cmd-n", "NewTask"),
+    bound(subtle("⌘F", "Search", "Search"), "cmd-f", "Find"),
+    bound(subtle("⌘J", "Ask the agent", "Agent"), "cmd-j", "AskAgent"),
+    ALL_KEYS,
 ];
 
 /// The actions whose only line in the ⌘/ guide is a row of `EVERYWHERE`.
@@ -226,7 +237,7 @@ mod tests {
     ];
 
     fn every_row() -> Vec<Row> {
-        PLACES.iter().flat_map(|p| rows(*p).iter().copied()).chain(EVERYWHERE.iter().copied()).chain([NEXT_PANEL, ALL_KEYS]).collect()
+        PLACES.iter().flat_map(|p| rows(*p).iter().copied()).chain(EVERYWHERE.iter().copied()).chain(GUIDE_EVERYWHERE.iter().copied()).chain([NEXT_PANEL, ALL_KEYS]).collect()
     }
 
     /// A row the keymap binds shows the key the keymap has: the table cannot drift from it.
@@ -259,14 +270,14 @@ mod tests {
                 assert!(*keys != "↩" && *words != "Next control", "{place:?} names {keys} {words}");
             }
         }
-        assert_eq!(line(Place::Board), [("Space", "Pick"), ("⌃↩", "Menu"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
-        assert_eq!(line(Place::ReviewList), [("Space", "Pick a file"), ("⇥", "Row’s buttons"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
-        assert_eq!(line(Place::Sidebar), [("⇥", "Row’s buttons"), ("⌥↑ ⌥↓", "Reorder"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::Board), [("Space", "Pick"), ("⌃↩", "Menu"), ("⌃Tab", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::ReviewList), [("Space", "Pick a file"), ("Tab", "Row’s buttons"), ("⌃Tab", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::Sidebar), [("Tab", "Row’s buttons"), ("⌥↑ ⌥↓", "Reorder"), ("⌃Tab", "Next panel"), ("⌘/", "All keys")]);
         // A menu and a sheet keep the keyboard: no way to another panel is named.
         assert_eq!(line(Place::Sheet), [("esc", "Close"), ("⌘/", "All keys")]);
         assert_eq!(line(Place::Menu), [("esc", "Close"), ("⌘/", "All keys")]);
         // The request names the way to Approve and what Command-Return does, and grants nothing.
-        assert_eq!(line(Place::Request)[..2], [("⇥", "Decline, then Approve"), ("⌘↩", "Approve this request")]);
+        assert_eq!(line(Place::Request)[..2], [("Tab", "Decline, then Approve"), ("⌘↩", "Approve this request")]);
     }
 
     /// Each action the ⌘/ guide leaves to the table has its key drawn in one of the table's rows.
