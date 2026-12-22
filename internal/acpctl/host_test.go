@@ -17,7 +17,7 @@ func testHost() Host {
 		ExpandLadder: func(*config.Config, string, []agents.Target) ([]agents.Target, error) {
 			return nil, fmt.Errorf("no ladder fixture configured")
 		},
-		WriteModelsCache: func(*config.Config, string, []agents.Model) error { return nil },
+		WriteModelsCache: func(*config.Config, string, string, []agents.Model) error { return nil },
 	}
 }
 
@@ -71,7 +71,7 @@ func withTestLadderReplies(t *testing.T, h Host, replies ...testLadderReply) Hos
 
 func testHostCapturingModels(captured map[string][]agents.Model) Host {
 	h := testHost()
-	h.WriteModelsCache = func(_ *config.Config, provider string, models []agents.Model) error {
+	h.WriteModelsCache = func(_ *config.Config, provider, _ string, models []agents.Model) error {
 		captured[provider] = slices.Clone(models)
 		return nil
 	}

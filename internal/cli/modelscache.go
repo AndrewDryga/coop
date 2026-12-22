@@ -112,13 +112,27 @@ func loadModelsCache(cfg *config.Config, agent string) (modelsCache, bool) {
 // success and the last attempt, clearing any recorded failure. An empty list is a no-op — a failed
 // fetch must never clobber a good cache.
 func writeModelsCache(cfg *config.Config, agent string, models []agents.Model) error {
-	// An account bound to another inference server lists that server's models, which are the
-	// account record's own: they never replace the provider's catalog.
+	return writeModelsCacheFrom(cfg, agent, cfg.DefaultProfileOf(agent), models)
+}
+
+// writeModelsCacheFrom is writeModelsCache for a list read with account.
+func writeModelsCacheFrom(cfg *config.Config, agent, account string, models []agents.Model) error {
 	if len(models) == 0 {
 		return nil
 	}
-	if backend, known := box.AccountBackendKnown(cfg, agent, cfg.ActiveProfile(agent)); backend != nil || !known {
+	// An inference server's account lists that server's models, which are the account record's
+	// own: they never replace the provider's catalog. An account that could not be read may be one.
+	if backend, known := box.AccountBackendKnown(cfg, agent, account); backend != nil || !known {
 		return nil
+	}
+	// The account named may not be the one whose box answered: an editor can change accounts while
+	// the old box still reports. A list made only of one saved server's models is that server's.
+	accounts, _ := box.EffectiveProfiles(cfg, agent)
+	for _, other := range accounts {
+		backend := box.AccountBackend(cfg, agent, other)
+		if backend != nil && !slices.ContainsFunc(models, func(m agents.Model) bool { _, held := backend.Models[m.ID]; return !held }) {
+			return nil
+		}
 	}
 	now := time.Now()
 	return storeModelsCache(cfg, agent, modelsCache{Models: models, FetchedAt: now, AttemptedAt: now})
@@ -150,35 +164,34 @@ func storeModelsCache(cfg *config.Config, agent string, mc modelsCache) error {
 // fetchModelCatalog asks the provider's ACP adapter for its catalog in a box. The ACP seam is
 // deliberately app-local: unit tests can prove refresh wiring without detecting a runtime, while
 // production always launches the real credential-scoped box.
-func (a *app) fetchModelCatalog(agent string) ([]agents.Model, error) {
+func (a *app) fetchModelCatalog(agent string) (models []agents.Model, account string, err error) {
 	ag, ok := agents.Get(agent)
 	if !ok {
-		return nil, fmt.Errorf("%s has no model fetcher", agent)
+		return nil, "", fmt.Errorf("%s has no model fetcher", agent)
 	}
 	spec := ag.ModelCatalog()
 	if spec.ParseACP == nil {
-		return nil, fmt.Errorf("%s has no model fetcher", agent)
+		return nil, "", fmt.Errorf("%s has no model fetcher", agent)
 	}
 	if a.acpModels != nil {
-		return a.acpModels(agent)
-	}
-	if backendModelChoices(a.cfg, agent) != nil {
-		return nil, errors.New("this account lists its own models; coop login sets them")
+		models, err = a.acpModels(agent)
+		return models, a.cfg.DefaultProfileOf(agent), err
 	}
 	account, note, err := modelCatalogAccount(a.cfg, agent)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if note != "" {
 		ui.Note("%s", note)
 	}
-	return a.fetchACPModelCatalog(agent, account, spec)
+	models, err = a.fetchACPModelCatalog(agent, account, spec)
+	return models, account, err
 }
 
-// backendModelChoices are the model aliases of agent's active account when it is bound to another
-// inference server, and nil for any other account. They come from the account record, so they are
-// always current and never cached.
-func backendModelChoices(cfg *config.Config, agent string) []string {
+// serverModelChoices are the model aliases of the inference server a run's account holds, and nil
+// for an account that signs in to the provider itself. They come from the account record, so they
+// are always current and never cached. Only a target that names a server makes its account active.
+func serverModelChoices(cfg *config.Config, agent string) []string {
 	backend := box.AccountBackend(cfg, agent, cfg.ActiveProfile(agent))
 	if backend == nil {
 		return nil
@@ -198,14 +211,19 @@ func backendModelChoices(cfg *config.Config, agent string) []string {
 // authorize, so when no account can run the refresh is refused with the active account's remedy, as
 // coop credentials words it, instead of paying for a container.
 func modelCatalogAccount(cfg *config.Config, agent string) (account, note string, err error) {
+	// An inference server's account lists its server's models, never the provider's, and an
+	// account that could not be read may be one, so neither reads the provider's catalog.
+	provider := func(account string) bool {
+		backend, known := box.AccountBackendKnown(cfg, agent, account)
+		return known && backend == nil
+	}
 	active := cfg.ActiveProfile(agent)
 	need := box.ProfileSignIn(cfg, agent, active, time.Now())
-	if need == agents.SignedIn {
+	if need == agents.SignedIn && provider(active) {
 		return active, "", nil
 	}
 	for _, other := range accountsFor(cfg, agent) {
-		// A backend account lists its own server's models, never the provider's catalog.
-		if other != active && box.AccountBackend(cfg, agent, other) == nil {
+		if other != active && provider(other) {
 			return other, fmt.Sprintf("Reading %s models with %s. %s", titleName(agent),
 				agents.DisplayTarget(agent+"@"+other), need.Remedy(agent+"@"+active)), nil
 		}

@@ -34,6 +34,8 @@ type credentialsAccountJS struct {
 	// Source is stored (a sign-in Coop saved) or environment (a key in the environment file).
 	Source      string     `json:"source"`
 	RefreshedAt *time.Time `json:"refreshed_at,omitempty"` // when its token material last changed
+	// Server is how a target names the inference server this account holds, such as openrouter.
+	Server string `json:"server,omitempty"`
 }
 
 func signInWord(s agents.SignIn) string {
@@ -63,7 +65,7 @@ func credentialsDocument(blocks []accountBlock) credentialsJSON {
 			entry.ListingError = block.unlisted.Error()
 		}
 		for _, row := range block.rows {
-			account := credentialsAccountJS{Account: row.profile, Default: row.isDefault, SignIn: signInWord(row.signIn), Source: "stored"}
+			account := credentialsAccountJS{Account: row.profile, Default: row.isDefault, SignIn: signInWord(row.signIn), Source: "stored", Server: row.server}
 			if row.signIn != agents.SignedIn {
 				account.Login = row.remedy
 			}

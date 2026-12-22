@@ -172,6 +172,7 @@ func Main(argv []string) int {
 		return reportExit(1, err)
 	}
 	jsonErrors = wantsJSON(argv)
+	useServerAccounts(cfg)
 	box.ResolveBaseImage(cfg)
 	cfg.EnsureSettingsGitignore()
 	if !detachedWorkerReexec(argv) {

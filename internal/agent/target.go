@@ -24,6 +24,7 @@ import (
 //	codex:gpt-6.2-sol+fast     provider + model, in the provider's fast mode
 //	codex/high@work            provider + effort + account (default model)
 //	claude:opus@work,personal  provider + model + an ACCOUNT LADDER (fan out work → personal)
+//	openrouter:qwen3-coder     a signed-in inference server in the provider's place (server.go)
 //
 // `:` splits provider from model; `/` sets reasoning effort (a level the agent's CLI accepts —
 // low/medium/high/xhigh/max — see isEffortLevel for which agents coop checks); `+fast` asks for the
@@ -45,7 +46,7 @@ type Target struct {
 // fails as an unknown agent instead of being looked up as a preset.
 func LooksLikeTarget(s string) bool {
 	head := strings.TrimSpace(s)
-	return strings.ContainsAny(head, ":/+@") || Valid(head)
+	return strings.ContainsAny(head, ":/+@") || Valid(head) || IsServer(head)
 }
 
 // LoginCommand renders a copy-pasteable shell command for one provider@account target. Profile
@@ -197,6 +198,11 @@ func ParseTarget(s string) (Target, error) {
 	modelSpec, effort, hasSlash := strings.Cut(head, "/")
 	provider, model, hasColon := strings.Cut(modelSpec, ":")
 	provider = strings.TrimSpace(provider)
+	// A server's name stands in the agent's place; the run is ServerProvider's on its account.
+	server := ""
+	if IsServer(provider) {
+		server, provider = provider, ServerProvider
+	}
 	if !Valid(provider) {
 		return Target{}, &TargetError{
 			Kind:     TargetUnknownProvider,
@@ -267,6 +273,13 @@ func ParseTarget(s string) (Target, error) {
 			}
 			t.Accounts = append(t.Accounts, a)
 		}
+	}
+	if server != "" {
+		accounts, missing := serverAccounts(server, t.Accounts)
+		if missing != nil {
+			return Target{}, missing
+		}
+		t.Accounts = accounts
 	}
 	return t, nil
 }

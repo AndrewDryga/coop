@@ -504,7 +504,7 @@ func TestApprovedModelMenus(t *testing.T) {
 		narrow(t)
 		cfg := freshConfig(t)
 		writeAccount(t, cfg, "grok", "default", grokProfileCredential("2020-01-01T00:00:00Z", ""))
-		_, err := (&app{cfg: cfg}).fetchModelCatalog("grok")
+		_, _, err := (&app{cfg: cfg}).fetchModelCatalog("grok")
 		writeModelsCacheFixture(t, cfg, "grok", modelsCache{
 			Models:       modelList("grok-4.7", "grok-4.7-build-fast", "grok-4.6", "grok-4.5"),
 			FetchedAt:    time.Now().Add(-30 * time.Hour),

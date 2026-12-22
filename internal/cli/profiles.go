@@ -70,6 +70,7 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 	if asJSON {
 		return 0, printCredentialsJSON(blocks)
 	}
+	blocks = withServersBlock(blocks)
 	// One width per column across EVERY block, so `default` starts at the same visible column
 	// down the whole listing. The warning marker is part of the fact it leads, so it is measured
 	// with it. Pad the plain strings, then style — never color inside a width.
@@ -85,7 +86,7 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 		fmt.Println()
 		fmt.Println(pal.Bold(block.title))
 		// An empty block whose listing failed may still have accounts, so it offers no sign-in.
-		if len(block.rows) == 0 && block.unlisted == nil {
+		if len(block.rows) == 0 && block.unlisted == nil && block.agent != "" {
 			fmt.Printf("  No accounts. Sign in: %s\n", pal.Cyan("coop login "+block.agent))
 			continue
 		}
@@ -161,6 +162,29 @@ type accountRow struct {
 	signIn    agents.SignIn
 	env       bool      // its key is in the environment file, not a stored sign-in
 	refreshed time.Time // when its token material last changed; zero when unknown
+	server    string    // how a target names the inference server this account holds, or ""
+}
+
+// withServersBlock moves the accounts that hold an inference server out of their agent's block and
+// into one of their own, where each goes by the name a target uses for it.
+func withServersBlock(blocks []accountBlock) []accountBlock {
+	servers := accountBlock{title: "Servers"}
+	for i := range blocks {
+		var kept []accountRow
+		for _, row := range blocks[i].rows {
+			if row.server == "" {
+				kept = append(kept, row)
+				continue
+			}
+			row.profile, row.isDefault = row.server, false
+			servers.rows = append(servers.rows, row)
+		}
+		blocks[i].rows = kept
+	}
+	if len(servers.rows) == 0 {
+		return blocks
+	}
+	return append(blocks, servers)
 }
 
 // accountBlock reads one agent's accounts. Being listed here already says an account is usable,
@@ -187,6 +211,9 @@ func (a *app) accountBlock(agent string) accountBlock {
 	}
 	for _, p := range profiles {
 		row := accountRow{profile: p, isDefault: p == def}
+		if agent == agents.ServerProvider {
+			row.server = agents.ServerName(p)
+		}
 		switch need := box.ProfileSignIn(a.cfg, agent, p, time.Now()); {
 		case need != agents.SignedIn:
 			row.fact, row.issue, row.remedy, row.signIn = "⚠ "+need.Label(), true, agents.LoginCommand(agent+"@"+p), need
@@ -199,6 +226,9 @@ func (a *app) accountBlock(agent string) accountBlock {
 			if at, ok := box.ProfileTokenMtime(a.cfg, agent, p); ok {
 				row.refreshed = at
 			}
+		}
+		if row.server != "" && row.remedy != "" {
+			row.remedy = agents.LoginCommand(row.server) // a server signs in under its own name
 		}
 		block.rows = append(block.rows, row)
 	}

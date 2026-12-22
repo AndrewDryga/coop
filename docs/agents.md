@@ -183,49 +183,55 @@ co:op also refuses custom provider base URLs and credential types it doesn't sup
 
 ### Other inference servers
 
-Codex can also use [OpenRouter](https://openrouter.ai) or a server you run that speaks the OpenAI
-Responses API, such as Ollama, LM Studio or vLLM. Bind one named account to the server:
+co:op can also run on [OpenRouter](https://openrouter.ai) or on a server you run that speaks the
+OpenAI Responses API, such as Ollama, LM Studio or vLLM. Sign in to the server once:
 
 ```bash
-coop login openrouter/codex                                      # OpenRouter: asks for your key
-coop login local/codex                                           # a server on this computer
-coop login codex@lab --server https://llm.example.com/v1 --key   # your own HTTPS server, with a key
-coop login local/codex --model coder=qwen3-coder:30b
+coop login openrouter                        # OpenRouter: asks for your key
+coop login local                             # a server on this computer
+coop login lab https://llm.example.com/v1    # your own HTTPS server, under a name you choose
+coop login local --model coder=qwen3-coder:30b
 ```
 
-`openrouter/codex` saves the account `openrouter`, and `local/codex` saves the account `local`,
-which uses the server at `http://127.0.0.1:11434/v1`. Add `@<account>` to choose another name, as
-in `openrouter/codex@work`.
+A server is then named like an agent, with one of its models:
+
+```bash
+coop openrouter:gpt-mini-latest
+coop loop lab:coder
+coop models openrouter
+```
+
+The program in the box is Codex, so a server takes the same effort and options as `codex`.
 
 co:op asks the server for its models and gives each a short alias. `--model <alias>=<id>` names
-the models yourself; repeat it for several, up to 64. OpenRouter lists several hundred models, so
-without `--model` its account gets OpenRouter's "latest" names, one per model family: for example
-`gpt-mini-latest` for `~openai/gpt-mini-latest`. Start a run with an alias and the account:
-
-```bash
-coop codex:coder@local
-coop loop codex:coder@local
-```
+the models yourself; repeat it for several. A server holds up to 1024 models. Without `--model`
+OpenRouter gets every model it lists, each under the last part of its ID: `gpt-mini-latest` for
+`~openai/gpt-mini-latest`.
 
 | Server | Address | Key |
 | --- | --- | --- |
-| OpenRouter | fixed: `https://openrouter.ai/api/v1` | required, billed by OpenRouter |
-| A server on this computer | exactly `http://127.0.0.1:11434/v1` | optional |
-| Your own server | `https://<domain>/v1` on port 443 | optional |
+| `openrouter` | fixed: `https://openrouter.ai/api/v1` | required, billed by OpenRouter |
+| `local` | exactly `http://127.0.0.1:11434/v1` | none |
+| a name you choose | `https://<domain>/v1` on port 443 | asked for; an empty answer saves none |
 
-The key is typed at a prompt and saved with the account on your computer. The box gets no key and
+A second OpenRouter key is an account of it: `coop login openrouter@work`, then
+`coop openrouter:<model>@work`. A server of your own has one key. Its name is lowercase letters,
+digits, `.`, `_` and `-`, and can't be an agent, a command, a preset or `openrouter`.
+
+The key is typed at a prompt and saved with the server on your computer. The box gets no key and
 no access to your computer: a broker outside the box sends only the server's Responses request
-(`POST /v1/responses`, or `POST /api/v1/responses` for OpenRouter), only for the account's models,
+(`POST /v1/responses`, or `POST /api/v1/responses` for OpenRouter), only for the server's models,
 and adds the key itself. A request for another model or another path is refused.
 Other ports and plain HTTP to another computer aren't supported.
 
-These accounts are never used unless you name them. A target without `@account` skips them, they
-can't be an agent's default, and a run on one never switches to another account. When the server
-doesn't answer, the run stops with that error. It never falls back to a hosted model.
+A server is never used unless a target names it: no agent's runs switch to it, and a run on it
+never switches to another account. When the server doesn't answer, the run stops with that error.
+It never falls back to a hosted model.
 
-Codex's web search is off on these accounts. With filtered networking, your own HTTPS server must
-have a public address. Run `coop login` again with the same account to change its server, key or
-models.
+Codex's web search is off on a server. With filtered networking, your own HTTPS server must have a
+public address. Run `coop login` again with the same name to change its key or models, and with an
+address to change where it is. `coop credentials` lists the servers; remove one with
+`coop credentials codex <name> rm`.
 
 ### The env file
 
@@ -326,8 +332,7 @@ The targets set the order, so there is no account pool to configure:
 - `coop loop claude` uses Claude's default model on every signed-in account, the default first.
 - A target without `@account`, like `claude:opus`, also uses every signed-in account.
 - A target with `@account`, like `claude:opus@work`, uses only that account.
-- An account bound to [another inference server](#other-inference-servers) is used only when a
-  target names it.
+- [Another inference server](#other-inference-servers) is used only when a target names it.
 
 co:op tracks limits for each model and account pair, so `claude:opus@personal` stays usable while
 `claude:opus@work` waits for its reset.

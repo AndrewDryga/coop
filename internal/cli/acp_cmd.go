@@ -59,7 +59,7 @@ func acpHost() acpctl.Host {
 	return acpctl.Host{
 		ExpandLadder:     expandLadder,
 		AccountsFor:      accountsFor,
-		WriteModelsCache: writeModelsCache,
+		WriteModelsCache: writeModelsCacheFrom,
 	}
 }
 

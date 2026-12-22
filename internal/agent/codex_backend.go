@@ -29,7 +29,7 @@ const (
 
 	codexBackendProvider  = "coop-backend"
 	codexModelCatalog     = "/etc/codex/coop-models.json"
-	maxCodexBackendModels = 64
+	MaxCodexBackendModels = 1024 // OpenRouter lists several hundred, and an account can hold them all
 )
 
 type codexBackend struct {
@@ -98,6 +98,11 @@ func codexAliasRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-'
 }
 
+// CodexBackendModelOK reports whether a server's model can be saved under alias.
+func CodexBackendModelOK(alias, id string) bool {
+	return validCodexBackendAlias(alias) && validCodexBackendModel(id)
+}
+
 func validCodexBackendAlias(alias string) bool {
 	if alias == "" || len(alias) > 128 || strings.HasPrefix(alias, "-") || strings.HasPrefix(alias, ".") {
 		return false
@@ -148,8 +153,8 @@ func codexBackendOf(kind string, stored *codexBackend) (NativeBackend, error) {
 	if stored.Key != "" && (!validNativeGrant(stored.Key) || stored.Key == codexKeyless) {
 		return out, errors.New("invalid backend key")
 	}
-	if len(stored.Models) == 0 || len(stored.Models) > maxCodexBackendModels {
-		return out, fmt.Errorf("a backend account names 1 to %d models", maxCodexBackendModels)
+	if len(stored.Models) == 0 || len(stored.Models) > MaxCodexBackendModels {
+		return out, fmt.Errorf("a backend account names 1 to %d models", MaxCodexBackendModels)
 	}
 	for alias, id := range stored.Models {
 		if !validCodexBackendAlias(alias) || !validCodexBackendModel(id) {

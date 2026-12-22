@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,18 +61,27 @@ func (a *app) cmdModels(args []string) (int, error) {
 		}
 	}
 	names := agents.Names()
+	servers := a.modelServers()
 	if len(rest) > 0 {
-		if _, ok := agents.Get(rest[0]); !ok {
-			return 2, unknownAgentErr(rest[0], "coop models")
-		}
-		names = []string{rest[0]}
 		if len(rest) > 1 {
 			return 2, ui.UnexpectedArgument(rest[1], "coop models", modelsUsage)
 		}
+		// A signed-in server's name lists that server alone, every model of it.
+		if at := slices.IndexFunc(servers, func(s modelsServerJS) bool { return s.Name == rest[0] }); at >= 0 {
+			if asJSON {
+				return 0, a.printModelsJSON(nil, nil, servers[at:at+1])
+			}
+			printServerModels(servers[at], true)
+			return 0, nil
+		}
+		if _, ok := agents.Get(rest[0]); !ok {
+			return 2, unknownAgentErr(rest[0], "coop models")
+		}
+		names, servers = []string{rest[0]}, nil
 	}
 	causes := a.refreshDueCatalogs(names, refresh)
 	if asJSON {
-		return 0, a.printModelsJSON(names, causes)
+		return 0, a.printModelsJSON(names, causes, servers)
 	}
 	p := ui.For(os.Stdout) // stdout view — gate color on stdout so a pipe stays clean
 	width := modelMenuWidth() - utf8.RuneCountInString(modelIndent)
@@ -107,6 +117,9 @@ func (a *app) cmdModels(args []string) (int, error) {
 		}
 		fmt.Println()
 	}
+	for _, server := range servers {
+		printServerModels(server, false)
+	}
 	// The example agent is the one that was asked for, else the first block rendered.
 	if example == "" { // a provider with no catalog at all still gets a copyable line
 		ex, _ := agents.Get(names[0])
@@ -117,6 +130,51 @@ func (a *app) cmdModels(args []string) (int, error) {
 	fmt.Println("Set models for presets and loops")
 	fmt.Printf("%s%s coop help models\n", modelIndent, p.Cyan("→"))
 	return 0, nil
+}
+
+// serverModelsShown is the most models a server's block lists beside the agents' blocks.
+const serverModelsShown = 24
+
+// printServerModels prints one inference server's block. Beside the agents it lists the moving
+// names of a long list and says how many there are; alone it lists every model.
+func printServerModels(server modelsServerJS, whole bool) {
+	p := ui.For(os.Stdout)
+	width := modelMenuWidth() - utf8.RuneCountInString(modelIndent)
+	ids := server.Models
+	if !whole && len(ids) > serverModelsShown {
+		var moving []string
+		for _, id := range ids {
+			if strings.HasSuffix(id, "-latest") {
+				moving = append(moving, id)
+			}
+		}
+		if len(moving) == 0 || len(moving) > serverModelsShown {
+			moving = ids[:serverModelsShown]
+		}
+		ids = moving
+	}
+	title := titleName(server.Name)
+	if base, account, _ := strings.Cut(server.Name, "@"); agents.HostedServer(base) {
+		_, title, _ = agents.CodexHostedEndpoint(base)
+		if account != "" {
+			title += " @" + account
+		}
+	}
+	fmt.Println(p.Bold(title))
+	for _, row := range wrapModelIDs(ids, width) {
+		fmt.Println(modelIndent + strings.Join(row, p.Dim(modelSep)))
+	}
+	if len(ids) < len(server.Models) {
+		fmt.Printf("%sAll %d: %s\n", modelIndent, len(server.Models), p.Cyan("coop models "+server.Name))
+	}
+	if len(ids) > 0 {
+		name, account, _ := strings.Cut(server.Name, "@")
+		if account != "" {
+			account = "@" + account
+		}
+		fmt.Printf("%sStart: %s\n", modelIndent, p.Cyan("coop "+name+":"+ids[0]+account))
+	}
+	fmt.Println()
 }
 
 // wrapModelIDs packs model ids into rows at most width visible columns wide, joined by modelSep.
@@ -172,7 +230,7 @@ func modelChoices(mc modelsCache, ag agents.Agent, now time.Time) ([]string, boo
 // agentModels are the ids to offer for an agent, cache-only — it never fetches, so shell
 // completion stays instant and runtime-free.
 func (a *app) agentModels(agent string, ag agents.Agent) ([]string, bool) {
-	if ids := backendModelChoices(a.cfg, agent); ids != nil {
+	if ids := serverModelChoices(a.cfg, agent); ids != nil {
 		return ids, true
 	}
 	mc, _ := loadModelsCache(a.cfg, agent)
@@ -186,9 +244,6 @@ func (a *app) agentModels(agent string, ag agents.Agent) ([]string, bool) {
 // that fails is never silent, even over a list still inside its refresh age. A catalog that is
 // current and was not just refused says nothing: upkeep that worked is not news.
 func (a *app) modelMenuEntry(agent string, ag agents.Agent, cause string, failed bool) modelMenu {
-	if ids := backendModelChoices(a.cfg, agent); ids != nil {
-		return modelMenu{ids: ids, list: "catalog"}
-	}
 	mc, _ := loadModelsCache(a.cfg, agent)
 	now := time.Now()
 	ids, cached := modelChoices(mc, ag, now)
@@ -229,9 +284,6 @@ type modelMenu struct {
 func (a *app) refreshDueCatalogs(names []string, forced bool) map[string]string {
 	var due []string
 	for _, agent := range names {
-		if backendModelChoices(a.cfg, agent) != nil {
-			continue
-		}
 		mc, _ := loadModelsCache(a.cfg, agent)
 		if forced || mc.due(time.Now()) {
 			due = append(due, agent)
@@ -279,15 +331,16 @@ func (a *app) refreshDueCatalogs(names []string, forced bool) map[string]string 
 // the human cause when there is one.
 func (a *app) refreshCatalog(agent string, blocked error) (string, bool) {
 	var models []agents.Model
+	var account string
 	err := blocked
 	if err == nil {
-		models, err = a.fetchModelCatalog(agent)
+		models, account, err = a.fetchModelCatalog(agent)
 		if err == nil && len(models) == 0 {
 			err = modelFetchError{cause: titleName(agent) + " returned no usable model catalog."}
 		}
 	}
 	if err == nil {
-		if writeErr := writeModelsCache(a.cfg, agent, models); writeErr != nil {
+		if writeErr := writeModelsCacheFrom(a.cfg, agent, account, models); writeErr != nil {
 			err = modelFetchError{cause: "The saved model list could not be written.", err: writeErr}
 		} else {
 			return "", false

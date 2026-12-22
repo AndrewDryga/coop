@@ -105,7 +105,7 @@ func TestGrokModelDiscoveryNeverUsesHostLogin(t *testing.T) {
 		t.Fatal(cache)
 	}
 	a.acpModels = nil
-	if _, err := a.fetchModelCatalog("grok"); modelFetchCause("grok", err) != "Sign in: coop login grok@work" {
+	if _, _, err := a.fetchModelCatalog("grok"); modelFetchCause("grok", err) != "Sign in: coop login grok@work" {
 		t.Fatalf("signed-out cause: %v", err)
 	}
 	if _, err := os.Stat(called); !os.IsNotExist(err) {
@@ -147,7 +147,7 @@ func TestModelCatalogFallsBackToAnotherSignedInAccount(t *testing.T) {
 	if account, note, err := modelCatalogAccount(cfg, "claude"); err == nil || account != "" || note != "" {
 		t.Fatalf("all dead: account = %q, note = %q, err = %v", account, note, err)
 	}
-	_, err = (&app{cfg: cfg}).fetchModelCatalog("claude")
+	_, _, err = (&app{cfg: cfg}).fetchModelCatalog("claude")
 	var refusal modelFetchError
 	if !errors.As(err, &refusal) || !refusal.refused || refusal.cause != "Sign in again: coop login claude@personal" {
 		t.Fatalf("all dead: %v", err)

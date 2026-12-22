@@ -738,29 +738,23 @@ func (a *app) cmdLogin(args []string) (int, error) {
 	if len(args) == 0 {
 		return 2, ui.MissingArgument("agent", "coop login", loginUsage)
 	}
-	// The only options bind a Codex account to another inference server; any other option-shaped
-	// token stays an OPTION error, not a stray positional.
-	backend, args, bound, err := splitBackendLogin(args)
+	// An inference server signs in with a key, not through an agent's own sign-in.
+	server, isServer, err := splitServerLogin(args)
 	if err != nil {
 		return 2, err
 	}
+	if isServer {
+		return a.loginServer(server)
+	}
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop login", backendLoginOptions)
+			return 2, unknownOptionErr(arg, "coop login", serverLoginOptions)
 		}
-	}
-	if len(args) == 0 {
-		return 2, ui.MissingArgument("agent", "coop login", loginUsage)
 	}
 	if len(args) > 1 {
 		return 2, ui.UnexpectedArgument(args[1], "coop login", loginUsage)
 	}
-	// openrouter/codex and local/codex name the inference server before the agent.
-	var target string
-	if backend.named, target = cutBackendServer(args[0]); backend.named != "" {
-		bound = true
-	}
-	t, err := agents.ParseTarget(target)
+	t, err := agents.ParseTarget(args[0])
 	if err != nil {
 		return 2, targetUsage(err, "coop login", loginUsage)
 	}
@@ -770,9 +764,6 @@ func (a *app) cmdLogin(args []string) (int, error) {
 			Headline: `"coop login" does not take a model`,
 			Rows:     [][2]string{{"Usage:", loginUsage}, {"Help:", "coop help login"}},
 		}
-	}
-	if bound {
-		return a.loginBackend(t, backend)
 	}
 	acct, err := singleAccount(t, "coop login")
 	if err != nil {

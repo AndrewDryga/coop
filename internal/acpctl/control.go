@@ -2157,10 +2157,10 @@ func (c *Control) rewriteConfigOptions(raw, models json.RawMessage, sid string, 
 // extra cost (the session/new models are already parsed here). Best-effort: an empty list or
 // a write error is ignored, so the plain `coop models` just falls back to the static list.
 func (c *Control) cacheModels(models []agents.Model) {
-	c.mu.Lock()
-	lead := c.lead
-	c.mu.Unlock()
-	_ = c.host.WriteModelsCache(c.cfg, lead, models)
+	// The session's own account, which the toolbar can change: a list read with an inference
+	// server's account is that server's, and the cache keeps only the provider's.
+	lead, account := c.authenticationTarget()
+	_ = c.host.WriteModelsCache(c.cfg, lead, account, models)
 }
 
 // coopOptions builds the toolbar: plain sessions show Preset, Provider, and Account; an active

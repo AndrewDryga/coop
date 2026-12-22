@@ -312,9 +312,7 @@ For a guide to using multiple models and providers together:
 coop login: sign in to an agent
 
 Usage: coop login <agent>[@<account>]
-       coop login openrouter/codex[@<account>]
-       coop login local/codex[@<account>]
-       coop login codex@<account> --server <url> [--key]
+       coop login openrouter[@<account>] | local | <name> [<url>]
 
 AGENTS
   antigravity  claude  codex  grok
@@ -322,20 +320,20 @@ AGENTS
 EXAMPLES
   coop login claude
   coop login codex@work
-  coop login openrouter/codex
-  coop login local/codex
-  coop login codex@lab --server https://llm.example.com/v1 --key
+  coop login openrouter
+  coop login local
+  coop login lab https://llm.example.com/v1
 
-OTHER INFERENCE SERVERS
-  openrouter/codex       OpenRouter; asks for your key; the account is
-                         "openrouter"; without --model it takes OpenRouter's
-                         "latest" names, such as gpt-mini-latest
-  local/codex            a server on this computer, at
-                         http://127.0.0.1:11434/v1; the account is "local"
-  --server <url>         your own server: https://<domain>/v1
-  --key                  ask for that server's key
+INFERENCE SERVERS
+  openrouter             OpenRouter; asks for your key; without --model it
+                         takes every model OpenRouter lists
+  local                  a server on this computer, at
+                         http://127.0.0.1:11434/v1; no key
+  <name> <url>           your own server: https://<domain>/v1; asks for
+                         its key, and an empty answer saves none
+  <name>                 sign in again to a server you saved
   --model <alias>=<id>   a model to use; repeat for several
-  Only a target that names the account uses it: coop codex:<alias>@<account>
+  Start one like an agent: coop openrouter:<model>, coop lab:<model>
 
 ACCOUNTS
   Without @account, signs in to the agent's default account.
@@ -433,10 +431,12 @@ coop models: list models available to each agent
 
 Usage:
   coop models [antigravity|claude|codex|grok] [--refresh] [--json]
+  coop models <server> [--json]
 
 LIST MODELS
   coop models                   all agents
   coop models claude            Claude only
+  coop models openrouter        every model of a signed-in server
   coop models claude --refresh  refresh Claude models list now
   coop models --json            print the lists and known efforts for scripts
 

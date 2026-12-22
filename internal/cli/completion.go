@@ -423,22 +423,13 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		return []string{"import"}
 	case "login":
 		if len(prev) == 1 {
-			return append(agents.Names(), "openrouter/codex", "local/codex")
+			return append(agents.Names(), agents.CodexOpenRouter, agents.ServerLocal)
 		}
-		// Only an agent that can use another inference server has options here, and a server named
-		// in the target needs none of them but --model.
-		server, target := cutBackendServer(prev[1])
-		provider, _, _ := strings.Cut(target, "@")
-		if ag, ok := agents.Get(provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
+		// Only a server's sign-in has an option, and its value is typed.
+		if name, _, _ := strings.Cut(prev[1], "@"); agents.Valid(name) || prev[len(prev)-1] == "--model" {
 			return nil
 		}
-		if last := prev[len(prev)-1]; last == "--server" || last == "--model" {
-			return nil // a value the person types
-		}
-		if server != "" {
-			return []string{"--model"}
-		}
-		return backendLoginOptions
+		return serverLoginOptions
 	case "models":
 		if len(prev) == 1 {
 			return appendCompletionCandidates(agents.Names(), modelsOptions)

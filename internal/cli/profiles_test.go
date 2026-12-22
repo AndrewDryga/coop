@@ -429,7 +429,7 @@ func TestSignInStateReadsTheSameInEveryCommand(t *testing.T) {
 	if !strings.Contains(listing, "\n  default   ⚠ Sign in again  default\n"+strings.Repeat(" ", 14)+"coop login grok@default\n") {
 		t.Errorf("credentials:\n%s", listing)
 	}
-	if _, err := a.fetchModelCatalog("grok"); modelFetchCause("grok", err) != remedy {
+	if _, _, err := a.fetchModelCatalog("grok"); modelFetchCause("grok", err) != remedy {
 		t.Errorf("models refresh cause = %q, want %q", modelFetchCause("grok", err), remedy)
 	}
 	if usage := captureStdout(t, func() { _, _ = a.cmdUsage([]string{"grok"}) }); !strings.Contains(usage, remedy) {

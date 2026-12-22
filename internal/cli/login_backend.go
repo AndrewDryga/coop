@@ -9,76 +9,89 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// backendLoginUsage is the syntax of binding a Codex account to another inference server.
-const backendLoginUsage = "coop login openrouter/codex[@<account>] | local/codex[@<account>] | codex@<account> --server <url> [--key]"
+// serverLoginUsage is the syntax of signing in to an inference server that is not an agent's own.
+const serverLoginUsage = "coop login openrouter[@<account>] | local | <name> [<url>]"
 
-var backendLoginOptions = []string{"--server", "--key", "--model"}
+var serverLoginOptions = []string{"--model"}
 
-// localBackendServer is the one address a server on this computer is reached at.
-const localBackendServer = "http://127.0.0.1:11434/v1"
-
-// backendServers are the servers a login target can name before the agent, as in openrouter/codex. The
-// name is also the account's when the target gives none. A hosted server's name is its account kind.
-var backendServers = []string{agents.CodexOpenRouter, "local"}
-
-// cutBackendServer splits openrouter/codex@work into "openrouter" and codex@work. A target that names no
-// such server comes back whole.
-func cutBackendServer(target string) (server, rest string) {
-	if name, after, ok := strings.Cut(target, "/"); ok && slices.Contains(backendServers, name) {
-		return name, after
-	}
-	return "", target
+// useServerAccounts lets a target name a signed-in inference server in an agent's place. The kind
+// is read from the saved account each time, so a sign-in or a removal shows at once. An account
+// that could not be read holds no server here; the launch reads it again and refuses by itself.
+func useServerAccounts(cfg *config.Config) {
+	agents.SetServerAccounts(func(account string) string {
+		if !validProfileName(account) {
+			return ""
+		}
+		if backend := box.AccountBackend(cfg, agents.ServerProvider, account); backend != nil {
+			return agents.ServerKindOf(*backend)
+		}
+		return ""
+	})
 }
 
-// backendLogin is what `coop login` was asked to bind an account to, when it was.
-type backendLogin struct {
-	// named is the server the target names before the agent: "openrouter", "local", or "".
-	named  string
-	server string
-	key    bool
+// serverLogin is an inference server coop login was asked to sign in to.
+type serverLogin struct {
+	name   string // openrouter, local, or the person's own name for a server
+	label  string // a second key of a hosted server, as in openrouter@work
+	url    string // the address typed for a server of the person's own; "" keeps the saved one
 	models []string
 }
 
-// splitBackendLogin takes the inference-server options out of coop login's arguments. bound
-// reports whether any was given; the rest is the target, checked as login always checks it.
-func splitBackendLogin(args []string) (backendLogin, []string, bool, error) {
-	var opts backendLogin
+// splitServerLogin reads coop login's arguments as a server sign-in. ok is false when they name an
+// agent, which signs in its own way.
+func splitServerLogin(args []string) (login serverLogin, ok bool, err error) {
 	var rest []string
-	bound := false
-	args = splitEqualsOptions(args, "--server", "--model")
+	args = splitEqualsOptions(args, "--model")
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; arg {
-		case "--":
-			// Everything after it is the target, never an option.
-			return opts, append(rest, args[i:]...), bound, nil
-		case "--key":
-			opts.key, bound = true, true
-		case "--server", "--model":
+		switch arg := args[i]; {
+		case arg == "--model":
 			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "-") {
-				return opts, nil, true, ui.MissingOptionValue(arg, "coop login", backendLoginUsage)
+				return login, true, ui.MissingOptionValue(arg, "coop login", serverLoginUsage)
 			}
-			if arg == "--server" {
-				opts.server = args[i+1]
-			} else {
-				opts.models = append(opts.models, args[i+1])
-			}
-			bound = true
+			login.models = append(login.models, args[i+1])
 			i++
+		case strings.HasPrefix(arg, "-"):
+			return login, false, nil // cmdLogin words the unknown option
 		default:
 			rest = append(rest, arg)
 		}
 	}
-	return opts, rest, bound, nil
+	if len(rest) == 0 {
+		return login, false, nil
+	}
+	login.name, login.label, _ = strings.Cut(rest[0], "@")
+	// A second word is a new server's address; a signed-in server or a built-in one needs none.
+	if agents.Valid(login.name) || strings.ContainsAny(login.name, ":/+") ||
+		(len(rest) == 1 && !agents.IsServer(login.name)) {
+		return serverLogin{}, false, nil
+	}
+	switch {
+	case len(rest) == 2:
+		login.url = rest[1]
+	case len(rest) > 2:
+		return login, true, ui.UnexpectedArgument(rest[2], "coop login", serverLoginUsage)
+	}
+	return login, true, nil
 }
+
+// localBackendServer is the one address a server on this computer is reached at.
+const localBackendServer = "http://127.0.0.1:11434/v1"
+
+const serverNameRule = "Use lowercase letters, digits, \".\", \"_\" and \"-\", starting with a letter or digit."
+
+// isTopLevelCommand reports a word coop reads as one of its own commands.
+func isTopLevelCommand(word string) bool { return slices.Contains(topLevelCommands, word) }
 
 var (
 	backendKeyIsTerminal = func() bool { return ui.IsTerminal(os.Stdin) }
@@ -86,60 +99,103 @@ var (
 	listBackendModels    = fetchBackendModels
 )
 
-// loginBackend binds one named Codex account to OpenRouter or a server the person runs. The
-// key is typed at the prompt and saved in the account record on this computer; no box ever holds it.
-func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
+// loginServer signs in to OpenRouter, the server on this computer, or one the person runs. The key
+// is typed at the prompt and saved in the server's account on this computer; no box ever holds it.
+func (a *app) loginServer(login serverLogin) (int, error) {
 	refuse := func(headline, cause string) (int, error) {
 		return 2, &ui.UsageError{Headline: headline, Cause: cause,
-			Rows: [][2]string{{"Usage:", backendLoginUsage}, {"Help:", "coop help login"}}}
+			Rows: [][2]string{{"Usage:", serverLoginUsage}, {"Help:", "coop help login"}}}
 	}
-	if ag, ok := agents.Get(t.Provider); !ok || ag.NativeCredentials().Broker.Backend == nil {
-		return refuse("Only Codex can use another inference server", "For example: coop login openrouter/codex")
+	if login.name == "" {
+		return refuse("Name the server", "For example: coop login openrouter")
 	}
-	if opts.named != "" && opts.server != "" {
-		return refuse("Choose one server", "Use "+opts.named+"/codex alone, or codex@<account> --server <url>.")
+	provider := agents.ServerProvider
+	target := login.name
+	if login.label != "" {
+		target += "@" + login.label
 	}
-	if opts.named == "" && opts.server == "" {
-		return refuse("Name the server", "Use openrouter/codex for OpenRouter, local/codex for a server on this computer, or --server <url>.")
+	account := agents.ServerAccount(login.name, login.label)
+	var saved *agents.NativeBackend
+	known := true
+	if agents.ValidServerName(account) {
+		saved, known = box.AccountBackendKnown(a.cfg, provider, account)
 	}
-	// A server named in the target also names the account when the target gives none.
-	if len(t.Accounts) == 0 && opts.named != "" {
-		t.Accounts = []string{opts.named}
-	}
-	if len(t.Accounts) != 1 {
-		return refuse("Name the account for this server", "For example: coop login codex@lab --server https://llm.example.com/v1")
-	}
-	account := t.Accounts[0]
-	if !validProfileName(account) {
-		return refuse(fmt.Sprintf("Invalid account name %q", account), "Use one name, without \":\", \"@\", \"/\", or \"\\\".")
-	}
-	if opts.named == "local" {
-		opts.server = localBackendServer
-	}
+	endpoint, hostedName, hosted := agents.CodexHostedEndpoint(login.name)
 	kind, billed, prompt := agents.CodexSelfHosted, "Your own server", ""
-	endpoint, hostedName, hosted := agents.CodexHostedEndpoint(opts.named)
-	if hosted {
-		opts.key = true
-		kind, billed, prompt = opts.named, "Billed by "+hostedName, hostedName+" API key: "
-	} else {
+	askKey := true
+	switch {
+	case hosted:
+		if login.url != "" {
+			return refuse(hostedName+" has one address", "Use coop login "+login.name+" alone.")
+		}
+		if login.label != "" && !agents.ValidServerName(login.label) {
+			return refuse(fmt.Sprintf("Invalid account name %q", ui.SafeInline(login.label)), serverNameRule)
+		}
+		kind, billed, prompt = login.name, "Billed by "+hostedName, hostedName+" API key: "
+	case login.label != "":
+		return refuse(fmt.Sprintf("%q has one account", ui.SafeInline(login.name)), "Remove the account after \"@\".")
+	case login.name == agents.ServerLocal:
+		if login.url != "" {
+			return refuse("The local server has one address", "It is "+localBackendServer+". Use coop login local alone.")
+		}
+		login.url, askKey = localBackendServer, false
+	default:
+		if !agents.ValidServerName(login.name) {
+			return refuse(fmt.Sprintf("Cannot name a server %q", ui.SafeInline(login.name)), serverNameRule)
+		}
+		if agents.ReservedServerName(login.name) || isTopLevelCommand(login.name) || slices.Contains(a.presetCandidates(), login.name) {
+			return refuse(fmt.Sprintf("Cannot name a server %q", login.name), "Choose a name that is not an agent, a command, a preset or a built-in server.")
+		}
+		if login.url == "" {
+			if saved == nil {
+				return refuse("Give the server's address", "For example: coop login "+login.name+" https://llm.example.com/v1")
+			}
+			login.url = saved.Endpoint
+		}
+	}
+	// The name is checked before anything is asked or sent. It never replaces an agent's own
+	// sign-in, the account a bare run uses, or an account that could not be read.
+	if account == a.cfg.DefaultProfileOf(provider) {
+		return refuse(fmt.Sprintf("Cannot name a server %q", account), "It is the name of Codex's default account.")
+	}
+	if !known || (saved == nil && box.ProfileSignIn(a.cfg, provider, account, time.Now()) != agents.NotSignedIn) {
+		return refuse(fmt.Sprintf("Cannot name a server %q", account), "A Codex account already has this name.")
+	}
+	if saved != nil && agents.ServerName(account) != target {
+		return refuse(fmt.Sprintf("Cannot name a server %q", account), "Another kind of server is saved under this name. Remove it first: coop credentials codex "+account+" rm")
+	}
+	if !hosted {
 		var err error
-		if endpoint, err = agents.CodexBackendEndpoint(opts.server); err != nil {
-			return refuse(fmt.Sprintf("Cannot use %q", ui.SafeInline(opts.server)), sentence(err.Error()))
+		if endpoint, err = agents.CodexBackendEndpoint(login.url); err != nil {
+			return refuse(fmt.Sprintf("Cannot use %q", ui.SafeInline(login.url)), sentence(err.Error()))
+		}
+		if endpoint == localBackendServer && login.name != agents.ServerLocal {
+			return refuse("That address is the local server", "Use coop login local.")
+		}
+		// A saved server changes only where a person can see it and type its key: a script with
+		// no terminal can neither move it to another address nor drop its key.
+		if saved != nil && askKey && !backendKeyIsTerminal() {
+			return refuse(`"coop login" needs an interactive terminal to change a saved server`, "Run it directly in your terminal.")
+		}
+		if saved != nil && saved.Endpoint != endpoint {
+			ui.Note("Address: %s → %s", saved.Endpoint, endpoint)
 		}
 	}
 	// Named models are checked before the key is asked for, so a typing mistake costs no paste.
-	if _, err := backendModels(opts.models, nil); len(opts.models) > 0 && err != nil {
+	if _, err := backendModels(login.models, nil); len(login.models) > 0 && err != nil {
 		return refuse("Cannot use these models", sentence(err.Error()))
 	}
 	var key []byte
-	if opts.key {
+	// A key is only ever typed. A server of the person's own that needs none gets an empty answer,
+	// and a sign-in with no terminal saves none.
+	if askKey && (hosted || backendKeyIsTerminal()) {
 		if !backendKeyIsTerminal() {
 			return refuse(`"coop login" needs an interactive terminal for a key`, "Run it directly in your terminal and paste the key at the prompt.")
 		}
-		var err error
 		if !hosted {
-			prompt = "Key for " + endpoint + ": "
+			prompt = "Key for " + endpoint + " (empty for none): "
 		}
+		var err error
 		key, err = readBackendKey(prompt)
 		if errors.Is(err, ui.ErrCancelled) {
 			ui.Note("\nCancelled. Nothing was saved.")
@@ -150,22 +206,25 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 		}
 		defer clear(key)
 		key = []byte(strings.TrimSpace(string(key)))
-		if len(key) == 0 {
+		if len(key) == 0 && hosted {
 			return refuse("No key was entered", "Nothing was saved.")
 		}
 	}
 	listed, windows, listErr := listBackendModels(context.Background(), endpoint, string(key))
-	offered := listed
-	if kind == agents.CodexOpenRouter && len(opts.models) == 0 {
-		offered = latestModels(listed)
+	var models map[string]string
+	var err error
+	if kind == agents.CodexOpenRouter && len(login.models) == 0 && len(listed) > 0 {
+		// OpenRouter's whole list: the person picks any of them where a run starts.
+		models = everyBackendModel(listed)
+	} else {
+		models, err = backendModels(login.models, listed)
 	}
-	models, err := backendModels(opts.models, offered)
 	if err != nil {
 		cause := sentence(err.Error())
-		if listErr != nil && len(opts.models) == 0 {
+		if listErr != nil && len(login.models) == 0 {
 			cause = "The server did not list its models: " + sentence(listErr.Error()) + "\nName each model: --model <alias>=<id>"
 		}
-		return -1, ui.CommandFailed("Could not choose models for "+endpoint, cause, [2]string{"Usage:", backendLoginUsage})
+		return -1, ui.CommandFailed("Could not choose models for "+endpoint, cause, [2]string{"Usage:", serverLoginUsage})
 	}
 	for id := range windows {
 		if !slices.Contains(mapValuesSorted(models), id) {
@@ -174,31 +233,37 @@ func (a *app) loginBackend(t agents.Target, opts backendLogin) (int, error) {
 	}
 	file, err := agents.CodexBackendCredential(kind, endpoint, string(key), models, windows)
 	if err != nil {
-		return -1, ui.CommandFailed("Could not save this account", sentence(err.Error()))
+		return -1, ui.CommandFailed("Could not save this server", sentence(err.Error()))
 	}
-	if account != a.cfg.DefaultProfileOf(t.Provider) {
-		if err := box.EnsureProfilesDir(a.cfg, t.Provider); err != nil {
-			return -1, err
-		}
+	if err := box.EnsureProfilesDir(a.cfg, provider); err != nil {
+		return -1, err
 	}
-	if err := box.SaveBackendAccount(context.Background(), a.cfg, t.Provider, account, map[string][]byte{"auth.json": file}); err != nil {
-		return -1, ui.CommandFailed("Could not save this account", sentence(err.Error()))
+	if err := box.SaveBackendAccount(context.Background(), a.cfg, provider, account, map[string][]byte{"auth.json": file}); err != nil {
+		return -1, ui.CommandFailed("Could not save this server", sentence(err.Error()))
 	}
-	ui.OK("Saved codex@%s", account)
+	ui.OK("Signed in to %s", target)
 	rows := [][2]string{{"Server:", endpoint}, {"Billing:", billed}}
 	aliases := make([]string, 0, len(models))
 	for alias := range models {
 		aliases = append(aliases, alias)
 	}
 	slices.Sort(aliases)
-	for _, alias := range aliases {
-		label := alias
-		if models[alias] != alias {
-			label += " = " + models[alias]
+	if len(aliases) > 12 {
+		rows = append(rows, [2]string{"Models:", strconv.Itoa(len(aliases))})
+	} else {
+		for _, alias := range aliases {
+			label := alias
+			if models[alias] != alias {
+				label += " = " + models[alias]
+			}
+			rows = append(rows, [2]string{"Model:", label})
 		}
-		rows = append(rows, [2]string{"Model:", label})
 	}
-	rows = append(rows, [2]string{"Start:", "coop codex:" + aliases[0] + "@" + account})
+	start := aliases[0]
+	if latest := slices.IndexFunc(aliases, func(alias string) bool { return strings.HasSuffix(alias, "-latest") }); latest >= 0 {
+		start = aliases[latest]
+	}
+	rows = append(rows, [2]string{"Start:", "coop " + login.name + ":" + start + strings.TrimPrefix(target, login.name)})
 	width := 0
 	for _, row := range rows {
 		width = max(width, utf8.RuneCountInString(row[0]))
@@ -263,6 +328,29 @@ func backendModels(named, listed []string) (map[string]string, error) {
 }
 
 const maxBackendListed = 32
+
+// everyBackendModel gives each listed model an alias, up to the most an account holds. The moving
+// names come first, so each keeps the short alias of its family; a model whose short alias is
+// taken goes by its whole ID with "/" as "-".
+func everyBackendModel(listed []string) map[string]string {
+	out, held := map[string]string{}, map[string]bool{}
+	for _, id := range append(latestModels(listed), listed...) {
+		if len(out) >= agents.MaxCodexBackendModels {
+			break
+		}
+		if held[id] {
+			continue
+		}
+		for _, alias := range []string{agents.CodexBackendAlias(id), agents.CodexBackendAlias(strings.ReplaceAll(id, "/", "-"))} {
+			// A model the account could not hold is left out, so one odd ID does not fail the sign-in.
+			if _, taken := out[alias]; agents.CodexBackendModelOK(alias, id) && !taken {
+				out[alias], held[id] = id, true
+				break
+			}
+		}
+	}
+	return out
+}
 
 // latestModels are the moving names in OpenRouter's list, such as ~openai/gpt-mini-latest: one per
 // model family, each following that family's newest model. OpenRouter lists several hundred models,

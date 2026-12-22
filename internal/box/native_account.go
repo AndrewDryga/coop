@@ -235,7 +235,7 @@ func ImportNativeSignIn(ctx context.Context, cfg *config.Config, provider, accou
 	if err != nil {
 		return err
 	}
-	// A sign-in box signs in to the provider. Only coop login openrouter/codex, local/codex or --server, through
+	// A sign-in box signs in to the provider. Only a server sign-in (coop login openrouter, local or <name> <url>), through
 	// SaveBackendAccount, binds an account to another server.
 	if state, err := native.Inspect(record.Artifacts, time.Now()); err == nil && state.Backend != nil {
 		return errors.New("a sign-in cannot bind an account to another inference server")
