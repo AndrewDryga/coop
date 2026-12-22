@@ -92,6 +92,10 @@ actions!(
         ZoomOut,
         ZoomFit,
         StepLeft,
+        StepFirst,
+        StepLast,
+        StepPageUp,
+        StepPageDown,
         StepRight,
         StepUp,
         PreviousChange,
@@ -220,6 +224,10 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("right", StepRight, None),
         KeyBinding::new("up", StepUp, None),
         KeyBinding::new("down", StepDown, None),
+        KeyBinding::new("home", StepFirst, None),
+        KeyBinding::new("end", StepLast, None),
+        KeyBinding::new("pageup", StepPageUp, None),
+        KeyBinding::new("pagedown", StepPageDown, None),
         // Up and Down in the viewer opened from the Screens view go to other pictures: the changes
         // of one comparison take Command with them, in every viewer.
         KeyBinding::new("cmd-up", PreviousChange, None),
@@ -306,6 +314,8 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 row("New task", vec![Box::new(NewTask)]),
                 row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
                 row("Move through an open menu or a list", vec![Box::new(StepUp), Box::new(StepDown)]),
+                row("The first or the last row of a list", vec![Box::new(StepFirst), Box::new(StepLast)]),
+                row("Ten rows up or down in a list", vec![Box::new(StepPageUp), Box::new(StepPageDown)]),
                 row("Open the item chosen with the arrows", vec![Box::new(OpenStep)]),
             ],
         ),
@@ -456,7 +466,7 @@ mod key_tests {
     /// actions carry Cmd and take no key the app or its text fields already had.
     #[test]
     fn daily_keys_carry_cmd_and_shadow_nothing() {
-        let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down", "enter"];
+        let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down", "enter", "home", "end", "pageup", "pagedown"];
         for binding in window_keys().iter().filter(|b| b.predicate().is_none()) {
             let cmd = binding.keystrokes().iter().all(|k| k.modifiers().platform);
             // Control with a digit types nothing in a text field and is no editing key there.
@@ -526,24 +536,27 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &ZoomIn, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.4, cx)));
     cx.on_action(|_: &ZoomOut, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.0 / 1.4, cx)));
     cx.on_action(|_: &ZoomFit, cx| with_shell(cx, |shell, cx| shell.lightbox_fit(cx)));
+    // In the viewer Left and Right show the screenshot before or after; on a sidebar project
+    // they fold and unfold its agents.
     cx.on_action(|_: &StepLeft, cx| {
-        with_shell(cx, |shell, cx| {
-            if shell.lightbox.is_some() {
-                shell.lightbox_step(false, -1, cx)
-            }
-        })
+        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, -1, cx) } else { shell.fold_row(false, window, cx) })
     });
     cx.on_action(|_: &StepRight, cx| {
-        with_shell(cx, |shell, cx| {
-            if shell.lightbox.is_some() {
-                shell.lightbox_step(false, 1, cx)
-            }
-        })
+        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, 1, cx) } else { shell.fold_row(true, window, cx) })
     });
+    cx.on_action(|_: &StepFirst, cx| with_window(cx, |shell, window, cx| shell.jump(isize::MIN, window, cx)));
+    cx.on_action(|_: &StepLast, cx| with_window(cx, |shell, window, cx| shell.jump(isize::MAX, window, cx)));
+    cx.on_action(|_: &StepPageUp, cx| with_window(cx, |shell, window, cx| shell.jump(-10, window, cx)));
+    cx.on_action(|_: &StepPageDown, cx| with_window(cx, |shell, window, cx| shell.jump(10, window, cx)));
     cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.arrow(-1, window, cx)));
     cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.arrow(1, window, cx)));
-    cx.on_action(|_: &PreviousChange, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(-1, window, cx)));
-    cx.on_action(|_: &NextChange, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(1, window, cx)));
+    // Command-Up and Command-Down: the change before or after in the viewer, else the first or last row.
+    cx.on_action(|_: &PreviousChange, cx| {
+        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_change(-1, window, cx) } else { shell.jump(isize::MIN, window, cx) })
+    });
+    cx.on_action(|_: &NextChange, cx| {
+        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_change(1, window, cx) } else { shell.jump(isize::MAX, window, cx) })
+    });
     // Return goes on to the button or field that has the keyboard; with none, it opens the need
     // the arrows chose.
     cx.on_action(|_: &OpenStep, cx| {

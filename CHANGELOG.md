@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, the rows of the sidebar and of Review are no longer one Tab stop each: a list is one stop, and Up and Down move through its rows. Home, End, Page Up and Page Down jump in it, Return chooses the row, and Left and Right fold or unfold a project in the sidebar. In the sidebar the arrows only move the ring; the page changes at Return.
 - In the desktop app, Control-Tab and Control-Shift-Tab move the keyboard between the parts of the window: the sidebar, the page, the panel a row opened and the drawer. Each part gives the keyboard back to the control that had it last, and a cyan line on its top edge marks the part that has the keyboard. Under a menu, a sheet or the screenshot viewer the two keys do nothing.
 - In the desktop app, the focus ring is drawn only while you use the keyboard: a key brings it, a mouse press or the wheel takes it away, and moving the mouse no longer hides it.
 - In the desktop app, a signed-in server is a provider of its own: it has a row in the Agent menu, a model menu with a search field, and a card under "Other servers" on Accounts, where **Add OpenRouter** and **Add a server** sign in.

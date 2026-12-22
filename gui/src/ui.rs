@@ -27,7 +27,7 @@ pub use crate::theme::Typeset;
 use crate::demo;
 use crate::live;
 use crate::model::*;
-use crate::panels::Panel;
+use crate::panels::{List, Panel};
 use crate::theme::{self, DISPLAY, MONO, SANS, alpha, tnum};
 use crate::views;
 
@@ -111,11 +111,24 @@ impl Landing {
 /// before and after pictures in the Screens view, by project, task id and view name.
 #[derive(Clone, PartialEq)]
 pub enum ListStep {
+    /// A page in the sidebar.
+    Page(Page),
     Landing(Landing),
     Task(String, String),
     Need(String),
     Scope(Option<String>, Option<String>),
     Pair(String, String, String),
+}
+
+impl ListStep {
+    /// The list a row is in.
+    pub fn list(&self) -> List {
+        match self {
+            ListStep::Page(..) => List::Pages,
+            ListStep::Scope(..) => List::Projects,
+            _ => List::Main,
+        }
+    }
 }
 
 /// Where the window is: enough to come back to it with Back.
@@ -1055,6 +1068,13 @@ pub struct Shell {
     panel_last: [Option<gpui::FocusHandle>; 4],
     /// The panels this frame drew.
     panels_shown: Cell<[bool; 4]>,
+    /// The focus handles of the lists that are one Tab stop each: the sidebar's pages, its
+    /// projects, and the page's own list.
+    list_focus: [gpui::FocusHandle; 3],
+    /// The list that has the keyboard, as the last frame drew it.
+    keys_list: Cell<Option<List>>,
+    /// The sidebar row the arrows moved to without choosing it yet: Return chooses it.
+    rail_cursor: Option<ListStep>,
     pub open_needs: HashSet<String>,
     /// Needs newer than this are unread until the person opens them: a small dot on the row's
     /// icon. A live window starts it at the last input of its previous run; None marks none.
@@ -2227,6 +2247,10 @@ impl Shell {
             panel_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             panel_last: Default::default(),
             panels_shown: Cell::new([false; 4]),
+            // A handle the app tracks on an element is a Tab stop only when the handle says so.
+            list_focus: [(); 3].map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
+            keys_list: Cell::new(None),
+            rail_cursor: None,
             open_needs: HashSet::new(),
             unread_after: None,
             needs_seen: HashSet::new(),
@@ -2752,6 +2776,38 @@ impl Shell {
         match trap_focus(Trap::Panel).filter(|_| modal) {
             Some(focus) => frame.track_focus(&focus),
             None => self.panel_root(Panel::Detail, frame, window, cx),
+        }
+    }
+
+    /// The list that has the keyboard. A click in the sidebar outside its rows gives the
+    /// projects the arrows, as it always did.
+    pub(crate) fn list_now(&self, window: &Window, cx: &App) -> Option<List> {
+        let has = |list: List| self.list_focus[list.ix()].contains_focused(window, cx);
+        if has(List::Pages) {
+            Some(List::Pages)
+        } else if has(List::Projects) || self.rail_focus.is_focused(window) {
+            Some(List::Projects)
+        } else if has(List::Main) {
+            Some(List::Main)
+        } else {
+            None
+        }
+    }
+
+    /// Marks a list's root: the list is one Tab stop, and a press on a row gives it the keyboard.
+    /// With no row for the arrows to be on yet, the list itself has the ring.
+    pub(crate) fn list_root<E: InteractiveElement>(&self, list: List, root: E) -> E {
+        let rowless = !self.steps.borrow().iter().any(|(s, ..)| s.list() == list && self.step_at(s));
+        let root = root.track_focus(&self.list_focus[list.ix()]);
+        if rowless { root.ringed(|s| s.shadow(crate::controls::focus_ring())) } else { root }
+    }
+
+    /// Whether a row is the one the arrows are on. In the sidebar that is the row they moved to,
+    /// else the chosen page or scope; in a page's list it is the open row.
+    fn step_at(&self, step: &ListStep) -> bool {
+        match (&self.rail_cursor, step.list()) {
+            (Some(cursor), list) if list != List::Main && cursor.list() == list => cursor == step,
+            _ => self.step_on(step),
         }
     }
 
@@ -10359,21 +10415,29 @@ impl Shell {
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
         } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false) {
-            let rail = self.rail_focus.is_focused(window);
-            let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
-            let at = steps.iter().position(|(s, ..)| self.step_on(s));
-            let to = match at {
-                Some(i) => i.saturating_add_signed(by).min(steps.len() - 1),
-                None if by > 0 => 0,
-                None => steps.len().saturating_sub(1),
-            };
-            let Some((step, list, row)) = steps.get(to).cloned().filter(|_| at != Some(to)) else { return };
-            if list.is_empty() {
+            let now = self.list_now(window, cx);
+            // The arrows act on the panel that has the keyboard: a control in the detail or the
+            // drawer does not move the page's rows.
+            if now.is_none() && !self.keyboard_free(window, cx) && matches!(self.panel_now(window, cx), Panel::Detail | Panel::Drawer) {
+                return;
+            }
+            let list = now.unwrap_or(List::Main);
+            let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| s.list() == list).cloned().collect();
+            let at = steps.iter().position(|(s, ..)| self.step_at(s));
+            let Some(to) = crate::panels::row_step(at, by, steps.len()).filter(|to| at != Some(*to)) else { return };
+            let (step, scrolls, row) = steps[to].clone();
+            if scrolls.is_empty() {
                 self.step_reveal.set(true);
             } else {
-                self.scroll(&list).handle.scroll_to_item(row);
+                self.scroll(&scrolls).handle.scroll_to_item(row);
+            }
+            // In the sidebar the arrows only move: Return shows the page or sets the scope.
+            if list != List::Main {
+                self.rail_cursor = Some(step);
+                return cx.notify();
             }
             match step {
+                ListStep::Page(_) => {}
                 ListStep::Landing(Landing::Fork { project, name }) => self.open_fork(&project, &name, cx),
                 ListStep::Landing(Landing::Branch { project }) => self.open_branch(&project, cx),
                 ListStep::Landing(Landing::Commit { project, sha }) => self.open_commit(&project, &sha, cx),
@@ -10382,6 +10446,28 @@ impl Shell {
                 ListStep::Scope(project, run) => self.set_scope(project, run, cx),
                 ListStep::Pair(project, id, what) => self.screens_pair = Some((project, id, what)),
             }
+            cx.notify();
+        }
+    }
+
+    /// Home, End, Page Up and Page Down in a list: the first row, the last, or ten rows on. The
+    /// viewer and an open menu keep their own keys.
+    pub fn jump(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_none() && self.run_menu.is_none() {
+            self.arrow(by, window, cx)
+        }
+    }
+
+    /// Left and Right on a sidebar project whose agents fold: Right lists them all, Left folds
+    /// them again.
+    pub fn fold_row(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() || self.list_now(window, cx) != Some(List::Projects) {
+            return;
+        }
+        let at = self.steps.borrow().iter().find(|(s, ..)| s.list() == List::Projects && self.step_at(s)).map(|(s, ..)| s.clone());
+        let Some(ListStep::Scope(Some(project), _)) = at else { return };
+        let changed = if open { self.rail_open.insert(project) } else { self.rail_open.remove(&project) };
+        if changed {
             cx.notify();
         }
     }
@@ -10468,13 +10554,21 @@ impl Shell {
     /// Records a row Up and Down step to, in the order the frame draws them: `list` is the scroll
     /// key of the list it is in, and `row` its place among that list's children. An empty key
     /// leaves the list where it is.
-    pub fn step_row(&self, step: ListStep, list: &str, row: usize) {
+    /// Returns the row's mark: whether it has the focus ring (its list has the keyboard, the
+    /// keyboard is in use, and the arrows are on this row), and, while the mark lives, whether
+    /// the buttons built are Tab stops, which they are on the row the arrows are on only. Keep
+    /// the mark until the row's buttons are built, and no longer.
+    pub fn step_row(&self, step: ListStep, list: &str, row: usize) -> crate::controls::RowMark {
+        let at = self.step_at(&step);
+        let ring = at && crate::controls::keys_in_use() && self.keys_list.get() == Some(step.list());
         self.steps.borrow_mut().push((step, list.to_string(), row));
+        crate::controls::RowMark::new(ring, at)
     }
 
     /// Whether a row Up and Down step to is the one chosen now.
     fn step_on(&self, step: &ListStep) -> bool {
         match step {
+            ListStep::Page(page) => self.page == *page && !self.diagnostics.open,
             ListStep::Landing(l) => self.landing.as_ref() == Some(l),
             ListStep::Task(project, id) => self.task.as_ref().is_some_and(|(p, t)| p == project && t == id),
             ListStep::Need(key) => self.need_cursor.as_ref() == Some(key),
@@ -10490,6 +10584,17 @@ impl Shell {
     pub fn open_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_some() {
             return self.lightbox_note_change(window, cx);
+        }
+        // In the sidebar Return chooses the row the arrows are on, and the keyboard goes to the page.
+        if !self.top_layer() && matches!(self.list_now(window, cx), Some(List::Pages | List::Projects)) {
+            match self.rail_cursor.take() {
+                Some(ListStep::Page(page)) => self.go(page, cx),
+                Some(ListStep::Scope(project, run)) => self.set_scope(project, run, cx),
+                _ => {}
+            }
+            window.focus(&self.panel_handle(Panel::Page).clone(), cx);
+            self.panel = Panel::Page;
+            return cx.notify();
         }
         let free = self.keyboard_free(window, cx);
         // Only pictures the Screens view lists now: a task that left it is not opened again.
@@ -11114,7 +11219,8 @@ impl Shell {
             }
             let warn = wants && (number > 0 || page == Page::Accounts);
             let total: u32 = parts.iter().map(|p| p.0).sum();
-            crate::controls::probe(action(page.title()), || format!("rail {}", page.title()))
+            let ring = self.step_row(ListStep::Page(page), "", 0);
+            crate::controls::probe(crate::controls::ring_row(crate::controls::row(div().id(page.title())), &ring), || format!("rail {}", page.title()))
                 .h(px(theme::HEIGHT_LARGE))
                 .px(px(11.)) // scale: 20 from the rail's edge: 8 around the rows, 11 in them and the chosen row's 1-point border
                 .flex()
@@ -11173,7 +11279,7 @@ impl Shell {
                     )
                 })
                 .child(rail_slot())
-        });
+        }).collect::<Vec<_>>();
 
         // The scope list: every project, then each project with the agents
         // running in it. A lead's roles are on its row on the Overview; here
@@ -11192,13 +11298,14 @@ impl Shell {
         // All projects stays above the list that scrolls, so it is always one click away. Stepping
         // onto it shows the list's top.
         let all = self.scope.is_all() && !elsewhere;
-        self.step_row(ListStep::Scope(None, None), "projects", 0);
-        let all_row = crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
+        let all_ring = self.step_row(ListStep::Scope(None, None), "projects", 0);
+        let all_row = crate::controls::probe(crate::controls::ring_row(crate::controls::row(row(all).id("scope-all")), &all_ring), || "rail all projects")
             .h(px(30.))
             .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
             .child(rail_glyph(icon(Glyph::AllProjects.at(rail_state(all, false)), theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
             .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
             .child(rail_slot());
+        drop(all_ring);
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
         // A git worktree is listed under the repository it belongs to, when that is listed too.
         let mut order: Vec<(usize, Option<usize>)> = Vec::new();
@@ -11226,9 +11333,9 @@ impl Shell {
             let needs: usize = waits.iter().map(|k| k.1).sum();
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
-            self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
+            let ring = self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
             tree.push(
-                crate::controls::probe(interactive(row(on).id(("project", i))), || format!("rail project {}", p.name))
+                crate::controls::probe(crate::controls::ring_row(crate::controls::row(row(on).id(("project", i))), &ring), || format!("rail project {}", p.name))
                     .group("project")
                     .h(px(30.))
                     .mt(px(theme::SPACE_2))
@@ -11329,6 +11436,8 @@ impl Shell {
             for (k, r) in shown.into_iter().map(|k| (k, runs[k])) {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
+                // Before the row's buttons are built: the mark says whether Tab stops on them.
+                let ring = self.step_row(ListStep::Scope(Some(p.name.clone()), Some(r.id.clone())), "projects", tree.len());
                 let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task)).map(|(project, task)| {
                     IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), Glyph::Comment, "Opens the conversation.", RAIL_ROW)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -11355,9 +11464,8 @@ impl Shell {
                     _ => None,
                 };
                 let (before, last) = if own.is_some() { (talk, own) } else { (None, talk) };
-                self.step_row(ListStep::Scope(Some(p.name.clone()), Some(r.id.clone())), "projects", tree.len());
                 tree.push(
-                    crate::controls::probe(interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}")))), || format!("rail agent {}", r.id))
+                    crate::controls::probe(crate::controls::ring_row(crate::controls::row(row(on).id(SharedString::from(format!("agent-{i}-{k}")))), &ring), || format!("rail agent {}", r.id))
                         .group(RAIL_ROW)
                         .h(px(26.))
                         .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
@@ -11384,7 +11492,7 @@ impl Shell {
             if folded > 0 || unfolded {
                 let project = p.name.clone();
                 tree.push(
-                    interactive(row(false).id(("agents-more", i)))
+                    crate::controls::row(row(false).id(("agents-more", i)))
                         .h(px(26.))
                         .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -11425,7 +11533,7 @@ impl Shell {
             .border_color(theme::rule())
             .child(div().h(px(52.)).flex_none())
             .child(div().flex_none().px(px(theme::SPACE_20)).pb(px(theme::SPACE_16)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
-            .child(div().flex_none().px(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_2)).children(nav))
+            .child(self.list_root(List::Pages, div().flex_none().px(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_2))).children(nav))
             .children(self.update_link(cx))
             .child(
                 div()
@@ -11504,8 +11612,7 @@ impl Shell {
                     // list's own edge and never touch the row.
                     .child(div().flex_none().px(px(theme::SPACE_8)).pb(px(theme::SPACE_6)).child(all_row))
                     .child(
-                        div()
-                            .id("projects")
+                        self.list_root(List::Projects, div().id("projects"))
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -11816,6 +11923,12 @@ impl Render for Shell {
             }
         }
         self.panels_shown.set([false; 4]);
+        let list = if self.top_layer() { None } else { self.list_now(window, cx) };
+        self.keys_list.set(list);
+        // The sidebar's cursor lasts while the sidebar has the keyboard.
+        if self.rail_cursor.as_ref().is_some_and(|c| Some(c.list()) != list) {
+            self.rail_cursor = None;
+        }
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
         let confirming = (
             self.confirm_merge,

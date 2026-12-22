@@ -5587,7 +5587,7 @@ fn section(title: &str, count: impl ToString) -> Div {
 const ROW_INSET: f32 = theme::SPACE_16 - 1.;
 
 fn item(id: SharedString, on: bool) -> Stateful<Div> {
-    action(id)
+    crate::controls::row(div().id(id))
         .flex_none()
         .px(px(ROW_INSET))
         .py(px(theme::SPACE_8))
@@ -6069,9 +6069,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let selected = on.then(|| pull_request::source(p, f, shell.review.as_deref()));
         let published = selected.as_ref().and_then(|source| shell.displayed_pr(source));
         let (project, name) = (p.name.clone(), f.name.clone());
-        shell.step_row(ListStep::Landing(Landing::Fork { project: project.clone(), name: name.clone() }), "landing", list.len());
+        let ring = shell.step_row(ListStep::Landing(Landing::Fork { project: project.clone(), name: name.clone() }), "landing", list.len());
         list.push(
-            item(SharedString::from(format!("fork-{i}")), on)
+            crate::controls::ring_row(item(SharedString::from(format!("fork-{i}")), on), &ring)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx)))
                 .child(
                     div()
@@ -6185,10 +6185,10 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             Some((p, b)) => {
                 let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
                 let project = p.name.clone();
-                shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
+                let ring = shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
                 let word = if b.upstream.is_empty() { "Follows no remote" } else { "Nothing to push" };
                 list.push(
-                    item(SharedString::from(format!("group-{gi}")), on)
+                    crate::controls::ring_row(item(SharedString::from(format!("group-{gi}")), on), &ring)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                         .child(list_box(30.).child(icon(Glyph::Branch, theme::ICON_MD, theme::text())))
                         .child(branch_info(w, p, b, Some(status(word, theme::muted()))))
@@ -6225,11 +6225,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let pr = shell.worktree_watch(p).and_then(|(_, watch)| watch.current());
         let count = p.worktree.as_ref().filter(|tree| !tree.unknown && !tree.missing.is_empty() && merged_worktree(p, b, pr).is_none());
         // Under Not pushed the same branch has the row the arrow keys stop on.
-        if !branches.iter().any(|(bp, ..)| bp.name == p.name) {
-            shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
-        }
+        // Under Not pushed the same branch has the row the arrows stop on: this one has no mark.
+        let ring = match branches.iter().any(|(bp, ..)| bp.name == p.name) {
+            true => crate::controls::RowMark::new(false, true),
+            false => shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len()),
+        };
         list.push(
-            item(SharedString::from(format!("worktree-{i}")), on)
+            crate::controls::ring_row(item(SharedString::from(format!("worktree-{i}")), on), &ring)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 .child(
                     div()
@@ -6310,9 +6312,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         // Folded over the commit that is open, the branch row stands for it.
         let on = on || (folded && open_at.is_some());
         let fold = p.name.clone();
-        shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
+        let ring = shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
         list.push(
-            item(SharedString::from(format!("branch-{i}")), on)
+            crate::controls::ring_row(item(SharedString::from(format!("branch-{i}")), on), &ring)
                 .group(uncommit::BRANCH_ROW)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 // The same glyph as the branch's header; folding is its own button at the end.
@@ -6386,7 +6388,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let c = &b.ahead[n];
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
-            shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
+            let ring = shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
             list.push(
                 {
                     let (task, size) = commit_known(w, p, &c.sha);
@@ -6403,7 +6405,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                             actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx).into_any_element()
                         }),
                     };
-                    let row = action(SharedString::from(format!("branch-{i}-commit-{n}")))
+                    let row = crate::controls::ring_row(crate::controls::row(div().id(SharedString::from(format!("branch-{i}-commit-{n}")))), &ring)
                         .group("commit-row")
                         .flex_none()
                         // Set in under its branch; the subject starts where the branch's name does:
@@ -6544,7 +6546,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     for (i, c) in picks.iter().map(|&i| (i, &commits[i])) {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
-        shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
+        let ring = shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
         // A commit that closed a task is marked, and names the task on hover.
         let task = (!c.task.is_empty())
             .then(|| w.project(&c.project).and_then(|p| p.find_task(&c.task)).map_or(c.task.clone(), |t| t.title.clone()));
@@ -6564,7 +6566,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .map(|summary| actions::badge(shell, ("shipped-actions", i), summary, true, cx).into_any_element()),
         };
         list.push(
-            crate::controls::probe(item(SharedString::from(format!("commit-{i}")), on), || format!("landing commit {i}"))
+            crate::controls::probe(crate::controls::ring_row(item(SharedString::from(format!("commit-{i}")), on), &ring), || format!("landing commit {i}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                 .child(commit_line(format!("commit-{i}"), facts, Density::List, on))
                 .into_any_element(),
@@ -6642,8 +6644,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .border_color(theme::rule())
                 .child(div().flex_none().px(px(theme::SPACE_12)).pb(px(theme::SPACE_4)).child(search_field("review-search-clear", &shell.review_search, cx)))
                 .child(
-                    div()
-                        .id("landing")
+                    shell.list_root(crate::panels::List::Main, div().id("landing"))
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()

@@ -87,6 +87,52 @@ pub fn title_page() -> Div {
     div().font_family(theme::DISPLAY).font_features(theme::features_title()).type_title().font_weight(FontWeight::SEMIBOLD).text_color(theme::text())
 }
 
+/// A row of a list. The pointer presses it and the arrows reach it; Tab does not stop on it,
+/// because the list it is in is one Tab stop (`Shell::list_root`). It never holds focus itself:
+/// the list does, and `ring_row` marks the row the arrows are on.
+pub fn row(base: Stateful<Div>) -> Stateful<Div> {
+    base.cursor_pointer().active(|s| s.bg(theme::wash_pressed()))
+}
+
+thread_local! {
+    /// Whether the controls being built are Tab stops: false while a list row the arrows are
+    /// not on builds its own buttons.
+    static ROW_STOPS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// While it lives, the controls `interactive` builds are, or are not, Tab stops. A list row holds
+/// one while its own buttons are built: Tab reaches the buttons of the row the arrows are on
+/// and of no other row, so a long list adds no stops.
+pub struct RowStops(bool);
+
+impl Drop for RowStops {
+    fn drop(&mut self) {
+        ROW_STOPS.set(self.0);
+    }
+}
+
+pub fn row_stops(on: bool) -> RowStops {
+    RowStops(ROW_STOPS.replace(on))
+}
+
+/// What `Shell::step_row` says of a list row: whether it has the focus ring, and, while this
+/// lives, whether the buttons built for it are Tab stops.
+pub struct RowMark {
+    pub ring: bool,
+    _stops: RowStops,
+}
+
+impl RowMark {
+    pub fn new(ring: bool, stops: bool) -> Self {
+        RowMark { ring, _stops: row_stops(stops) }
+    }
+}
+
+/// The focus ring on the list row the arrows are on, as `Shell::step_row` says.
+pub fn ring_row<E: Styled>(row: E, mark: &RowMark) -> E {
+    if mark.ring { row.shadow(focus_ring()) } else { row }
+}
+
 pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
     action_if(id, true)
 }
@@ -131,6 +177,8 @@ pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
     // A focus border would move the content and replace the selected tab's underline. Pressed is a
     // stronger wash, never an opacity: the amber and danger buttons set their own darker fill.
     base.tab_index(0)
+        // The buttons of a list row the arrows are not on take a click, and no Tab.
+        .tab_stop(ROW_STOPS.get())
         .cursor_pointer()
         .ringed(|s| s.shadow(focus_ring()))
         .active(|s| s.bg(theme::wash_pressed()))

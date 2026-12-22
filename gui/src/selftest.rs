@@ -516,6 +516,25 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // Cmd-W closes what is open before it closes the window, which would end this test.
     key(cx, "cmd-w");
     check("cmd-w closes the open sheet, not the window", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    send(cx, vec![]);
+    snap(cx, "review-list");
+    // A list is one Tab stop, so a round of Tab on Review stays short however many rows it has.
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
+    let mut seen: Vec<gpui::FocusHandle> = Vec::new();
+    for _ in 0..200 {
+        key(cx, "tab");
+        match window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten() {
+            Some(at) if !seen.contains(&at) => seen.push(at),
+            _ => break,
+        }
+    }
+    let stops = seen.len();
+    println!("      Review: {stops} Tab stops in one round");
+    // 26 on the demo data now. The tab strip of the open fork is still six stops: it becomes one
+    // with the strips, and the upper bound goes to 20 then. The lower bound fails a round counted
+    // on a page that shows no sidebar or detail, which would prove nothing.
+    check("one round of Tab on Review is between 10 and 30 stops", (10..30).contains(&stops));
     // Dropping a card: a todo task is parked in the backlog, and an idea is promoted back.
     let place = |cx: &mut gpui::AsyncApp, id: &str| {
         let id = id.to_string();
@@ -4980,12 +4999,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         window.focus(&shell.rail_focus, cx);
     });
     send(cx, Vec::new());
+    // In the sidebar the arrows only move: nothing is filtered until Return chooses the row.
     key(cx, "down");
-    let narrowed = window.update(cx, |s, _, _| s.scope.project.is_some()).unwrap_or(false);
+    let moved_only = window.update(cx, |s, _, _| s.scope.project.is_none()).unwrap_or(false);
+    key(cx, "enter");
+    let narrowed = window.update(cx, |s, window, cx| s.scope.project.is_some() && s.panel_now(window, cx) == crate::panels::Panel::Page).unwrap_or(false);
+    let _ = window.update(cx, |shell, window, cx| window.focus(&shell.rail_focus, cx));
+    send(cx, Vec::new());
     key(cx, "up");
+    key(cx, "up");
+    key(cx, "enter");
     check(
-        "after a click in the sidebar, Up and Down step through its projects",
-        narrowed && window.update(cx, |s, _, _| s.scope.project.is_none()).unwrap_or(false),
+        "after a click in the sidebar, Up and Down move through its projects and Return chooses one",
+        moved_only && narrowed && window.update(cx, |s, _, _| s.scope.project.is_none()).unwrap_or(false),
     );
     // A press in a side panel gives the arrows back to the page, as one in the page does.
     let _ = window.update(cx, |shell, _, cx| {
@@ -8075,9 +8101,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "signed-out");
     check("a Mac with accounts read and none signed in is told apart from one with accounts", signed_out == (false, true));
-    let _ = window.update(cx, |s, _, cx| s.go(Page::Review, cx));
-    send(cx, vec![]);
-    snap(cx, "review-list");
     println!("{}", if failed == 0 { "all checks passed".to_string() } else { format!("{failed} checks failed") });
     failed == 0
 }

@@ -14,6 +14,40 @@ pub enum Panel {
     Drawer,
 }
 
+/// A list that is one Tab stop: the arrows move inside it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum List {
+    /// The sidebar's pages.
+    Pages,
+    /// The sidebar's projects with their agents.
+    Projects,
+    /// The page's own list or board.
+    Main,
+}
+
+impl List {
+    pub fn ix(self) -> usize {
+        self as usize
+    }
+}
+
+/// Where a step of `by` rows lands in a list of `len` rows from the row `at`. It stops at both
+/// ends. With no row chosen yet, a step down takes the first row and a step up the last, and a
+/// jump as long as the list (Home, End) takes the first or the last.
+pub fn row_step(at: Option<usize>, by: isize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let last = len - 1;
+    Some(match at {
+        Some(i) => i.saturating_add_signed(by).min(last),
+        None if by >= len as isize => last,
+        None if by > 0 => 0,
+        None if by <= -(len as isize) => 0,
+        None => last,
+    })
+}
+
 impl Panel {
     pub const ALL: [Panel; 4] = [Panel::Sidebar, Panel::Page, Panel::Detail, Panel::Drawer];
 
@@ -64,6 +98,23 @@ mod tests {
         assert_eq!(step(Detail, two, false, false), Some(Page));
         // One panel alone, as on the first launch: nowhere to go.
         assert_eq!(step(Page, [false, true, false, false], true, false), None);
+    }
+
+    #[test]
+    fn the_arrows_stop_at_both_ends_of_a_list() {
+        assert_eq!(row_step(Some(2), 1, 5), Some(3));
+        assert_eq!(row_step(Some(4), 1, 5), Some(4));
+        assert_eq!(row_step(Some(0), -1, 5), Some(0));
+        // Home and End, and a page of ten rows in a short list.
+        assert_eq!(row_step(Some(3), isize::MIN, 5), Some(0));
+        assert_eq!(row_step(Some(1), isize::MAX, 5), Some(4));
+        assert_eq!(row_step(Some(1), 10, 5), Some(4));
+        // With no row chosen yet.
+        assert_eq!(row_step(None, 1, 5), Some(0));
+        assert_eq!(row_step(None, -1, 5), Some(4));
+        assert_eq!(row_step(None, isize::MAX, 5), Some(4));
+        assert_eq!(row_step(None, isize::MIN, 5), Some(0));
+        assert_eq!(row_step(None, 1, 0), None);
     }
 
     #[test]
