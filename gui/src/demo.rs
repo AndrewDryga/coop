@@ -922,6 +922,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         plan: if ok { "max".into() } else { String::new() },
         estimate: Some(est.into()),
         command: if ok { None } else { Some(format!("coop login {name}")) },
+        server: None,
     };
     w.providers = vec![
         Provider {
@@ -972,6 +973,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                     estimate: Some("≈$48/30d".into()),
                     ..Default::default()
                 },
+                Account { name: "openrouter".into(), ok: true, refreshed: Some(SystemTime::now() - Duration::from_secs(40 * 60)), server: Some("openrouter".into()), ..Default::default() },
             ],
             subtotal: Some("≈$951/30d".into()),
         },

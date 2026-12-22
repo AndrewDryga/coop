@@ -43,7 +43,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Network, Page::Secrets, Page::Boxes, Page::Accounts];
+    pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Secrets, Page::Network, Page::Boxes, Page::Accounts];
 
     /// Whether the page has the side panels of the Network page: Secrets has the two secret forms.
     pub fn holds_panels(self) -> bool {
@@ -871,6 +871,23 @@ pub struct Shell {
     /// Secrets whose delete was pressed, as (name, a project on the value, when): their rows are
     /// hidden at once, while coop works and until the next reading no longer has them.
     pub secret_deleting: Vec<(String, String, std::time::Instant)>,
+    /// The entries the person typed in this window, as (folder, name, request lines): the sites
+    /// of such an entry are theirs, so its value form asks for no tick.
+    pub secret_typed: Vec<(String, String, Vec<String>)>,
+    /// The open access request is shown beside the Secrets page, which stays as it is.
+    pub approval_here: bool,
+    /// A secret form stays drawn over the approval panel until the review is read.
+    pub approval_covered: bool,
+    /// The folders the add menu offers again: read as the menu opens.
+    pub recent_closed: Vec<String>,
+    /// Holds new status back while a form covers the panel.
+    pub approval_hold: Option<live::Hold>,
+    /// The review as it was drawn before its yes finished: beside the Secrets page the panel
+    /// keeps that shape until it closes or moves to the next project.
+    pub approval_kept: std::cell::RefCell<Option<(String, crate::approve::Review)>>,
+    /// The projects one save of a secret changed whose access requests wait: each takes the
+    /// panel beside the Secrets page once the one before it is approved.
+    pub approval_next: Vec<String>,
     /// Conversations that showed an access request still waiting, as (project, conversation):
     /// each is told once when the request no longer waits.
     pub approval_watch: RefCell<std::collections::HashSet<(String, usize)>>,
@@ -1585,6 +1602,13 @@ pub struct Shell {
     /// The name for one more account of an agent, and the agent it is for while it is asked.
     pub account_name: gpui::Entity<crate::input::TextInput>,
     pub adding_account: Option<String>,
+    /// The Accounts form for an inference server of the person's own: its address, and whether it
+    /// asks for a key. `adding_server` is whether the form is open.
+    pub server_url: gpui::Entity<crate::input::TextInput>,
+    pub server_name: gpui::Entity<crate::input::TextInput>,
+    /// What narrows a long model menu, such as OpenRouter's several hundred.
+    pub model_query: gpui::Entity<crate::input::TextInput>,
+    pub adding_server: bool,
     /// What the console printed, as text that can be selected and copied.
     console_text: gpui::Entity<crate::input::TextInput>,
     pub(super) output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
@@ -1846,6 +1870,12 @@ impl Shell {
         let secret_name = cx.new(|cx| crate::input::TextInput::new("Name, such as GH_TOKEN", cx));
         cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
+        let server_name = cx.new(|cx| crate::input::TextInput::new("lab", cx).bare());
+        let model_query = cx.new(|cx| crate::input::TextInput::new("Find a model", cx).bare());
+        cx.observe(&model_query, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&server_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_server(cx)).detach();
+        let server_url = cx.new(|cx| crate::input::TextInput::new("https://llm.example.com/v1", cx).bare());
+        cx.subscribe(&server_url, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_server(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
@@ -2229,6 +2259,13 @@ impl Shell {
             secret_remove: None,
             secret_seen: Default::default(),
             secret_deleting: Vec::new(),
+            secret_typed: Vec::new(),
+            approval_here: false,
+            approval_covered: false,
+            recent_closed: Vec::new(),
+            approval_hold: None,
+            approval_kept: Default::default(),
+            approval_next: Vec::new(),
             approval_watch: Default::default(),
             approved_here: Default::default(),
             secret_marks: Default::default(),
@@ -2254,6 +2291,8 @@ impl Shell {
                     {"agent":"codex","default_model":"gpt-6.2-sol","models":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra"]},
                     {"agent":"grok","models":["grok-4.7","grok-4.6"]},
                     {"agent":"antigravity","models":["gemini-4-hydrogen"]}
+                ],"servers":[
+                    {"name":"openrouter","agent":"codex","account":"openrouter","kind":"openrouter","models":["claude-sonnet-latest","deepseek-pro-latest","gemini-flash-latest","glm-latest","gpt-mini-latest","grok-latest","kimi-latest","llama-latest","mistral-large-latest","qwen-coder-latest","qwen3-coder-30b","gpt-oss-120b"]}
                 ]}"#)
             } else {
                 HashMap::new()
@@ -2387,6 +2426,10 @@ impl Shell {
             console_input,
             account_name,
             adding_account: None,
+            server_url,
+            server_name,
+            model_query,
+            adding_server: false,
             console_text,
             output_fields: RefCell::new(HashMap::new()),
             console_scroll: ScrollHandle::new(),
@@ -3690,8 +3733,19 @@ impl Shell {
     /// Runs `coop login` for an agent, or for `agent@account`, in a tab. A sign-in that worked
     /// closes its tab and says so; one that failed keeps the tab open, with what it printed.
     pub fn sign_in_console(&mut self, target: &str, dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
-        let name = crate::setup::agent_name(target.split('@').next().unwrap_or(target));
-        let argv = ["coop", "login", target].map(String::from);
+        self.sign_in_with(target, &[], dir, cx)
+    }
+
+    /// The same tab for a sign-in with flags, such as a server address. A key is typed at coop's
+    /// own prompt in the tab, which shows none of it: the app never holds one.
+    pub fn sign_in_with(&mut self, target: &str, flags: &[String], dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
+        let name = match target.split('@').next().unwrap_or(target) {
+            "openrouter" => "OpenRouter".to_string(),
+            "local" => "Local server".to_string(),
+            _ if !flags.is_empty() => target.to_string(),
+            agent => crate::setup::agent_name(agent),
+        };
+        let argv: Vec<String> = ["coop", "login", target].into_iter().map(String::from).chain(flags.iter().cloned()).collect();
         if self.mode == Mode::Demo {
             // The same tab opens, with no command behind it: nothing signs in on simulated data.
             let mut text = live::ConsoleText::default();
@@ -4269,6 +4323,25 @@ impl Shell {
             };
             rows.push((what, project.clone(), why.to_string(), goes));
         }
+        rows
+    }
+
+    /// What runs or waits now, for Diagnostics: its name, its project, what it is doing, when it
+    /// began, and its output when it has one. The finished ones are events there already.
+    pub(crate) fn work_now(&self, w: &World) -> Vec<(String, String, String, Option<std::time::SystemTime>, Option<Work>)> {
+        let (running, _) = self.background_work(Some(w));
+        let mut rows: Vec<_> = running
+            .into_iter()
+            .map(|row| {
+                let project = (w.projects.iter().find(|p| !row.dir.is_empty() && p.path == row.dir))
+                    .or_else(|| w.projects.iter().find(|p| row.label.ends_with(&format!(" · {}", p.name))))
+                    .map(|p| p.name.clone())
+                    .unwrap_or_default();
+                let label = row.label.strip_suffix(&format!(" · {project}")).unwrap_or(&row.label).to_string();
+                (label, project, "Running".to_string(), Some(row.started), Some(row.work))
+            })
+            .collect();
+        rows.extend(self.waiting_work(w).into_iter().map(|(what, project, why, _)| (what, project, why, None, None)));
         rows
     }
 
@@ -5535,6 +5608,7 @@ impl Shell {
     pub fn run_series(&mut self, dir: String, commands: Vec<Vec<String>>, done: String, cx: &mut Context<Self>) {
         let shared = self.live.clone();
         let at = dir.clone();
+        let (began, series) = (std::time::Instant::now(), commands.first().map(|argv| crate::diagnostics::command(argv)).unwrap_or("co:op command"));
         cx.spawn(async move |this, cx| {
             let failed = cx
                 .background_executor()
@@ -5562,7 +5636,10 @@ impl Shell {
                 .await;
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| match failed {
-                None => this.say(done, cx),
+                None => {
+                    crate::diagnostics::note(&at, series, began.elapsed().as_secs_f64(), "Finished");
+                    this.say(done, cx)
+                }
                 Some((said, all, doing)) => this.say_failed(doing, said, &at, &all, cx),
             });
         })
@@ -5621,6 +5698,7 @@ impl Shell {
         let closing = (argv.len() == 4 && argv[..3] == ["coop", "tasks", "done"]).then(|| argv[3].clone());
         let doing = crate::diagnostics::command(&argv);
         let at = dir.clone();
+        let began = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -5629,6 +5707,7 @@ impl Shell {
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| match result {
                 Some(out) if out.status.success() => {
+                    crate::diagnostics::note(&at, doing, began.elapsed().as_secs_f64(), "Finished");
                     this.say(done, cx);
                     then(this, cx)
                 }
@@ -8914,6 +8993,9 @@ impl Shell {
         self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
+        self.approval_here = false;
+        self.approval_covered = false;
+        self.approval_hold = None;
         self.approval_fork = None;
         self.approval_files = false;
         self.approve = None;
@@ -9536,6 +9618,20 @@ impl Shell {
         self.open_review(project, None, false, cx);
     }
 
+    /// Opens a project's access request beside the Secrets page, which keeps its place and its
+    /// list, so a secret's save and its approval are one flow. From another page it opens on Network.
+    pub fn open_approval_here(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.page != Page::Secrets {
+            return self.open_approval(project, cx);
+        }
+        self.clear_network_panel();
+        self.approval = Some(project.to_string());
+        self.approval_here = true;
+        self.service_refused = None;
+        self.review_approval(cx);
+        cx.notify();
+    }
+
     /// Opens a project's file-access review in the same panel: the hidden files a box could read
     /// under another spelling, as `coop approve --case-exposure --json` lists them.
     pub fn open_file_access(&mut self, project: &str, cx: &mut Context<Self>) {
@@ -9556,6 +9652,7 @@ impl Shell {
         }
         self.set_scope(Some(project.to_string()), None, cx);
         self.approval = Some(project.to_string());
+        self.approval_here = false;
         self.approval_fork = fork;
         self.approval_files = files;
         self.service_refused = None;
@@ -10387,7 +10484,7 @@ impl Shell {
             self.close_record(cx)
         } else if self.page == Page::Network && self.blocked.is_some() {
             self.close_blocked(cx)
-        } else if self.page == Page::Network && self.approval.is_some() {
+        } else if (self.page == Page::Network || self.approval_here) && self.approval.is_some() {
             self.close_approval(cx)
         } else if self.start_review_here() {
             self.close_services(cx)
@@ -10517,7 +10614,11 @@ impl Shell {
         if self.pick_forced || self.is_preset(dir, target) {
             return (account, model, effort, speed);
         }
-        let model = model.or_else(|| self.models.get(target).and_then(|m| m.first_explicit()));
+        // An account bound to another server runs only that server's models.
+        let model = match self.models.get(target).and_then(|m| m.server(account.as_deref())) {
+            Some(server) => model.filter(|m| server.models.iter().any(|(alias, _)| alias == m)).or_else(|| server.first()),
+            None => model.or_else(|| self.models.get(target).and_then(|m| m.first_explicit())),
+        };
         (account, model, effort.or_else(|| Some(Self::EFFORT_UNPICKED.to_string())), speed)
     }
 
@@ -10800,7 +10901,7 @@ impl Shell {
         // While another project is set up, its row is the selected one: no page and no other
         // project is where the person is.
         let setting_up = self.setup.as_ref().map(|s| (s.dir.as_str(), s.name.as_str()));
-        let elsewhere = setting_up.is_some() || self.new_project.is_some();
+        let elsewhere = setting_up.is_some() || self.new_project.is_some() || self.diagnostics.open;
         let nav = Page::ALL.into_iter().map(|page| {
             let on = self.page == page && !elsewhere;
             // A row ends in a number, and in a bar split by kind where the split says something:
@@ -10998,9 +11099,6 @@ impl Shell {
             .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
             .child(rail_glyph(icon(Glyph::AllProjects.at(rail_state(all, false)), theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
             .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
-            .when(!w.runs.is_empty(), |d| {
-                d.child(num(format!("{} running", w.runs.len())).type_sm().text_color(theme::muted()))
-            })
             .child(rail_slot());
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
         // A git worktree is listed under the repository it belongs to, when that is listed too.
@@ -11257,13 +11355,14 @@ impl Shell {
                                 .tooltip(tip("Adds a project: opens a folder, starts a new one, or clones one from a URL. You can also drop a folder here."))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
+                                    this.recent_closed = if this.run_menu.is_some() && this.mode == Mode::Live { live::recently_closed(5) } else { Vec::new() };
                                     cx.notify();
                                 }))
                                 .child(icon(Glyph::Add, theme::ICON_SM, theme::muted())),
                         )
                         .when(self.run_menu == Some("project-add"), |d| {
                             d.child(gpui::deferred(
-                                crate::pieces::menu_card("menu-project-add", 200., cx)
+                                crate::pieces::menu_card("menu-project-add", if self.recent_closed.is_empty() { 200. } else { 280. }, cx)
                                     .top(relative(1.))
                                     .right_0()
                                     .below_gap(theme::SPACE_4)
@@ -11278,7 +11377,22 @@ impl Shell {
                                     ))
                                     .child(menu_row("project-add-clone", Some(icon(Glyph::Fetch, theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.clone_open(cx)),
-                                    )),
+                                    ))
+                                    // The projects taken off the list last: one press brings one back.
+                                    .when(!self.recent_closed.is_empty(), |d| {
+                                        d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).children(self.recent_closed.iter().enumerate().map(|(i, path)| {
+                                            let at = std::path::Path::new(path);
+                                            let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+                                            let within = at.parent().map(crate::onboard::tilde).unwrap_or_default();
+                                            let path = path.clone();
+                                            menu_row(("project-add-recent", i), Some(icon(Glyph::Folder, theme::ICON_SM, theme::muted()).into_any_element()), name, Some(within), false)
+                                                .tooltip(tip(format!("Puts {path} back on the list")))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.run_menu = None;
+                                                    this.open_folders(vec![path.clone()], cx);
+                                                }))
+                                        }))
+                                    }),
                             ))
                         }),
                     ),
@@ -11370,7 +11484,7 @@ impl Shell {
     fn header(&self, side: f32, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
         let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
         let detail = if self.diagnostics.open {
-            Some("Show Diagnostics")
+            Some("Diagnostics")
         } else if checkout.is_some() {
             Some(views::checkout::TITLE)
         } else {
@@ -11431,7 +11545,7 @@ impl Shell {
                     )
                     .child(
                         div().flex().min_w_0().items_end().gap(px(theme::SPACE_4))
-                            .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
+                            .when(detail.is_some() && !self.diagnostics.open, |d| {
                                 d.child(
                                     crate::controls::probe(action("page-root"), || "page root")
                                         // Center Inter's 17px capitals between the two chevrons.
@@ -11704,7 +11818,7 @@ impl Render for Shell {
         self.steps.get_mut().clear();
         let page = match self.page {
             _ if full => div().into_any_element(),
-            _ if self.diagnostics.open => crate::diagnostics::render(self, cx).into_any_element(),
+            _ if self.diagnostics.open => crate::diagnostics::render(self, w, cx).into_any_element(),
             _ if onboarding => views::setup::render(self, w, cx).into_any_element(),
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
@@ -11855,7 +11969,8 @@ impl Render for Shell {
             })
             .when(show_network, |d| {
                 let framed = |id: &'static str| page_takes_arrows(side_panel(id), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
-                d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
+                let covered = self.approval_covered && (self.secret_form.is_some() || self.secret_add.is_some());
+                d.children(views::network::approval_panel(self, w, cx).filter(|_| !covered).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| framed("secret-panel").child(panel)))

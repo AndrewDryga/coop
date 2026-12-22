@@ -247,13 +247,15 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             .flex_none()
             .h_full()
             .flex()
-            .justify_end()
+            // Time leads the row and reads from the left; Duration ends at its numbers' right edge.
+            .when(duration, |d| d.justify_end())
             .items_center()
             .gap(px(theme::SPACE_6))
             .hover(|s| s.text_color(theme::text()))
             .tooltip(tip(hint))
-            .when(active, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
+            .when(active && duration, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
             .child(label)
+            .when(active && !duration, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.diagnostics.order = next;
                 shell.diagnostics.top();
@@ -268,11 +270,11 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
         .text_color(theme::muted())
         .border_b_1()
         .border_color(theme::rule())
+        .child(sort("Time", false, TIME))
         .child(event_column().child("Event"))
         .child(column().child("Project"))
         .child(result_column().child("Result"))
         .child(sort("Duration", true, DURATION))
-        .child(sort("Time", false, TIME))
         .child(div().w(px(24.)).flex_none())
 }
 
@@ -306,6 +308,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
         .h(px(HEIGHT))
         .border_b_1()
         .border_color(theme::rule())
+        .child(num(fmt_ago(at)).w(px(TIME)).flex_none().text_color(theme::muted()).id(("event-time", id)).tooltip(tip(timestamp)))
         .child(
             event_column()
                 .flex()
@@ -355,15 +358,6 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
                         .text_align(gpui::TextAlign::Right)
                         .when(event.seconds == 0., |d| d.text_color(theme::muted())),
                 ),
-        )
-        .child(
-            num(fmt_ago(at))
-                .w(px(TIME))
-                .flex_none()
-                .text_align(gpui::TextAlign::Right)
-                .text_color(theme::muted())
-                .id(("event-time", id))
-                .tooltip(tip(timestamp)),
         )
         .child(
             IconSize::SMALL
@@ -436,6 +430,41 @@ fn kept(shell: &Shell, event: &Entry) -> Option<Kept> {
     })
 }
 
+/// What runs or waits now, above the history: the history has only what ended. A running row
+/// opens its output.
+fn now(shell: &Shell, w: &crate::model::World, query: &str, cx: &mut Context<Shell>) -> Option<Div> {
+    let rows = shell.work_now(w);
+    let query = query.to_lowercase();
+    let rows: Vec<_> = rows.into_iter().filter(|(what, project, says, ..)| query.is_empty() || [what, project, says].iter().any(|t| t.to_lowercase().contains(&query))).collect();
+    (!rows.is_empty()).then(|| {
+        panel().flex_none().children(rows.into_iter().enumerate().map(|(i, (what, project, says, started, work))| {
+            let running = started.is_some();
+            let took = started.and_then(|at| at.elapsed().ok()).map(|d| crate::model::fmt_dur(d.as_secs())).unwrap_or_else(|| "—".into());
+            let base = line().id(("diagnostic-now", i)).h(px(HEIGHT)).when(i > 0, |d| d.border_t_1().border_color(theme::rule()));
+            let base = match work {
+                Some(work) => interactive(base)
+                    .hover(|s| s.bg(theme::wash_hover()))
+                    .tooltip(tip("Shows its output."))
+                    .on_click(cx.listener(move |this, _, _, cx| work.open(this, cx))),
+                None => base,
+            };
+            base.child(div().w(px(TIME)).flex_none().type_sm().text_color(if running { theme::working() } else { theme::muted() }).child(if running { "Now" } else { "Waiting" }))
+                .child(
+                    event_column()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_8))
+                        .child(if running { crate::charts::working(Glyph::Background, theme::ICON_MD, theme::working()).into_any_element() } else { icon(Glyph::Waits, theme::ICON_MD, theme::muted()).flex_none().into_any_element() })
+                        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(what)),
+                )
+                .child(column().clipped(project))
+                .child(result_column().text_color(if running { theme::working() } else { theme::body() }).clipped(says))
+                .child(num(took).w(px(DURATION)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
+                .child(div().w(px(24.)).flex_none())
+        }))
+    })
+}
+
 fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
     let mut actions = Vec::new();
     let item = |text: String| line().h(px(44.)).child(icon(Glyph::Warning, theme::ICON_MD, theme::warning())).child(column().clipped(text));
@@ -478,7 +507,7 @@ fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div
     })
 }
 
-pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
+pub fn render(shell: &mut Shell, w: &crate::model::World, cx: &mut Context<Shell>) -> Div {
     let view = &shell.diagnostics;
     let events = LOG.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (items, counts) = rows(&events, view.filter, &view.query, view.order, view.expanded);
@@ -506,6 +535,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
         .gap(px(theme::SPACE_16))
         .children(recovery(shell, cx))
         .child(tabs.child(div().flex_1()).child(search_field("diagnostic-clear", &view.search, cx).w(px(SUB_PAGE_SEARCH))));
+    let page = page.children(now(shell, w, &view.query, cx).filter(|_| view.filter == Filter::Activity));
     let total = items.len();
     if total == 0 {
         let (glyph, title, hint) = if events.is_empty() {

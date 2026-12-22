@@ -9692,6 +9692,22 @@ impl Shell {
                 // The agent's own last choices, or its defaults when it was never run from here.
                 (self.run_account, self.run_model, self.run_effort, self.run_speed) =
                     read_run_choices().1.remove(&self.run_target).unwrap_or_default();
+                // The agent's own row is the agent on its own accounts: a server account has its own row.
+                if self.models.get(&self.run_target).is_some_and(|m| m.server(self.run_account.as_deref()).is_some()) {
+                    (self.run_account, self.run_model, self.run_speed) = (None, None, Speed::Standard);
+                }
+                self.run_menu = None;
+            }
+            // A server account's row, as "<agent>@<account>": that agent on that account, starting
+            // with a model of the server's.
+            "server" => {
+                let value = value.unwrap_or_default();
+                let (agent, account) = value.split_once('@').unwrap_or(("codex", value.as_str()));
+                let keeps = self.run_target == agent && self.run_account.as_deref() == Some(account);
+                self.run_target = agent.to_string();
+                if !keeps {
+                    (self.run_account, self.run_model, self.run_speed) = (Some(account.to_string()), None, Speed::Standard);
+                }
                 self.run_menu = None;
             }
             "model" => {

@@ -1363,7 +1363,8 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
 /// Settings are available even when the project has no pending request, and an approval's
 /// result stays in the panel until the person closes it.
 pub fn approval_open(shell: &Shell, w: &World) -> bool {
-    shell.approval.as_ref().is_some_and(|name| shell.scope.project.as_ref() == Some(name) && w.project(name).is_some())
+    let here = shell.approval_here && shell.page == Page::Secrets;
+    shell.approval.as_ref().is_some_and(|name| (here || shell.scope.project.as_ref() == Some(name)) && w.project(name).is_some())
 }
 
 /// The project's mode and services. Before coop has printed them the row is drawn in its place
@@ -1678,14 +1679,35 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     if !approval_open(shell, w) {
         return None;
     }
-    let name = shell.approval.clone()?;
+    let mut name = shell.approval.clone()?;
+    let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
+    // Beside the Secrets page the panel closes itself once the approved project was read again:
+    // until then it stays as it was while coop saved the yes.
+    if shell.approval_here {
+        let mut kept = shell.approval_kept.borrow_mut();
+        if review.done == Some(true) {
+            match kept.as_ref().filter(|(of, _)| *of == name) {
+                Some((_, was)) => review = was.clone(),
+                None => {
+                    review.done = None;
+                    review.after.clear();
+                    review.settings = shell.approve.as_ref().and_then(|s| s.shown_settings());
+                }
+            }
+        } else if review.loaded && review.done.is_none() {
+            *kept = Some((name.clone(), review.clone()));
+        } else if let Some((of, was)) = kept.as_ref().filter(|_| !review.loaded) {
+            // The next project's review is still being read: the one just approved stays.
+            name = of.clone();
+            review = was.clone();
+        }
+    }
     let project = w.project(&name)?;
     // No policy when coop net could not be read: MCP servers or dependencies can still wait.
     // A fork's review is its own: nothing the project's status says about the project's request.
     let fork = shell.approval_fork.as_ref().map(|(fork, _)| fork.clone());
     let policy = project.policy.as_ref().filter(|_| fork.is_none());
     let pending = policy.and_then(|p| p.pending.as_ref());
-    let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
     // The mode the settings row shows until coop approve has printed the project's settings.
     let mut reading = None;
     if let Some((policy, pending)) = policy.zip(pending).filter(|_| !review.loaded) {
@@ -2792,6 +2814,10 @@ impl Shell {
         self.start_after_access = None;
         self.declined = None;
         self.approval = None;
+        self.approval_here = false;
+        self.approval_covered = false;
+        self.approval_hold = None;
+        self.approval_kept.borrow_mut().take();
         self.approval_fork = None;
         self.approval_files = false;
         self.approve = None;
@@ -2805,7 +2831,18 @@ impl Shell {
             self.start_after_access = None;
             return;
         };
-        if self.page != Page::Network || self.scope.project.as_ref() != Some(&project) {
+        let here = self.approval_here && self.page == Page::Secrets;
+        // A form stays over the panel until the review it opened is read.
+        if here && self.approval_covered {
+            let read = self.approve.as_ref().is_none_or(|s| s.review().loaded);
+            if read || (self.secret_form.is_none() && self.secret_add.is_none()) {
+                self.approval_covered = false;
+                self.approval_hold = None;
+                self.secret_form = None;
+                self.secret_add = None;
+            }
+        }
+        if !here && (self.page != Page::Network || self.scope.project.as_ref() != Some(&project)) {
             return self.close_approval(cx);
         }
         let Some(session) = self.approve.clone() else { return };
@@ -2825,6 +2862,8 @@ impl Shell {
         }
         // The result stays in the panel until the person closes it: no toast repeats it.
         if session.done() == Some(true) {
+            // Beside the Secrets page the rows change with the panel: no status is applied before.
+            let held = (here && self.mode == Mode::Live).then(live::hold);
             match self.mode {
                 // A fork's approval is its own: the project's request stays as it is.
                 Mode::Demo => self.demo.update(|w| {
@@ -2856,6 +2895,39 @@ impl Shell {
                 && let Some((after, page, scope)) = self.start_after_access.take()
             {
                 self.start_after_approval(after, page, scope, cx);
+            }
+            // Beside the Secrets page the approval ends a secret's save. The panel closes once the
+            // project was read again, so its rows change in the same step.
+            if here {
+                let dir = self.approval_dir(&project).filter(|_| self.mode == Mode::Live);
+                cx.spawn(async move |this, cx| {
+                    // The new status is applied in the step that changes the panel, so no frame
+                    // shows the new rows beside the old panel.
+                    if let Some(dir) = dir {
+                        cx.background_executor().spawn(async move { live::refresh_now(&dir) }).await;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        drop(held);
+                        if !(this.approval_here && this.approval.as_deref() == Some(project.as_str())) {
+                            return;
+                        }
+                        // A save that changed several projects: the next one's request takes the panel.
+                        this.approval_next.retain(|next| *next != project);
+                        let next = this.approval_next.iter().find(|next| this.approval_waits(next)).cloned();
+                        match next {
+                            Some(next) => {
+                                this.say(format!("Approved {project}. {next} asks next"), cx);
+                                this.open_approval_here(&next, cx);
+                            }
+                            None => {
+                                this.approval_kept.borrow_mut().take();
+                                this.close_approval(cx);
+                                this.say(format!("Approved the access request of {project}"), cx);
+                            }
+                        }
+                    });
+                })
+                .detach();
             }
         }
     }

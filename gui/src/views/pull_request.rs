@@ -448,7 +448,7 @@ pub struct Form {
     existing: Option<ExistingPr>,
     images: bool,
     error: Option<anyhow::Error>,
-    summary: Entity<TextInput>,
+    pub(crate) summary: Entity<TextInput>,
     drafting: Option<Arc<()>>,
     generated: Option<String>,
     draft_error: Option<String>,
@@ -918,7 +918,14 @@ pub(super) fn visit(url: String, primary: bool, cx: &Context<Shell>) -> gpui::St
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
 }
 
-pub(super) fn publish_button(source: &Source, label: &'static str, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+/// Why a project cannot publish to GitHub at all: its origin is no GitHub repository. A preview
+/// could only say so, so the buttons that open one are held instead.
+pub(super) const NO_GITHUB: &str = "This project’s origin is not a GitHub repository. Set origin to one to open a pull request.";
+
+pub(super) fn publish_button(source: &Source, github: &str, label: &'static str, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    if github.is_empty() {
+        return crate::controls::idle_button("update-pr", label, NO_GITHUB);
+    }
     let source = source.clone();
     button("update-pr", label, true).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
 }
@@ -1201,7 +1208,7 @@ fn compose(
         )
     });
     body = body
-        .child(crate::pieces::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
+        .child(crate::pieces::compose_card(form.summary.clone(), Some(tools), div().children(crate::voice::tools(shell, 10, cx)), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
             // Try again starts the same draft the wand in the field starts.
             let again = match (held, Purpose::Summary.target(shell, w)) {

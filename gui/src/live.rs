@@ -5272,6 +5272,7 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
                         refreshed,
                         default: flag(a, "default"),
                         command: Some(login).filter(|l| !l.is_empty()),
+                        server: Some(text(a, "server")).filter(|s| !s.is_empty()),
                         ..Default::default()
                     }
                 })
@@ -5558,7 +5559,50 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
 }
 
 fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) -> bool {
-    document(path, v).is_some_and(|doc| !apply_documents(live, vec![doc], persist.then_some(line)).is_empty())
+    // While a change of several projects is being written, each project's new state waits, so
+    // the window shows the whole change in one step.
+    if persist {
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if held.0 > 0 {
+            held.1.retain(|(waiting, _)| waiting != path);
+            held.1.push((path.to_string(), line.to_string()));
+            return true;
+        }
+    }
+    document(path, v).is_some_and(|doc| !apply_documents(live, vec![(doc, persist.then(|| line.to_string()))]).is_empty())
+}
+
+/// How many holds are open, and the live status lines that wait for the last to end.
+static HELD: Mutex<(usize, Vec<(String, String)>)> = Mutex::new((0, Vec::new()));
+
+/// While one of these lives, no project's new status reaches the window. When the last is
+/// dropped, every status that waited goes on the window in one change.
+pub struct Hold(());
+
+/// Holds every project's status back until the returned value is dropped. For a change that
+/// writes several files, so the window never shows it half done.
+pub fn hold() -> Hold {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).0 += 1;
+    Hold(())
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let waited = {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            held.0 = held.0.saturating_sub(1);
+            if held.0 > 0 {
+                return;
+            }
+            std::mem::take(&mut held.1)
+        };
+        let Some(live) = LIVE.get() else { return };
+        let docs: Vec<(Document, Option<String>)> =
+            waited.into_iter().filter_map(|(path, line)| serde_json::from_str(&line).ok().and_then(|v| document(&path, v)).map(|doc| (doc, Some(line)))).collect();
+        if !docs.is_empty() {
+            apply_documents(live, docs);
+        }
+    }
 }
 
 /// One `coop status --json` document, read and ready to go on its project's row.
@@ -5694,15 +5738,15 @@ fn document(path: &str, v: Value) -> Option<Document> {
 }
 
 /// Puts documents on their projects' rows in one update, and says which projects' it took.
-fn apply_documents(live: &Live, docs: Vec<Document>, line: Option<&str>) -> HashSet<String> {
-    // Live reads are one document at a time. Startup replays many saved documents together.
-    let persist = line.is_some();
-    debug_assert!(!persist || docs.len() == 1);
+/// Puts status documents on their projects' rows in one change. A document with its line is a
+/// live read, saved as the project's cache; one without is a replay of that cache.
+fn apply_documents(live: &Live, docs: Vec<(Document, Option<String>)>) -> HashSet<String> {
     // A slower read must not replace a newer one. Do the parsing and project file
     // reads before serializing acceptance, publication and caching.
     let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
     let mut taken = Vec::new();
-    for doc in docs {
+    for (doc, line) in docs {
+        let persist = line.is_some();
         let previous = snapshots.get(&doc.path).copied();
         if doc.generated < previous.map(|(at, _)| at) {
             continue;
@@ -5711,16 +5755,20 @@ fn apply_documents(live: &Live, docs: Vec<Document>, line: Option<&str>) -> Hash
         if let Some(at) = doc.generated {
             snapshots.insert(doc.path.clone(), (at, live_status));
         }
-        taken.push((doc, live_status));
+        taken.push((doc, live_status, line));
     }
-    let paths: HashSet<String> = taken.iter().map(|(d, _)| d.path.clone()).collect();
+    let paths: HashSet<String> = taken.iter().map(|(d, _, _)| d.path.clone()).collect();
     if taken.is_empty() {
         return paths;
     }
-    let save = line.filter(|_| !taken[0].0.unavailable).map(|raw| (status_cache(&taken[0].0.path), raw));
+    let mut save = Vec::new();
     live.update_parts(Change::Status, |parts| {
         let at: HashMap<String, usize> = parts.projects.iter().enumerate().map(|(i, p)| (p.project.path.clone(), i)).collect();
-        for (doc, live_status) in taken {
+        for (doc, live_status, line) in taken {
+            let persist = line.is_some();
+            if let Some(line) = line.filter(|_| !doc.unavailable) {
+                save.push((status_cache(&doc.path), line));
+            }
             if let Some(&i) = at.get(&doc.path) {
                 (doc.apply)(&mut parts.projects[i]);
                 parts.projects[i].project.live_status = live_status;
@@ -5732,7 +5780,7 @@ fn apply_documents(live: &Live, docs: Vec<Document>, line: Option<&str>) -> Hash
             }
         }
     });
-    if let Some((cache, line)) = save {
+    for (cache, line) in save {
         if let Some(parent) = cache.parent() {
             let _ = std::fs::create_dir_all(parent);
             let _ = std::fs::write(cache, line);
@@ -5860,10 +5908,15 @@ pub fn add_project(path: &str) {
 pub fn hide_project(path: &str) {
     set_chosen(|added, hidden| {
         added.retain(|p| p != path);
-        if !hidden.iter().any(|p| p == path) {
-            hidden.push(path.to_string());
-        }
+        // The newest removal is last: the add menu offers the latest few again.
+        hidden.retain(|p| p != path);
+        hidden.push(path.to_string());
     });
+}
+
+/// The folders taken off the list last, newest first, that are still folders: at most `most`.
+pub fn recently_closed(most: usize) -> Vec<String> {
+    chosen().1.into_iter().rev().filter(|p| std::path::Path::new(p).is_dir()).take(most).collect()
 }
 
 /// The project the window is narrowed to.
@@ -5993,7 +6046,7 @@ fn restore_status(live: &Live, paths: &[String]) {
         let saved = std::fs::read_to_string(status_cache(path)).ok()?;
         document(path, serde_json::from_str(&saved).ok()?)
     });
-    let restored = apply_documents(live, docs.collect(), None);
+    let restored = apply_documents(live, docs.map(|doc| (doc, None)).collect());
     let seen: Vec<&String> = {
         let snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
         paths.iter().filter(|p| !restored.contains(*p) && snapshots.contains_key(*p)).collect()

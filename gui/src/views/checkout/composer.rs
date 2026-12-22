@@ -162,6 +162,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
             .tooltip(tip("Signs and commits only the selected files and hunks.\nRuns git commit."))
             .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
     };
+    let actions = div().flex().items_center().gap(px(theme::SPACE_8)).children(crate::voice::tools(shell, 9, cx)).child(actions);
     crate::pieces::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
 }
 

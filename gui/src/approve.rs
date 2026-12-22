@@ -90,6 +90,7 @@ enum Ssh {
 }
 
 /// One line of the review.
+#[derive(Clone)]
 pub struct Row {
     /// '+' for what a yes adds, '-' for what it removes, ' ' for everything else.
     pub mark: char,
@@ -99,7 +100,7 @@ pub struct Row {
 }
 
 /// A section of the review.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Part {
     pub title: String,
     pub legend: String,
@@ -107,7 +108,7 @@ pub struct Part {
 }
 
 /// What the panel draws.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Review {
     pub settings: Option<Settings>,
     pub settled: bool,
@@ -427,6 +428,12 @@ impl Session {
     /// The review as coop printed it, for the shot hooks.
     pub fn doc(&self) -> Option<Value> {
         self.lock().doc.clone()
+    }
+
+    /// The settings the review showed, also after the answer: for a panel that keeps its shape
+    /// until the window closes it.
+    pub fn shown_settings(&self) -> Option<Settings> {
+        self.lock().settings.clone()
     }
 
     pub fn take_settings_saved(&self) -> bool {

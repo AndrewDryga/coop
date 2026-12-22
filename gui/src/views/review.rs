@@ -1334,7 +1334,8 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         let number = |ix: usize| rows.get(ix).and_then(|r| r.new.or(r.old));
         Some((number(from)?, number(last)?))
     });
-    let mut buttons = vec![comment_cancel("comment-cancel").on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))).into_any_element()];
+    let mut buttons: Vec<AnyElement> = crate::voice::tools(shell, 8, cx).map(|mic| mic.into_any_element()).into_iter().collect();
+    buttons.push(comment_cancel("comment-cancel").on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))).into_any_element());
     // On a fork: a question to its agent about these lines, which changes nothing.
     if matches!(shell.landing, Some(Landing::Fork { .. })) {
         buttons.push(if empty {
@@ -3948,6 +3949,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     Some(why)
                 } else if !publish {
                     Some("The fork already has a pull request.".to_string())
+                } else if project.github.is_empty() {
+                    Some(pull_request::NO_GITHUB.to_string())
                 } else {
                     None
                 };
@@ -4074,9 +4077,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else if let Some(failed) = fix.as_ref().filter(|_| fix_face) {
                 (fix_button("fork-fix", shell, &project.name, f, failed, true, cx), agent_held(shell, f).is_none())
             } else if reopen {
-                (pull_request::publish_button(&source, "Reopen PR…", cx), true)
+                (pull_request::publish_button(&source, &project.github, "Reopen PR…", cx), true)
             } else if ahead && can_merge {
-                (pull_request::publish_button(&source, "Push commits…", cx), true)
+                (pull_request::publish_button(&source, &project.github, "Push commits…", cx), true)
             } else if let Some(pr) = destination {
                 (pull_request::visit(pr.url(), true, cx), true)
             } else if !can_merge {
@@ -4924,7 +4927,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             } else if watch.checking() {
                 busy_button_as("checking-pr", Glyph::Fetch, "Checking for PR…")
             } else {
-                pull_request::publish_button(source, "Create pull request…", cx)
+                pull_request::publish_button(source, &project.github, "Create pull request…", cx)
             }
         } else if update == crate::model::PushFace::Updating {
             // A long rebase says how far it is: each commit is replayed and signed again.

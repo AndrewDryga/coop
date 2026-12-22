@@ -645,6 +645,80 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
     })
 }
 
+/// The offer for AGENTS.md as the first row of the setup review's file list, and how tall it is
+/// while the list is the whole panel. A press on the row opens the change under it; only Accept
+/// adds it to the files to write. Empty when there is nothing to offer.
+fn instructions_item(shell: &Shell, s: &Setup, wide: bool, cx: &mut Context<Shell>) -> (Vec<AnyElement>, f32) {
+    let Some(offer) = s.plan.as_ref().and_then(|p| p.instructions.as_ref()) else { return (Vec::new(), 0.) };
+    let included = s.choices.add_instructions || offer.selected;
+    let open = s.instructions_preview.is_some() && !included && offer.available;
+    let (says, state, color): (String, &'static str, gpui::Hsla) = match (included, offer.available, offer.update) {
+        (true, _, true) => ("Only co:op’s marked section changes.".into(), "included", theme::success()),
+        (true, _, false) => ("co:op’s instructions follow yours.".into(), "included", theme::success()),
+        (false, false, _) => (format!("Lacks co:op’s instructions. {}", offer.reason), "not added", theme::warning()),
+        (false, true, true) => ("Has an older version of co:op’s section. Your own instructions stay as they are.".into(), "optional", theme::muted()),
+        (false, true, false) => ("Add co:op’s task queue and commit rules after your own.".into(), "optional", theme::muted()),
+    };
+    let says = match &s.instructions_note {
+        Some(why) => format!("{why} {says}"),
+        None => says,
+    };
+    let title = div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped("AGENTS.md");
+    let press = match (included, offer.available) {
+        (true, _) => Some(
+            button("setup-keep-instructions", "Keep original", false)
+                .tooltip(tip("Takes the change out of the files to write."))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.setup_leave_instructions(cx)
+                })),
+        ),
+        (false, false) => Some(
+            button("setup-copy-instructions", "Copy the section", false)
+                .tooltip(tip("Copies co:op’s instructions, to paste into AGENTS.md yourself."))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.copy_setup_instructions(cx)
+                })),
+        ),
+        (false, true) => None,
+    };
+    let can_open = !included && offer.available;
+    let row = action("setup-instructions-row")
+        .h(px(if wide { GROUP_ROW } else { theme::HEIGHT_REGULAR }))
+        .flex_none()
+        .mx(px(theme::SPACE_6))
+        .px(px(theme::SPACE_8))
+        .flex()
+        .items_center()
+        .gap(px(if wide { theme::SPACE_8 } else { theme::SPACE_6 }))
+        .rounded(px(theme::RADIUS_6))
+        .type_sm()
+        .when(can_open, |d| {
+            d.hover(|s| s.bg(theme::wash_hover()))
+                .tooltip(tip(if open { "Hide the change" } else { "Show the change to AGENTS.md. Nothing is added until you accept it." }))
+                .on_click(cx.listener(move |this, _, _, cx| match open {
+                    true => this.setup_close_instructions(cx),
+                    false => this.setup_preview_instructions(cx),
+                }))
+        })
+        .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, if can_open { theme::muted() } else { theme::ring() }))
+        .map(|d| match wide {
+            true => d.child(div().flex_1().min_w_0().flex().flex_col().child(title.type_base()).child(div().min_w_0().text_color(theme::muted()).clipped(says))),
+            false => d.child(title.flex_1()),
+        })
+        .child(div().flex_none().text_color(color).child(state))
+        .children(press.filter(|_| wide));
+    let mut items = vec![row.into_any_element()];
+    let mut tall = GROUP_ROW;
+    if let (true, true, Some(preview)) = (open, wide, &s.instructions_preview) {
+        items.push(div().flex_none().child(instructions_preview(shell, preview, cx)).into_any_element());
+        // The label, the change at its tallest and the two buttons.
+        tall += (preview.rows.len() as f32 * 22.).clamp(66., 320.) + 96.;
+    }
+    (items, tall)
+}
+
 /// The change to AGENTS.md as it would be written, with the presses that accept it or close it.
 fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Context<Shell>) -> Div {
     let change = p.change();
@@ -921,9 +995,22 @@ fn diff_content(
     cx: &Context<Shell>,
 ) -> Div {
     let drawn = rows.clone();
+    // The change takes the wheel while it can still move that way, so the page under it stays.
+    let base = scroll.0.borrow().base_handle.clone();
+    let me = std::rc::Rc::as_ptr(&scroll.0) as usize;
     div()
         .size_full()
         .relative()
+        .on_scroll(move |event, window, _| {
+            let d = event.delta.pixel_delta(window.line_height());
+            let (at, max) = (base.offset(), base.max_offset());
+            let can = if d.y.abs() >= d.x.abs() {
+                (d.y > px(0.) && at.y < px(-0.5)) || (d.y < px(0.) && at.y > px(0.5) - max.y)
+            } else {
+                (d.x > px(0.) && at.x < px(-0.5)) || (d.x < px(0.) && at.x > px(0.5) - max.x)
+            };
+            crate::scroll::wheel_owner(me, can, event.position);
+        })
         .child(
             uniform_list(id, rows.len(), cx.processor(move |_: &mut Shell, range: std::ops::Range<usize>, _, _| {
                 range.map(|i| line(&drawn[i])).collect::<Vec<_>>()
@@ -1094,7 +1181,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                     let tall = (plan.files().count() as f32 * 28. + 12.).max(fix.rows.len() as f32 * 22.).clamp(120., 380.);
                     let shown = Shown { path: fix.open_file.as_deref(), rows: fix.rows.clone(), scroll: &fix.scroll, unfolded: &fix.unfolded };
                     let press = (Shell::setup_fix_show_file as fn(&mut Shell, &str, &mut Context<Shell>), Shell::setup_fix_toggle_group as fn(&mut Shell, setup::Purpose, &mut Context<Shell>));
-                    change_viewer(shell, "setup-fix-content", plan, shown, press, cx).h(px(tall))
+                    change_viewer(shell, "setup-fix-content", plan, shown, press, Vec::new(), cx).h(px(tall))
                 }))
                 .child(div().type_base().text_color(theme::body()).child(image));
             // A change waiting for the answer below the list, not a problem of its own.
@@ -1250,16 +1337,17 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
 /// The files setup writes: what to choose, the list, and the open file's content.
 fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && s.writes(p))?;
-    let instructions = instructions_row(shell, s, cx).map(|offer| panel().child(list_line("AGENTS.md", vec![offer])));
+    let wide = s.open_file.is_none();
+    let (head, head_tall) = instructions_item(shell, s, wide, cx);
     let shown = Shown { path: s.open_file.as_deref(), rows: s.open_rows(), scroll: &s.scroll, unfolded: &s.unfolded };
     let press = (Shell::setup_show_file as fn(&mut Shell, &str, &mut Context<Shell>), Shell::setup_toggle_group as fn(&mut Shell, setup::Purpose, &mut Context<Shell>));
-    let viewer = change_viewer(shell, "setup-content", plan, shown, press, cx);
+    let viewer = change_viewer(shell, "setup-content", plan, shown, press, head, cx);
     // With no file open the list is the whole panel, as tall as its rows up to the diff's height.
     let tall = match &s.open_file {
         Some(_) => 380.,
         None => {
             let files: usize = plan.groups().iter().filter(|(p, _)| s.unfolded.contains(p)).map(|(_, files)| files.len()).sum();
-            (plan.groups().len() as f32 * GROUP_ROW + files as f32 * theme::HEIGHT_REGULAR + 2. * theme::SPACE_6 + 2.).min(380.)
+            (plan.groups().len() as f32 * GROUP_ROW + files as f32 * theme::HEIGHT_REGULAR + 2. * theme::SPACE_6 + 2.).min(380.) + head_tall
         }
     };
     let services = plan.services_available.iter().enumerate().map(|(i, service)| {
@@ -1310,7 +1398,6 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_12))
-            .children(instructions)
             .child(
                 panel()
                     .p(px(theme::PAD_CARD))
@@ -1376,6 +1463,7 @@ fn change_viewer(
     plan: &setup::Plan,
     shown: Shown,
     (pick, fold): (fn(&mut Shell, &str, &mut Context<Shell>), fn(&mut Shell, setup::Purpose, &mut Context<Shell>)),
+    head: Vec<AnyElement>,
     cx: &mut Context<Shell>,
 ) -> Div {
     let Shown { path: open, rows, scroll, unfolded } = shown;
@@ -1383,7 +1471,8 @@ fn change_viewer(
     let wide = open.is_none();
     let groups = plan.groups();
     let agents = plan.agents.len();
-    let mut items: Vec<AnyElement> = Vec::new();
+    // Rows of the caller's own come first, such as the offer for AGENTS.md.
+    let mut items: Vec<AnyElement> = head;
     for (g, (purpose, files)) in groups.iter().enumerate() {
         let purpose = *purpose;
         let unfold = unfolded.contains(&purpose) || files.iter().any(|c| open == Some(c.path.as_str()));
@@ -1686,6 +1775,14 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             },
         ))
         .child(div().flex_1())
+        // Until the files are written, setup can be left with nothing changed.
+        .when(matches!(step, Step::Write) && !s.applying && !in_fork(s), |d| {
+            d.child(
+                HERO.button("setup-cancel", "Cancel", false)
+                    .tooltip(tip("Leaves setup. Nothing is written."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_close(cx))),
+            )
+        })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
             d.child(HERO.button("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
@@ -1794,7 +1891,8 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                     FILES,
                     std::iter::once(files_row(s, cx))
                         .chain(tools_row(s, cx))
-                        .chain(instructions_row(shell, s, cx).filter(|_| !reviewing))
+                        // A plan that writes files offers AGENTS.md in its file list instead.
+                        .chain(instructions_row(shell, s, cx).filter(|_| !reviewing && !s.plan.as_ref().is_some_and(|p| p.ready && s.writes(p))))
                         .chain(commit_row(s, cx))
                         .chain(fork_box_row(shell, s, w, cx))
                         .collect(),

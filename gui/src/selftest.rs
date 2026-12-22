@@ -2298,7 +2298,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let returned = !diagnostics(cx);
     key(cx, "cmd-]");
     let restored = diagnostics(cx);
-    press_drawn(cx, "page root").await;
+    // Diagnostics is a page of its own with no parent to press: Back leaves it.
+    key(cx, "cmd-[");
     check("Diagnostics opens from the background work list and shares navigation history", opened && returned && restored && !diagnostics(cx));
     // A row opens what co:op kept of its event; a row the table already shows in full opens nothing.
     let checks = crate::ui::Console::ran("Project checks · ledger", "make check", "", &["1 of 214 tests failed"], Some(2));

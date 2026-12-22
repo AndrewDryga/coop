@@ -70,6 +70,12 @@ impl SecretValue {
     }
 }
 
+impl Default for SecretValue {
+    fn default() -> Self {
+        SecretValue::new()
+    }
+}
+
 impl Drop for SecretValue {
     fn drop(&mut self) {
         wipe(&mut self.0);
@@ -104,7 +110,16 @@ pub struct SecretForm {
     pub dropped: Vec<String>,
     /// The projects on another value, or on none, that the person ticked: a save puts them on this one.
     pub adds: Vec<String>,
+    /// The projects that do not list the name yet and the person added, as (project, folder): a
+    /// save lists it in each file with this form's requests, then puts them on this value.
+    pub joins: Vec<(String, String)>,
+    /// The sites of requests the person typed in this app for this entry: theirs without a tick.
+    own: Vec<String>,
     value: SecretValue,
+    /// How many characters the value had when a save took it, so the field keeps its bullets.
+    sent: usize,
+    /// The state the panel's head showed before a save began: it stays while the save runs.
+    chip: std::cell::Cell<Option<(&'static str, gpui::Hsla)>>,
     pub focus: FocusHandle,
     pub busy: bool,
     /// coop's own sentence for a refused save.
@@ -204,7 +219,7 @@ impl SecretForm {
     fn new_sites(&self) -> Vec<String> {
         let mut sites: Vec<String> = Vec::new();
         for host in self.groups.iter().filter(|g| self.active(g)).flat_map(|g| g.lines.iter()).filter_map(|l| line_host(l)) {
-            if !self.was.contains(&host) && !sites.contains(&host) {
+            if !self.was.contains(&host) && !self.own.contains(&host) && !sites.contains(&host) {
                 sites.push(host);
             }
         }
@@ -236,13 +251,13 @@ impl SecretForm {
 
     /// What is wrong with the value as typed, when something is.
     fn value_fault(&self) -> Option<&'static str> {
-        (!self.value.is_empty() && self.value.0.len() < VALUE_MIN).then_some(VALUE_SHORT)
+        short(&self.value)
     }
 
     /// Why a press on Save would do nothing now.
     /// Every project is unticked and none was added: a save removes the secret.
     fn none_left(&self) -> bool {
-        self.adds.is_empty() && self.shown().all(|(project, _, _)| self.dropped.iter().any(|p| p == project))
+        self.adds.is_empty() && self.joins.is_empty() && self.shown().all(|(project, _, _)| self.dropped.iter().any(|p| p == project))
     }
 
     fn why_not(&self, cx: &gpui::App) -> Option<&'static str> {
@@ -256,7 +271,7 @@ impl SecretForm {
         if self.shown().all(|(project, _, _)| self.dropped.iter().any(|p| p == project)) {
             return Some("Keep one of this value’s projects ticked");
         }
-        let moved = !self.dropped.is_empty() || !self.adds.is_empty();
+        let moved = !self.dropped.is_empty() || !self.adds.is_empty() || !self.joins.is_empty();
         let edited = self.requests_changed(cx);
         let rows = || self.groups.iter().filter(|g| !g.fixed && self.active(g));
         match () {
@@ -284,11 +299,12 @@ pub struct SecretAdd {
     pub rows: Vec<(&'static str, gpui::Entity<crate::input::TextInput>)>,
     /// The row whose method menu is open.
     pub picking: usize,
-    /// The form changes the requests of a secret this project lists already: its name and project are fixed.
-    pub relist: bool,
-    /// The form lists a known secret in one more project, opened from this project's value form:
-    /// the name is fixed, and that form opens again with the new project ticked.
-    pub join: Option<String>,
+    /// The value, when the person has it at hand: saved in the same step as the entry.
+    value: SecretValue,
+    /// How many characters the value had when the save took it, so the field keeps its bullets.
+    sent: usize,
+    /// The value field's focus, made when the form opens.
+    pub focus: Option<FocusHandle>,
 }
 
 /// The field one request's URL is typed in.
@@ -417,7 +433,7 @@ pub enum Saved {
 /// every other project the form showed, as (folder, digest). The child gets a session of its own,
 /// so it has no terminal: coop refuses the save to anyone who could have typed it in a shell. The
 /// value is in no argument and no environment variable.
-fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], also: &[(String, String)], leave: &[(String, String)], value: Option<SecretValue>) -> Saved {
+fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], also: &[(String, String)], leave: &[(String, String)], value: Option<&SecretValue>) -> Saved {
     use std::os::unix::process::CommandExt;
     const FAILED: &str = "co:op could not save the change. Nothing was saved.";
     let mut command = Command::new(program);
@@ -457,6 +473,101 @@ fn save(program: &Path, dir: &str, name: &str, digest: &str, hosts: &[String], a
         _ if flag("changed") => Saved::Changed,
         _ => Saved::Refused(answer.get("error").and_then(serde_json::Value::as_str).filter(|e| !e.is_empty()).unwrap_or(FAILED).to_string()),
     }
+}
+
+/// coop's review of one name in a project's file as it is now: its digest and its request lines.
+/// Read straight from coop, so a save can go on after it changed a file without waiting for the
+/// window's own next read.
+fn reviewed(program: &Path, dir: &str, name: &str) -> Option<(String, Vec<String>)> {
+    let out = Command::new(program).args(["__desktop-secrets", "review"]).current_dir(dir).env("PATH", live::child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let review: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let entry = review.get("secrets")?.as_array()?.iter().find(|e| e["name"].as_str() == Some(name))?;
+    let lines = entry["lines"].as_array().map(|lines| lines.iter().filter_map(|l| l.as_str().map(String::from)).collect()).unwrap_or_default();
+    Some((entry["digest"].as_str()?.to_string(), lines))
+}
+
+/// Everything one press of Save or Add changes, for coop to do in order.
+struct Job {
+    name: String,
+    /// The projects the form showed, as (folder, the digest it showed).
+    seen: Vec<(String, String)>,
+    /// Projects that get the entry, as (folder, request lines).
+    joins: Vec<(String, Vec<String>)>,
+    /// Projects whose entry gets new requests, as (folder, request lines).
+    edits: Vec<(String, Vec<String>)>,
+    /// The folders of the projects on the value after the save. The save runs in the first.
+    targets: Vec<String>,
+    /// The folders of the projects that leave the value and no longer list the name.
+    leave: Vec<String>,
+    hosts: Vec<String>,
+    /// Whether the store changes: a new value, other sites or other projects.
+    store: bool,
+}
+
+/// Runs a job. The window gets no project's new state until every part is done, so it shows the
+/// change in one step. The project files are written first, then the value is saved against the
+/// files as they are, then the projects that left are taken off. A value coop did not save comes back.
+fn run(job: &Job, value: Option<SecretValue>) -> (Saved, Option<SecretValue>) {
+    let _hold = live::hold();
+    let program = live::find("coop");
+    let wrote = !job.joins.is_empty() || !job.edits.is_empty();
+    let read_all = |saved: Saved, value: Option<SecretValue>| {
+        let dirs = job.seen.iter().map(|(dir, _)| dir).chain(job.joins.iter().map(|(dir, _)| dir)).chain(job.targets.iter());
+        let mut done: Vec<&String> = Vec::new();
+        for dir in dirs {
+            if !done.contains(&dir) {
+                live::refresh_now(dir);
+                done.push(dir);
+            }
+        }
+        let back = if matches!(saved, Saved::Done { .. }) { None } else { value };
+        (saved, back)
+    };
+    let mut digests: Vec<(String, String)> = job.seen.clone();
+    // Before a file is written: every project is still as the form showed it.
+    if wrote && job.seen.iter().any(|(dir, digest)| reviewed(&program, dir, &job.name).is_none_or(|(now, _)| now != *digest)) {
+        return read_all(Saved::Changed, value);
+    }
+    let mut written: Vec<(&String, &Vec<String>)> = Vec::new();
+    for (dir, lines) in &job.joins {
+        if let Err(why) = list_in_project(&program, dir, &job.name, lines) {
+            return read_all(Saved::Refused(why), value);
+        }
+        written.push((dir, lines));
+    }
+    for (dir, lines) in &job.edits {
+        if let Err(why) = relist_in_project(&program, dir, &job.name, lines) {
+            return read_all(Saved::Refused(why), value);
+        }
+        written.push((dir, lines));
+    }
+    // The value is saved against the files as this job wrote them, and nothing else.
+    for (dir, lines) in written {
+        match reviewed(&program, dir, &job.name) {
+            Some((digest, now)) if now == *lines => {
+                digests.retain(|(d, _)| d != dir);
+                digests.push((dir.clone(), digest));
+            }
+            _ => return read_all(Saved::Changed, value),
+        }
+    }
+    let digest = |dir: &String| digests.iter().find(|(d, _)| d == dir).map(|(_, digest)| digest.clone()).unwrap_or_default();
+    let mut saved = Saved::Done { replaced: false };
+    if let (true, Some(first)) = (job.store, job.targets.first()) {
+        let also: Vec<(String, String)> = job.targets[1..].iter().map(|dir| (dir.clone(), digest(dir))).collect();
+        let leave: Vec<(String, String)> = job.leave.iter().map(|dir| (dir.clone(), digest(dir))).collect();
+        saved = save(&program, first, &job.name, &digest(first), &job.hosts, &also, &leave, value.as_ref());
+    }
+    // A project the person unticked no longer lists the secret.
+    if matches!(saved, Saved::Done { .. }) {
+        for dir in &job.leave {
+            if let Err(why) = unlist_in_project(&program, dir, &job.name) {
+                saved = Saved::Refused(why);
+                break;
+            }
+        }
+    }
+    read_all(saved, value)
 }
 
 /// Runs a coop command that takes no value, in the project's folder: whether it succeeded.
@@ -575,7 +686,7 @@ fn state(entry: &SecretEntry) -> (&'static str, gpui::Hsla) {
         (false, _, _) if entry.optional => ("No value (optional)", theme::muted()),
         (false, _, _) => ("Needs a value", theme::attention()),
         (true, false, _) => ("Saved for other sites", theme::attention()),
-        (true, true, false) => ("Saved, waits for approval", theme::attention()),
+        (true, true, false) => ("Waits for approval", theme::attention()),
         (true, true, true) => ("Ready", theme::success()),
     }
 }
@@ -607,6 +718,15 @@ fn used(entry: &SecretEntry) -> String {
 
 /// What is wrong with a secret's name as typed, when something is. coop decides; this only says the
 /// common faults at once.
+/// What the Name field says when the chosen project already lists the name.
+const NAME_TAKEN: &str = "This project already lists a secret by this name.";
+
+/// Whether a project's file already lists a secret by this name.
+fn listed_in(w: &World, project: &str, name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty() && w.project(project).and_then(|p| p.secrets.as_ref()).is_some_and(|s| s.entries.iter().any(|e| e.name == name))
+}
+
 pub fn name_fault(name: &str) -> Option<&'static str> {
     let name = name.trim();
     if name.is_empty() {
@@ -677,11 +797,11 @@ fn code(text: impl Into<gpui::SharedString>) -> Div {
 
 /// The widths of the table's columns after the first, which takes the room left.
 const COL_SITES: f32 = 180.;
-const COL_USERS: f32 = 300.;
+const COL_USERS: f32 = 220.;
 /// The same column beside an open side panel, where the name needs the room.
 const COL_USERS_BESIDE: f32 = 200.;
-const COL_USE: f32 = 204.;
-const COL_ACTIONS: f32 = 176.;
+const COL_USE: f32 = 190.;
+const COL_ACTIONS: f32 = 128.;
 
 /// How much a row still needs from the person: the rows that need the most come first.
 fn need(entry: &SecretEntry) -> u8 {
@@ -949,10 +1069,12 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
     let open_button = opens(from, n.name.to_string());
     // The project whose access request holds a saved value back: the row names it and opens it.
     let waiting: Option<String> = n.listed.iter().find(|(_, e)| e.saved && e.covered && !e.approved).map(|(p, _)| p.name.clone());
-    let review = waiting.clone().filter(|_| saved.is_some() && entry.covered).map(|project| {
+    let waits = n.listed.iter().filter(|(_, e)| e.saved && e.covered && !e.approved).count();
+    let reviewing = shell.approval_here && shell.approval.is_some() && shell.approval == waiting;
+    let review = waiting.clone().filter(|_| saved.is_some() && entry.covered && !reviewing).map(|project| {
         ButtonSize::SMALL.button(("secret-review", i), "Review", true).tooltip(tip(format!("Opens {project}’s access request. The secret works there once you approve it."))).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
-            this.open_approval(&project, cx);
+            this.open_approval_here(&project, cx);
         }))
     });
     // A press on the row opens it, so a row has a button only for what it still needs.
@@ -983,8 +1105,9 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
         (None, true, _) => "Optional. A box starts without it.".to_string(),
         (None, false, _) => "A box that needs it cannot start.".to_string(),
         (Some(_), _, _) if !entry.covered => "A request line names a site the value is not saved for.".to_string(),
-        (Some(_), _, Some(project)) => format!("Works in {project} after you approve its access request."),
-        (Some(_), _, None) => "Works after you approve the project’s access request.".to_string(),
+        (Some(_), _, Some(project)) if waits > 1 => format!("Saved. {project} and {} more wait for your approval.", waits - 1),
+        (Some(_), _, Some(project)) => format!("Saved. Works in {project} once you approve it."),
+        (Some(_), _, None) => "Saved. Works once you approve the project’s access.".to_string(),
     });
     action(("secret-row", i))
         .px(px(theme::SPACE_16))
@@ -1010,8 +1133,8 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
                         .items_center()
                         .gap(px(theme::SPACE_8))
                         .child(div().flex_none().size(px(6.)).rounded_full().bg(color))
-                        .child(div().min_w_0().truncate().font_family(theme::MONO).type_md().text_color(theme::text()).child(n.name.to_string()))
-                        .when(!ready, |d| d.child(chip(words, color))),
+                        .child(div().flex_shrink_0().max_w(gpui::relative(0.7)).truncate().font_family(theme::MONO).type_md().text_color(theme::text()).child(n.name.to_string()))
+                        .when(!ready, |d| d.child(chip_sized(PillSize::Regular, color).min_w_0().child(div().truncate().child(words)))),
                 )
                 .when_some(why, |d, why| d.child(div().pl(px(theme::SPACE_16 - theme::SPACE_2)).type_sm().text_color(theme::muted()).truncate().child(why)))
                 // The agent's own words, as a plain line under coop's facts.
@@ -1081,7 +1204,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
             // One more project for a known secret: only the projects that do not list it yet.
             let known = shell.secret_name.read(cx).text();
             let lists = |p: &Project| p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == known));
-            for (n, project) in w.projects.iter().enumerate().filter(|(_, p)| add.join.is_none() || !lists(p)) {
+            for (n, project) in w.projects.iter().enumerate().filter(|(_, p)| !lists(p)) {
                 let name = project.name.clone();
                 card = card.child(menu_row(("secret-project-choice", n), None, project.name.clone(), None, project.name == add.project).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(add) = this.secret_add.as_mut() {
@@ -1145,12 +1268,14 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_4))
-            .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).children(drop))
+            .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).child(match drop {
+                    Some(drop) => drop.into_any_element(),
+                    None => icon_button("secret-row-room", Glyph::Close, "").invisible().into_any_element(),
+                }))
             .children(fault.map(fault_line))
     }));
     let name = shell.secret_name.read(cx).text();
-    let fixed = add.relist || add.join.is_some();
-    let name_says = name_fault(&name).or((add.tried && name.trim().is_empty()).then_some("Give the secret a name."));
+    let name_says = name_fault(&name).or(listed_in(w, &add.project, &name).then_some(NAME_TAKEN)).or((add.tried && name.trim().is_empty()).then_some("Give the secret a name."));
     let none_typed = add.tried && add.rows.iter().all(|(_, url)| url.read(cx).text().trim().is_empty());
     let body = div()
         .id("secret-add-body")
@@ -1162,20 +1287,24 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
-        .child(if add.relist { part("Project", div().type_md().text_color(theme::text()).child(add.project.clone())) } else { part("Project", project).children(no_project.then(|| fault_line("Choose the project that uses it."))) })
-        .child(if fixed { part("Name", div().child(code(name.clone()))) } else { part("Name", div().child(shell.secret_name.clone())).children(name_says.map(fault_line)) })
+        .child(part("Project", project).children(no_project.then(|| fault_line("Choose the project that uses it."))))
+        .child(part("Name", div().child(shell.secret_name.clone())).children(name_says.map(fault_line)))
+        .children(add.focus.as_ref().map(|focus| {
+            let field = value_field(ValueOf { value: &add.value, sent: add.sent, focus, empty: "Paste it now, or add it later" }, cx);
+            part("Value", div().child(field)).children(short(&add.value).map(fault_line))
+        }))
         .child(
-            part("Its value may be sent only with these requests", rows)
+            part("Requests that may carry it", rows)
                 .children(none_typed.then(|| fault_line("Add at least one request URL.")))
-                .child(div().type_sm().text_color(theme::muted()).child("* stands for one path segment, ** for every path below.")),
+                .child(div().type_sm().text_color(theme::muted()).child("co:op puts the value on these requests only. * stands for one path segment, ** for every path below.")),
         )
         .when_some(add.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not added", error)))
         .scrolled(&shell.scroll("secret-add-body"));
     let save = match add.busy {
         true => ButtonSize::LARGE.busy("secret-add-save", "Adding…"),
         false => ButtonSize::LARGE
-            .button("secret-add-save", if add.relist { "Save" } else { "Add" }, true)
-            .tooltip(tip(if add.relist { "Writes the requests to the project’s file. They work after you approve the change." } else { "Writes the entry to the project’s file, then opens the access request for your approval." }))
+            .button("secret-add-save", "Add", true)
+            .tooltip(tip("Writes the entry to the project’s file and saves the value on this Mac, then shows the access request for your approval."))
             .on_click(cx.listener(|this, _, _, cx| this.save_secret_add(cx))),
     };
     let foot = div()
@@ -1190,19 +1319,37 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .child(div().flex_1())
         .child(ButtonSize::LARGE.button("secret-add-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_secret_add(cx))))
         .child(save);
-    let title = if add.relist { "Edit requests" } else if add.join.is_some() { "Add to a project" } else { "Add a secret" };
-    Some(super::network::review_frame((if add.relist { "Edit" } else { "New" }, theme::muted()), "Secret".to_string(), None, close, title.to_string(), body, Some(foot)))
+    Some(super::network::review_frame(("New", theme::muted()), "Secret".to_string(), None, close, "Add a secret".to_string(), body, Some(foot)))
 }
 
-/// The form of one secret: its value, the sites the value may go to, and the projects that use it.
+/// What a value field draws: the typed value of the open value form or of the form that adds a secret.
+struct ValueOf<'a> {
+    value: &'a SecretValue,
+    /// The characters of a value a save holds now: drawn in place of the value it took.
+    sent: usize,
+    focus: &'a FocusHandle,
+    empty: &'static str,
+}
+
+impl SecretForm {
+    fn field(&self) -> ValueOf<'_> {
+        ValueOf { value: &self.value, sent: self.sent, focus: &self.focus, empty: if self.saved { "Leave empty to keep the saved value" } else { "Type or paste the value" } }
+    }
+}
+
+/// What is wrong with a value as typed, when something is.
+fn short(value: &SecretValue) -> Option<&'static str> {
+    (!value.is_empty() && value.0.len() < VALUE_MIN).then_some(VALUE_SHORT)
+}
+
 /// The field a value is typed or pasted into. It shows bullets and a count, never the value.
-fn value_field(form: &SecretForm, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let typed = form.value.chars();
-    let fault = form.value_fault();
+fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let typed = if of.value.is_empty() { of.sent } else { of.value.chars() };
+    let fault = short(of.value);
     div()
         .id("secret-value")
         .key_context("SecretInput")
-        .track_focus(&form.focus)
+        .track_focus(of.focus)
         .h(px(36.))
         .px(px(theme::SPACE_12))
         .flex()
@@ -1215,16 +1362,17 @@ fn value_field(form: &SecretForm, cx: &mut Context<Shell>) -> gpui::Stateful<Div
         .when(fault.is_none(), |d| d.focus(|s| s.border_color(theme::cyan())))
         .cursor_text()
         .on_click(cx.listener(|this, _, window, cx| {
-            if let Some(form) = &this.secret_form {
-                window.focus(&form.focus, cx);
+            let focus = this.secret_add.as_ref().and_then(|a| a.focus.clone()).or_else(|| this.secret_form.as_ref().map(|f| f.focus.clone()));
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
             }
             cx.notify();
         }))
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.secret_key(event, cx)))
         // Enter is the window's "open" key everywhere else: here it saves.
-        .on_action(cx.listener(|this, _: &crate::OpenStep, _, cx| this.save_secret(cx)))
+        .on_action(cx.listener(|this, _: &crate::OpenStep, _, cx| if this.secret_add.is_some() { this.save_secret_add(cx) } else { this.save_secret(cx) }))
         .child(if typed == 0 {
-            div().flex_1().type_md().text_color(theme::placeholder()).child(if form.saved { "Leave empty to keep the saved value" } else { "Type or paste the value" })
+            div().flex_1().type_md().text_color(theme::placeholder()).child(of.empty)
         } else {
             div().flex_1().min_w_0().truncate().type_md().text_color(theme::text()).child("•".repeat(typed.min(BULLETS)))
         })
@@ -1308,7 +1456,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .child(div().flex_1().min_w_0().child(value_field(form, cx)))
+                    .child(div().flex_1().min_w_0().child(value_field(form.field(), cx)))
                     .child(ButtonSize::SMALL.button(("chat-secret-cancel", uid), "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_secret(cx))))
                     .child(save),
             )
@@ -1363,7 +1511,8 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
         let gone = div().p(px(theme::SPACE_20)).child(notice(Tone::Warn, "No project lists this secret any more", "A project file changed. Nothing was saved."));
         return Some(super::network::review_frame(("Closed", theme::muted()), "Secret".to_string(), None, close, headline, gone, None));
     };
-    let current = form.shown().all(|(project, _, digest)| shown.iter().any(|(p, e)| p.name == project && e.digest == digest));
+    // A form that is saving stays as it was: its own save is what changed the requests.
+    let current = form.busy || form.shown().all(|(project, _, digest)| shown.iter().any(|(p, e)| p.name == project && e.digest == digest));
     let open = current && !form.busy;
     const CHANGED: &str = "A project’s request changed. Show the new request first.";
     let part = |title: &'static str, body: Div| div().flex().flex_col().gap(px(theme::SPACE_6)).child(label(title)).child(body);
@@ -1433,7 +1582,10 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_4))
-                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).children(drop))
+                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(pick).child(div().flex_1().min_w_0().child(url.clone())).child(match drop {
+                    Some(drop) => drop.into_any_element(),
+                    None => icon_button("secret-row-room", Glyph::Close, "").invisible().into_any_element(),
+                }))
                 .children(fault.map(fault_line))
         });
         div().flex().flex_col().gap(px(theme::SPACE_8)).children(head).children(rows)
@@ -1489,6 +1641,21 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
             })
             .children((!on).then(|| div().pl(px(32.)).type_sm().text_color(theme::attention()).child(if form.none_left() { "No project is left: Save deletes this secret." } else { "Save takes the secret out of this project’s file." })))
     }));
+    // The projects the person added here: a save lists the secret in each file.
+    let projects = projects.children(form.joins.iter().enumerate().map(|(i, (project, _))| {
+        let pick = project.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_2))
+            .child(checkbox_if(("secret-project-join", i), "", true, open, CHANGED).child(div().type_md().text_color(theme::text()).child(project.clone())).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(form) = this.secret_form.as_mut() {
+                    form.joins.retain(|(p, _)| *p != pick);
+                    cx.notify();
+                }
+            })))
+            .child(div().pl(px(32.)).type_sm().text_color(theme::attention()).child("Save lists the secret in this project’s file, with the requests above."))
+    }));
     // The other projects that list the name: ticked, a save puts them on this value.
     let rest = (!n.others.is_empty()).then(|| {
         div().flex().flex_col().gap(px(theme::SPACE_8)).children(n.others.iter().enumerate().map(|(i, (project, entry))| {
@@ -1525,13 +1692,26 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
             .flex_col()
             .gap(px(theme::SPACE_6))
             .child(label("Also uses this value"))
-            .children(n.shares.iter().map(|path| div().type_md().text_color(theme::body()).truncate().child(crate::onboard::tilde(Path::new(path)))))
+            .children(n.shares.iter().enumerate().map(|(i, path)| {
+                let (name, folder) = (form.name.clone(), path.clone());
+                let around: Vec<String> = n.listed.iter().map(|(p, _)| p.path.clone()).collect();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).truncate().child(crate::onboard::tilde(Path::new(path))))
+                    .child(
+                        icon_button(("secret-share-drop", i), Glyph::Close, "Takes this folder off the value. Its files stay as they are.")
+                            .on_click(cx.listener(move |this, _, _, cx| this.detach_share(&name, &folder, around.clone(), cx))),
+                    )
+            }))
     });
     let fault = form.value_fault();
-    let field = value_field(form, cx);
+    let field = value_field(form.field(), cx);
     let ask = n.ask;
     // A project that does not list the name yet can be given it from here.
-    let joinable = open && w.projects.iter().any(|p| !p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == form.name)));
+    let can_join = |p: &Project| !p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == form.name)) && !form.joins.iter().any(|(joined, _)| *joined == p.name);
+    let joinable = open && w.projects.iter().any(can_join);
     let body = div()
         .id("secret-body")
         .flex_1()
@@ -1561,8 +1741,8 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                 div()
                     .relative()
                     .child(
-                        crate::controls::quiet_link("secret-join", "Add a project…", ButtonSize::SMALL)
-                            .tooltip(tip("Lists this secret in one more project’s file with the same requests. That project then asks for your approval."))
+                        crate::controls::quiet_link("secret-join", "+ Add a project", ButtonSize::SMALL)
+                            .tooltip(tip("One more project uses this value, with the same requests. Save writes it to that project’s file, which then asks for your approval."))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_menu = if this.run_menu == Some(JOIN_MENU) { None } else { Some(JOIN_MENU) };
                                 cx.notify();
@@ -1570,7 +1750,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                     )
                     .when(pick_open, |d| {
                         let mut card = menu_card("menu-secret-join", 240., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
-                        for (n, p) in w.projects.iter().filter(|p| !p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == form.name))).enumerate() {
+                        for (n, p) in w.projects.iter().filter(|p| can_join(p)).enumerate() {
                             let project = p.name.clone();
                             card = card.child(menu_row(("secret-join-choice", n), None, p.name.clone(), None, false).on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_menu = None;
@@ -1663,7 +1843,11 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
         .child(div().flex_1())
         .child(ButtonSize::LARGE.button("secret-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_secret(cx))))
         .child(save);
-    let (words, color) = state(n.worst());
+    let (words, color) = match form.chip.get().filter(|_| form.busy) {
+        Some(was) => was,
+        None => state(n.worst()),
+    };
+    form.chip.set(Some((words, color)));
     let where_ = if shown.len() == 1 { shown[0].0.name.clone() } else { format!("{} projects", shown.len()) };
     Some(super::network::review_frame((words, color), where_, None, close, headline, body, Some(foot)))
 }
@@ -1777,7 +1961,7 @@ impl Shell {
         let shared = self.shared();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let waits = |name: &str| world.project(name).and_then(|p| p.policy.as_ref()).is_some_and(|policy| policy.pending.is_some());
-        let names = form.shown().map(|(project, _, _)| project).chain(form.adds.iter().map(String::as_str));
+        let names = form.shown().map(|(project, _, _)| project).chain(form.adds.iter().map(String::as_str)).chain(form.joins.iter().map(|(project, _)| project.as_str()));
         names.into_iter().find(|name| waits(name)).unwrap_or(&form.project).to_string()
     }
 
@@ -1815,6 +1999,10 @@ impl Shell {
             }
             groups.push(RequestGroup { projects: vec![(project.name.clone(), project.path.clone())], lines: entry.lines.clone(), rows, fixed: !whole, others: if other { vec![project.name.clone()] } else { Vec::new() } });
         }
+        // An entry the person typed in this window: its sites are theirs, and need no tick.
+        let own: Vec<String> = if self.secret_typed.iter().any(|(dir, typed, lines)| *dir == first.path && typed == name && *lines == entry.lines) { entry.lines.iter().filter_map(|l| line_host(l)).collect() } else { Vec::new() };
+        let mut picked = was.clone();
+        picked.extend(own.iter().filter(|host| !was.contains(host)).cloned());
         Some(SecretForm {
             project: first.name.clone(),
             dir: first.path.clone(),
@@ -1822,11 +2010,15 @@ impl Shell {
             digest: entry.digest.clone(),
             also,
             saved: n.saved().is_some(),
-            picked: was.clone(),
+            picked,
             was,
             dropped: Vec::new(),
             adds: Vec::new(),
+            joins: Vec::new(),
+            own,
             value: SecretValue::new(),
+            sent: 0,
+            chip: Default::default(),
             focus: cx.focus_handle(),
             busy: false,
             error: None,
@@ -1844,7 +2036,7 @@ impl Shell {
         self.clear_network_panel();
         self.secret_remove = None;
         self.secret_name.update(cx, |i, cx| i.set_text("", cx));
-        self.secret_add = Some(SecretAdd { project: project.to_string(), rows: vec![("GET", request_field(cx))], ..Default::default() });
+        self.secret_add = Some(SecretAdd { project: project.to_string(), rows: vec![("GET", request_field(cx))], focus: Some(cx.focus_handle()), ..Default::default() });
         let focus = gpui::Focusable::focus_handle(self.secret_name.read(cx), cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -1876,7 +2068,12 @@ impl Shell {
         let tried = add.tried;
         let mut marks: Vec<(gpui::Entity<crate::input::TextInput>, bool)> = add.rows.iter().map(|(_, url)| (url.clone(), url_fault(&url.read(cx).text()).is_some())).collect();
         let name = self.secret_name.read(cx).text();
-        marks.push((self.secret_name.clone(), name_fault(&name).is_some() || tried && name.trim().is_empty()));
+        let taken = {
+            let shared = self.shared();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            listed_in(&world, &add.project, &name)
+        };
+        marks.push((self.secret_name.clone(), taken || name_fault(&name).is_some() || tried && name.trim().is_empty()));
         for (field, bad) in marks {
             if field.read(cx).invalid != bad {
                 field.update(cx, |i, cx| {
@@ -1919,16 +2116,22 @@ impl Shell {
         cx.notify();
     }
 
-    /// Asks coop to list the secret in the project file. coop's parser decides what is allowed.
-    /// Once it is listed, the project's access request opens for the person's approval.
+    /// Asks coop to list the secret in the project file and, when the person typed the value, to
+    /// save it for the sites of the requests they typed: one step, then the project's access
+    /// request shows beside the page. coop's parser decides what is allowed.
     pub fn save_secret_add(&mut self, cx: &mut Context<Self>) {
         let name = self.secret_name.read(cx).text().trim().to_string();
         let requests: Vec<String> = self.secret_add.iter().flat_map(|a| a.rows.iter()).map(|(method, url)| (method, url.read(cx).text().trim().to_string())).filter(|(_, url)| !url.is_empty()).map(|(method, url)| format!("{method} {url}")).collect();
         let demo = self.mode == Mode::Demo;
         let dir = self.secret_add.as_ref().and_then(|a| self.project_path(&a.project)).filter(|_| !demo);
+        let taken = {
+            let shared = self.shared();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            self.secret_add.as_ref().is_some_and(|a| listed_in(&world, &a.project, &name))
+        };
         let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy) else { return };
         add.tried = true;
-        let faulty = name_fault(&name).is_some() || requests.iter().any(|r| r.split_once(' ').is_some_and(|(_, url)| url_fault(url).is_some()));
+        let faulty = taken || name_fault(&name).is_some() || short(&add.value).is_some() || requests.iter().any(|r| r.split_once(' ').is_some_and(|(_, url)| url_fault(url).is_some()));
         if name.is_empty() || requests.is_empty() || faulty || add.project.is_empty() {
             // Each field says its own fault under itself.
             add.error = None;
@@ -1945,69 +2148,49 @@ impl Shell {
         add.busy = true;
         add.error = None;
         let project = add.project.clone();
-        let (relist, join) = (add.relist, add.join.clone());
+        let typed = !add.value.is_empty();
+        add.sent = add.value.chars();
+        let value = typed.then(|| std::mem::take(&mut add.value));
+        let mut hosts: Vec<String> = Vec::new();
+        for host in requests.iter().filter_map(|l| line_host(l)) {
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+        let job = Job { name: name.clone(), seen: Vec::new(), joins: vec![(dir.clone(), requests.clone())], edits: Vec::new(), targets: vec![dir.clone()], leave: Vec::new(), hosts, store: typed };
         cx.spawn(async move |this, cx| {
-            let said = name.clone();
-            let done = cx
-                .background_executor()
-                .spawn(async move {
-                    let program = live::find("coop");
-                    let done = if relist { relist_in_project(&program, &dir, &name, &requests) } else { list_in_project(&program, &dir, &name, &requests) };
-                    live::refresh_now(&dir);
-                    done
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| match done {
-                Ok(()) if relist => {
-                    this.secret_add = None;
-                    this.open_secret(&project, &said, cx);
-                    if let Some(form) = this.secret_form.as_mut().filter(|f| f.name == said && f.project == project) {
-                        form.then_approve = true;
+            // The new status is applied in the step that changes the form, not a frame before it.
+            let (hold, (saved, back)) = cx.background_executor().spawn(async move { (live::hold(), run(&job, value)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let hold = Some(hold);
+                match saved {
+                    Saved::Done { .. } => {
+                        let cover = this.secret_add.take();
+                        // The sites of an entry typed here are the person's own from now on.
+                        this.secret_typed.retain(|(d, n, _)| !(*d == dir && *n == name));
+                        this.secret_typed.push((dir.clone(), name.clone(), requests.clone()));
+                        crate::diagnostics::note(&dir, "Save secret", 0., if typed { "Saved" } else { "Listed" });
+                        this.say(if typed { format!("Added {name}. It works after you approve the access request") } else { format!("Listed {name}. It still needs its value") }, cx);
+                        this.open_approval_here(&project, cx);
+                        this.cover_approval(None, cover, hold, cx);
+                        return;
                     }
-                    this.say(format!("The requests of {said} changed. They work after you approve them"), cx);
-                }
-                Ok(()) if join.is_some() => {
-                    this.secret_add = None;
-                    let origin = join.clone().unwrap_or_default();
-                    this.open_secret(&origin, &said, cx);
-                    if let Some(form) = this.secret_form.as_mut().filter(|f| f.name == said && f.project == origin && !f.adds.contains(&project)) {
-                        form.adds.push(project.clone());
-                    }
-                    this.say(format!("{said} is listed in {project}. Save to give it this value"), cx);
-                }
-                Ok(()) => {
-                    this.secret_add = None;
-                    // The value comes next, for the sites the person just typed, then the approval.
-                    let hosts = {
-                        let shared = this.shared();
-                        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                        world.project(&project).and_then(|p| p.secrets.as_ref()).and_then(|s| s.entries.iter().find(|e| e.name == said)).map(|e| e.hosts.clone())
-                    };
-                    this.open_secret(&project, &said, cx);
-                    match (this.secret_form.as_mut().filter(|f| f.name == said && f.project == project), hosts) {
-                        (Some(form), Some(hosts)) => {
-                            // The sites the person just typed start ticked, beside the saved ones.
-                            for host in hosts {
-                                if !form.picked.contains(&host) {
-                                    form.picked.push(host);
-                                }
+                    Saved::Changed | Saved::Refused(_) => {
+                        let why = match saved {
+                            Saved::Refused(why) => why,
+                            _ => "The project file changed while you typed. Nothing was saved. Try again.".to_string(),
+                        };
+                        if let Some(add) = this.secret_add.as_mut() {
+                            add.busy = false;
+                            add.sent = 0;
+                            add.error = Some(why);
+                            if let Some(value) = back {
+                                add.value = value;
                             }
-                            form.then_approve = true;
-                            this.say(format!("{said} is listed. Type its value, or close this to add it later"), cx);
-                        }
-                        _ => {
-                            this.say(format!("{said} is listed. Approve the access, then add its value"), cx);
-                            this.open_approval(&project, cx);
                         }
                     }
                 }
-                Err(why) => {
-                    if let Some(add) = this.secret_add.as_mut() {
-                        add.busy = false;
-                        add.error = Some(why);
-                    }
-                    cx.notify();
-                }
+                cx.notify();
             });
         })
         .detach();
@@ -2018,7 +2201,7 @@ impl Shell {
         self.secret_remove = None;
         let next = self.secret_form.take().filter(|f| f.then_approve).map(|f| self.approval_after(&f));
         if let Some(project) = next {
-            self.open_approval(&project, cx);
+            self.open_approval_here(&project, cx);
         }
         cx.notify();
     }
@@ -2036,21 +2219,25 @@ impl Shell {
     /// A key in the value field. The field takes typed characters, a paste, Backspace and
     /// Command-Backspace. It has no selection, no copy, no cut and no undo.
     fn secret_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(form) = self.secret_form.as_mut().filter(|f| !f.busy) else { return };
+        let (value, error) = match (self.secret_add.as_mut().filter(|a| !a.busy), self.secret_form.as_mut().filter(|f| !f.busy)) {
+            (Some(add), _) => (&mut add.value, &mut add.error),
+            (None, Some(form)) => (&mut form.value, &mut form.error),
+            _ => return,
+        };
         let key = &event.keystroke;
         let mods = key.modifiers;
         let fits = match key.key.as_str() {
             "backspace" if mods.platform => {
-                form.value.clear();
+                value.clear();
                 true
             }
             "backspace" => {
-                form.value.pop();
+                value.pop();
                 true
             }
             "v" if mods.platform && !mods.control && !mods.alt => match cx.read_from_clipboard().and_then(|item| item.text()) {
                 Some(mut text) => {
-                    let fits = form.value.push(text.trim_end_matches(['\r', '\n']));
+                    let fits = value.push(text.trim_end_matches(['\r', '\n']));
                     // SAFETY: zero bytes are valid UTF-8, and the string is dropped right after.
                     wipe(unsafe { text.as_bytes_mut() });
                     fits
@@ -2059,144 +2246,58 @@ impl Shell {
             },
             _ if mods.platform || mods.control => return,
             _ => match &key.key_char {
-                Some(typed) if !typed.chars().any(char::is_control) => form.value.push(typed),
+                Some(typed) if !typed.chars().any(char::is_control) => value.push(typed),
                 _ => return,
             },
         };
-        form.error = (!fits).then(|| "A value can be 32 KiB at most. Nothing was added.".to_string());
+        *error = (!fits).then(|| "A value can be 32 KiB at most. Nothing was added.".to_string());
         cx.stop_propagation();
         cx.notify();
     }
 
-    /// Lists the open secret in one more project's file, with the requests the form's own project
-    /// lists, and ticks that project in the form. The typed value and the ticks stay.
+    /// Adds one more project to the open form. Nothing is written until Save, which lists the
+    /// secret in that project's file with the form's requests and puts it on this value.
     fn join_secret(&mut self, project: &str, cx: &mut Context<Self>) {
-        if self.mode == Mode::Demo {
-            return self.say("The demo writes nothing", cx);
+        let dir = self.project_path(project);
+        let Some((form, dir)) = self.secret_form.as_mut().filter(|f| !f.busy).zip(dir) else { return };
+        if !form.joins.iter().any(|(joined, _)| joined == project) {
+            form.joins.push((project.to_string(), dir));
         }
-        let Some(form) = self.secret_form.as_ref().filter(|f| !f.busy) else { return };
-        if form.requests_changed(cx) {
-            return self.warn("Save the requests you changed first", cx);
+        cx.notify();
+    }
+
+    /// The open form again from coop's review as it is now, with what the person typed and ticked.
+    fn refresh_secret_form(&mut self, mut old: SecretForm, value: Option<SecretValue>, error: String, cx: &mut Context<Self>) {
+        old.busy = false;
+        old.sent = 0;
+        old.error = Some(error.clone());
+        if let Some(value) = value {
+            old.value = value;
         }
-        let (name, origin, opened, project) = (form.name.clone(), form.project.clone(), form.opened, project.to_string());
-        let found = {
-            let shared = self.shared();
-            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            let lines = world.project(&origin).and_then(|p| p.secrets.as_ref()).and_then(|s| s.entries.iter().find(|e| e.name == name)).map(|e| e.lines.clone());
-            world.project(&project).map(|p| p.path.clone()).zip(lines)
+        let Some(mut fresh) = self.secret_form_of(&old.project, &old.name, cx).filter(|f| f.project == old.project) else {
+            self.secret_form = Some(old);
+            return;
         };
-        let Some(((dir, lines), form)) = found.zip(self.secret_form.as_mut()) else { return };
-        form.busy = true;
-        form.error = None;
-        cx.spawn(async move |this, cx| {
-            let said = name.clone();
-            let done = cx
-                .background_executor()
-                .spawn(async move {
-                    let done = list_in_project(&live::find("coop"), &dir, &name, &lines);
-                    live::refresh_now(&dir);
-                    done
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(mut old) = this.secret_form.take_if(|f| f.opened == opened) else { return };
-                old.busy = false;
-                let fresh = match done {
-                    Ok(()) => this.secret_form_of(&origin, &said, cx),
-                    Err(why) => {
-                        old.error = Some(why);
-                        None
-                    }
-                };
-                let Some(mut fresh) = fresh else {
-                    this.secret_form = Some(old);
-                    return cx.notify();
-                };
-                fresh.value = std::mem::replace(&mut old.value, SecretValue::new());
-                fresh.dropped = std::mem::take(&mut old.dropped);
-                // A project that left the form meanwhile is no longer one to untick.
-                let still: Vec<String> = fresh.shown().map(|(project, _, _)| project.to_string()).collect();
-                fresh.dropped.retain(|p| still.contains(p));
-                fresh.adds = std::mem::take(&mut old.adds);
-                fresh.adds.push(project.clone());
-                fresh.picked = std::mem::take(&mut old.picked);
-                fresh.opened = opened;
-                fresh.then_approve = true;
-                this.secret_form = Some(fresh);
-                this.say(format!("{said} is listed in {project}. Save to give it this value"), cx);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        fresh.value = std::mem::take(&mut old.value);
+        // A project that left the form meanwhile is no longer one to untick, and one that lists
+        // the name now is no longer one to add.
+        let still: Vec<String> = fresh.shown().map(|(project, _, _)| project.to_string()).collect();
+        fresh.dropped = std::mem::take(&mut old.dropped);
+        fresh.dropped.retain(|p| still.contains(p));
+        fresh.joins = std::mem::take(&mut old.joins);
+        fresh.joins.retain(|(p, _)| !still.contains(p));
+        fresh.adds = std::mem::take(&mut old.adds);
+        fresh.opened = old.opened;
+        fresh.then_approve = true;
+        fresh.focus_wanted = false;
+        fresh.error = Some(error);
+        self.secret_form = Some(fresh);
     }
 
-    /// Writes the requests the person edited into each project's file, reads the projects again,
-    /// then goes on with the save on the new files.
-    fn save_secret_requests(&mut self, edits: Vec<(String, Vec<String>)>, cx: &mut Context<Self>) {
-        let Some(form) = self.secret_form.as_mut() else { return };
-        form.busy = true;
-        form.error = None;
-        let (name, project, opened, hosts) = (form.name.clone(), form.project.clone(), form.opened, form.final_hosts(cx));
-        cx.spawn(async move |this, cx| {
-            let said = name.clone();
-            let done = cx
-                .background_executor()
-                .spawn(async move {
-                    let program = live::find("coop");
-                    let mut done = Ok(());
-                    for (dir, lines) in &edits {
-                        if done.is_ok() {
-                            done = relist_in_project(&program, dir, &name, lines);
-                        }
-                        live::refresh_now(dir);
-                    }
-                    done
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(mut old) = this.secret_form.take_if(|f| f.opened == opened) else { return };
-                let fresh = match done {
-                    Ok(()) => this.secret_form_of(&project, &said, cx),
-                    Err(why) => {
-                        old.busy = false;
-                        old.error = Some(why);
-                        this.secret_form = Some(old);
-                        return cx.notify();
-                    }
-                };
-                let Some(mut fresh) = fresh else { return cx.notify() };
-                fresh.value = std::mem::replace(&mut old.value, SecretValue::new());
-                fresh.dropped = std::mem::take(&mut old.dropped);
-                // A project that left the form meanwhile is no longer one to untick.
-                let still: Vec<String> = fresh.shown().map(|(project, _, _)| project.to_string()).collect();
-                fresh.dropped.retain(|p| still.contains(p));
-                fresh.adds = std::mem::take(&mut old.adds);
-                fresh.picked = hosts;
-                fresh.opened = opened;
-                fresh.then_approve = true;
-                let waits = fresh.value.is_empty() && !fresh.saved;
-                let more = fresh.why_not(cx).is_none();
-                this.secret_form = Some(fresh);
-                match () {
-                    _ if more => this.save_secret(cx),
-                    // No value yet: the requests are written, and the form stays for the value.
-                    _ if waits => this.say(format!("Changed the requests of {said}"), cx),
-                    _ => {
-                        this.secret_form = None;
-                        this.say(format!("Changed the requests of {said}"), cx);
-                        this.open_approval(&project, cx);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Sends what the person changed to coop, which checks it against the requests the form showed:
-    /// the value and its sites first, then the projects that no longer use the secret.
+    /// Sends what the person changed to coop in one step: the requests they edited and the
+    /// projects they added go into the project files, the value and its sites are saved against
+    /// those files, and the projects they unticked no longer list the secret. The window shows
+    /// the result once, when all of it is done.
     pub fn save_secret(&mut self, cx: &mut Context<Self>) {
         let demo = self.mode == Mode::Demo;
         let Some(form) = self.secret_form.as_mut().filter(|f| !f.busy && f.why_not(cx).is_none()) else { return };
@@ -2210,8 +2311,8 @@ impl Shell {
             self.secret_form = None;
             return self.delete_secret(&name, &project, cx);
         }
-        // Requests the person edited go into the project files first: the value is then saved
-        // against the files as they are, and the changed files wait for an approval.
+        let unticked = |project: &str| form.dropped.iter().any(|d| d == project);
+        // Requests the person edited go into the files of the projects that stay on the value.
         let mut edits: Vec<(String, Vec<String>)> = Vec::new();
         for group in form.groups.iter().filter(|g| !g.fixed) {
             let lines = group_lines(group, cx);
@@ -2219,93 +2320,95 @@ impl Shell {
                 edits.extend(group.projects.iter().filter(|(project, _)| form.serves(group, project)).map(|(_, dir)| (dir.clone(), lines.clone())));
             }
         }
-        if !edits.is_empty() {
-            return self.save_secret_requests(edits, cx);
-        }
-        form.busy = true;
-        form.error = None;
+        // A project the person added gets the requests of the form's own project, as they stand here.
+        let own = form.groups.iter().find(|g| g.projects.iter().any(|(project, _)| *project == form.project)).map(|g| form.lines_of(g, cx)).unwrap_or_default();
+        let joins: Vec<(String, Vec<String>)> = form.joins.iter().map(|(_, dir)| (dir.clone(), own.clone())).collect();
         let typed = !form.value.is_empty();
-        let value = typed.then(|| std::mem::replace(&mut form.value, SecretValue::new()));
         let (name, hosts, opened) = (form.name.clone(), form.final_hosts(cx), form.opened);
         let (inline, project) = (form.inline, form.project.clone());
-        // The projects the value is for after the save: the ones still ticked, then the ones the
-        // person added, each with the digest of the request it showed. The first runs the save.
-        let mut targets: Vec<(String, String)> = form.shown().filter(|(project, _, _)| !form.dropped.iter().any(|d| d == project)).map(|(_, dir, digest)| (dir.to_string(), digest.to_string())).collect();
-        let leave: Vec<(String, String)> = form.shown().filter(|(project, _, _)| form.dropped.iter().any(|d| d == project)).map(|(_, dir, digest)| (dir.to_string(), digest.to_string())).collect();
-        let store = typed || (form.saved && (form.hosts_changed(cx) || !form.adds.is_empty() || !leave.is_empty()));
+        let mut seen: Vec<(String, String)> = form.shown().map(|(_, dir, digest)| (dir.to_string(), digest.to_string())).collect();
+        let mut targets: Vec<String> = form.shown().filter(|(project, _, _)| !unticked(project)).map(|(_, dir, _)| dir.to_string()).collect();
+        let leave: Vec<String> = form.shown().filter(|(project, _, _)| unticked(project)).map(|(_, dir, _)| dir.to_string()).collect();
+        let store = typed || (form.saved && (form.hosts_changed(cx) || !form.adds.is_empty() || !joins.is_empty() || !leave.is_empty()));
+        let wrote = !edits.is_empty() || !joins.is_empty();
         let adds = form.adds.clone();
         {
             let shared = self.shared();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
             for project in world.projects.iter().filter(|p| adds.contains(&p.name)) {
                 if let Some(entry) = project.secrets.as_ref().and_then(|s| s.entries.iter().find(|e| e.name == name)) {
-                    targets.push((project.path.clone(), entry.digest.clone()));
+                    seen.push((project.path.clone(), entry.digest.clone()));
+                    targets.push(project.path.clone());
                 }
             }
         }
-        let Some((dir, digest)) = targets.first().cloned() else {
-            if let Some(form) = self.secret_form.as_mut() {
-                form.busy = false;
-                form.error = Some("A project no longer lists this secret. Nothing was saved. Close this and open it again.".into());
-            }
-            return cx.notify();
-        };
-        let also: Vec<(String, String)> = targets[1..].to_vec();
+        targets.extend(joins.iter().map(|(dir, _)| dir.clone()));
+        let Some(form) = self.secret_form.as_mut() else { return };
+        form.busy = true;
+        form.error = None;
+        form.sent = form.value.chars();
+        let value = typed.then(|| std::mem::take(&mut form.value));
+        let job = Job { name: name.clone(), seen, joins, edits, targets, leave, hosts, store };
         cx.spawn(async move |this, cx| {
-            let said = name.clone();
-            let saved = cx
-                .background_executor()
-                .spawn(async move {
-                    let program = live::find("coop");
-                    let mut saved = if store { save(&program, &dir, &name, &digest, &hosts, &also, &leave, value) } else { Saved::Done { replaced: false } };
-                    // A project the person unticked no longer lists the secret.
-                    if matches!(saved, Saved::Done { .. }) {
-                        for (dir, _) in &leave {
-                            if let Err(why) = unlist_in_project(&program, dir, &name) {
-                                saved = Saved::Refused(why);
-                                break;
-                            }
-                        }
-                    }
-                    for dir in std::iter::once(&dir).chain(also.iter().map(|(dir, _)| dir)).chain(leave.iter().map(|(dir, _)| dir)) {
-                        live::refresh_now(dir);
-                    }
-                    saved
-                })
-                .await;
+            // The new status is applied in the step that changes the form, not a frame before it.
+            let (hold, (saved, back)) = cx.background_executor().spawn(async move { (live::hold(), run(&job, value)) }).await;
             let _ = this.update(cx, |this, cx| {
+                // Which requests wait is read from the new status, so it is applied here.
+                drop(hold);
+                let hold = None;
                 // The form the answer belongs to may have been closed or opened for another secret.
-                let mine = this.secret_form.as_ref().is_some_and(|f| f.opened == opened);
-                match saved {
-                    Saved::Done { replaced } => {
+                let mine = this.secret_form.take_if(|f| f.opened == opened);
+                match (saved, mine) {
+                    (Saved::Done { replaced }, mine) => {
                         if let (Some(key), true) = (inline, store) {
-                            this.tell_secret_saved(key.0, &project, &said);
+                            this.tell_secret_saved(key.0, &project, &name);
                         }
-                        let next = if mine { this.secret_form.take().filter(|f| f.then_approve).map(|f| this.approval_after(&f)) } else { None };
-                        this.say(format!("{} {said}", if !typed { "Updated" } else if replaced { "Replaced" } else { "Saved" }), cx);
-                        if let Some(project) = next {
-                            this.open_approval(&project, cx);
-                        }
-                    }
-                    Saved::Changed | Saved::Refused(_) if !mine => {}
-                    Saved::Changed => {
-                        this.reread_secret(cx);
-                        if let Some(form) = this.secret_form.as_mut() {
-                            form.error = Some("A request changed while you typed. Nothing was saved. Read it again, then tick and type once more.".into());
-                        }
-                    }
-                    Saved::Refused(why) => {
-                        if let Some(form) = this.secret_form.as_mut() {
-                            form.busy = false;
-                            form.error = Some(why);
+                        // Every project of the form whose request waits now, the form's own first.
+                        let waiting: Vec<String> = mine
+                            .as_ref()
+                            .filter(|f| f.inline.is_none() && (wrote || f.then_approve))
+                            .map(|f| f.shown().map(|(project, _, _)| project.to_string()).chain(f.adds.iter().cloned()).chain(f.joins.iter().map(|(project, _)| project.clone())).filter(|project| this.approval_waits(project)).collect())
+                            .unwrap_or_default();
+                        let next = waiting.first().cloned();
+                        let waits = next.is_some();
+                        this.approval_next = waiting;
+                        crate::diagnostics::note("", "Save secret", 0., if typed { "Saved" } else { "Updated" });
+                        this.say(format!("{} {name}{}", if !typed { "Updated" } else if replaced { "Replaced" } else { "Saved" }, if waits { ". The change works after you approve it" } else { "" }), cx);
+                        if let Some(project) = next.filter(|_| waits) {
+                            this.open_approval_here(&project, cx);
+                            this.cover_approval(mine, None, hold, cx);
+                            return;
                         }
                     }
+                    (_, None) => {}
+                    (Saved::Changed, Some(form)) => this.refresh_secret_form(form, back, "A request changed while you typed. Nothing was saved. Read it again, then save once more.".into(), cx),
+                    (Saved::Refused(why), Some(form)) => this.refresh_secret_form(form, back, why, cx),
                 }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
+    }
+
+    /// Keeps the form that was saved over the approval panel it opened, and the rows as they
+    /// were, until the review is read: the form, the rows and the panel then change in one step.
+    fn cover_approval(&mut self, form: Option<SecretForm>, add: Option<SecretAdd>, hold: Option<live::Hold>, cx: &mut Context<Self>) {
+        if !self.approval_here || (form.is_none() && add.is_none()) {
+            return;
+        }
+        self.secret_form = form;
+        self.secret_add = add;
+        self.approval_covered = true;
+        self.approval_hold = hold;
+        cx.notify();
+    }
+
+    /// Whether a project's access request waits for the person now.
+    pub(crate) fn approval_waits(&self, project: &str) -> bool {
+        let shared = self.shared();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(project).and_then(|p| p.policy.as_ref()).is_some_and(|policy| policy.pending.is_some())
     }
 
     /// Tells a conversation's agent that the person saved a value for a secret it offered, so it
@@ -2357,6 +2460,7 @@ impl Shell {
             let fault = cx
                 .background_executor()
                 .spawn(async move {
+                    let hold = live::hold();
                     let program = live::find("coop");
                     let mut fault = None;
                     if saved {
@@ -2368,11 +2472,15 @@ impl Shell {
                     for dir in &dirs {
                         live::refresh_now(dir);
                     }
-                    fault
+                    (hold, fault)
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| match fault {
-                None => this.say(format!("Deleted {said}"), cx),
+            let (hold, fault) = fault;
+            let _ = this.update(cx, |this, cx| match (fault, drop(hold)).0 {
+                None => {
+                    crate::diagnostics::note("", "Delete secret", 0., "Deleted");
+                    this.say(format!("Deleted {said}"), cx)
+                }
                 Some(why) => {
                     // Not deleted: the row comes back.
                     this.secret_deleting.retain(|(name, project, _)| (name, project) != (&hidden.0, &hidden.1));
@@ -2382,6 +2490,34 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Takes a folder off the value it shares, at the person's press on its row. It only narrows
+    /// who uses the value, and it is the one way out for a folder that no longer lists the secret.
+    fn detach_share(&mut self, name: &str, folder: &str, around: Vec<String>, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("The demo changes nothing", cx);
+        }
+        let (name, folder) = (name.to_string(), folder.to_string());
+        cx.spawn(async move |this, cx| {
+            let said = Path::new(&folder).file_name().map_or(folder.clone(), |f| f.to_string_lossy().into_owned());
+            let done = cx
+                .background_executor()
+                .spawn(async move {
+                    let hold = live::hold();
+                    let done = coop(&live::find("coop"), &folder, &["__desktop-secrets", "detach", &name]);
+                    for dir in &around {
+                        live::refresh_now(dir);
+                    }
+                    (hold, done)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match (done.1, drop(done.0)).0 {
+                true => this.say(format!("Took {said} off the value"), cx),
+                false => this.warn(format!("co:op could not take {said} off the value. Nothing changed."), cx),
+            });
+        })
+        .detach();
     }
 
     /// Declines an agent's request for a secret. Nothing is saved.
@@ -2407,6 +2543,97 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+}
+
+/// The steps of a scripted check of the Secrets page (`COOP_GUI_SECRETS`), for a scratch project
+/// with a throwaway config folder. Each does what one press or one typed field does.
+#[cfg(feature = "shots")]
+impl Shell {
+    pub fn secret_step(&mut self, name: &str, value: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let parts: Vec<&str> = value.split('|').collect();
+        let method = |m: &str| METHODS.into_iter().find(|k| *k == m).unwrap_or("GET");
+        match name {
+            "page" => {
+                self.page = Page::Secrets;
+                self.set_scope((!value.is_empty()).then(|| value.to_string()), None, cx);
+            }
+            "add" => {
+                self.page = Page::Secrets;
+                self.open_secret_add(parts[0], window, cx);
+                self.secret_name.update(cx, |i, cx| i.set_text(parts.get(1).copied().unwrap_or(""), cx));
+                let mut rows = Vec::new();
+                for line in parts.iter().skip(2) {
+                    let (m, url) = line.split_once(' ').unwrap_or(("GET", line));
+                    let field = request_field(cx);
+                    field.update(cx, |i, cx| i.set_text(url, cx));
+                    rows.push((method(m), field));
+                }
+                if let Some(add) = self.secret_add.as_mut().filter(|_| !rows.is_empty()) {
+                    add.rows = rows;
+                }
+            }
+            "save-add" => self.save_secret_add(cx),
+            "open" => self.open_secret(parts[0], parts.get(1).copied().unwrap_or(""), cx),
+            "type" => match (self.secret_add.as_mut(), self.secret_form.as_mut()) {
+                (Some(add), _) => drop(add.value.push(value)),
+                (None, Some(form)) => drop(form.value.push(value)),
+                _ => {}
+            },
+            "req" => {
+                let (gi, ri) = (parts[0].parse::<usize>().unwrap_or(0), parts[1].parse::<usize>().unwrap_or(0));
+                let (m, url) = parts[2].split_once(' ').unwrap_or(("GET", parts[2]));
+                let field = self.secret_form.as_ref().and_then(|f| f.groups.get(gi)).and_then(|g| g.rows.get(ri)).map(|(_, f)| f.clone()).unwrap_or_else(|| request_field(cx));
+                field.update(cx, |i, cx| i.set_text(url, cx));
+                if let Some(group) = self.secret_form.as_mut().and_then(|f| f.groups.get_mut(gi)) {
+                    match group.rows.get_mut(ri) {
+                        Some(row) => row.0 = method(m),
+                        None => group.rows.push((method(m), field)),
+                    }
+                }
+            }
+            "join" => self.join_secret(value, cx),
+            "untick" => {
+                if let Some(form) = self.secret_form.as_mut() {
+                    match form.dropped.iter().position(|p| p == value) {
+                        Some(at) => drop(form.dropped.remove(at)),
+                        None => form.dropped.push(value.to_string()),
+                    }
+                }
+            }
+            "host" => {
+                if let Some(form) = self.secret_form.as_mut() {
+                    match form.picked.iter().position(|h| h == value) {
+                        Some(at) => drop(form.picked.remove(at)),
+                        None => form.picked.push(value.to_string()),
+                    }
+                }
+            }
+            "save" => self.save_secret(cx),
+            "delete" => {
+                if let Some((name, project)) = self.secret_form.as_ref().map(|f| (f.name.clone(), f.project.clone())) {
+                    self.delete_secret(&name, &project, cx);
+                }
+            }
+            "close" => self.close_secret(cx),
+            "review" => self.open_approval_here(value, cx),
+            "approve" => self.answer_approval(true, cx),
+            "decline" => self.answer_approval(false, cx),
+            _ => eprintln!("coop-gui: COOP_GUI_SECRETS has no step named {name:?}"),
+        }
+        if let Some(form) = self.secret_form.as_ref() {
+            eprintln!("  form {} busy={} error={:?} why_not={:?} dropped={:?} adds={:?} picked={:?}", form.name, form.busy, form.error, form.why_not(cx), form.dropped, form.adds, form.picked);
+        }
+        if let Some(add) = self.secret_add.as_ref() {
+            eprintln!("  add busy={} error={:?}", add.busy, add.error);
+        }
+        cx.notify();
+    }
+
+    /// One line on where the secret forms stand, for the scripted check's log.
+    pub fn secret_trace(&self) -> String {
+        let form = self.secret_form.as_ref().map(|f| format!("form {} busy={} error={:?}", f.name, f.busy, f.error)).unwrap_or_else(|| "no form".into());
+        format!("page={:?} approval={:?} {form}", self.page, self.approval)
     }
 }
 
@@ -2453,7 +2680,7 @@ mod tests {
         assert_eq!(state(&entry(false, false, false, false)).0, "Needs a value");
         assert_eq!(state(&entry(false, false, false, true)).0, "No value (optional)");
         assert_eq!(state(&entry(true, false, true, false)).0, "Saved for other sites");
-        assert_eq!(state(&entry(true, true, false, false)).0, "Saved, waits for approval");
+        assert_eq!(state(&entry(true, true, false, false)).0, "Waits for approval");
         assert_eq!(state(&entry(true, true, true, false)).0, "Ready");
     }
 

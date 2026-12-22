@@ -1256,7 +1256,9 @@ fn main() {
                         let url = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
                         url.update(cx, |i, cx| i.set_text("https://api.github.com/repos/acme/app/**", cx));
                         let more = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
-                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), busy: false, tried: false, error: None, rows: vec![("GET", url), ("POST", more)], picking: 0, ..Default::default() });
+                        let mut add = views::secrets::SecretAdd::default();
+                        (add.project, add.rows, add.focus) = (project.to_string(), vec![("GET", url), ("POST", more)], Some(cx.focus_handle()));
+                        shell.secret_add = Some(add);
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
                     }
                     // "secrets-none:<project>": the Secrets page of a project that lists none.
@@ -1444,6 +1446,64 @@ fn main() {
                     for _ in 0..2 {
                         let _ = window.update(cx, |shell, _, cx| shell.setup_review(cx));
                         cx.background_executor().timer(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+            // COOP_GUI_SECRETS runs a script on the Secrets page of a scratch project, steps split
+            // by ";": each is one press or typed field (see `Shell::secret_step`), "wait=<seconds>"
+            // waits, and "film=<seconds>" saves every frame that differs from the one before into
+            // COOP_GUI_FILM, named by the step it follows and the time since that step.
+            #[cfg(feature = "shots")]
+            if let Ok(script) = std::env::var("COOP_GUI_SECRETS") {
+                use std::hash::{Hash, Hasher};
+                let any: gpui::AnyWindowHandle = window.into();
+                let dir = std::env::var("COOP_GUI_FILM").unwrap_or_else(|_| "/tmp".into());
+                let (mut last, mut at, mut label) = (0u64, 0usize, String::from("start"));
+                for step in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                    let (name, value) = step.split_once('=').unwrap_or((step, ""));
+                    match name {
+                        "wait" => cx.background_executor().timer(Duration::from_secs_f32(value.parse().unwrap_or(1.))).await,
+                        "film" => {
+                            let begun = std::time::Instant::now();
+                            let long = Duration::from_secs_f32(value.parse().unwrap_or(3.));
+                            let mut tiles: Vec<image::RgbaImage> = Vec::new();
+                            while begun.elapsed() < long {
+                                let frame = cx.update_window(any, |_, window, cx| {
+                                    window.draw(cx).clear(cx);
+                                    capture(window)
+                                });
+                                if let Ok(Ok(image)) = frame {
+                                    let mut hash = std::collections::hash_map::DefaultHasher::new();
+                                    image.as_raw().hash(&mut hash);
+                                    let hash = hash.finish();
+                                    if hash != last {
+                                        last = hash;
+                                        let small = image::imageops::resize(&image, image.width() / 2, image.height() / 2, image::imageops::FilterType::Triangle);
+                                        let path = format!("{dir}/{at:02}-{label}-{:05}.png", begun.elapsed().as_millis());
+                                        let _ = small.save(&path);
+                                        tiles.push(small);
+                                        let trace = window.update(cx, |shell, _, _| shell.secret_trace()).unwrap_or_default();
+                                        eprintln!("frame {path} {trace}");
+                                    }
+                                }
+                                cx.background_executor().timer(Duration::from_millis(40)).await;
+                            }
+                            // Every frame of this film side by side, in order, two to a row.
+                            if tiles.len() > 1 {
+                                let (w, h) = (tiles[0].width(), tiles[0].height());
+                                let mut sheet = image::RgbaImage::from_pixel(w * 2 + 8, (h + 8) * tiles.len().div_ceil(2) as u32, image::Rgba([90, 90, 90, 255]));
+                                for (i, tile) in tiles.iter().enumerate() {
+                                    image::imageops::replace(&mut sheet, tile, ((i % 2) as u32 * (w + 8)) as i64, ((i / 2) as u32 * (h + 8)) as i64);
+                                }
+                                let _ = sheet.save(format!("{dir}/sheet-{at:02}-{label}.png"));
+                            }
+                        }
+                        _ => {
+                            at += 1;
+                            label = name.to_string();
+                            eprintln!("step {at} {step}");
+                            let _ = window.update(cx, |shell, window, cx| shell.secret_step(name, value, window, cx));
+                        }
                     }
                 }
             }

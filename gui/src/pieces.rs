@@ -1252,6 +1252,11 @@ fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Co
 /// for the account, speed and effort. Each opens a menu above it.
 /// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
 /// 1 the drawer's, 2 a fork's, 3 a selection's, 4 an automatic review's.
+/// A server's model menu gets a search field once it lists more than this many.
+const MODEL_SEARCH_FROM: usize = 10;
+/// The most rows a model menu draws at once: the search narrows a longer list.
+const MODEL_ROWS_MOST: usize = 200;
+
 pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
     let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
     // The agents a run can start with: the ones that have an account signed in here.
@@ -1266,10 +1271,23 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     // This row's own picks: another row's are not shown here.
     let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
     let preset = shell.is_preset(&dir, &target);
-    let accounts: Vec<&Account> =
-        w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
     let empty = ModelList::default();
-    let models = shell.models.get(&target).unwrap_or(&empty);
+    let base = shell.models.get(&target).unwrap_or(&empty);
+    // An account bound to another server, such as OpenRouter, reads as a provider of its own:
+    // its row in the agent menu, its own models, and no other account beside it.
+    let server = base.server(run_account.as_deref()).filter(|_| !preset);
+    let server_list = server.map(|s| s.list());
+    let models = server_list.as_ref().unwrap_or(base);
+    let accounts: Vec<&Account> = (w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()))
+        .filter(|a| match server {
+            Some(server) => a.name == server.account,
+            None => base.server(Some(a.name.as_str())).is_none(),
+        })
+        .collect();
+    // Every server account of a signed-in agent, as "<agent>@<account>" with its name in the menu.
+    let servers: Vec<(String, String)> = (agents.iter().filter(|a| signed_in.contains(a)))
+        .flat_map(|agent| shell.models.get(agent).into_iter().flat_map(move |m| m.servers.iter().map(move |s| (format!("{agent}@{}", s.account), s.label()))))
+        .collect();
     let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
     // Automatic review and the drawer both use the project's live ACP session.
     let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
@@ -1281,8 +1299,14 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-agent", on("agent"))
-                .child(if preset { icon(Glyph::Preset, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
-                .child(target.clone())
+                .child(if preset {
+                    icon(Glyph::Preset, theme::ICON_SM, theme::text())
+                } else if server.is_some() {
+                    icon(Glyph::Network, theme::ICON_SM, theme::text())
+                } else {
+                    agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text())
+                })
+                .child(server.map_or_else(|| target.clone(), |s| s.label()))
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
@@ -1315,12 +1339,22 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 Some(agent_icon(a, RunKind::Run, theme::ICON_SM, theme::text()).into_any_element()),
                                 a.clone(),
                                 None,
-                                *a == target,
+                                *a == target && server.is_none(),
                             )
                             .on_click({
                                 let value: Option<String> = Some(a.clone());
                                 cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
                             })
+                        }))
+                        .children(servers.iter().enumerate().map(|(i, (value, label))| {
+                            let (agent, account) = value.split_once('@').unwrap_or_default();
+                            let on = server.is_some_and(|s| s.account == account) && target == agent;
+                            menu_row(("agent-server", i), Some(icon(Glyph::Network, theme::ICON_SM, theme::text()).into_any_element()), label.clone(), None, on)
+                                .tooltip(tip(format!("Runs {} on the account {account}, with that server’s models.", crate::setup::agent_name(agent))))
+                                .on_click({
+                                    let value = Some(value.clone());
+                                    cx.listener(move |this, _, _, cx| this.pick_run("server", value.clone(), cx))
+                                })
                         }))
                         .when(!shell.run_presets.is_empty(), |d| {
                             d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(
@@ -1381,10 +1415,42 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
-                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "model", &dir, cx))
+                    let long = server.is_some_and(|s| s.models.len() > MODEL_SEARCH_FROM);
+                    cx.listener(move |this, _, window, cx| {
+                        this.toggle_picker(at, "model", &dir, cx);
+                        // A long list opens with its search field ready to type in.
+                        if long && this.run_menu == Some("model") {
+                            this.model_query.update(cx, |field, cx| field.set_text("", cx));
+                            let focus = this.model_query.read(cx).focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
+                    })
                 }),
         )
-        .when(on("model"), |d| {
+        .when_some(server.filter(|_| on("model")), |d, server| {
+            let query = shell.model_query.read(cx).text().trim().to_lowercase();
+            let long = server.models.len() > MODEL_SEARCH_FROM;
+            let found: Vec<&(String, String)> =
+                server.models.iter().filter(|(alias, id)| !long || query.split_whitespace().all(|q| alias.to_lowercase().contains(q) || id.to_lowercase().contains(q))).collect();
+            let none = found.is_empty();
+            d.child(
+                gpui::deferred(
+                    menu("menu-model", 340., cx)
+                        .max_h(px(420.))
+                        .child(menu_head("Model"))
+                        .when(long, |d| d.child(div().px(px(theme::SPACE_8)).pb(px(theme::SPACE_6)).child(crate::controls::text_field(&shell.model_query).type_base())))
+                        .child(menu_rows("server-model-rows").children(found.into_iter().take(MODEL_ROWS_MOST).enumerate().map(|(i, (alias, id))| {
+                            let value = Some(alias.clone());
+                            menu_row(("server-model", i), None, alias.clone(), None, run_model.as_deref() == Some(alias.as_str()))
+                                .tooltip(tip(id.clone()))
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
+                        })))
+                        .when(none, |d| d.child(div().px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("No model matches"))),
+                )
+                .with_priority(2),
+            )
+        })
+        .when(on("model") && server.is_none(), |d| {
             d.child(
                 gpui::deferred(
                     menu("menu-model", theme::MENU_PICKER, cx)

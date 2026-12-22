@@ -473,8 +473,13 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         })
 }
 
-/// The chart's legend. `secrets` adds the mark of a used secret, once there is one to show.
-pub fn legend(t: &Throughput, secrets: bool) -> Div {
+/// A short dashed line in a legend: the mark of a moment on the chart.
+fn dash(color: gpui::Hsla) -> AnyElement {
+    div().flex_none().w(px(12.)).h(px(0.)).border_t_2().border_dashed().border_color(color).into_any_element()
+}
+
+/// The chart's legend, with the marks of a blocked try and of a used secret.
+pub fn legend(t: &Throughput, _secrets: bool) -> Div {
     let (rx, tx) = t.now();
     // On a narrow card each part gives way: its words end in an ellipsis inside the card, and
     // hovering shows them whole.
@@ -490,8 +495,8 @@ pub fn legend(t: &Throughput, secrets: bool) -> Div {
         .gap(px(theme::SPACE_12))
         .min_w_0()
         .overflow_hidden()
-        .child(item(div().flex_none().size(px(theme::SPACE_6)).rounded_full().bg(theme::danger()).into_any_element(), "Blocked try".into()))
-        .when(secrets, |d| d.child(item(div().flex_none().size(px(theme::SPACE_6)).rounded_full().bg(theme::success()).into_any_element(), "Secret used".into())))
+        .child(item(dash(theme::danger()), "Blocked".into()))
+        .child(item(dash(theme::success()), "Secret used".into()))
         .child(item(icon(Glyph::Fetch, theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
         .child(item(icon(Glyph::Push, theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }

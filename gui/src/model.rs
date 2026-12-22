@@ -1891,6 +1891,8 @@ pub struct Account {
     pub facts: Vec<(String, String)>,
     pub estimate: Option<String>,
     pub command: Option<String>,
+    /// The inference server this account holds, by the name a target uses: `openrouter`, `lab`.
+    pub server: Option<String>,
 }
 
 /// What every page calls an account whose sign-in was lost: Accounts, Overview, Needs you and
@@ -6077,6 +6079,38 @@ pub struct ModelList {
     names: Vec<String>,
     /// The full ids coop offers under an alias, newest first: `opus` → its versions.
     versions: std::collections::HashMap<String, Vec<String>>,
+    /// The agent's accounts bound to another inference server, each with its own models.
+    pub servers: Vec<ModelServer>,
+}
+
+/// OpenRouter or a server the person runs. The menus show it as a provider of its own: it runs
+/// the agent it belongs to on the account that holds it, with its own models.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ModelServer {
+    /// What a target calls it: `openrouter`, `openrouter@work`, `lab`.
+    pub name: String,
+    pub account: String,
+    /// "openrouter", or "selfhosted" for a server the person named.
+    pub kind: String,
+    /// Each alias a target spells, with the server's own id of it.
+    pub models: Vec<(String, String)>,
+}
+
+impl ModelServer {
+    /// Its name in a menu, which is the name a target uses for it.
+    pub fn label(&self) -> String {
+        self.name.clone()
+    }
+
+    /// Its models as a list a picker reads. Nothing is configured: every row names a model.
+    pub fn list(&self) -> ModelList {
+        ModelList { names: self.models.iter().map(|(alias, _)| alias.clone()).collect(), ..Default::default() }
+    }
+
+    /// The model a run on it starts with when none is picked: a moving "latest" name when it has one.
+    pub fn first(&self) -> Option<String> {
+        self.models.iter().find(|(alias, _)| alias.ends_with("-latest")).or(self.models.first()).map(|(alias, _)| alias.clone())
+    }
 }
 
 impl ModelList {
@@ -6129,6 +6163,11 @@ impl ModelList {
         rows
     }
 
+    /// The server account of this name, when the account is bound to one.
+    pub fn server(&self, account: Option<&str>) -> Option<&ModelServer> {
+        self.servers.iter().find(|s| Some(s.account.as_str()) == account)
+    }
+
     pub fn label<'a>(&'a self, choice: Option<&'a str>) -> &'a str {
         choice.or(self.configured.as_deref()).unwrap_or("Auto")
     }
@@ -6164,13 +6203,25 @@ impl ModelList {
 /// The CLI can report a configured model even when the catalog is empty.
 pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, ModelList> {
     let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let valid = |s: &str| !s.is_empty() && !s.eq_ignore_ascii_case("default");
+    // The signed-in servers, each kept with the agent whose program runs it.
+    let servers: Vec<(String, ModelServer)> = (v.get("servers").and_then(|s| s.as_array()).into_iter().flatten())
+        .filter_map(|s| {
+            let ids = s.get("ids");
+            let models: Vec<(String, String)> = (s.get("models")?.as_array()?.iter().filter_map(|m| m.as_str()).filter(|m| valid(m)))
+                .map(|alias| (alias.to_owned(), ids.and_then(|ids| ids.get(alias)).and_then(|id| id.as_str()).unwrap_or(alias).to_owned()))
+                .collect();
+            let text = |key: &str| s.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+            let (name, account, agent) = (text("name"), text("account"), text("agent").to_lowercase());
+            (!models.is_empty() && !account.is_empty() && !name.is_empty() && !agent.is_empty()).then(|| (agent, ModelServer { name, account, kind: text("kind"), models }))
+        })
+        .collect();
     v.get("agents")
         .and_then(|a| a.as_array())
         .into_iter()
         .flatten()
         .filter_map(|a| {
             let name = a.get("agent")?.as_str()?.to_lowercase();
-            let valid = |s: &str| !s.is_empty() && !s.eq_ignore_ascii_case("default");
             let configured = a.get("default_model").and_then(|m| m.as_str()).map(str::trim).filter(|s| valid(s)).map(str::to_owned);
             let names = a
                 .get("models")
@@ -6188,7 +6239,8 @@ pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, ModelL
                 .flatten()
                 .map(|(alias, ids)| (alias.clone(), ids.as_array().into_iter().flatten().filter_map(|id| id.as_str()).filter(|s| valid(s)).map(str::to_owned).collect()))
                 .collect();
-            Some((name, ModelList { configured, names, versions }))
+            let servers = servers.iter().filter(|(agent, _)| *agent == name).map(|(_, server)| server.clone()).collect();
+            Some((name, ModelList { configured, names, versions, servers }))
         })
         .collect()
 }
@@ -7685,4 +7737,24 @@ mod log_entry_tests {
             ]
         );
     }
+}
+
+#[test]
+fn a_server_account_lists_its_own_models_and_starts_on_a_latest_name() {
+    let lists = parse_models_json(
+        r#"{"agents":[{"agent":"codex","models":["gpt-6"]},{"agent":"claude","models":["opus"]}],"servers":[
+            {"name":"openrouter","agent":"codex","account":"openrouter","kind":"openrouter","models":["claude-sonnet-latest","qwen"],"ids":{"claude-sonnet-latest":"~anthropic/claude-sonnet-latest","qwen":"a/qwen"}},
+            {"name":"openrouter@work","agent":"codex","account":"openrouter-work","kind":"openrouter","models":["qwen"]},
+            {"name":"lab","agent":"codex","account":"lab","kind":"selfhosted","models":["coder"]},
+            {"name":"empty","agent":"codex","account":"empty","kind":"selfhosted","models":[]}]}"#,
+    );
+    let codex = &lists["codex"];
+    assert!(lists["claude"].servers.is_empty());
+    assert_eq!(codex.servers.iter().map(|s| s.label()).collect::<Vec<_>>(), ["openrouter", "openrouter@work", "lab"]);
+    let server = codex.server(Some("openrouter")).unwrap();
+    assert_eq!(server.models[1], ("qwen".to_string(), "a/qwen".to_string()));
+    assert_eq!(server.first().as_deref(), Some("claude-sonnet-latest"));
+    assert_eq!(server.list().choices().collect::<Vec<_>>(), [Some("claude-sonnet-latest"), Some("qwen")]);
+    assert_eq!(codex.server(Some("lab")).unwrap().models[0], ("coder".to_string(), "coder".to_string()));
+    assert!(codex.server(Some("work")).is_none() && codex.server(None).is_none());
 }

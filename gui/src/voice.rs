@@ -241,6 +241,11 @@ impl Shell {
             3 => self.auto_review_open.then(|| (self.review_ask.clone(), "review-ask".to_string())),
             4 => (self.run_menu == Some("review")).then(|| (self.review_note.clone(), "review-note".to_string())),
             5..=7 => self.creating.then(|| (self.create_inputs[slot as usize - 4].clone(), format!("create-{slot}"))),
+            // A comment on lines of a diff.
+            8 => Some((self.comment_input.clone(), "comment".to_string())),
+            // A commit message, and a pull request's summary, while their forms are open.
+            9 => self.checkout.as_ref().map(|r| (r.message().clone(), "commit-message".to_string())),
+            10 => self.pull_request.as_ref().map(|f| (f.summary.clone(), "pr-summary".to_string())),
             _ => None,
         }
     }

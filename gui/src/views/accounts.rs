@@ -102,12 +102,11 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .child(div().min_w_0().type_md().text_color(theme::text()).clipped(format!(
-                            "{}@{}",
-                            provider.to_lowercase(),
-                            a.name
-                        )))
-                        .when(a.default, |d| d.child(tag("default")))
+                        .child(div().min_w_0().type_md().text_color(theme::text()).clipped(match &a.server {
+                            Some(server) => server.clone(),
+                            None => format!("{}@{}", provider.to_lowercase(), a.name),
+                        }))
+                        .when(a.default && a.server.is_none(), |d| d.child(tag("default")))
                         .child(div().flex_1())
                         // A signed-out account says so once, in the notice that holds its Sign in.
                         .when(a.ok, |d| d.child(status("Signed in", theme::success()))),
@@ -139,7 +138,10 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     })))
                 })
                 .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
-                    d.child(div().type_base().text_color(theme::muted()).child("No limits reported for this account."))
+                    d.child(div().type_base().text_color(theme::muted()).child(match a.server {
+                        Some(_) => "Used only when you pick it. Its limits are the server’s own.",
+                        None => "No limits reported for this account.",
+                    }))
                 })
                 .when(!a.ok, |d| {
                     d.child(
@@ -315,7 +317,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let content = f32::from(window.viewport_size().width) - RAIL - 56.;
     let columns = (((content + 16.) / (340. + 16.)) as usize).clamp(1, 3);
     let sections = listed.into_iter().enumerate().map(|(ix, (agent, name, p))| {
-        let accounts: &[Account] = p.map(|p| p.accounts.as_slice()).unwrap_or_default();
+        // A server's account is listed under the servers, by the server's name.
+        let own: Vec<Account> = p.map(|p| p.accounts.iter().filter(|a| a.server.is_none()).cloned().collect()).unwrap_or_default();
+        let accounts: &[Account] = &own;
         let adding = shell.adding_account.as_deref() == Some(agent.as_str());
         let lit = if accounts.is_empty() { theme::muted() } else { theme::text() };
         let head = div()
@@ -396,8 +400,114 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .gap(px(theme::SPACE_24))
         .child(summary)
         .children(sections)
+        .child(servers(shell, w, columns, cx))
         .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("accounts"))
+}
+
+/// The other inference servers: OpenRouter, or any server that speaks the OpenAI API. Both buttons
+/// run `coop login` in a tab, where coop asks for the key at a prompt that shows none of it.
+fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) -> Div {
+    // The signed-in servers, each a card under its own name.
+    let held: Vec<(String, &Account)> =
+        w.providers.iter().flat_map(|p| p.accounts.iter().filter(|a| a.server.is_some()).map(move |a| (p.name.clone(), a))).collect();
+    let cards = held.chunks(columns).enumerate().map(|(row, cards)| {
+        div()
+            .flex()
+            .items_stretch()
+            .gap(px(theme::SPACE_16))
+            .children(cards.iter().enumerate().map(|(i, (provider, a))| account(&format!("server-{provider}"), a, row * columns + i, false, cx)))
+            .children((cards.len()..columns).map(|_| div().flex_1()))
+    });
+    let cards: Vec<Div> = cards.collect();
+    let head = div()
+        .h(px(30.))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .child(
+            div()
+                .size(px(28.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme::RADIUS_6))
+                .bg(theme::fill_control())
+                .child(icon(Glyph::Network, theme::ICON_MD, theme::muted())),
+        )
+        .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Other servers"))
+        .child(div().flex_1())
+        .child(
+            button("server-openrouter", "Add OpenRouter", false)
+                .tooltip(tip("Runs any OpenRouter model with your own key.\nRuns  coop login openrouter  in a tab below, which asks for the key."))
+                .on_click(cx.listener(|this, _, _, cx| this.sign_in("openrouter", cx))),
+        )
+        .when(!shell.adding_server, |d| {
+            d.child(
+                button("server-other", "Add a server", false)
+                    .tooltip(tip("Runs Codex on any server that speaks the OpenAI API, such as one on this computer."))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.adding_server = true;
+                        this.adding_account = None;
+                        this.server_name.update(cx, |i, cx| i.set_text("", cx));
+                        this.server_url.update(cx, |i, cx| i.set_text("", cx));
+                        let focus = this.server_name.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                        cx.notify();
+                    })),
+            )
+        });
+    let caption = |text: &'static str| div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
+    let field = |text: &'static str, input: &gpui::Entity<crate::input::TextInput>| {
+        div().flex().flex_col().gap(px(theme::SPACE_6)).child(caption(text)).child(crate::controls::text_field(input).h(px(32.)).type_base())
+    };
+    let form = shell.adding_server.then(|| {
+        panel()
+            .w(px(460.))
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .p(px(theme::SPACE_16))
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_16))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme::SPACE_4))
+                            .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Add a server"))
+                            .child(div().type_base().text_color(theme::muted()).child("Any server that speaks the OpenAI API. Codex runs on it.")),
+                    )
+                    .child(field("Name", &shell.server_name))
+                    .child(field("Address", &shell.server_url))
+                    .child(div().type_sm().text_color(theme::muted()).child("co:op asks for its key in a tab below and keeps it on this Mac. Leave the answer empty when it needs none.")),
+            )
+            .child(
+                div()
+                    .px(px(theme::SPACE_16))
+                    .py(px(theme::SPACE_12))
+                    .border_t_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(theme::SPACE_8))
+                    .child(button("server-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                        this.adding_server = false;
+                        cx.notify();
+                    })))
+                    .child(
+                        button("server-go", "Sign in", true)
+                            .tooltip(tip("Runs  coop login <name> <address>  in a tab below."))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_server(cx))),
+                    ),
+            )
+    });
+    div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).children(form).children(cards)
 }
 
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.
@@ -416,6 +526,7 @@ impl Shell {
     /// Asks for the name of one more account of an agent.
     pub fn name_account(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.adding_account = Some(agent.to_string());
+        self.adding_server = false;
         self.account_name.update(cx, |i, cx| i.set_text("", cx));
         let focus = self.account_name.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -434,6 +545,22 @@ impl Shell {
         }
         self.adding_account = None;
         self.sign_in(&format!("{agent}@{name}"), cx);
+    }
+
+    /// Signs in to the server the form names: `coop login <name> <url>`.
+    /// coop checks the address itself and says in the tab why it refuses one.
+    pub fn add_server(&mut self, cx: &mut Context<Self>) {
+        let name = self.server_name.read(cx).text().trim().to_string();
+        let url = self.server_url.read(cx).text().trim().to_string();
+        if name.is_empty() || !account_name_ok(&name) {
+            return self.warn("Give the server a name of letters, digits, - and _, such as lab.", cx);
+        }
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return self.warn("Give the server’s address, such as https://llm.example.com/v1.", cx);
+        }
+        self.adding_server = false;
+        let home = std::env::var("HOME").unwrap_or_default();
+        self.sign_in_with(&name, &[url], &home, cx);
     }
 }
 

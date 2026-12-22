@@ -131,7 +131,11 @@ impl Shell {
 
     /// Runs one branch command in the project's checkout and says how it ended.
     pub fn run_branch(&mut self, project: &str, op: BranchOp, cx: &mut Context<Self>) {
-        self.run_menu = None;
+        // A delete leaves the menu open: a person tidying branches removes several in a row.
+        let deletes = matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_));
+        if !deletes {
+            self.run_menu = None;
+        }
         self.branch_delete = None;
         let hold = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -153,6 +157,7 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         self.branch_busy = Some(project.to_string());
+        let began = std::time::Instant::now();
         cx.notify();
         let shared = self.live.clone();
         let project = project.to_string();
@@ -186,13 +191,22 @@ impl Shell {
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
                 this.branch_busy = None;
-                this.branch_list = None;
+                if deletes && this.run_menu == Some("branches") {
+                    // The open menu loses the row at once, then reads the branches again.
+                    if let (Ok(()), Some((_, list))) = (&result, this.branch_list.as_mut()) {
+                        list.retain(|b| b != op.name());
+                    }
+                    this.read_branches(&project, cx);
+                } else {
+                    this.branch_list = None;
+                }
                 match result {
                     Ok(()) => {
                         // The conflict note was about the branch the checkout has left.
                         if !matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_)) {
                             this.branch_conflicts.remove(&project);
                         }
+                        crate::diagnostics::note(&dir, op.command(), began.elapsed().as_secs_f64(), "Finished");
                         this.say(done_words(&op), cx)
                     }
                     Err(all) => this.say_failed(op.command(), failed_words(&op, &all), &dir, &all, cx),
@@ -219,7 +233,11 @@ impl Shell {
                 }
             });
         }
-        self.branch_list = None;
+        if matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_)) && self.run_menu == Some("branches") {
+            self.branch_list = Some((project.to_string(), list.clone()));
+        } else {
+            self.branch_list = None;
+        }
         self.say(format!("Simulated: {}", done_words(&op)), cx);
     }
 }
