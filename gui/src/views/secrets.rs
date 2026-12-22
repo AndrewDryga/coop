@@ -1804,8 +1804,8 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
             None => format!("Takes {} out of {}.", n.name, files(n.listed.len())),
         };
         vec![
-            ButtonSize::LARGE
-                .button("secret-remove", if n.listed.len() > 1 { "Delete everywhere" } else { "Delete it" }, false)
+            // The armed button deletes: the keyboard that armed it does not stay on it.
+            crate::controls::destroys(ButtonSize::LARGE.button("secret-remove", if n.listed.len() > 1 { "Delete everywhere" } else { "Delete it" }, false), "secret-remove")
                 .text_color(theme::danger())
                 .tooltip(tip(&why))
                 .on_click(cx.listener(move |this, _, _, cx| {

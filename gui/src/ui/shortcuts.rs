@@ -111,6 +111,8 @@ impl Shell {
     /// Only a request's first question: a question that appears after a yes, such as whether to
     /// trust a server's keys, is answered with its button, so a quick second press says nothing to it.
     pub fn send_or_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Every press is recorded, so the repeat of a held key is known wherever the first went.
+        let fresh = self.fresh_press("enter");
         if self.sheet.is_some() || self.lightbox.is_some() {
             return;
         }
@@ -129,7 +131,7 @@ impl Shell {
         // Nor by a held key repeating, nor on a request that only just appeared, nor within a
         // second of a field having the keyboard: that press was meant as "send".
         let at = crate::model::now();
-        if !self.fresh_press("enter") || at - self.request_seen.1 < crate::ui::GUARD_REST || at - self.field_at < 1. {
+        if !fresh || at - self.request_seen.1 < crate::ui::GUARD_REST || at - self.field_at < 1. {
             return;
         }
         let first = |r: &crate::approve::Review| r.question.is_some() && r.answered.is_empty() && r.done.is_none();

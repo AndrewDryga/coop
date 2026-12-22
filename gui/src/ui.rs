@@ -2809,7 +2809,14 @@ impl Shell {
         let fresh = self.fresh_press("tab");
         self.move_focus(forward, window, cx);
         if let Some(at) = window.focused(cx).filter(crate::controls::guarded) {
-            let wrapped = before.is_some() && first == before;
+            // Backward, the keyboard lands on such a button only from the Tab stop right after
+            // it: not round from the first stop, and not from a panel or from nowhere.
+            let wrapped = !forward && (first == before || {
+                window.focus_next(cx);
+                let after = window.focused(cx);
+                window.focus(&at, cx);
+                after != before
+            });
             // Only a person's own fresh Tab puts the keyboard on such a button: a held key stops short.
             if !fresh || wrapped {
                 match &before {
@@ -2878,9 +2885,11 @@ impl Shell {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         std::mem::discriminant(&self.page).hash(&mut h);
         self.approval.hash(&mut h);
+        (&self.scope.project, &self.scope.run).hash(&mut h);
         for review in [self.approve.as_ref().map(|s| s.review()), self.start_review.as_ref().map(|s| s.review())].into_iter().flatten() {
-            (&review.question, review.answered.len(), review.loaded, review.settled).hash(&mut h);
+            (&review.question, review.answered.len(), review.loaded, review.settled, review.parts.len(), review.settings.is_some(), review.done).hash(&mut h);
         }
+        (self.toast_confirm, self.secret_remove.is_some(), self.branch_delete.is_some()).hash(&mut h);
         self.fork_ask.as_ref().map(|ask| (&ask.digest, ask.busy)).hash(&mut h);
         self.confirm_was_open.hash(&mut h);
         h.finish()
@@ -8347,7 +8356,7 @@ impl Shell {
         col = col.child(
             title("Tasks").child(div().flex_1()).when(todo > 0 && looping.is_none(), |d| {
                 d.child(
-                    button("agent-side-start", "Start", true)
+                    crate::controls::destroys(button("agent-side-start", "Start", true), "agent-side-start")
                         .tooltip(tip("One loop works the tasks in Todo one at a time."))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name_q, cx))),
                 )
@@ -12874,8 +12883,11 @@ impl Render for Shell {
                                 |d, fix| {
                                     let label =
                                         if fix.force.is_some() && self.toast_confirm { "Press again to close" } else { fix.label };
+                                    let it = ButtonSize::SMALL.button("toast-fix", label, true);
+                                    // Armed, its next press closes a task whatever its checks say.
+                                    let it = if fix.force.is_some() && self.toast_confirm { crate::controls::destroys(it, "toast-fix") } else { it };
                                     d.child(
-                                        ButtonSize::SMALL.button("toast-fix", label, true)
+                                        it
                                             .flex_none()
                                             .when(fix.dir != fix.origin, |d| d.tooltip(tip(format!("Runs in {}", fix.dir))))
                                             .on_click(cx.listener(move |this, _, _, cx| match &fix.force {
@@ -14287,7 +14299,7 @@ pub fn need_row_in(
                     .child({
                         let it = button(("need-act", ix), label, lead);
                         // A build runs the project's own Dockerfile: a start nothing takes back.
-                        let it = if builds { crate::controls::grants(it, format!("need-act:{ix}")) } else { it };
+                        let it = if builds { crate::controls::grants(it, format!("need-act:{}:{}", n.project, n.title)) } else { it };
                         crate::controls::probe(it, || format!("need act {}", n.title)).tooltip(tip(does)).on_click(act)
                     })
                     // Inside the button's cell, so a group's row keeps the time column of the others.

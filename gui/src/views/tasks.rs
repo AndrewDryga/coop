@@ -3552,7 +3552,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
                 .child(div().flex_none().type_sm().child(state)),
             None => {
                 let project = name.to_string();
-                crate::controls::destroys(menu_row(("queue-project", i), None, project.clone(), None, false), format!("queue-project:{i}"))
+                crate::controls::destroys(menu_row(("queue-project", i), None, project.clone(), None, false), format!("queue-project:{project}"))
                     .tooltip(tip(format!("Agents work the Todo tasks of {project} one after another.")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         (this.run_menu, this.menu_return) = (None, None);
@@ -4488,7 +4488,7 @@ fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> 
             Some(console) => button("host-build", "Show the build", false)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
             None if b.refused => idle_button("host-build", "Build the box", "Fix the refused build files first."),
-            None => button("host-build", "Build the box", false)
+            None => crate::controls::grants(button("host-build", "Build the box", false), "host-build")
                 .tooltip(tip(format!("Runs  {}  in a console.", shell_line(&b.command))))
                 .on_click(cx.listener(move |this, _, _, cx| this.build_box(&name, &command, cx))),
         };

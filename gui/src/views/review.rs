@@ -3631,7 +3631,7 @@ fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::De
             cx.notify();
         })))
         .child(
-            crate::controls::probe(ButtonSize::SMALL.danger("branch-delete-go", "Delete"), || "branch delete go")
+            crate::controls::probe(crate::controls::destroys(ButtonSize::SMALL.danger("branch-delete-go", "Delete"), "branch-delete-go"), || "branch delete go")
                 .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, crate::git::BranchOp::Destroy(gone.clone()), cx))),
         )
 }

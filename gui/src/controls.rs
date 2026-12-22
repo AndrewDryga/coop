@@ -243,14 +243,15 @@ pub fn strips_frame(mut make: impl FnMut() -> gpui::FocusHandle) {
             spare.push(make());
         }
     });
-    GUARDED.with_borrow_mut(|g| g.clear());
+    // Handles of buttons the last frame did not draw are let go once there are many.
+    let drawn = GUARDED.with_borrow_mut(std::mem::take);
     GUARD_HANDLES.with_borrow_mut(|h| {
-        if h.len() > 256 {
-            h.clear();
+        if h.len() > 64 {
+            h.retain(|_, handle| drawn.contains(handle));
         }
     });
     GUARD_SPARE.with_borrow_mut(|spare| {
-        while spare.len() < 8 {
+        while spare.len() < 32 {
             spare.push(make());
         }
     });
@@ -2225,9 +2226,20 @@ mod guard_tests {
         let sources = [
             ("views/network.rs", include_str!("views/network.rs")),
             ("views/tasks.rs", include_str!("views/tasks.rs")),
+            ("views/review.rs", include_str!("views/review.rs")),
+            ("views/secrets.rs", include_str!("views/secrets.rs")),
             ("ui.rs", include_str!("ui.rs")),
         ];
-        let handlers = ["answer_review_click(e, true", "answer_services_click(e, true", "approve_in_console(&project", "answer_fork_ask("];
+        let handlers = [
+            "answer_review_click(e, true",
+            "answer_services_click(e, true",
+            "approve_in_console(&project",
+            "answer_fork_ask(",
+            "this.build_box(",
+            "this.run_queue(",
+            "BranchOp::Destroy(",
+            "this.delete_secret(",
+        ];
         let mut seen = 0;
         for (file, text) in sources {
             let lines: Vec<&str> = text.lines().collect();
@@ -2237,8 +2249,12 @@ mod guard_tests {
                 }
                 seen += 1;
                 // The button is built on this line or on the few before it.
-                let built = lines[i.saturating_sub(4)..=i].join("\n");
-                assert!(built.contains("controls::grants("), "{file}:{}: an approval handler on a control not built with grants", i + 1);
+                let built = lines[i.saturating_sub(16)..=i].join("\n");
+                assert!(
+                    built.contains("controls::grants(") || built.contains("controls::destroys(") || built.contains("guard_mark("),
+                    "{file}:{}: a handler that grants or destroys on a control not built with grants or destroys",
+                    i + 1
+                );
             }
         }
         assert!(seen >= 5, "the approval handlers this test knows were not found: {seen}");
