@@ -60,6 +60,11 @@ fn next<'a>(options: &Value, wanted: &Target<'a>) -> Result<Option<(&'static str
         if let Some(value) = value
             && current(options, key) != Some(value)
         {
+            // An effort the session's model does not take is not a failed switch: the session
+            // keeps the level it runs at, which its menu shows. A model it lacks still is one.
+            if key == effort && !offered(options, key, value) {
+                continue;
+            }
             return offered(options, key, value).then_some(Some((key, value))).ok_or(());
         }
     }
@@ -263,6 +268,26 @@ mod tests {
         toolbar[3]["currentValue"] = json!("high");
         assert_eq!(next(&toolbar, &goal), Ok(None));
         toolbar[1]["currentValue"] = json!("personal");
+        assert!(next(&toolbar, &goal).is_err());
+    }
+
+    #[test]
+    fn an_effort_the_session_does_not_offer_is_no_failed_switch() {
+        // A model on another server offers three levels; the target was picked with a fourth.
+        let argv = ["coop", "acp", "--label", "Super Agent", "codex:glm-latest/xhigh@openrouter"].map(String::from);
+        let goal = target(&argv).unwrap();
+        let mut toolbar = json!([
+            {"id":"coop_provider","currentValue":"codex","options":[{"value":"codex"}]},
+            {"id":"coop_account","currentValue":"openrouter"},
+            {"id":"model","currentValue":"deepseek-flash-latest","options":[{"value":"glm-latest"}]},
+            {"id":"reasoning_effort","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}
+        ]);
+        assert_eq!(next(&toolbar, &goal), Ok(Some(("model", "glm-latest"))));
+        toolbar[2]["currentValue"] = json!("glm-latest");
+        assert_eq!(next(&toolbar, &goal), Ok(None));
+        // A model it lacks is still refused.
+        toolbar[2]["currentValue"] = json!("other");
+        toolbar[2]["options"] = json!([{"value":"other"}]);
         assert!(next(&toolbar, &goal).is_err());
     }
 }

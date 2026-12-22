@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: changing the model of a session on a server such as OpenRouter no longer fails with "Agent settings were not confirmed" and restarts the agent. It failed when the chosen effort was one the model does not take; the session now keeps the level it runs at, and the effort menu for a server offers only low, medium and high.
 - Desktop: dictation starts and stops sooner. Holding Option starts it after a quarter of a second, the microphone counts as on as soon as it runs, the first dictation no longer waits for the recognizer to load, and the icon is idle again the moment you stop. Diagnostics lists how long the microphone took to turn on.
 - Desktop: a selection dragged out of one paragraph of an agent's answer goes on into the paragraphs, headings and lists beside it, and Copy takes all of it.
 - Desktop: Control-] and Control-[ step through the views of the Tasks page. Escape closes the new task form and keeps what was typed as a draft.

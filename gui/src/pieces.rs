@@ -1353,6 +1353,11 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     // This row's own picks: another row's are not shown here.
     let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
     let preset = shell.is_preset(&dir, &target);
+    let empty = ModelList::default();
+    let base = shell.models.get(&target).unwrap_or(&empty);
+    // An account bound to another server, such as OpenRouter, reads as a provider of its own:
+    // its row in the agent menu, its own models, and no other account beside it.
+    let server = base.server(run_account.as_deref()).filter(|_| !preset);
     // A session open on this target says which effort levels its model takes and which is in use,
     // so the menu never offers one the model refuses. Before any session: every level coop knows.
     let (efforts, effort_now) = {
@@ -1361,14 +1366,11 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         let live = threads.filter(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec)).find_map(|t| t.efforts());
         match live {
             Some((levels, now)) => (levels, now.or(run_effort.clone())),
+            // A model on another server takes these three: a session asked for more runs at medium.
+            None if server.is_some() => (["low", "medium", "high"].map(String::from).to_vec(), run_effort.clone()),
             None => (["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec(), run_effort.clone()),
         }
     };
-    let empty = ModelList::default();
-    let base = shell.models.get(&target).unwrap_or(&empty);
-    // An account bound to another server, such as OpenRouter, reads as a provider of its own:
-    // its row in the agent menu, its own models, and no other account beside it.
-    let server = base.server(run_account.as_deref()).filter(|_| !preset);
     let server_list = server.map(|s| s.list());
     let models = server_list.as_ref().unwrap_or(base);
     let accounts: Vec<&Account> = (w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()))
