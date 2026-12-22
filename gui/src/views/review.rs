@@ -1489,6 +1489,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let folds_changed = shell.diff_folds.replace(folds) != folds;
     if shell.diff_shape.replace(shape) != shape {
         shell.line_at.set(None);
+        shell.line_from.set(None);
         reset_diff(&state, items.len(), headers.len());
         shell.diff_anchor.set(None);
         shell.thread_at.set(0);
@@ -1554,11 +1555,15 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         .key_context("Diff")
         // A menu opened over the diff takes the arrows while it is open.
         .on_action(cx.listener(|this, _: &crate::LineUp, window, cx| {
-            if this.run_menu.is_some() { this.arrow(-1, window, cx) } else { this.step_line(-1, cx) }
+            if this.run_menu.is_some() { this.arrow(-1, window, cx) } else { this.step_line(-1, false, cx) }
         }))
         .on_action(cx.listener(|this, _: &crate::LineDown, window, cx| {
-            if this.run_menu.is_some() { this.arrow(1, window, cx) } else { this.step_line(1, cx) }
+            if this.run_menu.is_some() { this.arrow(1, window, cx) } else { this.step_line(1, false, cx) }
         }))
+        // Shift with an arrow keeps where the selection began and moves its other end.
+        .on_action(cx.listener(|this, _: &crate::LineUpMore, _, cx| this.step_line(-1, true, cx)))
+        .on_action(cx.listener(|this, _: &crate::LineDownMore, _, cx| this.step_line(1, true, cx)))
+        .on_action(cx.listener(|this, _: &crate::LineCopy, _, cx| this.copy_lines(cx)))
         .on_action(cx.listener(|this, _: &crate::LineComment, window, cx| this.comment_line(window, cx)))
         .flex_1()
         .min_h_0()
@@ -2169,6 +2174,7 @@ fn console<'a>(
         .line_height(px(theme::LINE_MD)) // looser: log output reads line by line
         .child(shell.output(id, lines.into_iter().skip(skip), total, source, cx))
         .scrolled(scroll);
+    let area = scroll.keyed(area, &shell.scroll_stop(id, cx), shell.output_field(id), cx);
     div().flex_1().min_h_0().relative().flex().flex_col().child(area).children(scroll.log_arrows(1, total, cx))
 }
 
@@ -7004,29 +7010,62 @@ impl Shell {
         })
     }
 
-    /// Up and Down in the focused diff.
-    pub fn step_line(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// Up and Down in the focused diff. With `more` (Shift held) the line the keyboard was on
+    /// stays selected and the selection grows or shrinks, within lines that follow each other.
+    pub fn step_line(&mut self, by: isize, more: bool, cx: &mut Context<Self>) {
         let layout = self.diff_layout.borrow();
         let Some(lines) = layout.as_ref().map(|l| &l.lines) else { return };
         let Some(at) = self.line_cursor().and_then(|row| lines.binary_search(&row).ok()) else { return };
         // The first press shows where the keyboard is; the next ones move.
         let to = if self.line_at.get().is_none() { at } else { (at as isize + by).clamp(0, lines.len() as isize - 1) as usize };
-        self.line_at.set(Some(lines[to]));
-        self.line_reveal.set(Some(lines[to]));
+        let mut row = lines[to];
+        if more {
+            let anchor = self.line_from.get().unwrap_or(lines[at]);
+            // A comment covers lines that follow each other: the selection stops at a hunk's edge.
+            if let Some(rows) = self.open_rows() {
+                let (first, last) = span(&rows, anchor, row);
+                row = if row < anchor { first } else { last };
+            }
+            self.line_from.set(Some(anchor));
+        } else {
+            self.line_from.set(None);
+        }
+        self.line_at.set(Some(row));
+        self.line_reveal.set(Some(row));
         cx.notify();
     }
 
-    /// Return in the focused diff: a comment on the line the keyboard is on.
+    /// The lines chosen by keyboard in the open diff: the selection, else the line the keyboard is on.
+    pub fn chosen_lines(&self) -> Option<(usize, usize)> {
+        let at = self.line_cursor()?;
+        let from = self.line_from.get().unwrap_or(at);
+        Some((from.min(at), from.max(at)))
+    }
+
+    /// Return in the focused diff: a comment on the selected lines, or on the line the keyboard is on.
     pub fn comment_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(row) = self.line_cursor() {
-            self.line_at.set(Some(row));
-            self.comment_span(row, row, window, cx);
+        if let Some((first, last)) = self.chosen_lines() {
+            self.line_at.set(Some(last));
+            self.line_from.set(None);
+            self.comment_span(first, last, window, cx);
         }
+    }
+
+    /// Command-C in the focused diff: the chosen lines as the file has them, without the diff's marks.
+    pub fn copy_lines(&mut self, cx: &mut Context<Self>) {
+        let (Some((first, last)), Some(rows)) = (self.chosen_lines(), self.open_rows()) else { return };
+        let Some(text) = lines_text(&rows, first, last) else { return };
+        let n = text.lines().count().max(1);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.say(format!("Copied {n} {}", if n == 1 { "line" } else { "lines" }), cx);
     }
 
     pub fn marked_rows(&self) -> Option<(usize, usize)> {
         if let (Some((anchor, to)), Some(rows)) = (self.selecting, self.open_rows()) {
             return Some(span(&rows, anchor, to));
+        }
+        if let (Some(from), Some(at)) = (self.line_from.get(), self.line_at.get()) {
+            return Some((from.min(at), from.max(at)));
         }
         self.composing.map(|last| (self.compose_from.unwrap_or(last), last))
     }
@@ -8830,6 +8869,14 @@ impl Shell {
     }
 }
 
+/// The text of the diff's rows `first` to `last`: the code lines only, one per line, as the file
+/// has them. `None` when none of the rows is a code line.
+pub fn lines_text(rows: &[DiffRow], first: usize, last: usize) -> Option<String> {
+    let code = rows.get(first..=last.min(rows.len().saturating_sub(1)))?.iter().filter(|r| matches!(r.kind, RowKind::Add | RowKind::Del | RowKind::Context));
+    let lines: Vec<&str> = code.map(|r| r.text.as_str()).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 #[cfg(test)]
 mod shipped_tests {
     use super::*;
@@ -9595,4 +9642,25 @@ mod layout_tests {
     }
 
 
+}
+
+#[cfg(test)]
+mod line_copy_tests {
+    use super::*;
+
+    fn row(kind: RowKind, text: &str) -> DiffRow {
+        DiffRow { kind, text: text.into(), old: None, new: None, counts: (0, 0), detail: None }
+    }
+
+    /// The copied text is the code as the file has it: no file or hunk rows, no diff marks.
+    #[test]
+    fn copied_lines_are_the_code_lines_only() {
+        let rows = [row(RowKind::Hunk, "@@ -1 +1,2 @@"), row(RowKind::Del, "old"), row(RowKind::Add, "new"), row(RowKind::Context, "  kept")];
+        assert_eq!(lines_text(&rows, 1, 3).as_deref(), Some("old\nnew\n  kept"));
+        assert_eq!(lines_text(&rows, 2, 2).as_deref(), Some("new"));
+        // A row that is no code line gives nothing, and a range past the end stops at the end.
+        assert_eq!(lines_text(&rows, 0, 0), None);
+        assert_eq!(lines_text(&rows, 3, 9).as_deref(), Some("  kept"));
+        assert_eq!(lines_text(&rows, 9, 9), None);
+    }
 }

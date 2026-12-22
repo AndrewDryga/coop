@@ -78,6 +78,8 @@ and skips the real project, account, network and container readers.
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | cmd-\\ | Hide or show the Review list |
 | Up and Down, Return | In a diff: move between lines, comment on the line |
+| shift-up and shift-down, cmd-c | In a diff: select more lines for one comment; copy the selected lines, or the line the keyboard is on |
+| Up, Down, Page Up, Page Down, Home, End, Return | With the keyboard on a log (the console, a fork's output, a container log): scroll it; Return puts a caret in its text, and Escape comes back to the log |
 | Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it, or above it at the window's bottom edge. A list scrolls once to show the row focus lands on; a click does not scroll it |
 | Return or Space | Activate a focused button |
 | Up and Down | In an open menu, move to the row above or below. Otherwise choose the row above or below in the Review list, the Tasks board or Needs you, or in the sidebar after a click in it; a click in the page or a side panel gives them back. The chosen row scrolls into view. A Review row or a task opens as it is chosen. In Tasks → Screens they choose the view before or after, its before and after pictures, across tasks; in the viewer opened from there they show those pictures, both sides at once. In another viewer they go to the previous or next change |

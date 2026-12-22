@@ -2761,6 +2761,32 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     press_drawn(cx, "log-next 2").await;
     let down = log_y(cx);
     check("the log's page-up and page-down arrows move it by a page", up > bottom + 50. && down < up - 50.);
+    // The log is one Tab stop: Page Up and End scroll it, Return puts the caret in its text and
+    // Escape comes back to the log.
+    let stop = window.update(cx, |s, window, cx| {
+        let stop = s.scroll_stop("container-log", cx);
+        window.focus(&stop, cx);
+        cx.notify();
+        stop
+    });
+    send(cx, vec![]);
+    let before = log_y(cx);
+    key(cx, "pageup");
+    let paged = log_y(cx);
+    key(cx, "end");
+    let ended = log_y(cx);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let in_text = window
+        .update(cx, |s, window, cx| s.output_field("container-log").is_some_and(|f| gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(window)))
+        .unwrap_or(false);
+    key(cx, "escape");
+    send(cx, vec![]);
+    let back = stop.is_ok_and(|stop| window.update(cx, |_, window, _| stop.is_focused(window)).unwrap_or(false));
+    check(
+        "a log is one Tab stop: Page Up and End scroll it, Return goes into its text and Escape comes back",
+        paged > before + 50. && ended < paged - 50. && in_text && back,
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_log();
         cx.notify();
@@ -7220,6 +7246,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("in a focused diff the arrows move a line and Return opens a comment on it", moved && commented);
+    // Shift with Down selects the next line too; Return comments on both, and the selection ends.
+    let _ = window.update(cx, |s, window, cx| {
+        window.focus(&s.diff_focus, cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "shift-down");
+    send(cx, vec![]);
+    let chosen = window.update(cx, |s, _, _| (s.chosen_lines(), s.marked_rows())).ok();
+    let grew = chosen.is_some_and(|(chosen, marked)| chosen.is_some_and(|(first, last)| last > first) && chosen == marked);
+    key(cx, "down");
+    send(cx, vec![]);
+    let dropped = window.update(cx, |s, _, _| s.line_from.get().is_none() && s.marked_rows().is_none()).unwrap_or(false);
+    key(cx, "shift-up");
+    key(cx, "enter");
+    send(cx, vec![]);
+    let both = window
+        .update(cx, |s, _, cx| {
+            let on = s.composing.is_some() && s.compose_from.is_some() && s.line_from.get().is_none();
+            s.cancel_comment(cx);
+            on
+        })
+        .unwrap_or(false);
+    check("Shift with an arrow selects lines of the diff, a plain arrow drops the selection, Return comments on the lines", grew && dropped && both);
 
     // The automatic review reads a commit as it reads a fork.
     let found = window

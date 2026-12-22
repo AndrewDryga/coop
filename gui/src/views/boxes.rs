@@ -689,7 +689,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 }))),
         )
         .child(
-            div().flex_1().min_h_0().relative().flex().flex_col().child(
+            div().flex_1().min_h_0().relative().flex().flex_col().child(scroll.keyed(
             div()
                 .id("container-log")
                 .track_scroll(&shell.tail_scroll)
@@ -708,7 +708,10 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                     d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))
                 })
                 .scrolled(&scroll),
-            )
+                &shell.scroll_stop("container-log", cx),
+                shell.output_field("container-log"),
+                cx,
+            ))
             .children(scroll.log_arrows(2, total, cx)),
         )
 }

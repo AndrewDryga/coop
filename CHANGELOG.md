@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: in a diff, Shift with Up or Down selects more lines, Return comments on the selected lines and Command-C copies them as the file has them. A console, a fork's output and a container log are one Tab stop each: the arrows, Page Up, Page Down, Home and End scroll it, Return puts a caret in its text to select and copy, and Escape comes back.
 - Desktop: while you use the keyboard, the right end of the bottom bar names the keys of what has the keyboard that you would not guess, at most four. Settings → Keyboard turns the line off. The shortcut guide starts with a Moving around group, and a one-time note names Control-Tab and the key list after three Tab presses in a row.
 - Desktop: a control the keyboard is on shows its tooltip after the keyboard has rested there for 0.6 seconds, under the control, as the pointer's tooltip does.
 - Desktop: typing a letter or a digit over the Tasks board or the Review list starts its search with that character in it. Return or Down in the search field goes back to the list.

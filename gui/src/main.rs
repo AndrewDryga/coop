@@ -104,6 +104,9 @@ actions!(
         NextChange,
         LineUp,
         LineDown,
+        LineUpMore,
+        LineDownMore,
+        LineCopy,
         LineComment,
         StepDown,
         OpenStep,
@@ -240,6 +243,9 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("up", LineUp, Some("Diff")),
         KeyBinding::new("down", LineDown, Some("Diff")),
         KeyBinding::new("enter", LineComment, Some("Diff")),
+        KeyBinding::new("shift-up", LineUpMore, Some("Diff")),
+        KeyBinding::new("shift-down", LineDownMore, Some("Diff")),
+        KeyBinding::new("cmd-c", LineCopy, Some("Diff")),
     ]
 }
 
@@ -327,7 +333,8 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 row("Next unviewed file, then the next open comment", vec![Box::new(NextUnviewed)]),
                 row("Hide or show the list", vec![Box::new(ToggleList)]),
                 row("Move through the diff’s lines", vec![Box::new(LineUp), Box::new(LineDown)]),
-                row("Comment on the line", vec![Box::new(LineComment)]),
+                row("Select more lines of the diff", vec![Box::new(LineUpMore), Box::new(LineDownMore)]),
+                row("Comment on the lines, copy them", vec![Box::new(LineComment), Box::new(LineCopy)]),
             ],
         ),
         (

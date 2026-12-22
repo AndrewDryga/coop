@@ -1588,6 +1588,11 @@ pub struct Shell {
     /// Return comments on it. The layout owns the ordered list of commentable lines.
     pub diff_focus: gpui::FocusHandle,
     pub line_at: Cell<Option<usize>>,
+    /// Where a selection made with Shift and the arrows began: it runs from here to `line_at`.
+    pub line_from: Cell<Option<usize>>,
+    /// The Tab stop of each log area, by the area's name, and the stop Return left for a log's text.
+    pub scroll_stops: RefCell<HashMap<&'static str, gpui::FocusHandle>>,
+    pub reader_from: Option<gpui::FocusHandle>,
     /// The open diff as its list was last laid out, until its rows, comments or folds change.
     pub diff_layout: RefCell<Option<views::review::DiffLayout>>,
     pub line_reveal: Cell<Option<usize>>,
@@ -2270,6 +2275,9 @@ impl Shell {
             diff_jump: Cell::new(None),
             diff_focus: cx.focus_handle(),
             line_at: Cell::new(None),
+            line_from: Cell::new(None),
+            scroll_stops: RefCell::new(HashMap::new()),
+            reader_from: None,
             diff_layout: RefCell::new(None),
             line_reveal: Cell::new(None),
             diff_anchor: Rc::default(),
@@ -5942,6 +5950,7 @@ impl Shell {
             .flex_col()
             .child(div().flex_none().w_full().child(self.console_text.clone()))
             .scrolled(&self.scroll_on("console-output", &self.console_scroll));
+        let output = scroll.keyed(output, &self.scroll_stop("console-output", cx), Some(self.console_text.clone()), cx);
         let arrows = scroll.log_arrows(0, text.completed, cx);
         let output = div().flex_1().min_h_0().relative().flex().flex_col().child(output).children(arrows);
         Some(
@@ -9609,6 +9618,16 @@ impl Shell {
         self.scrolls.borrow_mut().entry(key.to_string()).or_insert_with(|| Scroll { handle: handle.clone(), ..Default::default() }).clone()
     }
 
+    /// The Tab stop of the log area `key`, the same one each frame.
+    pub fn scroll_stop(&self, key: &'static str, cx: &mut Context<Self>) -> gpui::FocusHandle {
+        self.scroll_stops.borrow_mut().entry(key).or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    /// The text of the log area `id`, once `output` has drawn it.
+    pub fn output_field(&self, id: &'static str) -> Option<gpui::Entity<crate::input::TextInput>> {
+        self.output_fields.borrow().get(id).cloned()
+    }
+
     /// A scrolling area's place, by name. The same name gives the same place.
     pub fn scroll(&self, key: &str) -> Scroll {
         self.scrolls.borrow_mut().entry(key.to_string()).or_default().clone()
@@ -11100,6 +11119,10 @@ impl Shell {
     /// the text stays. A field in a menu, a sheet or a card only loses the keyboard, as before.
     fn field_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.field_at = now();
+        // Escape in a log's text goes back to the log, where the arrows scroll again.
+        if let Some(stop) = self.reader_from.take() {
+            return window.focus(&stop, cx);
+        }
         if self.top_layer() {
             return window.blur(cx);
         }

@@ -72,7 +72,7 @@ pub fn rows(place: Place) -> &'static [Row] {
     ];
     const NEEDS: &[Row] = &[row("↑ ↓", "Move"), row("↩", "Open the item"), row("← →", "On the filters: switch"), ROW_BUTTONS];
     const CARDS: &[Row] = &[NEXT, row("↑ ↓", "In a list: move"), row("↩", "Open")];
-    const LISTS: &[Row] = &[row("↑ ↓", "Move"), row("↩", "Open"), ROW_BUTTONS];
+    const LISTS: &[Row] = &[row("↑ ↓", "Move"), row("↩", "Open"), ROW_BUTTONS, row("↩", "In a log: select and copy its text")];
     const TASK: &[Row] = &[
         NEXT,
         row("↑ ↓", "Choose an option"),
@@ -84,7 +84,9 @@ pub fn rows(place: Place) -> &'static [Row] {
         row("← →", "On the tabs: switch"),
         NEXT,
         bound(row("↑ ↓", "In the diff: by line"), "down", "LineDown"),
-        bound(row("↩", "Comment on the line"), "enter", "LineComment"),
+        bound(subtle("⇧↓", "In the diff: select more lines", "Select lines"), "shift-down", "LineDownMore"),
+        bound(row("↩", "Comment on the lines"), "enter", "LineComment"),
+        bound(subtle("⌘C", "Copy the lines", "Copy lines"), "cmd-c", "LineCopy"),
         bound(subtle("esc", "Back to the list", "Back"), ESC.0, ESC.1),
     ];
     const FORK_TAB: &[Row] = &[
@@ -100,6 +102,7 @@ pub fn rows(place: Place) -> &'static [Row] {
         bound(subtle("esc", "Back to Network", "Back"), ESC.0, ESC.1),
     ];
     const AGENT: &[Row] = &[
+        row("↑ ↓", "In a log: scroll"),
         row("type", "Write the message"),
         row("↩", "Send"),
         NEXT,
@@ -238,7 +241,8 @@ mod tests {
             assert!(line.len() <= LINE_MOST && !line.is_empty(), "{place:?}: {line:?}");
             assert_eq!(line.last(), Some(&("⌘/", "All keys")), "{place:?}");
             for (keys, words) in &line {
-                assert!(!keys.contains(['↑', '↓', '←', '→']), "{place:?} names arrows");
+                // A plain arrow is never named; Shift with one is a key a person would not guess.
+                assert!(!keys.split_whitespace().any(|cap| ["↑", "↓", "←", "→"].contains(&cap)), "{place:?} names arrows");
                 assert!(*keys != "↩" && *words != "Next control", "{place:?} names {keys} {words}");
             }
         }

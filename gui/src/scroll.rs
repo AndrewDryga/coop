@@ -94,7 +94,84 @@ pub(crate) struct LogPosition {
     pub(crate) paused: bool,
 }
 
+/// One move of a log by the keyboard or by its floating arrows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    First,
+    PageUp,
+    LineUp,
+    LineDown,
+    PageDown,
+    Last,
+}
+
+/// How far down a log stands after `step`: from `at` (0 is the first line), in an area `view`
+/// tall that can scroll `max`, with rows `line` tall. A page keeps a tenth of the area in view.
+pub fn stepped(step: Step, at: f32, view: f32, max: f32, line: f32) -> f32 {
+    let to = match step {
+        Step::First => 0.,
+        Step::Last => max,
+        Step::PageUp => at - view * 0.9,
+        Step::PageDown => at + view * 0.9,
+        Step::LineUp => at - line * 3.,
+        Step::LineDown => at + line * 3.,
+    };
+    to.clamp(0., max.max(0.))
+}
+
 impl Scroll {
+    /// Moves a log by one `step`. The last line also follows the log again.
+    pub fn step(&self, step: Step, line: Pixels) {
+        if step == Step::Last {
+            self.log.set(None);
+            return self.handle.scroll_to_bottom();
+        }
+        let (at, view, max) = (-self.handle.offset().y, self.handle.bounds().size.height, self.handle.max_offset().y);
+        let to = px(stepped(step, f32::from(at), f32::from(view), f32::from(max), f32::from(line)));
+        self.handle.set_offset(point(self.handle.offset().x, -to));
+        self.rest.set(self.handle.offset());
+        self.log_scrolled(to);
+    }
+
+    /// Makes a log's area one Tab stop, `stop`: the arrows, Page Up, Page Down, Home and End
+    /// scroll it, and Return puts a caret in its text, `reader`, where Shift with the arrows,
+    /// Command-A and Command-C select and copy. Escape there comes back to the stop.
+    pub fn keyed(&self, area: Stateful<Div>, stop: &gpui::FocusHandle, reader: Option<gpui::Entity<crate::input::TextInput>>, cx: &mut Context<Shell>) -> Stateful<Div> {
+        use crate::controls::Ringed;
+        let go = |at: &Scroll, step: Step| {
+            let at = at.clone();
+            move |this: &mut Shell, up: bool, window: &mut gpui::Window, cx: &mut Context<Shell>| {
+                // A menu opened over the log takes the arrows while it is open.
+                if this.run_menu.is_some() && matches!(step, Step::LineUp | Step::LineDown) {
+                    return this.arrow(if up { -1 } else { 1 }, window, cx);
+                }
+                at.step(step, window.line_height());
+                cx.notify();
+            }
+        };
+        let (up, down, page_up, page_down) = (go(self, Step::LineUp), go(self, Step::LineDown), go(self, Step::PageUp), go(self, Step::PageDown));
+        let (first, last) = (go(self, Step::First), go(self, Step::Last));
+        let back = stop.clone();
+        area.track_focus(stop)
+            .tab_index(0)
+            .key_context("Log")
+            .ringed(|s| s.shadow(crate::controls::focus_ring()))
+            .on_action(cx.listener(move |this, _: &crate::StepUp, window, cx| up(this, true, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::StepDown, window, cx| down(this, false, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::StepPageUp, window, cx| page_up(this, true, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::StepPageDown, window, cx| page_down(this, false, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::StepFirst, window, cx| first(this, true, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::StepLast, window, cx| last(this, false, window, cx)))
+            .on_action(cx.listener(move |this, _: &crate::OpenStep, window, cx| {
+                // Only from the stop itself: Return inside the text is the text's own.
+                let Some(reader) = reader.as_ref().filter(|_| back.is_focused(window)) else { return cx.propagate() };
+                this.reader_from = Some(back.clone());
+                let caret = gpui::Focusable::focus_handle(reader.read(cx), cx);
+                window.focus(&caret, cx);
+                cx.notify();
+            }))
+    }
+
     fn log_scrolled(&self, offset: Pixels) {
         if let Some(mut log) = self.log.get() {
             log.paused = self.handle.max_offset().y - offset > px(1.);
@@ -146,26 +223,14 @@ impl Scroll {
             let at = self.clone();
             let why = if to < 0 { "Already at the first line" } else { "Already at the newest line" };
             crate::controls::probe(icon_button_if((id, key), glyph, says, goes, why), || format!("{id} {key}")).rounded_full().relative().when(goes, |d| {
-                d.on_click(cx.listener(move |_, _, _, cx| {
-                    let max = at.handle.max_offset().y;
-                    let page = at.handle.bounds().size.height * 0.9;
-                    let y = at.handle.offset().y;
-                    match to {
-                        2 => {
-                            at.log.set(None);
-                            at.handle.scroll_to_bottom();
-                        }
-                        _ => {
-                            let to = match to {
-                                -2 => px(0.),
-                                -1 => (y + page).min(px(0.)),
-                                _ => (y - page).max(-max),
-                            };
-                            at.handle.set_offset(point(at.handle.offset().x, to));
-                            at.rest.set(at.handle.offset());
-                            at.log_scrolled(-to);
-                        }
-                    }
+                d.on_click(cx.listener(move |_, _, window, cx| {
+                    let step = match to {
+                        -2 => Step::First,
+                        -1 => Step::PageUp,
+                        1 => Step::PageDown,
+                        _ => Step::Last,
+                    };
+                    at.step(step, window.line_height());
                     cx.notify();
                 }))
             })
@@ -430,5 +495,24 @@ impl Scroll {
             },
             self.grab.clone(),
         )
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    /// A page keeps a tenth of the area in view, a line step is three rows, and no step leaves the log.
+    #[test]
+    fn a_step_stays_inside_the_log() {
+        let (view, max, line) = (400., 1000., 20.);
+        assert_eq!(stepped(Step::PageDown, 0., view, max, line), 360.);
+        assert_eq!(stepped(Step::PageUp, 360., view, max, line), 0.);
+        assert_eq!(stepped(Step::LineDown, 100., view, max, line), 160.);
+        assert_eq!(stepped(Step::LineUp, 30., view, max, line), 0.);
+        assert_eq!(stepped(Step::PageDown, 900., view, max, line), 1000.);
+        assert_eq!((stepped(Step::First, 500., view, max, line), stepped(Step::Last, 500., view, max, line)), (0., 1000.));
+        // A log that fits does not move.
+        assert_eq!(stepped(Step::PageDown, 0., view, 0., line), 0.);
     }
 }
