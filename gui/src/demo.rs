@@ -762,6 +762,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     ];
     for (p, hosts) in w.projects.iter_mut().zip(approved) {
         p.policy = Some(Policy {
+            mode: "filtered".into(),
             summary: "New runs reach only your agent's provider and the traffic this project approved.".into(),
             rules: hosts
                 .iter()
@@ -1306,6 +1307,7 @@ impl Sim {
             self.sample_in = 1.0;
             for b in &mut w.boxes {
                 b.cpu_hist.push(t, b.cpu);
+                b.mem_hist.push(t, (b.mem as f64 / 1e6) as f32);
                 b.rx_hist.push(t, b.rx_rate);
                 b.tx_hist.push(t, b.tx_rate);
             }

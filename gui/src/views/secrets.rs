@@ -926,18 +926,18 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .flex_col()
             .items_center()
             .text_align(gpui::TextAlign::Center)
-            .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+            .child(div().type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
             .child(
                 div()
-                    .mt(px(theme::SPACE_6))
-                    .max_w(px(520.))
-                    .type_base()
+                    .mt(px(theme::SPACE_12))
+                    .max_w(px(460.))
+                    .type_md()
                     .text_color(theme::muted())
                     .child("Agents need API keys, and with co:op they never hold one. The sandbox sends a placeholder, and co:op swaps in the real value on the requests you approved."),
             )
-            .child(how_it_works().mt(px(theme::SPACE_28)))
+            .child(how_it_works().mt(px(theme::SPACE_32)))
             .when(shell.secret_add.is_none(), |d| {
-                d.child(div().mt(px(theme::SPACE_28)).child(ButtonSize::REGULAR.button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)))))
+                d.child(div().mt(px(theme::SPACE_32)).child(ButtonSize::REGULAR.button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)))))
             })
     });
     let usage = usage_panel(&all);
@@ -968,24 +968,50 @@ fn how_it_works() -> Div {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(theme::SPACE_8))
-            .child(div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::body()).whitespace_nowrap().child(label))
-            .child(div().h(px(30.)).flex().items_center().child(holds))
-            .child(div().type_sm().text_color(theme::muted()).whitespace_nowrap().child(says))
+            .child(div().type_xs().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).whitespace_nowrap().child(label.to_uppercase()))
+            .child(div().mt(px(theme::SPACE_12)).h(px(32.)).flex().items_center().child(holds))
+            .child(div().mt(px(theme::SPACE_12)).type_sm().text_color(theme::muted()).whitespace_nowrap().child(says))
     };
     let held = |text: &'static str, color: gpui::Hsla| {
         div().h(px(30.)).px(px(theme::SPACE_12)).flex().items_center().rounded(px(theme::RADIUS_6)).bg(theme::fill_control()).border_1().border_color(theme::rule()).child(mono(text).text_color(color)).into_any_element()
     };
     let swap = div().size(px(30.)).flex().items_center().justify_center().rounded_full().border_1().border_color(theme::ring()).child(icon(Glyph::SignIn, theme::ICON_SM, theme::amber())).into_any_element();
-    let line = || div().flex_none().w(px(72.)).h(px(1.)).bg(theme::muted());
+    // The lines join the three middles: the label above and the caption below are the same height on each stop.
+    // One request and its answer, every seven seconds: a grey dot (the placeholder) to co:op, an
+    // amber one (the real value) on to the site, and the answer back in green. Held still under
+    // Reduce Motion and in a picture.
+    const LINE: f32 = 72.;
+    const DOT: f32 = 5.;
+    let at = if crate::charts::still() { None } else { Some((crate::model::now() % 7.) as f32) };
+    // The frame loop has no later wake, so the rest between two requests keeps the frames coming too.
+    if at.is_some() {
+        crate::charts::mark_moved();
+    }
+    // Each leg takes one second: out over the first line, out over the second, back over each.
+    let dot = |second: bool| -> Option<(f32, gpui::Hsla)> {
+        let t = at?;
+        let ease = |x: f32| x * x * (3. - 2. * x);
+        match (second, t) {
+            (false, t) if t < 1. => Some((ease(t), theme::muted())),
+            (true, t) if (1.1..2.1).contains(&t) => Some((ease(t - 1.1), theme::amber())),
+            (true, t) if (2.2..3.2).contains(&t) => Some((1. - ease(t - 2.2), theme::success())),
+            (false, t) if (3.2..4.2).contains(&t) => Some((1. - ease(t - 3.2), theme::success())),
+            _ => None,
+        }
+    };
+    let line = |second: bool| {
+        div().flex_none().relative().w(px(LINE)).h(px(1.)).bg(theme::rule()).when_some(dot(second), |d, (x, color)| {
+            d.child(div().absolute().top(px(-DOT / 2. + 0.5)).left(px(x * (LINE - DOT))).size(px(DOT)).rounded_full().bg(color))
+        })
+    };
     div()
         .flex()
         .items_center()
         .justify_center()
         .child(stop("Sandbox", held("Bearer placeholder", theme::muted()), "all the agent ever holds"))
-        .child(line())
+        .child(line(false))
         .child(stop("co:op", swap, "swaps the value in"))
-        .child(line())
+        .child(line(true))
         .child(stop("Site", held("Bearer ghp_••••••", theme::text()), "only the sites you chose"))
 }
 
@@ -1404,35 +1430,54 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
     let project = facts.paths.get(dir).cloned().unwrap_or_default();
     let known = facts.projects.get(&project);
     let entry = known.and_then(|k| k.secrets.iter().find(|e| e.name == name));
-    let frame = || div().w_full().max_w(px(520.)).flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
-    // One line: the name, where the value goes, and what state it is in.
-    let head = |sites: String, sends: String, words: &'static str, color: gpui::Hsla| {
+    let frame = || div().w_full().max_w(px(520.)).flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
+    // The name and its state on one line, then every request that may carry the value: method,
+    // then the address, one to a line.
+    let head = |sends: &[String], note: String, words: &'static str, color: gpui::Hsla, buttons: Vec<gpui::AnyElement>| {
+        const MOST: usize = 5;
+        let line = |text: &String| {
+            let (method, url) = text.split_once(' ').unwrap_or(("", text.as_str()));
+            div()
+                .flex()
+                .items_baseline()
+                .gap(px(theme::SPACE_8))
+                .child(crate::pieces::mono(method.to_string()).flex_none().w(px(52.)).text_color(theme::muted()))
+                .child(crate::pieces::mono(url.to_string()).flex_1().min_w_0().truncate().text_color(theme::body()))
+        };
         div()
-            .min_h(px(28.))
             .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8))
-            .child(icon(Glyph::SignIn, theme::ICON_SM, theme::muted()))
-            .child(code(name.to_string()).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()))
+            .flex_col()
+            .gap(px(theme::SPACE_6))
             .child(
                 div()
-                    .id(("chat-secret-sites", uid))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .type_sm()
-                    .text_color(theme::muted())
-                    .child(sites)
-                    .when(!sends.is_empty(), |d| d.tipped(sends)),
+                    .min_h(px(28.))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(icon(Glyph::SignIn, theme::ICON_SM, theme::muted()))
+                    .child(code(name.to_string()).flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme::text()))
+                    .child(div().flex_none().type_sm().text_color(color).child(words))
+                    .children(buttons),
             )
-            .child(div().flex_none().type_sm().text_color(color).child(words))
+            .when(!note.is_empty(), |d| d.child(div().pl(px(theme::SPACE_24)).type_sm().text_color(theme::muted()).child(note)))
+            .when(!sends.is_empty(), |d| {
+                d.child(
+                    div()
+                        .pl(px(theme::SPACE_24))
+                        .pb(px(theme::SPACE_2))
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_2))
+                        .children(sends.iter().take(MOST).map(line))
+                        .when(sends.len() > MOST, |d| d.child(div().type_sm().text_color(theme::muted()).child(format!("and {} more", sends.len() - MOST)))),
+                )
+            })
     };
     let Some(entry) = entry else {
         let why = if project.is_empty() { "no project here".to_string() } else { format!("not in {project}’s project file") };
-        return frame().child(head(why, String::new(), "Not listed", theme::muted()));
+        return frame().child(head(&[], why, "Not listed", theme::muted(), Vec::new()));
     };
-    let sites = entry.hosts.join(", ");
-    let sends = entry.lines.join("\n");
+    let sends = &entry.lines;
     let form = shell.secret_form.as_ref().filter(|f| f.inline == Some(key));
     let waits = known.is_some_and(|k| k.approval_waits);
     if waits {
@@ -1467,7 +1512,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
             }))
         });
         return frame()
-            .child(head(sites, sends, "", theme::muted()))
+            .child(head(sends, String::new(), "", theme::muted(), Vec::new()))
             .child(
                 div()
                     .flex()
@@ -1495,7 +1540,8 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                 .tipped("Opens the project’s access request. The value works in a box started after you approve it.")
                 .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
         });
-        return frame().child(head(sites, sends, words, color).child(replace).children(approve));
+        let buttons = std::iter::once(replace.into_any_element()).chain(approve.map(|b| b.into_any_element())).collect();
+        return frame().child(head(sends, String::new(), words, color, buttons));
     }
     // Closed: the field's place is a button that opens the real field with the caret in it.
     let field = action(("chat-secret-open", uid))
@@ -1513,7 +1559,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
         .text_color(theme::placeholder())
         .child("Paste the value. The agent never sees it")
         .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)));
-    frame().child(head(sites, sends, "Needs a value", theme::attention())).child(field)
+    frame().child(head(sends, String::new(), "Needs a value", theme::attention(), Vec::new())).child(field)
 }
 
 pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
@@ -1869,6 +1915,13 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
     Some(super::network::review_frame((words, color), where_, None, close, headline, body, Some(foot)))
 }
 
+/// Part of coop's notice that a session moved to a box with the approved rules.
+const BOX_MOVED: &str = "moved this session to a new box";
+/// Part of coop's notice that it could not move a session.
+const BOX_KEPT: &str = "kept this session";
+/// How long a conversation waits for coop to move its box before its agent is told anyway.
+const MOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
 impl Shell {
     /// Tells each conversation that showed a waiting access request once the request no longer
     /// waits, so its agent goes on without a message from the person.
@@ -1878,23 +1931,51 @@ impl Shell {
         if let Some(session) = self.approve.as_ref().filter(|s| self.approval_fork.is_none() && !self.approval_files && s.review().done == Some(true)) {
             self.approved_here.insert(session.project.clone());
         }
-        if self.approval_watch.borrow().is_empty() {
-            return;
+        if !self.approval_watch.borrow().is_empty() {
+            let settled: Vec<(String, bool)> = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world
+                    .projects
+                    .iter()
+                    .filter_map(|p| p.policy.as_ref().filter(|policy| policy.pending.is_none()).map(|policy| (p.name.clone(), policy.mode == "filtered")))
+                    .collect()
+            };
+            let settled: Vec<(String, bool)> = settled.into_iter().filter(|(p, _)| self.approved_here.remove(p)).collect();
+            let told: Vec<(String, usize)> = self.approval_watch.borrow().iter().filter(|(project, _)| settled.iter().any(|(p, _)| p == project)).cloned().collect();
+            for watched in told {
+                self.approval_watch.borrow_mut().remove(&watched);
+                let moves = settled.iter().any(|(p, filtered)| *p == watched.0 && *filtered);
+                let Some(found) = self.thread_of_key(watched.1) else { continue };
+                self.approval_tell.push((watched.1, std::time::Instant::now(), found.items().len(), moves));
+            }
         }
-        let settled: Vec<String> = {
-            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            world.projects.iter().filter(|p| p.policy.as_ref().is_some_and(|policy| policy.pending.is_none())).map(|p| p.name.clone()).collect()
-        };
-        let settled: Vec<String> = settled.into_iter().filter(|p| self.approved_here.remove(p)).collect();
-        let told: Vec<(String, usize)> = self.approval_watch.borrow().iter().filter(|(project, _)| settled.contains(project)).cloned().collect();
-        for watched in told {
-            self.approval_watch.borrow_mut().remove(&watched);
-            let found = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values()).find(|t| t.key() == watched.1).cloned();
-            let Some(found) = found else { continue };
+        // coop moves an idle filtered session to a new box a few seconds after the approval. A
+        // message sent before that runs in the old box and holds the move back, so the agent is
+        // told only once the session moved, or once it is clear that no move comes.
+        let held = std::mem::take(&mut self.approval_tell);
+        for hold in held {
+            let (key, since, len, moves) = hold;
+            let Some(found) = self.thread_of_key(key) else { continue };
+            let items = found.items();
+            let notice = |part: &str| items.iter().skip(len).any(|i| matches!(i, crate::acp::Item::Coop(text) if text.contains(part)));
+            let moved = notice(BOX_MOVED);
+            let no_box = matches!(found.state(), crate::acp::State::Off | crate::acp::State::Failed(_));
+            if !(moved || no_box || !moves || notice(BOX_KEPT) || since.elapsed() > MOVE_WAIT) || found.busy() {
+                self.approval_tell.push(hold);
+                continue;
+            }
             // text: written for an agent
-            let text = "co:op: the person approved the project’s access request. A box started from now on has the approved access and secrets. Go on with what waited for it.".to_string();
-            found.send_as(text, crate::acp::Item::Coop("Told the agent that the access request is approved".into()));
+            let text = if moved || no_box {
+                "co:op: the person approved the project’s access request. This session’s box now has the approved access and secrets. Go on with what waited for it."
+            } else {
+                "co:op: the person approved the project’s access request. A box started from now on has the approved access and secrets. Go on with what waited for it."
+            };
+            found.send_as(text.to_string(), crate::acp::Item::Coop("Told the agent that the access request is approved".into()));
         }
+    }
+
+    fn thread_of_key(&self, key: usize) -> Option<std::sync::Arc<crate::acp::Thread>> {
+        self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values()).find(|t| t.key() == key).cloned()
     }
 
     /// Reads each secret's use count and keeps every growth as a mark for the throughput chart.

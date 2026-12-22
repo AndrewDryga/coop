@@ -907,7 +907,12 @@ impl Thread {
     }
 
     pub fn shown(items: Vec<Item>, state: State) -> Arc<Thread> {
-        let t = Thread::open(Spec::default());
+        Self::shown_in("", items, state)
+    }
+
+    /// A conversation to look at, as one of the project in `dir`.
+    pub fn shown_in(dir: &str, items: Vec<Item>, state: State) -> Arc<Thread> {
+        let t = Thread::open(Spec { dir: dir.to_string(), ..Spec::default() });
         t.settled.store(items.len(), Ordering::Relaxed);
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;

@@ -966,6 +966,10 @@ pub struct Shell {
     pub approval_watch: RefCell<std::collections::HashSet<(String, usize)>>,
     /// The projects whose access request the person approved in this window and no conversation was told of yet.
     pub approved_here: std::collections::HashSet<String>,
+    /// Conversations whose request was approved and whose agent is not told yet, as (conversation,
+    /// when approved, its length then, whether coop moves its box): each waits for coop's notice
+    /// that the session moved to a box with the approved access.
+    pub approval_tell: Vec<(usize, std::time::Instant, usize, bool)>,
     pub secret_marks: std::collections::VecDeque<views::secrets::UseMark>,
     /// The open form that lists a new secret in a project: its project, whether coop is writing
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
@@ -2449,6 +2453,7 @@ impl Shell {
             approval_next: Vec::new(),
             approval_watch: Default::default(),
             approved_here: Default::default(),
+            approval_tell: Vec::new(),
             secret_marks: Default::default(),
             secret_add: None,
             secret_name,
@@ -11892,7 +11897,7 @@ impl Shell {
 }
 
 /// How far back, in seconds, the Network row counts refused sites.
-const RECENT_BLOCKS: u64 = 15 * 60;
+
 
 impl Shell {
     fn rail(&self, w: &World, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -11928,13 +11933,9 @@ impl Shell {
                     // With nothing to approve, the row counts the sites refused in the last
                     // quarter of an hour: an agent is stopped by the filter right now.
                     if asks == 0 {
-                        let since = std::time::SystemTime::now() - Duration::from_secs(RECENT_BLOCKS);
-                        let mut hosts: Vec<&str> =
-                            w.net.blocks.iter().filter(|e| !e.aside && e.at >= since && self.scope.has_run(&e.project, &e.run)).map(|e| e.host.as_str()).collect();
-                        hosts.sort_unstable();
-                        hosts.dedup();
-                        if !hosts.is_empty() {
-                            figure = hosts.len().to_string();
+                        let hosts = views::network::recent_blocked(w, &self.scope);
+                        if hosts > 0 {
+                            figure = hosts.to_string();
                             refused = true;
                         }
                     }

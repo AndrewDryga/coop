@@ -4597,7 +4597,7 @@ fn container_loop(live: Arc<Live>) {
     let mut listed_at: Option<Instant> = None;
     let mut stats_incomplete = false;
     let mut last: HashMap<String, (Instant, f64, f64)> = HashMap::new();
-    let mut hist: HashMap<String, (Series, Series, Series)> = HashMap::new();
+    let mut hist: HashMap<String, (Series, Series, Series, Series)> = HashMap::new();
     loop {
         if !live.shared.is_active() {
             std::thread::sleep(Duration::from_millis(300));
@@ -4798,6 +4798,7 @@ fn container_loop(live: Arc<Live>) {
             let h = hist.entry(name.clone()).or_default();
             if !v.is_null() {
                 h.0.push(t, cpu);
+                h.3.push(t, (mem / 1e6) as f32);
                 h.1.push(t, rx_rate);
                 h.2.push(t, tx_rate);
             }
@@ -4812,6 +4813,7 @@ fn container_loop(live: Arc<Live>) {
                 tx_rate,
                 pids: number(&v, if apple { "numProcesses" } else { "PIDs" }) as _,
                 cpu_hist: h.0.clone(),
+                mem_hist: h.3.clone(),
                 rx_hist: h.1.clone(),
                 tx_hist: h.2.clone(),
                 ..seen.row(&cli, &name)
@@ -5385,7 +5387,7 @@ fn policy_from(v: &Value) -> Policy {
         }
         rules
     };
-    let mut policy = Policy { summary: text(v, "summary"), rules: rules(list(v, "approved_rules"), false), ..Default::default() };
+    let mut policy = Policy { mode: text(v, "mode"), summary: text(v, "summary"), rules: rules(list(v, "approved_rules"), false), ..Default::default() };
     if let Some(pending) = v.get("pending").filter(|p| !p.is_null()) {
         policy.attention = format!("{}. {}", text(pending, "headline"), text(pending, "reason"));
         let add = rules(list(pending, "add"), true);

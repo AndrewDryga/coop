@@ -549,6 +549,8 @@ impl Rule {
 /// What `coop net` says a project's new runs can reach.
 #[derive(Clone, Default)]
 pub struct Policy {
+    /// The approved mode as coop names it: filtered, open or offline. Empty when coop gave none.
+    pub mode: String,
     /// coop's own sentence about the mode.
     pub summary: String,
     pub rules: Vec<Rule>,
@@ -1775,6 +1777,8 @@ pub struct BoxStat {
     pub pids: u32,
     pub uptime: String,
     pub cpu_hist: Series,
+    /// Memory in megabytes over time: a Series holds f32, which bytes would overflow in precision.
+    pub mem_hist: Series,
     pub rx_hist: Series,
     pub tx_hist: Series,
     /// The container's real name, for reading its log.
@@ -1819,6 +1823,7 @@ impl BoxStat {
             pids: self.pids,
             uptime: self.uptime.clone(),
             cpu_hist: Series::default(),
+            mem_hist: Series::default(),
             rx_hist: Series::default(),
             tx_hist: Series::default(),
             container: self.container.clone(),

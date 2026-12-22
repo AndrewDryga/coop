@@ -6321,6 +6321,23 @@ pub enum BuildStep {
     Saved { dockerfile: String, build: String },
 }
 
+/// The words of coop's notice that a project's network access waits for approval
+/// (`internal/cli/acp_box_wait.go`).
+const APPROVAL_WAITS: &str = "network access needs your approval";
+
+/// One short thing co:op itself said in a conversation, with no card around it.
+fn quiet_line(glyph: Glyph, text: String) -> Div {
+    div()
+        .min_h(px(20.))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_6))
+        .type_sm()
+        .text_color(theme::muted())
+        .child(icon(glyph, theme::ICON_SM, theme::muted()))
+        .child(div().flex_1().min_w_0().child(text))
+}
+
 /// coop's notice that a box build waits for a review, or that it saved the files for one.
 pub fn build_step(text: &str) -> Option<BuildStep> {
     let title = text.trim_start().trim_start_matches('⚠').trim_start().strip_prefix("**")?.split("**").next()?;
@@ -6950,6 +6967,43 @@ pub fn said(
                 // command for a terminal is for other editors.
                 if let Some(step) = build_step(text) {
                     build_card(&thread, ix, step, newest, cx)
+                } else if text.contains(APPROVAL_WAITS) {
+                    // coop's own words list a command for a terminal and what is allowed, for
+                    // other editors. Here the request has its panel, so the card is a title, one
+                    // line and the way to that panel; an older one, settled or said again, is a
+                    // quiet line.
+                    let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
+                    match fix {
+                        Some((checkout, argv)) => {
+                            let (origin, dir) = (thread.spec.dir.clone(), checkout.to_string());
+                            talk_card()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(theme::SPACE_12))
+                                .child(icon(Glyph::ApprovalWaits, theme::ICON_MD, theme::attention()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Network access needs your approval"))
+                                        .child(div().type_sm().text_color(theme::muted()).child("No agent runs here until you approve it. Your messages go out after that.")),
+                                )
+                                .child(
+                                    button(("coop-fix", ix), "Review the request", true)
+                                        .tipped("Opens what waits for your approval.")
+                                        .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
+                                )
+                                .into_any_element()
+                        }
+                        None => quiet_line(Glyph::ApprovalWaits, "Network access waited for your approval".to_string()).into_any_element(),
+                    }
+                } else if text.contains("moved this session to a new box") {
+                    // coop's own sentence is three lines long: the app says the same in one.
+                    quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()
+                } else if !text.contains('\n') && text.chars().count() <= 120 && thread_command(w, &thread.spec, text).is_none() {
+                    // One short line coop said itself, such as what it told the agent: a quiet line.
+                    quiet_line(Glyph::Ticked, text.clone()).into_any_element()
                 } else {
                 let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
                 let note = Doc::of_note(shell, key, ix);

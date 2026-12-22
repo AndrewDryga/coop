@@ -1135,7 +1135,22 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile(None, "Blocked sites", counts.hosts, "named sites in the last 24 hours".into(), div()), cx));
+        .child(inspect(
+            ActivityLink::Hosts,
+            stat_tile(
+                None,
+                "Blocked sites",
+                counts.hosts,
+                // The sidebar's red figure counts these: the sites refused in the last quarter of an hour.
+                match recent_blocked(w, &shell.scope) {
+                    0 => "named sites in the last 24 hours".into(),
+                    1 => "1 of them in the last 15 minutes".into(),
+                    n => format!("{n} of them in the last 15 minutes"),
+                },
+                div(),
+            ),
+            cx,
+        ));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -1170,6 +1185,16 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_12))
+                // The project's approved mode, so the settings need not be opened to know it.
+                .children(policy.and_then(|p| {
+                    let (word, color, says) = match p.mode.as_str() {
+                        "filtered" => ("Filtered", theme::success(), "Agents reach their provider and the sites this project approved."),
+                        "open" => ("Open", theme::attention(), "Agents reach every site, including private networks."),
+                        "offline" => ("Offline", theme::muted(), "Agents reach no site but their provider."),
+                        _ => return None,
+                    };
+                    Some(div().id("net-mode").flex_none().child(chip(word, color)).tipped(says))
+                }))
                 .when_some(last, |d, at| {
                     d.child(ago_after("net-last-activity", "Last activity", at).min_w_0().type_base().text_color(theme::muted()))
                 }),
@@ -1358,6 +1383,18 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             d.child(gpui::deferred(menu.top(relative(1.)).right_0().below_gap(6.).children(rows)))
         }),
     )
+}
+
+/// How long a refused site counts as recent, for the sidebar's figure and the tile that explains it.
+pub const RECENT_BLOCKS: u64 = 15 * 60;
+
+/// The sites refused in the last quarter of an hour, in scope.
+pub fn recent_blocked(w: &World, scope: &Scope) -> usize {
+    let since = std::time::SystemTime::now() - std::time::Duration::from_secs(RECENT_BLOCKS);
+    let mut hosts: Vec<&str> = w.net.blocks.iter().filter(|e| !e.aside && e.at >= since && scope.has_run(&e.project, &e.run)).map(|e| e.host.as_str()).collect();
+    hosts.sort_unstable();
+    hosts.dedup();
+    hosts.len()
 }
 
 /// Settings are available even when the project has no pending request, and an approval's

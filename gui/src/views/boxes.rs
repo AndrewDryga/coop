@@ -747,6 +747,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let helpers: Vec<&BoxStat> = boxes.iter().filter(|b| b.internal && !sessions.contains(&&b.exec)).copied().collect();
     let tail = |points: Vec<(f64, f32)>| -> Vec<f32> { points.into_iter().map(|p| p.1).collect() };
     let cpu_hist = tail(sum_tail(boxes.iter().map(|b| &b.cpu_hist), 60, f64::INFINITY));
+    let mem_hist = tail(sum_tail(boxes.iter().map(|b| &b.mem_hist), 60, f64::INFINITY));
     let net_hist = tail(sum_tail(own().flat_map(|b| [&b.rx_hist, &b.tx_hist]), 60, f64::INFINITY));
 
     // Each figure split between your containers and coop's helpers, in the tile's caption.
@@ -784,8 +785,14 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .id("boxes-cpu")
         .tipped("100% is one core")
         .into_any_element(),
-        stat_tile(Glyph::Memory, "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
-            .into_any_element(),
+        stat_tile(
+            Glyph::Memory,
+            "Memory",
+            total(fmt_bytes(mem as f64)),
+            split(&|b| b.mem as f64, &|v| fmt_bytes(v)),
+            charts::sparkline(mem_hist, theme::cyan()).size_full(),
+        )
+        .into_any_element(),
         stat_tile(
             Glyph::Network,
             "Container traffic",

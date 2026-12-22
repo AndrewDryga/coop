@@ -2064,10 +2064,14 @@ fn main() {
                                         said.push(Item::You("Again.".into()));
                                         said.push(Item::Agent(after));
                                     }
+                                    // COOP_GUI_COOP names a file of co:op notices, one per paragraph, said after the rest.
+                                    if let Some(notices) = std::env::var("COOP_GUI_COOP").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+                                        said.extend(notices.split("\n\n\n").filter(|n| !n.trim().is_empty()).map(|n| Item::Coop(n.trim().to_string())));
+                                    }
                                     let state = match stage { "starting" | "stalled" => State::Starting, "failed" => State::Failed("No provider is signed in".into()),
                                         // "thread=crashed": a stop that starting again fixes.
                                         "crashed" => State::Failed("The agent's session ended before it answered".into()), "waiting" => State::Waiting, _ => State::Working };
-                                    let mut thread = acp::Thread::shown(said, state);
+                                    let mut thread = acp::Thread::shown_in(&shell.shared().world.lock().unwrap_or_else(|e| e.into_inner()).project(&key.0).map(|p| p.path.clone()).unwrap_or_default(), said, state);
                                     if matches!(stage, "starting" | "stalled") {
                                         show_startup(shell, &mut thread, &key.0, stage);
                                     }
