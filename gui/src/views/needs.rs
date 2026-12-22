@@ -271,7 +271,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     // A kind that emptied while it was the filter shows everything again.
     let only = shell.needs_kind.filter(|kind| count(*kind) > 0);
     let kinds: Vec<(NeedKind, &str, usize)> = KINDS.iter().map(|(kind, name)| (*kind, *name, count(*kind))).filter(|k| k.2 > 0).collect();
-    let filters = div()
+    let filters = crate::controls::strip(crate::controls::Strip::Chips, || div()
         .flex()
         .flex_none()
         .flex_wrap()
@@ -289,7 +289,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
                     cx.notify();
                 },
             ))
-        }));
+        })));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
         vec![empty_state(Glyph::NeedsYou.at(State::Empty), "Nothing waits for you", "").into_any_element()]

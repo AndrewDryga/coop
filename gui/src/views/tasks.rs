@@ -842,7 +842,9 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
         Some((letter, text)) => (Some(letter.to_string()), text.to_string()),
         None => (None, option.to_string()),
     };
-    action(("option", ix))
+    // The options are one Tab stop: Up and Down move between them, Return chooses.
+    let id = gpui::ElementId::from(("option", ix));
+    crate::controls::strip_join(action(id.clone()), crate::controls::Strip::Options, &id, on)
         .px(px(theme::SPACE_12))
         .py(px(theme::SPACE_6))
         .flex()
@@ -1061,7 +1063,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         draw_prose(&blocks, &doc, cx)
                                     }))
                                     .when(!offered.options.is_empty(), |d| {
-                                        d.child(decision_label("Options")).child(div().mt(px(theme::SPACE_6)).flex().flex_col().gap(px(theme::SPACE_6)).children(
+                                        d.child(decision_label("Options")).child(div().mt(px(theme::SPACE_6)).flex().flex_col().gap(px(theme::SPACE_6)).children(crate::controls::strip(crate::controls::Strip::Options, ||
                                             offered.options.iter().enumerate().map(|(i, option)| {
                                                 let marked = !offered.recommended.is_empty()
                                                     && crate::model::option_letter(option).is_some_and(|(l, _)| l == offered.recommended);
@@ -1069,7 +1071,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 // It chooses and does not send: a mis-press is seen before it goes.
                                                 option_row(i, option, marked, chosen.as_deref() == Some(option.trim()))
                                                     .on_click(cx.listener(move |this, _, window, cx| this.choose_option(&pick, window, cx)))
-                                            }),
+                                            }).collect::<Vec<_>>()),
                                         ))
                                     })
                                     .when(!recommendation.is_empty(), |d| {
@@ -2751,14 +2753,14 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .tooltip(tip("Every label, with a filter"))
         .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("labels", window, cx)));
     // A chip wider than the guess is cut at the row's edge, never the one that opens every label.
-    let shown = div().id("task-labels").flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(px(theme::SPACE_8)).children(
+    let shown = crate::controls::strip(crate::controls::Strip::Chips, || div().id("task-labels").flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(px(theme::SPACE_8)).children(
         row.iter().map(|&i| {
             let label = labels[i].clone();
             let on = shell.task_labels.contains(&label);
             toggle_chip(SharedString::from(format!("label-{label}")), label.clone(), Some(lists.counts[i]), on, theme::cyan())
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
         }),
-    );
+    ));
     // The chip takes a dropped task too, so parking one does not need the column open.
     let backlog_chip = |cx: &mut Context<Shell>| {
         drop_zone(toggle_chip("backlog-toggle", "Backlog", Some(backlog_total), shell.show_backlog, theme::cyan()), true, cx).on_click(
@@ -3742,14 +3744,14 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     d.child(form_part("Project", project_picker(shell, &projects, &chosen, cx)))
                 })
                 .when((projects.len() > 1 || project.is_none()) && projects.len() <= PROJECT_CHIPS, |d| {
-                    d.child(form_part("Project", div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(projects.iter().enumerate().map(|(i, p)| {
+                    d.child(form_part("Project", div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(crate::controls::strip(crate::controls::Strip::Chips, || projects.iter().enumerate().map(|(i, p)| {
                         let (name, dir) = (p.name.clone(), p.path.clone());
                         toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::cyan()).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.choose_destination(&name, Some(&dir), None, cx);
                             },
                         ))
-                    }))))
+                    }).collect::<Vec<_>>()))))
                 })
                 .when_some(project.filter(|p| p.queues.len() > PROJECT_CHIPS), |d, p| {
                     d.child(form_part(queue_heading(p), queue_picker(shell, p, queue, cx)))
@@ -3762,7 +3764,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             .flex_wrap()
                             .items_center()
                             .gap(px(theme::SPACE_6))
-                            .children(p.queues.iter().enumerate().map(|(i, (path, ok))| {
+                            .children(crate::controls::strip(crate::controls::Strip::Chips, || p.queues.iter().enumerate().map(|(i, (path, ok))| {
                                 let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
                                 let label = queue_label(p, &path);
                                 if !ok {
@@ -3773,7 +3775,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.choose_destination(&name, Some(&dir), Some(&path), cx)),
                                     )
-                            })),
+                            }).collect::<Vec<_>>())),
                     ))
                 })
                 .when(queue.is_none(), |d| {

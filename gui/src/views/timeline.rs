@@ -1656,7 +1656,7 @@ pub fn range_controls(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .children(RANGES.iter().map(|(label, days)| {
+        .children(crate::controls::strip(crate::controls::Strip::Chips, || RANGES.iter().map(|(label, days)| {
             let days = *days;
             toggle_chip(range_id(days), *label, None, shell.timeline_days == days && shell.timeline_scale == 1.0, theme::cyan()).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -1665,7 +1665,7 @@ pub fn range_controls(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                     cx.notify();
                 },
             ))
-        }))
+        }).collect::<Vec<_>>()))
         .child(
             div()
                 .flex()

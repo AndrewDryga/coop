@@ -137,6 +137,137 @@ pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
     action_if(id, true)
 }
 
+/// What a strip is made of: the tabs of a tab bar, the segments of a segmented control, the chips
+/// of a chip row, or the options of a choice listed top to bottom.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Strip {
+    Tabs,
+    Segments,
+    Chips,
+    Options,
+}
+
+/// One control of a strip, as this frame built it.
+#[derive(Clone)]
+pub struct StripMember {
+    pub handle: gpui::FocusHandle,
+    /// The strip it is in. Members of one strip follow each other in the order they were built.
+    pub strip: usize,
+    /// Whether it is the chosen one.
+    pub on: bool,
+    pub kind: Strip,
+}
+
+/// A segment built before its `segmented` control took it in.
+const STRIP_PENDING: usize = usize::MAX;
+
+thread_local! {
+    /// Focus handles the window made for strip members to take: a control built here has no
+    /// way to make one.
+    static STRIP_SPARE: std::cell::RefCell<Vec<gpui::FocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Each member's handle, by its kind and id, so it keeps the keyboard from frame to frame.
+    static STRIP_HANDLES: std::cell::RefCell<std::collections::HashMap<String, gpui::FocusHandle>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The keys this frame used: a second control with the same id gets a handle of its own,
+    /// and a handle no frame uses any more is dropped.
+    static STRIP_USED: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static STRIP_MEMBERS: std::cell::RefCell<Vec<StripMember>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The strip being built, and how many strips this frame has started.
+    static STRIP_OPEN: std::cell::Cell<Option<(usize, Strip)>> = const { std::cell::Cell::new(None) };
+    static STRIP_SEQ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Starts a frame's strips. The window calls it before it builds anything, and gives it a way
+/// to make focus handles for the members this frame adds.
+pub fn strips_frame(mut make: impl FnMut() -> gpui::FocusHandle) {
+    STRIP_MEMBERS.with_borrow_mut(|m| m.clear());
+    let used = STRIP_USED.with_borrow_mut(std::mem::take);
+    // Handles of controls the last frame did not build are let go once there are many.
+    STRIP_HANDLES.with_borrow_mut(|h| {
+        if h.len() > 256 {
+            h.retain(|key, _| used.contains(key));
+        }
+    });
+    STRIP_OPEN.set(None);
+    STRIP_SEQ.set(0);
+    STRIP_SPARE.with_borrow_mut(|spare| {
+        while spare.len() < 32 {
+            spare.push(make());
+        }
+    });
+}
+
+/// The members built from here to `strip_end`, or to the next strip, are one strip: one Tab
+/// stop, with the arrows moving between them. `tab_bar` starts its own.
+pub fn strip_begin(kind: Strip) {
+    let seq = STRIP_SEQ.get();
+    STRIP_SEQ.set(seq + 1);
+    STRIP_OPEN.set(Some((seq, kind)));
+}
+
+pub fn strip_end() {
+    STRIP_OPEN.set(None);
+}
+
+/// A strip built in one place: the members `build` makes are one strip, in the order it makes
+/// them. `build` must make them before it returns, so an iterator is collected inside it.
+pub fn strip<T>(kind: Strip, build: impl FnOnce() -> T) -> T {
+    strip_begin(kind);
+    let built = build();
+    strip_end();
+    built
+}
+
+/// Makes a control a member of the strip being built, when one of its kind is: it takes a focus
+/// handle the app can ask about and move the keyboard to. A segment waits for its `segmented`.
+/// With no strip of its kind open, or no handle to take, the control stays a plain Tab stop.
+pub fn strip_join(base: Stateful<Div>, kind: Strip, id: &ElementId, on: bool) -> Stateful<Div> {
+    let strip = match STRIP_OPEN.get() {
+        Some((seq, open)) if open == kind => seq,
+        _ if kind == Strip::Segments => STRIP_PENDING,
+        _ => return base,
+    };
+    let mut key = format!("{kind:?}:{id:?}");
+    let fresh = STRIP_USED.with_borrow_mut(|used| {
+        let mut n = 1;
+        while used.contains(&key) {
+            n += 1;
+            key = format!("{kind:?}:{id:?}#{n}");
+        }
+        used.insert(key.clone())
+    });
+    debug_assert!(fresh);
+    let handle = STRIP_HANDLES.with_borrow_mut(|handles| match handles.get(&key) {
+        Some(h) => Some(h.clone()),
+        None => {
+            let h = STRIP_SPARE.with_borrow_mut(|spare| spare.pop())?;
+            handles.insert(key, h.clone());
+            Some(h)
+        }
+    });
+    let Some(handle) = handle else { return base };
+    STRIP_MEMBERS.with_borrow_mut(|m| m.push(StripMember { handle: handle.clone(), strip, on, kind }));
+    base.track_focus(&handle.tab_index(0).tab_stop(ROW_STOPS.get()))
+}
+
+/// The strip a focused control is in, in the order its members were built, and its place there.
+/// None for a control that is in no strip.
+pub fn strip_of(at: &gpui::FocusHandle) -> Option<(Vec<StripMember>, usize)> {
+    STRIP_MEMBERS.with_borrow(|members| {
+        let me = members.iter().find(|m| m.handle == *at)?;
+        if me.strip == STRIP_PENDING {
+            return None;
+        }
+        let strip: Vec<StripMember> = members.iter().filter(|m| m.strip == me.strip).cloned().collect();
+        let i = strip.iter().position(|m| m.handle == *at)?;
+        Some((strip, i))
+    })
+}
+
+/// The member of a strip that Tab stops at: the chosen one, or the first when none is chosen.
+pub fn strip_entry(strip: &[StripMember]) -> usize {
+    strip.iter().position(|m| m.on).unwrap_or(0)
+}
+
 pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div().id(id).when(enabled, interactive)
 }
@@ -690,6 +821,8 @@ pub fn scroll_steps(id: impl Into<ElementId>, fresh: bool) -> Stateful<Div> {
 }
 
 pub fn tab_bar() -> Div {
+    // The tabs added to it are one strip.
+    strip_begin(Strip::Tabs);
     div().flex_none().flex().flex_wrap().items_center().gap_x(px(theme::SPACE_4)).border_b_1().border_color(theme::rule())
 }
 
@@ -709,7 +842,8 @@ fn tab_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
 
 /// A tab of a `tab_bar` for the caller's label; `tab` adds the label, count and mark itself.
 pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    tab_frame(action(id), on).text_color(if on { theme::text() } else { theme::muted() }).hover(|s| s.text_color(theme::text()))
+    let id = id.into();
+    strip_join(tab_frame(action(id.clone()), on), Strip::Tabs, &id, on).text_color(if on { theme::text() } else { theme::muted() }).hover(|s| s.text_color(theme::text()))
 }
 
 /// What a tab carries after its name and count: a shape for each state, the status icons'
@@ -888,8 +1022,17 @@ pub fn segmented_small(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: 
 }
 
 fn segmented_at(small: bool, parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
-    let parts = parts.into_iter();
+    let parts: Vec<Stateful<Div>> = parts.into_iter().collect();
     let count = parts.len();
+    // The segments just built are this control's: one strip.
+    let seq = STRIP_SEQ.get();
+    STRIP_SEQ.set(seq + 1);
+    STRIP_MEMBERS.with_borrow_mut(|members| {
+        for m in members.iter_mut().rev().filter(|m| m.strip == STRIP_PENDING).take(count) {
+            m.strip = seq;
+        }
+    });
+    let parts = parts.into_iter();
     div()
         .h(px(if small { theme::HEIGHT_SMALL } else { theme::HEIGHT_REGULAR }))
         .flex()
@@ -920,7 +1063,8 @@ fn segment_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
 }
 
 pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    segment_frame(action(id), on)
+    let id = id.into();
+    strip_join(segment_frame(action(id.clone()), on), Strip::Segments, &id, on)
         .text_color(if on { theme::text() } else { theme::muted() })
         .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::text())))
         .child(label.into())
@@ -1341,7 +1485,9 @@ pub fn toggle_chip_lead(
     on: bool,
     color: gpui::Hsla,
 ) -> gpui::Stateful<Div> {
-    action(id)
+    let id = id.into();
+    // In a chip row (`strip_begin(Strip::Chips)`) the chips are one Tab stop.
+    strip_join(action(id.clone()), Strip::Chips, &id, on)
         .h(px(theme::HEIGHT_REGULAR))
         .px(px(theme::SPACE_12))
         .flex()
@@ -1999,4 +2145,45 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
     interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tooltip(tip(opens.to_string()))
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    fn members() -> Vec<StripMember> {
+        STRIP_MEMBERS.with_borrow(|m| m.clone())
+    }
+
+    #[test]
+    fn a_strip_is_the_members_built_inside_it() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            strips_frame(|| cx.focus_handle());
+            // A chip outside a chip row is a plain control, and so is a segment no control took in.
+            let _alone = toggle_chip("alone", "Alone", None, true, theme::cyan());
+            let _stray = segment("stray", "Stray", true);
+            let _row = strip(Strip::Chips, || vec![toggle_chip("a", "A", None, false, theme::cyan()), toggle_chip("b", "B", None, true, theme::cyan())]);
+            let _after = toggle_chip("after", "After", None, false, theme::cyan());
+            let _control = segmented([segment("x", "X", false), segment("y", "Y", false), segment("z", "Z", false)]);
+            let all = members();
+            // The stray segment, the two chips and the three segments have handles; the lone chips do not.
+            assert_eq!(all.len(), 6);
+            assert!(strip_of(&all[0].handle).is_none(), "a segment with no control around it is in no strip");
+            let (chips, at) = strip_of(&all[2].handle).expect("the second chip is in the row");
+            assert_eq!((chips.len(), at, strip_entry(&chips)), (2, 1, 1));
+            let (segments, at) = strip_of(&all[3].handle).expect("the first segment is in its control");
+            // With none chosen, Tab stops at the first.
+            assert_eq!((segments.len(), at, strip_entry(&segments)), (3, 0, 0));
+            assert_ne!(chips[0].strip, segments[0].strip);
+            // The next frame gives the same control the same handle, so it keeps the keyboard.
+            let before = all[1].handle.clone();
+            strips_frame(|| cx.focus_handle());
+            let _row = strip(Strip::Chips, || vec![toggle_chip("a", "A", None, false, theme::cyan())]);
+            assert!(members()[0].handle == before);
+            // Two controls with one id in a frame do not share a handle.
+            let _twice = strip(Strip::Chips, || vec![toggle_chip("a", "A", None, false, theme::cyan())]);
+            assert!(members()[1].handle != before);
+        });
+    }
 }

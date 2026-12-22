@@ -531,10 +531,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     let stops = seen.len();
     println!("      Review: {stops} Tab stops in one round");
-    // 26 on the demo data now. The tab strip of the open fork is still six stops: it becomes one
-    // with the strips, and the upper bound goes to 20 then. The lower bound fails a round counted
-    // on a page that shows no sidebar or detail, which would prove nothing.
-    check("one round of Tab on Review is between 10 and 30 stops", (10..30).contains(&stops));
+    // 21 on the demo data now: the open fork's tab strip is one stop. Four of them are the open
+    // row's own buttons, which leave the Tab order with the row buttons, and the upper bound goes
+    // to 20 then. The lower bound fails a round counted on a page that shows no sidebar or
+    // detail, which would prove nothing.
+    check("one round of Tab on Review is between 10 and 22 stops", (10..22).contains(&stops));
     // The board: the arrows move a ring of their own and open nothing, Return opens the card and
     // takes the keyboard into its panel, and a fresh Up on the top card reaches the column's button.
     let _ = window.update(cx, |s, window, cx| {
@@ -588,9 +589,53 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
     }
     println!("      Tasks: {} Tab stops in one round", seen.len());
-    // 26 on the demo data now: the board is one of them, and the toolbar's segments and label
-    // chips are twelve. They become two with the strips, and the upper bound goes to 20 then.
-    check("one round of Tab on Tasks is between 5 and 30 stops", (5..30).contains(&seen.len()));
+    // 16 on the demo data: the board, the grouping segments and the label chips are one stop each.
+    check("one round of Tab on Tasks is between 5 and 20 stops", (5..20).contains(&seen.len()));
+    // A strip is one stop: Tab lands on its chosen member, the arrows move the ring and choose
+    // nothing, Return chooses, and Tab leaves the strip from any member.
+    let in_strip = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |_, window, cx| window.focused(cx).and_then(|at| crate::controls::strip_of(&at)).map(|(strip, i)| (strip[i].strip, i, strip.len(), crate::controls::strip_entry(&strip))))
+            .ok()
+            .flatten()
+    };
+    let segments = seen.iter().find(|h| crate::controls::strip_of(h).is_some_and(|(strip, i)| strip[i].kind == crate::controls::Strip::Segments && strip.len() > 2)).cloned();
+    let once = seen.iter().filter(|h| crate::controls::strip_of(h).is_some()).count();
+    let strips = seen.iter().filter_map(|h| crate::controls::strip_of(h).map(|(strip, i)| strip[i].strip)).collect::<std::collections::HashSet<_>>().len();
+    check("a round of Tab stops once in each strip", once > 0 && once == strips);
+    if let Some(at) = segments {
+        let _ = window.update(cx, |_, window, cx| window.focus(&at, cx));
+        send(cx, vec![]);
+        let group = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.task_group).ok();
+        let (was, start) = (group(cx), in_strip(cx));
+        key(cx, "right");
+        let moved = in_strip(cx);
+        let kept = group(cx) == was;
+        key(cx, "end");
+        key(cx, "right");
+        let last = in_strip(cx);
+        key(cx, "home");
+        let first = in_strip(cx);
+        check(
+            "in a strip Right moves the ring and chooses nothing, and End and Home stop at its ends",
+            matches!((start, moved, last, first), (Some((s, i, n, e)), Some((s2, i2, ..)), Some((s3, i3, ..)), Some((s4, 0, ..))) if i == e && s2 == s && i2 == i + 1 && s3 == s && i3 == n - 1 && s4 == s) && kept,
+        );
+        key(cx, "right");
+        key(cx, "enter");
+        send(cx, vec![]);
+        check("Return on a segment chooses it", group(cx) != was);
+        key(cx, "tab");
+        check("Tab from inside a strip leaves the strip", in_strip(cx).map(|m| m.0) != start.map(|m| m.0));
+        let _ = window.update(cx, |s, _, cx| {
+            if let Some(was) = was {
+                s.task_group = was;
+            }
+            cx.notify();
+        });
+        send(cx, vec![]);
+    } else {
+        check("the Tasks page has a segmented control in its Tab round", false);
+    }
     let _ = window.update(cx, |s, window, cx| {
         window.blur(cx);
         s.board_cursor = None;
@@ -6243,7 +6288,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         window.update(cx, |s, _, _| s.create_destination.as_ref().map(|(_, q)| q.clone())).ok().flatten().unwrap_or_default()
     };
     open_form(cx, 5);
+    // The chips are one Tab stop: Shift-Tab reaches the row, End its last chip.
     key(cx, "shift-tab");
+    send(cx, vec![]);
+    key(cx, "end");
     send(cx, vec![]);
     key(cx, "enter");
     send(cx, vec![]);

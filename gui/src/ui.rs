@@ -2858,7 +2858,23 @@ impl Shell {
     }
 
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let step = |window: &mut Window, cx: &mut Context<Self>| if forward { window.focus_next(cx) } else { window.focus_prev(cx) };
+        // A strip (a tab bar, a segmented control, a chip row) is one stop. From inside one, Tab
+        // leaves from its edge; arriving in one, it goes to the chosen member, whatever sits
+        // between the members (a chip that cannot be chosen now keeps its own place in the row).
+        let step = move |window: &mut Window, cx: &mut Context<Self>| {
+            if let Some((strip, _)) = window.focused(cx).and_then(|at| crate::controls::strip_of(&at)) {
+                if let Some(edge) = if forward { strip.last() } else { strip.first() } {
+                    window.focus(&edge.handle, cx);
+                }
+            }
+            if forward { window.focus_next(cx) } else { window.focus_prev(cx) };
+            if let Some((strip, i)) = window.focused(cx).and_then(|at| crate::controls::strip_of(&at)) {
+                let entry = crate::controls::strip_entry(&strip);
+                if i != entry {
+                    window.focus(&strip[entry].handle, cx);
+                }
+            }
+        };
         let trap = if self.run_menu.is_some() {
             Some(Trap::Menu)
         } else if self.auto_review_open || self.sheet.is_some() {
@@ -10438,6 +10454,7 @@ impl Shell {
             }
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
+        } else if self.strip_step(by, true, window, cx) {
         } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false) {
             let now = self.list_now(window, cx);
             // The arrows act on the panel that has the keyboard: a control in the detail or the
@@ -10543,6 +10560,9 @@ impl Shell {
     /// Home, End, Page Up and Page Down in a list: the first row, the last, or ten rows on. The
     /// viewer and an open menu keep their own keys.
     pub fn jump(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_none() && (self.strip_step(by, false, window, cx) || self.strip_step(by, true, window, cx)) {
+            return;
+        }
         if self.lightbox.is_none() && self.run_menu.is_none() {
             self.arrow(by, window, cx)
         }
@@ -10550,7 +10570,31 @@ impl Shell {
 
     /// Left and Right on a sidebar project whose agents fold: Right lists them all, Left folds
     /// them again.
+    /// Whether the screenshot viewer is open: its arrows are its own.
+    fn top_layer_modal(&self) -> bool {
+        self.lightbox.is_some()
+    }
+
+    /// The arrows in a strip that has the keyboard: Left and Right in a tab bar, a segmented
+    /// control or a chip row, Up and Down among options listed top to bottom. They move the ring
+    /// and stop at both ends; Return or Space chooses. False when the keyboard is in no such strip.
+    fn strip_step(&mut self, by: isize, vertical: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((strip, i)) = window.focused(cx).and_then(|at| crate::controls::strip_of(&at)) else { return false };
+        if (strip[i].kind == crate::controls::Strip::Options) != vertical {
+            return false;
+        }
+        if let Some(to) = crate::panels::row_step(Some(i), by, strip.len()).filter(|to| *to != i) {
+            window.focus(&strip[to].handle, cx);
+            crate::controls::reveal_focused(window, cx);
+            cx.notify();
+        }
+        true
+    }
+
     pub fn fold_row(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.top_layer_modal() && self.strip_step(if open { 1 } else { -1 }, false, window, cx) {
+            return;
+        }
         if !self.top_layer() && (self.list_now(window, cx) == Some(List::Main) || self.keyboard_free(window, cx)) && self.board_step(if open { 1 } else { -1 }, true, window, cx) {
             return;
         }
@@ -12041,6 +12085,7 @@ impl Render for Shell {
             }
         }
         self.panels_shown.set([false; 4]);
+        crate::controls::strips_frame(|| cx.focus_handle());
         self.column_button.set(false);
         self.box_rows.borrow_mut().clear();
         let list = if self.top_layer() { None } else { self.list_now(window, cx) };
