@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -39,6 +40,11 @@ const (
 	acpHandshakeEnv = "COOP_ACP_HANDSHAKE_BOX"
 	// acpLaunchedEnv names the file an inner child creates when its box starts (acpReportLaunch).
 	acpLaunchedEnv = "COOP_ACP_LAUNCHED"
+	// acpRefusedEnv names the file an inner child writes its own error to when it ends with one
+	// (acpReportRefusal), so the thread that waits for its box hears the reason.
+	acpRefusedEnv = "COOP_ACP_REFUSED"
+	// acpRefusalMax bounds that text, in bytes.
+	acpRefusalMax = 600
 	// acpBoxWaitMoveDeadline is how long a session waits for a holding child to finish what the editor
 	// asked of it before replacing it anyway. A handshake takes seconds, so this is a hung adapter or a
 	// sign-in nobody finished; a person finishing one has this long.
@@ -64,6 +70,83 @@ var errACPBoxWaiting = errors.New("the project's box is not ready")
 // a supervisor sets the flag: its children's environment is cleaned of an inherited one.
 func acpHoldingChild() bool {
 	return os.Getenv("COOP_ACP_INNER") != "" && os.Getenv(acpHandshakeEnv) == "1"
+}
+
+// acpReportRefusal writes why an inner child ends with an error to the file its supervisor named. It
+// is co:op's own error for this run, never the agent's output. A child its supervisor stopped says
+// nothing: that is not a failure.
+func acpReportRefusal(err error) {
+	path := os.Getenv(acpRefusedEnv)
+	if err == nil || path == "" || os.Getenv("COOP_ACP_INNER") == "" || errors.Is(err, context.Canceled) || box.Interrupted(err) {
+		return
+	}
+	_ = os.WriteFile(path, []byte(acpRefusalText(err.Error())), 0o600)
+}
+
+// acpRefusalText is a refusal as a thread may show it: plain text, no control characters but the
+// line break, and at most acpRefusalMax bytes.
+func acpRefusalText(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if r == '\n' || r >= ' ' && r != 0x7f {
+			return r
+		}
+		return -1
+	}, strings.TrimSpace(text))
+	if len(text) > acpRefusalMax {
+		text = strings.ToValidUTF8(text[:acpRefusalMax], "") + "…"
+	}
+	return text
+}
+
+// readACPRefusal takes what a child left in its refusal file, and the file with it.
+func readACPRefusal(path string) string {
+	if path == "" {
+		return ""
+	}
+	defer os.Remove(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	raw, _ := io.ReadAll(io.LimitReader(f, acpRefusalMax+8))
+	return acpRefusalText(string(raw))
+}
+
+// watchRefusal remembers where a real child's reason will be once it has exited.
+func (w *acpBoxWait) watchRefusal(child *acpproxy.Child, refused *atomic.Pointer[string]) {
+	if w == nil || child.HoldPrompts {
+		return
+	}
+	w.mu.Lock()
+	if w.refusals == nil {
+		w.refusals = map[*acpproxy.Child]*atomic.Pointer[string]{}
+	}
+	w.refusals[child] = refused
+	w.mu.Unlock()
+}
+
+// refusal is why the live child ended, when it said. It waits a moment for the child's exit to be
+// collected: the proxy sees its output end first.
+func (w *acpBoxWait) refusal() string {
+	w.mu.Lock()
+	live := w.live
+	refused := w.refusals[live]
+	delete(w.refusals, live)
+	w.mu.Unlock()
+	if live == nil || refused == nil {
+		return ""
+	}
+	if live.WaitDone != nil {
+		select {
+		case <-live.WaitDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if why := refused.Load(); why != nil {
+		return *why
+	}
+	return ""
 }
 
 // acpReportLaunch makes a child without a runtime cidfile tell its supervisor when its box is about to start: the proxy
@@ -164,10 +247,11 @@ type acpBoxWait struct {
 	reviewFailed bool                  // the last build of a reviewed snapshot failed
 	reviewing    bool                  // the running build is a reviewed snapshot's, not an approved rebuild
 
-	live          *acpproxy.Child          // the last child handed to the proxy
-	servedLive    *acpproxy.Child          // the last child served ran for; only the poll loop touches it
-	launchWaits   map[*acpproxy.Child]bool // real children that say they wait for the lock now, parked or not
-	launchWaitNew bool                     // the live one said so, and the poll loop has not acted on it
+	live          *acpproxy.Child                             // the last child handed to the proxy
+	servedLive    *acpproxy.Child                             // the last child served ran for; only the poll loop touches it
+	launchWaits   map[*acpproxy.Child]bool                    // real children that say they wait for the lock now, parked or not
+	launchWaitNew bool                                        // the live one said so, and the poll loop has not acted on it
+	refusals      map[*acpproxy.Child]*atomic.Pointer[string] // where a real child's own reason for ending will be
 
 	closing sync.Once
 }
@@ -279,6 +363,10 @@ func (w *acpBoxWait) childFailed(how acpproxy.ChildFailure) {
 	if w == nil {
 		return
 	}
+	why := ""
+	if how == acpproxy.ChildExited {
+		why = w.refusal()
+	}
 	w.mu.Lock()
 	first := !w.startFailed || w.failedHow != how
 	w.startFailed, w.failedHow, w.retrying, w.moving, w.checked = true, how, false, false, w.now() // confirmStart opens the pool now
@@ -286,6 +374,9 @@ func (w *acpBoxWait) childFailed(how acpproxy.ChildFailure) {
 	text := w.said
 	if w.blocked == nil {
 		text = acpBoxFailedText(how)
+		if why != "" {
+			text = acpBoxRefusedText(why)
+		}
 	}
 	repeat := text == w.said
 	w.said = text
@@ -323,7 +414,23 @@ func acpBoxFailedText(how acpproxy.ChildFailure) string {
 			Detail: "co:op stopped it after 5 minutes of getting ready. It may have been waiting for another box in this project, pulling images or starting services. " + keepsTrying})
 	}
 	return acpctl.ProblemText(acpctl.Problem{Title: "co:op could not start this project's box.",
-		Detail: "The reason is in the agent log. co:op tries again every 30 seconds and when the project changes. Your messages go out once it is ready."})
+		Detail: "The reason is in the agent log. " + acpBoxRetriesText})
+}
+
+// acpBoxRetriesText says when a box that could not start is tried again.
+const acpBoxRetriesText = "co:op tries again when the project, its approval or a saved secret changes, and otherwise after a wait that grows from 30 seconds to 8 minutes. Your messages go out once it is ready."
+
+// acpBoxRefusedText is what a thread hears when the box said itself why it could not start.
+func acpBoxRefusedText(why string) string {
+	text := acpctl.ProblemText(acpctl.Problem{Title: "co:op could not start this project's box."})
+	// Each line is made literal by itself: the reason is a child's text, and a line break inside one
+	// literal would be shown as an escape.
+	for line := range strings.SplitSeq(why, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			text += "\n\n" + acpctl.MarkdownText(line)
+		}
+	}
+	return text + "\n\n" + acpctl.MarkdownText(acpBoxRetriesText)
 }
 
 // acpBoxFailedLog is what the agent log hears the first time.
@@ -335,7 +442,7 @@ func acpBoxFailedLog(how acpproxy.ChildFailure) error {
 	case acpproxy.ChildNotReady:
 		return errors.New("this project's box was still getting ready after 5 minutes, so it was stopped. It may have been waiting for another box in this project, pulling images or starting services. " + waits)
 	}
-	return errors.New("this project's box exited as it started; the reason should be above. Messages are held, and co:op tries again every 30 seconds and when the project changes")
+	return errors.New("this project's box exited as it started; the reason should be above. Messages are held, and co:op tries again after a growing wait and when the project changes")
 }
 
 // retryFailedStart lets the next spawn be a real box again, if nothing else stands in its way.

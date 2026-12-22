@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -2284,5 +2285,40 @@ func TestBoxWaitSpacesOutRetriesOfABoxThatKeepsFailing(t *testing.T) {
 	h.w.poll()
 	if !retried() {
 		t.Fatal("a change did not bring the retry forward")
+	}
+}
+
+// A real box that ends with co:op's own error says why, and the thread hears that reason once: it is
+// what a person has to fix, such as a secret with no saved value.
+func TestBoxWaitTellsTheThreadWhyTheBoxCouldNotStart(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	_ = h.w.refresh(t.Context())
+	path := filepath.Join(t.TempDir(), "refused")
+	t.Setenv(acpRefusedEnv, path)
+	t.Setenv("COOP_ACP_INNER", "1")
+	acpReportRefusal(errors.New("box.secrets uses GH_TOKEN, which is not saved on this machine\x1b[31m\n\n  Save it: coop secrets add GH_TOKEN example.com"))
+	why := readACPRefusal(path)
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("the refusal file was left behind")
+	}
+	done := make(chan struct{})
+	close(done)
+	child := &acpproxy.Child{WaitDone: done}
+	var refused atomic.Pointer[string]
+	refused.Store(&why)
+	h.w.watchRefusal(child, &refused)
+	h.w.started(child)
+	h.w.childFailed(acpproxy.ChildExited)
+	said := h.lastSaid()
+	if !strings.Contains(said, `GH\_TOKEN, which is not saved on this machine`) || !strings.Contains(said, "\n\nSave it") || strings.ContainsAny(said, "\x1b") || strings.Contains(said, "u000A") {
+		t.Fatalf("the thread heard %q, want the box's own reason as plain text", said)
+	}
+	if long := acpRefusalText(strings.Repeat("é", 2000)); len(long) > acpRefusalMax+4 || !utf8.ValidString(long) {
+		t.Fatalf("a long reason came out %d bytes, valid=%v", len(long), utf8.ValidString(long))
+	}
+	// A child its supervisor stopped reports nothing.
+	acpReportRefusal(context.Canceled)
+	if got := readACPRefusal(path); got != "" {
+		t.Fatalf("a stopped child reported %q", got)
 	}
 }

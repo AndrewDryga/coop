@@ -357,3 +357,13 @@ a file that no longer loads too, since nothing can read that request.
 - 2026-11-03 — rules nobody approved wait too, on a holding capture. A real run on Docker hung `coop
   approve` on the lifetime lock, which the read-only mount and the dropped window fixed.
 - 2026-11-03 — created with the wait.
+
+## The box's own reason reaches the thread (2026-12-21)
+
+An inner child that ends with an error writes co:op's error text for that run to the file named by
+`COOP_ACP_REFUSED` (`acpReportRefusal`, wrapped around `cmdACP` and `forkACP`). It is bounded to 600
+bytes, stripped of control characters, and never the agent's output; a child its supervisor stopped
+writes nothing. The spawn's wait goroutine reads and removes the file before it closes `WaitDone`, and
+`childFailed` waits up to 2 s on the live child's `WaitDone` to take it: the proxy sees the child's
+output end before the exit is collected. The thread then hears the reason, each line made literal by
+`MarkdownText`.

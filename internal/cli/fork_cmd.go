@@ -1241,6 +1241,12 @@ func newSessionID() string {
 // session/load, which Zed drives); coop just exposes the fork, so its session history
 // is right there to load.
 func (a *app) forkACP(name string, rest []string) (int, error) {
+	code, err := a.forkACPRun(name, rest)
+	acpReportRefusal(err)
+	return code, err
+}
+
+func (a *app) forkACPRun(name string, rest []string) (int, error) {
 	if !forkspace.ValidExistingName(name) {
 		return 2, forkctl.InvalidForkName(name, "coop fork")
 	}

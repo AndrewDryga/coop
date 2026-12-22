@@ -142,6 +142,12 @@ func acpSessionID() string {
 // matches `coop`/`coop loop` — see resolveWorkdir) and no tty is allocated. The
 // explicit Workdir forces the real path even if COOP_WORKDIR is set.
 func (a *app) cmdACP(args []string) (int, error) {
+	code, err := a.cmdACPRun(args)
+	acpReportRefusal(err)
+	return code, err
+}
+
+func (a *app) cmdACPRun(args []string) (int, error) {
 	// The ACP proxy is ALWAYS in the path: it's coop's control point for the editor session —
 	// restart resilience, plus rewriting the session so coop owns the toolbar (yolo, model default,
 	// coop's plain/preset toolbar selectors). The OUTER process validates the args (fail fast), then
@@ -1594,6 +1600,15 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		cmd.ExtraFiles = []*os.File{waitW}
 		env = append(env, acpLaunchWaitEnv+"=3")
 	}
+	// A real box that cannot start says why here, for the thread that waits on it.
+	refusedPath := ""
+	if !holdPrompts {
+		if f, ferr := os.CreateTemp("", "coop-acp-refused-"); ferr == nil {
+			refusedPath = f.Name()
+			_ = f.Close()
+			env = append(env, acpRefusedEnv+"="+refusedPath)
+		}
+	}
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, stderr
 	// Own process group: a plain Process.Kill() reaps only the inner `coop` and orphans its
@@ -1608,9 +1623,13 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	pid := cmd.Process.Pid
 	childGroup := a.acpChildren.add(superID, pid) // its own process group, so the pid names the group
 	waitDone := make(chan struct{})
+	var refused atomic.Pointer[string]
 	go func() {
 		_ = cmd.Wait()
-		close(waitDone)
+		if why := readACPRefusal(refusedPath); why != "" {
+			refused.Store(&why)
+		}
+		close(waitDone) // after the reason is kept: childFailed waits on this to read it
 	}()
 	activityRepo := ""
 	if currentRepo, resolveErr := box.ResolveRepo(a.cfg.RepoOverride); resolveErr == nil {
@@ -1680,6 +1699,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		activity.set(waitDone, func() error { return forkspace.UpdateExecutionRoleByPID(activityRepo, pid, role) })
 	}
 	child := &acpproxy.Child{ServeBinds: serveBinds, In: inW, Out: outR, Stop: stop, SetActive: setActive, Provider: provider, Account: account, Policy: policy, WaitDone: waitDone, HoldPrompts: holdPrompts, Launched: launched}
+	a.acpBoxWait.watchRefusal(child, &refused)
 	if holdPrompts {
 		child.DetachOutput = func() { _ = outR.Close() }
 	}
