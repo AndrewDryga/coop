@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: the blocked activity bars and the Secrets page's use chart are one Tab stop each. Left and Right go from bar to bar and show the bar's card; Return on an activity bar shows only its tries.
 - Desktop: a task's panel with a conversation is one Tab stop. Up, Down, Page Up, Page Down, Home and End scroll it, Return puts the caret in the message nearest the middle, and Escape comes back.
 - A session on a server's model (OpenRouter and the like) no longer fails when the model takes no such effort level or fast mode: the model keeps its own default.
 - Desktop: holding Control alone for 300 ms shows a guide to the page's keys over the window until the key is let go: each panel outlined and numbered in Control-Tab order with its keys. Nothing is pressed from it, and Settings can turn it off. The keys line in the bottom bar is now off unless you turn it on, and Tab is written "Tab". Queued messages sit in one tray that touches the message box, and a paused queue says why in the tray's header. Dictation's microphone is in the bottom left corner of every text area that has it. co:op's own notes in a conversation are quiet single lines.

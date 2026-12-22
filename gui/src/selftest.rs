@@ -8172,6 +8172,48 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, vec![]);
     snap(cx, "blocked-activity");
+    // A bar chart is one Tab stop: Left goes to its newest bar and shows the bar's card, Right
+    // stays on it. The activity bars first, then the Secrets page's use chart.
+    let bars = |cx: &mut gpui::AsyncApp, name: &'static str| {
+        let _ = window.update(cx, |s, window, cx| {
+            let stop = s.scroll_stop(name, cx);
+            window.focus(&stop, cx);
+            cx.notify();
+        });
+        send(cx, vec![]);
+        let _ = crate::controls::take_place("keyed bar");
+        key(cx, "left");
+        send(cx, vec![]);
+        let at = window.update(cx, |s, _, _| s.bar_keys.borrow().get(name).and_then(|k| k.get())).ok().flatten();
+        key(cx, "right");
+        send(cx, vec![]);
+        let stays = window.update(cx, |s, _, _| s.bar_keys.borrow().get(name).and_then(|k| k.get())).ok().flatten();
+        let card = crate::controls::take_place("keyed bar").is_some();
+        let ok = at.is_some() && stays == at && card;
+        if !ok {
+            println!("      {name}: at {at:?} stays {stays:?} card {card}");
+        }
+        ok
+    };
+    let activity_bars = bars(cx, "activity-bars");
+    snap(cx, "activity-bars-key");
+    let _ = window.update(cx, |s, _, cx| {
+        s.activity.open = false;
+        // The demo's secrets have uses in the last day, so the chart has bars.
+        s.shared().update(|w| crate::demo::secrets(w, "atlas-api"));
+        s.go(Page::Secrets, cx);
+    });
+    send(cx, vec![]);
+    let use_bars = bars(cx, "secret-use-plot");
+    snap(cx, "secret-use-key");
+    check("the activity bars and the secrets use chart are one Tab stop each, where Left and Right show a bar's card", activity_bars && use_bars);
+    let _ = window.update(cx, |s, window, cx| {
+        window.blur(cx);
+        s.shared().update(|w| w.projects.iter_mut().for_each(|p| p.secrets = None));
+        s.go(Page::Network, cx);
+        s.open_activity(true, false, cx);
+    });
+    send(cx, vec![]);
     let setup = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.activity.setup).unwrap_or(false);
     let hidden = !setup(cx);
     press_drawn(cx, "activity-setup").await;

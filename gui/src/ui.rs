@@ -1781,6 +1781,8 @@ pub struct Shell {
     /// The throughput chart's Tab stop, and the time of the mark Left and Right moved to.
     pub chart_focus: gpui::FocusHandle,
     pub chart_key: Rc<Cell<Option<f64>>>,
+    /// The bar Left and Right moved to in each bar chart that is a Tab stop, by the chart's name.
+    pub bar_keys: RefCell<HashMap<&'static str, Rc<Cell<Option<usize>>>>>,
     /// The Tab stop of the drawer's top edge: Up and Down size the drawer, Return resets it.
     pub grip_focus: gpui::FocusHandle,
     pub hovered_blocks: Cell<usize>,
@@ -2646,6 +2648,7 @@ impl Shell {
             chart_hover: Rc::new(Cell::new(false)),
             chart_box: Rc::new(Cell::new(Default::default())),
             chart_focus: cx.focus_handle(),
+            bar_keys: RefCell::new(HashMap::new()),
             chart_key: Rc::new(Cell::new(None)),
             grip_focus: cx.focus_handle(),
             hovered_blocks: Cell::new(0),
@@ -9791,6 +9794,31 @@ impl Shell {
     }
 
     /// The Tab stop of the log area `key`, the same one each frame.
+    /// Makes a bar chart's plot one Tab stop named `name`: Left and Right go to the bar before
+    /// and after among `filled`, the bars that hold something. Gives the plot back with the bar
+    /// the keyboard is on, whose card the chart then draws as the pointer's tooltip.
+    pub fn bars_stop(&self, plot: gpui::Stateful<Div>, name: &'static str, filled: Vec<usize>, window: &Window, cx: &mut Context<Self>) -> (gpui::Stateful<Div>, Option<usize>) {
+        use crate::controls::Ringed;
+        let stop = self.scroll_stop(name, cx);
+        let key = self.bar_keys.borrow_mut().entry(name).or_default().clone();
+        let on = (stop.is_focused(window) && crate::controls::keys_in_use()).then(|| key.get()).flatten().filter(|at| filled.contains(at));
+        let step = |by: isize| {
+            let (key, filled) = (key.clone(), filled.clone());
+            move |window: &mut Window| {
+                key.set(crate::controls::bar_step(&filled, key.get(), by));
+                window.refresh();
+            }
+        };
+        let (left, right) = (step(-1), step(1));
+        let plot = plot
+            .track_focus(&stop)
+            .tab_index(0)
+            .ringed(|s| s.shadow(crate::controls::focus_ring()))
+            .on_action(move |_: &crate::StepLeft, window, _| left(window))
+            .on_action(move |_: &crate::StepRight, window, _| right(window));
+        (plot, on)
+    }
+
     pub fn scroll_stop(&self, key: &'static str, cx: &mut Context<Self>) -> gpui::FocusHandle {
         self.scroll_stops.borrow_mut().entry(key).or_insert_with(|| cx.focus_handle()).clone()
     }
@@ -12994,7 +13022,7 @@ impl Render for Shell {
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),
             Page::Tasks => views::tasks::render(self, w, window, cx).into_any_element(),
             Page::Review => views::review::render(self, w, window, cx).into_any_element(),
-            Page::Network if self.activity.open => views::activity::render(self, w, cx).into_any_element(),
+            Page::Network if self.activity.open => views::activity::render(self, w, window, cx).into_any_element(),
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
             Page::Accounts => views::accounts::render(self, w, window, cx).into_any_element(),

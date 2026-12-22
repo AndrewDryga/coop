@@ -470,7 +470,7 @@ fn day_marks(days: &[i64]) -> Vec<(usize, i64)> {
     starts.into_iter().step_by(every).collect()
 }
 
-fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -> Option<Div> {
+fn distribution(d: &Distribution, filters: &[Filter], shell: &Shell, window: &gpui::Window, cx: &mut Context<Shell>) -> Option<Div> {
     let Distribution { low, step, ref bins, last: newest } = *d;
     let newest = local_day(SystemTime::UNIX_EPOCH + Duration::from_secs(newest.max(0) as u64));
     let peak = *bins.iter().max()?;
@@ -494,6 +494,8 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
         Filter::Time(lo, hi) => Some((*lo, *hi)),
         _ => None,
     });
+    let filled: Vec<usize> = bins.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, _)| i).collect();
+    let (plot, keyed) = shell.bars_stop(div().id("activity-bars"), "activity-bars", filled, window, cx);
     Some(
         div()
             .flex_none()
@@ -502,12 +504,18 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
             .gap(px(theme::SPACE_6))
             .child(div().text_color(theme::muted()).type_xs().child(num(per_bar(peak, step))))
             .child(
-                div()
+                plot
                     .flex()
                     .gap(px(theme::SPACE_2))
                     .h(px(64.))
                     .items_end()
                     .relative()
+                    // Return on the bar the keyboard is on shows only its tries, as a click does.
+                    .on_action(cx.listener(move |this, _: &crate::OpenStep, _, cx| {
+                        let Some(i) = keyed else { return cx.propagate() };
+                        this.activity.toggle(Filter::Time(low + step * i as i64, low + step * (i as i64 + 1)));
+                        cx.notify()
+                    }))
                     .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::rule()))
                     .children(bins.iter().copied().enumerate().map(|(i, n)| {
                         let (start, end) = (low + step * i as i64, low + step * (i as i64 + 1));
@@ -524,8 +532,12 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .flex()
                             .flex_col()
                             .justify_end()
+                            .relative()
+                            .when(keyed == Some(i), |d| d.child(crate::controls::bar_card(format!("{when}\u{a0}· {} blocked. Return shows only these.", fmt_count(n as u64)))))
                             .when(n > 0, |d| {
+                                // The plot is the one Tab stop: Left and Right go from bar to bar.
                                 interactive(d)
+                                    .tab_stop(false)
                                     .group(format!("bucket-{i}"))
                                     .tipped(format!("{when}\u{a0}· {} blocked. Shows only these.", fmt_count(n as u64)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -538,6 +550,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                                     .h(px(height))
                                     .rounded_t(px(theme::RADIUS_2))
                                     .bg(match selected {
+                                        _ if keyed == Some(i) => theme::danger(),
                                         Some(range) if range == (start, end) => theme::danger(),
                                         Some(_) => alpha(theme::danger(), 0.35),
                                         None => alpha(theme::danger(), 0.6),
@@ -786,7 +799,7 @@ impl Host {
     }
 }
 
-pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
     let a = &shell.activity;
     let view = a.view;
     let rows = a.results(shell, w, cx);
@@ -976,7 +989,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(error && total > 0, |d| {
             d.child(notice(Tone::Warn, "Could not refresh network history", "Shown from the last successful read."))
         })
-        .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, &a.filters, cx))))
+        .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, &a.filters, shell, window, cx))))
         .child(content)
 }
 

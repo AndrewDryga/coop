@@ -884,6 +884,23 @@ pub fn focused_tip(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<
     Some((context.get("why")?.clone(), at))
 }
 
+/// The bar Left (`by` -1) or Right (1) goes to among `filled`, in order, from the one at `at`.
+/// With none chosen, or one that is no longer filled, Left starts at the last and Right at the
+/// first. The ends stay where they are.
+pub fn bar_step(filled: &[usize], at: Option<usize>, by: isize) -> Option<usize> {
+    match at.and_then(|at| filled.iter().position(|ix| *ix == at)) {
+        Some(ix) => filled.get((ix as isize + by).clamp(0, filled.len() as isize - 1) as usize).copied(),
+        None if by < 0 => filled.last().copied(),
+        None => filled.first().copied(),
+    }
+}
+
+/// The card of the bar the keyboard is on: the pointer's tooltip text, under the bar.
+pub fn bar_card(says: impl Into<SharedString>) -> Div {
+    let card = gpui::anchored().snap_to_window().child(probe(crate::pieces::tip_frame().whitespace_nowrap().child(says.into()), || "keyed bar"));
+    div().absolute().left_0().top_full().mt(px(theme::SPACE_4)).child(gpui::deferred(card).with_priority(11))
+}
+
 /// How long the keyboard rests on a control before its tooltip shows.
 pub const FOCUS_TIP_DELAY: f64 = 0.6;
 
@@ -2254,6 +2271,25 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
     interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tipped(opens.to_string())
+}
+
+#[cfg(test)]
+mod bar_step_tests {
+    use super::bar_step;
+
+    #[test]
+    fn left_and_right_walk_the_filled_bars() {
+        let filled = [2, 5, 9];
+        // With none chosen, Left starts at the newest and Right at the oldest.
+        assert_eq!(bar_step(&filled, None, -1), Some(9));
+        assert_eq!(bar_step(&filled, None, 1), Some(2));
+        assert_eq!(bar_step(&filled, Some(5), -1), Some(2));
+        assert_eq!(bar_step(&filled, Some(5), 1), Some(9));
+        // The ends stay, a bar that emptied starts again, and no bars give none.
+        assert_eq!(bar_step(&filled, Some(9), 1), Some(9));
+        assert_eq!(bar_step(&filled, Some(4), 1), Some(2));
+        assert_eq!(bar_step(&[], None, 1), None);
+    }
 }
 
 #[cfg(test)]

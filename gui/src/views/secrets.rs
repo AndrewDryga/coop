@@ -940,7 +940,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 d.child(div().mt(px(theme::SPACE_32)).child(ButtonSize::REGULAR.button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)))))
             })
     });
-    let usage = usage_panel(&all);
+    let usage = usage_panel(&all, shell, window, cx);
     div()
         .id("secrets")
         .flex_1()
@@ -1017,7 +1017,7 @@ fn how_it_works() -> Div {
 
 /// How runs on this Mac used each secret, one bar per name: the requests that carried it and the
 /// ones co:op refused, on one scale. Nothing when no run used or was refused a secret yet.
-fn usage_panel(all: &[Named]) -> Option<Div> {
+fn usage_panel(all: &[Named], shell: &Shell, window: &gpui::Window, cx: &mut Context<Shell>) -> Option<Div> {
     const HOURS: u64 = 24;
     const PLOT: f32 = 56.;
     // A bar is a thin stroke in its hour's column, not the column's whole width.
@@ -1061,6 +1061,9 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
         .children(names.iter().enumerate().filter(|(i, _)| columns.iter().any(|(sent, _)| sent[*i] > 0)).take(4).map(|(i, (name, _))| key(color(i), name.to_string())))
         .when(refused_any, |d| d.child(key(theme::danger(), "Refused".to_string())));
     let head = panel_head("Use in the last 24 hours", legend);
+    // The plot is one Tab stop: Left and Right go from hour to hour and show the hour's card.
+    let filled: Vec<usize> = columns.iter().enumerate().filter(|(_, (sent, refused))| refused + sent.iter().sum::<u64>() > 0).map(|(i, _)| i).collect();
+    let (plot, keyed) = shell.bars_stop(div().id("secret-use-plot"), "secret-use-plot", filled, window, cx);
     let bars = columns.into_iter().enumerate().map(|(i, (sent, refused))| {
         let part = |n: u64| px((n as f32 / most * PLOT).max(2.));
         let ago = HOURS as usize - 1 - i;
@@ -1086,6 +1089,8 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
             // Drawn top down: the first name sits on the baseline. An hour with no use draws
             // nothing: the baseline under the plot is the zero.
             .children(sent.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(k, n)| div().w(px(BAR)).h(part(*n)).rounded(px(theme::RADIUS_2)).bg(color(k))))
+            .relative()
+            .when(keyed == Some(i), |d| d.child(crate::controls::bar_card(says.clone())))
             .when(any, |d| d.tipped(says))
     });
     let tick = |text: &'static str| div().type_xs().text_color(theme::faint()).child(text);
@@ -1095,7 +1100,7 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
             .flex()
             .flex_col()
             .child(head)
-            .child(div().mx(px(theme::SPACE_16)).h(px(PLOT)).flex().items_end().border_b_1().border_color(theme::rule()).children(bars))
+            .child(plot.mx(px(theme::SPACE_16)).h(px(PLOT)).flex().items_end().border_b_1().border_color(theme::rule()).children(bars))
             .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_6)).pb(px(theme::SPACE_12)).flex().justify_between().child(tick("24h ago")).child(tick("12h ago")).child(tick("now"))),
     )
 }
