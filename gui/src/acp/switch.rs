@@ -177,6 +177,9 @@ impl Thread {
                 None
             }
             Ok(None) => {
+                // The session keeps the answers of the model before: the new one is told it took over.
+                let now = change.argv.last().map(|target| super::answers_now(target)).unwrap_or_default();
+                change.text = change.text.map(|text| format!("{}\n\n{text}", now.trim_start()));
                 *locked(&self.command) = change.argv;
                 self.changing_target.store(false, Ordering::Release);
                 *locked(&self.usage) = Default::default();

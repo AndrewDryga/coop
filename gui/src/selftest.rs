@@ -368,6 +368,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, cx| s.go(Page::Needs, cx));
     let needs_title = drawn_box(any, cx, "empty Nothing waits for you").await.is_some();
     let needs_hint = crate::controls::take_place("empty hint Nothing waits for you").is_some();
+    // The empty list with the keyboard on it: a thin frame a little inside its page.
+    let _ = window.update(cx, |shell, window, cx| {
+        let list = shell.list_handle(crate::panels::List::Main).clone();
+        window.focus(&list, cx);
+        cx.notify();
+    });
+    key(cx, "down");
+    send(cx, vec![]);
+    snap(cx, "empty-list-keyed");
     let _ = window.update(cx, |s, _, cx| {
         s.open_activity(false, false, cx);
         s.activity.search.update(cx, |i, cx| i.set_text("zzzzqq", cx));
@@ -5157,7 +5166,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("the row the arrows rest on says its title, and a timeline row shows its bar's card", rows_ok);
         // Right on that row steps to a part of its bar, whose card replaces the bar's; stepping
         // past the last part is the whole bar again.
-        let parts = window.update(cx, |shell, _, _| shell.timeline_parts.get()).unwrap_or(0);
+        // Not every bar has parts: a task with no recorded state has only its bar. Go down to one that has.
+        let mut parts = window.update(cx, |shell, _, _| shell.timeline_parts.get()).unwrap_or(0);
+        for _ in 0..16 {
+            if parts > 0 {
+                break;
+            }
+            key(cx, "down");
+            send(cx, vec![]);
+            send(cx, vec![]);
+            parts = window.update(cx, |shell, _, _| shell.timeline_parts.get()).unwrap_or(0);
+        }
+        let bar = window.update(cx, |shell, window, _| shell.focus_tip(window).map(|t| t.0.to_string())).ok().flatten();
         key(cx, "right");
         send(cx, vec![]);
         send(cx, vec![]);

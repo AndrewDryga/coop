@@ -3313,7 +3313,12 @@ impl Shell {
         self.lists_shown.set(shown);
         // Named for the keys only a list has: Space picks, Option with an arrow moves a row.
         let root = root.track_focus(&self.list_focus[list.ix()]).key_context("List");
-        if rowless { root.ringed(|s| s.shadow(crate::controls::focus_ring())) } else { root }
+        // An empty list fills its page, and a ring at the page's edge is cut by the window and the
+        // header. The mark goes on what the page shows for nothing, `pieces::empty_state`.
+        if list == List::Main {
+            crate::controls::rowless_list((rowless && crate::controls::keys_in_use()).then(|| self.list_focus[list.ix()].clone()));
+        }
+        root
     }
 
     /// Whether a row is the one the arrows are on. In the sidebar that is the row they moved to,

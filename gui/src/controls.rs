@@ -934,6 +934,29 @@ pub fn ring_row_says<E: ParentElement + Styled>(row: E, mark: &RowMark, key: imp
     placed(row.shadow(focus_ring()), key)
 }
 
+thread_local! {
+    /// The page's list when it has no row for the arrows and the keyboard is in use.
+    static ROWLESS: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Names the page's list as one with no rows, or as one that has them again.
+pub fn rowless_list(handle: Option<gpui::FocusHandle>) {
+    ROWLESS.with_borrow_mut(|at| *at = handle);
+}
+
+/// The keyboard's mark for an empty list, for the element that says the list is empty: a thin
+/// rounded frame just inside it, painted only while that list has the keyboard.
+pub fn rowless_mark() -> Option<impl IntoElement> {
+    let handle = ROWLESS.with_borrow(|at| at.clone())?;
+    let frame = move |bounds: gpui::Bounds<gpui::Pixels>, _: (), window: &mut gpui::Window, _: &mut gpui::App| {
+        if handle.is_focused(window) {
+            let at = bounds.inset(px(theme::SPACE_6));
+            window.paint_quad(gpui::quad(at, px(theme::RADIUS_8), gpui::transparent_black(), px(1.5), theme::cyan(), gpui::BorderStyle::default()));
+        }
+    };
+    Some(gpui::canvas(|_, _, _| {}, frame).absolute().top_0().left_0().size_full())
+}
+
 /// Replaces what the ring row says with a part of it the keyboard stepped to, drawn at `key`
 /// (a `placed` element): a timeline bar's stage, wait or state.
 pub fn row_part_says(says: impl Into<SharedString>, key: impl Into<SharedString>) {

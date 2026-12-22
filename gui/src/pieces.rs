@@ -1000,6 +1000,7 @@ pub fn empty_state(picture: impl Into<Drawn>, title: &str, hint: &str) -> Div {
 
 fn empty_with(picture: Option<Drawn>, title: &str, hint: &str) -> Div {
     div()
+        .relative()
         .w_full()
         .py(px(theme::SPACE_32))
         .px(px(theme::SPACE_16))
@@ -1008,6 +1009,7 @@ fn empty_with(picture: Option<Drawn>, title: &str, hint: &str) -> Div {
         .items_center()
         .gap(px(theme::SPACE_4))
         .text_align(gpui::TextAlign::Center)
+        .children(crate::controls::rowless_mark())
         .when_some(picture, |d, picture| {
             d.child(
                 div()
@@ -1680,7 +1682,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             })
                         }))
                         .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                        .when(speed, |d| {
+                        // A server such as OpenRouter has one speed: no row to choose from.
+                        .when(speed && server.is_none(), |d| {
                             let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
                             let offered = shell
                                 .project_threads

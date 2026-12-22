@@ -338,6 +338,13 @@ impl Speed {
     }
 }
 
+/// What an agent is told when it takes over a conversation: which target it runs as, since the
+/// answers before it may be another model's and say so.
+// text: written for an agent
+pub(crate) fn answers_now(target: &str) -> String {
+    format!("\n\nFrom this message on you answer, running as `{target}`. Answers above may be from a different agent or model: what they say about which model is answering does not describe you.")
+}
+
 /// The effort levels in a session's config options, and the current one. A level is kept only
 /// when it is one plain word, since the list is the adapter's own text.
 fn efforts_of(options: &Value) -> Option<(Vec<String>, Option<String>)> {
@@ -1593,6 +1600,10 @@ impl Thread {
             if !earlier.is_empty() {
                 said.push_str("\n\nThe conversation so far, which another session had with the person:\n\n");
                 said.push_str(&earlier);
+                // The answers above may be another model's: a new one must not take their word for what it is.
+                if let Some(target) = locked(&self.command).last() {
+                    said.push_str(&answers_now(target));
+                }
                 // text: written for an agent
                 said.push_str("\n\nThe person's new message:");
             }
