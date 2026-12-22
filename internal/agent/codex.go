@@ -1517,13 +1517,17 @@ func (codexAgent) ACPSessionSettings(target Target) []ACPSessionSetting {
 	if target.Model != "" {
 		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "model", Value: target.Model})
 	}
+	// A server's models are not Codex's own: codex-acp lists the effort levels and the fast mode
+	// of each, and many take none. A level the model refuses is left at the model's default
+	// instead of failing the session.
+	server := slices.ContainsFunc(target.Accounts, func(account string) bool { return serverKind(account) != "" })
 	if target.Effort != "" {
-		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: target.Effort})
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: target.Effort, Optional: server})
 	}
 	if target.ACPUltrafast {
-		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "ultrafast"})
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "ultrafast", Optional: server})
 	} else if target.Fast {
-		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "fast"})
+		settings = append(settings, ACPSessionSetting{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "fast", Optional: server})
 	}
 	return settings
 }

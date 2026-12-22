@@ -1571,6 +1571,23 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 	}) {
 		t.Errorf("codex fast ACPSessionSettings = %v", got)
 	}
+	// A server's model may take no effort level and no fast mode: a refusal leaves its default.
+	SetServerAccounts(func(account string) string {
+		if account == "openrouter" {
+			return "openrouter"
+		}
+		return ""
+	})
+	t.Cleanup(func() { SetServerAccounts(func(string) string { return "" }) })
+	served := fast
+	served.Accounts = []string{"openrouter"}
+	if got := codex.ACPSessionSettings(served); !slices.Equal(got, []ACPSessionSetting{
+		{Method: ACPSetConfigOption, ConfigID: "model", Value: "model-x"},
+		{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: "xhigh", Optional: true},
+		{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "fast", Optional: true},
+	}) {
+		t.Errorf("codex server ACPSessionSettings = %v", got)
+	}
 	// agy takes the model by session/set_model; a target without a model sets nothing.
 	antigravity, _ := Get("antigravity")
 	if got := antigravity.ACPSessionSettings(target); !slices.Equal(got, []ACPSessionSetting{{Method: ACPSetModel, Value: "model-x"}}) {
