@@ -3369,6 +3369,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                         .when(i == pick, |d| d.bg(alpha(theme::cyan(), 0.14)))
                         .hover(|s| s.bg(theme::wash_hover()))
                         // Taken on the press, not the release: the press is also what closes the list.
+                        // keys: Up and Down in the label field, Return takes the label
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
@@ -3416,6 +3417,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .border_1()
                 .when(focused, |d| d.bg(theme::inset()).border_color(alpha(theme::cyan(), 0.7)))
                 .when(!focused, |d| d.border_dashed().border_color(theme::border_field()).hover(|s| s.border_color(theme::border_hover())))
+                // keys: Tab reaches the field
                 .on_click(cx.listener(move |_, _, window, cx| {
                     window.focus(&to_focus, cx);
                     cx.notify();
@@ -4867,6 +4869,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_8))
+                // keys: Escape clears the picked tasks
                 .on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx)))
                 .children(rows)
                 .scrolled(&shell.scroll("picked-list")),

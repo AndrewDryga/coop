@@ -586,6 +586,7 @@ fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
         .justify_center()
         .bg(dim)
         .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
+        // keys: Escape closes the sheet
         .child(div().absolute().inset_0().id("settings-backdrop").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))))
         .child(card)
 }

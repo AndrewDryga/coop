@@ -6419,6 +6419,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .rounded(px(theme::RADIUS_8))
                         .map(|d| selected_row(d, lit))
                         .when(!lit, |d| d.hover(|s| s.bg(theme::wash_hover())))
+                        // keys: the arrows in the Review list
                         .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                         .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit));
                     crate::controls::probe(row, || format!("review commit {} {n}", p.name)).into_any_element()

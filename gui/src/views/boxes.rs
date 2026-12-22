@@ -281,6 +281,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .when(nested, |d| d.bg(theme::white(0.015))) // wash: a box nested under another, a step off the page
         .when(on, |d| d.bg(theme::wash_selected()))
         .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
+        // keys: the arrows on Boxes, and Return does what the click does
         .on_click(cx.listener(move |this, _, _, cx| {
             if total {
                 if !this.box_open.remove(&container) {

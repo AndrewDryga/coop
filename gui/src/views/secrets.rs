@@ -1377,6 +1377,7 @@ fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
         .border_color(if fault.is_some() { theme::danger() } else { theme::border_field() })
         .when(fault.is_none(), |d| d.focus(|s| s.border_color(theme::cyan())))
         .cursor_text()
+        // keys: Tab reaches the field
         .on_click(cx.listener(|this, _, window, cx| {
             let focus = this.secret_add.as_ref().and_then(|a| a.focus.clone()).or_else(|| this.secret_form.as_ref().map(|f| f.focus.clone()));
             if let Some(focus) = focus {

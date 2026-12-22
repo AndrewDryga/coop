@@ -704,6 +704,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             } else {
                 gpui::CursorStyle::OpenHand
             })
+            // keys: none, the picture is panned by a drag
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
@@ -759,6 +760,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
         (Some(newer), true) => {
             let at = (view.split.clamp(0.0, 1.0) * pw).round();
             let grab = |id: &'static str, cx: &mut Context<Shell>| {
+                // keys: none, the divider is dragged
                 div().id(id).cursor(gpui::CursorStyle::ResizeLeftRight).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -915,6 +917,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 }
                 cx.notify();
             }))
+            // keys: none, the end of that drag
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, e: &gpui::MouseUpEvent, window, cx| {

@@ -229,6 +229,7 @@ pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<
             .child(div().flex_none().child(icon(glyph(item), theme::ICON_SM, theme::muted())))
             .child(div().flex_none().max_w(gpui::relative(0.6)).clipped(item.label.clone()))
             .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(item.note.clone()))
+            // keys: Up and Down choose a suggestion, Return or Tab takes it
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.suggest_take(slot, i, cx);
                 let field = this.composer_parts(slot).0;

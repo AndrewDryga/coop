@@ -1682,6 +1682,7 @@ pub(crate) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: 
         .border_1()
         .map(|d| crate::input::framed(d, &input, theme::border_field()))
         .cursor(gpui::CursorStyle::IBeam)
+        // keys: Tab reaches the field
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             window.focus(&focus.read(cx).focus_handle(cx), cx);
         })

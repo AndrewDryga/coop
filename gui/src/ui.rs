@@ -7948,6 +7948,7 @@ impl Shell {
             // A small handle at rest says the edge can be dragged.
             .child(div().absolute().top(px(2.)).left(gpui::relative(0.5)).ml(px(-16.)).w(px(32.)).h(px(3.)).rounded_full().bg(theme::white(0.18))) // wash: the drag handle at rest
             .when(self.dock_full, |d| d.invisible())
+            // keys: none, the drawer's edge is dragged
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
@@ -11762,6 +11763,7 @@ impl Shell {
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::body())))
+                // keys: the arrows in the sidebar, and Control-1 to 8
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                 // The bar holds open work only, so a long project's finished tasks never fill it.
                 .when(page == Page::Tasks && open > 0, |d| {
@@ -12672,6 +12674,7 @@ impl Render for Shell {
                 this.dock_h = dock_drawn(was + from - f32::from(e.position.y), f32::from(window.viewport_size().height));
                 cx.notify();
             }))
+            // keys: none, the end of the drawer edge drag
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _: &gpui::MouseUpEvent, _, cx| {
@@ -12772,6 +12775,7 @@ impl Render for Shell {
                         .right(px(PANEL_WIDTH))
                         .bg(theme::scrim().opacity(opening("network-scrim", OPEN_PANEL))) // opacity: the page dims as the panel slides in
                         .child(opening_frames().absolute())
+                        // keys: Escape closes the panel the scrim is behind
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clear_network_panel();
                             if let Some(session) = this.start_review.take() {

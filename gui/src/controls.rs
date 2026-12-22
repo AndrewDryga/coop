@@ -2265,6 +2265,97 @@ mod guard_tests {
 }
 
 #[cfg(test)]
+mod click_tests {
+    /// The helpers that make a control the keyboard can reach, or that only wrap one.
+    const HELPERS: [&str; 22] = [
+        "button(", "interactive(", "action(", "action_if(", "row(", "remover(", "grants(", "destroys(", "chip(", "chip_lead(", "segment(",
+        "checkbox(", "link(", "tile(", "press(", "save(", ".busy(", ".idle(", ".danger(", "pill(", "probe(", "strip_join(",
+    ];
+
+    /// The click sites on a bare `div()` in one source: a handler the pointer reaches and no key
+    /// does. A site whose line, or the line before it, carries `// keys:` with the key that
+    /// replaces it (or `none` and why) is not counted, nor is one that only stops the click.
+    pub(super) fn raw_clicks(source: &str) -> Vec<usize> {
+        let lines: Vec<&str> = source.lines().collect();
+        let indent = |l: &str| l.len() - l.trim_start().len();
+        let mut raw = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let text = line.trim_start();
+            let Some(at) = [".on_click(", ".on_mouse_down(", ".on_mouse_up("].iter().filter_map(|c| line.find(c)).min() else { continue };
+            if text.starts_with("//") || line.contains("// keys:") || (i > 0 && lines[i - 1].contains("// keys:")) {
+                continue;
+            }
+            if line.contains("cx.stop_propagation())") && !line.contains("cx.listener") {
+                continue;
+            }
+            // The chain's first line: this line when the chain starts on it, else the nearest
+            // line above that is indented less.
+            let head = if text.starts_with(".on_") { (0..i).rev().find(|j| !lines[*j].trim().is_empty() && indent(lines[*j]) < indent(line)).unwrap_or(i) } else { i };
+            let before = if head == i { &line[..at] } else { lines[head] };
+            // The handler is on a bare div when the last thing the chain starts from is `div()`.
+            let Some(div) = before.rfind("div()") else { continue };
+            if before[div..].contains("child(") || HELPERS.iter().any(|h| before[div..].contains(h) || (head != i && line[..at].contains(h))) {
+                continue;
+            }
+            raw.push(i + 1);
+        }
+        raw
+    }
+
+    /// How many such sites each file has today. A new one fails this test: build the control
+    /// with `action`, `row` or `interactive`, or say on its line which key replaces the click
+    /// (`// keys: Return on the row`) or that none is needed and why (`// keys: none, a scrim`).
+    /// A file with fewer than its number fails too, so the number only goes down.
+    const RAW_TODAY: [(&str, usize); 1] = [("views/timeline.rs", 2)];
+
+    #[test]
+    fn no_new_click_site_the_keyboard_cannot_reach() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        crate::theme::tests::sources(&root, &root, &mut files);
+        let mut found: Vec<(String, usize)> = Vec::new();
+        let mut lines = Vec::new();
+        for (name, source) in &files {
+            let raw = if name == "selftest.rs" || name == "controls.rs" { Vec::new() } else { raw_clicks(source) };
+            if !raw.is_empty() {
+                found.push((name.clone(), raw.len()));
+                lines.push(format!("{name}: {raw:?}"));
+            }
+        }
+        found.sort();
+        let table: Vec<(String, usize)> = RAW_TODAY.iter().map(|(f, n)| (f.to_string(), *n)).collect();
+        assert_eq!(found, table, "click sites on a bare div differ from RAW_TODAY. A new one needs a control or a `// keys:` note; a removed one lowers its number. Sites: {lines:#?}");
+    }
+
+    #[test]
+    fn the_rule_tells_a_bare_div_from_a_control() {
+        let raw = "let x = div()\n    .id(\"a\")\n    .on_click(f);\n";
+        assert_eq!(raw_clicks(raw), vec![3]);
+        let inline = "    .child(div().id(\"scrim\").on_click(f))\n";
+        assert_eq!(raw_clicks(inline), vec![1]);
+        let control = "let x = button(\"a\", \"Go\", true)\n    .on_click(f);\n";
+        assert!(raw_clicks(control).is_empty());
+        let nested = "let x = div()\n    .child(button(\"a\", \"Go\", true).on_click(f));\n";
+        assert!(raw_clicks(nested).is_empty());
+        let waived = "let x = div()\n    // keys: none, a scrim\n    .on_click(f);\n";
+        assert!(raw_clicks(waived).is_empty());
+    }
+
+    /// The ring comes from one helper and the app's own keyboard flag, never from GPUI's
+    /// `focus_visible`, which a mouse move clears.
+    #[test]
+    fn no_focus_visible() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        crate::theme::tests::sources(&root, &root, &mut files);
+        let needle = [".focus_", "visible("].concat();
+        for (name, source) in &files {
+            assert!(!source.contains(&needle), "{name} styles with focus_visible: use controls::focus_ring");
+        }
+    }
+}
+
+#[cfg(test)]
 mod strip_tests {
     use super::*;
 

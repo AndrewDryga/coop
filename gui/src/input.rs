@@ -436,6 +436,7 @@ impl TextInput {
                     .opacity(if near { 0.6 } else { 0.15 }) // opacity: a reply mark stays out of the way until the pointer is near
                     .hover(|s| s.opacity(1.)) // opacity: full under the pointer
                     .tooltip(crate::pieces::tip("Reply to this paragraph"))
+                    // keys: none, a mark shown beside a paragraph under the pointer
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |_, _, _, cx| {
@@ -2148,7 +2149,9 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::new_line))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            // keys: none, the text field's own pointer handling
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            // keys: none, the text field's own pointer handling
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
@@ -2166,6 +2169,7 @@ impl Render for TextInput {
                 }),
             )
             .children(self.menu.map(|at| self.context_menu(at, cx)))
+            // keys: none, the text field's own pointer handling
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.cancel_drag()))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
