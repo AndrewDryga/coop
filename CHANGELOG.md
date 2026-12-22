@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: typing a letter or a digit over the Tasks board or the Review list starts its search with that character in it. Return or Down in the search field goes back to the list.
 - Desktop: one stray key can no longer approve or destroy. The app never puts the keyboard on Approve, a confirming Discard or Delete, or Start. Return or Space presses such a button only after your own Tab put the keyboard there and 0.4 seconds passed; a held key, a changed request, and Command-Return within a second of typing in a field do nothing.
 - Desktop: Return on a row puts the keyboard in its panel, and Escape brings it back one step. Escape in a text field keeps the text and gives the keyboard to the list; a second Escape clears the search. A page key and Down in a search field also go to the page's list.
 - In the desktop app, Tab from a list goes to the buttons of the row the arrows are on, and Shift-Tab comes back; the row shows the buttons it shows under the pointer. Control-Return opens the row's menu where it has one, with the keyboard on its first entry: today that is a changed file in a checkout.

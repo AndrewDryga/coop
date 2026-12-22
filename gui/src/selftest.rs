@@ -606,6 +606,29 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "down");
     send(cx, vec![]);
     check("Down in a search field goes to the list", window.update(cx, |s, window, cx| s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false));
+    // A letter typed over the list starts the search with that letter in it; Return goes back to
+    // the list; a letter with Command held, or typed into a field, starts nothing.
+    let type_key = |cx: &mut gpui::AsyncApp, c: &str, platform: bool| {
+        let keystroke = Keystroke { modifiers: Modifiers { platform, ..Modifiers::default() }, key: c.to_string(), key_char: (!platform).then(|| c.to_string()) };
+        send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false })]);
+        send(cx, vec![PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })]);
+    };
+    let search = |cx: &mut gpui::AsyncApp| window.update(cx, |s, window, cx| (s.task_search.read(cx).text(), gpui::Focusable::focus_handle(s.task_search.read(cx), cx).is_focused(window))).unwrap_or_default();
+    type_key(cx, "q", true);
+    let untouched = search(cx) == (String::new(), false);
+    type_key(cx, "s", false);
+    let started = search(cx) == ("s".to_string(), true);
+    key(cx, "enter");
+    send(cx, vec![]);
+    let listed = window.update(cx, |s, window, cx| s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false);
+    type_key(cx, "o", false);
+    let added = search(cx) == ("so".to_string(), true);
+    check("a letter typed over the list starts its search, Return goes back to the list, and the next letter is added", untouched && started && listed && added);
+    let _ = window.update(cx, |s, window, cx| {
+        s.task_search.update(cx, |input, cx| input.set_text("", cx));
+        window.focus(&s.list_handle(crate::panels::List::Main).clone(), cx);
+    });
+    send(cx, vec![]);
     // A page key puts the keyboard in that page's list; there Return goes into the row's panel,
     // on its tabs, and Escape comes back to the list with the panel still open.
     let _ = window.update(cx, |_, window, cx| window.blur(cx));

@@ -2011,13 +2011,18 @@ impl Shell {
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
         let secret_search = cx.new(|cx| crate::input::TextInput::new("Filter by name, site or project", cx).bare());
         cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
-        // Down in a search field goes to the list it filters.
+        // Down or Return in a search field goes to the list it filters.
         for search in [&task_search, &review_search, &secret_search] {
             cx.subscribe(search, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
                 if *nudge == crate::input::Nudge::Down {
                     this.focus_after = Some((Enter::List, 1));
                     cx.notify();
                 }
+            })
+            .detach();
+            cx.subscribe(search, |this: &mut Shell, _, _: &crate::input::Submitted, cx| {
+                this.focus_after = Some((Enter::List, 1));
+                cx.notify();
             })
             .detach();
         }
@@ -11075,6 +11080,32 @@ impl Shell {
         }
     }
 
+    /// A letter or a digit typed over the page's list starts its search: the key goes to the
+    /// search field, after any text already there, and the keyboard with it. Only with no
+    /// modifier but Shift, no field focused and nothing open over the page. A key the input
+    /// source is composing into another character carries no plain character and is left alone:
+    /// Command-F starts the search there.
+    fn type_to_search(&mut self, e: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let key = &e.keystroke;
+        let m = key.modifiers;
+        let typed = key.key_char.as_deref().filter(|c| c.chars().count() == 1 && c.chars().all(|c| c.is_ascii_alphanumeric()));
+        let Some(typed) = typed.filter(|_| !(m.control || m.alt || m.platform || m.function)) else { return false };
+        if self.top_layer() || self.is_bare() || crate::input::typing(window) {
+            return false;
+        }
+        let over_list = self.list_now(window, cx) == Some(List::Main) || self.panel_handle(Panel::Page).is_focused(window);
+        let search = match self.page {
+            Page::Tasks if over_list => self.task_search.clone(),
+            Page::Review if over_list && !self.wide_diff => self.review_search.clone(),
+            _ => return false,
+        };
+        let text = search.read(cx).text() + typed;
+        search.update(cx, |input, cx| input.set_text(&text, cx));
+        window.focus(&search.read(cx).focus_handle(cx), cx);
+        cx.notify();
+        true
+    }
+
     /// Empties the search that filters this page's list. False when it filters nothing.
     fn clear_page_search(&mut self, cx: &mut Context<Self>) -> bool {
         let search = match self.page {
@@ -12610,9 +12641,12 @@ impl Render for Shell {
                     window.prevent_default();
                 }
             }))
-            .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, _| {
+            .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") {
                     this.key_held = e.is_held;
+                }
+                if this.type_to_search(e, window, cx) {
+                    return cx.stop_propagation();
                 }
                 // A key that goes to a text field: Command-Return just after it was meant for the field.
                 if crate::input::typing(window) {
