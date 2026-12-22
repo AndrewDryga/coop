@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: Space picks the task card the arrows are on, or the changed file the diff shows, as a Command-click does; Shift-Space picks every card from the last one picked to it. Option with Up or Down moves the sidebar's project one place.
 - Desktop: in a diff, Shift with Up or Down selects more lines, Return comments on the selected lines and Command-C copies them as the file has them. A console, a fork's output and a container log are one Tab stop each: the arrows, Page Up, Page Down, Home and End scroll it, Return puts a caret in its text to select and copy, and Escape comes back.
 - Desktop: while you use the keyboard, the right end of the bottom bar names the keys of what has the keyboard that you would not guess, at most four. Settings → Keyboard turns the line off. The shortcut guide starts with a Moving around group, and a one-time note names Control-Tab and the key list after three Tab presses in a row.
 - Desktop: a control the keyboard is on shows its tooltip after the keyboard has rested there for 0.6 seconds, under the control, as the pointer's tooltip does.

@@ -132,6 +132,15 @@ impl Shell {
         self.checkout_menu(ticket, i, ev.position, cx);
     }
 
+    /// Space on the file the diff shows: it joins the selection or leaves it, as a Control-click
+    /// does; with `run`, every file from the last one clicked to it, as a Shift-click does.
+    pub(crate) fn checkout_pick(&mut self, run: bool, cx: &mut Context<Self>) {
+        let at = self.checkout.as_ref().filter(|r| !r.loading).and_then(|r| Some((r.snapshot.clone(), r.feed.current_file()?)));
+        if let Some((ticket, i)) = at {
+            self.checkout_click(&ticket, i, !run, run, cx);
+        }
+    }
+
     /// Control-Return: the file menu of the file the diff shows, opened at its row. False when no
     /// such row is drawn.
     pub(crate) fn checkout_row_menu(&mut self, cx: &mut Context<Self>) -> bool {

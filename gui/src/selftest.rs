@@ -582,6 +582,77 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .update(cx, |s, window, cx| s.task.is_none() && s.board_cursor == moved.0 && s.list_now(window, cx) == Some(crate::panels::List::Main))
         .unwrap_or(false);
     check("Escape in a task's panel closes it and the keyboard is back on its card", back);
+    // Space picks the card the arrows are on, as a Command-click does: the first is the open
+    // task, a second card makes a selection of two, and the ring stays on the card.
+    key(cx, "space");
+    send(cx, vec![]);
+    let first = window
+        .update(cx, |s, window, _| {
+            let on = matches!((&moved.0, &s.task), (Some(ui::ListStep::Task(p, t)), Some((op, ot))) if p == op && t == ot);
+            on && s.board_cursor == moved.0 && s.list_handle(crate::panels::List::Main).is_focused(window) && s.picked.is_empty()
+        })
+        .unwrap_or(false);
+    key(cx, "down");
+    if window.update(cx, |s, _, _| s.board_cursor == moved.0).unwrap_or(true) {
+        key(cx, "up");
+    }
+    key(cx, "space");
+    send(cx, vec![]);
+    let two = window.update(cx, |s, _, _| s.picked.len() == 2 && s.task.is_none() && s.board_cursor != moved.0 && s.board_cursor.is_some()).unwrap_or(false);
+    // A space typed in a search field is a space: the list's key does not take it.
+    let _ = window.update(cx, |s, window, cx| {
+        let field = gpui::Focusable::focus_handle(s.task_search.read(cx), cx);
+        window.focus(&field, cx);
+    });
+    send(cx, vec![]);
+    for c in ["a", " ", "b"] {
+        let _ = cx.update_window(any, |_, window, cx| {
+            let key = if c == " " { "space" } else { c };
+            window.dispatch_keystroke(gpui::Keystroke { modifiers: gpui::Modifiers::default(), key: key.to_string(), key_char: Some(c.to_string()) }, cx);
+        });
+    }
+    send(cx, vec![]);
+    let typed = window.update(cx, |s, _, cx| s.task_search.read(cx).text() == "a b" && s.picked.len() == 2).unwrap_or(false);
+    let _ = window.update(cx, |s, window, cx| {
+        s.task_search.update(cx, |input, cx| input.set_text("", cx));
+        s.picked.clear();
+        window.focus(&s.list_handle(crate::panels::List::Main).clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    check("Space picks the card the arrows are on, a second card makes two, and a space in a field is typed", first && two && typed);
+    // Option with Down moves the project the arrows are on one place down, and Option-Up back.
+    let names = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let world = s.shared().world.lock().unwrap();
+                world.projects.iter().filter(|p| p.worktree_of.is_empty()).map(|p| p.name.clone()).collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let order = names(cx);
+    let _ = window.update(cx, |s, window, cx| {
+        s.rail_cursor = order.first().map(|name| ui::ListStep::Scope(Some(name.clone()), None));
+        window.focus(&s.list_handle(crate::panels::List::Projects).clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "alt-down");
+    send(cx, vec![]);
+    let down = names(cx);
+    key(cx, "alt-up");
+    send(cx, vec![]);
+    let up = names(cx);
+    let _ = window.update(cx, |s, window, cx| {
+        s.rail_cursor = None;
+        window.focus(&s.list_handle(crate::panels::List::Main).clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    check(
+        "Option with an arrow moves the sidebar's project one place and back",
+        order.len() > 1 && down.first() == order.get(1) && down.get(1) == order.first() && up == order,
+    );
     // Escape in a field keeps the text and gives the keyboard to the list; the next Escape, in
     // the list, clears the search; Down in the search field goes to the list too.
     let _ = window.update(cx, |s, window, cx| {

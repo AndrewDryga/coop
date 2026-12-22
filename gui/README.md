@@ -77,6 +77,8 @@ and skips the real project, account, network and container readers.
 | cmd-/ | The shortcut guide, read from these bindings |
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | cmd-\\ | Hide or show the Review list |
+| Space, shift-space | With the keyboard on the Tasks board or the Review list: pick the card the arrows are on or the changed file the diff shows; with Shift, every card from the last one picked to it, or every file from the last one clicked |
+| alt-up and alt-down | With the keyboard on a project in the sidebar: move the project one place |
 | Up and Down, Return | In a diff: move between lines, comment on the line |
 | shift-up and shift-down, cmd-c | In a diff: select more lines for one comment; copy the selected lines, or the line the keyboard is on |
 | Up, Down, Page Up, Page Down, Home, End, Return | With the keyboard on a log (the console, a fork's output, a container log): scroll it; Return puts a caret in its text, and Escape comes back to the log |

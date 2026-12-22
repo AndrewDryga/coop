@@ -117,6 +117,27 @@ pub(crate) struct Guard {
     pub stamp: u64,
 }
 
+/// The cards from `from` to `to`, both included, when they are in one column of `cards` (each a
+/// column and a card, in the order drawn). Empty when they are not, or one is not on the board.
+fn run_between<K: Clone + PartialEq>(cards: &[(String, K)], from: &K, to: &K) -> Vec<K> {
+    let at = |key: &K| cards.iter().position(|(_, k)| k == key);
+    match (at(from), at(to)) {
+        (Some(a), Some(b)) if cards[a].0 == cards[b].0 => cards[a.min(b)..=a.max(b)].iter().map(|(_, k)| k.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Where `name` goes when it moves one place `by` (-1 up, 1 down) in `names`: the name it lands
+/// before, `Some(None)` for the end, and `None` when it is at that edge already or not listed.
+fn moved_before(names: &[String], name: &str, by: isize) -> Option<Option<String>> {
+    let at = names.iter().position(|n| n == name)?;
+    match by {
+        -1 if at > 0 => Some(Some(names[at - 1].clone())),
+        1 if at + 1 < names.len() => Some(names.get(at + 2).cloned()),
+        _ => None,
+    }
+}
+
 /// How many Tab presses in a row show the one-time note about the other keys.
 const TAB_RUN: u8 = 3;
 
@@ -1109,7 +1130,7 @@ pub struct Shell {
     /// The list that has the keyboard, as the last frame drew it.
     keys_list: Cell<Option<List>>,
     /// The sidebar row the arrows moved to without choosing it yet: Return chooses it.
-    rail_cursor: Option<ListStep>,
+    pub(crate) rail_cursor: Option<ListStep>,
     /// The card the arrows are on, on the Tasks board, apart from the open task: Return opens it.
     pub(crate) board_cursor: Option<ListStep>,
     /// The Boxes row the arrows are on, and what Return does on each row this frame drew: its
@@ -3120,7 +3141,8 @@ impl Shell {
         let mut shown = self.lists_shown.get();
         shown[list.ix()] = true;
         self.lists_shown.set(shown);
-        let root = root.track_focus(&self.list_focus[list.ix()]);
+        // Named for the keys only a list has: Space picks, Option with an arrow moves a row.
+        let root = root.track_focus(&self.list_focus[list.ix()]).key_context("List");
         if rowless { root.ringed(|s| s.shadow(crate::controls::focus_ring())) } else { root }
     }
 
@@ -10754,6 +10776,84 @@ impl Shell {
         cx.notify();
     }
 
+    /// Space on the row the arrows are on, and Shift-Space with `run`: a task card or a changed
+    /// file joins the selection or leaves it, as a Command-click does; with `run`, every row from
+    /// the last one picked to this one joins, as a Shift-click does.
+    pub fn pick_step(&mut self, run: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Only with the keyboard on the list itself: a row's button keeps its own Space.
+        if self.top_layer() || !self.list_handle(List::Main).is_focused(window) {
+            return;
+        }
+        match self.page {
+            Page::Tasks => {
+                let Some(ListStep::Task(project, id)) = self.board_cursor.clone() else { return };
+                let cursor = self.board_cursor.clone();
+                let key = (project.clone(), id.clone());
+                let cards: Vec<(String, (String, String))> = (self.steps.borrow().iter())
+                    .filter_map(|(step, list, _)| match step {
+                        ListStep::Task(p, i) if list.starts_with("column-") => Some((list.clone(), (p.clone(), i.clone()))),
+                        _ => None,
+                    })
+                    .collect();
+                let from = self.picked.last().cloned().or_else(|| self.task.clone());
+                match from.filter(|_| run).map(|from| run_between(&cards, &from, &key)).filter(|keys| !keys.is_empty()) {
+                    Some(keys) => self.pick_tasks(keys, cx),
+                    None => self.pick_task(&project, &id, cx),
+                }
+                // The ring stays on the card: the next Space or arrow starts from it.
+                self.board_cursor = cursor;
+                let list = self.list_handle(List::Main).clone();
+                window.focus(&list, cx);
+            }
+            Page::Review => self.checkout_pick(run, cx),
+            _ => {}
+        }
+    }
+
+    /// Adds `keys` to the picked tasks, as `pick_task` adds one.
+    fn pick_tasks(&mut self, keys: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.stash_drafts(cx);
+        self.confirm_delete.clear();
+        if self.picked.is_empty() {
+            self.picked.extend(self.task.take());
+        }
+        for key in keys {
+            if !self.picked.contains(&key) {
+                self.picked.push(key);
+            }
+        }
+        if self.picked.len() == 1 {
+            let (project, id) = self.picked.remove(0);
+            return self.open_task(&project, &id, cx);
+        }
+        self.task = None;
+        self.docs = None;
+        self.hide_create(cx);
+        cx.notify();
+    }
+
+    /// Option with Up or Down on a project row of the sidebar: the project moves one place.
+    pub fn move_step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() || self.list_now(window, cx) != Some(List::Projects) {
+            return;
+        }
+        let name = match &self.rail_cursor {
+            Some(ListStep::Scope(Some(project), None)) => project.clone(),
+            Some(_) => return,
+            None => match (&self.scope.project, &self.scope.run) {
+                (Some(project), None) => project.clone(),
+                _ => return,
+            },
+        };
+        let names: Vec<String> = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().filter(|p| p.worktree_of.is_empty()).map(|p| p.name.clone()).collect()
+        };
+        if let Some(before) = moved_before(&names, &name, by) {
+            self.move_project(&name, before.as_deref(), cx);
+        }
+    }
+
     /// Up and Down outside a text field: the screenshot viewer opened from the Screens view goes
     /// to the pictures before or after it there, another viewer steps through changes, and an open
     /// menu moves focus to its row above or below, which Return then opens. Otherwise they step
@@ -15690,6 +15790,30 @@ mod thumbnail_tests {
 #[cfg(test)]
 mod tab_run_tests {
     use super::*;
+
+    /// Shift-Space picks a run only inside one column, in either direction.
+    #[test]
+    fn a_run_is_the_cards_between_two_of_one_column() {
+        let cards: Vec<(String, u8)> = [("column-todo", 1), ("column-todo", 2), ("column-todo", 3), ("column-done", 4)].map(|(c, k)| (c.to_string(), k)).to_vec();
+        assert_eq!(run_between(&cards, &1, &3), [1, 2, 3]);
+        assert_eq!(run_between(&cards, &3, &2), [2, 3]);
+        assert_eq!(run_between(&cards, &2, &2), [2]);
+        // Another column, or a card the board no longer shows, is no run.
+        assert!(run_between(&cards, &3, &4).is_empty());
+        assert!(run_between(&cards, &9, &1).is_empty());
+    }
+
+    /// A project moves one place and stops at the list's edges.
+    #[test]
+    fn a_project_moves_one_place_and_stops_at_the_edges() {
+        let names: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(moved_before(&names, "b", -1), Some(Some("a".into())));
+        assert_eq!(moved_before(&names, "a", 1), Some(Some("c".into())));
+        assert_eq!(moved_before(&names, "b", 1), Some(None));
+        assert_eq!(moved_before(&names, "a", -1), None);
+        assert_eq!(moved_before(&names, "c", 1), None);
+        assert_eq!(moved_before(&names, "x", 1), None);
+    }
 
     /// Three Tab presses one after another make a run; a pause starts it again.
     #[test]

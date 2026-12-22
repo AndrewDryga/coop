@@ -102,6 +102,10 @@ actions!(
         StepUp,
         PreviousChange,
         NextChange,
+        PickStep,
+        PickRun,
+        MoveUp,
+        MoveDown,
         LineUp,
         LineDown,
         LineUpMore,
@@ -246,6 +250,11 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("shift-up", LineUpMore, Some("Diff")),
         KeyBinding::new("shift-down", LineDownMore, Some("Diff")),
         KeyBinding::new("cmd-c", LineCopy, Some("Diff")),
+        // Only with the keyboard in a list: Space in a text field types a space.
+        KeyBinding::new("space", PickStep, Some("List")),
+        KeyBinding::new("shift-space", PickRun, Some("List")),
+        KeyBinding::new("alt-up", MoveUp, Some("List")),
+        KeyBinding::new("alt-down", MoveDown, Some("List")),
     ]
 }
 
@@ -311,6 +320,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 ),
                 row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
+                row("Move a project up or down in the sidebar", vec![Box::new(MoveUp), Box::new(MoveDown)]),
                 row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
                 row("Super Agent", vec![Box::new(AskAgent)]),
                 row("The next thing that needs you", vec![Box::new(NextNeed)]),
@@ -320,6 +330,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Tasks",
             vec![
                 row("New task", vec![Box::new(NewTask)]),
+                row("Select the card or file the keyboard is on, or the run up to it", vec![Box::new(PickStep), Box::new(PickRun)]),
                 row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
                 row("Move through an open menu or a list", vec![Box::new(StepUp), Box::new(StepDown)]),
                 row("The first or the last row of a list", vec![Box::new(StepFirst), Box::new(StepLast)]),
@@ -572,6 +583,21 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     });
     // Return goes on to the button or field that has the keyboard; with none, it opens the need
     // the arrows chose.
+    // Space and Option with an arrow act on the row the arrows are on. A button of a row that
+    // has the keyboard keeps its own Space, so the key always goes on.
+    for run in [false, true] {
+        let pick = move |cx: &mut App| {
+            cx.propagate();
+            with_window(cx, move |shell, window, cx| shell.pick_step(run, window, cx))
+        };
+        if run {
+            cx.on_action(move |_: &PickRun, cx| pick(cx));
+        } else {
+            cx.on_action(move |_: &PickStep, cx| pick(cx));
+        }
+    }
+    cx.on_action(|_: &MoveUp, cx| with_window(cx, |shell, window, cx| shell.move_step(-1, window, cx)));
+    cx.on_action(|_: &MoveDown, cx| with_window(cx, |shell, window, cx| shell.move_step(1, window, cx)));
     cx.on_action(|_: &OpenStep, cx| {
         cx.propagate();
         with_window(cx, |shell, window, cx| shell.open_step(window, cx))

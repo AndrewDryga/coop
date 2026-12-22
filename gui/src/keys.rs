@@ -61,12 +61,25 @@ const SEARCH: Row = subtle("type", "Search", "Search");
 
 /// The rows of `place`, in the order the guides show them. Only keys that work there today.
 pub fn rows(place: Place) -> &'static [Row] {
-    const SIDEBAR: &[Row] = &[row("↑ ↓", "Move"), row("↩", "Open the row"), ROW_BUTTONS];
-    const BOARD: &[Row] = &[row("↑ ↓ ← →", "Move between cards"), row("↩", "Open the card"), MENU, NEXT, SEARCH];
+    const SIDEBAR: &[Row] = &[
+        row("↑ ↓", "Move"),
+        row("↩", "Open the row"),
+        ROW_BUTTONS,
+        bound(subtle("⌥↑ ⌥↓", "Reorder a project", "Reorder"), "alt-up", "MoveUp"),
+    ];
+    const BOARD: &[Row] = &[
+        row("↑ ↓ ← →", "Move between cards"),
+        row("↩", "Open the card"),
+        bound(subtle("Space", "Select the card", "Pick"), "space", "PickStep"),
+        MENU,
+        NEXT,
+        SEARCH,
+    ];
     const REVIEW: &[Row] = &[
         row("↑ ↓", "Move, preview at right"),
         row("↩", "Open the fork"),
         row("← →", "Fold a project"),
+        bound(subtle("Space", "Select a changed file", "Pick a file"), "space", "PickStep"),
         ROW_BUTTONS,
         SEARCH,
     ];
@@ -246,8 +259,9 @@ mod tests {
                 assert!(*keys != "↩" && *words != "Next control", "{place:?} names {keys} {words}");
             }
         }
-        assert_eq!(line(Place::Board), [("⌃↩", "Menu"), ("type", "Search"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
-        assert_eq!(line(Place::ReviewList), [("⇥", "Row’s buttons"), ("type", "Search"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::Board), [("Space", "Pick"), ("⌃↩", "Menu"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::ReviewList), [("Space", "Pick a file"), ("⇥", "Row’s buttons"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
+        assert_eq!(line(Place::Sidebar), [("⇥", "Row’s buttons"), ("⌥↑ ⌥↓", "Reorder"), ("⌃⇥", "Next panel"), ("⌘/", "All keys")]);
         // A menu and a sheet keep the keyboard: no way to another panel is named.
         assert_eq!(line(Place::Sheet), [("esc", "Close"), ("⌘/", "All keys")]);
         assert_eq!(line(Place::Menu), [("esc", "Close"), ("⌘/", "All keys")]);
