@@ -133,7 +133,7 @@ fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
         Stopped => ("Stopped", theme::muted(), "The service is not running."),
         Unknown => ("Unknown", theme::muted(), "Waiting for the container list."),
     };
-    chip(name, color).id(SharedString::from(format!("health-{key}"))).tooltip(tip(hint))
+    chip(name, color).id(SharedString::from(format!("health-{key}"))).tipped(hint)
 }
 
 /// A container's state by shape as well as color, with its word on hover: a dot while it runs, a
@@ -159,7 +159,7 @@ fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
         .items_center()
         .justify_center()
         .child(mark)
-        .tooltip(tip(word))
+        .tipped(word)
 }
 
 fn consumers(w: &World, owner: &str) -> Vec<String> {
@@ -276,8 +276,8 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
-        .when(server, |d| d.tooltip(tip(b.container.clone())))
-        .when(!server && cols.compact() && b.label != b.container, |d| d.tooltip(tip(b.name.clone())))
+        .when(server, |d| d.tipped(b.container.clone()))
+        .when(!server && cols.compact() && b.label != b.container, |d| d.tipped(b.name.clone()))
         .when(nested, |d| d.bg(theme::white(0.015))) // wash: a box nested under another, a step off the page
         .when(on, |d| d.bg(theme::wash_selected()))
         .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
@@ -363,7 +363,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         .type_xs()
                         .text_color(theme::cyan())
                         .hover(|s| s.underline())
-                        .tooltip(tip(first.hint()))
+                        .tipped(first.hint())
                         .clipped(first.label.clone())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -384,7 +384,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                     menu_row(SharedString::from(format!("ports-{}-{i}", b.container)), None, name, url, false)
                                         .font_family(MONO)
                                         .text_color(theme::cyan())
-                                        .tooltip(tip(link.hint()))
+                                        .tipped(link.hint())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.shut_run_menu(cx);
@@ -477,7 +477,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     let confirm = format!("box:{}", b.container);
                     let id = if kill { "box-kill" } else { "box-halt" };
                     if kill { ButtonSize::SMALL.ghost_danger(id, name) } else { ButtonSize::SMALL.button(id, name, false) }
-                        .tooltip(tip(about))
+                        .tipped(about)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if this.delete_waits(&confirm) {
@@ -779,7 +779,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             charts::sparkline(cpu_hist, theme::success()).size_full(),
         )
         .id("boxes-cpu")
-        .tooltip(tip("100% is one core"))
+        .tipped("100% is one core")
         .into_any_element(),
         stat_tile(Glyph::Memory, "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
             .into_any_element(),
@@ -858,7 +858,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
             let ownership = format!("{} project containers · {} co:op’s helpers using {helper_memory}", members.len(), with.len());
-            header = header.child(num(summary).type_base().text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
+            header = header.child(num(summary).type_base().text_color(theme::muted()).id(("usage", gi)).tipped(ownership));
         }
         header = header.child(div().flex_1());
         if let Some(p) = project {
@@ -898,7 +898,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 let (project, dir) = (name.clone(), p.path.clone());
                 header = header.child(
                     ButtonSize::SMALL.button(SharedString::from(format!("up-{gi}")), label, false)
-                        .tooltip(tip(hint))
+                        .tipped(hint)
                         .on_click(cx.listener(move |this, _, _, cx| this.services(&project, &dir, action, cx))),
                 );
             }
@@ -907,7 +907,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             let place = format!("stop-services {name}");
             header = header.child(crate::controls::probe(
                 ButtonSize::SMALL.button(SharedString::from(format!("down-{gi}")), "Stop services", false)
-                    .tooltip(tip("Stops persistent services and any dev server another project started here. Keeps saved data."))
+                    .tipped("Stops persistent services and any dev server another project started here. Keeps saved data.")
                     .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, ServiceAction::Stop, cx))),
                 || place,
             ));

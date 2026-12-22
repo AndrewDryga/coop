@@ -115,7 +115,7 @@ fn undoable(busy: bool, pulling: bool, p: &Project) -> Result<Tip, &'static str>
 pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Stateful<Div> {
     match ready(shell, p) {
         Err(why) => disabled_menu_row("branch-uncommit", LABEL, why),
-        Ok(target) => menu_row("branch-uncommit", None, LABEL.into(), None, false).tooltip(tip(TIP)).on_click(cx.listener(
+        Ok(target) => menu_row("branch-uncommit", None, LABEL.into(), None, false).tipped(TIP).on_click(cx.listener(
             move |shell, _, _, cx| {
                 shell.run_menu = None;
                 target.clone().apply(shell, cx);
@@ -127,7 +127,7 @@ pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Sta
 /// "Undo last commit" in an opened commit's header, when it is the branch's newest commit.
 pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<Shell>) -> Option<Stateful<Div>> {
     let target = ready(shell, p).ok().filter(|t| t.sha == sha)?;
-    Some(button("commit-uncommit", LABEL, false).flex_none().tooltip(tip(TIP)).on_click(cx.listener(
+    Some(button("commit-uncommit", LABEL, false).flex_none().tipped(TIP).on_click(cx.listener(
         move |shell, _, _, cx| target.clone().apply(shell, cx),
     )))
 }

@@ -263,11 +263,11 @@ fn branch_conflict_note(shell: &Shell, project: &str, c: &crate::ui::BranchConfl
     } else {
         ButtonSize::SMALL
             .button(("branch-conflict-ask", i), "Resolve with agent", true)
-            .tooltip(tip(if overlap {
+            .tipped(if overlap {
                 "Asks this project’s agent to merge your changes into the updated files and remove the conflict marks.\nNothing is committed or pushed."
             } else {
                 "Asks this project’s agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."
-            }))
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.ask_agent_to_rebase(&name, cx)
@@ -365,7 +365,7 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option
             .gap(px(theme::SPACE_2))
             .child(icon(glyph, theme::ICON_SM, theme::muted()))
             .child(num(crate::model::fmt_count(n as u64)).type_sm().text_color(theme::body()))
-            .tooltip(tip(hint))
+            .tipped(hint)
     };
     let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(n as u64)) };
     // A list row's own pull and push icons carry the counts.
@@ -411,7 +411,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
         .when(push, |d| {
             d.child(
                 button("merged-later", "Later", false)
-                    .tooltip(tip("Hides this note. The branch stays under Not pushed."))
+                    .tipped("Hides this note. The branch stays under Not pushed.")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.just_merged = None;
                         cx.notify();
@@ -527,7 +527,7 @@ fn file_row(
             div()
                 .id(("file-fold", ix))
                 .flex_none()
-                .tooltip(tip(format!("{} {shown}", if folded { "Expand" } else { "Collapse" })))
+                .tipped(format!("{} {shown}", if folded { "Expand" } else { "Collapse" }))
                 .child(icon(if folded { Glyph::Right } else { Glyph::OpensBelow }, theme::ICON_SM, theme::muted())),
         )
         // A renamed file: its old path, muted, then an arrow to the new one.
@@ -538,7 +538,7 @@ fn file_row(
                         .id(("renamed", ix))
                         .flex_none()
                         .text_color(theme::muted())
-                        .tooltip(tip(format!("Renamed from {from}")))
+                        .tipped(format!("Renamed from {from}"))
                         .child("→"),
                 )
         })
@@ -561,7 +561,7 @@ fn file_row(
                     .justify_center()
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_control_hover()))
-                    .tooltip(tip(format!("Opens {shown} at line {line} in {editor}")))
+                    .tipped(format!("Opens {shown} at line {line} in {editor}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_in_editor(&project, &path, line, cx)
@@ -596,7 +596,7 @@ pub(super) fn hunk_row(base: Stateful<Div>, text: &str, wrap: bool) -> Stateful<
     // The function Git names is a line of the file: its hidden characters show by their code too.
     match hunk_label(text) {
         Some((lines, function)) => base
-            .tooltip(tip(shown_line(text).into_owned()))
+            .tipped(shown_line(text).into_owned())
             .child(div().flex_none().font_family(theme::SANS).text_color(theme::body()).child(lines))
             .when(!function.is_empty(), |d| d.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(&function).into_owned()))),
         None => base.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(text).into_owned())),
@@ -628,7 +628,7 @@ pub(super) fn code_text(text: &str) -> (gpui::StyledText, SharedString, bool) {
 
 /// The shared attention mark on a file whose lines hold a hidden or reordering character.
 pub(super) fn hidden_mark(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().tooltip(tip(HIDDEN_FILE)).child(icon(Glyph::Warning, theme::ICON_XS, theme::warning()))
+    div().id(id).flex_none().flex().items_center().tipped(HIDDEN_FILE).child(icon(Glyph::Warning, theme::ICON_XS, theme::warning()))
 }
 
 /// The frame of a diff row that is not code: full width, one line high, or taller when it wraps.
@@ -829,7 +829,7 @@ pub(super) fn diff_row(
             };
             base.id(("note", ix))
                 .text_color(theme::muted())
-                .when_some(row.detail.clone(), |d, detail| d.tooltip(tip(detail)))
+                .when_some(row.detail.clone(), |d, detail| d.tipped(detail))
                 .map(|d| match sign {
                     Some((sign, color)) => d
                         .child(div().w(px(2. * NUMBER_W)).flex_none())
@@ -936,7 +936,7 @@ pub(super) fn diff_row(
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .when(hidden, |d| d.tooltip(tip(HIDDEN_LINE)))
+                .when(hidden, |d| d.tipped(HIDDEN_LINE))
                 .child(match shift {
                     Some(shift) => shifted_code(shift, code, color),
                     None => div().flex_1().min_w_0().text_color(color).clipped_styled_when(!wrap, code, shown),
@@ -1194,7 +1194,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Suggested => actions
             .child(
                 link(("note-take", ix), "Keep as my comment")
-                    .tooltip(tip("Makes it your comment. It is sent with your next message."))
+                    .tipped("Makes it your comment. It is sent with your next message.")
                     .on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(ix, cx))),
             )
             .child(
@@ -1238,7 +1238,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     parts.push(
         status(word, tint)
             .id(("review-comment-state", ix))
-            .when_some(fixed_in.filter(|sha| state == ThreadState::Fixed && sha.len() > 7), |d, sha| d.tooltip(tip(sha.to_string())))
+            .when_some(fixed_in.filter(|sha| state == ThreadState::Fixed && sha.len() > 7), |d, sha| d.tipped(sha.to_string()))
             .into_any_element(),
     );
     if !c.above.is_empty() {
@@ -1294,7 +1294,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                         .when(!working, |d| {
                                             d.child(
                                                 link(("reply-send", ix), "Send now")
-                                                    .tooltip(tip("Sends this reply and everything else not sent yet."))
+                                                    .tipped("Sends this reply and everything else not sent yet.")
                                                     .on_click(cx.listener(|this, _, _, cx| this.send_review(cx))),
                                             )
                                         })
@@ -1342,7 +1342,7 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             idle_button("comment-ask", "Ask", "Type a question first.").into_any_element()
         } else {
             button("comment-ask", "Ask", false)
-                .tooltip(tip("Asks the fork’s agent about these lines now. It changes nothing, and its answer appears here."))
+                .tipped("Asks the fork’s agent about these lines now. It changes nothing, and its answer appears here.")
                 .on_click(cx.listener(|this, _, _, cx| this.ask_comment(cx)))
                 .into_any_element()
         });
@@ -1745,7 +1745,7 @@ pub(super) fn review_menu(
         row.child(div().flex_1().min_w_0().type_sm().font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
             .child(if drops.is_some() {
             button("review-discard", "Discard", false)
-                .tooltip(tip("Deletes every comment in this review that was not sent"))
+                .tipped("Deletes every comment in this review that was not sent")
                 .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
         } else {
             idle_button("review-discard", "Discard", "No comments to discard")
@@ -1802,7 +1802,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .ringed(|s| s.shadow(crate::controls::focus_ring()))
             .hover(|s| s.bg(theme::wash_control_hover()))
             .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
-            .when(!open, |d| d.tooltip(tip("The Super Agent is reviewing this. Its findings will appear as comments on the lines. Opens the card that stops it.")))
+            .when(!open, |d| d.tipped("The Super Agent is reviewing this. Its findings will appear as comments on the lines. Opens the card that stops it."))
             .on_click(cx.listener(toggle_auto_review))
             .into_any_element()
     } else if let Some(AutoReview::Found(n)) = outcome {
@@ -1811,11 +1811,11 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 .button("fork-first-read", auto_review_label(outcome), false)
                 .flex_1()
                 .min_w_0()
-                .tooltip(tip(if *n == 1 { "Goes to the finding on its line." } else { "Goes to the first finding on its line." }))
+                .tipped(if *n == 1 { "Goes to the finding on its line." } else { "Goes to the first finding on its line." })
                 .on_click(cx.listener(|this, _, _, cx| this.show_first_finding(cx))),
             ButtonSize::REGULAR
                 .arrow("auto-review-again", false, open)
-                .when(!open, |d| d.tooltip(tip("Starts another Auto review")))
+                .when(!open, |d| d.tipped("Starts another Auto review"))
                 .on_click(cx.listener(toggle_auto_review)),
         )
         .w(px(AUTO_REVIEW_W))
@@ -1826,7 +1826,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .button("fork-first-read", auto_review_label(outcome), false)
             .w(px(AUTO_REVIEW_W))
             .when(open, |d| d.bg(theme::wash_control_hover()))
-            .when(!open, |d| d.tooltip(tip(if outcome == Some(&AutoReview::Nothing) { "The last Auto review found nothing. Opens the card to start another." } else { start_tip })))
+            .when(!open, |d| d.tipped(if outcome == Some(&AutoReview::Nothing) { "The last Auto review found nothing. Opens the card to start another." } else { start_tip }))
             .on_click(cx.listener(toggle_auto_review))
             .into_any_element()
     };
@@ -1841,7 +1841,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 }))
             } else {
                 button("auto-review-stop", "Stop review", false)
-                    .tooltip(tip("Stops the Super Agent’s review. Findings it has not written yet are lost."))
+                    .tipped("Stops the Super Agent’s review. Findings it has not written yet are lost.")
                     .on_click(cx.listener(|this, _, _, cx| this.arm("auto-review-stop".into(), cx)))
             };
             div()
@@ -1861,7 +1861,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                     .child(crate::pieces::run_pickers(shell, w, 4, dir, cx))
                     .children(crate::voice::tools(shell, 3, cx))
                     .child(div().flex_1())
-                    .child(button("auto-review-start", "Start review", true).tooltip(tip("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+                    .child(button("auto-review-start", "Start review", true).tipped("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.").on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
             )
         };
         gpui::deferred(
@@ -1894,7 +1894,7 @@ fn auto_review_failed(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         div().flex_none().px(px(theme::SPACE_12)).pt(px(theme::SPACE_8)).child(
             notice(Tone::Fail, "Auto review failed", reason.clone())
                 .items_center()
-                .child(button("auto-review-retry", "Review again", false).flex_none().tooltip(tip("Starts the same review again")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+                .child(button("auto-review-retry", "Review again", false).flex_none().tipped("Starts the same review again").on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
         ),
     )
 }
@@ -1949,7 +1949,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .type_sm()
                 .text_color(theme::body())
                 .hover(|s| s.text_color(theme::text()))
-                .tooltip(tip(to))
+                .tipped(to)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
                 .child(icon(Glyph::Ticked, theme::ICON_SM, theme::success()))
                 .child("Sent as a task")
@@ -1989,7 +1989,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .icon(icon(Glyph::Comment, theme::ICON_SM, theme::attention()))
                     .attention("threads-open", format!("{} open", open.len()))
                     .font_features(theme::tnum())
-                    .tooltip(tip("Comments that still wait for the agent or for you. Goes to the next one."))
+                    .tipped("Comments that still wait for the agent or for you. Goes to the next one.")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The one after the row last gone to, and the first again after the last.
                         let at = this.thread_at.get();
@@ -2008,10 +2008,10 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             d.child(
                 segmented([
                     segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on)
-                        .tooltip(tip("Only what the fork changed after you sent your last review."))
+                        .tipped("Only what the fork changed after you sent your last review.")
                         .on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))),
                     segment("round-all", "All changes", !on)
-                        .tooltip(tip("Everything the fork changed."))
+                        .tipped("Everything the fork changed.")
                         .on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx))),
                 ]),
             )
@@ -2026,7 +2026,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .ghost_frame("diff-files", open)
                 .px(px(theme::SPACE_6))
                 .min_w_0()
-                .when(!open, |d| d.tooltip(tip("Shows the list of changed files")))
+                .when(!open, |d| d.tipped("Shows the list of changed files"))
                 // The meter always shows, and the count keeps the width of its widest value, so
                 // nothing beside them moves when a file is viewed or a comment is added.
                 .child(div().w(px(48.)).min_w_0().child(meter_moving(("viewed", files.len()), viewed as f32 / files.len() as f32, theme::success())))
@@ -2100,7 +2100,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {
                                     let as_new = shell.review_as_new;
-                                    d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed and moves it back to Todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
+                                    d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tipped(if as_new { "Sends the comments to the task this commit closed and moves it back to Todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." }).on_click(cx.listener(|this, _, _, cx| {
                                         this.review_as_new = !this.review_as_new;
                                         cx.notify();
                                     })))
@@ -2110,7 +2110,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     d.child(if shell.sending || fork_busy {
                                         idle_button("review-ask", "Ask its agent instead", "The fork’s loop or its agent is working. Stop it or wait for it first.")
                                     } else {
-                                        button("review-ask", "Ask its agent instead", false).tooltip(tip("Sends the comments to the task’s conversation, where its agent answers each one before anything changes.")).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                        button("review-ask", "Ask its agent instead", false).tipped("Sends the comments to the task’s conversation, where its agent answers each one before anything changes.").on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
                                     })
                                 })
                                 .child(if draft.is_none() {
@@ -2121,7 +2121,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     idle_button("review-send", label, "The fork’s loop or its agent is working. Stop it or wait for it first.")
                                 } else if reworks {
                                     button("review-send", label, true)
-                                        .tooltip(tip("Adds your comments to the fork’s task and starts its loop again, with its checks and review."))
+                                        .tipped("Adds your comments to the fork’s task and starts its loop again, with its checks and review.")
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
@@ -2235,7 +2235,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
             let (project, name) = (project.to_owned(), f.name.clone());
             ButtonSize::SMALL
                 .button(id, label, false)
-                .tooltip(tip("Asks the fork’s agent, in its conversation, what a user of the product will notice and how to try it."))
+                .tipped("Asks the fork’s agent, in its conversation, what a user of the product will notice and how to try it.")
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
         }
     };
@@ -2371,7 +2371,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             .child(div().w(px(96.)).flex_none().flex().justify_end().child(status(word, color)))
             .when(known, |d| {
                 d.hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip("Opens this task on the Tasks page"))
+                    .tipped("Opens this task on the Tasks page")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &id, cx)))
             });
         div().flex().flex_col().when(i > 0, |d| d.mt(px(theme::SPACE_6)).pt(px(theme::SPACE_6)).border_t_1().border_color(theme::rule())).child(head).when(
@@ -2648,7 +2648,7 @@ fn fix_button(id: &'static str, shell: &Shell, project: &str, f: &Fork, failed: 
     }
     let (project, name, failed) = (project.to_owned(), f.name.clone(), failed.clone());
     size.button(id, "Fix with the agent", header)
-        .tooltip(tip(format!("Sends {} and the end of its output to the fork’s agent, which works on a fix in the background.", failed.name)))
+        .tipped(format!("Sends {} and the end of its output to the fork’s agent, which works on a fix in the background.", failed.name))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.fix_check(&project, &name, &failed.name, &failed.how, &failed.output, cx)
@@ -3006,7 +3006,7 @@ fn checks_tab(
                 button("ask-checks", "Ask for checks", false)
                     .h(px(26.))
                     .flex_none()
-                    .tooltip(tip("Adds a task to this project’s queue for its agent to set up the checks a merge runs."))
+                    .tipped("Adds a task to this project’s queue for its agent to set up the checks a merge runs.")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ask_for_checks(&name, cx);
@@ -3386,7 +3386,7 @@ fn split_action(
 ) -> Div {
     let open = choices.is_some();
     let arrow = crate::controls::probe(ButtonSize::REGULAR.arrow(menu, primary, open), || format!("{menu} arrow"))
-        .when(!open, |d| d.tooltip(tip(hint)))
+        .when(!open, |d| d.tipped(hint))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)));
     split_button(face, arrow)
         .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().below_gap(theme::SPACE_6)).with_priority(2)))
@@ -3395,11 +3395,11 @@ fn split_action(
 fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Stateful<Div> {
     let changes = button(id, super::checkout::TITLE, false);
     if let Some(name) = fork {
-        changes.tooltip(tip(format!("Opens the edits in {name}"))).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx)))
+        changes.tipped(format!("Opens the edits in {name}")).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx)))
     } else {
         let name = project.to_owned();
         changes
-            .tooltip(tip(format!("Opens the {name} project checkout")))
+            .tipped(format!("Opens the {name} project checkout"))
             .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
     }
 }
@@ -3408,7 +3408,7 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
     let history = if watch.is_some_and(|w| !w.history.is_empty()) {
         let name = project.to_owned();
         let in_fork = fork.is_some();
-        menu_row("open-undo", None, super::checkout::DISCARDED.into(), None, false).tooltip(tip(super::checkout::RECOVERY_HINT)).on_click(
+        menu_row("open-undo", None, super::checkout::DISCARDED.into(), None, false).tipped(super::checkout::RECOVERY_HINT).on_click(
             cx.listener(move |this, _, _, cx| {
                 this.shut_run_menu(cx);
                 if in_fork {
@@ -3429,7 +3429,7 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
     let name = project.to_owned();
     let fork = fork.map(str::to_owned);
     let editor = menu_row("checkout-open", None, "Open in editor".into(), None, false)
-        .tooltip(tip(format!("Opens {}", fork.as_ref().unwrap_or(&name))))
+        .tipped(format!("Opens {}", fork.as_ref().unwrap_or(&name)))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.shut_run_menu(cx);
             if let Some(fork) = &fork {
@@ -3490,7 +3490,7 @@ fn branch_switcher(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: 
         .hover(|s| s.bg(theme::wash_control_hover()))
         .child(branch_label(&b.name).text_color(theme::body()))
         .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
-        .when(!open, |d| d.tooltip(tip(if busy { "A branch command is running" } else { "Switch to another branch, create one or delete one" })))
+        .when(!open, |d| d.tipped(if busy { "A branch command is running" } else { "Switch to another branch, create one or delete one" }))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_branch_menu(&name, cx)));
     div().relative().min_w_0().flex().child(face).when(open, |d| {
         d.child(gpui::deferred(branch_menu(shell, w, project, b, cx).top(relative(1.)).left_0().below_gap(theme::SPACE_6)).with_priority(2))
@@ -3522,7 +3522,7 @@ fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut
                 .child(div().flex_none().font_family(crate::theme::SANS).type_sm().text_color(theme::muted()).child("checked out")),
             Some(why) => disabled_menu_row(("branch-row", i), branch.clone(), why).child(div().flex_1()),
             None => menu_row(("branch-row", i), Some(mark), branch.clone(), None, false)
-                .tooltip(tip("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten.\nRuns git switch."))
+                .tipped("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten.\nRuns git switch.")
                 .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Switch(to.clone()), cx))),
         };
         let (at, gone) = (project.name.clone(), branch.clone());
@@ -3557,7 +3557,7 @@ fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut
             None => {
                 let (at, new) = (project.name.clone(), typed.clone());
                 menu_row("branch-create", Some(plus), label, Some(from), false)
-                    .tooltip(tip("Creates the branch at the current commit and switches to it.\nRuns git switch -c."))
+                    .tipped("Creates the branch at the current commit and switches to it.\nRuns git switch -c.")
                     .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Create(new.clone()), cx)))
             }
         };
@@ -3623,7 +3623,7 @@ fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::De
                         .child(div().flex_none().child("?")),
                 )
                 .child(div().type_sm().text_color(theme::body()).child(said))
-                .tooltip(tip("Deletes the branch and the commits that are only on it.\nRuns git branch -D.")),
+                .tipped("Deletes the branch and the commits that are only on it.\nRuns git branch -D."),
         )
         .child(ButtonSize::SMALL.button("branch-delete-cancel", "Keep", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
@@ -3708,7 +3708,7 @@ pub(super) fn destination_title(
         .max_w_full()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .child(div().id("destination-state").flex_none().flex().items_center().h(px(18.)).child(glyph).tooltip(tip(hint)))
+        .child(div().id("destination-state").flex_none().flex().items_center().h(px(18.)).child(glyph).tipped(hint))
         .child(title)
         .when_some(checks, |d, summary| d.child(actions::badge(shell, "destination-actions", summary, true, cx)))
 }
@@ -3750,7 +3750,7 @@ fn delete_locally(held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<D
     }
     button("delete-local", label, false)
         .text_color(theme::danger())
-        .tooltip(tip("Shows what will be deleted on this Mac first. The remote stays unchanged."))
+        .tipped("Shows what will be deleted on this Mac first. The remote stays unchanged.")
         .on_click(cx.listener(confirm_removal))
 }
 
@@ -3773,7 +3773,7 @@ fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>
 }
 
 fn checks_button(id: &'static str, primary: bool, cx: &Context<Shell>) -> Stateful<Div> {
-    button(id, "Run checks", primary).tooltip(tip("Tests the fork on a temporary copy of your branch. It changes nothing.\nRuns coop fork review --gate.")).on_click(
+    button(id, "Run checks", primary).tipped("Tests the fork on a temporary copy of your branch. It changes nothing.\nRuns coop fork review --gate.").on_click(
         cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.run_menu = None;
@@ -3895,12 +3895,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .when(project.dev_server, |d| d.child(second_place(super::preview::control(shell, w, project, Some(&f.name), cx))))
         .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
             // A word for the state and a Retry that runs the same check again.
-            d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tooltip(tip("Could not check the pull request for updates.")))
+            d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tipped("Could not check the pull request for updates."))
                 .child(
                     ButtonSize::REGULAR
                         .icon(icon(Glyph::Retry, theme::ICON_SM, theme::body()))
                         .button("pr-retry", "Check again", false)
-                        .tooltip(tip("Checks the pull request for updates again."))
+                        .tipped("Checks the pull request for updates again.")
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_linked_pr(std::time::Duration::ZERO, cx))),
                 )
         })
@@ -3985,7 +3985,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             Some(why) => d.child(crate::controls::probe(disabled_menu_row("merge-anyway", label, why), || "fork menu merge")),
                             None if merge => d.child(crate::controls::probe(
                                 menu_row("merge-anyway", None, label.into(), Some("coop fork merge".into()), false)
-                                    .tooltip(tip("Asks before it runs checks and merges into your local branch."))
+                                    .tipped("Asks before it runs checks and merges into your local branch.")
                                     .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                                 || "fork menu merge",
                             )),
@@ -4028,7 +4028,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     // is where the person compares them.
                     (
                         pull_request::visit(pr.link.url(), true, cx)
-                            .tooltip(tip("Open the pull request to compare the branches. co:op keeps your local commits.")),
+                            .tipped("Open the pull request to compare the branches. co:op keeps your local commits."),
                         true,
                     )
                 } else {
@@ -4052,7 +4052,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         idle_button("pull-pr", "Get the latest", why)
                     } else {
                         button("pull-pr", "Get the latest", true)
-                            .tooltip(tip(format!("Brings {} up to date with pull request #{}", f.name, pr.link.number())))
+                            .tipped(format!("Brings {} up to date with pull request #{}", f.name, pr.link.number()))
                             .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
                     };
                     (pull.gap(px(theme::SPACE_4)).child(count), why.is_none())
@@ -4062,7 +4062,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let (project, name) = (project.name.clone(), f.name.clone());
                 (
                     button("fork-stop", "Stop", false)
-                        .tooltip(tip("Stops the fork’s loop. Its work and its task are kept."))
+                        .tipped("Stops the fork’s loop. Its work and its task are kept.")
                         .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))),
                     false,
                 )
@@ -4072,7 +4072,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 if busy {
                     (idle_button(id, label, "Wait for the current command to finish"), false)
                 } else {
-                    (button(id, label, true).tooltip(tip(hint)).on_click(cx.listener(restart.clone())), true)
+                    (button(id, label, true).tipped(hint).on_click(cx.listener(restart.clone())), true)
                 }
             } else if let Some(failed) = fix.as_ref().filter(|_| fix_face) {
                 (fix_button("fork-fix", shell, &project.name, f, failed, true, cx), agent_held(shell, f).is_none())
@@ -4090,7 +4090,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else if direct {
                 (
                     button("fork-merge", merge_label, true)
-                        .when(refused, |d| d.tooltip(tip("Tries the merge again. Review the local changes first.")))
+                        .when(refused, |d| d.tipped("Tries the merge again. Review the local changes first."))
                         .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                     true,
                 )
@@ -4123,7 +4123,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .min_w_0()
                     .text_color(theme::text())
                     .clipped(f.name.clone())
-                    .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("{}\u{a0}· {}", f.name, f.branch))));
+                    .when(!f.branch.is_empty(), |d| d.tipped(format!("{}\u{a0}· {}", f.name, f.branch)));
             let title = if let Some(link) = destination {
                 let byline = div()
                     .flex()
@@ -4374,7 +4374,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             let (project, name) = (project.name.clone(), f.name.clone());
                             ButtonSize::SMALL
                                 .button("ask-why", "Ask why", false)
-                                .tooltip(tip("Sends the end of the loop’s output to the fork’s agent and opens the conversation for its answer."))
+                                .tipped("Sends the end of the loop’s output to the fork’s agent and opens the conversation for its answer.")
                                 .on_click(cx.listener(move |this, _, _, cx| this.ask_why_stopped(&project, &name, &words, &tail, cx)))
                         }
                     };
@@ -4942,23 +4942,23 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if refused {
             let pull = project.name.clone();
             crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
-                .tooltip(tip(
+                .tipped(
                     "Fetches the remote and rebases this branch onto it. Uncommitted changes are kept. On a conflict the update is undone, and the project’s agent can resolve it. Push is in the menu beside this button.\nRuns git pull --rebase --autostash.",
-                ))
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
             crate::controls::probe(button("branch-sign", "Sign", !offers_push), || "branch sign")
-                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed.\nRuns coop sign."))
+                .tipped("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed.\nRuns coop sign.")
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
             let publish = crate::git::publish_remote(&b.remotes, &b.name).ok().filter(|_| b.upstream.is_empty());
             crate::controls::probe(button("branch-push", "Push", !offers_push), || "branch push")
                 .map(|d| match publish {
-                    Some(remote) => d.tooltip(tip(format!(
+                    Some(remote) => d.tipped(format!(
                         "Publishes this branch to {remote} and sets it to follow {remote}/{0}.\nRuns git push {remote} {0}.",
                         b.name
-                    ))),
-                    None => d.tooltip(tip("Sends this branch’s commits to its remote. Never forced.\nRuns git push.")),
+                    )),
+                    None => d.tipped("Sends this branch’s commits to its remote. Never forced.\nRuns git push."),
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
         };
@@ -4978,7 +4978,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     d.child(match why {
                         Some(why) => disabled_menu_row("branch-all-signed", "Sign", why).into_any_element(),
                         None => menu_row("branch-sign-row", None, "Sign".into(), Some("coop sign".into()), false)
-                            .tooltip(tip("Signs these commits with your key. Their IDs change. Nothing is pushed."))
+                            .tipped("Signs these commits with your key. Their IDs change. Nothing is pushed.")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.run_menu = None;
                                 this.start_op(OpKind::Sign, cx);
@@ -5020,12 +5020,12 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .child(
                     // Each names its Git command, so someone who knows Git knows what runs.
                     menu_row("push-fetch", None, "Check the remote".into(), Some("git fetch".into()), false)
-                        .tooltip(tip("Reads what the remote has. Your branch and your files do not change."))
+                        .tipped("Reads what the remote has. Your branch and your files do not change.")
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
                 )
                 .child(
                     menu_row("push-pull", None, "Update from the remote".into(), Some("git pull --rebase --autostash".into()), false)
-                        .tooltip(tip("Fetches the remote and rebases this branch onto it. On a conflict the update is undone, and the project’s agent can resolve it."))
+                        .tipped("Fetches the remote and rebases this branch onto it. On a conflict the update is undone, and the project’s agent can resolve it.")
                         .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx))),
                 )
                 .when(worktree && cleanup.is_none(), |d| {
@@ -5135,7 +5135,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                                         .id("branch-closes")
                                         .ml(px(theme::SPACE_12))
                                         .flex_none()
-                                        .tooltip(tip(said)),
+                                        .tipped(said),
                                 )
                             })
                     })
@@ -5325,7 +5325,7 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
         Some(title) => div()
             .id(SharedString::from(format!("{id}-task")))
             .flex_none()
-            .tooltip(tip(format!("Closed task: {title}")))
+            .tipped(format!("Closed task: {title}"))
             // The task it closed, as a thing: a green mark here would read as the checks mark at the end.
             .child(icon(Glyph::TaskClosed, theme::ICON_SM, theme::muted()))
             .into_any_element(),
@@ -5430,7 +5430,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .flex_none()
                         .text_color(theme::cyan())
                         .hover(|s| s.underline())
-                        .tooltip(tip(url.clone()))
+                        .tipped(url.clone())
                         .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx)))
                         .child(format!("#{n}")),
                 )
@@ -5489,7 +5489,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             action("commit-hash")
                 .flex_none()
                 .hover(|s| s.text_color(theme::text()))
-                .tooltip(tip(format!("Copies {sha}")))
+                .tipped(format!("Copies {sha}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
                 .child(mono(sha.chars().take(7).collect::<String>()).type_xs())
         })
@@ -5511,13 +5511,12 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             d.child(
                 action("commit-task")
                     // Named for the window self-test, which walks Tab to it.
-                    .key_context("CommitTask")
+                    .tipped_in("CommitTask", task.clone())
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(theme::SPACE_6))
                     .hover(|s| s.text_color(theme::text()))
-                    .tooltip(tip(task.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &task, cx)))
                     .child(icon(Glyph::TaskClosed, theme::ICON_SM, theme::muted()))
                     .child("Task"),
@@ -5553,7 +5552,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .self_start()
                             .px(px(theme::SPACE_6))
                             .max_w_full()
-                            .tooltip(tip(goes))
+                            .tipped(goes)
                             .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx)))
                             .child(icon(Glyph::Left, theme::ICON_SM, theme::muted()))
                             .child(project_branch(&from, branch)),
@@ -5799,7 +5798,7 @@ fn count_icon(id: SharedString, plain: Glyph, count: usize, what: &str, says: &s
         .justify_center()
         .rounded(px(theme::RADIUS_6))
         .hover(|s| s.bg(theme::wash_control_hover()))
-        .tooltip(tip(format!("{commits} {what}. {says}")))
+        .tipped(format!("{commits} {what}. {says}"))
         .child(icon(plain, theme::ICON_SM, theme::body()))
         .child(icon_count(count, theme::body()))
 }
@@ -5816,7 +5815,7 @@ fn pushing_icon(id: SharedString, count: usize, signing: bool) -> Stateful<Div> 
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(tip(if signing { format!("Signing {commits} before the push…") } else { format!("Pushing {commits}…") }))
+        .tipped(if signing { format!("Signing {commits} before the push…") } else { format!("Pushing {commits}…") })
         .child(charts::working(Glyph::Push, theme::ICON_SM, theme::cyan()))
         .when(count > 0, |d| d.child(icon_count(count, theme::cyan())))
 }
@@ -5865,7 +5864,7 @@ fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Sh
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip(tip("Updating this branch from its remote…"))
+                .tipped("Updating this branch from its remote…")
                 .child(charts::working(Glyph::Fetch, theme::ICON_SM, theme::cyan()))
                 .when(behind > 0, |d| d.child(icon_count(behind, theme::cyan()))),
         );
@@ -6236,7 +6235,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .child(
                     div()
                         .id(("branch-label", i))
-                        .tooltip(tip(b.name.clone()))
+                        .tipped(b.name.clone())
                         .size(px(30.))
                         .flex_none()
                         .flex()
@@ -6368,7 +6367,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .when(!b.ahead.is_empty() && found.is_none(), |d| {
                     d.child(crate::controls::probe(
                         small_icon_button(("branch-fold", i))
-                            .tooltip(tip(if folded { "Shows its commits" } else { "Hides its commits" }))
+                            .tipped(if folded { "Shows its commits" } else { "Hides its commits" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);

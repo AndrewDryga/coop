@@ -152,7 +152,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                                 let place = format!("sign-in {target}");
                                 d.child(crate::controls::probe(
                                     button(SharedString::from(format!("login-{provider}-{ix}")), "Sign in", true)
-                                        .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
+                                        .tipped(format!("Opens the sign-in for {target} in the panel below."))
                                         .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&target, cx))),
                                     || place,
                                 ))
@@ -181,7 +181,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                             .id(SharedString::from(format!("estimate-{provider}-{ix}")))
                             .type_base()
                             .text_color(theme::body())
-                            .tooltip(tip(estimate_tip(&a.plan))),
+                            .tipped(estimate_tip(&a.plan)),
                     )
                 }),
         )
@@ -351,7 +351,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             let agent = agent.clone();
             head.child(
                 button(("sign-in", ix), "Sign in", false)
-                    .tooltip(tip(format!("Runs  coop login {agent}  in a tab below.")))
+                    .tipped(format!("Runs  coop login {agent}  in a tab below."))
                     .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&agent, cx))),
             )
         } else if adding {
@@ -360,7 +360,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .child(crate::controls::text_field(&shell.account_name).w(px(220.)).type_base())
                 .child(
                     button(("add-account-go", ix), "Sign in", true)
-                        .tooltip(tip(format!("Runs  coop login {agent}@<name>  in a tab below.")))
+                        .tipped(format!("Runs  coop login {agent}@<name>  in a tab below."))
                         .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
                 )
                 .child(button(("add-account-cancel", ix), "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
@@ -371,7 +371,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             let agent = agent.clone();
             head.child(
                 button(("add-account", ix), "Add an account", false)
-                    .tooltip(tip(format!("Signs in to another {name} account, under a name you give it.")))
+                    .tipped(format!("Signs in to another {name} account, under a name you give it."))
                     .on_click(cx.listener(move |this, _, window, cx| this.name_account(&agent, window, cx))),
             )
         };
@@ -440,13 +440,13 @@ fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) ->
         .child(div().flex_1())
         .child(
             button("server-openrouter", "Add OpenRouter", false)
-                .tooltip(tip("Runs any OpenRouter model with your own key.\nRuns  coop login openrouter  in a tab below, which asks for the key."))
+                .tipped("Runs any OpenRouter model with your own key.\nRuns  coop login openrouter  in a tab below, which asks for the key.")
                 .on_click(cx.listener(|this, _, _, cx| this.sign_in("openrouter", cx))),
         )
         .when(!shell.adding_server, |d| {
             d.child(
                 button("server-other", "Add a server", false)
-                    .tooltip(tip("Runs Codex on any server that speaks the OpenAI API, such as one on this computer."))
+                    .tipped("Runs Codex on any server that speaks the OpenAI API, such as one on this computer.")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.adding_server = true;
                         this.adding_account = None;
@@ -502,7 +502,7 @@ fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) ->
                     })))
                     .child(
                         button("server-go", "Sign in", true)
-                            .tooltip(tip("Runs  coop login <name> <address>  in a tab below."))
+                            .tipped("Runs  coop login <name> <address>  in a tab below.")
                             .on_click(cx.listener(|this, _, _, cx| this.add_server(cx))),
                     ),
             )

@@ -865,7 +865,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 d.child(
                     ButtonSize::SMALL
                         .button("secret-add", "Add", false)
-                        .tooltip(tip("Lists a new secret in a project’s .agent/project.yaml. You type its value and approve the change after."))
+                        .tipped("Lists a new secret in a project’s .agent/project.yaml. You type its value and approve the change after.")
                         .on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx))),
                 )
             }),
@@ -1057,7 +1057,7 @@ fn usage_panel(all: &[Named]) -> Option<Div> {
             // Drawn top down: the first name sits on the baseline.
             .children(sent.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(k, n)| div().w_full().h(part(*n)).rounded(px(theme::RADIUS_2)).bg(color(k))))
             .when(!any, |d| d.child(div().w_full().h(px(2.)).rounded(px(theme::RADIUS_2)).bg(theme::wash_hover())))
-            .when(any, |d| d.tooltip(tip(says)))
+            .when(any, |d| d.tipped(says))
     });
     let tick = |text: &'static str| div().type_sm().text_color(theme::muted()).child(text);
     Some(
@@ -1088,14 +1088,14 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
     let waits = n.listed.iter().filter(|(_, e)| e.saved && e.covered && !e.approved).count();
     let reviewing = shell.approval_here && shell.approval.is_some() && shell.approval == waiting;
     let review = waiting.clone().filter(|_| saved.is_some() && entry.covered && !reviewing).map(|project| {
-        ButtonSize::SMALL.button(("secret-review", i), "Review", true).tooltip(tip(format!("Opens {project}’s access request. The secret works there once you approve it."))).on_click(cx.listener(move |this, _, _, cx| {
+        ButtonSize::SMALL.button(("secret-review", i), "Review", true).tipped(format!("Opens {project}’s access request. The secret works there once you approve it.")).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.open_approval_here(&project, cx);
         }))
     });
     // A press on the row opens it, so a row has a button only for what it still needs.
     let actions = div().children(review).children((saved.is_none() && !entry.optional).then(|| {
-        ButtonSize::SMALL.button(("secret-open", i), "Add the value", true).tooltip(tip("Opens the form where you type the value. No agent sees it.")).on_click(cx.listener(move |this, _, _, cx| {
+        ButtonSize::SMALL.button(("secret-open", i), "Add the value", true).tipped("Opens the form where you type the value. No agent sees it.").on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             open_button(this, cx);
         }))
@@ -1176,7 +1176,7 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
                     .type_base()
                     .text_color(if saved.is_some() { theme::body() } else { theme::muted() })
                     .child(sites)
-                    .tooltip(tip(&format!("{}:\n{}", if saved.is_some() { "The value is sent only to" } else { "The projects ask to send it to" }, hosts.join("\n")))),
+                    .tipped(&format!("{}:\n{}", if saved.is_some() { "The value is sent only to" } else { "The projects ask to send it to" }, hosts.join("\n"))),
             )
         })
         .child(
@@ -1190,7 +1190,7 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
                 .overflow_hidden()
                 .children(users.iter().take(2).map(|user| tag_sized(PillSize::Regular).max_w(px(if beside { 104. } else { 180. })).child(div().truncate().child(user.clone()))))
                 .when(more > 0, |d| d.child(div().flex_none().type_sm().text_color(theme::muted()).child(format!("+{more}"))))
-                .tooltip(tip(&format!("{}:\n{all_users}", if saved.is_some() { "Projects that use this value" } else { "Projects that list it and have no value" }))),
+                .tipped(&format!("{}:\n{all_users}", if saved.is_some() { "Projects that use this value" } else { "Projects that list it and have no value" })),
         )
         .when(!beside, |d| d.child(div().flex_none().w(px(COL_USE)).truncate().type_base().text_color(theme::muted()).child(use_words)))
         .child(actions.flex_none().w(px(COL_ACTIONS)).flex().items_center().justify_end().gap(px(theme::SPACE_8)))
@@ -1209,7 +1209,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
                 .chevron()
                 .button("secret-project", if add.project.is_empty() { "Choose a project".to_string() } else { add.project.clone() }, false)
                 .when(choosing, |d| d.bg(theme::wash_control_hover()))
-                .tooltip(tip("The project whose .agent/project.yaml gets the entry. Add it to another project later the same way."))
+                .tipped("The project whose .agent/project.yaml gets the entry. Add it to another project later the same way.")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.run_menu = if this.run_menu == Some(PROJECT_MENU) { None } else { Some(PROJECT_MENU) };
                     cx.notify();
@@ -1247,7 +1247,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
                     .button(("secret-method", i), *method, false)
                     .w(px(104.))
                     .when(open, |d| d.bg(theme::wash_control_hover()))
-                    .tooltip(tip("The method this request uses. GET also covers HEAD, and ANY covers every method."))
+                    .tipped("The method this request uses. GET also covers HEAD, and ANY covers every method.")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let open = this.run_menu == Some(METHOD_MENU) && this.secret_add.as_ref().is_some_and(|a| a.picking == i);
                         if let Some(add) = this.secret_add.as_mut() {
@@ -1320,7 +1320,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         true => ButtonSize::LARGE.busy("secret-add-save", "Adding…"),
         false => ButtonSize::LARGE
             .button("secret-add-save", "Add", true)
-            .tooltip(tip("Writes the entry to the project’s file and saves the value on this Mac, then shows the access request for your approval."))
+            .tipped("Writes the entry to the project’s file and saves the value on this Mac, then shows the access request for your approval.")
             .on_click(cx.listener(|this, _, _, cx| this.save_secret_add(cx))),
     };
     let foot = div()
@@ -1423,7 +1423,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                     .type_sm()
                     .text_color(theme::muted())
                     .child(sites)
-                    .when(!sends.is_empty(), |d| d.tooltip(tip(sends))),
+                    .when(!sends.is_empty(), |d| d.tipped(sends)),
             )
             .child(div().flex_none().type_sm().text_color(color).child(words))
     };
@@ -1447,7 +1447,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
             (false, Some(why)) => ButtonSize::SMALL.idle(("chat-secret-save", uid), "Save", why),
             (false, None) => ButtonSize::SMALL
                 .button(("chat-secret-save", uid), "Save", true)
-                .tooltip(tip("Saves the value on this Mac. The agent gets a stand-in and never the value."))
+                .tipped("Saves the value on this Mac. The agent gets a stand-in and never the value.")
                 .on_click(cx.listener(|this, _, _, cx| this.save_secret(cx))),
         };
         // One site needs no choice: the head line names it. Several are ticked one by one, and so
@@ -1487,12 +1487,12 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
         let (words, color) = if waits { ("Waits for approval", theme::attention()) } else { ("Saved", theme::success()) };
         let replace = ButtonSize::SMALL
             .ghost(("chat-secret-replace", uid), "Replace", false)
-            .tooltip(tip("Opens a field for a new value. The agent never sees what you type."))
+            .tipped("Opens a field for a new value. The agent never sees what you type.")
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)));
         let approve = waits.then(|| {
             ButtonSize::SMALL
                 .button(("chat-secret-approve", uid), "Review", true)
-                .tooltip(tip("Opens the project’s access request. The value works in a box started after you approve it."))
+                .tipped("Opens the project’s access request. The value works in a box started after you approve it.")
                 .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
         });
         return frame().child(head(sites, sends, words, color).child(replace).children(approve));
@@ -1562,7 +1562,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                         .button(("secret-form-method", id), *method, false)
                         .w(px(104.))
                         .when(open_here, |d| d.bg(theme::wash_control_hover()))
-                        .tooltip(tip("The method this request uses. GET also covers HEAD, and ANY covers every method."))
+                        .tipped("The method this request uses. GET also covers HEAD, and ANY covers every method.")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let was_open = this.run_menu == Some(METHOD_MENU) && this.secret_form.as_ref().is_some_and(|f| f.picking == (gi, ri));
                             if let Some(form) = this.secret_form.as_mut() {
@@ -1759,7 +1759,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                     .relative()
                     .child(
                         crate::controls::quiet_link("secret-join", "+ Add a project", ButtonSize::SMALL)
-                            .tooltip(tip("One more project uses this value, with the same requests. Save writes it to that project’s file, which then asks for your approval."))
+                            .tipped("One more project uses this value, with the same requests. Save writes it to that project’s file, which then asks for your approval.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.run_menu = if this.run_menu == Some(JOIN_MENU) { None } else { Some(JOIN_MENU) };
                                 cx.notify();
@@ -1789,7 +1789,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                     div().flex().child(
                         ButtonSize::SMALL
                             .button("secret-decline", "Decline the request", false)
-                            .tooltip(tip("Tells the agent no. Nothing is saved, and it cannot ask for this secret again today."))
+                            .tipped("Tells the agent no. Nothing is saved, and it cannot ask for this secret again today.")
                             .on_click(cx.listener(move |this, _, _, cx| this.decline_secret(&id, cx))),
                     ),
                 ),
@@ -1808,7 +1808,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
             // The armed button deletes: the keyboard that armed it does not stay on it.
             crate::controls::destroys(ButtonSize::LARGE.button("secret-remove", if n.listed.len() > 1 { "Delete everywhere" } else { "Delete it" }, false), "secret-remove")
                 .text_color(theme::danger())
-                .tooltip(tip(&why))
+                .tipped(&why)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.secret_form = None;
                     this.delete_secret(&name, &at, cx);
@@ -1826,7 +1826,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
         vec![ButtonSize::LARGE
             .button("secret-remove", "Delete", false)
             .text_color(theme::danger())
-            .tooltip(tip("Deletes this value and its entry in the projects that use it. Asks once more first."))
+            .tipped("Deletes this value and its entry in the projects that use it. Asks once more first.")
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.secret_remove = Some((name.clone(), at.clone()));
                 cx.notify();
@@ -1840,11 +1840,11 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
         (false, None) if form.none_left() => ButtonSize::LARGE
             .button("secret-save", "Delete the secret", false)
             .text_color(theme::danger())
-            .tooltip(tip("No project is ticked. Deletes this value from this Mac and takes the secret out of the project files."))
+            .tipped("No project is ticked. Deletes this value from this Mac and takes the secret out of the project files.")
             .on_click(cx.listener(|this, _, _, cx| this.save_secret(cx))),
         (false, None) => ButtonSize::LARGE
             .button("secret-save", "Save", true)
-            .tooltip(tip("Saves on this Mac what you changed here. Agents get a placeholder and never the value."))
+            .tipped("Saves on this Mac what you changed here. Agents get a placeholder and never the value.")
             .on_click(cx.listener(|this, _, _, cx| this.save_secret(cx))),
     };
     let foot = div()

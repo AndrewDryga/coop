@@ -1315,6 +1315,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, vec![]);
         let reached = tab_to(cx, "shift-tab", "Unpick");
+        // The focused control's tooltip waits as the pointer's does: not at once, then its text.
+        let early = window.update(cx, |shell, _, _| shell.focus_rested()).unwrap_or(true);
+        let late = window
+            .update(cx, |shell, window, _| {
+                shell.rest();
+                shell.focus_tip(window).filter(|_| shell.focus_rested()).map(|(text, _)| text.to_string())
+            })
+            .ok()
+            .flatten();
+        check(
+            "the keyboard's tooltip shows after a rest, not before",
+            reached && !early && late.as_deref() == Some("Takes the task out of the selection"),
+        );
         key(cx, "enter");
         // As a click does: the one task left is no longer a selection, it is the open task.
         check(

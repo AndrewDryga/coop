@@ -1119,6 +1119,8 @@ pub struct Shell {
     menu_enter: u8,
     /// Where the keyboard goes once the frames that draw it have run, and how many are left.
     pub(crate) focus_after: Option<(Enter, u8)>,
+    /// The control the keyboard is on, and since when: its tooltip shows after a rest.
+    focus_rest: (Option<gpui::FocusHandle>, f64),
     /// The button that grants or destroys the keyboard is on, and how it got there.
     pub(crate) guard: Option<Guard>,
     /// Whether the Return or Space now down is a held key repeating.
@@ -2332,6 +2334,7 @@ impl Shell {
             row_menu_at: Rc::default(),
             menu_enter: 0,
             focus_after: None,
+            focus_rest: (None, 0.),
             guard: None,
             key_held: false,
             keys_down: HashMap::new(),
@@ -2903,6 +2906,21 @@ impl Shell {
         self.guard.as_ref().is_some_and(|g| g.at == at && g.by_key && !self.key_held && now() - g.since >= GUARD_REST && g.stamp == self.request_stamp())
     }
 
+    /// The tooltip of the control the keyboard has rested on, and where to show it. Nothing
+    /// while a menu, a sheet or a card is open over the page: their rows say what they do.
+    pub(crate) fn focus_tip(&self, window: &Window) -> Option<(SharedString, gpui::Bounds<Pixels>)> {
+        // A held-still window (a screenshot, Reduce Motion) has no wait to show.
+        if !(charts::still() || self.focus_rested()) || !crate::controls::keys_in_use() {
+            return None;
+        }
+        crate::controls::focused_tip(window)
+    }
+
+    /// Whether the keyboard has stayed on one control as long as the pointer rests for a tooltip.
+    pub(crate) fn focus_rested(&self) -> bool {
+        now() - self.focus_rest.1 >= crate::controls::FOCUS_TIP_DELAY
+    }
+
     /// For the tests: as if a second had passed on every clock the guard reads.
     pub(crate) fn rest(&mut self) {
         if let Some(guard) = &mut self.guard {
@@ -2910,6 +2928,7 @@ impl Shell {
         }
         self.request_seen.1 -= 1.;
         self.field_at -= 2.;
+        self.focus_rest.1 -= 1.;
         self.keys_down.clear();
     }
 
@@ -4322,7 +4341,7 @@ impl Shell {
                             .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
                             .child(
                                 menu_row("context-fresh", None, "Start fresh".into(), None, false)
-                                    .tooltip(tip("Starts a new session. It is given the end of this conversation with your next message."))
+                                    .tipped("Starts a new session. It is given the end of this conversation with your next message.")
                                     .on_click(cx.listener(move |this, _, _, cx| this.start_fresh(&fresh, cx))),
                             ),
                     ))
@@ -4867,10 +4886,10 @@ impl Shell {
             .type_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::muted())
-            .when(!menu, |d| d.tooltip(tip(match running.len() {
+            .when(!menu, |d| d.tipped(match running.len() {
                 0 => "Background work: what ended in the last hour.".to_string(),
                 n => format!("Background work: {n} running. Shows them and what ended in the last hour."),
-            })))
+            }))
             .map(|d| match (running.len(), unseen) {
                 // The mark alone, idle or at work: it turns while something runs, and its tooltip
                 // and its list say what.
@@ -4964,7 +4983,7 @@ impl Shell {
             // An agent's startup opens in place: its steps and their times, with its output a press further.
             let steps = matches!(row.work, Work::Startup(..));
             if first { crate::controls::probe(base, || format!("work row {}", row.label)) } else { base }
-                .tooltip(tip(if steps { "Shows each step and the time it took" } else { "Shows its output" }))
+                .tipped(if steps { "Shows each step and the time it took" } else { "Shows its output" })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if let Work::Startup(agent, _) = &work {
@@ -5238,11 +5257,11 @@ impl Shell {
                         TabState::Idle => "",
                     };
                     let whose = if project == views::all_projects::KEY { "the Super Agent for all your projects".to_string() } else { format!("{project}’s Super Agent") };
-                    d.tooltip(tip(if open {
+                    d.tipped(if open {
                         format!("{now}Collapses the conversation with {whose}\u{a0}\u{a0}⌘J")
                     } else {
                         format!("{now}Talk to {whose}: it sees the queue, the forks and what waits for you\u{a0}\u{a0}⌘J")
-                    }))
+                    })
                 })
                 .child(mark)
                 .child(icon(Glyph::SuperAgent, theme::ICON_SM, theme::muted()))
@@ -5267,7 +5286,7 @@ impl Shell {
                             .rounded(px(theme::RADIUS_6))
                             .bg(if menu { theme::wash_control_hover() } else { theme::fill_control() })
                             .hover(|s| s.bg(theme::wash_control_hover()))
-                            .when(!menu, |d| d.tooltip(tip("Another project’s Super Agent")))
+                            .when(!menu, |d| d.tipped("Another project’s Super Agent"))
                             // Another project's agent that is answering, or has replied, shows here.
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
                                 Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s))
@@ -5283,7 +5302,7 @@ impl Shell {
                     let gone = project.clone();
                     d.child(
                         tab_close("agent-tab-close", false)
-                            .tooltip(tip("Closes this conversation and stops its agent. What was said is kept."))
+                            .tipped("Closes this conversation and stops its agent. What was said is kept.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(t) = this.project_threads.remove(&gone) {
@@ -5413,14 +5432,14 @@ impl Shell {
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::wash_selected()))
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip(match (&tab, busy, unread) {
+                    .tipped(match (&tab, busy, unread) {
                         (StripTab::Fork(_), true, _) => "This fork’s agent is working. Opens the fork.",
                         (StripTab::Fork(_), _, true) => "This fork’s agent replied. Opens the fork.",
                         (StripTab::Fork(_), ..) => "This fork’s agent waits for your next message. Opens the fork.",
                         (_, true, _) => "This task’s agent is working. Opens the task at its conversation.",
                         (_, _, true) => "This task’s agent replied. Opens the task at its conversation.",
                         _ => "This task’s agent waits for your next message. Opens the task at its conversation.",
-                    }))
+                    })
                     .child(tab_mark(state))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { Glyph::Fork } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().type_sm().font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
@@ -5429,11 +5448,11 @@ impl Shell {
                         TabState::Failed => "stopped on an error",
                         TabState::Idle => "waits for your next message",
                     })))
-                    .child(tab_close(("talk-tab-close", i), armed).tooltip(tip(if armed {
+                    .child(tab_close(("talk-tab-close", i), armed).tipped(if armed {
                         "Press again to stop"
                     } else {
                         "Stops this agent and closes the tab. The conversation stays, and your next message starts the agent again."
-                    })).on_click(cx.listener(move |this, _, _, cx| {
+                    }).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_talk_tab(stop_key.clone(), &rest, cx);
                     })))
@@ -5492,7 +5511,7 @@ impl Shell {
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::wash_selected()))
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip(if open { format!("{says}. Collapses its output.") } else { format!("{says}. Shows its output.") }))
+                    .tipped(if open { format!("{says}. Collapses its output.") } else { format!("{says}. Shows its output.") })
                     .child(tab_mark(state))
                     .child(icon(Glyph::Console, theme::ICON_SM, theme::muted()))
                     .child(
@@ -5509,11 +5528,11 @@ impl Shell {
                         let gone = console.clone();
                         d.child(
                             tab_close(("console-tab-close", i), false)
-                                .tooltip(tip(if exit.is_none() {
+                                .tipped(if exit.is_none() {
                                     "Closes the tab. What it follows keeps running."
                                 } else {
                                     "Closes the tab."
-                                }))
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     // A finished command stays in the list of background work.
@@ -5591,7 +5610,7 @@ impl Shell {
                 .type_sm()
                 .text_color(theme::muted())
                 .gap(px(theme::SPACE_6))
-                .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
+                .when(!fold_menu, |d| d.tipped(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>())))
                 .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state)))
                 .font_features(tnum())
                 .child(format!("+{} more", folded.len()))
@@ -5647,7 +5666,7 @@ impl Shell {
                 .hover(|s| s.bg(theme::wash_hover()))
                 .type_sm()
                 .text_color(theme::muted())
-                .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
+                .when(!menu, |d| d.tipped("Tabs of the other projects. They keep running."))
                 .when(at_work, |d| d.child(crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)).flex_none()))
                 .font_features(tnum())
                 .child(format!("+{} in other projects", others.len()))
@@ -5904,7 +5923,7 @@ impl Shell {
                             let command = console.clone();
                             d.child(
                                 button("cancel-quiet-command", "Stop", false)
-                                    .tooltip(tip("Stops this command. Check its output before starting again."))
+                                    .tipped("Stops this command. Check its output before starting again.")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         let still_waiting = {
                                             let w = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -5921,7 +5940,7 @@ impl Shell {
                         .when(at_work, |d| {
                             d.child(
                                 button("stop-console-loop", "Stop loop", false)
-                                    .tooltip(tip("Stops the loop this console shows. Its work so far is kept."))
+                                    .tipped("Stops the loop this console shows. Its work so far is kept.")
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_console_loop(cx))),
                             )
                         })
@@ -6393,7 +6412,7 @@ impl Shell {
         let open = self.shows_log_of(&container);
         let glyph = icon(Glyph::Console.at(if open { State::Open } else { State::Rest }), theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
         small_icon_button(SharedString::from(format!("{place}-log-{container}")))
-            .tooltip(tip(format!("Shows the main container’s log for {project}")))
+            .tipped(format!("Shows the main container’s log for {project}"))
             .child(if open { glyph } else { quiet_glyph(glyph, RAIL_ROW) })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -8097,7 +8116,7 @@ impl Shell {
                             let taking = w.projects.iter().filter(|p| p.worktree_of.is_empty() && self.all_includes(&p.path)).count();
                             let label = if self.all_picking { "Back to the conversation".to_string() } else { format!("{taking} {}", if taking == 1 { "project" } else { "projects" }) };
                             crate::controls::quiet_link("all-pick", label, crate::controls::ButtonSize::SMALL)
-                                .tooltip(tip("The projects this conversation is about. Check or uncheck one there."))
+                                .tipped("The projects this conversation is about. Check or uncheck one there.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.all_picking = !this.all_picking;
                                     cx.notify();
@@ -8291,7 +8310,7 @@ impl Shell {
                                     .type_xs()
                                     .text_color(theme::muted())
                                     .when(action.is_empty(), |d| d.font_family(MONO))
-                                    .when(!action.is_empty(), |d| d.tooltip(tip(action)))
+                                    .when(!action.is_empty(), |d| d.tipped(action))
                                     .clipped(doing),
                             )
                         })
@@ -8309,17 +8328,17 @@ impl Shell {
                             })
                             .child(
                                 button(("agent-side-out", ix), "Show the output", false)
-                                    .tooltip(tip("Shows what it prints, in a tab below."))
+                                    .tipped("Shows what it prints, in a tab below.")
                                     .on_click(cx.listener(move |this, _, _, cx| this.show_run_output(&name_o, fork_o.as_deref(), cx))),
                             )
                             .child(div().flex_1())
                             .when(can_stop, |d| {
                                 d.child(match fork {
                                     Some(fork) => button(("agent-side-stop", ix), "Stop", false)
-                                        .tooltip(tip("Stops this fork’s loop. Its work is kept."))
+                                        .tipped("Stops this fork’s loop. Its work is kept.")
                                         .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&name_s, &fork, cx))),
                                     None => button(("agent-side-stop", ix), "Stop", false)
-                                        .tooltip(tip("Stops the loop after the task it is on."))
+                                        .tipped("Stops the loop after the task it is on.")
                                         .on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name_s, cx))),
                                 })
                             }),
@@ -8358,7 +8377,7 @@ impl Shell {
             title("Tasks").child(div().flex_1()).when(todo > 0 && looping.is_none(), |d| {
                 d.child(
                     crate::controls::destroys(button("agent-side-start", "Start", true), "agent-side-start")
-                        .tooltip(tip("One loop works the tasks in Todo one at a time."))
+                        .tipped("One loop works the tasks in Todo one at a time.")
                         .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name_q, cx))),
                 )
             }),
@@ -8386,7 +8405,7 @@ impl Shell {
                         .type_xs()
                         .text_color(theme::muted())
                         .font_features(tnum())
-                        .tooltip(tip("Done counts the tasks finished in the last 24 hours."))
+                        .tipped("Done counts the tasks finished in the last 24 hours.")
                         .children(parts.iter().filter(|p| p.0 > 0).map(|(n, color, word)| {
                             div()
                                 .flex()
@@ -11767,7 +11786,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                 // The bar holds open work only, so a long project's finished tasks never fill it.
                 .when(page == Page::Tasks && open > 0, |d| {
-                    d.tooltip(tip(format!("{} in progress · {} blocked · {} to do", queue[0], queue[1], queue[2])))
+                    d.tipped(format!("{} in progress · {} blocked · {} to do", queue[0], queue[1], queue[2]))
                 })
                 .child(rail_glyph(icon(page.icon().at(rail_state(on, page == Page::Needs && number == 0)), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
@@ -11787,7 +11806,7 @@ impl Shell {
                         }),
                     ))
                 })
-                .when(!explain.is_empty(), |d| d.tooltip(tip(explain.clone())))
+                .when(!explain.is_empty(), |d| d.tipped(explain.clone()))
                 .when(!extra.is_empty(), |d| {
                     d.child(div().flex_none().whitespace_nowrap().type_xs().font_features(tnum()).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(extra.clone()))
                 })
@@ -11919,7 +11938,7 @@ impl Shell {
                                         .child(n.to_string())
                                 }))
                                 .when(rest > 0, |d| d.child(format!("+{rest}")))
-                                .tooltip(tip(format!("Waiting for you: {waits_words}"))),
+                                .tipped(format!("Waiting for you: {waits_words}")),
                         )
                     })
                     .when(needs == 0 && open > 0, |d| {
@@ -11935,7 +11954,7 @@ impl Shell {
                                 .text_color(theme::muted())
                                 .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
                                 .child(open.to_string())
-                                .tooltip(tip(format!("{open} open {}", if open == 1 { "task" } else { "tasks" }))),
+                                .tipped(format!("{open} open {}", if open == 1 { "task" } else { "tasks" })),
                         )
                     })
                     // Shown while the pointer is on the row: takes the project off the list.
@@ -11953,7 +11972,7 @@ impl Shell {
                             .when(lit, |s| s.opacity(1.))
                             .group_hover("project", |s| s.opacity(1.))
                             .hover(|s| s.bg(theme::wash_control_hover()))
-                            .tooltip(tip("Takes the project off this list. The folder is not touched."))
+                            .tipped("Takes the project off this list. The folder is not touched.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.remove_project(&gone, cx)
@@ -12089,7 +12108,7 @@ impl Shell {
                     .child(
                         div().relative().child(
                             small_icon_button("project-add")
-                                .tooltip(tip("Adds a project: opens a folder, starts a new one, or clones one from a URL. You can also drop a folder here."))
+                                .tipped("Adds a project: opens a folder, starts a new one, or clones one from a URL. You can also drop a folder here.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
                                     this.recent_closed = if this.run_menu.is_some() && this.mode == Mode::Live { live::recently_closed(5) } else { Vec::new() };
@@ -12123,7 +12142,7 @@ impl Shell {
                                             let within = at.parent().map(crate::onboard::tilde).unwrap_or_default();
                                             let path = path.clone();
                                             menu_row(("project-add-recent", i), Some(icon(Glyph::Folder, theme::ICON_SM, theme::muted()).into_any_element()), name, Some(within), false)
-                                                .tooltip(tip(format!("Puts {path} back on the list")))
+                                                .tipped(format!("Puts {path} back on the list"))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.run_menu = None;
                                                     this.open_folders(vec![path.clone()], cx);
@@ -12210,7 +12229,7 @@ impl Shell {
                     .ml(px(theme::SPACE_8))
                     .mt(px(theme::SPACE_8))
                     .mb(px(theme::SPACE_12))
-                    .tooltip(tip("Closes the sample project and shows this Mac’s own projects again."))
+                    .tipped("Closes the sample project and shows this Mac’s own projects again.")
                     .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx))),
                 )
             })
@@ -12464,6 +12483,18 @@ impl Render for Shell {
             }
         }
         self.guard_frame(window, cx);
+        // The focused control's tooltip shows after the keyboard has rested on it.
+        let focused = window.focused(cx);
+        if focused != self.focus_rest.0 {
+            self.focus_rest = (focused, now());
+            if crate::controls::keys_in_use() && !charts::still() {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(Duration::from_secs_f64(crate::controls::FOCUS_TIP_DELAY + 0.02)).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        }
         // A menu opened by key takes the keyboard on its first entry. The frame that first draws
         // the menu comes before the one that can move the keyboard into it.
         match (self.menu_enter, self.run_menu.is_some()) {
@@ -12811,7 +12842,7 @@ impl Render for Shell {
             .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, w, cx)).with_priority(10)))
             // Tab on a control that cannot be pressed: its reason under it, as the pointer's tooltip
             // shows it; above it when the room below is too small, so it never covers the control.
-            .when_some(crate::controls::focused_why(window), |d, (why, at)| {
+            .when_some(crate::controls::focused_why(window).or_else(|| self.focus_tip(window)), |d, (why, at)| {
                 // A `detailed` control's lines draw as its hover card does.
                 let card = match why.contains('\n') {
                     true => fact_card(&Facts::from_lines(&why), window),
@@ -12893,7 +12924,7 @@ impl Render for Shell {
                                     d.child(
                                         it
                                             .flex_none()
-                                            .when(fix.dir != fix.origin, |d| d.tooltip(tip(format!("Runs in {}", fix.dir))))
+                                            .when(fix.dir != fix.origin, |d| d.tipped(format!("Runs in {}", fix.dir)))
                                             .on_click(cx.listener(move |this, _, _, cx| match &fix.force {
                                                 Some(_) if !this.toast_confirm => {
                                                     this.toast_confirm = true;
@@ -12946,7 +12977,7 @@ impl Render for Shell {
                                             theme::ICON_SM,
                                             if copied { theme::success() } else { theme::muted() },
                                         ))
-                                        .tooltip(tip(what))
+                                        .tipped(what)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             let Some(toast) = &this.toast else { return };
                                             cx.write_to_clipboard(ClipboardItem::new_string(toast_copy(toast)));
@@ -12959,7 +12990,7 @@ impl Render for Shell {
                                 d.child(
                                     small_icon_button("toast-close")
                                         .child(icon(Glyph::Close, theme::ICON_SM, theme::muted()))
-                                        .tooltip(tip("Closes this message"))
+                                        .tipped("Closes this message")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toast = None;
                                             cx.notify();
@@ -14282,7 +14313,7 @@ pub fn need_row_in(
                 })),
         )
         // Beside a conversation the row is narrow: the whole row is the button there.
-        .when(ix >= 100_000, |d| d.tooltip(tip(does.clone())))
+        .when(ix >= 100_000, |d| d.tipped(does.clone()))
         .when(ix < 100_000, |d| {
             d.child(
                 div()
@@ -14304,7 +14335,7 @@ pub fn need_row_in(
                         let it = button(("need-act", ix), label, lead);
                         // A build runs the project's own Dockerfile: a start nothing takes back.
                         let it = if builds { crate::controls::grants(it, format!("need-act:{}:{}", n.project, n.title)) } else { it };
-                        crate::controls::probe(it, || format!("need act {}", n.title)).tooltip(tip(does)).on_click(act)
+                        crate::controls::probe(it, || format!("need act {}", n.title)).tipped(does).on_click(act)
                     })
                     // Inside the button's cell, so a group's row keeps the time column of the others.
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),

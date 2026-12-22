@@ -1084,7 +1084,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                     d.child(
                                         ghost_button(("checkout-folder", i), format!("List {}", crate::setup::count(files, "file")), false)
                                             .flex_none()
-                                            .tooltip(tip("Lists every file in this folder, so you can review, stage or discard them"))
+                                            .tipped("Lists every file in this folder, so you can review, stage or discard them")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 let Some(dir) = this.checkout.as_ref().map(|r| r.dir.clone()) else { return };

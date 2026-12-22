@@ -690,7 +690,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .items_center()
                 .gap_x(px(theme::SPACE_24))
                 .gap_y(px(theme::SPACE_4))
-                .children(shown.iter().map(|(value, label, says, tint)| face(value, label, *tint).id(*label).tooltip(tip(*says)))),
+                .children(shown.iter().map(|(value, label, says, tint)| face(value, label, *tint).id(*label).tipped(*says))),
         );
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
@@ -834,7 +834,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     facts.clone()
                 }))
             })
-            .when(several, |d| d.tooltip(tip("Lists these releases")))
+            .when(several, |d| d.tipped("Lists these releases"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if several {
                     // A label that stands for several opens the list of them.

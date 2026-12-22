@@ -420,7 +420,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
     buttons.push(
         review::comment_submit("checkout-comment-add", label, empty, "Write your comment first.")
             .when(!empty, |d| {
-                d.tooltip(tip("Keeps this comment and starts another before sending.")).on_click(cx.listener(|shell, _, _, cx| {
+                d.tipped("Keeps this comment and starts another before sending.").on_click(cx.listener(|shell, _, _, cx| {
                     if let Some(r) = &mut shell.checkout {
                         r.comments.save(cx);
                     }

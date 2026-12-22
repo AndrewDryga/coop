@@ -92,7 +92,7 @@ pub(in crate::views) fn header_button(w: &World, project: &str, sha: &str, cx: &
     Some(
         button("commit-undo", "Undo this change…", false)
             .flex_none()
-            .tooltip(tip("An agent prepares a change that reverses this one, for you to review and merge."))
+            .tipped("An agent prepares a change that reverses this one, for you to review and merge.")
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.undo_ask = Some((project.clone(), sha.clone()));
                 cx.notify();
@@ -131,7 +131,7 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
             let (project, sha) = (project.to_owned(), sha.to_owned());
             button("undo-go", "Prepare the undo", true)
                 .flex_none()
-                .tooltip(tip("Adds a task that reverses the change and starts it in a fork."))
+                .tipped("Adds a task that reverses the change and starts it in a fork.")
                 .on_click(cx.listener(move |shell, _, _, cx| shell.undo_change(&project, &sha, cx)))
         }
     };

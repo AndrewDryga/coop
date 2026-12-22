@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: a control the keyboard is on shows its tooltip after the keyboard has rested there for 0.6 seconds, under the control, as the pointer's tooltip does.
 - Desktop: typing a letter or a digit over the Tasks board or the Review list starts its search with that character in it. Return or Down in the search field goes back to the list.
 - Desktop: one stray key can no longer approve or destroy. The app never puts the keyboard on Approve, a confirming Discard or Delete, or Start. Return or Space presses such a button only after your own Tab put the keyboard there and 0.4 seconds passed; a held key, a changed request, and Command-Return within a second of typing in a field do nothing.
 - Desktop: Return on a row puts the keyboard in its panel, and Escape brings it back one step. Escape in a text field keeps the text and gives the keyboard to the list; a second Escape clears the search. A page key and Down in a search field also go to the page's list.

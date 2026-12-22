@@ -45,7 +45,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
     joined()
         .child(
             section(("step", ix), true, if at > 1 { Some(color) } else { None })
-                .tooltip(tip(about_step))
+                .tipped(about_step)
                 // A loop at work moves its mark: the task in hand goes round its track.
                 .child(if r.kind == RunKind::Loop && !r.step.is_empty() {
                     crate::charts::working(kind_icon, theme::ICON_SM, if at > 1 { color } else { theme::muted() }).into_any_element()
@@ -78,13 +78,13 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                         .map(|d| if p.busy { d.min_w_0() } else { d.flex_none() })
                         .items_center()
                         .gap(px(theme::SPACE_4))
-                        .tooltip(tip(format!(
+                        .tipped(format!(
                             "{} · {} · {} · {}",
                             p.role,
                             if p.busy { "working now" } else { "idle" },
                             p.mode.means(),
                             p.target
-                        )))
+                        ))
                         .child(icon(p.mode.icon(), theme::ICON_SM, if p.busy { theme::cyan() } else { theme::glyph_idle() }))
                         .when(p.busy, |d| {
                             d.child(
@@ -98,7 +98,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
             d.child(
                 section(("model", ix), false, None)
                     .min_w_0()
-                    .when(!about.is_empty(), |d| d.tooltip(tip(about)))
+                    .when(!about.is_empty(), |d| d.tipped(about))
                     .child(div().min_w_0().text_color(theme::body()).clipped(who)),
             )
         })
@@ -251,7 +251,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .text_color(theme::muted())
                                 // A file action is code; the subtask the agent is on is plain words, with the action behind it.
                                 .when(action.is_empty(), |d| d.font_family(MONO))
-                                .when(!action.is_empty(), |d| d.tooltip(tip(action)))
+                                .when(!action.is_empty(), |d| d.tipped(action))
                                 .when(!doing.is_empty(), |d| d.clipped(doing.clone()))
                                 .when(doing.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
                         )
@@ -885,7 +885,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .hover(|s| s.bg(theme::wash_hover()))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
-        .tooltip(tip(hint))
+        .tipped(hint)
         .child(agent_icon(provider, RunKind::Run, theme::ICON_SM, theme::text()))
         .child(div().flex_none().max_w(px(230.)).type_base().text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(about))
@@ -894,7 +894,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
             d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::probe(
                 ButtonSize::SMALL
                     .button(("limit-sign-in", ix), "Sign in", false)
-                    .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
+                    .tipped(format!("Opens the sign-in for {target} in the panel below."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The row under it opens Accounts; this press only signs in.
                         cx.stop_propagation();
@@ -924,7 +924,7 @@ fn disk_notice(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let need = low_disk_need(w.free_disk)?;
     Some(notice(Tone::Warn, need.title, format!("{}.", need.detail)).items_center().child(
         button("disk-storage", need.action, false)
-            .tooltip(tip("Opens this Mac’s storage settings, which show what fills the disk. co:op deletes nothing."))
+            .tipped("Opens this Mac’s storage settings, which show what fills the disk. co:op deletes nothing.")
             .on_click(cx.listener(|this, _, _, cx| this.open_storage_settings(cx))),
     ))
 }

@@ -629,7 +629,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let ask = ButtonSize::SMALL.icon(icon(Glyph::Ai, theme::ICON_SM, theme::text()));
     let ask = if ready {
         ask.button("ask-about-checks", "Ask Super Agent", false)
-            .tooltip(tip("Sends these checks to the project Super Agent"))
+            .tipped("Sends these checks to the project Super Agent")
             .on_click(cx.listener(|this, _, _, cx| this.ask_about_checks(cx)))
     } else {
         ask.idle("ask-about-checks", "Ask Super Agent", "Wait for the checks to load")
@@ -727,7 +727,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
         .pl(px(theme::SPACE_8))
         .pr(px(theme::SPACE_12))
         .hover(|s| s.bg(theme::wash_hover()))
-        .when(check.name.chars().count() > 40, |d| d.tooltip(tip(check.name.clone())))
+        .when(check.name.chars().count() > 40, |d| d.tipped(check.name.clone()))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.shut_run_menu(cx);
             cx.open_url(&url)

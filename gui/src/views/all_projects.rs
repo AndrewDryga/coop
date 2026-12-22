@@ -16,7 +16,7 @@ use crate::model::*;
 use crate::glyph::Glyph;
 use crate::pieces::{Tone, icon, notice};
 use crate::theme::{self, Typeset, tnum};
-use crate::ui::{Mode, Shell, tip};
+use crate::ui::{Mode, Shell, Tipped};
 
 /// The name the conversation is kept by, where a project's agent is kept by its project's name.
 /// A folder name cannot hold a slash, so no project is named this.
@@ -389,11 +389,11 @@ impl Shell {
                             .min_w_0()
                             .type_md()
                             .text_color(if on { theme::text() } else { theme::muted() })
-                            .tooltip(tip(if on {
+                            .tipped(if on {
                                 "Takes part: the agent gets this project’s summary. Uncheck to leave it out."
                             } else {
                                 "Left out: the agent is told nothing about it. Check to give the agent this project’s summary."
-                            }))
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.all_toggle(&path, cx))),
                     )
                     .map(|d| match says {
@@ -478,7 +478,7 @@ pub fn handoff_card(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<D
                         idle_button("handoff-send", "Send", "Cancel and ask the agent again: the project changed.")
                     } else {
                         button("handoff-send", "Send", true)
-                            .tooltip(tip("Sends this message to that project’s Super Agent, which works there with that project’s access, and opens its conversation."))
+                            .tipped("Sends this message to that project’s Super Agent, which works there with that project’s access, and opens its conversation.")
                             .on_click(cx.listener(|this, _, _, cx| this.send_handoff(cx)))
                     }),
             ),

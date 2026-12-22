@@ -4,6 +4,7 @@ use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, 
 
 use crate::theme::{self, Typeset, alpha};
 use crate::glyph::{Drawn, Glyph, State};
+use crate::pieces::Tipped;
 use crate::ui::{Page, Shell, icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
@@ -378,6 +379,7 @@ pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
     // A focus border would move the content and replace the selected tab's underline. Pressed is a
     // stronger wash, never an opacity: the amber and danger buttons set their own darker fill.
     base.tab_index(0)
+        // A control of its own in the key path, so a row's tooltip is not shown for a button in it.
         // The buttons of a list row the arrows are not on take a click, and no Tab.
         .tab_stop(ROW_STOPS.get())
         .cursor_pointer()
@@ -792,7 +794,7 @@ impl IconSize {
         let glyph = glyph.into();
         let base = self.frame(action_if(id, enabled));
         if enabled {
-            base.hover(|s| s.bg(theme::wash_control_hover())).tooltip(tip(label)).child(icon(glyph, self.glyph, theme::muted()))
+            base.hover(|s| s.bg(theme::wash_control_hover())).tipped(label).child(icon(glyph, self.glyph, theme::muted()))
         } else {
             disabled(base, why).child(icon(glyph, self.glyph, theme::text_disabled()))
         }
@@ -803,7 +805,7 @@ impl IconSize {
     pub fn quiet(self, id: impl Into<ElementId>, glyph: impl Into<Drawn>, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
         self.frame(action(id))
             .hover(|s| s.bg(theme::wash_control_hover()))
-            .tooltip(tip(label))
+            .tipped(label)
             .child(quiet_glyph(icon(glyph, self.glyph, theme::muted()), group))
     }
 }
@@ -848,14 +850,43 @@ fn reasoned(base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> St
         .text_color(theme::text_disabled())
         .tooltip(tip(why.clone()))
         .tooltip_show_delay(WHY_DELAY);
-    shown_on_focus(base, "Disabled", why)
+    shown_on_focus(base, "Disabled", None, why)
 }
 
+/// Names a control's tooltip and where the control is drawn, for `focused_tip`.
+pub fn tip_on_focus(base: Stateful<Div>, says: SharedString) -> Stateful<Div> {
+    shown_on_focus(base, "Tip", None, says)
+}
+
+/// `tip_on_focus` for a control that has a key context name of its own: a control holds one key
+/// context, so the name goes into the same one.
+pub fn tip_on_focus_in(base: Stateful<Div>, name: &'static str, says: SharedString) -> Stateful<Div> {
+    shown_on_focus(base, "Tip", Some(name), says)
+}
+
+/// The tooltip of the control the keyboard is on, and where the control was drawn. The window
+/// shows it once the keyboard has rested there as long as the pointer rests for a tooltip.
+pub fn focused_tip(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {
+    if !window.last_input_was_keyboard() {
+        return None;
+    }
+    let stack = window.context_stack();
+    let context = stack.last().filter(|c| c.contains("Tip"))?;
+    let at = PLACES.with_borrow(|m| m.get(context.get("place")?.as_ref()).map(|(bounds, _)| *bounds))?;
+    Some((context.get("why")?.clone(), at))
+}
+
+/// How long the keyboard rests on a control before its tooltip shows.
+pub const FOCUS_TIP_DELAY: f64 = 0.6;
+
 /// Names `says` and where `base` is drawn in its key context, for `focused_why`.
-fn shown_on_focus(mut base: Stateful<Div>, kind: &'static str, says: SharedString) -> Stateful<Div> {
+fn shown_on_focus(mut base: Stateful<Div>, kind: &'static str, name: Option<&'static str>, says: SharedString) -> Stateful<Div> {
     let place = format!("{}\t{says}", base.interactivity().element_id.as_ref().map(|id| id.to_string()).unwrap_or_default());
     let mut context = gpui::KeyContext::default();
     context.add(kind);
+    if let Some(name) = name {
+        context.add(name);
+    }
     context.set("why", says);
     context.set("place", place.clone());
     placed(base.key_context(context), place)
@@ -960,7 +991,7 @@ pub fn tab_if(
             Mark::Warn(_) => d.child(icon(Glyph::Warning, theme::ICON_XS, theme::warning())),
             Mark::Failed(_) => d.child(icon(Glyph::Failed, theme::ICON_XS, theme::danger())),
         })
-        .when_some(says.filter(|_| enabled), |d, says| d.tooltip(tip(says)))
+        .when_some(says.filter(|_| enabled), |d, says| d.tipped(says))
 }
 
 pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::TextInput>, cx: &mut gpui::Context<crate::ui::Shell>) -> Div {
@@ -981,7 +1012,7 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
                 remove_button(clear, 16.)
-                    .tooltip(tip("Clears the search"))
+                    .tipped("Clears the search")
                     .child(icon(Glyph::Close, theme::ICON_XS, theme::muted()))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
@@ -2214,7 +2245,7 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
 /// A stat tile that opens what it counts: the same tile, a lighter border on hover, and a tooltip
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
-    interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tooltip(tip(opens.to_string()))
+    interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tipped(opens.to_string())
 }
 
 #[cfg(test)]

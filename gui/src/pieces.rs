@@ -222,6 +222,30 @@ impl Render for Tip {
     }
 }
 
+/// A control's tooltip: under the pointer as GPUI shows it, and beside the control once the
+/// keyboard has rested on it (`Shell::focus_tip`). GPUI opens a tooltip only under the pointer.
+pub trait Tipped: Sized {
+    fn tipped(self, text: impl Into<SharedString>) -> Self;
+    /// `tipped` for a control with a key context name of its own. A control holds one key context,
+    /// so `.key_context(name)` beside `.tipped(..)` would lose one of the two.
+    fn tipped_in(self, name: &'static str, text: impl Into<SharedString>) -> Self;
+}
+
+impl Tipped for Stateful<Div> {
+    fn tipped(self, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        let base = self.tooltip(tip(text.clone()));
+        // Only while the keyboard is in use: the pointer's tooltip needs none of it.
+        if crate::controls::keys_in_use() { crate::controls::tip_on_focus(base, text) } else { base }
+    }
+
+    fn tipped_in(self, name: &'static str, text: impl Into<SharedString>) -> Self {
+        let text: SharedString = text.into();
+        let base = self.tooltip(tip(text.clone()));
+        if crate::controls::keys_in_use() { crate::controls::tip_on_focus_in(base, name, text) } else { base.key_context(name) }
+    }
+}
+
 /// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
@@ -752,19 +776,19 @@ pub fn num(text: impl Into<SharedString>) -> Div {
 /// How long ago `at` was ("5m ago"), in tabular figures, with the exact time on hover. Every
 /// relative time in the app is drawn with this.
 pub fn ago(id: impl Into<ElementId>, at: std::time::SystemTime) -> Stateful<Div> {
-    num(fmt_ago(at)).id(id).tooltip(tip(weekday_time(at)))
+    num(fmt_ago(at)).id(id).tipped(weekday_time(at))
 }
 
 /// `ago` after a word or two that say what happened: "updated 5m ago".
 pub fn ago_after(id: impl Into<ElementId>, lead: &str, at: std::time::SystemTime) -> Stateful<Div> {
-    num(format!("{lead} {}", fmt_ago(at))).id(id).tooltip(tip(weekday_time(at)))
+    num(format!("{lead} {}", fmt_ago(at))).id(id).tipped(weekday_time(at))
 }
 
 /// A count shortened past 9,999 ("25.8k"), with the full count on hover when it is shortened.
 pub fn big_num(id: impl Into<ElementId>, prefix: &str, n: u64) -> Stateful<Div> {
     let short = fmt_big(n);
     let full = fmt_count(n);
-    num(format!("{prefix}{short}")).id(id).when(short != n.to_string(), |d| d.tooltip(tip(format!("{prefix}{full}"))))
+    num(format!("{prefix}{short}")).id(id).when(short != n.to_string(), |d| d.tipped(format!("{prefix}{full}")))
 }
 
 /// The count beside a title, a tab or a section: tabular figures, medium, muted.
@@ -1196,7 +1220,7 @@ pub(crate) fn model_row(
     selected: bool,
 ) -> gpui::Stateful<Div> {
     let default = (model.is_none() && models.configured.is_some()).then(|| "· default".into());
-    menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
+    menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tipped(models.hint(provider)))
 }
 
 /// The row over a message box, the same in a task's panel and the Super Agent drawer: who
@@ -1228,7 +1252,7 @@ pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
 
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
 pub(crate) fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    div().id(text).flex_none().type_sm().text_color(theme::muted()).tooltip(tip(says)).child(text)
+    div().id(text).flex_none().type_sm().text_color(theme::muted()).tipped(says).child(text)
 }
 
 fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
@@ -1237,11 +1261,11 @@ fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Co
         let able = !offered.is_some_and(|s| !s.supports(speed));
         segment_if(("agent-speed", i), speed.name(), chosen == speed, able, "Unavailable for this model and account")
             .when(able, |d| {
-                d.tooltip(tip(match speed {
+                d.tipped(match speed {
                     Speed::Standard => "Standard speed and usage",
                     Speed::Fast => "Faster responses with higher usage",
                     Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
-                }))
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx)))
             })
             .flex_1()
@@ -1352,7 +1376,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             let (agent, account) = value.split_once('@').unwrap_or_default();
                             let on = server.is_some_and(|s| s.account == account) && target == agent;
                             menu_row(("agent-server", i), Some(icon(Glyph::Network, theme::ICON_SM, theme::text()).into_any_element()), label.clone(), None, on)
-                                .tooltip(tip(format!("Runs {} on the account {account}, with that server’s models.", crate::setup::agent_name(agent))))
+                                .tipped(format!("Runs {} on the account {account}, with that server’s models.", crate::setup::agent_name(agent)))
                                 .on_click({
                                     let value = Some(value.clone());
                                     cx.listener(move |this, _, _, cx| this.pick_run("server", value.clone(), cx))
@@ -1385,7 +1409,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     if !usable {
                                         let who = crate::setup::list(&missing);
                                         let why = format!("Sign in to {who} to use this preset. Opens Accounts.");
-                                        return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                        return row.text_color(theme::muted()).tipped(why).on_click(cx.listener(|this, _, _, cx| {
                                             this.run_menu = None;
                                             this.go(Page::Accounts, cx);
                                         }));
@@ -1413,7 +1437,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 .flex_shrink(1.)
                 .min_w_0()
                 .child(model_label(models, run_model.as_deref()))
-                .when(run_model.is_none() && !on("model"), |d| d.tooltip(tip(models.hint(&target))))
+                .when(run_model.is_none() && !on("model"), |d| d.tipped(models.hint(&target)))
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
@@ -1444,7 +1468,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                         .child(menu_rows("server-model-rows").children(found.into_iter().take(MODEL_ROWS_MOST).enumerate().map(|(i, (alias, id))| {
                             let value = Some(alias.clone());
                             menu_row(("server-model", i), None, alias.clone(), None, run_model.as_deref() == Some(alias.as_str()))
-                                .tooltip(tip(id.clone()))
+                                .tipped(id.clone())
                                 .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
                         })))
                         .when(none, |d| d.child(div().px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("No model matches"))),
@@ -1470,7 +1494,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                         .map(|(n, id)| {
                                             let number = family_of(id).map(|(_, number)| number.to_string()).unwrap_or_else(|| id.to_string());
                                             let pick = Some(id.to_string());
-                                            segment(("model-family", i * 16 + n), number, on.as_deref() == Some(*id)).tooltip(tip(id.to_string())).on_click(cx.listener(move |this, _, _, cx| {
+                                            segment(("model-family", i * 16 + n), number, on.as_deref() == Some(*id)).tipped(id.to_string()).on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.pick_run("model", pick.clone(), cx)
                                             }))
@@ -1494,7 +1518,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 let latest = value.clone();
                                 let parts = std::iter::once(
                                     segment(("model-latest", i), "Latest", selected && pinned.is_none())
-                                        .tooltip(tip("Follows the newest model of this family."))
+                                        .tipped("Follows the newest model of this family.")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.pick_run("model", latest.clone(), cx)
@@ -1504,7 +1528,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     let number = models.version_of(id).map(|(_, number)| number).unwrap_or_else(|| id.clone());
                                     let pick = Some(id.clone());
                                     segment(("model-version", i * 16 + n), number, pinned == Some(id.as_str()))
-                                        .tooltip(tip(format!("Stays on {id}.")))
+                                        .tipped(format!("Stays on {id}."))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.pick_run("model", pick.clone(), cx)
@@ -1526,7 +1550,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             picker("pick-options", on("options"))
                 .px(px(theme::SPACE_6))
                 .child(icon(Glyph::Options.at(if changed { State::Changed } else { State::Rest }), theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
-                .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
+                .when(!on("options"), |d| d.tipped(if speed { "Account, speed and effort" } else { "Account and effort" }))
                 .on_click({
                     let dir = dir.clone();
                     cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx))
@@ -1552,7 +1576,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             // as a preset that needs a sign-in does.
                             if !a.ok {
                                 let why = format!("Sign in to {} to use it. Opens Accounts.", a.name);
-                                return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                return row.text_color(theme::muted()).tipped(why).on_click(cx.listener(|this, _, _, cx| {
                                     this.run_menu = None;
                                     this.go(Page::Accounts, cx);
                                 }));
@@ -1646,7 +1670,7 @@ pub fn message_box(
             .bg(theme::amber())
             .hover(|s| s.bg(theme::amber_hover()))
             .child(icon(glyph, theme::ICON_MD, theme::on_accent()))
-            .tooltip(tip(hint))
+            .tipped(hint)
             .on_click(send)
     } else {
         compose_idle(id, glyph, why)
@@ -1661,7 +1685,7 @@ pub(crate) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Statef
         .bg(theme::white(0.10)) // wash: the Stop button in a message field, filled enough to read on the field
         .hover(|s| s.bg(theme::white(0.16))) // wash: the Stop button under the pointer
         .child(div().size(px(9.)).rounded(px(theme::RADIUS_2)).bg(theme::text()))
-        .tooltip(tip(hint))
+        .tipped(hint)
 }
 
 fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
@@ -1703,7 +1727,7 @@ pub fn note_box(
             .bg(theme::amber())
             .hover(|s| s.bg(theme::amber_hover()))
             .child(icon(Glyph::Add, theme::ICON_MD, theme::on_accent()))
-            .tooltip(tip(does))
+            .tipped(does)
             .on_click(add)
     } else {
         compose_idle("note-add", Glyph::Add, why)

@@ -548,14 +548,14 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 let host = d.host.clone();
                 interactive(card)
                     .hover(|st| st.bg(theme::wash_control_hover()))
-                    .tooltip(tip("Shows why it was blocked and how to allow it"))
+                    .tipped("Shows why it was blocked and how to allow it")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             }
             Some(HostOpens::Approval(project)) => interactive(card)
                 .hover(|st| st.bg(theme::wash_control_hover()))
-                .tooltip(tip("Opens the request that adds this rule"))
+                .tipped("Opens the request that adds this rule")
                 .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
-            None if d.verdict == Verdict::Allowed => card.tooltip(tip(allowed_by(w, d))),
+            None if d.verdict == Verdict::Allowed => card.tipped(allowed_by(w, d)),
             None => card,
         };
         dest_nodes.push(div().absolute().right(px(FRAME_X)).top(px(y)).w(px(DEST_W)).h(px(DEST_H)).child(card));
@@ -852,12 +852,12 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
         let opens = (e.verdict == Verdict::Blocked && !e.unnamed).then(|| checkout_of_run(w, &e.run)).flatten();
         div()
             .id(("network-event", i))
-            .when(e.unnamed, |d| d.tooltip(tip("co:op recorded no site name for this try, so no rule can name it")))
+            .when(e.unnamed, |d| d.tipped("co:op recorded no site name for this try, so no rule can name it"))
             .when_some(opens, |d, (project, fork)| {
                 let host = e.host.clone();
                 interactive(d)
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip("Shows why it was blocked and how to allow it"))
+                    .tipped("Shows why it was blocked and how to allow it")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             })
             .h(px(ROW))
@@ -914,7 +914,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                             num(format!("{} connections", fmt_count(count as u64)))
                                 .id(("network-repeats", i))
                                 .flex_none()
-                                .tooltip(tip(format!("The same connection, made {count} times within a minute. The size is their total."))),
+                                .tipped(format!("The same connection, made {count} times within a minute. The size is their total.")),
                         )
                     }),
             )
@@ -1299,7 +1299,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             }
         };
         return Some(wrap.child(
-            trigger.when_some(hint.filter(|s| !s.is_empty()), |b, text| b.tooltip(tip(text))).on_click(cx.listener(open(p, fork))),
+            trigger.when_some(hint.filter(|s| !s.is_empty()), |b, text| b.tipped(text)).on_click(cx.listener(open(p, fork))),
         ));
     }
     const MENU: &str = "network-access";
@@ -1381,7 +1381,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
             "offline" => "Blocks all connections, including the agent’s provider.",
             _ => "Only the agent’s provider and approved sites.",
         };
-        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tooltip(tip(does))).when(enabled && !selected, |d| {
+        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tipped(does)).when(enabled && !selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.preview_settings(id.to_string(), services);
@@ -1613,7 +1613,7 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
                         let label = label.clone();
                         ButtonSize::REGULAR.button(id, "Add this rule", false)
                             .track_scroll(&shell.scroll(&format!("service-add-{label}")).handle)
-                            .tooltip(tip("Adds this rule to the project file. Nothing is allowed until you approve it."))
+                            .tipped("Adds this rule to the project file. Nothing is allowed until you approve it.")
                             .on_click(cx.listener(move |this, _, _, cx| this.add_service_rule(&label, cx)))
                     }
                 };
@@ -1855,7 +1855,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(cancel)
                     .child(if approval.is_some() {
                         crate::controls::grants(save("save-settings", "Save and approve", true, approval), "save-settings")
-                            .tooltip(tip("Saves the file and approves this mode for new runs and running editor sessions."))
+                            .tipped("Saves the file and approves this mode for new runs and running editor sessions.")
                     } else {
                         save("save-settings", "Save settings", true, None)
                     }),
@@ -1877,7 +1877,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     )
                     .child(
                         ButtonSize::LARGE.button("approval-edit", "Open project.yaml", true)
-                            .tooltip(tip(format!("Opens {} in {}.", crate::approve::PROJECT_FILE, crate::live::editor_name())))
+                            .tipped(format!("Opens {} in {}.", crate::approve::PROJECT_FILE, crate::live::editor_name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.edit_project_file(&project, cx))),
                     ),
             )
@@ -1889,7 +1889,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1()).child(
                     crate::controls::probe(crate::controls::grants(ButtonSize::LARGE.button("approval-console", "Answer in the console", true), "approval-console"), || "approval console")
-                        .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
+                        .tipped("Runs coop approve in the console below, where it asks its questions.")
                         .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
             )
@@ -1907,7 +1907,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(
                         ButtonSize::LARGE.button("approval-no", if first { "Decline" } else { "No" }, false)
                             .when(first, |d| {
-                                d.tooltip(tip("Approves nothing and takes the new network rules and the new secrets out of the project file, so agents run with what was approved before."))
+                                d.tipped("Approves nothing and takes the new network rules and the new secrets out of the project file, so agents run with what was approved before.")
                             })
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
@@ -2086,7 +2086,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
             foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 buttons().child(
                     ButtonSize::LARGE.button("services-console", "Answer in the console", true)
-                        .tooltip(tip("Runs coop up in the console below, where it asks its questions."))
+                        .tipped("Runs coop up in the console below, where it asks its questions.")
                         .on_click(cx.listener(move |this, _, _, cx| this.services_in_console(&project, cx))),
                 ),
             )
@@ -2240,7 +2240,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         .rounded(px(theme::RADIUS_6))
                         .type_base()
                         .hover(|s| s.bg(theme::wash_hover()))
-                        .tooltip(tip(if on { "Hides this try’s details" } else { "Shows this try’s details" }))
+                        .tipped(if on { "Hides this try’s details" } else { "Shows this try’s details" })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.blocked_try = if this.blocked_try == Some(i) { None } else { Some(i) };
                             cx.notify();
@@ -2327,7 +2327,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     ButtonSize::REGULAR.button("blocked-save", label, true)
                         // Keeps where it was drawn, so the window self-test presses it by name.
                         .track_scroll(&shell.scroll("blocked-save").handle)
-                        .tooltip(tip(why))
+                        .tipped(why)
                         .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx)))
                 } else {
                     ButtonSize::REGULAR.button("blocked-open", "Open project file", true)
@@ -2363,11 +2363,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                             .id("blocked-port")
                                             .flex_none()
                                             .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).type_base().font_family(MONO))
-                                            .tooltip(tip(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
+                                            .tipped(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
                                                 (_, Some(tried)) => tried,
                                                 (true, None) => "co:op proposes this port. Check that the program uses TLS on it.".to_string(),
                                                 (false, None) => "The port to allow".to_string(),
-                                            })),
+                                            }),
                                     ),
                                     (false, true) => d.child(line(address(&typed))),
                                     (false, false) => d.child(line(crate::approve::destination_line(&host, &[] as &[String], &protocol))),
@@ -2384,7 +2384,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     div().flex().items_center().gap(px(theme::SPACE_12)).child(div().flex_1().min_w_0().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Access to this destination is pending approval")).child(
                         ButtonSize::REGULAR
                             .button("blocked-review", "Review access", true)
-                            .tooltip(tip("Opens the access review with every rule that waits for approval."))
+                            .tipped("Opens the access review with every rule that waits for approval.")
                             .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
                     )
                 } else {

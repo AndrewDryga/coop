@@ -107,7 +107,7 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .hover(|s| s.text_color(theme::text()).bg(theme::wash_hover()))
             .child(icon(Glyph::Undo, theme::ICON_SM, color))
             .child(super::DISCARDED)
-            .tooltip(tip(super::RECOVERY_HINT))
+            .tipped(super::RECOVERY_HINT)
             .on_click(cx.listener(|shell, _, _, cx| {
                 if let Some(r) = &mut shell.checkout {
                     r.history = r.history.is_none().then(History::new);
@@ -366,7 +366,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                                 .text_color(theme::muted())
                                 .truncate()
                                 .child(discard_line(&detail, time, SystemTime::now()))
-                                .tooltip(tip(crate::model::weekday_time(time))),
+                                .tipped(crate::model::weekday_time(time)),
                         ),
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| shell.expand_discard(i, inspect.clone(), cx))),

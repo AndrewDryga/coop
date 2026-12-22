@@ -315,10 +315,10 @@ pub(super) fn hunk(
         .child(if staged { "Staged" } else { "Stage" })
         .map(|d| {
             if enabled {
-                d.tooltip(tip(format!(
+                d.tipped(format!(
                     "{}\n{range}",
                     if staged { "Removes this hunk from the next commit" } else { "Adds this hunk to the next commit" }
-                )))
+                ))
             } else {
                 disabled(d, stage_why(true, r.loading))
             }
@@ -363,7 +363,7 @@ pub(super) fn hunk(
                     .px(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
-                    .tooltip(tip("You can restore it from Discarded changes."))
+                    .tipped("You can restore it from Discarded changes.")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
                             this.write_checkout(Edit::Discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })])), cx);

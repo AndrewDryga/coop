@@ -584,7 +584,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .border_color(if on { pink } else { alpha(pink, 0.75) })
                 // A click on a change opens the comment form on it: see the window's mouse up.
                 .when(commenting && !noting && view.drag.is_none(), |d| d.cursor_pointer())
-                .when(commenting, |d| d.tooltip(tip(if on { "Starts a comment on this change\u{a0}\u{a0}⏎" } else { "Starts a comment on this change" })))
+                .when(commenting, |d| d.tipped(if on { "Starts a comment on this change\u{a0}\u{a0}⏎" } else { "Starts a comment on this change" }))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if let Some(view) = this.lightbox.as_mut() {
                         if *over {
@@ -989,31 +989,31 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             .min_w(px(56.))
                             .justify_center()
                             .font_features(theme::tnum())
-                            .tooltip(tip("Fits the picture to the window\u{a0}\u{a0}⌘0"))
+                            .tipped("Fits the picture to the window\u{a0}\u{a0}⌘0")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
                         icon_part("zoom-in", Glyph::Add, "Zoom in\u{a0}\u{a0}⌘+")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
                         segment("zoom-actual", "1:1", percent == 100)
-                            .tooltip(tip("One picture pixel per screen pixel"))
+                            .tipped("One picture pixel per screen pixel")
                             .on_click(cx.listener(|this, _, window, cx| this.lightbox_actual(window, cx))),
                     ]))
                     .when(many, |d| {
                         d.child(
                             toggle_chip("compare", "Compare", None, comparing || picking, theme::cyan())
-                                .tooltip(tip("Shows this picture beside another one and marks where they differ"))
+                                .tipped("Shows this picture beside another one and marks where they differ")
                                 .on_click(cx.listener(|this, _, _, cx| this.lightbox_compare(cx))),
                         )
                         .when(comparing, |d| {
                             d.child(segmented([
                                 segment("side", "Side by side", !swipe).on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))),
                                 segment("swipe", "Swipe", swipe)
-                                    .tooltip(tip("Both pictures in one place, with a divider to drag across them"))
+                                    .tipped("Both pictures in one place, with a divider to drag across them")
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
                             ]))
                             .child(
                                 toggle_chip("marks", "Differences", None, view.marks, theme::cyan())
                                     .child(div().size(px(8.)).rounded(px(theme::RADIUS_2)).bg(pink))
-                                    .tooltip(tip("Outlines each place the two pictures differ and dims the rest"))
+                                    .tipped("Outlines each place the two pictures differ and dims the rest")
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
                             )
                         })
@@ -1024,7 +1024,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
                                 .id("change-count")
-                                .when(view.change.is_some() && commenting, |d| d.tooltip(tip("The change shown. Return starts a comment on it")))
+                                .when(view.change.is_some() && commenting, |d| d.tipped("The change shown. Return starts a comment on it"))
                                 .min_w(px(46.))
                                 .flex()
                                 .items_center()
@@ -1045,7 +1045,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         let lower = add.replacen("Add to", "add it to", 1);
                         d.child(
                             toggle_chip("shot-note", "Comment", None, view.noting, theme::cyan())
-                                .tooltip(tip(format!("Lets you draw a box on the picture, write what should change there, and {lower}")))
+                                .tipped(format!("Lets you draw a box on the picture, write what should change there, and {lower}"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(view) = this.lightbox.as_mut() {
                                         view.noting = !view.noting;

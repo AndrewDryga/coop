@@ -905,7 +905,7 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
         .gap(px(theme::SPACE_4))
         .text_color(theme::text())
         .hover(|s| s.text_color(theme::cyan()).underline())
-        .tooltip(tip(format!("{title}\u{a0}(#{number})\u{a0}· Open on GitHub")))
+        .tipped(format!("{title}\u{a0}(#{number})\u{a0}· Open on GitHub"))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
         .child(div().min_w_0().clipped(title.to_owned()))
         .child(div().flex_none().text_color(theme::muted()).child(format!("(#{number})")))
@@ -954,11 +954,11 @@ pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Opt
     let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), theme::TEXT_LG, cx).text_color(theme::body());
     let identity = super::review::destination_title(shell, glyph, hint, title, checks, cx)
         .when(pr.is_some_and(|pr| pr.diverged), |d| d.child(status("Versions differ", theme::warning())));
-    let target = branch_target(link.repository(), link.base()).id("pr-target").tooltip(tip(branch_details(
+    let target = branch_target(link.repository(), link.base()).id("pr-target").tipped(branch_details(
         link.repository(),
         link.base(),
         link.branch(),
-    )));
+    ));
     (identity, div().flex().min_w_0().child(target.max_w_full()))
 }
 
@@ -986,7 +986,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         .min_w_0()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .tooltip(tip(branch_details(&draft.repository, &draft.source.base, &draft.branch)))
+        .tipped(branch_details(&draft.repository, &draft.source.base, &draft.branch))
         .child(branch_target(&draft.repository, &draft.source.base).flex_none().max_w(gpui::relative(0.62)))
         .child(icon(Glyph::Back, theme::ICON_SM, theme::muted()))
         .child(
@@ -1125,7 +1125,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                     None if form.drafting.is_some() => idle_button("reopen-pr", label, "Wait for the summary draft."),
                     None => button("reopen-pr", label, true)
                         .when(pr.state == PrState::Closed, |b| {
-                            b.tooltip(tip("If the branch was deleted, co:op restores it at the last published commit."))
+                            b.tipped("If the branch was deleted, co:op restores it at the last published commit.")
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
                 };
@@ -1324,7 +1324,7 @@ fn compose(
                     .children(draft.commits_for(task).iter().map(|sha| {
                         mono(sha.chars().take(7).collect::<String>())
                             .id(gpui::SharedString::from(format!("pr-commit-{i}-{sha}")))
-                            .tooltip(tip(draft.subject(sha).to_owned()))
+                            .tipped(draft.subject(sha).to_owned())
                     })),
             );
         }

@@ -67,17 +67,17 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 )
                 .child(
                     HERO.button("welcome-new", "New project", false)
-                        .tooltip(tip("Makes a new folder for a project, in a place you choose, and sets it up."))
+                        .tipped("Makes a new folder for a project, in a place you choose, and sets it up.")
                         .on_click(cx.listener(|this, _, _, cx| this.new_project_open(cx))),
                 )
                 .child(
                     HERO.button("welcome-clone", "Clone from a URL", false)
-                        .tooltip(tip("Clones a repository from an https or ssh address into a new folder, and sets it up."))
+                        .tipped("Clones a repository from an https or ssh address into a new folder, and sets it up.")
                         .on_click(cx.listener(|this, _, _, cx| this.clone_open(cx))),
                 )
                 .child(
                     HERO.button("welcome-demo", "Try a demo project", false)
-                        .tooltip(tip("Opens a sample project with simulated agents. Nothing is installed, and no account is used."))
+                        .tipped("Opens a sample project with simulated agents. Nothing is installed, and no account is used.")
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
                 ),
         )
@@ -240,11 +240,11 @@ fn ran(at: Option<std::time::Instant>) -> String {
 fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let armed = shell.delete_waits(&Shell::setup_stop_key(image));
     button(("setup-stop-build", n), if armed { "Press again to stop" } else { "Stop the build" }, false)
-        .tooltip(tip(if armed {
+        .tipped(if armed {
             "Ends the build now. Steps it finished are kept for the next build."
         } else {
             "Ends the build. The first press asks, a second one stops it."
-        }))
+        })
         .on_click(cx.listener(move |this, _, _, cx| this.setup_stop_build(image, cx)))
         .into_any_element()
 }
@@ -274,7 +274,7 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
             says,
             vec![
                 button("setup-open-checkout", "Open the checkout", false)
-                    .tooltip(tip("Opens the checkout’s setup page. Nothing runs in this folder."))
+                    .tipped("Opens the checkout’s setup page. Nothing runs in this folder.")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_folders(vec![checkout.clone()], cx)))
                     .into_any_element(),
             ],
@@ -290,7 +290,7 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
         let terminal = sign_in.then(|| {
             crate::controls::probe(
                 button("setup-git-fetch-terminal", "Fetch in a terminal", false)
-                    .tooltip(tip("Runs git fetch --unshallow in a terminal tab, where Git can ask for your password or passphrase."))
+                    .tipped("Runs git fetch --unshallow in a terminal tab, where Git can ask for your password or passphrase.")
                     .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history_in_terminal(cx))),
                 || "setup fetch in a terminal",
             )
@@ -302,13 +302,13 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
             vec![
                 crate::controls::probe(
                     button("setup-git-fetch", "Fetch the full history", false)
-                        .tooltip(tip("Runs git fetch --unshallow in this folder. Nothing else is changed."))
+                        .tipped("Runs git fetch --unshallow in this folder. Nothing else is changed.")
                         .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history(cx))),
                     || "setup fetch history",
                 )
                 .into_any_element(),
                 button("setup-git-recheck", "Check again", false)
-                    .tooltip(tip("Reads the folder again, after a fetch here or in a terminal."))
+                    .tipped("Reads the folder again, after a fetch here or in a terminal.")
                     .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
                     .into_any_element(),
             ]
@@ -360,7 +360,7 @@ fn runtime_focus(cx: &mut Context<Shell>) -> gpui::FocusHandle {
 fn choose_runtime(cx: &mut Context<Shell>) -> AnyElement {
     let focus = runtime_focus(cx);
     HERO.button("setup-next", "Choose a runtime", true)
-        .tooltip(tip("Moves to the runtime line above, where each runtime has its download page."))
+        .tipped("Moves to the runtime line above, where each runtime has its download page.")
         .on_click(cx.listener(move |_, _, window, cx| window.focus(&focus, cx)))
         .into_any_element()
 }
@@ -396,7 +396,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
             // The page asks again every few seconds, so this line clears itself.
             Some(why) => {
                 let again = button("setup-runtime-recheck", "Check again", false)
-                    .tooltip(tip("Asks co:op about Git and the container runtime again."))
+                    .tipped("Asks co:op about Git and the container runtime again.")
                     .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)));
                 let (title, line) = RUNTIME_UNCHECKED;
                 failure_below(part(Mark::Failed, line, vec![again.into_any_element()]), title, why.clone())
@@ -491,7 +491,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
                 .button(id, name, false)
                 // The sign-in running now is lit in the color of work.
                 .when(on, |d| d.bg(alpha(theme::cyan(), 0.14)).border_color(alpha(theme::cyan(), 0.55)))
-                .tooltip(tip(why))
+                .tipped(why)
                 .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
                 .into_any_element()
         })
@@ -588,7 +588,7 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
         // co:op will not guess a version the project does not name, so it says what to write.
         let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build"))?.clone();
         let again = button("setup-tools-replan", "Check again", false)
-            .tooltip(tip("Reads the project again, after .tool-versions names the version."))
+            .tipped("Reads the project again, after .tool-versions names the version.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
         return Some(part(Mark::Problem, format!("{title}. {detail}"), vec![again.into_any_element()]));
     };
@@ -612,14 +612,14 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
             false => "AGENTS.md is included: co:op’s instructions follow yours.",
         };
         let undo = button("setup-keep-instructions", "Keep original", false)
-            .tooltip(tip("Takes the change out of the files to write."))
+            .tipped("Takes the change out of the files to write.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_leave_instructions(cx)));
         return Some(part(Mark::Done, detail, vec![undo.into_any_element()]));
     }
     if !offer.available {
         let detail = format!("{lacks} {}", offer.reason);
         let copy = button("setup-copy-instructions", "Copy the section", false)
-            .tooltip(tip("Copies co:op’s instructions, to paste into AGENTS.md yourself."))
+            .tipped("Copies co:op’s instructions, to paste into AGENTS.md yourself.")
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
         return Some(part(Mark::Problem, detail, vec![copy.into_any_element()]));
     }
@@ -628,7 +628,7 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
         Some(_) => Vec::new(),
         None => vec![
             button("setup-add-instructions", "Preview the change", false)
-                .tooltip(tip("Shows the change to AGENTS.md. Nothing is added to the files to write until you accept it."))
+                .tipped("Shows the change to AGENTS.md. Nothing is added to the files to write until you accept it.")
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_instructions(cx)))
                 .into_any_element(),
         ],
@@ -667,7 +667,7 @@ fn instructions_item(shell: &Shell, s: &Setup, wide: bool, cx: &mut Context<Shel
     let press = match (included, offer.available) {
         (true, _) => Some(
             button("setup-keep-instructions", "Keep original", false)
-                .tooltip(tip("Takes the change out of the files to write."))
+                .tipped("Takes the change out of the files to write.")
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.setup_leave_instructions(cx)
@@ -675,7 +675,7 @@ fn instructions_item(shell: &Shell, s: &Setup, wide: bool, cx: &mut Context<Shel
         ),
         (false, false) => Some(
             button("setup-copy-instructions", "Copy the section", false)
-                .tooltip(tip("Copies co:op’s instructions, to paste into AGENTS.md yourself."))
+                .tipped("Copies co:op’s instructions, to paste into AGENTS.md yourself.")
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.copy_setup_instructions(cx)
@@ -696,7 +696,7 @@ fn instructions_item(shell: &Shell, s: &Setup, wide: bool, cx: &mut Context<Shel
         .type_sm()
         .when(can_open, |d| {
             d.hover(|s| s.bg(theme::wash_hover()))
-                .tooltip(tip(if open { "Hide the change" } else { "Show the change to AGENTS.md. Nothing is added until you accept it." }))
+                .tipped(if open { "Hide the change" } else { "Show the change to AGENTS.md. Nothing is added until you accept it." })
                 .on_click(cx.listener(move |this, _, _, cx| match open {
                     true => this.setup_close_instructions(cx),
                     false => this.setup_preview_instructions(cx),
@@ -740,13 +740,13 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)))
             .into_any_element(),
         Some(_) => button("setup-accept-instructions", "Accept the change", true)
-            .tooltip(tip("Includes this change in the setup review. Nothing is written yet."))
+            .tipped("Includes this change in the setup review. Nothing is written yet.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_accept_instructions(cx)))
             .into_any_element(),
         None => idle_button("setup-accept-instructions", "Accept the change", "There is no change on screen to accept.").into_any_element(),
     };
     let cancel = button("setup-cancel-instructions", "Cancel", false)
-        .tooltip(tip("Closes the preview. AGENTS.md stays out of the files to write."))
+        .tipped("Closes the preview. AGENTS.md stays out of the files to write.")
         .on_click(cx.listener(|this, _, _, cx| this.setup_close_instructions(cx)));
     div()
         .px(px(LINE_PAD))
@@ -774,7 +774,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     if plan.uncommitted.is_empty() {
         return commit_problem(s).map(|(title, why)| {
             let again = button("setup-commit-replan", "Check again", false)
-                .tooltip(tip("Reads the project and its last commit again."))
+                .tipped("Reads the project and its last commit again.")
                 .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
             let line = part(Mark::Failed, "A fork starts from the last commit, so co:op checks that the setup files are in it.", vec![again.into_any_element()]);
             with_failure(line, title, why)
@@ -794,7 +794,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let commit = match in_fork(s) {
         true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
         false => button("setup-commit-files", "Commit the setup files", false)
-            .tooltip(tip("One commit named “Set up co:op” with only these files. No commit hook runs. Your other changes stay as they are."))
+            .tipped("One commit named “Set up co:op” with only these files. No commit hook runs. Your other changes stay as they are.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
             .into_any_element(),
     };
@@ -861,7 +861,7 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
                 Some(match why {
                     Some(why) => idle_button(("setup-next-build", which), "Build the sandbox again", why).into_any_element(),
                     None => button(("setup-next-build", which), "Build the sandbox again", false)
-                        .tooltip(tip("Builds the sandbox with its current files, then checks the tools in it."))
+                        .tipped("Builds the sandbox with its current files, then checks the tools in it.")
                         .on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx)))
                         .into_any_element(),
                 })
@@ -873,7 +873,7 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
                     false => {
                         let steps = steps.clone();
                         button(("setup-run-fix", which), "Run the fix", false)
-                            .tooltip(tip(format!("Runs  {line}  in a tab below, in this project’s folder.")))
+                            .tipped(format!("Runs  {line}  in a tab below, in this project’s folder."))
                             .on_click(cx.listener(move |this, _, _, cx| this.setup_run_fix(steps.clone(), cx)))
                             .into_any_element()
                     }
@@ -912,7 +912,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Commit the tool versions", IN_FORK).into_any_element()],
         (true, None) => vec![
             button("setup-commit-tool-versions", "Commit the tool versions", false)
-                .tooltip(tip("Shows the file first. Nothing is committed until you confirm."))
+                .tipped("Shows the file first. Nothing is committed until you confirm.")
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_tool_versions(cx)))
                 .into_any_element(),
         ],
@@ -921,7 +921,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
             if actions.is_empty() {
                 actions.push(
                     button("setup-fork-box-replan", "Check again", false)
-                        .tooltip(tip("Reads the project and its last commit again."))
+                        .tipped("Reads the project and its last commit again.")
                         .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
                         .into_any_element(),
                 );
@@ -945,12 +945,12 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         }
         (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Commit this file", why).into_any_element(),
         _ => button("setup-confirm-tool-versions", "Commit this file", true)
-            .tooltip(tip("One commit named “Add .tool-versions” with only this file. No commit hook runs."))
+            .tipped("One commit named “Add .tool-versions” with only this file. No commit hook runs.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_tool_versions(cx)))
             .into_any_element(),
     };
     let cancel = button("setup-cancel-tool-versions", "Cancel", false)
-        .tooltip(tip("Closes the preview. Nothing is committed."))
+        .tipped("Closes the preview. Nothing is committed.")
         .on_click(cx.listener(|this, _, _, cx| this.setup_close_tool_versions(cx)));
     let says = ".tool-versions as the commit would hold it. Your other changes, staged or not, stay as they are.";
     let preview = div()
@@ -1040,7 +1040,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
     let press = match stopped {
         true => idle_button("setup-check-tools", label, "Start the container runtime first.").into_any_element(),
         false => button("setup-check-tools", label, false)
-            .tooltip(tip("Runs each language’s version command in the sandbox, with no network. It builds nothing and changes no file."))
+            .tipped("Runs each language’s version command in the sandbox, with no network. It builds nothing and changes no file.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_check_tools(cx)))
             .into_any_element(),
     };
@@ -1076,7 +1076,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
                 idle_button("setup-fix-tools", "Fix missing tools", "Wait for the sandbox build to finish.").into_any_element()
             }
             _ => button("setup-fix-tools", "Fix missing tools", true)
-                .tooltip(tip("Shows the files that change and the sandbox that is rebuilt. Nothing changes until you confirm."))
+                .tipped("Shows the files that change and the sandbox that is rebuilt. Nothing changes until you confirm.")
                 .on_click(cx.listener(|this, _, _, cx| this.setup_fix_tools(cx)))
                 .into_any_element(),
         };
@@ -1108,7 +1108,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
     let names = setup::list(&fix.tools);
     let close = |label: &'static str, cx: &mut Context<Shell>| {
         button("setup-close-fix", label, false)
-            .tooltip(tip("Closes this. Check again stays on the line."))
+            .tipped("Closes this. Check again stays on the line.")
             .on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx)))
             .into_any_element()
     };
@@ -1146,7 +1146,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 );
                 actions.push(
                     button("setup-fix-build", "Try again", false)
-                        .tooltip(tip("Builds the sandbox again, then checks the tools."))
+                        .tipped("Builds the sandbox again, then checks the tools.")
                         .on_click(cx.listener(|this, _, _, cx| this.setup_fix_build(cx)))
                         .into_any_element(),
                 );
@@ -1273,7 +1273,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         lines.extend(missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")));
         lines.push("Create them on this Mac. No box that uses the service starts until then.".into());
         let show = button("setup-show-folder", "Show the folder", false)
-            .tooltip(tip("Shows the project’s folder in Finder. co:op does not create the files."))
+            .tipped("Shows the project’s folder in Finder. co:op does not create the files.")
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(dir) = this.setup.as_ref().map(|s| s.dir.clone()) {
                     this.reveal(&dir, cx);
@@ -1426,7 +1426,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                             .gap(px(theme::SPACE_8))
                             .type_base()
                             .text_color(theme::body())
-                            .tooltip(tip(e.detail.clone()))
+                            .tipped(e.detail.clone())
                             .child(div().text_color(theme::muted()).child("+"))
                             .child(e.outcome().to_string())
                     })),
@@ -1489,7 +1489,7 @@ fn change_viewer(
                 .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::wash_hover()))
                 .type_sm()
-                .tooltip(tip(if unfold { "Collapse these files" } else { "Expand these files" }))
+                .tipped(if unfold { "Collapse these files" } else { "Expand these files" })
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
                 .child(icon(if unfold { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
                 .map(|d| match wide {
@@ -1646,7 +1646,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             .child(HERO.button("setup-close-fix", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx))))
             .child(
                 HERO.button("setup-confirm-fix", "Change the files and rebuild", true)
-                    .tooltip(tip("Writes exactly these changes, rebuilds the sandbox, then checks the tools."))
+                    .tipped("Writes exactly these changes, rebuilds the sandbox, then checks the tools.")
                     .on_click(cx.listener(|this, _, _, cx| this.setup_confirm_fix(cx))),
             );
     }
@@ -1691,7 +1691,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             Some((agent, _)) => {
                 let agent = agent.clone();
                 HERO.button("setup-next", "Show the sign-in", false)
-                    .tooltip(tip("Opens the panel of the sign-in that is running."))
+                    .tipped("Opens the panel of the sign-in that is running.")
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
                     .into_any_element()
             }
@@ -1702,7 +1702,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                     .and_then(|p| p.agents_available.iter().find(|a| *a == "claude").or(p.agents_available.first()).cloned())
                     .unwrap_or_else(|| "claude".into());
                 HERO.button("setup-next", "Sign in to an account", true)
-                    .tooltip(tip(format!("Signs in to {}. The other agents are on the line above.", setup::agent_name(&first))))
+                    .tipped(format!("Signs in to {}. The other agents are on the line above.", setup::agent_name(&first)))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&first, cx)))
                     .into_any_element()
             }
@@ -1740,7 +1740,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 "Writes the files listed above into the project folder and commits only those files. Your other changes stay uncommitted."
             };
             HERO.button("setup-next", label, true)
-                .tooltip(tip(does))
+                .tipped(does)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(review) = &review {
                         this.setup_apply(Some(review), cx);
@@ -1768,7 +1768,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             {
                 let copied = s.prompt_copied.is_some_and(|at| at.elapsed() < crate::onboard::PROMPT_COPIED);
                 link("setup-prompt")
-                    .tooltip(tip("For a project with an unusual build: copies a prompt for a coding agent you already use. The agent works out the setup and shows it to you in the same preview."))
+                    .tipped("For a project with an unusual build: copies a prompt for a coding agent you already use. The agent works out the setup and shows it to you in the same preview.")
                     .child(icon(Glyph::Copy.at(if copied { State::Done } else { State::Rest }), theme::ICON_SM, theme::cyan()))
                     .child(if copied { "Copied" } else { "Copy a setup prompt for your agent" })
                     .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx)))
@@ -1779,7 +1779,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(matches!(step, Step::Write) && !s.applying && !in_fork(s), |d| {
             d.child(
                 HERO.button("setup-cancel", "Cancel", false)
-                    .tooltip(tip("Leaves setup. Nothing is written."))
+                    .tipped("Leaves setup. Nothing is written.")
                     .on_click(cx.listener(|this, _, _, cx| this.setup_close(cx))),
             )
         })
@@ -1960,7 +1960,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         })
         .child(
             button("new-project-choose", "Choose…", false)
-                .tooltip(tip("Opens the folder picker. The project’s folder is made inside the folder you choose."))
+                .tipped("Opens the folder picker. The project’s folder is made inside the folder you choose.")
                 .on_click(cx.listener(|this, _, _, cx| this.new_project_choose(cx))),
         );
     let idea = div()
@@ -2030,7 +2030,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             )
             .child(
                 button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
-                    .tooltip(tip(if armed { "Ends the clone now and removes the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." }))
+                    .tipped(if armed { "Ends the clone now and removes the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." })
                     .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx))),
             )
     });
@@ -2051,7 +2051,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                         let open = address.clone();
                         d.child(
                             button("clone-open-address", "Open the address", false)
-                                .tooltip(tip("Opens the repository’s page in the browser, where you can check the address and your access."))
+                                .tipped("Opens the repository’s page in the browser, where you can check the address and your access.")
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open))),
                         )
                     }),
@@ -2070,7 +2070,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         Some(why) => HERO.idle("new-project-create", verb, why).into_any_element(),
         None => HERO
             .button("new-project-create", verb, true)
-            .tooltip(tip(doing))
+            .tipped(doing)
             .on_click(cx.listener(move |this, _, _, cx| if clone { this.new_project_clone(cx) } else { this.new_project_create(cx) }))
             .into_any_element(),
     };

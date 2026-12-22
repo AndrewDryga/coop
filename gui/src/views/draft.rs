@@ -187,7 +187,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
                     icon(Glyph::Agent, theme::ICON_MD, theme::muted())
                 })
                 .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
-                .when(!open, |d| d.tooltip(tip(hint)))
+                .when(!open, |d| d.tipped(hint))
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_filter_menu(menu, window, cx))),
         )
         .when(open, |d| {

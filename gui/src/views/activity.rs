@@ -527,7 +527,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .when(n > 0, |d| {
                                 interactive(d)
                                     .group(format!("bucket-{i}"))
-                                    .tooltip(tip(format!("{when}\u{a0}· {} blocked. Shows only these.", fmt_count(n as u64))))
+                                    .tipped(format!("{when}\u{a0}· {} blocked. Shows only these.", fmt_count(n as u64)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.activity.toggle(range.clone());
                                         cx.notify()
@@ -657,8 +657,8 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::wash_hover()))
         .map(|d| match hosts {
-            true if opens => d.tooltip(tip(format!("Opens {} to review and allow it", e.host))),
-            true => d.tooltip(tip(format!("Shows every try to reach {}", e.host))),
+            true if opens => d.tipped(format!("Opens {} to review and allow it", e.host)),
+            true => d.tipped(format!("Shows every try to reach {}", e.host)),
             false => {
                 let mut details = run.details.clone();
                 // What happened, in coop's own sentence, under the facts of the run.
@@ -795,7 +795,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let chip = |id: gpui::ElementId, text: String, hint: String, run: Option<&str>| {
         let full = run.map_or_else(|| text.clone(), |id| format!("Run {id}"));
         action(id)
-            .tooltip(tip(hint))
+            .tipped(hint)
             .h(px(theme::HEIGHT_REGULAR))
             .px(px(theme::SPACE_12))
             .flex()
@@ -853,7 +853,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             // Placed, so the window self-test presses it where the layout put it.
             d.child(crate::controls::probe(
                 toggle_chip("activity-setup", if a.setup { "Hide co:op’s network checks" } else { "Show co:op’s network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
-                    .tooltip(tip("co:op tries these addresses during network setup and before a filtered box runs, to check that filtering blocks them. No agent made them."))
+                    .tipped("co:op tries these addresses during network setup and before a filtered box runs, to check that filtering blocks them. No agent made them.")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity.setup = !this.activity.setup;
                         this.activity.top();
@@ -883,7 +883,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             crate::controls::probe(search_field("clear-activity", &a.search, cx), || "activity search")
                 .w(px(SUB_PAGE_SEARCH))
                 .id("activity-search")
-                .tooltip(tip("Finds tries by site, project, agent or reason")),
+                .tipped("Finds tries by site, project, agent or reason"),
         );
     let total = if view.hosts { hosts } else { count };
     let head = |text: &'static str| div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text);
@@ -906,7 +906,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .hover(|s| s.text_color(theme::text()))
-                        .tooltip(tip(if a.oldest { "Oldest first. Switches to newest first." } else { "Newest first. Switches to oldest first." }))
+                        .tipped(if a.oldest { "Oldest first. Switches to newest first." } else { "Newest first. Switches to oldest first." })
                         .child(head("Time"))
                         .child(icon(if a.oldest { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {

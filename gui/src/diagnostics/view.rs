@@ -252,7 +252,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             .items_center()
             .gap(px(theme::SPACE_6))
             .hover(|s| s.text_color(theme::text()))
-            .tooltip(tip(hint))
+            .tipped(hint)
             .when(active && duration, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
             .child(label)
             .when(active && !duration, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
@@ -300,7 +300,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
     let base = match kept(shell, event) {
         Some(output) => interactive(base)
             .hover(|s| s.bg(theme::wash_hover()))
-            .tooltip(tip("Shows the output of this step."))
+            .tipped("Shows the output of this step.")
             .on_click(cx.listener(move |this, _, _, cx| output.open(this, cx))),
         None => base,
     };
@@ -308,7 +308,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
         .h(px(HEIGHT))
         .border_b_1()
         .border_color(theme::rule())
-        .child(num(fmt_ago(at)).w(px(TIME)).flex_none().text_color(theme::muted()).id(("event-time", id)).tooltip(tip(timestamp)))
+        .child(num(fmt_ago(at)).w(px(TIME)).flex_none().text_color(theme::muted()).id(("event-time", id)).tipped(timestamp))
         .child(
             event_column()
                 .flex()
@@ -323,7 +323,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
                         ButtonSize::SMALL
                             .ghost(("readings", id), num(format!("×{}", row.repeats)), open)
                             .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-                            .tooltip(tip(if open { "Collapse readings" } else { "Show each reading" }))
+                            .tipped(if open { "Collapse readings" } else { "Show each reading" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.diagnostics.expanded = (!open).then_some(oldest);
@@ -444,7 +444,7 @@ fn now(shell: &Shell, w: &crate::model::World, query: &str, cx: &mut Context<She
             let base = match work {
                 Some(work) => interactive(base)
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip("Shows its output."))
+                    .tipped("Shows its output.")
                     .on_click(cx.listener(move |this, _, _, cx| work.open(this, cx))),
                 None => base,
             };

@@ -14,7 +14,7 @@ use crate::controls::{ButtonSize, ClippedLabel, action, disabled, menu_row, quie
 use crate::glyph::Glyph;
 use crate::pieces::{MenuGap, icon, menu_card, menu_head};
 use crate::theme::{self, Typeset};
-use crate::ui::{Shell, tip};
+use crate::ui::{Shell, Tipped};
 
 /// The microphone the person chose in Settings, by the id the Mac gives it. None is the Mac's
 /// default input. Kept per Mac, in the state folder: another Mac has other microphones.
@@ -516,7 +516,7 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
             row.child(
                 mic.bg(theme::alpha(theme::amber(), 0.16))
                     .child(level_mic(if listening { theme::text() } else { theme::muted() }, level))
-                    .tooltip(tip(&says))
+                    .tipped(&says)
                     .on_click(cx.listener(|this, _, _, cx| this.voice_stop(cx))),
             )
         }
@@ -526,14 +526,14 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
             row.child(
                 mic.hover(|s| s.bg(theme::wash_hover()))
                     .child(icon(Glyph::Mic, theme::ICON_MD, theme::attention()))
-                    .tooltip(tip("Tries dictation again."))
+                    .tipped("Tries dictation again.")
                     .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx))),
             )
             .child(div().min_w_0().type_sm().text_color(theme::muted()).clipped(access.says()))
             .child(
                 ButtonSize::SMALL
                     .button(("voice-settings", slot as usize), "Open Settings", false)
-                    .tooltip(tip("Opens the switch in System Settings. Turn co:op on there, then press the microphone again. macOS may ask to reopen co:op."))
+                    .tipped("Opens the switch in System Settings. Turn co:op on there, then press the microphone again. macOS may ask to reopen co:op.")
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(access.settings()))),
             )
             .child(
@@ -554,7 +554,7 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                         mic.hover(|s| s.bg(theme::wash_hover()))
                             .when(open, |d| d.bg(theme::wash_control_hover()))
                             .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
-                            .tooltip(tip("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone."))
+                            .tipped("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone.")
                             .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
