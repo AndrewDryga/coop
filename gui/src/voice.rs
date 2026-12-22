@@ -255,6 +255,8 @@ impl Shell {
 
     /// Reads the modifiers for the dictation key, Option alone. See `OptionKey`.
     pub(crate) fn voice_key_poll(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        static WARM: std::sync::Once = std::sync::Once::new();
+        WARM.call_once(native::warm);
         let m = window.modifiers();
         let ask = if window.is_window_active() {
             self.voice_key.read(m.alt, m.control || m.shift || m.platform || m.function, self.voice.as_ref().is_some_and(|v| v.stage != Stage::Finishing), crate::model::now())
@@ -442,6 +444,9 @@ impl Shell {
         match heard {
             Heard::Ready => {
                 if let Some(voice) = self.voice.as_mut().filter(|v| v.stage == Stage::Starting) {
+                    if self.voice_fake.is_none() {
+                        crate::diagnostics::note("", "Dictation: microphone on", voice.since.elapsed().as_secs_f64(), "");
+                    }
                     voice.stage = Stage::Listening;
                     voice.since = Instant::now();
                     if std::mem::take(&mut self.voice_chime) && self.voice_fake.is_none() {
@@ -569,7 +574,8 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
     }
     let row = div().flex().items_center().gap(px(theme::SPACE_8)).min_w_0();
     let mic = action(("voice-start", slot as usize)).size(px(theme::HEIGHT_REGULAR)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8));
-    Some(match &shell.voice {
+    // A session that only waits for its last words looks stopped, and a press starts the next.
+    Some(match shell.voice.as_ref().filter(|v| v.stage != Stage::Finishing) {
         Some(voice) if voice.slot == slot => {
             let listening = voice.stage == Stage::Listening;
             // How loud the microphone is now fills the icon from its foot, in the accent colour.
@@ -645,9 +651,9 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
 
 /// How short a press of Option is a tap, how close two taps are a double tap, and how long
 /// Option is held alone before it is push-to-talk, in seconds.
-const TAP: f64 = 0.3;
+const TAP: f64 = 0.22;
 const PAIR: f64 = 0.45;
-const HOLD: f64 = 0.4;
+const HOLD: f64 = 0.25;
 
 /// What the Option key asks of dictation.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -858,6 +864,26 @@ mod native {
     pub fn possible() -> bool {
         static POSSIBLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *POSSIBLE.get_or_init(|| cfg!(target_os = "macos") && info("NSMicrophoneUsageDescription") && info("NSSpeechRecognitionUsageDescription"))
+    }
+
+    /// Loads what the first dictation would otherwise wait for: the list of inputs and the
+    /// recognizer. Neither asks for a permission or turns the microphone on.
+    pub fn warm() {
+        if !possible() {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("voice-warm".into()).spawn(|| {
+            let _ = super::mics();
+            let Some(speech) = framework(c"/System/Library/Frameworks/Speech.framework/Speech", c"SFSpeechRecognizer") else { return };
+            // SAFETY: +alloc, -init and -isAvailable of SFSpeechRecognizer, per Apple's headers.
+            autoreleasepool(|_| unsafe {
+                let allocated: objc2::rc::Allocated<AnyObject> = msg_send![speech, alloc];
+                let recognizer: Option<Retained<AnyObject>> = msg_send![allocated, init];
+                if let Some(recognizer) = recognizer {
+                    let _: bool = msg_send![&*recognizer, isAvailable];
+                }
+            });
+        });
     }
 
     /// A short quiet sound: the dictation key turned the microphone on.
@@ -1223,6 +1249,9 @@ mod native {
                 let _: () = msg_send![&*input, removeTapOnBus: 0usize];
                 return Err("The microphone could not be started.".to_string());
             }
+            // The microphone is on: what is said from here is kept for the recognizer, which
+            // starts just below, so the person need not wait for it.
+            tell(Heard::Ready);
             let stage = Arc::new(AtomicU8::new(LISTENING));
             let last = Arc::new(Mutex::new(Said::default()));
             let (heard_stage, heard_last, heard_tell) = (stage.clone(), last.clone(), tell.clone());
@@ -1265,7 +1294,6 @@ mod native {
             if let Some(name) = chose.or(name.map(|n| n.to_string())) {
                 tell(Heard::Mic(name));
             }
-            tell(Heard::Ready);
             let quiet = |engine: &AnyObject, input: &AnyObject| {
                 let _: () = msg_send![engine, stop];
                 let _: () = msg_send![input, removeTapOnBus: 0usize];
