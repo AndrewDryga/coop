@@ -72,6 +72,7 @@ pub fn rows(place: Place) -> &'static [Row] {
         row("↩", "Open the card"),
         bound(subtle("Space", "Select the card", "Pick"), "space", "PickStep"),
         MENU,
+        bound(subtle("⌥↑ ⌥↓", "On the timeline: move a queued task", "Reorder"), "alt-up", "MoveUp"),
         NEXT,
         SEARCH,
     ];

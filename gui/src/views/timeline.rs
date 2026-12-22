@@ -313,6 +313,50 @@ impl Render for DragRowView {
     }
 }
 
+/// The timeline's rows as a list of the arrows. It is named as a board column, so the board's
+/// steps, Return and Space work on it as on one column of cards.
+pub(crate) const TIMELINE_LIST: &str = "column-timeline";
+/// The menu Control-Return opens on a timeline row.
+pub(crate) const ROW_MENU: &str = "timeline-row";
+
+/// The queued row Option with Up (`by` -1) or Down (1) moves the row at `at` next to, among the
+/// `len` queued rows of its project. None at either end.
+pub(crate) fn queue_neighbour(at: usize, by: isize, len: usize) -> Option<usize> {
+    at.checked_add_signed(by).filter(|to| *to < len)
+}
+
+/// The menu of a timeline row: open the task, and for a queued one the forks that can take it
+/// and a new fork, as dropping it on a fork does.
+fn row_menu(p: &Project, t: &Task, row: usize, queued: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    use crate::pieces::MenuGap;
+    let key = (p.name.clone(), t.id.clone());
+    let drag = DragRow { project: p.name.clone(), id: t.id.clone(), title: t.title.clone(), row };
+    let mut card = crate::pieces::menu_card("menu-timeline-row", theme::MENU_LIST, cx).left(px(theme::SPACE_20)).top(gpui::relative(1.)).below_gap(4.);
+    let (project, id) = key.clone();
+    card = card.child(crate::controls::menu_row("timeline-menu-open", None, "Open the task".to_string(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+        this.run_menu = None;
+        this.open_task(&project, &id, cx);
+    })));
+    if queued {
+        card = card.child(crate::pieces::menu_head("Run in"));
+        for (k, f) in p.forks.iter().enumerate() {
+            let (drag, name, running) = (drag.clone(), f.name.clone(), f.running);
+            let note = running.then(|| "Its loop is running".to_string());
+            card = card.child(crate::controls::menu_row(("timeline-menu-fork", k), None, f.name.clone(), note, false).on_click(cx.listener(move |this, _, _, cx| {
+                this.run_menu = None;
+                this.drop_on_fork(&drag, &name, running, cx);
+            })));
+        }
+        let (project, id) = key;
+        let new = crate::controls::menu_row("timeline-menu-new-fork", None, "A new fork".to_string(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+            this.run_menu = None;
+            this.run_task(&project, &id, true, cx);
+        }));
+        card = card.child(crate::controls::probe(new, || "timeline menu new fork"));
+    }
+    card
+}
+
 /// For the self-test: drops one queued task on another that sits above it.
 pub fn drop_for_test(shell: &mut Shell, project: &str, dragged: &str, target: &str, cx: &mut Context<Shell>) {
     let drag = DragRow { project: project.to_string(), id: dragged.to_string(), title: dragged.to_string(), row: 9 };
@@ -358,6 +402,33 @@ impl Shell {
         let mut argv = task_command("edit", &dragged.id);
         argv.extend([if after { "--after" } else { "--before" }.to_string(), target.to_string()]);
         self.run_quiet(dir, argv, done, cx);
+    }
+
+    /// Option with Up or Down on a queued timeline row: the task goes just before the queued
+    /// task above it, or just after the one below, as a drop on that row does. False when the
+    /// arrows are on no queued timeline row.
+    pub(crate) fn timeline_move_step(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(ListStep::Task(project, id)) = self.board_cursor.clone() else { return false };
+        let queue: Vec<(String, String, String, usize)> = self.timeline_queue.borrow().iter().filter(|q| q.0 == project).cloned().collect();
+        let Some(at) = queue.iter().position(|q| q.1 == id) else { return false };
+        if let Some(to) = queue_neighbour(at, by, queue.len()) {
+            let cursor = self.board_cursor.clone();
+            let drag = DragRow { project, id, title: queue[at].2.clone(), row: queue[at].3 };
+            self.drop_on_row(&drag, &queue[to].1, queue[to].3, cx);
+            // The ring stays on the task that moved.
+            self.board_cursor = cursor;
+        }
+        true
+    }
+
+    /// Control-Return on a timeline row opens its menu. False when the arrows are on no row.
+    pub(crate) fn timeline_row_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let on_row = self.steps.borrow().iter().any(|(step, list, _)| list == TIMELINE_LIST && Some(step) == self.board_cursor.as_ref());
+        if on_row {
+            self.run_menu = Some(ROW_MENU);
+            cx.notify();
+        }
+        on_row
     }
 
     /// A queued task dropped on a fork's row: that fork's loop takes it.
@@ -535,6 +606,7 @@ fn worked_end<'a>(lanes: impl IntoIterator<Item = &'a Item<'a>>) -> Option<f64> 
 }
 
 pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Project, &Task)], tall: f32, cx: &mut Context<Shell>) -> Div {
+    shell.timeline_queue.borrow_mut().clear();
     let now = day_frac(SystemTime::now());
     let span = span(shell);
     // With a panel open the chart is half as wide: shorter titles.
@@ -1206,7 +1278,17 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .w(px((right - left).max(5.)))
                 .rounded(px(theme::RADIUS_4))
                 .tooltip(bar_tip(span_says.title.clone().unwrap_or_default(), span_says.rows.clone(), Vec::new(), shell.span_card.clone()));
-            action(("timeline-row", i))
+            // A row is a step for the arrows, as a card of the board is: Return opens it, Space
+            // picks it, Option with an arrow moves a queued one, Control-Return opens its menu.
+            let step = ListStep::Task(p.name.clone(), t.id.clone());
+            let menu = (shell.run_menu == Some(ROW_MENU) && shell.board_cursor.as_ref() == Some(&step)).then(|| row_menu(p, t, i, matches!(it.kind, Kind::Plan { .. }), cx));
+            let ring = shell.step_row(step, TIMELINE_LIST, i);
+            if matches!(it.kind, Kind::Plan { .. }) {
+                shell.timeline_queue.borrow_mut().push((p.name.clone(), t.id.clone(), t.title.clone(), i));
+            }
+            crate::controls::ring_row(action(("timeline-row", i)), &ring)
+                .relative()
+                .children(menu.map(|menu| gpui::deferred(menu).with_priority(2)))
                 .h(px(ROW))
                 .flex_none()
                 .flex()
@@ -1460,6 +1542,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 )
         }
     });
+    // Built now: a row's menu is made with the window's context, which the page below borrows.
+    let rows: Vec<gpui::Stateful<Div>> = rows.collect();
 
     div().flex_1().min_h_0().flex().flex_col().child(
         div()
@@ -1476,8 +1560,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .child(figures)
             .child(axis)
             .child(
-                div()
-                    .id("timeline")
+                shell
+                    .list_root(crate::panels::List::Main, div().id("timeline"))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1705,6 +1789,14 @@ fn tick_fits(x: f32, width: f32, badge: f32, badge_width: f32) -> bool {
     let left = x + 6.;
     let right = left + 40.;
     left >= 0. && right <= width && (right + 4. <= badge || left >= badge + badge_width + 4.)
+}
+
+#[test]
+fn option_arrows_move_a_queued_row_to_its_neighbour_and_stop_at_the_ends() {
+    assert_eq!(queue_neighbour(1, -1, 3), Some(0));
+    assert_eq!(queue_neighbour(1, 1, 3), Some(2));
+    assert_eq!(queue_neighbour(0, -1, 3), None);
+    assert_eq!(queue_neighbour(2, 1, 3), None);
 }
 
 #[test]

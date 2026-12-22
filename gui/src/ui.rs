@@ -1148,6 +1148,8 @@ pub struct Shell {
     pub(crate) rail_cursor: Option<ListStep>,
     /// The card the arrows are on, on the Tasks board, apart from the open task: Return opens it.
     pub(crate) board_cursor: Option<ListStep>,
+    /// The queued rows the timeline drew last, top to bottom: project, task, title and row.
+    pub(crate) timeline_queue: RefCell<Vec<(String, String, String, usize)>>,
     /// The Boxes row the arrows are on, and what Return does on each row this frame drew: its
     /// container, the log's role, the runtime's command, and whether the row folds a group.
     pub(crate) box_cursor: Option<String>,
@@ -2394,6 +2396,7 @@ impl Shell {
             keys_list: Cell::new(None),
             rail_cursor: None,
             board_cursor: None,
+            timeline_queue: RefCell::default(),
             box_cursor: None,
             box_rows: RefCell::default(),
             up_down: false,
@@ -11020,6 +11023,10 @@ impl Shell {
 
     /// Option with Up or Down on a project row of the sidebar: the project moves one place.
     pub fn move_step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        // On the timeline it moves a queued task in its queue.
+        if !self.top_layer() && self.page == Page::Tasks && self.list_handle(List::Main).is_focused(window) && self.timeline_move_step(by, cx) {
+            return;
+        }
         if self.top_layer() || self.list_now(window, cx) != Some(List::Projects) {
             return;
         }
@@ -11179,13 +11186,17 @@ impl Shell {
     /// the keyboard on its first entry. Escape closes it and gives the keyboard back. A row with
     /// no menu does nothing. Today a changed file in the checkout is the row that has one.
     pub fn row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.top_layer() || self.page != Page::Review {
+        if self.top_layer() || !matches!(self.page, Page::Review | Page::Tasks) {
             return;
         }
         if self.menu_return.is_none() {
             self.menu_return = window.focused(cx);
         }
-        if self.checkout_row_menu(cx) {
+        let opened = match self.page {
+            Page::Review => self.checkout_row_menu(cx),
+            _ => self.list_handle(List::Main).is_focused(window) && self.timeline_row_menu(cx),
+        };
+        if opened {
             self.menu_enter = 2;
             cx.notify();
         } else {

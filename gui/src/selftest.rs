@@ -5039,6 +5039,90 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         order
     }).ok().flatten();
     check("a queued task dropped on the first one in the timeline goes first in the queue", moved == Some((true, true)));
+    // The timeline by keys: the arrows move a ring over its rows, Space picks, Option-Down moves
+    // a queued row after the one below it, and Control-Return opens the row's menu with Run in.
+    {
+        let focus_list = |cx: &mut gpui::AsyncApp| {
+            let _ = window.update(cx, |shell, window, cx| {
+                let list = shell.list_handle(crate::panels::List::Main).clone();
+                window.focus(&list, cx);
+                cx.notify();
+            });
+            send(cx, vec![]);
+        };
+        let was = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.page = Page::Tasks;
+            shell.close_task(cx);
+            shell.scope = model::Scope { project: Some("atlas-api".into()), ..Default::default() };
+            shell.task_group = model::TaskGroup::Timeline;
+            shell.board_cursor = None;
+            shell.picked.clear();
+            shell.toast = None;
+        });
+        send(cx, vec![]);
+        focus_list(cx);
+        key(cx, "down");
+        send(cx, vec![]);
+        let ringed = window.update(cx, |shell, _, _| shell.board_cursor.is_some() && shell.task.is_none()).unwrap_or(false);
+        let queue = window.update(cx, |shell, _, _| shell.timeline_queue.borrow().clone()).unwrap_or_default();
+        let on = |cx: &mut gpui::AsyncApp, at: usize| {
+            let key = queue.get(at).map(|q| ui::ListStep::Task(q.0.clone(), q.1.clone()));
+            let _ = window.update(cx, |shell, _, cx| (shell.board_cursor = key, cx.notify()));
+            send(cx, vec![]);
+        };
+        on(cx, 0);
+        key(cx, "space");
+        send(cx, vec![]);
+        focus_list(cx);
+        on(cx, 1);
+        key(cx, "space");
+        send(cx, vec![]);
+        let picked = window.update(cx, |shell, _, _| shell.picked.len()).unwrap_or(0);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.picked.clear();
+            shell.close_task(cx);
+        });
+        focus_list(cx);
+        on(cx, 0);
+        key(cx, "alt-down");
+        send(cx, vec![]);
+        let moved = window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("after"))).unwrap_or(false);
+        focus_list(cx);
+        on(cx, 0);
+        let _ = crate::controls::take_place("timeline menu new fork");
+        key(cx, "ctrl-enter");
+        send(cx, vec![]);
+        send(cx, vec![]);
+        let opened = window.update(cx, |shell, _, _| shell.run_menu == Some(views::timeline::ROW_MENU)).unwrap_or(false);
+        snap(cx, "timeline-row-menu");
+        let ran = opened && crate::controls::take_place("timeline menu new fork").is_some();
+        key(cx, "escape");
+        send(cx, vec![]);
+        let closed = window.update(cx, |shell, _, _| shell.run_menu.is_none()).unwrap_or(false);
+        let ok = ringed && queue.len() >= 2 && picked == 2 && moved && opened && ran && closed;
+        check("the timeline by keys: arrows ring a row, Space picks, Option-Down moves a queued row, Control-Return offers Run in", ok);
+        if !ok {
+            println!("      ringed {ringed} queue {} picked {picked} moved {moved} opened {opened} ran {ran} closed {closed}", queue.len());
+        }
+        let _ = window.update(cx, |shell, window, cx| {
+            // Put the ranks back as they were.
+            shell.shared().update(|w| {
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == "atlas-api") {
+                    p.tasks.iter_mut().for_each(|t| t.more.rank = 0);
+                }
+            });
+            shell.run_menu = None;
+            shell.board_cursor = None;
+            shell.picked.clear();
+            shell.toast = None;
+            shell.close_task(cx);
+            (shell.page, shell.scope) = was;
+            shell.task_group = model::TaskGroup::State;
+            window.blur(cx);
+        });
+        send(cx, vec![]);
+    }
     // The timeline: queued tasks that wait on nothing start together, and a dependent after its dependency.
     // The simulation finishes the tasks queued ones wait on as it runs, so the check holds it still
     // and makes its own chain of three queued tasks, put back after.
