@@ -20,6 +20,8 @@ type ModelCatalogSpec struct {
 	ACPAuthMethod func(json.RawMessage) (string, error)
 	// Aliases are family names the CLI resolves to that family's current model (Claude's opus).
 	Aliases []string
+	// Versions are the full ids a menu offers under an alias, newest first, for pinning one.
+	Versions map[string][]string
 }
 
 // Listed is a catalog's ids as a menu offers them. A catalog can name one family by its alias and

@@ -23,6 +23,8 @@ type modelsAgentJS struct {
 	FetchedAt *time.Time `json:"fetched_at,omitempty"`
 	// RefreshError is why the list could not be made current.
 	RefreshError string `json:"refresh_error,omitempty"`
+	// Versions are the full ids to pin under an alias in Models, newest first.
+	Versions map[string][]string `json:"versions,omitempty"`
 	// DefaultModel is the standing COOP_<AGENT>_MODEL.
 	DefaultModel string `json:"default_model,omitempty"`
 	Effort       bool   `json:"effort"` // the agent takes a /effort
@@ -38,6 +40,7 @@ func (a *app) printModelsJSON(names []string, causes map[string]string) error {
 		menu := a.modelMenuEntry(agent, ag, cause, failed)
 		entry := modelsAgentJS{
 			Agent: agent, Models: append([]string{}, menu.ids...), List: menu.list,
+			Versions:     ag.ModelCatalog().Versions,
 			DefaultModel: a.cfg.AgentModelDefault(agent),
 			Effort:       agents.SupportsEffort(ag), Efforts: ag.Effort().Levels,
 			RefreshError: menu.why,

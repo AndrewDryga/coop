@@ -558,7 +558,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null) || exit 0
 }
 
 func (claudeAgent) ModelCatalog() ModelCatalogSpec {
-	return ModelCatalogSpec{Aliases: claudeAliases, ParseACP: ParseACPModelConfig}
+	return ModelCatalogSpec{Aliases: claudeAliases, Versions: claudeVersions, ParseACP: ParseACPModelConfig}
 }
 
 func (claudeAgent) ReviewOutput(raw string, _ ReviewOutputContract) (string, bool) { return raw, true }
@@ -771,6 +771,16 @@ func (claudeAgent) UpdateControls() UpdateControls {
 
 // claudeAliases are the stable Claude Code aliases; each resolves to that family's current model.
 var claudeAliases = []string{"fable", "opus", "sonnet", "haiku"}
+
+// claudeVersions are the full ids a menu offers under each alias, newest first. Claude Code's
+// adapter lists only the current model of a family, so the older ones are kept here: recheck the
+// list when the pin moves. Opus 4.8 is the model Claude Code itself retries a declined request on.
+var claudeVersions = map[string][]string{
+	"fable":  {"claude-fable-5-2"},
+	"opus":   {"claude-opus-5-5", "claude-opus-4-8"},
+	"sonnet": {"claude-sonnet-5-5"},
+	"haiku":  {"claude-haiku-5-5"},
+}
 
 // Models are the aliases plus full ids as examples. Illustrative — any id the CLI accepts works.
 func (claudeAgent) Models() []string {
