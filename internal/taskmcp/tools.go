@@ -106,12 +106,12 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_block",
-		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). co:op letters the options in the order you give them (A, B, C), and the recommendation must start with the letter of the option you choose; one that names no option is refused and nothing moves. For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
+		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). A person reads it without the code open, first as a notification: write simple English with short sentences and everyday words, and leave out function names, paths and commit ids unless the person must run or approve that exact thing. co:op letters the options in the order you give them (A, B, C), and the recommendation must start with the letter of the option you choose; one that names no option is refused and nothing moves. For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":             idProp(),
-			"question":       textProp("The question for the human, in plain words, on one line.", false, lineLimit),
+			"question":       textProp("The question for the human, in plain words, on one line they could answer aloud. It is shown alone in a notification.", false, lineLimit),
 			"why":            textProp("What happened, and why the task cannot go on without an answer.", true, blockLimit),
-			"options":        array(textProp("One option, written as <short name>: <consequence>. Leave the letter out: co:op adds it.", false, lineLimit), "1 to 64 options, in the order co:op letters them: the first is A, the second B."),
+			"options":        array(textProp("One option, written as <short name>: <what the person gets and what it costs>, then one small real example of that tradeoff. Leave the letter out: co:op adds it.", false, lineLimit), "1 to 64 options, in the order co:op letters them: the first is A, the second B."),
 			"recommendation": textProp("The letter of the option best for the product in the long term, then why: \"B. <why>\". The letter is the option's place in options, A first.", true, blockLimit),
 		}, "id", "question", "why", "options", "recommendation"),
 		run: (*Server).block,

@@ -223,6 +223,19 @@ every question has an answer. `coop tasks unblock <id> "<answer>"` answers the f
 holds needs `--question`, since it may be a retry or the answer to the open one. Keep any text above
 the first question in an HTML comment: anything else there counts as an open question.
 
+**Write it for the person, not for an agent.** They read it without the code open, often on a
+phone notification first:
+
+- Use simple English: short sentences and everyday words. Leave out function names, file paths,
+  commit ids and terms only this code uses, unless the person must run, find or approve that exact
+  thing.
+- The question says what they are choosing in one line they could answer aloud: "Should a deleted
+  secret also leave the project file?", not "Resolve secret unlist semantics".
+- Each option says what the person gets and what it costs, then shows it on one small, real case:
+  "A. Keep both copies: nothing is lost, but each box grows by 300 MB. Example: your laptop holds
+  four boxes, so about 1.2 GB more."
+- The recommendation is one line: the letter, then the reason in words the person would use.
+
 **Template:**
 
     # Decision: <the question, in plain words>?
@@ -234,8 +247,8 @@ the first question in an HTML comment: anything else there counts as an open que
     **The decision:** <what needs to be chosen and why you cannot safely proceed>
 
     **Options:**
-    - **A.** <short name>: <consequence>
-    - **B.** <short name>: <consequence>
+    - **A.** <short name>: <what the person gets and what it costs, with one small example>
+    - **B.** <short name>: <what the person gets and what it costs, with one small example>
 
     **Recommendation:** <the letter of your choice, as in "A.", then why>
 

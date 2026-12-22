@@ -4,7 +4,7 @@ description: a decision.md says in plain English why the task is blocked and wha
 scope: agent-workflow
 sources: [.agent/tasks/README.md, internal/tasks/channel.go, internal/tasks/cmd.go, AGENTS.md]
 check: none
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # Write each blocked decision in plain English and recommend the long-term pick
@@ -21,6 +21,10 @@ so they can answer it in one pass:
   `<short name>: <consequence>`. co:op letters them in order (`- **A.** …`); in a file you write by
   hand, letter them the same way. Drop an option the evidence has already ruled out instead of
   offering it.
+- Each option shows its tradeoff on one small, real case the human would recognise ("your laptop
+  holds four boxes, so about 1.2 GB more"), not only as an abstract consequence.
+- Simple English throughout: short sentences and everyday words. The heading is the first thing the
+  human sees, in a system notification, so it must make sense with nothing else beside it.
 - **Recommendation:** one line that starts with the letter of the option that is best for the
   product in the long term (`A. …`), then why. When that option is large, say so and name the small step to take now. Never recommend
   an option only because it is quick.
@@ -46,6 +50,10 @@ and the loop's preflight can send the task back to work on it. Details an agent 
 log.md and state.md, not decision.md. Related: [[cli-text-is-plain-english]].
 
 ## Changelog
+- 2026-12-22 — the owner found the decisions "hard to read and understand" from the desktop
+  notification and asked for simple English and a practical example of each tradeoff. Both task
+  READMEs, the `tasks_block` tool text and this card now ask for it. Not swept: the open decisions
+  were written before this and are the owner's to answer as they are.
 - 2026-12-13 — co:op letters the options of every decision it writes (`- **A.** …`), and
   `coop tasks block` and `tasks_block` refuse a recommendation that does not start with one of
   those letters: the desktop app offers the options and the recommended one as answers. Two
