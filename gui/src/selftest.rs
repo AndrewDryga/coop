@@ -535,6 +535,68 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // with the strips, and the upper bound goes to 20 then. The lower bound fails a round counted
     // on a page that shows no sidebar or detail, which would prove nothing.
     check("one round of Tab on Review is between 10 and 30 stops", (10..30).contains(&stops));
+    // The board: the arrows move a ring of their own and open nothing, Return opens the card and
+    // takes the keyboard into its panel, and a fresh Up on the top card reaches the column's button.
+    let _ = window.update(cx, |s, window, cx| {
+        s.go(Page::Tasks, cx);
+        window.blur(cx);
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    key(cx, "down");
+    key(cx, "right");
+    let moved = window.update(cx, |s, _, _| (s.board_cursor.clone(), s.task.clone())).unwrap_or((None, None));
+    check("on the board the arrows move a cursor and open no task", matches!(moved, (Some(ui::ListStep::Task(..)), None)));
+    snap(cx, "board-cursor");
+    key(cx, "enter");
+    let opened = window
+        .update(cx, |s, window, cx| {
+            let same = matches!((&moved.0, &s.task), (Some(ui::ListStep::Task(p, t)), Some((op, ot))) if p == op && t == ot);
+            same && s.board_cursor.is_none() && s.panel_now(window, cx) == crate::panels::Panel::Detail
+        })
+        .unwrap_or(false);
+    check("Return opens the card the arrows are on and the keyboard is in its panel", opened);
+    let _ = window.update(cx, |s, window, cx| {
+        s.close_task(cx);
+        window.blur(cx);
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    key(cx, "down");
+    // A held Up stops at the top card: a second key-down with no key-up between is a repeat.
+    if let Ok(up) = Keystroke::parse("up") {
+        let down = |held| PlatformInput::KeyDown(KeyDownEvent { keystroke: up.clone(), is_held: held, prefer_character_input: false });
+        send(cx, vec![down(false)]);
+        send(cx, vec![down(true)]);
+        let stayed = window.update(cx, |s, window, _| !s.column_focus.is_focused(window) && s.board_cursor.is_some()).unwrap_or(false);
+        send(cx, vec![PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: up.clone() })]);
+        check("a held Up stops at the top card of the column", stayed);
+    }
+    key(cx, "up");
+    check("a fresh Up on the top card reaches the column's own button", window.update(cx, |s, window, _| s.column_focus.is_focused(window)).unwrap_or(false));
+    key(cx, "down");
+    check("Down from the column's button returns to the cards", window.update(cx, |s, window, cx| s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false));
+    // The board is one Tab stop, so a round of Tab on Tasks stays short however many cards it has.
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
+    let mut seen: Vec<gpui::FocusHandle> = Vec::new();
+    for _ in 0..200 {
+        key(cx, "tab");
+        match window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten() {
+            Some(at) if !seen.contains(&at) => seen.push(at),
+            _ => break,
+        }
+    }
+    println!("      Tasks: {} Tab stops in one round", seen.len());
+    // 26 on the demo data now: the board is one of them, and the toolbar's segments and label
+    // chips are twelve. They become two with the strips, and the upper bound goes to 20 then.
+    check("one round of Tab on Tasks is between 5 and 30 stops", (5..30).contains(&seen.len()));
+    let _ = window.update(cx, |s, window, cx| {
+        window.blur(cx);
+        s.board_cursor = None;
+        s.go(Page::Review, cx);
+    });
+    send(cx, vec![]);
     // Dropping a card: a todo task is parked in the backlog, and an idea is promoted back.
     let place = |cx: &mut gpui::AsyncApp, id: &str| {
         let id = id.to_string();
@@ -4955,6 +5017,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, window, cx| {
             shell.landing = None;
             shell.task = None;
+            shell.board_cursor = None;
             shell.need_cursor = None;
             shell.go(page, cx);
             window.blur(cx);
@@ -4964,7 +5027,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             window
                 .update(cx, |s, _, _| {
                     let rows: Vec<_> = s.steps.borrow().iter().filter(|(r, ..)| !matches!(r, crate::ui::ListStep::Scope(..))).map(|(r, ..)| r.clone()).collect();
-                    let on = match (&s.landing, &s.task, &s.need_cursor) {
+                    // On the board the arrows move their own cursor and open no card.
+                    let task = match &s.board_cursor {
+                        Some(crate::ui::ListStep::Task(p, id)) => Some((p.clone(), id.clone())),
+                        _ => s.task.clone(),
+                    };
+                    let on = match (&s.landing, &task, &s.need_cursor) {
                         (Some(l), ..) => rows.iter().position(|r| *r == crate::ui::ListStep::Landing(l.clone())),
                         (_, Some((p, id)), _) => rows.iter().position(|r| *r == crate::ui::ListStep::Task(p.clone(), id.clone())),
                         (.., Some(key)) => rows.iter().position(|r| *r == crate::ui::ListStep::Need(key.clone())),

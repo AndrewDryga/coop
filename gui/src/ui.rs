@@ -118,6 +118,8 @@ pub enum ListStep {
     Need(String),
     Scope(Option<String>, Option<String>),
     Pair(String, String, String),
+    /// A row of the Boxes table, by its element id.
+    Box(String),
 }
 
 impl ListStep {
@@ -1075,6 +1077,18 @@ pub struct Shell {
     keys_list: Cell<Option<List>>,
     /// The sidebar row the arrows moved to without choosing it yet: Return chooses it.
     rail_cursor: Option<ListStep>,
+    /// The card the arrows are on, on the Tasks board, apart from the open task: Return opens it.
+    pub(crate) board_cursor: Option<ListStep>,
+    /// The Boxes row the arrows are on, and what Return does on each row this frame drew: its
+    /// container, the log's role, the runtime's command, and whether the row folds a group.
+    pub(crate) box_cursor: Option<String>,
+    pub(crate) box_rows: RefCell<HashMap<String, (String, String, String, bool)>>,
+    /// An Up press is still held down: the next Up before its key-up is a repeat.
+    pub(crate) up_down: bool,
+    /// The Todo column's own button (Start), which a fresh Up on the top card reaches.
+    pub(crate) column_focus: gpui::FocusHandle,
+    /// Whether this frame drew that button.
+    pub(crate) column_button: Cell<bool>,
     pub open_needs: HashSet<String>,
     /// Needs newer than this are unread until the person opens them: a small dot on the row's
     /// icon. A live window starts it at the last input of its previous run; None marks none.
@@ -2251,6 +2265,12 @@ impl Shell {
             list_focus: [(); 3].map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             keys_list: Cell::new(None),
             rail_cursor: None,
+            board_cursor: None,
+            box_cursor: None,
+            box_rows: RefCell::default(),
+            up_down: false,
+            column_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            column_button: Cell::new(false),
             open_needs: HashSet::new(),
             unread_after: None,
             needs_seen: HashSet::new(),
@@ -2787,7 +2807,8 @@ impl Shell {
             Some(List::Pages)
         } else if has(List::Projects) || self.rail_focus.is_focused(window) {
             Some(List::Projects)
-        } else if has(List::Main) {
+        } else if has(List::Main) && !self.column_focus.is_focused(window) {
+            // A column's own button is inside the board, and it is not one of its cards.
             Some(List::Main)
         } else {
             None
@@ -2807,6 +2828,8 @@ impl Shell {
     fn step_at(&self, step: &ListStep) -> bool {
         match (&self.rail_cursor, step.list()) {
             (Some(cursor), list) if list != List::Main && cursor.list() == list => cursor == step,
+            // On the board the arrows move a cursor of their own; the open task stays open.
+            _ if matches!(step, ListStep::Task(..)) && self.board_cursor.is_some() => self.board_cursor.as_ref() == Some(step),
             _ => self.step_on(step),
         }
     }
@@ -2961,6 +2984,7 @@ impl Shell {
         self.dismiss_transient_controls();
         // Going anywhere leaves a project's setup. Opening the folder again resumes it.
         (self.setup, self.new_project) = (None, None);
+        (self.board_cursor, self.box_cursor) = (None, None);
         if page != Page::Review {
             self.just_merged = None;
         }
@@ -10421,7 +10445,18 @@ impl Shell {
             if now.is_none() && !self.keyboard_free(window, cx) && matches!(self.panel_now(window, cx), Panel::Detail | Panel::Drawer) {
                 return;
             }
+            // From the column's own button Down goes back to the cards; Up has nowhere to go.
+            if self.column_focus.is_focused(window) {
+                if by > 0 {
+                    window.focus(&self.list_focus[List::Main.ix()].clone(), cx);
+                    cx.notify();
+                }
+                return;
+            }
             let list = now.unwrap_or(List::Main);
+            if list == List::Main && self.board_step(by, false, window, cx) {
+                return;
+            }
             let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| s.list() == list).cloned().collect();
             let at = steps.iter().position(|(s, ..)| self.step_at(s));
             let Some(to) = crate::panels::row_step(at, by, steps.len()).filter(|to| at != Some(*to)) else { return };
@@ -10430,6 +10465,10 @@ impl Shell {
                 self.step_reveal.set(true);
             } else {
                 self.scroll(&scrolls).handle.scroll_to_item(row);
+            }
+            // The page's list takes the keyboard, so the ring shows where the arrows are.
+            if now.is_none() && matches!(self.page, Page::Review | Page::Needs | Page::Boxes) && !self.diagnostics.open {
+                window.focus(&self.list_focus[List::Main.ix()].clone(), cx);
             }
             // In the sidebar the arrows only move: Return shows the page or sets the scope.
             if list != List::Main {
@@ -10445,9 +10484,60 @@ impl Shell {
                 ListStep::Need(key) => self.need_cursor = Some(key),
                 ListStep::Scope(project, run) => self.set_scope(project, run, cx),
                 ListStep::Pair(project, id, what) => self.screens_pair = Some((project, id, what)),
+                ListStep::Box(id) => self.box_cursor = Some(id),
             }
             cx.notify();
         }
+    }
+
+    /// The arrows on the Tasks board: Up and Down move a cursor through the cards of a column,
+    /// Left and Right take it to the column beside at the same height. No card opens as the
+    /// cursor passes: Return opens the one it is on. A fresh press of Up on the top card of a
+    /// column that has its own button (Start) goes to that button; a held Up stops at the card.
+    /// False when the page shows no board, so the arrows act as in any list.
+    fn board_step(&mut self, by: isize, sideways: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let held = !sideways && by == -1 && std::mem::replace(&mut self.up_down, true);
+        let cards: Vec<(ListStep, String, usize)> =
+            self.steps.borrow().iter().filter(|(s, list, _)| matches!(s, ListStep::Task(..)) && list.starts_with("column-")).cloned().collect();
+        if cards.is_empty() || self.page != Page::Tasks {
+            return false;
+        }
+        let mut columns: Vec<&str> = Vec::new();
+        for (_, list, _) in &cards {
+            if !columns.contains(&list.as_str()) {
+                columns.push(list);
+            }
+        }
+        let of = |column: &str| cards.iter().filter(|(_, list, _)| list == column).collect::<Vec<_>>();
+        // A cursor on a card the board no longer lists is dropped: the open task is the place.
+        if self.board_cursor.as_ref().is_some_and(|c| !cards.iter().any(|(s, ..)| s == c)) {
+            self.board_cursor = None;
+        }
+        let to = match cards.iter().find(|(s, ..)| self.step_at(s)) {
+            None => &cards[0],
+            Some((step, list, _)) => {
+                let col = columns.iter().position(|c| c == list).unwrap_or(0);
+                let row = of(list).iter().position(|(s, ..)| s == step).unwrap_or(0);
+                let lens: Vec<usize> = columns.iter().map(|c| of(c).len()).collect();
+                let todo = format!("column-s{}", TaskState::Todo.index());
+                if !sideways && by == -1 && row == 0 && !held && *list == todo && self.column_button.get() {
+                    window.focus(&self.column_focus.clone(), cx);
+                    cx.notify();
+                    return true;
+                }
+                let (col, row) = crate::panels::board_step(&lens, (col, row), by, sideways);
+                of(columns[col])[row]
+            }
+        };
+        let (step, list, row) = to.clone();
+        self.scroll(&list).handle.scroll_to_item(row);
+        self.board_cursor = Some(step);
+        // The board takes the keyboard, so the ring shows where the arrows are.
+        if self.list_now(window, cx) != Some(List::Main) {
+            window.focus(&self.list_focus[List::Main.ix()].clone(), cx);
+        }
+        cx.notify();
+        true
     }
 
     /// Home, End, Page Up and Page Down in a list: the first row, the last, or ten rows on. The
@@ -10461,6 +10551,9 @@ impl Shell {
     /// Left and Right on a sidebar project whose agents fold: Right lists them all, Left folds
     /// them again.
     pub fn fold_row(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.top_layer() && (self.list_now(window, cx) == Some(List::Main) || self.keyboard_free(window, cx)) && self.board_step(if open { 1 } else { -1 }, true, window, cx) {
+            return;
+        }
         if self.top_layer() || self.list_now(window, cx) != Some(List::Projects) {
             return;
         }
@@ -10574,6 +10667,7 @@ impl Shell {
             ListStep::Need(key) => self.need_cursor.as_ref() == Some(key),
             ListStep::Scope(project, run) => self.scope.project == *project && self.scope.run == *run,
             ListStep::Pair(project, id, what) => self.screens_pair.as_ref().is_some_and(|(p, t, w)| p == project && t == id && w == what),
+            ListStep::Box(id) => self.box_cursor.as_ref() == Some(id),
         }
     }
 
@@ -10596,11 +10690,34 @@ impl Shell {
             self.panel = Panel::Page;
             return cx.notify();
         }
-        let free = self.keyboard_free(window, cx);
+        // On the board Return opens the card the arrows are on, and the keyboard goes into its panel.
+        if !self.top_layer() && self.page == Page::Tasks && self.list_now(window, cx) == Some(List::Main) {
+            if let Some(ListStep::Task(project, id)) = self.board_cursor.take() {
+                self.open_task(&project, &id, cx);
+                window.focus(&self.panel_handle(Panel::Detail).clone(), cx);
+                self.panel = Panel::Detail;
+                return cx.notify();
+            }
+        }
+        // A list that has the keyboard holds it for its rows: Return acts on the chosen one.
+        let free = self.keyboard_free(window, cx) || self.list_now(window, cx) == Some(List::Main);
         // Only pictures the Screens view lists now: a task that left it is not opened again.
         let listed = self.steps.borrow().iter().any(|(s, ..)| matches!(s, ListStep::Pair(..)) && self.step_on(s));
         if let Some(pair) = self.screens_pair.clone().filter(|_| free && listed && self.sheet.is_none() && self.page == Page::Tasks) {
             return self.open_pair(pair, cx);
+        }
+        // On Boxes Return does what a click on the row does: folds its group, or shows its log.
+        if free && self.page == Page::Boxes && self.sheet.is_none() {
+            let row = self.box_cursor.as_ref().and_then(|id| self.box_rows.borrow().get(id).cloned());
+            if let Some((container, role, cli, total)) = row {
+                if !total {
+                    return self.open_log(&container, &role, &cli, cx);
+                }
+                if !self.box_open.remove(&container) {
+                    self.box_open.insert(container);
+                }
+                return cx.notify();
+            }
         }
         if free && self.page == Page::Needs && self.sheet.is_none() && self.steps.borrow().iter().any(|(s, ..)| self.step_on(s)) {
             self.open_chosen_need(cx);
@@ -11041,6 +11158,7 @@ impl Shell {
 
         pub fn open_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
+        self.board_cursor = None;
         self.picked.clear();
         if let Some(dir) = self.project_path(project) {
             self.load_presets(&dir, cx); // ready before the run bar's agent menu opens
@@ -11923,6 +12041,8 @@ impl Render for Shell {
             }
         }
         self.panels_shown.set([false; 4]);
+        self.column_button.set(false);
+        self.box_rows.borrow_mut().clear();
         let list = if self.top_layer() { None } else { self.list_now(window, cx) };
         self.keys_list.set(list);
         // The sidebar's cursor lasts while the sidebar has the keyboard.
@@ -12070,6 +12190,12 @@ impl Render for Shell {
             .font_features(theme::features_ui())
             .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
+            // The Up key coming back up ends a held Up: the press after it is a fresh one.
+            .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, _, _| {
+                if e.keystroke.key == "up" {
+                    this.up_down = false;
+                }
+            }))
             // The drawer's top edge follows the pointer while it is held.
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
                 let Some((from, was)) = this.dock_drag else { return };

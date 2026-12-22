@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, the Tasks board is one Tab stop and the arrows move a ring through its cards without opening them: Up and Down in the column, Left and Right to the column beside it at the same height, Home and End to its top and bottom. Return opens the card and moves the keyboard into its panel. A fresh press of Up on the top Todo card reaches **Start**, and Down returns. Needs you and the Boxes table are one Tab stop each as well, with the same ring; on Boxes, Return folds a group or shows a box's log.
 - In the desktop app, the rows of the sidebar and of Review are no longer one Tab stop each: a list is one stop, and Up and Down move through its rows. Home, End, Page Up and Page Down jump in it, Return chooses the row, and Left and Right fold or unfold a project in the sidebar. In the sidebar the arrows only move the ring; the page changes at Return.
 - In the desktop app, Control-Tab and Control-Shift-Tab move the keyboard between the parts of the window: the sidebar, the page, the panel a row opened and the drawer. Each part gives the keyboard back to the control that had it last, and a cyan line on its top edge marks the part that has the keyboard. Under a menu, a sheet or the screenshot viewer the two keys do nothing.
 - In the desktop app, the focus ring is drawn only while you use the keyboard: a key brings it, a mouse press or the wheel takes it away, and moving the mouse no longer hides it.

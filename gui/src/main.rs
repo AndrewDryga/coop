@@ -2966,7 +2966,7 @@ fn main() {
                 if mode == Mode::Demo && kind == "key" {
                     let keys = [
                         "tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-p", "cmd-r",
-                        "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down", "ctrl-tab", "ctrl-shift-tab",
+                        "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down", "ctrl-tab", "ctrl-shift-tab", "left", "right", "home", "end",
                     ];
                     let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
                     let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };

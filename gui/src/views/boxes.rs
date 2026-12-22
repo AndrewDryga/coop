@@ -260,7 +260,14 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     // the pending click with their container, distinguishing its total from its log.
     // The self-test presses a row where it was drawn, by the same name.
     let id = format!("box-{total}-{container}");
-    crate::controls::probe(action(SharedString::from(id.clone())), || id)
+    // The table is one Tab stop: the arrows move through its rows and Return does what a click does.
+    shell.box_rows.borrow_mut().insert(id.clone(), (container.clone(), log_role.clone(), cli.clone(), total));
+    let ring = shell.step_row(crate::ui::ListStep::Box(id.clone()), "", 0);
+    let lit = ring.ring;
+    // A row that asks whether to stop its box keeps that question's buttons in the Tab order.
+    let _asking = armed.then(|| crate::controls::row_stops(true));
+    crate::controls::probe(crate::controls::row(div().id(SharedString::from(id.clone()))), || id)
+        .when(lit, |d| d.shadow(crate::controls::focus_ring()).child(shell.reveal_stepped("boxes")))
         .h(px(if why.is_some() { 56. } else { 44. }))
         .flex_none()
         .px(px(ROW_PAD))
@@ -1021,8 +1028,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             }
         }
     }
-    let table = div()
-        .id("boxes")
+    let table = shell.list_root(crate::panels::List::Main, div().id("boxes"))
         .flex_1()
         .min_h_0()
         .w_full()

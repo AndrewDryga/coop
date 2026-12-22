@@ -1925,7 +1925,7 @@ fn card(
         .filter(|(_, new)| *new > 0)
         .map(|(shown, new)| (shown.iter().filter(|s| s.key.is_some()).count(), new));
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::attention()) } else { None };
-    crate::controls::probe(action_if(SharedString::from(format!("task-{key}")), shell.is_some()), || format!("task card {}", t.title))
+    crate::controls::probe(div().id(SharedString::from(format!("task-{key}"))).when(shell.is_some(), crate::controls::row), || format!("task card {}", t.title))
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
         // agent is describing for the queue is dragged as the Todo card it looks like: dropped
         // on the backlog it stays there.
@@ -3169,7 +3169,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
                         .enumerate().map(|(i, a)| {
                         let (p, t) = a.of(&projects);
-                        shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
+                        let ring = shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key }, Some(cx));
@@ -3177,7 +3177,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
                             div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).bg(theme::white(0.02))).into_any_element() // wash: the faint ground of a dragged card's place
                         } else {
-                            it.into_any_element()
+                            crate::controls::ring_row(it, &ring).into_any_element()
                         }
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
@@ -3197,6 +3197,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             ))
     });
 
+    // Built now, so the board knows whether the arrows are on one of its cards.
+    let board: Vec<_> = board.collect();
     div()
         .flex_1()
         .min_h_0()
@@ -3220,8 +3222,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .relative()
                     .flex()
                     .child(
-                        div()
-                            .id("board")
+                        shell.list_root(crate::panels::List::Main, div().id("board"))
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -3523,13 +3524,16 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))),
         _ => return div(),
     };
-    div().flex().flex_none().child(probe(it, || "queue start"))
+    // The arrows reach this button from the top card of its column.
+    shell.column_button.set(true);
+    div().flex().flex_none().child(probe(it.track_focus(&shell.column_focus), || "queue start"))
 }
 
 /// The Todo column's Start under All projects: a menu of the projects with Todo tasks that can
 /// start now. One whose agents already work is listed with the reason it cannot start.
 fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>) -> Div {
     let open = shell.run_menu == Some("queue-projects");
+    shell.column_button.set(true);
     let rows = names.iter().enumerate().map(|(i, name)| {
         let why = match queue_run(shell, w, name) {
             QueueRun::Idle => None,
@@ -3563,7 +3567,9 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
                 .chevron()
                 .button("queue-choose", "Start", false)
                 .tooltip(tip("Agents work the Todo tasks of the project you choose, one after another."))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("queue-projects", "", cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("queue-projects", "", cx)))
+                // The arrows reach this button from the top card of its column.
+                .track_focus(&shell.column_focus),
             || "queue start",
         ))
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))

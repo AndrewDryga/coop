@@ -162,14 +162,14 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
     let chosen = |n: &Need| {
         let key = need_key(n);
         let on = shell.page == Page::Needs && shell.need_cursor.as_ref() == Some(&key);
-        if shell.page == Page::Needs {
-            shell.step_row(ListStep::Need(key), "", 0);
-        }
-        on
+        // On its page the list is one Tab stop, and a row's buttons are stops on the chosen row
+        // only. Elsewhere the needs are not a list the arrows move in.
+        let mark = if shell.page == Page::Needs { shell.step_row(ListStep::Need(key), "", 0) } else { crate::controls::RowMark::new(false, true) };
+        (on, mark)
     };
     for group in groups(w, needs).into_iter().take(limit) {
         let (ix, first) = group.items[0];
-        let on = chosen(first);
+        let (on, mark) = chosen(first);
         let many = group.items.len() > 1;
         let affected = group.tasks.len();
         let explain = affected > 0 && (many || matches!(first.kind, NeedKind::Build | NeedKind::Approval));
@@ -187,11 +187,10 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
             };
             let unread = group.items.iter().filter(|(_, x)| shell.need_unread(x)).map(|(_, x)| need_key(x)).collect();
             let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded, unread)), cx);
-            rows.push(row.when(on, |d| chosen_row(shell, d)).into_any_element());
+            rows.push(crate::controls::ring_row(row.when(on, |d| chosen_row(shell, d)), &mark).into_any_element());
         } else {
             rows.push(
-                need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx)
-                    .when(on, |d| chosen_row(shell, d))
+                crate::controls::ring_row(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).when(on, |d| chosen_row(shell, d)), &mark)
                     .into_any_element(),
             );
             if !explain {
@@ -246,9 +245,8 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                 // The first one is the group's own row. The indent is a need row's
                 // 32-point mark and its gap, so a member's mark sits under the title.
                 for (k, (id, n)) in group.items.into_iter().enumerate() {
-                    let on = k > 0 && chosen(n);
-                    let row = need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx)
-                        .when(on, |d| chosen_row(shell, d));
+                    let (on, mark) = if k > 0 { chosen(n) } else { (false, crate::controls::RowMark::new(false, on)) };
+                    let row = crate::controls::ring_row(need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx).when(on, |d| chosen_row(shell, d)), &mark);
                     rows.push(div().flex_none().pl(px(theme::HEIGHT_LARGE + theme::SPACE_12)).child(row).into_any_element());
                 }
             }
@@ -298,8 +296,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
     } else {
         rows(shell, w, &needs, usize::MAX, cx)
     });
-    div()
-        .id("needs")
+    shell.list_root(crate::panels::List::Main, div().id("needs"))
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()

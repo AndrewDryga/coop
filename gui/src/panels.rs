@@ -31,6 +31,19 @@ impl List {
     }
 }
 
+/// Where the arrows land on a board whose columns hold `lens` cards, from the card `row` of the
+/// column `col`. Up and Down stay in the column and stop at its ends. Left and Right go to the
+/// column beside it at the same height, or to its last card when it is shorter, and stop at the
+/// first and the last column. Columns with no card are not in `lens`.
+pub fn board_step(lens: &[usize], (col, row): (usize, usize), by: isize, sideways: bool) -> (usize, usize) {
+    let Some(&len) = lens.get(col) else { return (col, row) };
+    if !sideways {
+        return (col, row_step(Some(row), by, len).unwrap_or(row));
+    }
+    let to = col.saturating_add_signed(by.signum()).min(lens.len() - 1);
+    (to, row.min(lens[to].saturating_sub(1)))
+}
+
 /// Where a step of `by` rows lands in a list of `len` rows from the row `at`. It stops at both
 /// ends. With no row chosen yet, a step down takes the first row and a step up the last, and a
 /// jump as long as the list (Home, End) takes the first or the last.
@@ -121,5 +134,25 @@ mod tests {
     fn nothing_moves_under_a_top_layer() {
         assert_eq!(step(Page, [true; 4], true, true), None);
         assert_eq!(step(Page, [true; 4], false, true), None);
+    }
+
+    #[test]
+    fn the_arrows_keep_to_the_board() {
+        let lens = [3, 1, 4];
+        // Up and Down stay in the column and stop at its ends.
+        assert_eq!(board_step(&lens, (0, 0), 1, false), (0, 1));
+        assert_eq!(board_step(&lens, (0, 2), 1, false), (0, 2));
+        assert_eq!(board_step(&lens, (0, 0), -1, false), (0, 0));
+        assert_eq!(board_step(&lens, (2, 1), isize::MAX, false), (2, 3));
+        assert_eq!(board_step(&lens, (2, 3), isize::MIN, false), (2, 0));
+        // Left and Right keep the height, or take the last card of a shorter column.
+        assert_eq!(board_step(&lens, (0, 2), 1, true), (1, 0));
+        assert_eq!(board_step(&lens, (1, 0), 1, true), (2, 0));
+        assert_eq!(board_step(&lens, (2, 3), -1, true), (1, 0));
+        // They stop at the first and the last column and do not wrap.
+        assert_eq!(board_step(&lens, (0, 1), -1, true), (0, 1));
+        assert_eq!(board_step(&lens, (2, 2), 1, true), (2, 2));
+        // A place the board no longer has stays where it is.
+        assert_eq!(board_step(&lens, (5, 0), 1, true), (5, 0));
     }
 }
