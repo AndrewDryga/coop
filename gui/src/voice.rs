@@ -257,7 +257,7 @@ impl Shell {
     pub(crate) fn voice_key_poll(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let m = window.modifiers();
         let ask = if window.is_window_active() {
-            self.voice_key.read(m.alt, m.control || m.shift || m.platform || m.function, self.voice.is_some(), crate::model::now())
+            self.voice_key.read(m.alt, m.control || m.shift || m.platform || m.function, self.voice.as_ref().is_some_and(|v| v.stage != Stage::Finishing), crate::model::now())
         } else {
             self.voice_key.spoil()
         };
@@ -280,6 +280,8 @@ impl Shell {
                 }
                 if let Some(slot) = self.voice_slot_now(window, cx) {
                     self.voice_start(slot, cx);
+                    // The key gives no click to hear: a sound says when to speak.
+                    self.voice_chime = self.voice.is_some();
                 }
             }
         }
@@ -309,6 +311,7 @@ impl Shell {
     /// recognition here, the first time, and nowhere earlier.
     pub fn voice_start(&mut self, slot: u8, cx: &mut Context<Self>) {
         self.voice_end(cx);
+        self.voice_chime = false;
         self.voice_off = None;
         let Some((_, target)) = self.voice_target(slot) else { return };
         let (tx, rx) = async_channel::unbounded::<Heard>();
@@ -441,6 +444,9 @@ impl Shell {
                 if let Some(voice) = self.voice.as_mut().filter(|v| v.stage == Stage::Starting) {
                     voice.stage = Stage::Listening;
                     voice.since = Instant::now();
+                    if std::mem::take(&mut self.voice_chime) && self.voice_fake.is_none() {
+                        native::chime();
+                    }
                 }
                 cx.notify();
             }
@@ -854,6 +860,20 @@ mod native {
         *POSSIBLE.get_or_init(|| cfg!(target_os = "macos") && info("NSMicrophoneUsageDescription") && info("NSSpeechRecognitionUsageDescription"))
     }
 
+    /// A short quiet sound: the dictation key turned the microphone on.
+    pub fn chime() {
+        let Some(sound) = AnyClass::get(c"NSSound") else { return };
+        // SAFETY: +[NSSound soundNamed:], -setVolume: and -play as AppKit declares them, on the
+        // main thread. A Mac without the sound returns nil and nothing plays.
+        unsafe {
+            let named: Option<Retained<AnyObject>> = msg_send![sound, soundNamed: &*NSString::from_str("Tink")];
+            if let Some(named) = named {
+                let _: () = msg_send![&*named, setVolume: 0.18f32];
+                let _: bool = msg_send![&*named, play];
+            }
+        }
+    }
+
     /// The Mac's audio inputs as (id, name). Listing them asks for no permission.
     pub fn mics() -> Vec<(String, String)> {
         let Some(capture) = framework(c"/System/Library/Frameworks/AVFoundation.framework/AVFoundation", c"AVCaptureDevice") else {
@@ -1096,6 +1116,15 @@ mod native {
             let (Some(request_class), Some(engine_class)) = (AnyClass::get(c"SFSpeechAudioBufferRecognitionRequest"), AnyClass::get(c"AVAudioEngine")) else {
                 return Err("This Mac’s speech recognition could not be loaded.".to_string());
             };
+            // One session has the microphone at a time. A session that starts while the one
+            // before it still shuts its engine down waits here: two engines on one input stop
+            // each other, and the new one would hear nothing.
+            static MICROPHONE: Mutex<()> = Mutex::new(());
+            let mut microphone = Some(MICROPHONE.lock().unwrap_or_else(|e| e.into_inner()));
+            // Let go of while it waited.
+            if cancelled(rx) {
+                return Ok(());
+            }
             let allocated: objc2::rc::Allocated<AnyObject> = msg_send![request_class, alloc];
             let request: Retained<AnyObject> = msg_send![allocated, init];
             let _: () = msg_send![&*request, setShouldReportPartialResults: true];
@@ -1242,11 +1271,13 @@ mod native {
                 let _: () = msg_send![input, removeTapOnBus: 0usize];
             };
             let mut stopped: Option<Instant> = None;
+            let mut restarts = 0;
             loop {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(Cmd::Stop) if stopped.is_none() => {
                         stage.compare_exchange(LISTENING, STOPPING, Ordering::SeqCst, Ordering::SeqCst).ok();
                         quiet(&engine, &input);
+                        drop(microphone.take());
                         let _: () = msg_send![&*request, endAudio];
                         stopped = Some(Instant::now());
                     }
@@ -1265,6 +1296,7 @@ mod native {
                         if stage.load(Ordering::SeqCst) == OVER {
                             if stopped.is_none() {
                                 quiet(&engine, &input);
+                                drop(microphone.take());
                                 stopped = Some(Instant::now());
                             }
                             // The window cancels once it has the transcript; wait for that.
@@ -1272,6 +1304,15 @@ mod native {
                         }
                         // The microphone went away, or the Mac slept.
                         let alive: bool = msg_send![&*engine, isRunning];
+                        // An input that changed under it stops the engine: it is started again.
+                        if stopped.is_none() && !alive && restarts < 2 {
+                            restarts += 1;
+                            let mut error: *mut AnyObject = std::ptr::null_mut();
+                            let again: bool = msg_send![&*engine, startAndReturnError: &mut error];
+                            if again {
+                                continue;
+                            }
+                        }
                         if stopped.is_none() && !alive {
                             stage.store(OVER, Ordering::SeqCst);
                             let _: () = msg_send![&*input, removeTapOnBus: 0usize];

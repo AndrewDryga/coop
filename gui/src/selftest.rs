@@ -6612,6 +6612,73 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .unwrap_or_default();
         check("a quoted reply is sent once, to the conversation its words were selected in", !picked.is_empty() && here == 1 && elsewhere == 0 && left.is_empty());
+        // A drag that leaves one block of an answer goes on into the blocks under it.
+        let _ = window.update(cx, |shell, _, cx| {
+            if let Some(key) = shell.task.clone() {
+                let items = vec![acp::Item::You("And then?".into()), acp::Item::Agent("Span first words.\n\n## Span heading\n\nSpan last words.".into())];
+                shell.threads.insert(key.clone(), acp::Thread::shown(items, acp::State::Waiting));
+            }
+            cx.notify();
+        });
+        let part = |cx: &mut gpui::AsyncApp, words: &'static str| {
+            window
+                .update(cx, |shell, _, cx| shell.readers.borrow().values().find_map(|(f, _)| f.read(cx).drawn().filter(|(_, text)| text.contains(words)).map(|(b, _)| b)))
+                .ok()
+                .flatten()
+        };
+        draw_until(any, cx, "the answer of several blocks drawn", |cx| part(cx, "Span first").is_some() && part(cx, "Span last").is_some()).await;
+        for _ in 0..10 {
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+            send(cx, Vec::new());
+        }
+        let (first, last) = (part(cx, "Span first").unwrap_or_default(), part(cx, "Span last").unwrap_or_default());
+        let from = point(first.left() + px(2.), first.top() + px(8.));
+        let to = point(last.left() + px(60.), last.top() + px(8.));
+        let modifiers = Modifiers::default();
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: point(from.x + px(30.), from.y), pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 }),
+            ],
+        );
+        send(cx, Vec::new());
+        let held: Vec<String> = window
+            .update(cx, |shell, _, cx| shell.readers.borrow().values().map(|(f, _)| f.read(cx).selected()).filter(|t| t.contains("Span") || t.starts_with("Sp")).collect())
+            .unwrap_or_default();
+        snap(cx, "selection-over-blocks");
+        println!("     the drag over blocks holds {held:?}");
+        let all = held.join("|");
+        check(
+            "a drag out of one block of an answer selects on into the blocks under it",
+            first != last && held.len() >= 2 && all.contains("Span first words.") && all.contains("Span heading") && !all.contains("Span last words."),
+        );
+        // A press anywhere in a reader ends it.
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1 }),
+            ],
+        );
+        send(cx, Vec::new());
+        let left = window.update(cx, |shell, _, cx| shell.readers.borrow().values().filter(|(f, _)| f.read(cx).has_selection()).count()).unwrap_or(9);
+        check("a press ends a selection that ran over several blocks", left == 0);
+        // Control-] and Control-[ step through the Tasks views, round the five.
+        let _ = window.update(cx, |shell, _, _| shell.task_group = model::TaskGroup::State);
+        key(cx, "ctrl-]");
+        let next = window.update(cx, |shell, _, _| shell.task_group).ok();
+        key(cx, "ctrl-[");
+        key(cx, "ctrl-[");
+        let round = window.update(cx, |shell, _, _| shell.task_group).ok();
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.task_group = model::TaskGroup::State;
+            cx.notify();
+        });
+        check("Control-] and Control-[ step through the Tasks views", next == Some(model::TaskGroup::Project) && round == Some(model::TaskGroup::Screens));
         let _ = window.update(cx, |shell, _, cx| {
             if let Some(key) = shell.task.clone() {
                 shell.threads.remove(&key);

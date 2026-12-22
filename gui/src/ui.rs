@@ -1139,6 +1139,8 @@ pub struct Shell {
     pub(crate) guide: crate::guide::Hold,
     /// Option alone as the dictation key.
     pub(crate) voice_key: crate::voice::OptionKey,
+    /// The dictation key started the session that is starting: a sound plays when it listens.
+    pub(crate) voice_chime: bool,
     /// The guide stays up with no key held: for a picture of it.
     pub guide_latched: bool,
     /// The focus handles of the lists that are one Tab stop each: the sidebar's pages, its
@@ -1463,6 +1465,9 @@ pub struct Shell {
     /// The reader of an agent message that holds selected words, by its key: the message offers
     /// Reply. With it, the composer of the conversation that message was last drawn in.
     pub passage: Option<(usize, usize, usize)>,
+    /// A selection dragged out of one reader of a conversation into the ones beside it: the
+    /// reader it began in, and the others that hold a part of it.
+    pub(crate) span: Option<((usize, usize, usize), Vec<(usize, usize, usize)>)>,
     pub(crate) passage_box: RefCell<Option<gpui::Entity<crate::input::TextInput>>>,
     /// Return was pressed in that reader: the next frame, which has the window, replies.
     reply_asked: Cell<bool>,
@@ -2308,6 +2313,7 @@ impl Shell {
             agent_follow: Cell::new(true),
             agent_focus: Cell::new(false),
             passage: None,
+            span: None,
             passage_box: RefCell::new(None),
             reply_asked: Cell::new(false),
             startup_shown: None,
@@ -2409,6 +2415,7 @@ impl Shell {
             panel_was: Default::default(),
             guide: Default::default(),
             voice_key: Default::default(),
+            voice_chime: false,
             guide_latched: false,
             // A handle the app tracks on an element is a Tab stop only when the handle says so.
             list_focus: [(); 3].map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
@@ -8934,6 +8941,9 @@ impl Shell {
                 this.hover_link(&field, hover.0.clone(), cx)
             })
             .detach();
+            cx.subscribe(&field, move |this, _, _: &crate::input::Pressed, cx| this.span_end(Some(key), cx)).detach();
+            cx.subscribe(&field, move |this, _, drag: &crate::input::Dragged, cx| this.span_drag(key, drag.0, cx)).detach();
+            cx.subscribe(&field, move |this, _, _: &crate::input::CopySpan, cx| this.span_copy(cx)).detach();
             // Words selected in an agent's message can be replied to. A person's own message
             // (`usize::MAX`) cannot.
             if key.2 != usize::MAX {
@@ -8950,6 +8960,10 @@ impl Shell {
                     } else if !holds && this.passage == Some(key) {
                         (this.passage, *this.passage_box.borrow_mut()) = (None, None);
                         cx.notify();
+                    }
+                    // A key or a click dropped the selection where it began: the rest goes too.
+                    if !holds && !field.read(cx).spanning() && this.span.as_ref().is_some_and(|(from, _)| *from == key) {
+                        this.span_end(None, cx);
                     }
                 })
                 .detach();
@@ -8978,6 +8992,81 @@ impl Shell {
             field.update(cx, |f, cx| f.show_styled(&rich.text, rich.spans.clone(), rich.links.clone(), cx));
         }
         field.clone()
+    }
+
+    /// A drag that began in the reader `from` has the pointer at `at`. Past that reader's top
+    /// or bottom the selection goes on through the readers of the same conversation, in the
+    /// order they are drawn: whole ones on the way, and the one under the pointer up to it.
+    fn span_drag(&mut self, from: (usize, usize, usize), at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let readers: Vec<_> = self.readers.borrow().iter().filter(|(k, _)| k.0 == from.0).map(|(k, (field, _))| (*k, field.clone())).collect();
+        let Some(home) = readers.iter().find(|(k, _)| *k == from).and_then(|(_, f)| f.read(cx).drawn()).map(|(b, _)| b) else { return };
+        let down = at.y > home.bottom();
+        let up = at.y < home.top();
+        let mut held = Vec::new();
+        if down || up {
+            for (key, field) in &readers {
+                if *key == from {
+                    continue;
+                }
+                let Some((bounds, _)) = field.read(cx).drawn() else { continue };
+                // Only a reader on the pointer's side of the first, and reached by the pointer.
+                let reached = if down { bounds.top() >= home.bottom() - gpui::px(1.) && bounds.top() <= at.y } else { bounds.bottom() <= home.top() + gpui::px(1.) && bounds.bottom() >= at.y };
+                if !reached {
+                    continue;
+                }
+                let under = bounds.top() <= at.y && at.y <= bounds.bottom();
+                field.update(cx, |f, cx| f.span(down, under.then_some(at), cx));
+                held.push(*key);
+            }
+        }
+        let before = self.span.take().map(|(_, held)| held).unwrap_or_default();
+        for (key, field) in &readers {
+            if before.contains(key) && !held.contains(key) {
+                field.update(cx, |f, cx| f.drop_selection(cx));
+            }
+        }
+        if let Some((_, field)) = readers.iter().find(|(k, _)| *k == from) {
+            field.update(cx, |f, _| f.set_spanning(!held.is_empty()));
+        }
+        self.span = (!held.is_empty()).then_some((from, held));
+    }
+
+    /// The selection over several readers is over: each lets go of its part. `keep` is the
+    /// reader a new press landed in, which keeps what that press does.
+    fn span_end(&mut self, keep: Option<(usize, usize, usize)>, cx: &mut Context<Self>) {
+        let Some((from, held)) = self.span.take() else { return };
+        let fields: Vec<_> = self.readers.borrow().iter().filter(|(k, _)| **k == from || held.contains(k)).map(|(k, (f, _))| (*k, f.clone())).collect();
+        for (key, field) in fields {
+            if Some(key) != keep {
+                field.update(cx, |f, cx| {
+                    f.set_spanning(false);
+                    f.drop_selection(cx)
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// Copies a selection that runs over several readers, top to bottom, a blank line between
+    /// the parts as between the paragraphs they are.
+    fn span_copy(&mut self, cx: &mut Context<Self>) {
+        let Some((from, held)) = self.span.clone() else { return };
+        let mut parts: Vec<(f32, String)> = self
+            .readers
+            .borrow()
+            .iter()
+            .filter(|(k, _)| **k == from || held.contains(k))
+            .filter_map(|(_, (field, _))| {
+                let field = field.read(cx);
+                let top = field.drawn().map(|(b, _)| f32::from(b.top()))?;
+                Some((top, field.selected())).filter(|(_, text)| !text.is_empty())
+            })
+            .collect();
+        parts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let text = parts.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n\n");
+        if !text.is_empty() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
     }
 
     /// The text of every field that holds a run of the open task's documents.
@@ -11632,6 +11721,24 @@ impl Shell {
         true
     }
 
+    /// The Tasks view before or after the one shown, round the five of them. On another page the
+    /// key opens Tasks as it was.
+    pub fn task_view_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        const VIEWS: [TaskGroup; 5] = [TaskGroup::State, TaskGroup::Project, TaskGroup::Label, TaskGroup::Timeline, TaskGroup::Screens];
+        if self.is_bare() || self.top_layer() {
+            return;
+        }
+        if self.page == Page::Tasks {
+            let at = VIEWS.iter().position(|g| *g == self.task_group).unwrap_or(0);
+            self.task_group = VIEWS[(at as isize + by).rem_euclid(5) as usize];
+            if self.task_group != TaskGroup::Screens {
+                self.screens_pick = None;
+            }
+        }
+        self.go_by_key(Page::Tasks, cx);
+        cx.notify();
+    }
+
     /// A page key: the keyboard goes to the page's list once the page is drawn.
     pub fn go_by_key(&mut self, page: Page, cx: &mut Context<Self>) {
         self.go(page, cx);
@@ -11726,6 +11833,9 @@ impl Shell {
             cx.notify();
         } else if self.page == Page::Tasks && self.task.is_some() && self.picked.is_empty() {
             self.close_task(cx)
+        } else if self.page == Page::Tasks && self.creating {
+            // The form closes and what was typed stays as a draft.
+            self.hide_create(cx)
         } else {
             return false;
         }

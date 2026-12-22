@@ -78,6 +78,8 @@ actions!(
         GoSecrets,
         PreviousPage,
         NextPage,
+        PreviousView,
+        NextView,
         OpenProject,
         InstallCommand,
         AboutCoop,
@@ -225,6 +227,8 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-}", NextPage, None),
         KeyBinding::new("cmd-shift-[", PreviousPage, None),
         KeyBinding::new("cmd-shift-]", NextPage, None),
+        KeyBinding::new("ctrl-[", PreviousView, None),
+        KeyBinding::new("ctrl-]", NextView, None),
         KeyBinding::new("cmd-[", GoBack, None),
         KeyBinding::new("cmd-\\", ToggleList, None),
         KeyBinding::new("cmd-]", GoForward, None),
@@ -321,6 +325,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                     ],
                 ),
                 row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
+                row("The Tasks view before and the one after", vec![Box::new(PreviousView), Box::new(NextView)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
                 row("Move a project up or down in the sidebar", vec![Box::new(MoveUp), Box::new(MoveDown)]),
                 row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
@@ -498,7 +503,9 @@ mod key_tests {
             // Control-Tab moves between the window's panels: a text field has no use for it either.
             // Control-Return is "right-click, by key": the row's menu.
             let panel = binding.keystrokes().iter().all(|k| k.modifiers().control && matches!(k.key(), "tab" | "enter"));
-            assert!(cmd || page || panel || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
+            // Control with a square bracket steps through the Tasks views: it types nothing in a text field.
+            let view = binding.keystrokes().iter().all(|k| k.modifiers().control && matches!(k.key(), "[" | "]"));
+            assert!(cmd || page || panel || view || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
         }
         let all: Vec<KeyBinding> = window_keys().into_iter().chain(input::keys()).collect();
         for key in ["cmd-n", "cmd-shift-n", "cmd-r", "cmd-f", "cmd-m", "cmd-/", "cmd-enter", "cmd-w"] {
@@ -620,6 +627,8 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             cx.on_action(move |_: &NextPage, cx| step(cx));
         }
     }
+    cx.on_action(|_: &PreviousView, cx| with_shell(cx, |shell, cx| shell.task_view_step(-1, cx)));
+    cx.on_action(|_: &NextView, cx| with_shell(cx, |shell, cx| shell.task_view_step(1, cx)));
     go_on::<GoOverview>(cx, Page::Overview);
     go_on::<GoNeeds>(cx, Page::Needs);
     go_on::<GoTasks>(cx, Page::Tasks);

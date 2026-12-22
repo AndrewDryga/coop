@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: a selection dragged out of one paragraph of an agent's answer goes on into the paragraphs, headings and lists beside it, and Copy takes all of it.
+- Desktop: Control-] and Control-[ step through the views of the Tasks page. Escape closes the new task form and keeps what was typed as a draft.
+- Desktop: the dictation key plays a short quiet sound when the microphone starts to listen. Holding the key again right after letting go no longer fails with "The microphone stopped".
 - Desktop: a web address in the console or in a container's log is a link. A click opens it in the browser; only `http` and `https` addresses are links, and a link opens exactly the letters shown.
 - Desktop: on the Accounts page a server such as OpenRouter is a group of its own, not a card under Codex. Its card shows what it spent in 30 days and how many models it offers.
 - Desktop: Option alone is the dictation key. Two taps start dictation in the text box that has the keyboard, or in the open conversation's message box; one tap stops it. Holding Option talks until you let go. Option with any other key, modifier or click stays an ordinary Option.

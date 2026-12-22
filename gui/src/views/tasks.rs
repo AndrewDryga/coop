@@ -2735,7 +2735,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
     let labels = &lists.labels;
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
-        segment(label, label, shell.task_group == g).when(shell.toolbar_w.get()[0] < 480., |d| d.px(px(theme::SPACE_6))).on_click(cx.listener(
+        segment(label, label, shell.task_group == g)
+            .tipped(format!("{label} view\u{a0}\u{a0}⌃[ and ⌃]"))
+            .when(shell.toolbar_w.get()[0] < 480., |d| d.px(px(theme::SPACE_6))).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.task_group = g;
                 // An agent's list lasts while the Screens view is open.

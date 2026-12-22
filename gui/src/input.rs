@@ -123,6 +123,22 @@ pub struct Picked;
 
 impl EventEmitter<Picked> for TextInput {}
 
+/// A drag in a prose reader moved the pointer to this place in the window. Whatever is built
+/// around the reader may carry the selection on into the readers beside it.
+pub struct Dragged(pub Point<Pixels>);
+
+impl EventEmitter<Dragged> for TextInput {}
+
+/// A press in a prose reader: a selection that ran over several readers is over.
+pub struct Pressed;
+
+impl EventEmitter<Pressed> for TextInput {}
+
+/// Copy in a reader whose selection runs on into other readers: all of it is asked for.
+pub struct CopySpan;
+
+impl EventEmitter<CopySpan> for TextInput {}
+
 /// Return in a reader that holds a selection: reply to the selected words.
 pub struct ReplyAsked;
 
@@ -281,6 +297,7 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            spanning: false,
             menu: None,
             pressed_link: None,
             goal_x: None,
@@ -724,6 +741,33 @@ impl TextInput {
         cx.notify();
     }
 
+    pub fn spanning(&self) -> bool {
+        self.spanning
+    }
+
+    /// Says whether this reader's selection runs on into other readers.
+    pub fn set_spanning(&mut self, spanning: bool) {
+        self.spanning = spanning;
+    }
+
+    /// Part of a selection that began in another reader and ends at `position` in this one: from
+    /// this reader's start when it began above, to its end when it began below. `None` takes the
+    /// whole reader. No word goes to whatever listens: it asked for this.
+    pub fn span(&mut self, from_start: bool, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let range = match position {
+            None => 0..self.content.len(),
+            Some(position) => {
+                let at = self.index_for_mouse_position(position);
+                if from_start { 0..at } else { at..self.content.len() }
+            }
+        };
+        if range != self.selected_range {
+            self.selected_range = range;
+            self.selection_reversed = false;
+            cx.notify();
+        }
+    }
+
     pub fn has_selection(&self) -> bool {
         !self.selected_range.is_empty()
     }
@@ -842,6 +886,8 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    /// The selection runs on into other readers: Copy asks for all of it.
+    spanning: bool,
     /// Where a right click opened the Copy menu, in the window.
     menu: Option<gpui::Point<Pixels>>,
     pressed_link: Option<String>,
@@ -1059,6 +1105,10 @@ impl TextInput {
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.hover_link(None, cx);
         self.is_selecting = true;
+        if self.prose {
+            self.spanning = false;
+            cx.emit(Pressed);
+        }
         self.pressed_link = self.link_at(event.position).filter(|_| event.click_count == 1 && !event.modifiers.shift).map(str::to_owned);
         if !self.reader {
             window.request_virtual_keyboard();
@@ -1115,7 +1165,17 @@ impl TextInput {
             self.cancel_drag();
         }
         if self.is_selecting {
-            let at = self.index_for_mouse_position(event.position);
+            let mut at = self.index_for_mouse_position(event.position);
+            // Past the reader's top or bottom the drag has all of it on that side, and may go on
+            // into the reader beside it.
+            if self.prose && let Some(bounds) = self.last_bounds {
+                if event.position.y > bounds.bottom() {
+                    at = self.content.len();
+                } else if event.position.y < bounds.top() {
+                    at = 0;
+                }
+                cx.emit(Dragged(event.position));
+            }
             if at != self.cursor_offset() {
                 self.pressed_link = None;
             }
@@ -1165,6 +1225,9 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.spanning {
+            return cx.emit(CopySpan);
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.edit_range(self.selected_range.clone())].to_string()));
         }
@@ -1180,7 +1243,9 @@ impl TextInput {
         self.goal_x = None;
         self.revealed = None;
         self.typed_last = false;
-        if self.prose && !self.is_selecting && !self.selected_range.is_empty() {
+        // A key ends a selection that ran on into other readers too.
+        let spanned = !self.is_selecting && std::mem::take(&mut self.spanning);
+        if self.prose && !self.is_selecting && (!self.selected_range.is_empty() || spanned) {
             cx.emit(Picked); // a key dropped the selection
         }
         self.selected_range = offset..offset;
