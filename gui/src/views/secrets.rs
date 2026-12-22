@@ -1685,48 +1685,41 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                 .children((!on).then(|| div().pl(px(32.)).type_sm().text_color(theme::attention()).child("A project file asks for this site. The value does not go there until you tick it.")))
         }))
     });
-    // One row per project that lists the secret. Unticked, a save takes it out of that project.
-    let projects = div().flex().flex_col().gap(px(theme::SPACE_8)).children(shown.iter().enumerate().map(|(i, (project, _))| {
-        let on = !form.dropped.contains(&project.name);
-        let pick = project.name.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_2))
-            .child({
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_8))
-                    .child(div().flex_1().min_w_0().child(checkbox_if(("secret-project-use", i), "", on, open, CHANGED).child(div().type_md().text_color(theme::text()).child(project.name.clone())).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(form) = this.secret_form.as_mut() {
-                                match form.dropped.iter().position(|p| *p == pick) {
-                                    Some(at) => drop(form.dropped.remove(at)),
-                                    None => form.dropped.push(pick.clone()),
-                                }
-                                cx.notify();
-                            }
-                        }),
-                    )))
-            })
-            .children((!on).then(|| div().pl(px(32.)).type_sm().text_color(theme::attention()).child(if form.none_left() { "No project is left: Save deletes this secret." } else { "Save takes the secret out of this project’s file." })))
-    }));
-    // The projects the person added here: a save lists the secret in each file.
-    let projects = projects.children(form.joins.iter().enumerate().map(|(i, (project, _))| {
-        let pick = project.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_2))
-            .child(checkbox_if(("secret-project-join", i), "", true, open, CHANGED).child(div().type_md().text_color(theme::text()).child(project.clone())).on_click(cx.listener(move |this, _, _, cx| {
+    // The projects on this value as chips: one that lists the secret, and one added here. A chip's
+    // × takes the project off; a save then takes the secret out of that project's file.
+    let on_chips = shown.iter().filter(|(project, _)| !form.dropped.contains(&project.name)).map(|(project, _)| (project.name.clone(), false));
+    let chips: Vec<(String, bool)> = on_chips.chain(form.joins.iter().map(|(project, _)| (project.clone(), true))).collect();
+    let chip_row: Vec<Div> = chips.iter().enumerate().map(|(i, (project, joined))| {
+        let (pick, joined) = (project.clone(), *joined);
+        if !open {
+            return tag(project.clone());
+        }
+        tag_removable(
+            project.clone(),
+            crate::controls::remove_x(("secret-project-drop", i)).tipped("Takes this project off the secret").on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(form) = this.secret_form.as_mut() {
-                    form.joins.retain(|(p, _)| *p != pick);
+                    match joined {
+                        true => form.joins.retain(|(p, _)| *p != pick),
+                        false => form.dropped.push(pick.clone()),
+                    }
                     cx.notify();
                 }
-            })))
-            .child(div().pl(px(32.)).type_sm().text_color(theme::attention()).child("Save lists the secret in this project’s file, with the requests above."))
-    }));
+            })),
+        )
+    }).collect();
+    // What a save does to project files, in one line under the chips.
+    let names = |all: Vec<String>| all.join(", ");
+    let leaves = names(form.dropped.clone());
+    let joins = names(form.joins.iter().map(|(p, _)| p.clone()).collect());
+    let mut saves: Vec<String> = Vec::new();
+    if form.none_left() {
+        saves.push("No project is left: Save deletes this secret.".to_string());
+    } else if !leaves.is_empty() {
+        saves.push(format!("Save takes the secret out of {leaves}."));
+    }
+    if !joins.is_empty() {
+        saves.push(format!("Save lists the secret in {joins}, with the requests above."));
+    }
     // The other projects that list the name: ticked, a save puts them on this value.
     let rest = (!n.others.is_empty()).then(|| {
         div().flex().flex_col().gap(px(theme::SPACE_8)).children(n.others.iter().enumerate().map(|(i, (project, entry))| {
@@ -1782,7 +1775,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
     let ask = n.ask;
     // A project that does not list the name yet can be given it from here.
     let can_join = |p: &Project| !p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == form.name)) && !form.joins.iter().any(|(joined, _)| *joined == p.name);
-    let joinable = open && w.projects.iter().any(can_join);
+    let joinable = open && w.projects.iter().any(|p| can_join(p) || form.dropped.contains(&p.name));
     let body = div()
         .id("secret-body")
         .flex_1()
@@ -1806,32 +1799,49 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
                 .children(allow)
                 .child(div().type_sm().text_color(theme::muted()).child("co:op puts the value on these requests only. * stands for one path segment, ** for every path below.")),
         )
-        .child(part("Projects", projects).children(joinable.then(|| {
-            let pick_open = shell.run_menu == Some(JOIN_MENU);
-            div().flex().pt(px(theme::SPACE_6)).pl(px(32.)).child(
-                div()
-                    .relative()
-                    .child(
-                        crate::controls::quiet_link("secret-join", "+ Add a project", ButtonSize::SMALL)
-                            .tipped("One more project uses this value, with the same requests. Save writes it to that project’s file, which then asks for your approval.")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_menu = if this.run_menu == Some(JOIN_MENU) { None } else { Some(JOIN_MENU) };
-                                cx.notify();
-                            })),
-                    )
-                    .when(pick_open, |d| {
-                        let mut card = menu_card("menu-secret-join", 240., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
-                        for (n, p) in w.projects.iter().filter(|p| can_join(p)).enumerate() {
-                            let project = p.name.clone();
-                            card = card.child(menu_row(("secret-join-choice", n), None, p.name.clone(), None, false).on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_menu = None;
-                                this.join_secret(&project, cx);
-                            })));
-                        }
-                        d.child(gpui::deferred(card))
-                    }),
+        .child(
+            part(
+                "Projects",
+                div().flex().flex_wrap().items_center().gap(px(theme::SPACE_6)).children(chip_row).children(joinable.then(|| {
+                    let pick_open = shell.run_menu == Some(JOIN_MENU);
+                    let offers: Vec<&Project> = w.projects.iter().filter(|p| can_join(p) || form.dropped.contains(&p.name)).collect();
+                    let found = crate::views::tasks::matching(offers.iter().map(|p| p.name.as_str()), &shell.menu_filter.read(cx).text());
+                    div()
+                        .relative()
+                        .child(
+                            crate::views::tasks::add_chip("secret-join", "Add project", pick_open)
+                                .tipped("One more project uses this value, with the same requests. Its file then asks for your approval.")
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(JOIN_MENU, window, cx))),
+                        )
+                        .when(pick_open, |d| {
+                            let card = menu_card("menu-secret-join", 240., cx)
+                                .top(gpui::relative(1.))
+                                .left_0()
+                                .below_gap(4.)
+                                .child(crate::controls::search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
+                                .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
+                                .child(menu_rows("secret-join-rows").children(found.into_iter().map(|n| {
+                                    let project = offers[n].name.clone();
+                                    menu_row(("secret-join-choice", n), None, project.clone(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                                        this.shut_run_menu(cx);
+                                        // A project taken off a moment ago goes back on; any other is added.
+                                        let back = this.secret_form.as_mut().is_some_and(|form| {
+                                            let had = form.dropped.len();
+                                            form.dropped.retain(|p| *p != project);
+                                            form.dropped.len() < had
+                                        });
+                                        if !back {
+                                            this.join_secret(&project, cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                })));
+                            d.child(gpui::deferred(card).with_priority(2))
+                        })
+                })),
             )
-        })))
+            .children((!saves.is_empty()).then(|| div().type_sm().text_color(theme::attention()).child(saves.join(" ")))),
+        )
         .children(rest.map(|rest| part("Other projects that list it", rest)))
         .children(others)
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)))

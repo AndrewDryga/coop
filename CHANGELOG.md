@@ -4,6 +4,13 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: the effort menu lists the levels the open session's model takes and marks the one in use, so it no longer offers a level the model refuses.
+- Desktop: a whole task can be dictated. The New task form's title and its subtask field have the microphone too.
+- Desktop: a tooltip shows a control's keys as small key caps under its words. Command-N with the New task form open puts the keyboard back in its title. The line along the top of the panel that has the keyboard is gone.
+- Desktop: the waiting messages over a message box are quieter. "Send again" and "Send all now" are icons, and a paused queue says one sentence, such as "2 messages queued before the window closed". A note that another agent answers from here has the agent's icon, and a setting the agent refused is one quiet line with the adapter's words in its tooltip.
+- Desktop: the secret form's projects are chips. A chip's × takes a project off, and "Add project" opens a searchable list.
+- Desktop: a notification says what kind of thing waits and in which project, then the question on one line.
+- Blocked decisions are written for the person who answers them: the task guide and the `tasks_block` tool ask for simple English and one small real example of each option's tradeoff.
 - Desktop: more of what the pointer shows is there for the keyboard. The row the arrows rest on says its whole title and when it changed, a timeline row shows its bar's card, and a blocked try, a setup hint and a Network figure show their cards while the keyboard is on them. On a conversation, Left and Right go from link to link with the file preview and Return opens the link. A toast with a button is the next Tab stop and stays while the keyboard is on it.
 - Desktop: the Tasks timeline works from the keyboard. Up and Down move a ring over its rows, Return opens the task, Space and Shift-Space select rows, Option-Up and Option-Down move a queued task in its queue, and Control-Return opens the row's menu, where a queued task can be run in one of the project's forks or in a new fork.
 - Desktop: the blocked activity bars and the Secrets page's use chart are one Tab stop each. Left and Right go from bar to bar and show the bar's card; Return on an activity bar shows only its tries.

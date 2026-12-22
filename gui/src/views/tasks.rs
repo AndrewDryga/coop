@@ -3522,21 +3522,9 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
             )
         }))
         .child(
-            div()
-                .id("label-add")
+            add_frame("label-add", focused)
                 .relative()
-                .h(px(22.))
-                .pl(px(theme::SPACE_6))
-                .pr(px(theme::SPACE_8))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(theme::SPACE_4))
-                .rounded(px(theme::RADIUS_6))
                 .cursor_text()
-                .border_1()
-                .when(focused, |d| d.bg(theme::inset()).border_color(alpha(theme::cyan(), 0.7)))
-                .when(!focused, |d| d.border_dashed().border_color(theme::border_field()).hover(|s| s.border_color(theme::border_hover())))
                 // keys: Tab reaches the field
                 .on_click(cx.listener(move |_, _, window, cx| {
                     window.focus(&to_focus, cx);
@@ -3547,6 +3535,34 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .child(shell.label_input.clone())
                 .children(list),
         )
+}
+
+/// The frame of the place after a row of chips that adds one more: no border while it rests, so
+/// the chips are what the eye reads, and a field's frame while it is in use.
+fn add_frame(id: &'static str, active: bool) -> gpui::Stateful<Div> {
+    div()
+        .id(id)
+        .h(px(22.))
+        .pl(px(theme::SPACE_4))
+        .pr(px(theme::SPACE_8))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .rounded(px(theme::RADIUS_6))
+        .border_1()
+        .when(active, |d| d.bg(theme::inset()).border_color(alpha(theme::cyan(), 0.7)))
+        .when(!active, |d| d.border_color(gpui::transparent_black()).hover(|s| s.bg(theme::wash_hover())))
+}
+
+/// The same place as a button that opens a list to pick from, as the secret form's projects.
+pub(crate) fn add_chip(id: &'static str, says: &'static str, open: bool) -> gpui::Stateful<Div> {
+    interactive(add_frame(id, open))
+        .cursor_pointer()
+        .type_sm()
+        .text_color(theme::muted())
+        .child(icon(Glyph::Add, theme::ICON_XS, theme::muted()))
+        .child(says)
 }
 
 /// A heading of the New task form with its mark.
@@ -3579,7 +3595,7 @@ fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
 }
 
 /// The places of the names that hold what was typed in a menu's filter, in any case.
-fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize> {
+pub(crate) fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize> {
     let typed = typed.trim().to_lowercase();
     let mut found: Vec<(usize, bool)> = names
         .enumerate()
@@ -3907,7 +3923,17 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .when(queue.is_none(), |d| {
                     d.child(notice(Tone::Warn, "Choose a destination", "Choose an available project and subproject to save this draft."))
                 })
-                .child(div().pb(px(theme::SPACE_12)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
+                .child(
+                    div()
+                        .pb(px(theme::SPACE_12))
+                        .border_b_1()
+                        .border_color(crate::input::frame(&shell.create_inputs[0], theme::rule()))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_8))
+                        .child(div().flex_1().min_w_0().child(shell.create_inputs[0].clone()))
+                        .children(crate::voice::tools(shell, 11, cx)),
+                )
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
                 .child(dictated("What do you want?", 5, shell, cx))
@@ -4073,6 +4099,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         div().flex_none().child(icon(Glyph::Add, theme::ICON_SM, theme::muted()))
                                     })
                                     .child(div().flex_1().min_w_0().child(shell.subtask_input.clone()))
+                                    .children(crate::voice::tools(shell, 12, cx))
                                     .when(typing, |d| {
                                         d.child(
                                             remove_x("subtask-clear")
@@ -5331,6 +5358,15 @@ fn queued_tags(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
     (shown, tags)
 }
 
+/// A paused queue's one sentence: "2 messages queued before the window closed" for a reason that
+/// says when they were queued, and the reason alone otherwise.
+fn paused_says(count: usize, why: &str) -> String {
+    match why.strip_prefix("Queued ") {
+        Some(when) => format!("{count} {} queued {when}", if count == 1 { "message" } else { "messages" }),
+        None => why.to_string(),
+    }
+}
+
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
     let line = shell.queues.line(&to)?;
     // Tab stops: these are the only way to edit or remove a queued message from the keyboard.
@@ -5353,24 +5389,28 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let all: Vec<u64> = visible.iter().map(|m| m.id).collect();
         let target = to.clone();
         let many = visible.len() > 1;
-        let says = if line.now.is_some() {
-            "Sending once the current answer stops".to_string()
-        } else {
-            format!("{} waiting", visible.len())
+        // One sentence: a paused queue's reason takes the count's place, in amber after its mark.
+        let says = match &paused {
+            Some(why) => paused_says(visible.len(), why),
+            None if line.now.is_some() => "Sending once the current answer stops".to_string(),
+            None => format!("{} waiting", visible.len()),
         };
         let button = match why_not {
-            Some(why) => ButtonSize::SMALL.idle("queued-all", "Send all now", why),
-            None => ButtonSize::SMALL
-                .button("queued-all", "Send all now", false)
+            Some(why) => disabled(remove_button("queued-all", theme::HEIGHT_INLINE), why)
+                .cursor_default()
+                .child(icon(Glyph::SendAll, theme::ICON_SM, theme::text_disabled())),
+            None => interactive(remove_button("queued-all", theme::HEIGHT_INLINE))
                 .tipped(if busy {
-                    "Stops the current answer and sends every waiting message now, together in one message"
+                    "Send all now: stops the current answer and sends every waiting message together in one message"
                 } else {
-                    "Sends every waiting message now, together in one message"
+                    "Send all now: every waiting message together in one message"
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.send_now(target.clone(), all.clone(), cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.send_now(target.clone(), all.clone(), cx)))
+                .child(icon(Glyph::SendAll, theme::ICON_SM, theme::muted())),
         };
         let resume = to.clone();
         let project = matches!(&to, crate::queue::To::Agent(_));
+        let tone = if paused.is_some() { theme::amber() } else { theme::muted() };
         div()
             .pl(px(theme::SPACE_12))
             .pr(px(theme::SPACE_6))
@@ -5379,18 +5419,15 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .items_center()
             .gap(px(theme::SPACE_8))
             .type_sm()
-            .text_color(theme::muted())
-            .child(div().flex_none().child(says))
-            .when_some(paused.clone(), |d, why| {
-                d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber())))
-                    .child(div().min_w_0().truncate().text_color(theme::amber()).child(why))
-            })
-            .child(div().flex_1())
+            .text_color(tone)
+            .when(paused.is_some(), |d| d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber()))))
+            .child(div().flex_1().min_w_0().truncate().child(says))
             .when(paused.is_some() && line.editing.is_none(), |d| {
                 d.child(
-                    ButtonSize::SMALL
-                        .button("queued-resume", if project { "Send again" } else { "Send next" }, false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
+                    interactive(remove_button("queued-resume", theme::HEIGHT_INLINE))
+                        .tipped(if project { "Send again: the queue goes on with its oldest message" } else { "Send next: the queue goes on with its oldest message" })
+                        .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx)))
+                        .child(icon(Glyph::SendAgain, theme::ICON_SM, theme::muted())),
                 )
             })
             .when(many, |d| d.child(crate::controls::probe(button, || "queued all")))
@@ -6454,6 +6491,24 @@ pub enum BuildStep {
 const APPROVAL_WAITS: &str = "network access needs your approval";
 
 /// One short thing co:op itself said in a conversation, with no card around it.
+/// coop's notice that the agent refused a session setting, as the app's one line and the
+/// adapter's own words for the tooltip.
+fn setting_refused(text: &str) -> Option<(String, String)> {
+    if !text.contains("could not apply an ACP target setting") { // text: coop's own title, matched
+        return None;
+    }
+    // coop escapes what it quotes for Markdown; a tooltip is plain text.
+    let detail = text.split_once("\n\n").map(|(_, d)| d.replace('\\', "")).unwrap_or_default();
+    let setting = detail.split(": ").next().unwrap_or_default();
+    let what = match setting.split_once('=') {
+        Some(("reasoning_effort", level)) => format!("effort {level}"),
+        Some(("model", name)) => format!("model {name}"),
+        Some((name, value)) => format!("{name} {value}"),
+        None => "a setting".to_string(),
+    };
+    Some((format!("The agent did not accept {what}. It keeps its own setting."), detail))
+}
+
 fn quiet_line(glyph: Glyph, text: String) -> Div {
     div()
         .min_h(px(20.))
@@ -7132,9 +7187,30 @@ pub fn said(
                 } else if text.contains("moved this session to a new box") {
                     // coop's own sentence is three lines long: the app says the same in one.
                     quiet_line(Glyph::Ticked, "Moved to a new box with the access you approved".to_string()).into_any_element()
+                } else if let Some((says, detail)) = setting_refused(text) {
+                    // coop's notice quotes the adapter's own error, for other editors. Here it is
+                    // one quiet line, and the error is in its tooltip.
+                    div()
+                        .id(("coop-note", ix))
+                        .min_h(px(20.))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_6))
+                        .type_sm()
+                        .text_color(theme::muted())
+                        .child(icon(Glyph::Warning, theme::ICON_SM, theme::amber()))
+                        .child(div().flex_1().min_w_0().child(says))
+                        .tipped(detail)
+                        .into_any_element()
                 } else if !text.contains('\n') && text.chars().count() <= 120 && thread_command(w, &thread.spec, text).is_none() {
                     // One short line coop said itself, such as what it told the agent: a quiet line.
-                    let glyph = if text.starts_with("Told the agent") { Glyph::Told } else { Glyph::Ticked };
+                    let glyph = if text.starts_with("Told the agent") {
+                        Glyph::Told
+                    } else if text.ends_with("answers from here.") {
+                        Glyph::Agent
+                    } else {
+                        Glyph::Ticked
+                    };
                     quiet_line(glyph, text.clone()).into_any_element()
                 } else {
                 let fix = thread_command(w, &thread.spec, text).filter(|_| newest);

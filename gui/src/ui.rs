@@ -3241,11 +3241,10 @@ impl Shell {
     /// Marks a panel's root: the frame drew it, its focus handle tells what is inside it, and a
     /// mouse press in it makes it the panel that has the keyboard. The press does not move focus
     /// to the root: a click on a label beside a text field leaves the caret where it is.
-    pub(crate) fn panel_root<E: InteractiveElement + ParentElement>(&self, panel: Panel, root: E, window: &Window, cx: &mut Context<Self>) -> E {
+    pub(crate) fn panel_root<E: InteractiveElement + ParentElement>(&self, panel: Panel, root: E, _window: &Window, cx: &mut Context<Self>) -> E {
         let mut shown = self.panels_shown.get();
         shown[panel.ix()] = true;
         self.panels_shown.set(shown);
-        let lit = crate::controls::keys_in_use() && !self.top_layer() && self.panel_now(window, cx) == panel;
         let root = root.track_focus(self.panel_handle(panel));
         let at = self.panel_at.clone();
         let note = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| {
@@ -3268,9 +3267,7 @@ impl Shell {
                 }),
             ),
         };
-        // The panel that has the keyboard: a line along its top edge, while the keyboard is in use.
-        // Drawn after the panel's own children, which are added later and would cover it.
-        if lit { root.child(gpui::deferred(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::cyan()))) } else { root }
+        root
     }
 
     /// A panel over the page's right side. Beside the page it is the detail panel. In a window
@@ -10227,7 +10224,8 @@ impl Shell {
                 .needs
                 .iter()
                 .map(|n| {
-                    (format!("{:?}|{}|{}", need_look(n.kind).0, n.project, n.title), n.title.clone(), format!("{} · {}", n.project, n.detail))
+                    let (title, body) = need_alert(n.kind, &n.project, &n.title);
+                    (format!("{:?}|{}|{}", need_look(n.kind).0, n.project, n.title), title, body)
                 })
                 .collect()
         };
@@ -10580,6 +10578,10 @@ impl Shell {
 
     pub fn start_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.creating {
+            // The form is open already: the key goes back to its title.
+            self.panel = Panel::Detail;
+            window.focus(&gpui::Focusable::focus_handle(self.create_inputs[0].read(cx), cx), cx);
+            cx.notify();
             return;
         }
         let first = {
@@ -13289,7 +13291,11 @@ impl Render for Shell {
                 // A `detailed` control's lines draw as its hover card does.
                 let card = match why.contains('\n') {
                     true => fact_card(&Facts::from_lines(&why), window),
-                    false => tip_frame().when(wraps(window, &why, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP))).child(why),
+                    false => {
+                        let (says, keys) = crate::pieces::tip_parts(&why);
+                        let frame = tip_frame().when(wraps(window, &says, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP)));
+                        crate::pieces::tip_body(frame, says, keys)
+                    }
                 };
                 let card = gpui::anchored()
                     .attach(at, gpui::Anchor::BottomLeft)
@@ -14416,6 +14422,27 @@ fn rail_state(chosen: bool, empty: bool) -> State {
         (false, true) => State::Empty,
         (false, false) => State::Rest,
     }
+}
+
+/// A system notification for something that waits for the person: what kind of thing and in
+/// which project as the headline, then the thing itself on one line, cut to what a banner shows.
+pub fn need_alert(kind: NeedKind, project: &str, title: &str) -> (String, String) {
+    let what = match kind {
+        NeedKind::Decision => "A decision waits for you",
+        NeedKind::Host => "A site was blocked",
+        NeedKind::Review => "A fork is ready for review",
+        NeedKind::SignIn => "Sign-in needed",
+        NeedKind::Build => "A box build waits for you",
+        NeedKind::Approval => "Access waits for your approval",
+        NeedKind::Unsigned => "Commits need your signature",
+        NeedKind::Files => "A file is missing",
+        NeedKind::Reply => "An agent answered",
+        NeedKind::Disk => "The disk is nearly full",
+        NeedKind::Secret => "A secret needs a value",
+    };
+    let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let body = if line.chars().count() > 140 { format!("{}…", line.chars().take(139).collect::<String>().trim_end()) } else { line };
+    (if project.is_empty() { what.to_string() } else { format!("{what} · {project}") }, body)
 }
 
 pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {

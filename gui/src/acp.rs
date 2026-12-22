@@ -338,6 +338,16 @@ impl Speed {
     }
 }
 
+/// The effort levels in a session's config options, and the current one. A level is kept only
+/// when it is one plain word, since the list is the adapter's own text.
+fn efforts_of(options: &Value) -> Option<(Vec<String>, Option<String>)> {
+    let option = options.as_array()?.iter().find(|o| matches!(o["id"].as_str(), Some("reasoning_effort" | "thought_level")))?;
+    let plain = |v: &str| !v.is_empty() && v.len() <= 16 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let levels: Vec<String> =
+        option["options"].as_array()?.iter().filter_map(|row| row["value"].as_str()).filter(|v| plain(v)).map(str::to_string).collect();
+    (!levels.is_empty()).then(|| (levels, option["currentValue"].as_str().filter(|v| plain(v)).map(str::to_string)))
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Speeds {
     /// The option's ID and the value that turns Fast on.
@@ -1516,6 +1526,12 @@ impl Thread {
         locked(&self.wire).as_ref()?.speeds
     }
 
+    /// The effort levels this session's model takes, and the one in use: the adapter's own
+    /// `reasoning_effort` option (Claude's is `thought_level`). None before the session says.
+    pub fn efforts(&self) -> Option<(Vec<String>, Option<String>)> {
+        efforts_of(&locked(&self.wire).as_ref()?.options)
+    }
+
     fn prompt(self: &Arc<Self>, text: String, child: &Arc<Mutex<std::process::Child>>) {
         let Some(text) = self.begin_switch(text, child) else { return };
         // Wait for the adapter's reply before sending a prompt at a different
@@ -2516,6 +2532,18 @@ mod tests {
         assert!(!claude.supports(Speed::Ultrafast));
         assert_eq!(claude.change(Speed::Fast), None);
         assert_eq!(claude.change(Speed::Standard), Some(("fast", "off")));
+    }
+
+    #[test]
+    fn a_sessions_effort_levels_are_its_own() {
+        // As codex-acp lists them for an OpenRouter model: no xhigh.
+        let options = json!([
+            {"id":"fast-mode","currentValue":"off","options":[{"value":"off"}]},
+            {"id":"reasoning_effort","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"},{"value":"<b>bad</b>"}]}
+        ]);
+        assert_eq!(efforts_of(&options), Some((vec!["low".to_string(), "medium".into(), "high".into()], Some("medium".to_string()))));
+        assert_eq!(efforts_of(&json!([{"id":"fast","currentValue":"on","options":[]}])), None);
+        assert_eq!(efforts_of(&Value::Null), None);
     }
 
     #[test]

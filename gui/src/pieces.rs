@@ -212,13 +212,67 @@ pub fn dialog_entry<E: Styled + ParentElement>(key: &'static str, dim: f32, card
     (alpha(theme::bg(), dim * shown), card)
 }
 
+/// A tooltip's words and the keys that do the same. A tooltip names its keys after two no-break
+/// spaces, as in "Send\u{a0}\u{a0}⏎".
+pub(crate) fn tip_parts(text: &SharedString) -> (SharedString, Option<String>) {
+    match text.split_once("\u{a0}\u{a0}") {
+        Some((says, keys)) => (says.to_string().into(), Some(keys.to_string())),
+        None => (text.clone(), None),
+    }
+}
+
+/// One key of a tooltip: a small outlined cap.
+fn key_cap(key: String) -> Div {
+    div()
+        .h(px(theme::ICON_MD))
+        .min_w(px(theme::ICON_MD))
+        .px(px(theme::SPACE_4))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_4))
+        .border_1()
+        .border_color(theme::border_float())
+        .bg(theme::wash_hover())
+        .type_xs()
+        .text_color(theme::body())
+        .child(key)
+}
+
+/// A tooltip's keys as caps: each modifier and each key in a cap of its own, and any other word
+/// ("or", "scroll") as plain quiet text between them.
+pub(crate) fn key_caps(keys: &str) -> Div {
+    let row = div().flex().items_center().gap(px(theme::SPACE_2)).type_xs().text_color(theme::muted());
+    let named = ["Esc", "Tab", "Space", "Return", "Delete"];
+    keys.split([' ', '\u{a0}']).filter(|t| !t.is_empty()).fold(row, |row, token| {
+        let mods: String = token.chars().take_while(|c| "⌘⌥⌃⇧".contains(*c)).collect();
+        let rest = &token[mods.len()..];
+        let is_key = !mods.is_empty() || rest.chars().count() == 1 || named.contains(&rest);
+        if !is_key {
+            return row.child(div().px(px(theme::SPACE_2)).child(token.to_string()));
+        }
+        let row = mods.chars().fold(row, |row, m| row.child(key_cap(m.to_string())));
+        if rest.is_empty() { row } else { row.child(key_cap(rest.to_string())) }
+    })
+}
+
+/// A tooltip's card with its words and, under them, its keys.
+pub(crate) fn tip_body(frame: Div, says: SharedString, keys: Option<String>) -> Div {
+    match keys {
+        Some(keys) => frame.flex().flex_col().gap(px(theme::SPACE_6)).pb(px(theme::SPACE_8)).child(says).child(key_caps(&keys)),
+        None => frame.child(says),
+    }
+}
+
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - TIP_INSIDE);
+        let (says, keys) = tip_parts(&self.0);
+        let wide = wraps(window, &says, FontWeight::NORMAL, TIP - TIP_INSIDE);
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
-        frame.child(self.0.clone()).map(|card| pointer_gap(card, self.1))
+        tip_body(frame, says, keys).map(|card| pointer_gap(card, self.1))
     }
 }
 
@@ -1297,6 +1351,17 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     // This row's own picks: another row's are not shown here.
     let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
     let preset = shell.is_preset(&dir, &target);
+    // A session open on this target says which effort levels its model takes and which is in use,
+    // so the menu never offers one the model refuses. Before any session: every level coop knows.
+    let (efforts, effort_now) = {
+        let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
+        let threads = shell.project_threads.values().chain(shell.threads.values()).chain(shell.fork_threads.values());
+        let live = threads.filter(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec)).find_map(|t| t.efforts());
+        match live {
+            Some((levels, now)) => (levels, now.or(run_effort.clone())),
+            None => (["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec(), run_effort.clone()),
+        }
+    };
     let empty = ModelList::default();
     let base = shell.models.get(&target).unwrap_or(&empty);
     // An account bound to another server, such as OpenRouter, reads as a provider of its own:
@@ -1627,11 +1692,11 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
                         })
                         .child(menu_head("Effort"))
-                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| {
+                        .children(efforts.iter().enumerate().map(|(i, e)| {
                             // A menu row starts with a capital: "Extra high".
                             let name = crate::model::effort_name(e);
                             let name = name[..1].to_uppercase() + &name[1..];
-                            menu_row(("effort", i), None, name, None, run_effort.as_deref() == Some(e)).on_click(
+                            menu_row(("effort", i), None, name, None, effort_now.as_deref() == Some(e.as_str())).on_click(
                                 {
                                     let value: Option<String> = Some(e.to_string());
                                     cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))

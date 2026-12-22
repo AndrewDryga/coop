@@ -86,6 +86,8 @@ glyphs! {
     Push => "arrow-up-from-line", "Push, to push, traffic sent.";
     Fetch => "arrow-down-to-line", "Fetch, clone, traffic received.";
     Send => "send-horizontal", "Send a message.";
+    SendAll => "send-all", "Send every queued message now.";
+    SendAgain => "send-again", "Go on sending a paused queue.";
     Mic => "mic", "Dictate a message.";
     Undo => "undo", "Undo.";
     Reply => "reply", "Reply to a passage.";

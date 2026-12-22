@@ -246,6 +246,9 @@ impl Shell {
             // A commit message, and a pull request's summary, while their forms are open.
             9 => self.checkout.as_ref().map(|r| (r.message().clone(), "commit-message".to_string())),
             10 => self.pull_request.as_ref().map(|f| (f.summary.clone(), "pr-summary".to_string())),
+            // The New task form's title and its next subtask.
+            11 => self.creating.then(|| (self.create_inputs[0].clone(), "create-title".to_string())),
+            12 => self.creating.then(|| (self.subtask_input.clone(), "create-subtask".to_string())),
             _ => None,
         }
     }
