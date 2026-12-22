@@ -242,7 +242,22 @@ impl SecretForm {
                 }
             }
         }
+        // A site the value is saved for that no project file lists stays: nothing here shows
+        // it, so a save of something else must not take it away.
+        for host in self.was.iter().filter(|host| !asked.contains(host)) {
+            if !hosts.contains(host) {
+                hosts.push(host.clone());
+            }
+        }
         hosts
+    }
+
+    /// The form read again after a request changed: it stays where it was, in the panel or in
+    /// the conversation's card, and still leads to the approval.
+    fn reread_from(&self, mut fresh: SecretForm) -> SecretForm {
+        fresh.then_approve = self.then_approve;
+        fresh.inline = self.inline;
+        fresh
     }
 
     fn requests_changed(&self, cx: &gpui::App) -> bool {
@@ -279,7 +294,8 @@ impl SecretForm {
             _ if rows().any(|g| g.rows.iter().any(|(_, url)| url_fault(&url.read(cx).text()).is_some())) => Some("A request URL cannot be used as typed"),
             _ if rows().any(|g| group_lines(g, cx).is_empty()) => Some("Add at least one request"),
             _ if self.final_hosts(cx).is_empty() => Some("Allow at least one site"),
-            _ if !typed && !self.saved && !edited && self.dropped.is_empty() => Some("Type or paste the value"),
+            // A project ticked onto a value that does not exist yet would be left off it.
+            _ if !typed && !self.saved && ((!edited && self.dropped.is_empty()) || !self.adds.is_empty()) => Some("Type or paste the value"),
             _ if !typed && !self.hosts_changed(cx) && !moved && !edited => Some("Nothing has changed"),
             _ => None,
         }
@@ -2208,11 +2224,8 @@ impl Shell {
 
     /// A request changed under the form: take coop's new review, and start the answer over.
     fn reread_secret(&mut self, cx: &mut Context<Self>) {
-        let Some((project, name, then_approve)) = self.secret_form.as_ref().map(|f| (f.project.clone(), f.name.clone(), f.then_approve)) else { return };
-        self.secret_form = self.secret_form_of(&project, &name, cx).map(|mut form| {
-            form.then_approve = then_approve;
-            form
-        });
+        let Some(old) = self.secret_form.take() else { return };
+        self.secret_form = self.secret_form_of(&old.project, &old.name, cx).map(|fresh| old.reread_from(fresh));
         cx.notify();
     }
 
@@ -2640,6 +2653,96 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A form of project `a` with nothing saved, typed or ticked.
+    fn form(cx: &mut gpui::App) -> SecretForm {
+        SecretForm {
+            project: "a".into(),
+            dir: "/p/a".into(),
+            name: "GH_TOKEN".into(),
+            digest: String::new(),
+            also: Vec::new(),
+            saved: false,
+            picked: Vec::new(),
+            was: Vec::new(),
+            dropped: Vec::new(),
+            adds: Vec::new(),
+            joins: Vec::new(),
+            own: Vec::new(),
+            value: SecretValue::new(),
+            sent: 0,
+            chip: Default::default(),
+            focus: cx.focus_handle(),
+            busy: false,
+            error: None,
+            opened: 0,
+            then_approve: false,
+            focus_wanted: false,
+            inline: None,
+            groups: Vec::new(),
+            picking: (0, 0),
+        }
+    }
+
+    fn group(project: &str, lines: &[&str], other: bool) -> RequestGroup {
+        RequestGroup { projects: vec![(project.to_string(), format!("/p/{project}"))], lines: lines.iter().map(|l| l.to_string()).collect(), rows: Vec::new(), fixed: true, others: if other { vec![project.to_string()] } else { Vec::new() } }
+    }
+
+    #[test]
+    fn a_save_keeps_a_saved_site_no_project_file_lists() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let mut f = form(cx);
+            f.saved = true;
+            f.was = vec!["api.x.dev".into(), "old.x.dev".into(), "b.dev".into()];
+            f.picked = f.was.clone();
+            f.also = vec![("b".into(), "/p/b".into(), String::new())];
+            f.groups = vec![group("a", &["GET https://api.x.dev/v1/**"], false), group("b", &["GET https://b.dev/**"], false)];
+            // No file lists old.x.dev, so it stays. Both listed sites are saved and stay.
+            assert_eq!(f.final_hosts(cx), ["api.x.dev", "b.dev", "old.x.dev"]);
+            assert!(!f.hosts_changed(cx));
+            // A project that leaves takes the site only its file lists with it.
+            f.dropped = vec!["b".into()];
+            assert_eq!(f.final_hosts(cx), ["api.x.dev", "old.x.dev"]);
+            // A site a file lists that the value was never saved for still needs the tick.
+            f.dropped.clear();
+            f.groups.push(group("a", &["GET https://new.dev/**"], false));
+            assert!(!f.final_hosts(cx).contains(&"new.dev".to_string()));
+        });
+    }
+
+    #[test]
+    fn a_form_read_again_stays_in_its_card() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let mut old = form(cx);
+            old.inline = Some((7, 2, 0));
+            old.then_approve = true;
+            let fresh = old.reread_from(form(cx));
+            assert_eq!((fresh.inline, fresh.then_approve), (Some((7, 2, 0)), true));
+        });
+    }
+
+    #[test]
+    fn a_project_cannot_be_ticked_onto_a_value_that_is_not_saved() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let mut f = form(cx);
+            f.picked = vec!["api.x.dev".into()];
+            f.also = vec![("b".into(), "/p/b".into(), String::new())];
+            // One project unticked and another ticked, with no value saved or typed.
+            f.dropped = vec!["b".into()];
+            f.adds = vec!["c".into()];
+            assert_eq!(f.why_not(cx), Some("Type or paste the value"));
+            // The untick alone only takes the project's entry out, and needs no value.
+            f.adds.clear();
+            assert_eq!(f.why_not(cx), None);
+            // With a value typed the tick is saved with it.
+            f.adds = vec!["c".into()];
+            assert!(f.value.push("12345678"));
+            assert_eq!(f.why_not(cx), None);
+        });
+    }
 
     #[test]
     fn a_listing_is_done_only_when_coop_says_so() {
