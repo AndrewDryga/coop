@@ -5060,6 +5060,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         crate::controls::probe(ButtonSize::SMALL.button("push-terminal", "Push in a terminal", false), || "branch push in a terminal")
             .flex_none()
             .tooltip(command_tip("Git needs a password or a passphrase, which you can type in a terminal. Opens one in the project and runs", "git push"))
+            .map(|d| crate::controls::Carded::detailed(d, "Git needs a password or a passphrase, which you can type in a terminal. Opens one in the project and runs git push"))
             .on_click(cx.listener(move |this, _, _, cx| this.push_in_terminal(&terminal, cx)))
     });
     // The branch's own status word turns into the reason; a worktree has no such word, so it gets the notice.

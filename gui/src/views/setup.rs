@@ -1388,6 +1388,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::body())
                     .tooltip(fact_tip(move || Facts::from_lines(hint)))
+                    .map(|d| crate::controls::Carded::carded(d, hint))
                     .child(label)
                     .child(icon(Glyph::Info, theme::ICON_XS, theme::muted())),
             )

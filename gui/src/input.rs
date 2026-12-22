@@ -567,6 +567,22 @@ impl TextInput {
         }
     }
 
+    /// Where each link of the text starts in the window, top down, for the keys that walk them.
+    pub fn links_drawn(&self) -> Vec<(usize, Point<Pixels>)> {
+        let Some(bounds) = self.last_bounds.as_ref().filter(|_| self.area) else { return Vec::new() };
+        (self.links.iter().enumerate()).map(|(ix, (range, _))| (ix, bounds.origin + self.area_point(range.start))).collect()
+    }
+
+    /// The keyboard came to rest on link `ix`: says so as the pointer resting on it does, so its
+    /// preview shows. Gives the link's target.
+    pub fn key_link(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<String> {
+        let at = self.links_drawn().into_iter().find(|l| l.0 == ix)?.1;
+        let target = self.links.get(ix)?.1.clone();
+        self.hovered = Some(target.clone());
+        cx.emit(HoverLink(Some((target.clone(), point(at.x, at.y + self.last_line_height), at.y))));
+        Some(target)
+    }
+
     /// Forgets the link the pointer rested on, whose preview went with the text under it: the
     /// next move over a link shows it again.
     pub fn forget_hover(&mut self) {
@@ -2512,6 +2528,29 @@ mod tests {
         cx.simulate_click(point(px(20.), px(6.)), Default::default());
         assert_eq!(hovered.borrow().last(), Some(&None));
         assert_eq!(opened.get(), 1);
+    }
+
+    #[test]
+    fn the_keyboard_on_a_link_previews_it_as_the_pointer_does() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).prose();
+            field.show_styled("see a.png and b.png", vec![], vec![(4..9, "file:/p/a.png:1".into()), (14..19, "file:/p/b.png:1".into())], cx);
+            field
+        });
+        let hovered = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let seen = hovered.clone();
+            cx.subscribe(&field, move |_, h: &HoverLink, _| seen.borrow_mut().push(h.0.as_ref().map(|(t, _, _)| t.clone()))).detach();
+        });
+        cx.run_until_parked();
+        let (drawn, second) = cx.update(|_, cx| field.update(cx, |f, cx| (f.links_drawn(), f.key_link(1, cx))));
+        // Both links have a place, the second to the right of the first, and the second is said.
+        assert_eq!(drawn.len(), 2);
+        assert!(drawn[1].1.x > drawn[0].1.x);
+        assert_eq!(second.as_deref(), Some("file:/p/b.png:1"));
+        assert_eq!(*hovered.borrow(), [Some("file:/p/b.png:1".to_string())]);
+        assert_eq!(cx.update(|_, cx| field.update(cx, |f, cx| f.key_link(2, cx))), None);
     }
 
     #[test]

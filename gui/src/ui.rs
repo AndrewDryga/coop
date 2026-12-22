@@ -1402,6 +1402,8 @@ pub struct Shell {
     pub drawn_thumbs: RefCell<DrawnThumbs>,
     /// The file link the pointer rests on in a message. Its preview is drawn over the page.
     pub link_hover: Option<LinkHover>,
+    /// The link of a conversation Left and Right moved to: its reader, its place there and its target.
+    pub talk_link: Option<(gpui::EntityId, usize, String)>,
     /// The Quick Look window this app opened last, closed when the next one opens.
     quick_look: Option<std::process::Child>,
     pub diff: Option<Arc<Diff>>,
@@ -1497,6 +1499,11 @@ pub struct Shell {
     /// The pointer is on the alert at the foot of the window, which stays while it is, and
     /// whether its text was just copied.
     pub toast_held: bool,
+    /// The toast's own place in the Tab order, whether the keyboard is on one of its buttons,
+    /// and the words of the toast Tab has already gone to once.
+    pub toast_focus: gpui::FocusHandle,
+    pub toast_keyed: bool,
+    toast_tabbed: Option<String>,
     pub toast_copied: bool,
     /// The code block whose copy button shows a check for a moment: message and block.
     pub code_copied: Option<(usize, usize, usize)>,
@@ -1896,7 +1903,7 @@ impl Shell {
                     if this.toast.is_none() {
                         this.toast_held = false;
                     }
-                    if !this.toast_held && this.toast.as_ref().is_some_and(|t| t.lasts().is_some_and(|secs| now() - t.at > secs)) {
+                    if !this.toast_held && !this.toast_keyed && this.toast.as_ref().is_some_and(|t| t.lasts().is_some_and(|secs| now() - t.at > secs)) {
                         this.toast = None;
                     }
                     // The success that waited behind a failure shows for its whole time.
@@ -2265,6 +2272,9 @@ impl Shell {
             sections_n: Cell::new(0),
             question_used: Cell::new(0.0),
             toast_held: false,
+            toast_focus: cx.focus_handle(),
+            toast_keyed: false,
+            toast_tabbed: None,
             toast_copied: false,
             code_copied: None,
             toast_confirm: false,
@@ -2564,6 +2574,7 @@ impl Shell {
             thumbing: false,
             drawn_thumbs: RefCell::default(),
             link_hover: None,
+            talk_link: None,
             quick_look: None,
             diff: None,
             commit_body: String::new(),
@@ -2891,6 +2902,9 @@ impl Shell {
         if fresh {
             self.teach_keys(cx);
         }
+        if forward && self.toast_first(window, cx) {
+            return;
+        }
         self.move_focus(forward, window, cx);
         if let Some(at) = window.focused(cx).filter(crate::controls::guarded) {
             // Backward, the keyboard lands on such a button only from the Tab stop right after
@@ -2912,6 +2926,45 @@ impl Shell {
             }
         }
         crate::controls::reveal_focused(window, cx);
+    }
+
+    /// A toast with a button is the first Tab stop while it shows: the first Tab after it came
+    /// goes to its first button, once for each toast. False when Tab goes where it always does.
+    fn toast_first(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A button that acts, not the copy and close icons every failure has.
+        let Some(says) = self.toast.as_ref().filter(|t| t.fix.is_some() || t.open.is_some()).map(|t| t.text.to_string()) else {
+            self.toast_tabbed = None;
+            return false;
+        };
+        if self.toast_tabbed.as_ref() == Some(&says) || self.top_layer() || self.toast_focus.contains_focused(window, cx) {
+            return false;
+        }
+        self.toast_tabbed = Some(says);
+        let before = window.focused(cx);
+        window.focus(&self.toast_focus.clone(), cx);
+        window.focus_next(cx);
+        if self.toast_focus.contains_focused(window, cx) && !self.toast_focus.is_focused(window) {
+            cx.notify();
+            return true;
+        }
+        // A toast with no button: Tab goes on from where it was.
+        match before {
+            Some(back) => window.focus(&back, cx),
+            None => window.blur(cx),
+        }
+        false
+    }
+
+    /// Each frame: a toast stays while the keyboard is on one of its buttons, and for a moment
+    /// after it leaves, as it does under the pointer.
+    fn keep_toast_keyed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let keyed = self.toast.is_some() && self.toast_focus.contains_focused(window, cx);
+        if keyed != self.toast_keyed {
+            self.toast_keyed = keyed;
+            if let Some(toast) = self.toast.as_mut().filter(|_| !keyed) {
+                toast.at = toast.at.max(now() - toast.lasts().map_or(0.0, |secs| secs - 1.5));
+            }
+        }
     }
 
     /// Once per install, after three Tab presses in a row: the two keys Tab does not lead to.
@@ -3109,7 +3162,7 @@ impl Shell {
         if !(charts::still() || self.focus_rested()) || !crate::controls::keys_in_use() {
             return None;
         }
-        crate::controls::focused_tip(window)
+        crate::controls::focused_tip(window).or_else(|| crate::controls::row_tip(window))
     }
 
     /// Whether the keyboard has stayed on one control as long as the pointer rests for a tooltip.
@@ -12830,6 +12883,7 @@ impl Render for Shell {
         let _time = RenderTime(std::time::Instant::now());
         crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);
+        self.keep_toast_keyed(window, cx);
         if self.reply_asked.take() {
             self.reply_to_passage(window, cx);
         }
@@ -13248,7 +13302,7 @@ impl Render for Shell {
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 // Held still, it shows and goes without a fade.
-                let fade = if self.toast_held || charts::still() {
+                let fade = if self.toast_held || self.toast_keyed || charts::still() {
                     1.0
                 } else {
                     toast.lasts().map(|secs| ((secs as f32 - age) / 0.3).clamp(0.0, 1.0)).unwrap_or(1.0)
@@ -13272,6 +13326,7 @@ impl Render for Shell {
                     place.mb(px(-theme::SPACE_8 * (1. - shown))).left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
                         float_card()
                             .id("toast")
+                            .track_focus(&self.toast_focus)
                             .occlude()
                             // It stays while the pointer is on it, and for a moment after.
                             .on_hover(cx.listener(|this, over: &bool, _, cx| {

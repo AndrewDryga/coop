@@ -1357,6 +1357,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .px(px(theme::SPACE_12))
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_hover()))
+                    .map(|d| crate::controls::Carded::carded(d, format!("{name}\n{detail}")))
                     .tooltip({
                         let facts = Facts::titled(name.to_string()).line(vec![FactText::Quiet(detail.clone())]);
                         fact_tip(move || facts.clone())

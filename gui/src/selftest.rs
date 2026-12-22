@@ -5123,6 +5123,64 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, vec![]);
     }
+    // What the pointer shows, by keys. The row the arrows are on says its whole title once the
+    // keyboard has rested on it; a timeline row shows its bar's card; a toast with a button is
+    // the first Tab stop and stays while the keyboard is on it.
+    {
+        let was = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
+        let tip = |cx: &mut gpui::AsyncApp, group: model::TaskGroup| {
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.page = Page::Tasks;
+                shell.close_task(cx);
+                shell.scope = model::Scope { project: Some("atlas-api".into()), ..Default::default() };
+                shell.task_group = group;
+                shell.board_cursor = None;
+                shell.toast = None;
+                cx.notify();
+            });
+            send(cx, vec![]);
+            let _ = window.update(cx, |shell, window, cx| {
+                let list = shell.list_handle(crate::panels::List::Main).clone();
+                window.focus(&list, cx);
+                cx.notify();
+            });
+            send(cx, vec![]);
+            key(cx, "down");
+            let _ = window.update(cx, |shell, _, cx| (shell.rest(), cx.notify()));
+            send(cx, vec![]);
+            send(cx, vec![]);
+            window.update(cx, |shell, window, _| shell.focus_tip(window).map(|t| t.0.to_string())).ok().flatten()
+        };
+        let card = tip(cx, model::TaskGroup::State);
+        let bar = tip(cx, model::TaskGroup::Timeline);
+        let rows_ok = card.as_ref().is_some_and(|t| !t.is_empty()) && bar.as_ref().is_some_and(|t| t.contains('\n'));
+        check("the row the arrows rest on says its title, and a timeline row shows its bar's card", rows_ok);
+        if !rows_ok {
+            println!("      card {card:?} bar {bar:?}");
+        }
+        let _ = window.update(cx, |shell, window, cx| {
+            shell.board_cursor = None;
+            shell.task_group = model::TaskGroup::State;
+            window.blur(cx);
+            shell.say("Made the task", cx);
+            if let Some(toast) = shell.toast.as_mut() {
+                toast.open = Some(ui::Made::Task { project: "atlas-api".into(), id: "none".into() });
+            }
+        });
+        send(cx, vec![]);
+        key(cx, "tab");
+        send(cx, vec![]);
+        send(cx, vec![]);
+        let toast_ok = window.update(cx, |shell, window, cx| shell.toast.is_some() && shell.toast_focus.contains_focused(window, cx) && shell.toast_keyed).unwrap_or(false);
+        check("a toast with a button is the first Tab stop and is held while the keyboard is on it", toast_ok);
+        let _ = window.update(cx, |shell, window, cx| {
+            shell.toast = None;
+            (shell.page, shell.scope) = was;
+            window.blur(cx);
+            cx.notify();
+        });
+        send(cx, vec![]);
+    }
     // The timeline: queued tasks that wait on nothing start together, and a dependent after its dependency.
     // The simulation finishes the tasks queued ones wait on as it runs, so the check holds it still
     // and makes its own chain of three queued tasks, put back after.
@@ -6188,7 +6246,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.landing = None;
             let (project, task) = found.clone()?;
             let said = "A paragraph of the answer.\n\n".repeat(40);
-            let items = vec![acp::Item::You("Start".into()), acp::Item::Agent(said.clone()), acp::Item::You("More".into()), acp::Item::Agent(said)];
+            let linked = format!("{said}See [the notes](https://example.com/notes) and [the plan](https://example.com/plan).");
+            let items = vec![acp::Item::You("Start".into()), acp::Item::Agent(said.clone()), acp::Item::You("More".into()), acp::Item::Agent(linked)];
             shell.threads.insert((project.clone(), task.clone()), acp::Thread::shown(items, acp::State::Waiting));
             shell.open_task(&project, &task, cx);
             let stop = shell.scroll_stop("task-body", cx);
@@ -6202,6 +6261,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         key(cx, "end");
         send(cx, Vec::new());
         let ended = body_y(cx);
+        // Left goes to the last link in view and shows its preview; a scroll takes it away.
+        send(cx, Vec::new());
+        key(cx, "left");
+        send(cx, Vec::new());
+        let linked = window.update(cx, |s, _, _| s.talk_link.as_ref().map(|l| l.2.clone())).ok().flatten();
+        key(cx, "left");
+        send(cx, Vec::new());
+        let before = window.update(cx, |s, _, _| s.talk_link.as_ref().map(|l| l.2.clone())).ok().flatten();
+        let links_ok = linked.as_ref().is_some_and(|t| t.contains("plan")) && before.as_ref().is_some_and(|t| t.contains("notes"));
+        check("Left and Right on a conversation go from link to link", links_ok);
+        if !links_ok {
+            println!("      linked {linked:?} before {before:?}");
+        }
         key(cx, "pageup");
         let paged = body_y(cx);
         key(cx, "enter");

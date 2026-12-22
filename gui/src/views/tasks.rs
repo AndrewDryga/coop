@@ -794,6 +794,7 @@ fn talk_keys(area: gpui::Stateful<Div>, shell: &Shell, cx: &mut Context<Shell>) 
                 return cx.propagate();
             }
             let at = this.scroll("task-body");
+            this.talk_link = None;
             at.step(step, window.line_height());
             let (now, max) = (f32::from(at.handle.offset().y), f32::from(at.handle.max_offset().y));
             this.thread_follow.set(step == Step::Last || now <= -max + 24.0);
@@ -813,7 +814,20 @@ fn talk_keys(area: gpui::Stateful<Div>, shell: &Shell, cx: &mut Context<Shell>) 
         .on_action(cx.listener(move |this, _: &crate::StepPageDown, window, cx| page_down(this, window, cx)))
         .on_action(cx.listener(move |this, _: &crate::StepFirst, window, cx| first(this, window, cx)))
         .on_action(cx.listener(move |this, _: &crate::StepLast, window, cx| last(this, window, cx)))
+        .on_action(cx.listener({
+            let stop = stop.clone();
+            move |this, _: &crate::StepLeft, window, cx| talk_link_step(this, &stop, -1, window, cx)
+        }))
+        .on_action(cx.listener({
+            let stop = stop.clone();
+            move |this, _: &crate::StepRight, window, cx| talk_link_step(this, &stop, 1, window, cx)
+        }))
         .on_action(cx.listener(move |this, _: &crate::OpenStep, window, cx| {
+            // Return on the link Left or Right moved to opens it, while the link is still in view.
+            let links = talk_links(this, cx);
+            if let Some((_, _, target)) = this.talk_link.take().filter(|(field, ix, _)| back.is_focused(window) && links.iter().any(|l| l.1.entity_id() == *field && l.2 == *ix)) {
+                return this.open_link(&target, cx);
+            }
             let view = this.scroll("task-body").handle.bounds();
             let texts: Vec<(f32, f32, gpui::FocusHandle)> = this
                 .readers
@@ -832,6 +846,37 @@ fn talk_keys(area: gpui::Stateful<Div>, shell: &Shell, cx: &mut Context<Shell>) 
             window.focus(&texts[caret].2, cx);
             cx.notify();
         }))
+}
+
+/// Left (`by` -1) or Right (1) on a conversation: the keyboard goes to the link before or after
+/// among the links in view, top down, and the link's preview shows as under the pointer. With
+/// none chosen, Right starts at the first and Left at the last.
+fn talk_link_step(this: &mut Shell, stop: &gpui::FocusHandle, by: isize, window: &mut Window, cx: &mut Context<Shell>) {
+    if !stop.is_focused(window) || this.run_menu.is_some() {
+        return cx.propagate();
+    }
+    let mut links = talk_links(this, cx);
+    // A link scrolled out of view is no longer the one chosen.
+    let at = this.talk_link.as_ref().and_then(|(field, ix, _)| links.iter().position(|l| l.1.entity_id() == *field && l.2 == *ix));
+    let Some(to) = crate::panels::row_step(at, by, links.len()) else { return };
+    let (_, field, ix) = links.swap_remove(to);
+    this.talk_link = field.update(cx, |f, cx| f.key_link(ix, cx)).map(|target| (field.entity_id(), ix, target));
+    cx.notify();
+}
+
+/// The links of a task's panel that are in view, top down and left to right.
+fn talk_links(this: &Shell, cx: &Context<Shell>) -> Vec<(gpui::Point<gpui::Pixels>, gpui::Entity<crate::input::TextInput>, usize)> {
+    let view = this.scroll("task-body").handle.bounds();
+    let mut links = Vec::new();
+    for (field, _) in this.readers.borrow().values() {
+        for (ix, at) in field.read(cx).links_drawn() {
+            if at.y >= view.top() && at.y < view.bottom() {
+                links.push((at, field.clone(), ix));
+            }
+        }
+    }
+    links.sort_by(|a, b| a.0.y.partial_cmp(&b.0.y).unwrap_or(std::cmp::Ordering::Equal).then(a.0.x.partial_cmp(&b.0.x).unwrap_or(std::cmp::Ordering::Equal)));
+    links
 }
 
 /// Which of the texts drawn from `.0` down to `.1` Return enters in a view from `top` to
@@ -3249,7 +3294,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
                             div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).bg(theme::white(0.02))).into_any_element() // wash: the faint ground of a dragged card's place
                         } else {
-                            crate::controls::ring_row(it, &ring).into_any_element()
+                            // The keyboard's tooltip: the whole title and the exact time it changed.
+                            crate::controls::ring_row_says(it, &ring, format!("card-says {}/{}", p.name, t.id), || match t.more.changed {
+                                Some(at) => format!("{}\nChanged · {}", t.title, fmt_when(at)),
+                                None => t.title.clone(),
+                            })
+                            .into_any_element()
                         }
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {

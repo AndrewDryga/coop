@@ -683,7 +683,8 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                     details.rows.push(Fact::Rule);
                     details = details.line(vec![FactText::Quiet("Opens this site to review and allow it".into())]);
                 }
-                d.tooltip(fact_tip(move || details.clone()))
+                let lines = details.lines().join("\n");
+                crate::controls::Carded::detailed(d.tooltip(fact_tip(move || details.clone())), lines)
             }
         })
         .on_click(cx.listener(move |this, _, _, cx| {

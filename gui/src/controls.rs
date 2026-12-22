@@ -917,6 +917,52 @@ fn shown_on_focus(mut base: Stateful<Div>, kind: &'static str, name: Option<&'st
     placed(base.key_context(context), place)
 }
 
+thread_local! {
+    /// What the list row the arrows are on says, and the key of where it was drawn.
+    static ROW_TIP: std::cell::RefCell<Option<(SharedString, SharedString)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `ring_row` for a row with more to say than it shows: its full title, the exact time behind an
+/// "ago" label, or the lines of its hover card. The window shows `says` under the row once the
+/// keyboard has rested on it, as the pointer's tooltip does. Lines of text draw as a card.
+pub fn ring_row_says<E: ParentElement + Styled>(row: E, mark: &RowMark, key: impl Into<SharedString>, says: impl FnOnce() -> String) -> E {
+    if !mark.ring {
+        return row;
+    }
+    let key = key.into();
+    ROW_TIP.with_borrow_mut(|tip| *tip = Some((says().into(), key.clone())));
+    placed(row.shadow(focus_ring()), key)
+}
+
+/// What the row the arrows are on says and where it is, while its list has the keyboard.
+pub fn row_tip(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {
+    if !window.last_input_was_keyboard() {
+        return None;
+    }
+    window.context_stack().last().filter(|c| c.contains("List"))?;
+    let (says, key) = ROW_TIP.with_borrow(|tip| tip.clone())?;
+    let at = PLACES.with_borrow(|m| m.get(&key).map(|(bounds, _)| *bounds))?;
+    Some((says, at))
+}
+
+/// Hover cards for the keyboard.
+pub trait Carded {
+    /// A control whose hover card shows while the keyboard is on it: `lines` are the card's.
+    fn detailed(self, lines: impl Into<SharedString>) -> Self;
+    /// A label with a hover card becomes a Tab stop, so its card can be read without the pointer.
+    fn carded(self, lines: impl Into<SharedString>) -> Self;
+}
+
+impl Carded for Stateful<Div> {
+    fn detailed(self, lines: impl Into<SharedString>) -> Self {
+        if keys_in_use() { shown_on_focus(self, "Detail", None, lines.into()) } else { self }
+    }
+
+    fn carded(self, lines: impl Into<SharedString>) -> Self {
+        self.tab_index(0).ringed(|s| s.shadow(focus_ring())).detailed(lines)
+    }
+}
+
 /// The reason of the control that cannot be pressed and has the keyboard, or the detail of a
 /// `detailed` one, and where it was drawn: shown only while the keyboard moved the focus there.
 pub fn focused_why(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {

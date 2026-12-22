@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: more of what the pointer shows is there for the keyboard. The row the arrows rest on says its whole title and when it changed, a timeline row shows its bar's card, and a blocked try, a setup hint and a Network figure show their cards while the keyboard is on them. On a conversation, Left and Right go from link to link with the file preview and Return opens the link. A toast with a button is the next Tab stop and stays while the keyboard is on it.
 - Desktop: the Tasks timeline works from the keyboard. Up and Down move a ring over its rows, Return opens the task, Space and Shift-Space select rows, Option-Up and Option-Down move a queued task in its queue, and Control-Return opens the row's menu, where a queued task can be run in one of the project's forks or in a new fork.
 - Desktop: the blocked activity bars and the Secrets page's use chart are one Tab stop each. Left and Right go from bar to bar and show the bar's card; Return on an activity bar shows only its tries.
 - Desktop: a task's panel with a conversation is one Tab stop. Up, Down, Page Up, Page Down, Home and End scroll it, Return puts the caret in the message nearest the middle, and Escape comes back.

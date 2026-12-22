@@ -1286,7 +1286,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             if matches!(it.kind, Kind::Plan { .. }) {
                 shell.timeline_queue.borrow_mut().push((p.name.clone(), t.id.clone(), t.title.clone(), i));
             }
-            crate::controls::ring_row(action(("timeline-row", i)), &ring)
+            // The keyboard's card is the bar's: the task's state, its dates and its agent.
+            crate::controls::ring_row_says(action(("timeline-row", i)), &ring, format!("timeline-says {i}"), || span_says.lines().join("\n"))
                 .relative()
                 .children(menu.map(|menu| gpui::deferred(menu).with_priority(2)))
                 .h(px(ROW))
