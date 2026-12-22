@@ -253,6 +253,58 @@ impl Shell {
         }
     }
 
+    /// Reads the modifiers for the dictation key, Option alone. See `OptionKey`.
+    pub(crate) fn voice_key_poll(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let m = window.modifiers();
+        let ask = if window.is_window_active() {
+            self.voice_key.read(m.alt, m.control || m.shift || m.platform || m.function, self.voice.is_some(), crate::model::now())
+        } else {
+            self.voice_key.spoil()
+        };
+        self.voice_ask(ask, window, cx);
+    }
+
+    /// A key or a mouse press while Option is down: that Option is not for dictation.
+    pub(crate) fn voice_key_spoil(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let ask = self.voice_key.spoil();
+        self.voice_ask(ask, window, cx);
+    }
+
+    fn voice_ask(&mut self, ask: Ask, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        match ask {
+            Ask::Nothing => {}
+            Ask::Stop => self.voice_stop(cx),
+            Ask::Start => {
+                if self.voice_fake.is_none() && !native::possible() {
+                    return;
+                }
+                if let Some(slot) = self.voice_slot_now(window, cx) {
+                    self.voice_start(slot, cx);
+                }
+            }
+        }
+    }
+
+    /// Where the dictation key types: the field with the keyboard when it takes dictation, else
+    /// the open conversation's message box, which then gets the keyboard.
+    fn voice_slot_now(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> Option<u8> {
+        let focused = |this: &Self, slot: u8, window: &gpui::Window, cx: &gpui::App| {
+            this.voice_target(slot).is_some_and(|(field, _)| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
+        };
+        if let Some(slot) = (0..=12u8).find(|slot| focused(self, *slot, window, cx)) {
+            return Some(slot);
+        }
+        // Typing somewhere dictation does not go, such as a secret's value: nothing starts.
+        if crate::input::typing(window) {
+            return None;
+        }
+        let slot = [1u8, 2, 0].into_iter().find(|slot| self.voice_target(*slot).is_some())?;
+        let (field, _) = self.voice_target(slot)?;
+        let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
+        window.focus(&handle, cx);
+        Some(slot)
+    }
+
     /// Starts dictating into a slot's message. The Mac asks for the microphone and for speech
     /// recognition here, the first time, and nowhere earlier.
     pub fn voice_start(&mut self, slot: u8, cx: &mut Context<Self>) {
@@ -519,7 +571,7 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
             let from = if voice.mic.is_empty() { "the microphone".to_string() } else { voice.mic.clone() };
             let says = match voice.stage {
                 Stage::Starting => "Starting the microphone…".to_string(),
-                Stage::Listening => format!("Stops listening to {from} and keeps the words it typed. Escape takes them out again."),
+                Stage::Listening => format!("Stops listening to {from} and keeps the words it typed. Escape takes them out again.\u{a0}\u{a0}⌥"),
                 Stage::Finishing => "Finishing the last words…".to_string(),
             };
             row.child(
@@ -563,7 +615,7 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                         mic.hover(|s| s.bg(theme::wash_hover()))
                             .when(open, |d| d.bg(theme::wash_control_hover()))
                             .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
-                            .tipped("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone.")
+                            .tipped("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone.\u{a0}\u{a0}⌥ ⌥ or hold ⌥")
                             .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -583,6 +635,86 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
             )
         }
     })
+}
+
+/// How short a press of Option is a tap, how close two taps are a double tap, and how long
+/// Option is held alone before it is push-to-talk, in seconds.
+const TAP: f64 = 0.3;
+const PAIR: f64 = 0.45;
+const HOLD: f64 = 0.4;
+
+/// What the Option key asks of dictation.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ask {
+    Nothing,
+    Start,
+    Stop,
+}
+
+/// Option alone as the dictation key: two taps start it, one tap stops it, and holding it talks
+/// until it is let go. Any other key, modifier or mouse press while it is down makes that press
+/// an ordinary Option, so Option-arrow and Option-click never dictate.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct OptionKey {
+    down: Option<f64>,
+    spoiled: bool,
+    tapped: Option<f64>,
+    holding: bool,
+}
+
+impl OptionKey {
+    /// The modifiers as they are at `now`: `alt` is down, `others` says another modifier is, and
+    /// `listening` that a dictation runs.
+    pub fn read(&mut self, alt: bool, others: bool, listening: bool, now: f64) -> Ask {
+        if alt && others {
+            return self.spoil();
+        }
+        if alt {
+            let since = *self.down.get_or_insert(now);
+            if !self.spoiled && !self.holding && !listening && now - since >= HOLD {
+                self.holding = true;
+                self.tapped = None;
+                return Ask::Start;
+            }
+            return Ask::Nothing;
+        }
+        let Some(since) = self.down.take() else { return Ask::Nothing };
+        let spoiled = std::mem::take(&mut self.spoiled);
+        if std::mem::take(&mut self.holding) {
+            return Ask::Stop;
+        }
+        if spoiled {
+            self.tapped = None;
+            return Ask::Nothing;
+        }
+        if listening {
+            self.tapped = None;
+            return Ask::Stop;
+        }
+        if now - since < TAP {
+            if self.tapped.take().is_some_and(|at| now - at <= PAIR) {
+                return Ask::Start;
+            }
+            self.tapped = Some(now);
+        }
+        Ask::Nothing
+    }
+
+    /// A key or a mouse press, or the window going behind another: this press of Option is not
+    /// for dictation, and a push-to-talk under way ends.
+    pub fn spoil(&mut self) -> Ask {
+        self.tapped = None;
+        if self.down.is_some() {
+            self.spoiled = true;
+        }
+        if std::mem::take(&mut self.holding) { Ask::Stop } else { Ask::Nothing }
+    }
+
+    /// Whether Option is down in a press that may still become push-to-talk, or is one: the
+    /// window asks the modifiers again soon.
+    pub fn waits(&self) -> bool {
+        self.down.is_some() && !self.spoiled
+    }
 }
 
 /// What was said so far, from a recognizer that starts its transcript over after each pause: the
@@ -1217,5 +1349,60 @@ mod device_tests {
         let instead = super::native::in_place_of_default(&mics);
         println!("lid closed: {}", super::native::lid_closed());
         println!("in place of the default: {:?}", instead.and_then(|id| mics.iter().find(|m| m.0 == id).map(|m| m.1.clone())));
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::{Ask, OptionKey};
+
+    #[test]
+    fn two_taps_start_one_tap_stops_and_a_hold_talks_until_released() {
+        let mut k = OptionKey::default();
+        // One tap alone does nothing.
+        assert_eq!(k.read(true, false, false, 0.00), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 0.10), Ask::Nothing);
+        // A second soon after starts.
+        assert_eq!(k.read(true, false, false, 0.25), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 0.35), Ask::Start);
+        // While it listens one tap stops.
+        assert_eq!(k.read(true, false, true, 2.00), Ask::Nothing);
+        assert_eq!(k.read(false, false, true, 2.10), Ask::Stop);
+        // Two taps far apart are two single taps.
+        assert_eq!(k.read(true, false, false, 5.0), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 5.1), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 6.0), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 6.1), Ask::Nothing);
+        // Held alone it talks, and letting go stops.
+        let mut k = OptionKey::default();
+        assert_eq!(k.read(true, false, false, 10.0), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 10.5), Ask::Start);
+        assert_eq!(k.read(true, false, true, 11.0), Ask::Nothing);
+        assert_eq!(k.read(false, false, true, 12.0), Ask::Stop);
+    }
+
+    #[test]
+    fn option_with_a_key_a_click_or_another_modifier_never_dictates() {
+        // Option-arrow: the key spoils the press, however long Option stays down.
+        let mut k = OptionKey::default();
+        assert_eq!(k.read(true, false, false, 0.0), Ask::Nothing);
+        assert_eq!(k.spoil(), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 1.0), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 1.1), Ask::Nothing);
+        // A tap after it is a first tap, not the second of a pair.
+        assert_eq!(k.read(true, false, false, 1.2), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 1.3), Ask::Nothing);
+        // Option with Command is no tap.
+        let mut k = OptionKey::default();
+        assert_eq!(k.read(true, true, false, 0.0), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 0.1), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 0.2), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 0.3), Ask::Nothing);
+        // A key during push-to-talk ends it.
+        let mut k = OptionKey::default();
+        k.read(true, false, false, 0.0);
+        assert_eq!(k.read(true, false, false, 0.5), Ask::Start);
+        assert_eq!(k.spoil(), Ask::Stop);
+        assert_eq!(k.read(false, false, false, 0.9), Ask::Nothing);
     }
 }

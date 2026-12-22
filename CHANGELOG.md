@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: Option alone is the dictation key. Two taps start dictation in the text box that has the keyboard, or in the open conversation's message box; one tap stops it. Holding Option talks until you let go. Option with any other key, modifier or click stays an ordinary Option.
 - Desktop: an agent that takes over a conversation is told which target it runs as, so it no longer repeats an earlier model's name as its own. The Speed choice is hidden for a server such as OpenRouter. An empty list with the keyboard on it shows a thin frame inside its empty card, where the ring around the whole page was cut by the window's edge.
 - Desktop: on the Tasks timeline, Left and Right on the row the arrows are on step over the parts of its bar (each state, wait and stage) and show that part's card. Past the last part the bar's own card shows again.
 - Desktop: the effort menu lists the levels the open session's model takes and marks the one in use, so it no longer offers a level the model refuses.

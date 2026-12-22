@@ -1229,9 +1229,10 @@ fn main() {
                     loop {
                         let Ok(wait) = window.update(cx, |shell, window, cx| {
                             shell.guide_poll(window, cx);
+                            shell.voice_key_poll(window, cx);
                             if !window.is_window_active() {
                                 500
-                            } else if shell.guide.waits() || shell.guide.up() {
+                            } else if shell.guide.waits() || shell.guide.up() || shell.voice_key.waits() {
                                 30
                             } else {
                                 120

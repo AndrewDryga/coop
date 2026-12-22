@@ -1137,6 +1137,8 @@ pub struct Shell {
     panel_was: Cell<[Option<Bounds<Pixels>>; 4]>,
     /// The hold of Control that shows the guide to the page's keys.
     pub(crate) guide: crate::guide::Hold,
+    /// Option alone as the dictation key.
+    pub(crate) voice_key: crate::voice::OptionKey,
     /// The guide stays up with no key held: for a picture of it.
     pub guide_latched: bool,
     /// The focus handles of the lists that are one Tab stop each: the sidebar's pages, its
@@ -2405,6 +2407,7 @@ impl Shell {
             panel_at: Default::default(),
             panel_was: Default::default(),
             guide: Default::default(),
+            voice_key: Default::default(),
             guide_latched: false,
             // A handle the app tracks on an element is a Tab stop only when the handle says so.
             list_focus: [(); 3].map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
@@ -13127,7 +13130,12 @@ impl Render for Shell {
             .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
             // A mouse press closes the held guide and goes on to the control under it.
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.guide_close(cx)))
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                this.guide_close(cx);
+                this.voice_key_spoil(window, cx);
+            }))
+            // keys: Option alone is the dictation key, read as it goes down and up
+            .on_modifiers_changed(cx.listener(|this, _, window, cx| this.voice_key_poll(window, cx)))
             // The Up key coming back up ends a held Up: the press after it is a fresh one.
             .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
                 if e.keystroke.key == "up" {
@@ -13142,6 +13150,7 @@ impl Render for Shell {
                 }
             }))
             .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
+                this.voice_key_spoil(window, cx);
                 if matches!(e.keystroke.key.as_str(), "enter" | "space") {
                     this.key_held = e.is_held;
                 }
