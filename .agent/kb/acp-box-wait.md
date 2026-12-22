@@ -3,7 +3,7 @@ name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
 sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-18
+updated: 2026-12-21
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -207,7 +207,7 @@ child ending by itself. The proxy decides that in its run loop, not in `spawnBox
 because it stops a child as soon as its stdout ends, so "exited before stop was called" races: not a
 switch, a move, a reload or a shutdown, and it never answered initialize or lived under
 `ChildStartWindow`. `RunOpts.ChildFailed` then reaches `acpBoxWait.childFailed` before the next spawn,
-so that spawn holds prompts. Only `poll` starts a retry, when the stamp changes or every 30 s, so a spawn's
+so that spawn holds prompts. Only `poll` starts a retry, when the stamp changes (which now includes the secret store's time and size) or after `retryDue`: 30 s after the first failure, doubled after each failure in a row up to `acpBoxWaitRetryMax` (8 min; `confirmStart` resets the count), so a spawn's
 own question cannot make a tight loop; only a real box that answered and outlived the window ends it
 (`confirmStart`), and until then the warm pool stays shut (`waitingNow`) and threads hear nothing new.
 A parked box a switch took (`Child.Warm`) that ends by itself is not one of these: it started long

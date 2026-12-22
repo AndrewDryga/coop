@@ -2250,3 +2250,39 @@ func TestACPChildrenStayOnSelectedEngine(t *testing.T) {
 		}
 	}
 }
+
+// A box that keeps failing to start is tried again after 30 seconds, then after twice as long each
+// time, so a session whose box cannot start does not start and stop one every half minute for hours.
+// A change a person makes does not wait for that.
+func TestBoxWaitSpacesOutRetriesOfABoxThatKeepsFailing(t *testing.T) {
+	h := newBoxWaitHarness(t)
+	_ = h.w.refresh(t.Context())
+	retried := func() bool {
+		h.w.mu.Lock()
+		defer h.w.mu.Unlock()
+		return h.w.retrying
+	}
+	h.w.childFailed(acpproxy.ChildExited)
+	h.set(func() { h.clock = h.clock.Add(acpBoxWaitRecheck) })
+	h.w.poll()
+	if !retried() {
+		t.Fatal("the first failure was not tried again after the recheck")
+	}
+	h.w.childFailed(acpproxy.ChildExited)
+	h.set(func() { h.clock = h.clock.Add(acpBoxWaitRecheck) })
+	h.w.poll()
+	if retried() {
+		t.Fatal("the second failure in a row was tried again after only one recheck")
+	}
+	h.set(func() { h.clock = h.clock.Add(acpBoxWaitRecheck) })
+	h.w.poll()
+	if !retried() {
+		t.Fatal("the second failure was not tried again after two rechecks")
+	}
+	h.w.childFailed(acpproxy.ChildExited)
+	h.set(func() { h.sign = "a secret was saved" })
+	h.w.poll()
+	if !retried() {
+		t.Fatal("a change did not bring the retry forward")
+	}
+}

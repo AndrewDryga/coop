@@ -28,6 +28,10 @@ const (
 	// acpBoxWaitRecheck is how often a waiting session asks the whole question anyway. Undoing an edit
 	// to a copied file leaves no cheaper sign, and the question costs a large project about a second.
 	acpBoxWaitRecheck = 30 * time.Second
+	// acpBoxWaitRetryMax is the longest a session waits before it tries a real box again after one
+	// could not start. Each failure in a row doubles the wait from acpBoxWaitRecheck: every try starts
+	// and stops a box, and one that fails the same way for an hour should not do that 120 times.
+	acpBoxWaitRetryMax = 8 * time.Minute
 	// acpBoxWaitFresh is how old an answer a spawn may use, so a session that just asked does not
 	// read the project's build files again to start its first box.
 	acpBoxWaitFresh = 2 * time.Second
@@ -147,6 +151,8 @@ type acpBoxWait struct {
 	failed       bool                  // the rebuild failed: what it could not do needs a person
 	startFailed  bool                  // a real box could not start, and none has run since
 	failedHow    acpproxy.ChildFailure // how the last one failed
+	failures     int                   // real boxes that could not start in a row
+	failedAt     time.Time             // when the last one failed
 	retrying     bool                  // a real box is being tried again; startFailed clears once it keeps running
 	retriedAt    time.Time             // when that started
 	moving       bool                  // real boxes can start, and the session's own has not answered yet
@@ -193,7 +199,10 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			build.Ctx, build.Quiet, build.Stderr = ctx, true, os.Stderr // stdout is the editor's wire
 			return box.RebuildApprovedProject(a.cfg, a.rt, build, dfRel)
 		},
-		stamp: func() string { return box.EditorBoxStamp(a.rt, a.currentACPCapture(), spec) },
+		// A secret saved meanwhile is what a box that could not start may have waited for.
+		stamp: func() string {
+			return box.EditorBoxStamp(a.rt, a.currentACPCapture(), spec) + " " + box.SecretStoreStamp(a.cfg)
+		},
 		prepareBuild: func(ctx context.Context) (acpPreparedBuild, error) {
 			return box.PrepareFilteredProjectBuild(ctx, a.cfg, spec)
 		},
@@ -273,6 +282,7 @@ func (w *acpBoxWait) childFailed(how acpproxy.ChildFailure) {
 	w.mu.Lock()
 	first := !w.startFailed || w.failedHow != how
 	w.startFailed, w.failedHow, w.retrying, w.moving, w.checked = true, how, false, false, w.now() // confirmStart opens the pool now
+	w.failures, w.failedAt = w.failures+1, w.checked
 	text := w.said
 	if w.blocked == nil {
 		text = acpBoxFailedText(how)
@@ -337,6 +347,19 @@ func (w *acpBoxWait) retryFailedStart() {
 	}
 }
 
+// retryDue reports whether a box that could not start has waited its turn: 30 seconds after the first
+// failure, twice as long after each one that follows, and never longer than acpBoxWaitRetryMax. A
+// change to the project's files, its approval or the saved secrets does not wait for it.
+func (w *acpBoxWait) retryDue() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	wait := acpBoxWaitRecheck
+	for i := 1; i < w.failures && wait < acpBoxWaitRetryMax; i++ {
+		wait *= 2
+	}
+	return w.now().Sub(w.failedAt) >= min(wait, acpBoxWaitRetryMax)
+}
+
 // confirmStart ends a failed start once the box being tried again has answered and outlived the window
 // in which an exit would still count as failing to start.
 func (w *acpBoxWait) confirmStart() {
@@ -351,7 +374,7 @@ func (w *acpBoxWait) confirmStart() {
 		w.mu.Unlock()
 		return
 	}
-	w.startFailed, w.retrying = false, false
+	w.startFailed, w.retrying, w.failures = false, false, 0
 	said := w.said
 	w.said = ""
 	w.mu.Unlock()
@@ -662,11 +685,14 @@ func (w *acpBoxWait) poll() {
 	w.mu.Lock()
 	waiting, building, seen, checked := w.blocked != nil || w.startFailed && !w.retrying, w.building, w.seen, w.checked
 	w.mu.Unlock()
-	if waiting && !building && (w.stamp() != seen || w.now().Sub(checked) >= acpBoxWaitRecheck) {
+	changed := w.stamp() != seen
+	if waiting && !building && (changed || w.now().Sub(checked) >= acpBoxWaitRecheck) {
 		if err := w.refresh(w.ctx); err != nil && w.ctx.Err() == nil {
 			acpproxy.Trace("box wait: could not look: %v", err)
 		}
-		w.retryFailedStart()
+		if changed || w.retryDue() {
+			w.retryFailedStart()
+		}
 	}
 	w.confirmStart()
 	w.confirmMove()

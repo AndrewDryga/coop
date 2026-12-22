@@ -57,6 +57,16 @@ type SecretSummary struct {
 
 func secretStorePath(cfg *config.Config) string { return filepath.Join(cfg.BoxHome, secretStoreFile) }
 
+// SecretStoreStamp changes when the saved secrets do: the store's time and size, or "-" with none.
+// It tells a waiting session to look again and carries nothing of what the store holds.
+func SecretStoreStamp(cfg *config.Config) string {
+	info, err := os.Stat(secretStorePath(cfg))
+	if err != nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d/%d", info.ModTime().UnixNano(), info.Size())
+}
+
 // SaveSecret saves or replaces one secret and the hosts it may be sent to. It reports whether a
 // secret by that name was replaced.
 func SaveSecret(cfg *config.Config, name string, hosts []string, value []byte) (replaced bool, err error) {
