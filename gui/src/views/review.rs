@@ -6656,7 +6656,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .scrolled(&shell.scroll("landing")),
                 ),
         )
-        .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(hidden, |d| d.child(outside_search(&raw))).child(detail))
+        .child(shell.panel_root(crate::panels::Panel::Detail, div().flex_1().min_w_0().h_full().flex().flex_col(), window, cx).when(hidden, |d| d.child(outside_search(&raw))).child(detail))
         .into_any_element()
 }
 

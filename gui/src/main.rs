@@ -24,6 +24,7 @@ mod markdown;
 mod model;
 mod net_rule;
 mod onboard;
+mod panels;
 mod pieces;
 mod probes;
 mod queue;
@@ -57,6 +58,8 @@ actions!(
     coop_gui,
     [
         FocusNext,
+        NextPanel,
+        PreviousPanel,
         ToggleList,
         FocusPrevious,
         AskAgent,
@@ -175,6 +178,8 @@ fn window_keys() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
+        KeyBinding::new("ctrl-tab", NextPanel, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousPanel, None),
         KeyBinding::new("cmd-,", Settings, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
@@ -288,6 +293,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                     ],
                 ),
                 row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
+                row("The next or previous part of the window", vec![Box::new(NextPanel), Box::new(PreviousPanel)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
                 row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
                 row("Super Agent", vec![Box::new(AskAgent)]),
@@ -455,7 +461,9 @@ mod key_tests {
             let cmd = binding.keystrokes().iter().all(|k| k.modifiers().platform);
             // Control with a digit types nothing in a text field and is no editing key there.
             let page = binding.keystrokes().iter().all(|k| k.modifiers().control && k.key().len() == 1 && k.key().as_bytes()[0].is_ascii_digit());
-            assert!(cmd || page || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
+            // Control-Tab moves between the window's panels: a text field has no use for it either.
+            let panel = binding.keystrokes().iter().all(|k| k.modifiers().control && k.key() == "tab");
+            assert!(cmd || page || panel || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
         }
         let all: Vec<KeyBinding> = window_keys().into_iter().chain(input::keys()).collect();
         for key in ["cmd-n", "cmd-shift-n", "cmd-r", "cmd-f", "cmd-m", "cmd-/", "cmd-enter", "cmd-w"] {
@@ -467,6 +475,8 @@ mod key_tests {
 fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &FocusNext, cx| with_window(cx, |shell, window, cx| shell.tab(true, window, cx)));
     cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |shell, window, cx| shell.tab(false, window, cx)));
+    cx.on_action(|_: &NextPanel, cx| with_window(cx, |shell, window, cx| shell.step_panel(true, window, cx)));
+    cx.on_action(|_: &PreviousPanel, cx| with_window(cx, |shell, window, cx| shell.step_panel(false, window, cx)));
     cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());
     // What is open closes first: a sheet, a menu, a panel, then the tab below. The window last.
@@ -610,6 +620,9 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             MenuItem::action("Super Agent", AskAgent),
             MenuItem::action("Go to…", QuickSwitch),
             MenuItem::action("Next Need", NextNeed),
+            MenuItem::separator(),
+            MenuItem::action("Next Panel", NextPanel),
+            MenuItem::action("Previous Panel", PreviousPanel),
             MenuItem::separator(),
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),
@@ -2940,7 +2953,7 @@ fn main() {
                 if mode == Mode::Demo && kind == "key" {
                     let keys = [
                         "tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-p", "cmd-r",
-                        "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down",
+                        "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down", "ctrl-tab", "ctrl-shift-tab",
                     ];
                     let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
                     let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };

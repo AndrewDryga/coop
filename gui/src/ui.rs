@@ -27,6 +27,7 @@ pub use crate::theme::Typeset;
 use crate::demo;
 use crate::live;
 use crate::model::*;
+use crate::panels::Panel;
 use crate::theme::{self, DISPLAY, MONO, SANS, alpha, tnum};
 use crate::views;
 
@@ -1044,6 +1045,16 @@ pub struct Shell {
     pub(crate) step_reveal: Rc<Cell<bool>>,
     /// The sidebar after a click in it: Up and Down step through its scopes, not the page's rows.
     pub rail_focus: gpui::FocusHandle,
+    /// The panel that had the keyboard last, for when nothing is focused.
+    pub panel: Panel,
+    /// The page's, the detail's and the drawer's own focus handles, tracked on each one's root:
+    /// they tell which panel the focused control is in, and take the keyboard when the panel
+    /// has no control to give it to. The sidebar's is `rail_focus`.
+    panel_focus: [gpui::FocusHandle; 3],
+    /// The control that last had the keyboard in each panel: Control-Tab comes back to it.
+    panel_last: [Option<gpui::FocusHandle>; 4],
+    /// The panels this frame drew.
+    panels_shown: Cell<[bool; 4]>,
     pub open_needs: HashSet<String>,
     /// Needs newer than this are unread until the person opens them: a small dot on the row's
     /// icon. A live window starts it at the last input of its previous run; None marks none.
@@ -2212,6 +2223,10 @@ impl Shell {
             steps: RefCell::default(),
             step_reveal: Rc::default(),
             rail_focus: cx.focus_handle(),
+            panel: Panel::Page,
+            panel_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            panel_last: Default::default(),
+            panels_shown: Cell::new([false; 4]),
             open_needs: HashSet::new(),
             unread_after: None,
             needs_seen: HashSet::new(),
@@ -2679,6 +2694,88 @@ impl Shell {
     pub fn tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.move_focus(forward, window, cx);
         crate::controls::reveal_focused(window, cx);
+    }
+
+    /// A panel's own focus handle.
+    pub(crate) fn panel_handle(&self, panel: Panel) -> &gpui::FocusHandle {
+        match panel {
+            Panel::Sidebar => &self.rail_focus,
+            other => &self.panel_focus[other.ix() - 1],
+        }
+    }
+
+    /// Whether a menu, a sheet, a card, the viewer or a covering panel has the keyboard: the
+    /// panels then have none of it.
+    pub(crate) fn top_layer(&self) -> bool {
+        self.run_menu.is_some() || self.auto_review_open || self.sheet.is_some() || self.net_modal.get() || self.lightbox.is_some() || self.confirm_was_open != (false, false, false, false, false, false, false, false)
+    }
+
+    /// The panel that has the keyboard: the one the focused control is in, else the one it was
+    /// in last. The drawer and a detail beside a list are drawn inside the page, so they are
+    /// asked first.
+    pub(crate) fn panel_now(&self, window: &Window, cx: &App) -> Panel {
+        [Panel::Drawer, Panel::Detail, Panel::Sidebar, Panel::Page].into_iter().find(|p| self.panel_handle(*p).contains_focused(window, cx)).unwrap_or(self.panel)
+    }
+
+    /// Marks a panel's root: the frame drew it, its focus handle tells what is inside it, and a
+    /// mouse press in it makes it the panel that has the keyboard. The press does not move focus
+    /// to the root: a click on a label beside a text field leaves the caret where it is.
+    pub(crate) fn panel_root<E: InteractiveElement + ParentElement>(&self, panel: Panel, root: E, window: &Window, cx: &mut Context<Self>) -> E {
+        let mut shown = self.panels_shown.get();
+        shown[panel.ix()] = true;
+        self.panels_shown.set(shown);
+        let lit = crate::controls::keys_in_use() && !self.top_layer() && self.panel_now(window, cx) == panel;
+        let root = root.track_focus(self.panel_handle(panel));
+        let root = match panel {
+            // A click in the sidebar gives it the arrow keys, as it always did.
+            Panel::Sidebar => root,
+            _ => root.on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, window, _| {
+                    // A panel inside this one, or a control in it, took the press already.
+                    if !window.default_prevented() {
+                        window.prevent_default();
+                        this.panel = panel;
+                    }
+                }),
+            ),
+        };
+        // The panel that has the keyboard: a line along its top edge, while the keyboard is in use.
+        // Drawn after the panel's own children, which are added later and would cover it.
+        if lit { root.child(gpui::deferred(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::cyan()))) } else { root }
+    }
+
+    /// A panel over the page's right side. Beside the page it is the detail panel. In a window
+    /// too narrow for both it covers the page and keeps Tab inside itself.
+    fn detail_panel(&self, id: &'static str, modal: bool, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let frame = page_takes_arrows(side_panel(id), &self.rail_focus);
+        match trap_focus(Trap::Panel).filter(|_| modal) {
+            Some(focus) => frame.track_focus(&focus),
+            None => self.panel_root(Panel::Detail, frame, window, cx),
+        }
+    }
+
+    /// Control-Tab and Control-Shift-Tab: the keyboard goes to the next panel the window shows,
+    /// on the control that had it there last, else on the panel itself.
+    pub fn step_panel(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(to) = crate::panels::step(self.panel_now(window, cx), self.panels_shown.get(), forward, self.top_layer()) else { return };
+        let root = self.panel_handle(to).clone();
+        let back = self.panel_last[to.ix()].clone().filter(|last| root.contains(last, window));
+        let land = match (back, to) {
+            (Some(last), _) => last,
+            // The drawer's first control is its message box.
+            (None, Panel::Drawer) if self.agent_open.is_some() && self.console.is_none() => self.agent_input.read(cx).focus_handle(cx),
+            (None, _) => root,
+        };
+        window.focus(&land, cx);
+        self.panel = to;
+        crate::controls::reveal_focused(window, cx);
+        cx.notify();
+    }
+
+    /// Whether no control has the keyboard: nothing is focused, or only a panel itself.
+    pub(crate) fn keyboard_free(&self, window: &Window, cx: &App) -> bool {
+        window.focused(cx).is_none_or(|at| Panel::ALL.into_iter().any(|p| at == *self.panel_handle(p)))
     }
 
     fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -10394,7 +10491,7 @@ impl Shell {
         if self.lightbox.is_some() {
             return self.lightbox_note_change(window, cx);
         }
-        let free = window.focused(cx).is_none_or(|at| at == self.rail_focus);
+        let free = self.keyboard_free(window, cx);
         // Only pictures the Screens view lists now: a task that left it is not opened again.
         let listed = self.steps.borrow().iter().any(|(s, ..)| matches!(s, ListStep::Pair(..)) && self.step_on(s));
         if let Some(pair) = self.screens_pair.clone().filter(|_| free && listed && self.sheet.is_none() && self.page == Page::Tasks) {
@@ -10887,7 +10984,9 @@ impl Shell {
 const RECENT_BLOCKS: u64 = 15 * 60;
 
 impl Shell {
-    fn rail(&self, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
+    fn rail(&self, w: &World, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A click in the sidebar gives it the arrow keys; one in the page takes them back.
+        let root = self.panel_root(Panel::Sidebar, div().w(px(RAIL)).h_full().flex_none(), window, cx);
         let waiting = views::needs::row_count(w, &w.needs_in(&self.scope).collect::<Vec<_>>());
         // The queue at a glance, for the Tasks row: how the open tasks split between being
         // worked, blocked and waiting their turn.
@@ -11319,13 +11418,7 @@ impl Shell {
             );
         }
 
-        div()
-            .w(px(RAIL))
-            .h_full()
-            .flex_none()
-            // A click in the sidebar gives it the arrow keys; one in the page takes them back.
-            .track_focus(&self.rail_focus)
-            .flex()
+        root.flex()
             .flex_col()
             .bg(theme::rail())
             .border_r_1()
@@ -11714,6 +11807,15 @@ impl Render for Shell {
         if window.focused(cx).is_some() {
             self.drawer_escaped = false;
         }
+        // Each panel remembers the control that had the keyboard in it.
+        if let Some(at) = window.focused(cx) {
+            let panel = self.panel_now(window, cx);
+            self.panel = panel;
+            if at != *self.panel_handle(panel) {
+                self.panel_last[panel.ix()] = Some(at);
+            }
+        }
+        self.panels_shown.set([false; 4]);
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
         let confirming = (
             self.confirm_merge,
@@ -11874,7 +11976,7 @@ impl Render for Shell {
                     }
                 }),
             )
-            .when(!bare, |d| d.child(self.rail(w, cx)))
+            .when(!bare, |d| d.child(self.rail(w, window, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
                 let network_panel = self.page.holds_panels() && views::network::has_side_panel(self, w);
@@ -11882,13 +11984,24 @@ impl Render for Shell {
                 // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
                 self.net_modal.set(network_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
+                let agent = self.agent_panel(w, window, cx).filter(|_| !bare);
+                let console = self.console_panel(w, window, cx);
+                let drawer_open = agent.is_some() || console.is_some();
+                let drawer = div()
+                    .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })
                     .flex()
                     .flex_col()
-                    .map(|d| page_takes_arrows(d, &self.rail_focus))
+                    .mr(px(side))
+                    // A first launch has no project for an agent to talk about; the strip
+                    // appears there only with the sign-in or the build it holds.
+                    .children(agent)
+                    .children(console)
+                    .children(self.console_tabs(w, cx).filter(|_| !bare || self.console.is_some()));
+                let drawer = if drawer_open { self.panel_root(Panel::Drawer, drawer, window, cx) } else { drawer };
+                let column = page_takes_arrows(div().flex_1().min_w_0().h_full().flex().flex_col(), &self.rail_focus);
+                // With the drawer filling the window the page is not drawn, so it is no panel.
+                let column = if full { column } else { self.panel_root(Panel::Page, column, window, cx) };
+                column
                     .when(!full, |d| {
                         d.when(!onboarding, |d| d.child(self.header(side, w, cx)))
                             // Once, above every page, in place of each read that failed for it.
@@ -11903,24 +12016,13 @@ impl Render for Shell {
                             })
                             .child(page)
                     })
-                    .child(
-                        div()
-                            .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })
-                            .flex()
-                            .flex_col()
-                            .mr(px(side))
-                            // A first launch has no project for an agent to talk about; the strip
-                            // appears there only with the sign-in or the build it holds.
-                            .children(self.agent_panel(w, window, cx).filter(|_| !bare))
-                            .children(self.console_panel(w, window, cx))
-                            .children(self.console_tabs(w, cx).filter(|_| !bare || self.console.is_some())),
-                    )
+                    .child(drawer)
             })
             .children(self.stack_preview.clone().map(|v| div().absolute().top(px(300.)).left(px(560.)).child(v)))
             .children(self.link_preview(window))
             .when(self.page == Page::Tasks && !onboarding, |d| {
                 d.children(views::tasks::open_detail(self, w, window, cx).map(|panel| {
-                    page_takes_arrows(side_panel("task-panel"), &self.rail_focus)
+                    self.detail_panel("task-panel", false, window, cx)
                         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                             if !this.creating && this.task.is_some() && f32::from(window.mouse_position().y) >= this.composer_top.get() {
                                 this.attach_to_message(dropped.paths().to_vec(), cx)
@@ -11975,22 +12077,22 @@ impl Render for Shell {
                 )
             })
             .when(show_network, |d| {
-                let framed = |id: &'static str| page_takes_arrows(side_panel(id), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                let modal = self.net_modal.get();
                 let covered = self.approval_covered && (self.secret_form.is_some() || self.secret_add.is_some());
-                d.children(views::network::approval_panel(self, w, cx).filter(|_| !covered).map(|panel| framed("approval-panel").child(panel)))
-                    .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
-                    .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
-                    .children(views::secrets::form_panel(self, w, cx).map(|panel| framed("secret-panel").child(panel)))
-                    .children(views::secrets::add_panel(self, w, cx).map(|panel| framed("secret-add-panel").child(panel)))
+                d.children(views::network::approval_panel(self, w, cx).filter(|_| !covered).map(|panel| self.detail_panel("approval-panel", modal, window, cx).child(panel)))
+                    .children(views::network::blocked_panel(self, w, cx).map(|panel| self.detail_panel("blocked-panel", modal, window, cx).child(panel)))
+                    .children(views::network::record_panel(self, w, cx).map(|panel| self.detail_panel("record-panel", modal, window, cx).child(panel)))
+                    .children(views::secrets::form_panel(self, w, cx).map(|panel| self.detail_panel("secret-panel", modal, window, cx).child(panel)))
+                    .children(views::secrets::add_panel(self, w, cx).map(|panel| self.detail_panel("secret-add-panel", modal, window, cx).child(panel)))
             })
             // Create rule… on Blocked activity opens the blocked panel beside the list.
             .when(self.showing_activity() && !onboarding, |d| {
-                let framed = page_takes_arrows(side_panel("blocked-panel"), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
-                d.children(views::network::blocked_panel(self, w, cx).map(|panel| framed.child(panel)))
+                let modal = self.net_modal.get();
+                d.children(views::network::blocked_panel(self, w, cx).map(|panel| self.detail_panel("blocked-panel", modal, window, cx).child(panel)))
             })
             .when(self.start_review_here() && !onboarding, |d| {
-                let framed = |id: &'static str| page_takes_arrows(side_panel(id), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
-                d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
+                let modal = self.net_modal.get();
+                d.children(views::network::services_panel(self, cx).map(|panel| self.detail_panel("services-panel", modal, window, cx).child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
             .children(views::review::actions::panel(self, cx))
