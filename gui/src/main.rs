@@ -19,6 +19,7 @@ mod housekeeping;
 #[cfg(feature = "shots")]
 mod icon_sheet;
 mod input;
+mod keys;
 mod live;
 mod markdown;
 mod model;
@@ -303,8 +304,6 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                     ],
                 ),
                 row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
-                row("The next or previous part of the window", vec![Box::new(NextPanel), Box::new(PreviousPanel)]),
-                row("The menu of the row the keyboard is on", vec![Box::new(RowMenu)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
                 row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
                 row("Super Agent", vec![Box::new(AskAgent)]),
@@ -358,7 +357,6 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 row("Search this page", vec![Box::new(Find)]),
                 row("Read this page’s projects again", vec![Box::new(Refresh)]),
                 row("Open a project", vec![Box::new(OpenProject)]),
-                row("Next or previous control", vec![Box::new(FocusNext), Box::new(FocusPrevious)]),
                 row("Close what is open, then the window", vec![Box::new(CloseWindow)]),
                 row("Minimize", vec![Box::new(Minimize)]),
                 row("Settings", vec![Box::new(Settings)]),
@@ -453,8 +451,11 @@ mod key_tests {
     #[test]
     fn the_guide_covers_every_window_key() {
         let lines: Vec<&str> = guide().iter().flat_map(|(_, rows)| rows.iter().flat_map(|(_, a)| a.iter().map(|a| a.name()))).collect();
+        // The guide's first group is the key table's (`keys::EVERYWHERE`), which has these.
+        let table = |name: &str| keys::EVERYWHERE_ACTIONS.iter().any(|a| name.ends_with(a));
         for binding in window_keys() {
-            assert!(lines.contains(&binding.action().name()), "{} has no line in the guide", binding.action().name());
+            let name = binding.action().name();
+            assert!(lines.contains(&name) || table(name), "{name} has no line in the guide");
         }
         let keys: Vec<&str> = window_keys().iter().chain(input::keys().iter()).map(|b| b.action().name()).collect();
         for line in lines {

@@ -298,9 +298,24 @@ impl Shell {
                         .child(div().flex().flex_none().gap(px(4.)).children(keys.into_iter().map(|k| keycap(k, theme::muted()))))
                 }))
         };
+        // The first group is the key table's: the keys that work in every part of the window.
+        let everywhere = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(div().pb(px(2.)).type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Moving around"))
+            .children(crate::keys::EVERYWHERE.iter().map(|row| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .min_h(px(20.))
+                    .child(div().flex_1().min_w_0().type_base().text_color(theme::body()).clipped(row.words))
+                    .child(div().flex().flex_none().gap(px(4.)).children(row.keys.split_whitespace().map(|k| keycap(k, theme::muted()))))
+            }));
         let mut groups = crate::guide().into_iter();
-        // Two columns, the first four groups on the left: they fit a 900-point window together.
-        let left: Vec<_> = groups.by_ref().take(4).map(group).collect();
+        // Two columns of about the same height, which fit a 900-point window.
+        let left: Vec<_> = std::iter::once(everywhere).chain(groups.by_ref().take(2).map(group)).collect();
         let right: Vec<_> = groups.map(group).collect();
         let column = |groups: Vec<Div>| div().flex_1().min_w_0().flex().flex_col().gap(px(20.)).children(groups);
         sheet(760.)

@@ -42,11 +42,15 @@ pub struct Preferences {
     pub install_idle: bool,
     /// Build a box whose files are already approved while the window is in the background.
     pub build_idle: bool,
+    /// The keys line at the right of the bottom bar, drawn while the keyboard is in use.
+    pub show_keys: bool,
+    /// The one-time note about Control-Tab and the key list was shown on this Mac.
+    pub keys_taught: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false, build_idle: true }
+        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false, build_idle: true, show_keys: true, keys_taught: false }
     }
 }
 
@@ -67,7 +71,7 @@ impl Preferences {
         self.install_idle && status.checks && status.downloads && status.ready
     }
 
-    fn save(self) -> std::io::Result<()> {
+    pub(super) fn save(self) -> std::io::Result<()> {
         let dir = live::config_dir();
         std::fs::create_dir_all(&dir)?;
         crate::files::replace(&dir.join("preferences.json"), &serde_json::to_string(&self)?)
@@ -558,6 +562,14 @@ impl Shell {
                         move |this, _, _, cx| this.set_preferences(Preferences { build_idle: !prefs.build_idle, ..prefs }, cx),
                     )))
                     .child(hint("One at a time, and only a box whose files you already approved. Files that wait for your review are never built this way.")),
+            )
+            .child(
+                group()
+                    .child(heading("Keyboard"))
+                    .child(checkbox("show-keys", "Show keys for the focused panel", prefs.show_keys).on_click(cx.listener(
+                        move |this, _, _, cx| this.set_preferences(Preferences { show_keys: !prefs.show_keys, ..prefs }, cx),
+                    )))
+                    .child(hint("A line at the right of the bottom bar, drawn only while you use the keyboard.")),
             );
             // The microphone dictation listens to: the Mac's default, or one chosen here.
             if !crate::voice::mics().is_empty() {
@@ -615,7 +627,7 @@ mod tests {
         for bad in ["", "{}", r#"{"runtime":"unknown"}"#, r#"{"idle_minutes":0,"install_idle":true}"#] {
             assert_eq!(Preferences::parse(bad), prefs);
         }
-        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true, build_idle: false };
+        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true, build_idle: false, show_keys: false, keys_taught: true };
         assert_eq!(Preferences::parse(&serde_json::to_string(&chosen).unwrap()), chosen);
         assert_eq!(chosen.runtime.command(), Some("container"));
         assert_eq!(Runtime::Docker.command(), Some("docker"));

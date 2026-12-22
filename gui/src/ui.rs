@@ -117,6 +117,15 @@ pub(crate) struct Guard {
     pub stamp: u64,
 }
 
+/// How many Tab presses in a row show the one-time note about the other keys.
+const TAB_RUN: u8 = 3;
+
+/// The run of Tab presses after one more at `at`: a press more than two seconds after the last
+/// starts a new run.
+fn tab_run(run: (u8, f64), at: f64) -> (u8, f64) {
+    (if at - run.1 <= 2. { run.0.saturating_add(1) } else { 1 }, at)
+}
+
 /// How long the keyboard rests on a button that grants or destroys before Return presses it.
 pub(crate) const GUARD_REST: f64 = 0.4;
 
@@ -1121,6 +1130,10 @@ pub struct Shell {
     pub(crate) focus_after: Option<(Enter, u8)>,
     /// The control the keyboard is on, and since when: its tooltip shows after a rest.
     focus_rest: (Option<gpui::FocusHandle>, f64),
+    /// Whether Return would now press the guarded button the keyboard is on: the keys line says so.
+    keys_ready: bool,
+    /// How many Tab presses came one after another, and when the last did.
+    tab_run: (u8, f64),
     /// The button that grants or destroys the keyboard is on, and how it got there.
     pub(crate) guard: Option<Guard>,
     /// Whether the Return or Space now down is a held key repeating.
@@ -2335,6 +2348,8 @@ impl Shell {
             menu_enter: 0,
             focus_after: None,
             focus_rest: (None, 0.),
+            keys_ready: false,
+            tab_run: (0, 0.),
             guard: None,
             key_held: false,
             keys_down: HashMap::new(),
@@ -2810,6 +2825,9 @@ impl Shell {
         // Shift-Tab from the first control must not wrap round to the last one, which is Approve.
         let first = if forward { None } else { self.first_stop(window, cx) };
         let fresh = self.fresh_press("tab");
+        if fresh {
+            self.teach_keys(cx);
+        }
         self.move_focus(forward, window, cx);
         if let Some(at) = window.focused(cx).filter(crate::controls::guarded) {
             // Backward, the keyboard lands on such a button only from the Tab stop right after
@@ -2831,6 +2849,50 @@ impl Shell {
             }
         }
         crate::controls::reveal_focused(window, cx);
+    }
+
+    /// Once per install, after three Tab presses in a row: the two keys Tab does not lead to.
+    fn teach_keys(&mut self, cx: &mut Context<Self>) {
+        let at = now();
+        self.tab_run = tab_run(self.tab_run, at);
+        if self.tab_run.0 < TAB_RUN || self.preferences.keys_taught || self.mode != Mode::Live || self.toast.is_some() {
+            return;
+        }
+        let prefs = Preferences { keys_taught: true, ..self.preferences };
+        if prefs.save().is_ok() {
+            self.preferences = prefs;
+            self.say(format!("{} moves between panels. {} lists every key.", crate::keys::NEXT_PANEL.keys, crate::keys::ALL_KEYS.keys), cx);
+        }
+    }
+
+    /// What the keyboard is on, as the key table names it.
+    pub(crate) fn key_place(&self) -> crate::keys::Place {
+        let request = self.approve.is_some() || self.approval.is_some();
+        crate::keys::place(self.page, self.panel, self.tab, request, self.run_menu.is_some(), self.sheet.is_some())
+    }
+
+    /// The keys line at the right of the bottom bar: the keys of what has the keyboard that a
+    /// person would not guess. Drawn only while the keyboard is in use, so the pointer never sees it.
+    pub(crate) fn keys_strip(&self) -> Option<Div> {
+        if !crate::controls::keys_in_use() || !self.preferences.show_keys || self.lightbox.is_some() {
+            return None;
+        }
+        // On a button that grants or destroys, once Return will press it: that and nothing else.
+        let line = match self.keys_ready {
+            true => vec![("↩", "Presses the focused button")],
+            false => crate::keys::line(self.key_place()),
+        };
+        let strip = div().h_full().px(px(theme::SPACE_12)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).type_sm();
+        Some(strip.children(line.into_iter().enumerate().map(|(i, (keys, words))| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(theme::SPACE_4))
+                .when(i > 0, |d| d.child(div().text_color(theme::faint()).child("·")))
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(keys))
+                .child(div().text_color(theme::muted()).child(words))
+        })))
     }
 
     /// Whether this press of an action's key is a new one, not a held key repeating.
@@ -5732,6 +5794,7 @@ impl Shell {
                         .children(fold),
                 )
                 .children(more)
+                .children(self.keys_strip())
                 .child(self.work_control(w, cx)),
         )
     }
@@ -12485,6 +12548,7 @@ impl Render for Shell {
         self.guard_frame(window, cx);
         // The focused control's tooltip shows after the keyboard has rested on it.
         let focused = window.focused(cx);
+        self.keys_ready = focused.as_ref().is_some_and(crate::controls::guarded) && self.press_allowed(window, cx);
         if focused != self.focus_rest.0 {
             self.focus_rest = (focused, now());
             if crate::controls::keys_in_use() && !charts::still() {
@@ -15597,6 +15661,20 @@ mod thumbnail_tests {
         super::stop_thumbnails();
         assert_eq!(running.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(super::THUMBNAILING.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tab_run_tests {
+    use super::*;
+
+    /// Three Tab presses one after another make a run; a pause starts it again.
+    #[test]
+    fn a_run_is_tab_presses_close_together() {
+        let run = tab_run(tab_run(tab_run((0, 0.), 10.), 10.5), 11.);
+        assert_eq!(run.0, TAB_RUN);
+        assert_eq!(tab_run(run, 14.).0, 1);
+        assert_eq!(tab_run((u8::MAX, 10.), 10.1).0, u8::MAX);
     }
 }
 

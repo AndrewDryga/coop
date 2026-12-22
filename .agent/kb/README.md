@@ -56,6 +56,7 @@ card is still TRUE; only reading it against its `sources` does that.
 
 ## Index
 - [desktop-interactions](desktop-interactions.md) — GPUI input dispatch, overlay isolation and checks for the desktop app
+- [desktop-keyboard](desktop-keyboard.md) — how keyboard navigation is built in the desktop app, the one key table, and the GPUI traps
 - [status-watch-read-cost](status-watch-read-cost.md) — what one coop status read costs, what the watch stamps, and where the project record lives
 - [task-host-handoff](task-host-handoff.md) — host scheduling marker, preserved evidence, ownership barriers and paused fork resume
 - [existing-pr-publication](existing-pr-publication.md) — pinned parent review, exact existing PR writes and durable uncertain-push receipts

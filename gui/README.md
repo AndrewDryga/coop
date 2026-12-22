@@ -90,6 +90,13 @@ and skips the real project, account, network and container readers.
 | cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
 | cmd-m, cmd-q | Minimize and quit |
 
+While you use the keyboard, the right end of the bottom bar names up to four keys of what has the
+keyboard that you would not guess, such as the row's menu, the next panel and the key list. A mouse
+press hides the line. Settings → Keyboard turns it off. The first time you press Tab three times in
+a row, a note names Control-Tab and the key list. The shortcut guide's first group, Moving around,
+lists the keys that work in every part of the window. `src/keys.rs` holds the one table all three
+read.
+
 The menu bar has File (New Task, Open Project, Close), Edit (Undo, Redo, Cut, Copy, Paste, Select
 All, Find), View, Window (Minimize, Zoom) and Help (Keyboard Shortcuts). A shortcut without Cmd
 never fires while a text field has the cursor, except Tab, Escape and the arrows, which the field
@@ -1580,6 +1587,7 @@ project's tasks, for the board of a scope with none.
 | `src/scroll.rs` | `Scroll`, the shared scrollbar, the `Scrolled` trait and which area the wheel moves |
 | `src/controls.rs` | Buttons in three sizes (`ButtonSize`) with ghost, split and disabled forms, icon buttons in three sizes (`IconSize`) with a quiet form, 24-point remove marks, segmented controls in two sizes with a disabled segment, tabs with a count, a mark that says its meaning and a disabled form, keyboard focus, menus, filters and side panels |
 | `src/input.rs` | Editing, selection, clipboard, links and selectable output |
+| `src/keys.rs` | The one table of the keys the window teaches: the keys line, the shortcut guide's first group |
 | `src/files.rs` | Project attachments and replacing saved files |
 | `src/queue.rs` | Messages queued while an agent answers, by conversation |
 | `src/setup.rs` | Asking coop for a project's setup plan, readiness and apply |

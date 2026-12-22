@@ -1324,6 +1324,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .ok()
             .flatten();
+        // The keys line is drawn while the keyboard is in use, for what has the keyboard.
+        check(
+            "the keys line is drawn while the keyboard is in use, for the Tasks page",
+            window
+                .update(cx, |shell, _, _| shell.keys_strip().is_some() && matches!(shell.key_place(), crate::keys::Place::Board | crate::keys::Place::Task))
+                .unwrap_or(false),
+        );
         check(
             "the keyboard's tooltip shows after a rest, not before",
             reached && !early && late.as_deref() == Some("Takes the task out of the selection"),
