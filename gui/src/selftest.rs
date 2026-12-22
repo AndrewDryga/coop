@@ -5155,6 +5155,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let bar = tip(cx, model::TaskGroup::Timeline);
         let rows_ok = card.as_ref().is_some_and(|t| !t.is_empty()) && bar.as_ref().is_some_and(|t| t.contains('\n'));
         check("the row the arrows rest on says its title, and a timeline row shows its bar's card", rows_ok);
+        // Right on that row steps to a part of its bar, whose card replaces the bar's; stepping
+        // past the last part is the whole bar again.
+        let parts = window.update(cx, |shell, _, _| shell.timeline_parts.get()).unwrap_or(0);
+        key(cx, "right");
+        send(cx, vec![]);
+        send(cx, vec![]);
+        let part = window.update(cx, |shell, window, _| (shell.timeline_part.get(), shell.focus_tip(window).map(|t| t.0.to_string()))).ok();
+        let stepped = match &part {
+            Some((Some(0), Some(says))) => parts > 0 && Some(says) != bar.as_ref(),
+            _ => false,
+        };
+        check("Right on a timeline row shows the card of a part of its bar", stepped);
+        if !stepped {
+            println!("      parts {parts} part {part:?}");
+        }
+        let _ = window.update(cx, |shell, _, cx| (shell.timeline_part.set(None), cx.notify()));
         if !rows_ok {
             println!("      card {card:?} bar {bar:?}");
         }

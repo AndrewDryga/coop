@@ -1150,6 +1150,11 @@ pub struct Shell {
     pub(crate) board_cursor: Option<ListStep>,
     /// The queued rows the timeline drew last, top to bottom: project, task, title and row.
     pub(crate) timeline_queue: RefCell<Vec<(String, String, String, usize)>>,
+    /// The part of the timeline row the arrows are on that Left and Right stepped to, how many
+    /// parts that row drew, and the row they belong to: another row starts with none.
+    pub(crate) timeline_part: std::cell::Cell<Option<usize>>,
+    pub(crate) timeline_parts: std::cell::Cell<usize>,
+    pub(crate) timeline_part_row: RefCell<Option<ListStep>>,
     /// The Boxes row the arrows are on, and what Return does on each row this frame drew: its
     /// container, the log's role, the runtime's command, and whether the row folds a group.
     pub(crate) box_cursor: Option<String>,
@@ -2407,6 +2412,9 @@ impl Shell {
             rail_cursor: None,
             board_cursor: None,
             timeline_queue: RefCell::default(),
+            timeline_part: Default::default(),
+            timeline_parts: Default::default(),
+            timeline_part_row: RefCell::default(),
             box_cursor: None,
             box_rows: RefCell::default(),
             up_down: false,

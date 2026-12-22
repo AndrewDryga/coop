@@ -934,6 +934,12 @@ pub fn ring_row_says<E: ParentElement + Styled>(row: E, mark: &RowMark, key: imp
     placed(row.shadow(focus_ring()), key)
 }
 
+/// Replaces what the ring row says with a part of it the keyboard stepped to, drawn at `key`
+/// (a `placed` element): a timeline bar's stage, wait or state.
+pub fn row_part_says(says: impl Into<SharedString>, key: impl Into<SharedString>) {
+    ROW_TIP.with_borrow_mut(|tip| *tip = Some((says.into(), key.into())));
+}
+
 /// What the row the arrows are on says and where it is, while its list has the keyboard.
 pub fn row_tip(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {
     if !window.last_input_was_keyboard() {

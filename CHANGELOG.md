@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: on the Tasks timeline, Left and Right on the row the arrows are on step over the parts of its bar (each state, wait and stage) and show that part's card. Past the last part the bar's own card shows again.
 - Desktop: the effort menu lists the levels the open session's model takes and marks the one in use, so it no longer offers a level the model refuses.
 - Desktop: a whole task can be dictated. The New task form's title and its subtask field have the microphone too.
 - Desktop: a tooltip shows a control's keys as small key caps under its words. Command-N with the New task form open puts the keyboard back in its title. The line along the top of the panel that has the keyboard is gone.

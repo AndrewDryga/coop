@@ -316,6 +316,17 @@ impl Render for DragRowView {
 /// The timeline's rows as a list of the arrows. It is named as a board column, so the board's
 /// steps, Return and Space work on it as on one column of cards.
 pub(crate) const TIMELINE_LIST: &str = "column-timeline";
+
+/// The part Left (`by` -1) or Right steps to among `count`, from `at`: None is the whole bar,
+/// which is also where a step past either end goes.
+fn part_step(at: Option<usize>, count: usize, by: isize) -> Option<usize> {
+    let next = match at {
+        None if by > 0 => 0,
+        None => count as isize - 1,
+        Some(n) => n as isize + by,
+    };
+    (next >= 0 && (next as usize) < count).then_some(next as usize)
+}
 /// The menu Control-Return opens on a timeline row.
 pub(crate) const ROW_MENU: &str = "timeline-row";
 
@@ -419,6 +430,18 @@ impl Shell {
             self.board_cursor = cursor;
         }
         true
+    }
+
+    /// Left or Right on a timeline row: the part of its bar before or after, and back to the whole
+    /// bar past either end.
+    pub(crate) fn timeline_part_step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let on_row = self.steps.borrow().iter().any(|(step, list, _)| list == TIMELINE_LIST && Some(step) == self.board_cursor.as_ref());
+        if !on_row {
+            return cx.propagate();
+        }
+        self.timeline_part.set(part_step(self.timeline_part.get(), self.timeline_parts.get(), by));
+        self.rest();
+        cx.notify();
     }
 
     /// Control-Return on a timeline row opens its menu. False when the arrows are on no row.
@@ -1282,7 +1305,30 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // picks it, Option with an arrow moves a queued one, Control-Return opens its menu.
             let step = ListStep::Task(p.name.clone(), t.id.clone());
             let menu = (shell.run_menu == Some(ROW_MENU) && shell.board_cursor.as_ref() == Some(&step)).then(|| row_menu(p, t, i, matches!(it.kind, Kind::Plan { .. }), cx));
-            let ring = shell.step_row(step, TIMELINE_LIST, i);
+            let ring = shell.step_row(step.clone(), TIMELINE_LIST, i);
+            // Left and Right on the row the arrows are on step over the parts drawn on its bar
+            // (each state, wait and stage), and the part's card shows in place of the bar's.
+            let on_row = ring.ring;
+            if on_row {
+                if shell.timeline_part_row.borrow().as_ref() != Some(&step) {
+                    shell.timeline_part.set(None);
+                    *shell.timeline_part_row.borrow_mut() = Some(step.clone());
+                }
+                shell.timeline_parts.set(0);
+            }
+            let part = |el: gpui::Stateful<Div>, says: String| {
+                if !on_row {
+                    return el;
+                }
+                let n = shell.timeline_parts.get();
+                shell.timeline_parts.set(n + 1);
+                if shell.timeline_part.get() != Some(n) {
+                    return el;
+                }
+                let key = format!("timeline-part {i} {n}");
+                crate::controls::row_part_says(says, key.clone());
+                crate::controls::placed(el.shadow(crate::controls::focus_ring()), key)
+            };
             if matches!(it.kind, Kind::Plan { .. }) {
                 shell.timeline_queue.borrow_mut().push((p.name.clone(), t.id.clone(), t.title.clone(), i));
             }
@@ -1393,8 +1439,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 let title = format!("{} · {}", state.label(), duration(b - a));
                                 let when = format!("{}\u{a0}– {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) });
                                 let kept = span_rest.iter().filter(|f| !matches!(f, Fact::Pair(l, _) if l == state.label())).cloned().collect();
-                                div()
-                                    .id(("task-period", i * 65536 + k))
+                                part(div().id(("task-period", i * 65536 + k)), format!("{title}\n{when}"))
                                     .absolute()
                                     .top(px(11.))
                                     .h(px(14.))
@@ -1413,8 +1458,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 let waited = fmt_dur(((until - at).max(0.0) * 86_400.0) as u64);
                                 let says =
                                     if open { format!("Waiting for you for {waited}") } else { format!("Waited for you for {waited}") };
-                                div()
-                                    .id(("waits", i * 64 + k))
+                                part(div().id(("waits", i * 64 + k)), says.clone())
                                     .absolute()
                                     .top(px(11.))
                                     .h(px(14.))
@@ -1435,8 +1479,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             };
                             let took = fmt_dur((s.minutes() * 60.0) as u64);
                             let cost = if s.cost > 0.0 { format!(" · ${:.2}", s.cost) } else { String::new() };
-                            div()
-                                .id(("stage", i * 4096 + k))
+                            part(div().id(("stage", i * 4096 + k)), format!("{} · {took} · {}{cost}", s.name(), s.agent))
                                 .absolute()
                                 .top(px(if periods.is_empty() { 11. } else { 21. }))
                                 .h(px(if periods.is_empty() { 14. } else { 4. }))
@@ -1563,6 +1606,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .child(
                 shell
                     .list_root(crate::panels::List::Main, div().id("timeline"))
+                    // keys: Left and Right step over the parts of the row the arrows are on
+                    .on_action(cx.listener(|this, _: &crate::StepLeft, _, cx| this.timeline_part_step(-1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::StepRight, _, cx| this.timeline_part_step(1, cx)))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -2118,4 +2164,17 @@ fn status_durations_sum_repeated_claims_and_exclude_waits() {
     assert_eq!(duration_in(&periods, TaskState::InProgress).as_deref(), Some("25m"));
     assert_eq!(duration_in(&periods, TaskState::Blocked).as_deref(), Some("2h"));
     assert_eq!(current_since(t), parse_time("2026-12-01T11:25:00Z"));
+}
+
+#[cfg(test)]
+mod part_tests {
+    #[test]
+    fn left_and_right_step_over_a_bars_parts_and_back_to_the_bar() {
+        assert_eq!(super::part_step(None, 3, 1), Some(0));
+        assert_eq!(super::part_step(Some(0), 3, 1), Some(1));
+        assert_eq!(super::part_step(Some(2), 3, 1), None, "past the last part is the whole bar again");
+        assert_eq!(super::part_step(None, 3, -1), Some(2));
+        assert_eq!(super::part_step(Some(0), 3, -1), None);
+        assert_eq!(super::part_step(None, 0, 1), None, "a bar with no parts stays the bar");
+    }
 }
