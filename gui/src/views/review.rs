@@ -1799,7 +1799,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .w(px(AUTO_REVIEW_W))
             .tab_index(0)
             .cursor_pointer()
-            .focus_visible(|s| s.shadow(crate::controls::focus_ring()))
+            .ringed(|s| s.shadow(crate::controls::focus_ring()))
             .hover(|s| s.bg(theme::wash_control_hover()))
             .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
             .when(!open, |d| d.tooltip(tip("The Super Agent is reviewing this. Its findings will appear as comments on the lines. Opens the card that stops it.")))

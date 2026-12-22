@@ -132,7 +132,7 @@ pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
     // stronger wash, never an opacity: the amber and danger buttons set their own darker fill.
     base.tab_index(0)
         .cursor_pointer()
-        .focus_visible(|s| s.shadow(focus_ring()))
+        .ringed(|s| s.shadow(focus_ring()))
         .active(|s| s.bg(theme::wash_pressed()))
         .on_action(move |_: &Reveal, _, cx| {
             // The focused control answers first; a row around it must not take its place.
@@ -229,6 +229,39 @@ pub fn reveal_offset(
         px(axis(item.top().into(), item.bottom().into(), view.top().into(), view.bottom().into(), offset.y.into(), max.y.into())),
     )
 }
+
+thread_local! {
+    /// Whether the keyboard is in use: a key-down sets it, a mouse press or the wheel clears it.
+    static KEYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the person is using the keyboard now. The focus ring is drawn only then.
+pub fn keys_in_use() -> bool {
+    KEYS.get()
+}
+
+/// Records that the keyboard is, or no longer is, in use, and draws the windows again when that changed.
+pub fn set_keys(on: bool, cx: &mut gpui::App) {
+    if KEYS.replace(on) != on {
+        cx.refresh_windows();
+    }
+}
+
+/// Every key-down, whatever has the keyboard, says the keyboard is in use.
+pub fn watch_keys(cx: &mut gpui::App) -> gpui::Subscription {
+    cx.intercept_keystrokes(|_, _, cx| set_keys(true, cx))
+}
+
+/// The look of the one control that has the keyboard, drawn only while the keyboard is in use.
+/// GPUI's own `focus_visible` is cleared by a mouse move, which hid the ring from a person who
+/// only brushed the trackpad, so the app keeps the flag itself.
+pub trait Ringed: InteractiveElement {
+    fn ringed(self, look: impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement) -> Self {
+        if keys_in_use() { self.focus(look) } else { self }
+    }
+}
+
+impl<E: InteractiveElement> Ringed for E {}
 
 /// The keyboard focus mark of every control and field: a 2px cyan ring at the inside edge and
 /// a 1px `bg` line inside it. Cyan alone vanishes on amber and danger fills; the dark line
@@ -562,7 +595,7 @@ pub fn disabled(base: Stateful<Div>, why: impl Into<SharedString>) -> Stateful<D
 fn reasoned(base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> Stateful<Div> {
     let why = why.into();
     let base = base
-        .when(stop, |d| d.tab_index(0).focus_visible(|s| s.shadow(focus_ring())))
+        .when(stop, |d| d.tab_index(0).ringed(|s| s.shadow(focus_ring())))
         .text_color(theme::text_disabled())
         .tooltip(tip(why.clone()))
         .tooltip_show_delay(WHY_DELAY);
@@ -1297,7 +1330,7 @@ pub(crate) fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div
         .text_color(theme::text())
         // The pointer and the keyboard highlight a row with one fill; the keyboard adds its ring.
         .when(enabled, |d| {
-            d.hover(|s| s.bg(theme::wash_control_hover())).focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring()))
+            d.hover(|s| s.bg(theme::wash_control_hover())).ringed(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring()))
         })
 }
 
@@ -1324,7 +1357,7 @@ pub fn menu_choice(
         None => base
             .text_color(theme::text())
             .hover(|s| s.bg(theme::wash_control_hover()))
-            .focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring())),
+            .ringed(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring())),
     };
     base.child(div().child(label.into())).child(div().type_sm().text_color(theme::muted()).child(does.into()))
 }
@@ -1351,6 +1384,45 @@ pub fn menu_row(
 #[cfg(all(test, feature = "shots"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_brings_the_ring_and_a_mouse_press_takes_it() {
+        struct One;
+        impl Render for One {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        app.update(|cx| watch_keys(cx).detach());
+        let (_, cx) = app.add_window_view(|_, _| One);
+        assert!(!keys_in_use());
+        cx.simulate_keystrokes("tab");
+        assert!(keys_in_use());
+        // A mouse move alone changes nothing: only a press or the wheel ends keyboard use.
+        cx.simulate_mouse_move(gpui::point(px(4.), px(4.)), None, gpui::Modifiers::default());
+        assert!(keys_in_use());
+        cx.update(|_, cx| set_keys(false, cx));
+        assert!(!keys_in_use());
+        // A shortcut is a key-down too.
+        cx.simulate_keystrokes("cmd-r");
+        assert!(keys_in_use());
+    }
+
+    #[test]
+    fn the_ring_comes_from_one_helper() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        crate::theme::tests::sources(&root, &root, &mut files);
+        // text: the name is split so this test does not find itself.
+        let raw = [".focus_", "visible("].concat();
+        let found: Vec<&str> = files.iter().filter(|(_, text)| text.contains(&raw)).map(|(name, _)| name.as_str()).collect();
+        assert!(found.is_empty(), "use controls::Ringed::ringed, which follows the keyboard-in-use flag: {found:?}");
+        // The two places that end and start keyboard use.
+        let text = |name: &str| files.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str()).unwrap_or("");
+        assert!(text("main.rs").contains("controls::watch_keys(cx)"));
+        assert_eq!(text("ui.rs").matches("crate::controls::set_keys(false, cx)").count(), 2);
+    }
     use gpui::{Context, MouseButton, Render, Window, point};
 
     #[test]

@@ -11654,8 +11654,15 @@ fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
                 }
             });
             let s = seen.clone();
-            window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| s(phase, cx));
-            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| seen(phase, cx));
+            // A mouse press or the wheel ends keyboard use: the focus ring goes.
+            window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+                crate::controls::set_keys(false, cx);
+                s(phase, cx)
+            });
+            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| {
+                crate::controls::set_keys(false, cx);
+                seen(phase, cx)
+            });
         },
     )
     .absolute()

@@ -3,6 +3,7 @@
 //! the other projects', and a first character narrows the list to one kind: `#` tasks, `@`
 //! projects and forks, `>` commands. `?` searches text instead: the words after it are looked for
 //! in task files, saved conversations, review notes, commit messages and files (`crate::search`).
+use crate::controls::Ringed as _;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -536,7 +537,7 @@ fn render_text_search(shell: &Shell, words: &str, window: &Window, cx: &mut Cont
                 .rounded(px(theme::RADIUS_6))
                 .when(n == 0 && filter_focused, |d| d.bg(theme::wash_control_hover()))
                 .hover(|s| s.bg(theme::wash_control_hover()))
-                .focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(crate::controls::focus_ring()))
+                .ringed(|s| s.bg(theme::wash_control_hover()).shadow(crate::controls::focus_ring()))
                 .child(div().flex_none().pt(px(theme::SPACE_2)).child(icon(mark, theme::ICON_SM, theme::muted())))
                 .child(
                     div()

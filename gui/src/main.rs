@@ -1118,6 +1118,7 @@ fn main() {
             // A key press counts as input, whatever has the keyboard; the pointer's input is seen in
             // the Shell's frame.
             let me = cx.entity().downgrade();
+            controls::watch_keys(cx).detach();
             cx.intercept_keystrokes(move |_, _, cx| {
                 let _ = me.update(cx, |shell, _| views::overview::input_seen(shell, std::time::SystemTime::now()));
             })

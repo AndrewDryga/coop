@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, the focus ring is drawn only while you use the keyboard: a key brings it, a mouse press or the wheel takes it away, and moving the mouse no longer hides it.
 - In the desktop app, a signed-in server is a provider of its own: it has a row in the Agent menu, a model menu with a search field, and a card under "Other servers" on Accounts, where **Add OpenRouter** and **Add a server** sign in.
 - In the desktop app, Diagnostics is a page of its own. Its Activity tab lists the background work that runs or waits now, records finished commands, branch changes and secret saves, and puts the time in the first column.
 - In the desktop app, the commit message, the pull request summary and the review comment boxes can be dictated. A project with no GitHub remote shows why its pull request button is off, the branch menu stays open after a delete, and the Projects "+" menu lists the five folders removed last.

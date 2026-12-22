@@ -1095,7 +1095,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         small_icon_button(("checkout-more", i))
                                             .w(px(0.))
                                             .overflow_hidden()
-                                            .focus_visible(|s| s.w(px(theme::HEIGHT_INLINE)))
+                                            .ringed(|s| s.w(px(theme::HEIGHT_INLINE)))
                                             .child(icon(Glyph::More, theme::ICON_SM, theme::body()))
                                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                                 this.checkout_menu(&more, i, ev.position(), cx)
