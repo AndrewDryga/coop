@@ -714,7 +714,8 @@ fn sections(
                         .child(div().px(px(theme::SPACE_20)).pb(px(bottom)).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state(Glyph::File, "No task description here", "")))
-                .scrolled(&scroll),
+                .scrolled(&scroll)
+                .when(talk_at.is_some(), |d| talk_keys(d, shell, cx)),
         )
         // A scroll set while drawing (following the conversation) lands after this was worked
         // out, so draw once more when the page is not where it was read.
@@ -777,6 +778,75 @@ fn sections(
             (!steps.is_empty())
                 .then(|| div().absolute().bottom(px(12.)).right(px(18.)).child(scroll_steps("talk-steps", false).children(steps)))
         })
+}
+
+/// Makes a task's panel with a conversation one Tab stop: the arrows, Page Up, Page Down, Home
+/// and End scroll it, and Return puts a caret in the text nearest the middle of the view, where
+/// Escape comes back. Only from the stop itself: a field or a button inside keeps its own keys.
+fn talk_keys(area: gpui::Stateful<Div>, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    use crate::controls::Ringed;
+    use crate::scroll::Step;
+    let stop = shell.scroll_stop("task-body", cx);
+    let go = |step: Step| {
+        let stop = stop.clone();
+        move |this: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+            if !stop.is_focused(window) || this.run_menu.is_some() {
+                return cx.propagate();
+            }
+            let at = this.scroll("task-body");
+            at.step(step, window.line_height());
+            let (now, max) = (f32::from(at.handle.offset().y), f32::from(at.handle.max_offset().y));
+            this.thread_follow.set(step == Step::Last || now <= -max + 24.0);
+            cx.notify();
+        }
+    };
+    let (up, down, page_up, page_down, first, last) =
+        (go(Step::LineUp), go(Step::LineDown), go(Step::PageUp), go(Step::PageDown), go(Step::First), go(Step::Last));
+    let back = stop.clone();
+    area.track_focus(&stop)
+        .tab_index(0)
+        .key_context("Log")
+        .ringed(|s| s.shadow(crate::controls::focus_ring()))
+        .on_action(cx.listener(move |this, _: &crate::StepUp, window, cx| up(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::StepDown, window, cx| down(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::StepPageUp, window, cx| page_up(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::StepPageDown, window, cx| page_down(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::StepFirst, window, cx| first(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::StepLast, window, cx| last(this, window, cx)))
+        .on_action(cx.listener(move |this, _: &crate::OpenStep, window, cx| {
+            let view = this.scroll("task-body").handle.bounds();
+            let texts: Vec<(f32, f32, gpui::FocusHandle)> = this
+                .readers
+                .borrow()
+                .values()
+                .filter_map(|(field, _)| {
+                    let field = field.read(cx);
+                    let (at, _) = field.drawn()?;
+                    Some((f32::from(at.top()), f32::from(at.bottom()), field.focus_handle(cx)))
+                })
+                .collect();
+            let Some(caret) = nearest_text(&texts, f32::from(view.top()), f32::from(view.bottom())).filter(|_| back.is_focused(window)) else {
+                return cx.propagate();
+            };
+            this.reader_from = Some(back.clone());
+            window.focus(&texts[caret].2, cx);
+            cx.notify();
+        }))
+}
+
+/// Which of the texts drawn from `.0` down to `.1` Return enters in a view from `top` to
+/// `bottom`: the one over the view's middle, else the one in view nearest to it.
+fn nearest_text<T>(texts: &[(f32, f32, T)], top: f32, bottom: f32) -> Option<usize> {
+    let mid = (top + bottom) / 2.;
+    texts
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.1 > top && t.0 < bottom)
+        .min_by(|a, b| {
+            let far = |t: &(f32, f32, T)| if t.0 <= mid && mid <= t.1 { 0. } else { (t.0 - mid).abs().min((t.1 - mid).abs()) };
+            far(a.1).total_cmp(&far(b.1))
+        })
+        .map(|(ix, _)| ix)
 }
 
 /// The answers a blocked task's open question offers, as coop read them from its decision file.
@@ -10618,6 +10688,15 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
 #[cfg(test)]
 mod queued_tests {
     use super::queued_tags;
+
+    #[test]
+    fn return_in_a_conversation_enters_the_text_nearest_the_middle() {
+        let texts = [(-300., -40., ()), (20., 180., ()), (200., 420., ()), (700., 900., ())];
+        // The view runs from 0 to 600: the text over 300 wins, one out of view never does.
+        assert_eq!(super::nearest_text(&texts, 0., 600.), Some(2));
+        assert_eq!(super::nearest_text(&texts, 0., 190.), Some(1));
+        assert_eq!(super::nearest_text(&texts[3..], 0., 600.), None);
+    }
 
     #[test]
     fn a_queued_message_shows_its_file_tags_without_brackets() {

@@ -6098,6 +6098,42 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             println!("      found {found:?} shown {shown} room {room} under {under} at_end {at_end} last {last:?} opened {opened}");
         }
         let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
+        // A task's panel with a conversation is one Tab stop: Page Up and End scroll it, Return
+        // puts the caret in a message and Escape comes back to the panel.
+        let stop = window.update(cx, |shell, window, cx| {
+            shell.landing = None;
+            let (project, task) = found.clone()?;
+            let said = "A paragraph of the answer.\n\n".repeat(40);
+            let items = vec![acp::Item::You("Start".into()), acp::Item::Agent(said.clone()), acp::Item::You("More".into()), acp::Item::Agent(said)];
+            shell.threads.insert((project.clone(), task.clone()), acp::Thread::shown(items, acp::State::Waiting));
+            shell.open_task(&project, &task, cx);
+            let stop = shell.scroll_stop("task-body", cx);
+            window.focus(&stop, cx);
+            cx.notify();
+            Some(stop)
+        }).ok().flatten();
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let body_y = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| f32::from(s.scroll("task-body").handle.offset().y)).unwrap_or(0.);
+        key(cx, "end");
+        send(cx, Vec::new());
+        let ended = body_y(cx);
+        key(cx, "pageup");
+        let paged = body_y(cx);
+        key(cx, "enter");
+        send(cx, Vec::new());
+        let in_text = window
+            .update(cx, |s, window, cx| s.readers.borrow().values().any(|(f, _)| gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(window)))
+            .unwrap_or(false);
+        key(cx, "escape");
+        send(cx, Vec::new());
+        let back = stop.is_some_and(|stop| window.update(cx, |_, window, _| stop.is_focused(window)).unwrap_or(false));
+        let ok = paged > ended + 50. && in_text && back;
+        check("a conversation is one Tab stop: End and Page Up scroll it, Return goes into a message and Escape comes back", ok);
+        if !ok {
+            println!("      ended {ended} paged {paged} in_text {in_text} back {back}");
+        }
+        let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
     }
     let lines: Vec<String> = [
         "Checking the changes after rebasing onto main",
