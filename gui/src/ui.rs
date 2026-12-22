@@ -106,6 +106,20 @@ impl Landing {
         }
     }
 }
+/// The keyboard on a button that grants or destroys.
+pub(crate) struct Guard {
+    pub at: gpui::FocusHandle,
+    /// When the keyboard arrived.
+    pub since: f64,
+    /// Whether a person's own Tab put it there. A mouse press that left focus there did not.
+    pub by_key: bool,
+    /// What was asked when it arrived.
+    pub stamp: u64,
+}
+
+/// How long the keyboard rests on a button that grants or destroys before Return presses it.
+pub(crate) const GUARD_REST: f64 = 0.4;
+
 /// Where a key sends the keyboard once the frame it needs is drawn.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Enter {
@@ -1105,6 +1119,17 @@ pub struct Shell {
     menu_enter: u8,
     /// Where the keyboard goes once the frames that draw it have run, and how many are left.
     pub(crate) focus_after: Option<(Enter, u8)>,
+    /// The button that grants or destroys the keyboard is on, and how it got there.
+    pub(crate) guard: Option<Guard>,
+    /// Whether the Return or Space now down is a held key repeating.
+    pub(crate) key_held: bool,
+    /// Keys bound to actions that are down, and when each was last pressed: an action does not
+    /// say whether its key repeats, so a second press with no key-up between is the repeat.
+    keys_down: HashMap<&'static str, f64>,
+    /// What the open request asks, and when it began to.
+    pub(crate) request_seen: (u64, f64),
+    /// When a text field last had the keyboard.
+    pub(crate) field_at: f64,
     /// The lists this frame drew.
     lists_shown: Cell<[bool; 3]>,
     pub open_needs: HashSet<String>,
@@ -2302,6 +2327,11 @@ impl Shell {
             row_menu_at: Rc::default(),
             menu_enter: 0,
             focus_after: None,
+            guard: None,
+            key_held: false,
+            keys_down: HashMap::new(),
+            request_seen: (0, 0.),
+            field_at: -10.,
             lists_shown: Cell::new([false; 3]),
             open_needs: HashSet::new(),
             unread_after: None,
@@ -2768,8 +2798,141 @@ impl Shell {
     /// there. A menu or card with nothing to stop on closes and Tab moves on. A list scrolls to
     /// show the control focus lands on.
     pub fn tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let before = window.focused(cx);
+        // Shift-Tab from the first control must not wrap round to the last one, which is Approve.
+        let first = if forward { None } else { self.first_stop(window, cx) };
+        let fresh = self.fresh_press("tab");
         self.move_focus(forward, window, cx);
+        if let Some(at) = window.focused(cx).filter(crate::controls::guarded) {
+            let wrapped = before.is_some() && first == before;
+            // Only a person's own fresh Tab puts the keyboard on such a button: a held key stops short.
+            if !fresh || wrapped {
+                match &before {
+                    Some(back) => window.focus(back, cx),
+                    None => window.blur(cx),
+                }
+            } else if Some(&at) != before.as_ref() {
+                self.guard = Some(Guard { at, since: now(), by_key: true, stamp: self.request_stamp() });
+            }
+        }
         crate::controls::reveal_focused(window, cx);
+    }
+
+    /// Whether this press of an action's key is a new one, not a held key repeating.
+    /// With nothing focused the key-up never reaches the app, so a press left marked as down
+    /// counts as released once no repeat has come for longer than any repeat delay macOS offers.
+    pub(crate) fn fresh_press(&mut self, key: &'static str) -> bool {
+        let at = now();
+        self.keys_down.insert(key, at).is_none_or(|last| at - last > 2.5)
+    }
+
+    /// The menu, card or covering panel that keeps Tab inside itself now.
+    fn trap_now(&self) -> Option<(Trap, gpui::FocusHandle)> {
+        let trap = if self.run_menu.is_some() {
+            Trap::Menu
+        } else if self.auto_review_open || self.sheet.is_some() {
+            Trap::Card
+        } else if self.net_modal.get() {
+            Trap::Panel
+        } else {
+            return None;
+        };
+        trap_focus(trap).map(|inside| (trap, inside))
+    }
+
+    /// The first Tab stop of the window, or of what keeps Tab inside itself. Focus is left as it was.
+    fn first_stop(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::FocusHandle> {
+        let before = window.focused(cx);
+        let inside = self.trap_now().map(|(_, inside)| inside);
+        window.blur(cx);
+        let mut first = None;
+        let mut seen: Vec<gpui::FocusHandle> = Vec::new();
+        loop {
+            window.focus_next(cx);
+            let Some(at) = window.focused(cx) else { break };
+            if inside.as_ref().is_none_or(|inside| inside.contains(&at, window)) {
+                first = Some(at);
+                break;
+            }
+            if seen.contains(&at) {
+                break;
+            }
+            seen.push(at);
+        }
+        match &before {
+            Some(back) => window.focus(back, cx),
+            None => window.blur(cx),
+        }
+        first
+    }
+
+    /// What the open request asks. A button that grants is pressed by key only while this is
+    /// what it was when the keyboard arrived on it.
+    pub(crate) fn request_stamp(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&self.page).hash(&mut h);
+        self.approval.hash(&mut h);
+        for review in [self.approve.as_ref().map(|s| s.review()), self.start_review.as_ref().map(|s| s.review())].into_iter().flatten() {
+            (&review.question, review.answered.len(), review.loaded, review.settled).hash(&mut h);
+        }
+        self.fork_ask.as_ref().map(|ask| (&ask.digest, ask.busy)).hash(&mut h);
+        self.confirm_was_open.hash(&mut h);
+        h.finish()
+    }
+
+    /// Whether Return or Space may press the focused control. Any control but one that grants or
+    /// destroys: yes. On one of those only when a person's own Tab put the keyboard there, it has
+    /// rested there, the key is not a held one repeating, and the request is still the same.
+    pub(crate) fn press_allowed(&self, window: &Window, cx: &App) -> bool {
+        let Some(at) = window.focused(cx).filter(crate::controls::guarded) else { return true };
+        self.guard.as_ref().is_some_and(|g| g.at == at && g.by_key && !self.key_held && now() - g.since >= GUARD_REST && g.stamp == self.request_stamp())
+    }
+
+    /// For the tests: as if a second had passed on every clock the guard reads.
+    pub(crate) fn rest(&mut self) {
+        if let Some(guard) = &mut self.guard {
+            guard.since -= 1.;
+        }
+        self.request_seen.1 -= 1.;
+        self.field_at -= 2.;
+        self.keys_down.clear();
+    }
+
+    /// Takes the keyboard off a button that grants or destroys: to Cancel in a confirm card, else
+    /// to what keeps Tab inside itself, else to the panel.
+    fn leave_guarded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.guard = None;
+        let to = if self.confirm_was_open != (false, false, false, false, false, false, false, false) {
+            self.confirm_focus.clone()
+        } else if let Some((_, inside)) = self.trap_now() {
+            inside
+        } else {
+            self.panel_handle(self.panel_now(window, cx)).clone()
+        };
+        window.focus(&to, cx);
+        cx.notify();
+    }
+
+    /// Each frame: the app never leaves the keyboard on a button that grants or destroys unless
+    /// a person's own Tab put it there, and takes it off when the request under it changes.
+    fn guard_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stamp = self.request_stamp();
+        if stamp != self.request_seen.0 {
+            self.request_seen = (stamp, now());
+        }
+        let Some(at) = window.focused(cx).filter(crate::controls::guarded) else {
+            self.guard = None;
+            return;
+        };
+        match self.guard.as_ref().filter(|g| g.at == at).map(|g| g.stamp == stamp) {
+            Some(true) => {}
+            Some(false) => self.leave_guarded(window, cx),
+            // No Tab put it here. With the keyboard in use the app did: off it.
+            None if crate::controls::keys_in_use() => self.leave_guarded(window, cx),
+            // A mouse press left focus here: it stays, and no key presses the button.
+            None => self.guard = Some(Guard { at, since: now(), by_key: false, stamp }),
+        }
     }
 
     /// A panel's own focus handle.
@@ -10574,6 +10737,10 @@ impl Shell {
                 let todo = format!("column-s{}", TaskState::Todo.index());
                 if !sideways && by == -1 && row == 0 && !held && *list == todo && self.column_button.get() {
                     window.focus(&self.column_focus.clone(), cx);
+                    // Start is a guarded button: this fresh Up is what put the keyboard on it.
+                    if crate::controls::guarded(&self.column_focus) {
+                        self.guard = Some(Guard { at: self.column_focus.clone(), since: now(), by_key: true, stamp: self.request_stamp() });
+                    }
                     cx.notify();
                     return true;
                 }
@@ -10835,6 +11002,7 @@ impl Shell {
     /// Escape left a text field: the keyboard goes to the list of the panel the field is in, and
     /// the text stays. A field in a menu, a sheet or a card only loses the keyboard, as before.
     fn field_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.field_at = now();
         if self.top_layer() {
             return window.blur(cx);
         }
@@ -12248,10 +12416,12 @@ impl Render for Shell {
         if let Some(at) = window.focused(cx) {
             let panel = self.panel_now(window, cx);
             self.panel = panel;
-            if at != *self.panel_handle(panel) {
+            // A button that grants or destroys is never the one a panel comes back to.
+            if at != *self.panel_handle(panel) && !crate::controls::guarded(&at) {
                 self.panel_last[panel.ix()] = Some(at);
             }
         }
+        self.guard_frame(window, cx);
         // A menu opened by key takes the keyboard on its first entry. The frame that first draws
         // the menu comes before the one that can move the keyboard into it.
         match (self.menu_enter, self.run_menu.is_some()) {
@@ -12428,9 +12598,25 @@ impl Render for Shell {
             .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
             // The Up key coming back up ends a held Up: the press after it is a fresh one.
-            .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, _, _| {
+            .capture_key_up(cx.listener(|this, e: &gpui::KeyUpEvent, window, cx| {
                 if e.keystroke.key == "up" {
                     this.up_down = false;
+                }
+                // Return or Space coming back up is what presses a focused button. On one that
+                // grants or destroys the press is refused unless the keyboard rests there by Tab.
+                let key = &e.keystroke;
+                this.keys_down.retain(|down, _| *down != key.key);
+                if matches!(key.key.as_str(), "enter" | "space") && !key.modifiers.modified() && !this.press_allowed(window, cx) {
+                    window.prevent_default();
+                }
+            }))
+            .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, _| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    this.key_held = e.is_held;
+                }
+                // A key that goes to a text field: Command-Return just after it was meant for the field.
+                if crate::input::typing(window) {
+                    this.field_at = now();
                 }
             }))
             // The drawer's top edge follows the pointer while it is held.
@@ -13845,6 +14031,7 @@ pub fn need_row_in(
     let (glyph, color) = need_look(n.kind);
     let project = need_project(w, &shell.scope, n);
     let route = need_route(n, running.is_some());
+    let builds = route == NeedRoute::Build;
     let does = match &route {
         NeedRoute::Conversation(_) | NeedRoute::ForkConversation(_) => "Opens the conversation.".to_string(),
         NeedRoute::Task(_) if n.kind == NeedKind::Host => "Opens the task and why it must run outside a box.".to_string(),
@@ -14063,7 +14250,12 @@ pub fn need_row_in(
                     .items_center()
                     .justify_end()
                     .gap(px(theme::SPACE_6))
-                    .child(crate::controls::probe(button(("need-act", ix), label, lead), || format!("need act {}", n.title)).tooltip(tip(does)).on_click(act))
+                    .child({
+                        let it = button(("need-act", ix), label, lead);
+                        // A build runs the project's own Dockerfile: a start nothing takes back.
+                        let it = if builds { crate::controls::grants(it, format!("need-act:{ix}")) } else { it };
+                        crate::controls::probe(it, || format!("need act {}", n.title)).tooltip(tip(does)).on_click(act)
+                    })
                     // Inside the button's cell, so a group's row keeps the time column of the others.
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )

@@ -174,6 +174,55 @@ thread_local! {
     /// The strip being built, and how many strips this frame has started.
     static STRIP_OPEN: std::cell::Cell<Option<(usize, Strip)>> = const { std::cell::Cell::new(None) };
     static STRIP_SEQ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Handles kept back for buttons that grant or destroy, so a frame full of new chips
+    /// cannot leave one of them without a handle the app can ask about.
+    static GUARD_SPARE: std::cell::RefCell<Vec<gpui::FocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+    static GUARD_HANDLES: std::cell::RefCell<std::collections::HashMap<String, gpui::FocusHandle>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The buttons of the last frame that grant or destroy.
+    static GUARDED: std::cell::RefCell<Vec<gpui::FocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A button that grants access: Approve, Save and approve, a start that commits. The app never
+/// puts the keyboard on it, and Return or Space presses it only after a person's own Tab put
+/// the keyboard there and it has rested there (`Shell::press_allowed`). `key` names the button
+/// among those one frame draws.
+pub fn grants(base: Stateful<Div>, key: impl Into<String>) -> Stateful<Div> {
+    guard(base, key.into())
+}
+
+/// A button whose press cannot be taken back: the confirming button of a card that destroys
+/// work, and Start, which spends money. Guarded as `grants` is.
+pub fn destroys(base: Stateful<Div>, key: impl Into<String>) -> Stateful<Div> {
+    guard(base, key.into())
+}
+
+fn guard(base: Stateful<Div>, key: String) -> Stateful<Div> {
+    let handle = GUARD_HANDLES.with_borrow_mut(|handles| match handles.get(&key) {
+        Some(h) => Some(h.clone()),
+        None => {
+            let h = GUARD_SPARE.with_borrow_mut(|spare| spare.pop())?;
+            handles.insert(key, h.clone());
+            Some(h)
+        }
+    });
+    let Some(handle) = handle else { return base };
+    guard_mark(&handle);
+    base.track_focus(&handle.tab_index(0).tab_stop(true))
+}
+
+/// Guards a button that already has a focus handle of the app's own.
+pub fn guard_mark(handle: &gpui::FocusHandle) {
+    GUARDED.with_borrow_mut(|g| g.push(handle.clone()));
+}
+
+/// The buttons the last frame drew as granting or destroying, for the tests.
+pub fn guarded_all() -> Vec<gpui::FocusHandle> {
+    GUARDED.with_borrow(|g| g.clone())
+}
+
+/// Whether a control is one the last frame drew as granting or destroying.
+pub fn guarded(at: &gpui::FocusHandle) -> bool {
+    GUARDED.with_borrow(|g| g.contains(at))
 }
 
 /// Starts a frame's strips. The window calls it before it builds anything, and gives it a way
@@ -191,6 +240,17 @@ pub fn strips_frame(mut make: impl FnMut() -> gpui::FocusHandle) {
     STRIP_SEQ.set(0);
     STRIP_SPARE.with_borrow_mut(|spare| {
         while spare.len() < 32 {
+            spare.push(make());
+        }
+    });
+    GUARDED.with_borrow_mut(|g| g.clear());
+    GUARD_HANDLES.with_borrow_mut(|h| {
+        if h.len() > 256 {
+            h.clear();
+        }
+    });
+    GUARD_SPARE.with_borrow_mut(|spare| {
+        while spare.len() < 8 {
             spare.push(make());
         }
     });
@@ -2154,6 +2214,38 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
     interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tooltip(tip(opens.to_string()))
+}
+
+#[cfg(test)]
+mod guard_tests {
+    /// Every button whose press answers an approval yes, or saves with one, is built with
+    /// `grants`: the statement that holds the handler names it.
+    #[test]
+    fn every_approval_handler_sits_on_a_guarded_control() {
+        let sources = [
+            ("views/network.rs", include_str!("views/network.rs")),
+            ("views/tasks.rs", include_str!("views/tasks.rs")),
+            ("ui.rs", include_str!("ui.rs")),
+        ];
+        let handlers = ["answer_review_click(e, true", "answer_services_click(e, true", "approve_in_console(&project", "answer_fork_ask("];
+        let mut seen = 0;
+        for (file, text) in sources {
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !line.contains(".on_click(") || !handlers.iter().any(|h| line.contains(h)) {
+                    continue;
+                }
+                seen += 1;
+                // The button is built on this line or on the few before it.
+                let built = lines[i.saturating_sub(4)..=i].join("\n");
+                assert!(built.contains("controls::grants("), "{file}:{}: an approval handler on a control not built with grants", i + 1);
+            }
+        }
+        assert!(seen >= 5, "the approval handlers this test knows were not found: {seen}");
+        let save = include_str!("views/network.rs");
+        assert!(save.contains(r#"crate::controls::grants(save("save-settings", "Save and approve""#), "Save and approve is not built with grants");
+        assert!(include_str!("pieces.rs").contains("crate::controls::destroys(act"), "a confirm card's button that destroys is not guarded");
+    }
 }
 
 #[cfg(test)]

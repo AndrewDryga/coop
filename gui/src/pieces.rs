@@ -113,6 +113,8 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
     // It fades in as it opens, so the buttons it moves under the pointer do not jump. Its question
     // tells one card from another.
     let question: SharedString = question.into();
+    // The button of a card that destroys work is never where the keyboard lands by itself.
+    let act = if tone == Tone::Fail { crate::controls::destroys(act, format!("confirm:{question}")) } else { act };
     let shown = opening(("confirm", question.clone()), OPEN_QUICK);
     div()
         .opacity(shown) // opacity: the question fades in as it opens

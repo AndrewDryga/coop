@@ -3509,6 +3509,10 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
     let start = || ButtonSize::SMALL.icon(icon(Glyph::Start, theme::ICON_SM, theme::body()));
     let stop = || ButtonSize::SMALL.icon(icon(Glyph::Pause, theme::ICON_SM, theme::working()));
     let name = project.to_string();
+    // Start spends money, so it is guarded as a button that cannot be taken back.
+    if todo && matches!(queue_run(shell, w, project), QueueRun::Idle) {
+        crate::controls::guard_mark(&shell.column_focus);
+    }
     let it = match queue_run(shell, w, project) {
         QueueRun::Stoppable => stop()
             .button("queue-stop", stop_label, false)
@@ -3548,7 +3552,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
                 .child(div().flex_none().type_sm().child(state)),
             None => {
                 let project = name.to_string();
-                menu_row(("queue-project", i), None, project.clone(), None, false)
+                crate::controls::destroys(menu_row(("queue-project", i), None, project.clone(), None, false), format!("queue-project:{i}"))
                     .tooltip(tip(format!("Agents work the Todo tasks of {project} one after another.")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         (this.run_menu, this.menu_return) = (None, None);
@@ -10505,12 +10509,12 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
                 .gap(px(theme::SPACE_8))
                 .child(press("fork-ask-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.cancel_fork_ask(cx))))
                 .child(
-                    press("fork-ask-start", "Start without them", false)
+                    crate::controls::grants(press("fork-ask-start", "Start without them", false), "fork-ask-start")
                         .tooltip(tip("Starts the fork from the last commit. The setup files stay uncommitted in the project."))
                         .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(false, cx))),
                 )
                 .child(
-                    press("fork-ask-commit", if ask.busy { "Saving…" } else { "Save them and start" }, true)
+                    crate::controls::grants(press("fork-ask-commit", if ask.busy { "Saving…" } else { "Save them and start" }, true), "fork-ask-commit")
                         .tooltip(tip(commits))
                         .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(true, cx))),
                 ),

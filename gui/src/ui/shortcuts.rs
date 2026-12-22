@@ -123,6 +123,13 @@ impl Shell {
         // approval panels.
         // The secret form's field is not a text input, and its Save has its own key.
         if crate::input::typing(window) || self.secret_form.is_some() {
+            self.field_at = crate::model::now();
+            return;
+        }
+        // Nor by a held key repeating, nor on a request that only just appeared, nor within a
+        // second of a field having the keyboard: that press was meant as "send".
+        let at = crate::model::now();
+        if !self.fresh_press("enter") || at - self.request_seen.1 < crate::ui::GUARD_REST || at - self.field_at < 1. {
             return;
         }
         let first = |r: &crate::approve::Review| r.question.is_some() && r.answered.is_empty() && r.done.is_none();

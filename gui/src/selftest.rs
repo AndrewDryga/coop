@@ -1915,6 +1915,73 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(false)
     };
     check("a request nobody answered still waits", waiting(cx));
+    // Approve is a button that grants. The app never leaves the keyboard on it, and Return
+    // presses it only after a person's own Tab put the keyboard there and it rested there.
+    send(cx, vec![]);
+    let on_guarded = |cx: &mut gpui::AsyncApp| window.update(cx, |_, window, cx| window.focused(cx).is_some_and(|at| crate::controls::guarded(&at))).unwrap_or(true);
+    let approve = window.update(cx, |_, _, _| crate::controls::guarded_all().into_iter().next()).ok().flatten();
+    check("an open request's Approve is guarded and opens without the keyboard", approve.is_some() && !on_guarded(cx));
+    if let Some(approve) = approve {
+        // The app itself moving the keyboard there, while the keyboard is in use: taken off again.
+        let _ = window.update(cx, |_, window, cx| {
+            crate::controls::set_keys(true, cx);
+            window.focus(&approve, cx);
+        });
+        send(cx, vec![]);
+        send(cx, vec![]);
+        check("the keyboard the app put on Approve is taken off it", !on_guarded(cx));
+        // A mouse press that left focus there: no key presses the button, however long it rests.
+        let _ = window.update(cx, |_, window, cx| {
+            crate::controls::set_keys(false, cx);
+            window.focus(&approve, cx);
+        });
+        send(cx, vec![]);
+        let _ = window.update(cx, |s, _, _| s.rest());
+        key(cx, "enter");
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        check("Return on an Approve the mouse left focus on approves nothing", waiting(cx));
+        // A person's Tab reaches it; Return at once, and a held Return after a rest, approve nothing.
+        // From the panel itself, so the page under it is not scrolled.
+        let _ = window.update(cx, |s, window, cx| window.focus(&s.panel_handle(crate::panels::Panel::Detail).clone(), cx));
+        send(cx, vec![]);
+        let mut reached = false;
+        for _ in 0..30 {
+            key(cx, "tab");
+            if window.update(cx, |_, window, _| approve.is_focused(window)).unwrap_or(false) {
+                reached = true;
+                break;
+            }
+        }
+        check("Tab reaches Approve", reached);
+        key(cx, "enter");
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        check("Return just after Tab reached Approve approves nothing", waiting(cx) && reached);
+        let _ = window.update(cx, |s, _, _| s.rest());
+        if let Ok(enter) = Keystroke::parse("enter") {
+            send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: enter.clone(), is_held: false, prefer_character_input: false })]);
+            send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: enter.clone(), is_held: true, prefer_character_input: false })]);
+            send(cx, vec![PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter })]);
+        }
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        check("a held Return on Approve approves nothing", waiting(cx));
+        // A held Tab stops short of the button, and Shift-Tab from the first control does not wrap to it.
+        key(cx, "shift-tab");
+        let before = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten();
+        key(cx, "shift-tab");
+        if let Ok(tab) = Keystroke::parse("tab") {
+            // The first key-down is the press; the second, with no key-up between, its repeat.
+            send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: tab.clone(), is_held: false, prefer_character_input: false })]);
+            send(cx, vec![PlatformInput::KeyDown(KeyDownEvent { keystroke: tab.clone(), is_held: true, prefer_character_input: false })]);
+            send(cx, vec![PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: tab })]);
+        }
+        let stayed = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten() == before;
+        check("a held Tab stops short of Approve", stayed && !on_guarded(cx));
+        let _ = window.update(cx, |s, window, cx| {
+            window.blur(cx);
+            s.rest();
+        });
+        send(cx, vec![]);
+    }
     // A key press in another field never approves: with the cursor in the activity search, which
     // keeps the request open behind it, Cmd-Return leaves the request waiting.
     let _ = window.update(cx, |shell, window, cx| {
@@ -1929,6 +1996,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.activity.open = false;
         window.blur(cx);
     });
+    // Within a second of a field having the keyboard the press was meant as "send": nothing.
+    key(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    check("cmd-return just after a field had the keyboard approves nothing", waiting(cx));
+    let _ = window.update(cx, |s, _, _| s.rest());
     // Cmd-Return approves the open request, as its Approve button does, while no field has the keyboard.
     key(cx, "cmd-enter");
     cx.background_executor().timer(Duration::from_millis(300)).await;
@@ -2419,6 +2491,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, _| s.toast = None);
     press_drawn(cx, "queue start").await;
     let menu = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects")).unwrap_or(false);
+    // Its entries start agents, so they are guarded: Tab reaches the first, and Shift-Tab from
+    // there does not wrap round to the last.
+    key(cx, "tab");
+    let first = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten();
+    let entry = first.as_ref().is_some_and(crate::controls::guarded);
+    key(cx, "shift-tab");
+    let stayed = window.update(cx, |_, window, cx| window.focused(cx)).ok().flatten() == first;
+    key(cx, "enter");
+    let kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
+    check("Tab reaches the Start menu's first entry, Shift-Tab does not wrap to its last, and Return at once starts nothing", entry && stayed && kept);
     press_drawn(cx, "queue start ledger").await;
     let busy_kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
     press_drawn(cx, "queue start orbit-web").await;
@@ -3559,9 +3641,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     send(cx, vec![]);
     let asked_again = asking(cx) && cancel_focused(cx);
+    // Discard destroys: Return just after Tab reached it discards nothing; after a rest it does.
     for stroke in ["tab", "enter"] {
         key(cx, stroke);
     }
+    send(cx, vec![]);
+    check("Return just after Tab reached Discard discards nothing", asking(cx) && paths(cx).len() == 3);
+    let _ = window.update(cx, |s, _, _| s.rest());
+    key(cx, "enter");
     let gone = draw_until(any, cx, "the discarded file leaving the list", |cx| paths(cx).len() == 2).await;
     // Control-Return is the right click by key: the menu of the file the diff shows opens at its
     // row with the keyboard inside, and Escape closes it.

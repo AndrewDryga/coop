@@ -1854,7 +1854,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(div().flex_1())
                     .child(cancel)
                     .child(if approval.is_some() {
-                        save("save-settings", "Save and approve", true, approval)
+                        crate::controls::grants(save("save-settings", "Save and approve", true, approval), "save-settings")
                             .tooltip(tip("Saves the file and approves this mode for new runs and running editor sessions."))
                     } else {
                         save("save-settings", "Save settings", true, None)
@@ -1888,7 +1888,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             let project = name.clone();
             foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1()).child(
-                    crate::controls::probe(ButtonSize::LARGE.button("approval-console", "Answer in the console", true), || "approval console")
+                    crate::controls::probe(crate::controls::grants(ButtonSize::LARGE.button("approval-console", "Answer in the console", true), "approval-console"), || "approval console")
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
                         .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
@@ -1912,7 +1912,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
                     .child(
-                        ButtonSize::LARGE.button("approval-yes", if first { review.yes } else { "Yes" }, true)
+                        crate::controls::grants(ButtonSize::LARGE.button("approval-yes", if first { review.yes } else { "Yes" }, true), "approval-yes")
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, true, cx))),
                     ),
             )
@@ -2099,7 +2099,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, false, cx))),
                 )
                 .child(
-                    ButtonSize::LARGE.button("services-yes", "Approve", true)
+                    crate::controls::grants(ButtonSize::LARGE.button("services-yes", "Approve", true), "services-yes")
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
                 ),
         ),
