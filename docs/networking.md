@@ -1329,9 +1329,11 @@ The run gets none of what the request adds.
   `coop net --json` and `coop status --json` set `pending.runs_on_approval`.
 - After `coop approve`, new runs get the new access. An editor session replaces its idle boxes.
 
-A request that removes or changes anything you approved still stops every launch: a rule, secret or
-SSH host that is dropped or reads differently, a secret's `optional` mark, an approved Compose
-service whose definition changed, or a narrower `box.egress`. A project with no approval stops too.
+A request that removes or changes anything you approved still stops every launch: a rule or SSH host
+that is dropped or reads differently, a secret whose requests or `optional` mark changed, an approved
+Compose service whose definition changed, or a narrower `box.egress`. A project with no approval
+stops too. A secret that is only removed from `box.secrets` is the exception: runs start without it
+and need no new approval.
 
 After you add `registry.npmjs.org` to a project that has `api.github.com` approved, `coop net`
 prints:

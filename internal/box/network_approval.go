@@ -60,6 +60,19 @@ type NetworkAccess struct {
 	Refused error
 }
 
+// UsedSecrets is the approved secrets the project file still lists, with their approved lines: what
+// a launch gives a box now. An approval keeps a secret the file dropped until `coop approve`
+// narrows it, and a launch leaves that one out.
+func (a NetworkAccess) UsedSecrets() map[string][]string {
+	used := map[string][]string{}
+	for name, lines := range a.ApprovedSecrets {
+		if _, listed := a.Secrets[name]; listed {
+			used[name] = lines
+		}
+	}
+	return used
+}
+
 // ProjectNetworkAccess answers `coop net` for one project. It reads the same
 // inputs admission does and resolves the mode through the same code, so the
 // access shown is the access a launch would get. Host setup is not part of
@@ -238,8 +251,12 @@ func projectNetworkReviewFor(cfg *config.Config, repo string, proposed *project.
 	}
 	// An approved SSH key the agent no longer holds is a question too when one key can replace it.
 	plan := projectSSHPlan(p, before)
+	// A file that only dropped approved secrets starts runs without asking. The approval still holds
+	// the dropped ones, so `coop approve` offers to take them out: until it does, putting one back
+	// into the file as it was approved needs no new approval.
+	droppedSecrets := before != nil && before.CoversSecrets(p.Box.Secrets) && !before.KeepsSecrets(p.Box.Secrets)
 	return projectNetworkReviewInputs{canonical: canonical, project: p, root: root, exposed: exposed, admission: input,
-		before: before, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || localReview || plan.Repicks()}, nil
+		before: before, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || localReview || plan.Repicks() || droppedSecrets}, nil
 }
 
 // PreviewProjectNetwork is the review ReviewProjectNetworkContext would show, read from the same

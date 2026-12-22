@@ -342,8 +342,11 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		if len(prev) == 1 {
 			return secretsCommands
 		}
-		if len(prev) == 2 && prev[1] == "rm" {
+		if len(prev) == 2 && (prev[1] == "rm" || prev[1] == "use") {
 			return box.SecretNames(a.cfg)
+		}
+		if len(prev) == 3 && prev[1] == "rm" {
+			return []string{"--all", "--yes"}
 		}
 		if len(prev) == 2 && prev[1] == "ls" {
 			return []string{"--json"}

@@ -14,6 +14,17 @@ Three authorities, one per question, so no single file can widen a secret:
    store has the same protection as account `authority.json`. Do NOT run
    `networkstate.CheckPathExposure` on it: that helper treats every config root as exposed and would
    always refuse. `attachProjectSecrets` instead refuses an exact-allowed mount that holds the file.
+   The store is version 2: `secrets[NAME]` is a list of values, each with `hosts` and the sorted
+   canonical `projects` folders that use it. A folder is in one value of a name at most
+   (`validate`), and a launch reads `store.valueOf(name, canonicalProjectDir)`: a project with no
+   value of its own gets none, however many other projects saved the name. `SaveSecret` writes for
+   one project (`own` splits it off a shared value), `UseSecret` attaches a project to an existing
+   value, `DetachSecret` takes it off and deletes a value with no project left. A value with
+   no project, or a file in the single-value shape of older versions, is refused. The store key is
+   `secretProject`: the stored spelling of the folder, and for a managed fork its project. The
+   desktop `hosts` and `drop` commands refuse a terminal and check every digest under the store
+   lock (`--also`, `--leave`); they prove freshness, not authority: any host process can still run
+   `coop`. The review entry carries `shares`, inside its digest.
 2. **Which requests** — `box.secrets` lines (`egress.ParseRequestLine`, canonical text) are a
    request, recorded by `coop approve` in the project's network `Approval.Secrets` (sorted per name,
    `networkstate.CanonicalSecrets`). `pendingApproval` compares them in EVERY online mode —
@@ -84,7 +95,7 @@ to node) and exports REQUESTS_CA_BUNDLE.
 Usage: the broker counts per secret (`native_secret_usage.go`) and writes `usage.json` to
 `NativeUsageDirectory`, a writable folder (`nativeRun.usageDir`, 0777 inside the owner-only native
 parent) mounted only into the guard or the open helper. `nativeRun.followUsage`/`mergeUsage` fold the
-growing per-run counts into `<state>/coop/secret-usage.json` every 30 s and at close;
+growing per-run counts into `<state>/coop/secret-usage.json` every 3 s and at close (a desktop status watch stamps that file, so the app sees a use within seconds);
 `coop secrets` prints them (`box.SecretUsage`). Removing a secret drops its usage.
 
 Provider overlap is per run and per KIND of host: `checkRunSecrets` and the gateway's
@@ -135,6 +146,7 @@ program with a trusted form and no terminal:
   buffer, wiped on pop, clear and drop, no copy, cut, undo, draft or dictation.
 
 ## Changelog
+- 2026-12-21 — a file that only drops approved secrets needs no new approval: `pendingSecrets` passes on `Approval.CoversSecrets`, and `attachProjectSecrets` gives the box only the names the file still lists. A changed line or optional mark still waits. Usage is folded in every 3 s and kept by the hour for 7 days (`SecretUse.Hours`).
 - 2026-12-21 — the desktop app's secret form, the review and its digest, and `secrets_request`
   (task 2026-12-17-add-and-manage-a-project-s-secrets-in-the-app). Two security reviews; the
   second found the brief leak and the lines oracle, both fixed with tests.

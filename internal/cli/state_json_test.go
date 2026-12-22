@@ -24,7 +24,9 @@ func TestNetAccessJSON(t *testing.T) {
 			Envelope: []egress.Rule{{To: egress.Destination{Domain: "registry.terraform.io"}, Protocol: "tls", Ports: []int{443}}},
 			SSH:      []networkstate.SSHGrant{{Host: "github.com", Port: 22, UseKey: "SHA256:key", HostKeys: []string{"a"}}},
 		},
-		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/**"}},
+		// OLD_KEY is approved and no longer in the project file: a box does not get it.
+		Secrets:         map[string][]string{"GH_TOKEN": {"GET https://api.github.com/**"}},
+		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/**"}, "OLD_KEY": {"GET https://old.example.com/**"}},
 	}
 	out := captureStdout(t, func() {
 		if err := printNetAccessJSON("/repo", access, nil, nil); err != nil {

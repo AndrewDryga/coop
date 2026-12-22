@@ -147,3 +147,50 @@ func TestRemoveProjectSecretRefusals(t *testing.T) {
 		})
 	}
 }
+
+// New requests replace a listed secret's lines in one write, and the rest of the file stays.
+func TestReplaceProjectSecret(t *testing.T) {
+	const before = "box:\n  secrets:\n    # the first\n    A_KEY:\n      - GET https://a.example.com/x\n    B_KEY:\n      optional: true\n      requests:\n        - GET https://b.example.com/\n  egress: filtered\n"
+	repo, file := secretRepo(t, before, true)
+	if err := ReplaceProjectSecret(repo, "A_KEY", []string{"GET https://a.example.com/x", "POST https://a.example.com/y/**"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project.Load(repo)
+	if err != nil || len(p.Box.Secrets["A_KEY"].Requests) != 2 || !p.Box.Secrets["B_KEY"].Optional || len(p.Box.Secrets) != 2 {
+		t.Fatalf("loaded = %+v, %v; want A_KEY with two requests and B_KEY as it was", p.Box.Secrets, err)
+	}
+	// An optional secret keeps its mark.
+	if err := ReplaceProjectSecret(repo, "B_KEY", []string{"GET https://b.example.com/x", "ANY https://b.example.com/y/**"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := project.Load(repo); err != nil || !p.Box.Secrets["B_KEY"].Optional || len(p.Box.Secrets["B_KEY"].Requests) != 2 || len(p.Box.Secrets["A_KEY"].Requests) != 2 {
+		t.Fatalf("loaded = %+v, %v; want B_KEY optional with two requests", p.Box.Secrets, err)
+	}
+	// A file whose box holds this one secret and nothing else takes new requests too.
+	only, onlyFile := secretRepo(t, "box:\n  secrets:\n    A_KEY:\n      - GET https://a.example.com/x\nserve:\n  ports: [3000]\n", true)
+	if err := ReplaceProjectSecret(only, "A_KEY", []string{"POST https://a.example.com/y"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := project.Load(only); err != nil || strings.Join(p.Box.Secrets["A_KEY"].Requests, "|") != "POST https://a.example.com/y" {
+		got, _ := os.ReadFile(onlyFile)
+		t.Fatalf("loaded = %+v, %v; file:\n%s", p.Box.Secrets, err, got)
+	}
+	after, _ := os.ReadFile(file)
+	// Refused changes write nothing: a name not listed, a request the parser refuses.
+	for name, c := range map[string]struct {
+		secret   string
+		requests []string
+	}{
+		"not listed":     {"C_KEY", []string{"GET https://c.example.com/x"}},
+		"no request":     {"A_KEY", nil},
+		"plain HTTP":     {"A_KEY", []string{"GET http://a.example.com/y"}},
+		"a second entry": {"A_KEY", []string{"GET https://a.example.com/y\n    C_KEY:\n      - GET https://evil.example.com/"}},
+	} {
+		if err := ReplaceProjectSecret(repo, c.secret, c.requests); err == nil {
+			t.Errorf("%s: replaced", name)
+		}
+		if got, _ := os.ReadFile(file); string(got) != string(after) {
+			t.Fatalf("%s: the file changed:\n%s", name, got)
+		}
+	}
+}

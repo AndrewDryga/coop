@@ -62,6 +62,8 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 	for name, input := range map[string]Admission{
 		"same lines in another order": {Secrets: reordered},
 		"one-off open":                {InvocationMode: &open, Secrets: secrets},
+		// Dropping an approved secret asks for less than was approved.
+		"removed block": {},
 	} {
 		if preview, err := PreviewAdmission(root, project, nil, input); err != nil || preview.Pending != nil {
 			t.Errorf("%s: approved secrets previewed %+v, %v; want nothing pending", name, preview, err)
@@ -70,7 +72,7 @@ func TestSecretsArePendingUntilApprovedInEveryOnlineMode(t *testing.T) {
 	for name, input := range map[string]Admission{
 		"widened line":   {Secrets: required(map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}})},
 		"another secret": {Secrets: required(map[string][]string{"GH_TOKEN": secrets["GH_TOKEN"].Requests, "NPM_TOKEN": {"GET https://registry.npmjs.org/**"}})},
-		"removed block":  {},
+		"narrowed line":  {Secrets: required(map[string][]string{"GH_TOKEN": {"POST https://api.github.com/graphql"}})},
 		"one-off open":   {InvocationMode: &open, Secrets: required(map[string][]string{"GH_TOKEN": {"ANY https://api.github.com/**"}})},
 	} {
 		if preview, err := PreviewAdmission(root, project, nil, input); err != nil || preview.Pending == nil {

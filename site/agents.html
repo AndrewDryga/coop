@@ -264,6 +264,10 @@ editor-session links for that repository go with the last of them. A repository 
 isn&#39;t attached keeps its folders, and so does one a running box still uses. Provider folders
 belong to one machine: if you sync <code>~/.config/coop</code>, keep <code>native-homes/</code> and <code>acp-homes/</code> out of
 the sync, as <a href="configuration.html">Configuration</a> describes.</p>
+<p>Antigravity writes an editor session to <code>acp-homes/&lt;repository-key&gt;/home/</code> once a turn finishes, so
+a finished turn can be reopened after the box stops or the editor restarts. A session that was
+closed during its first turn may have nothing saved. co:op then starts a new session, and the
+desktop app sends the conversation so far with your next message.</p>
 <h3 id="resume-a-session">Resume a session</h3>
 <p>When an interactive agent exits, co:op prints the command that continues its session:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-text">Resume this session with co:op:

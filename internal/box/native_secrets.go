@@ -177,11 +177,19 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 	if _, err := networkstate.CanonicalSecrets(secrets.Requests()); err != nil {
 		return nil, nil, err
 	}
-	if approval == nil || !approval.KeepsSecrets(secrets) {
+	// Either the file still holds every approved secret (it may ask for more, which waits), or it
+	// dropped some and asks for nothing new.
+	kept := approval.KeepsSecrets(secrets)
+	if approval == nil || !kept && !approval.CoversSecrets(secrets) {
 		return nil, nil, fmt.Errorf("%s cannot start because box.secrets in %s is not what was approved\n\n  Review it: %s",
 			networkLaunchName(spec), project.File, ApproveCommand(approvingProject(cfg), canonical))
 	}
 	requested, optional := approval.Secrets, approval.OptionalSecrets
+	if !kept {
+		// A dropped secret is never given to the box, though the approval still holds it.
+		requested = maps.Clone(requested)
+		maps.DeleteFunc(requested, func(name string, _ []string) bool { _, listed := secrets[name]; return !listed })
+	}
 	// The store sits in Coop's config root, which protectRunPrivateState fences from every runtime
 	// mount. The mounts it allows by exact path are chosen sub-folders; none may hold the store.
 	path := secretStorePath(cfg)
@@ -190,7 +198,12 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 			return nil, nil, fmt.Errorf("the box mounts %s, which holds co:op's secrets in %s", mount.Host, path)
 		}
 	}
-	store, err := readSecretStore(path)
+	store, err := readSecretStore(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A fork uses the value of the project it was made from.
+	valueKey, err := secretProject(canonical)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -198,11 +211,15 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 	var missing []missingSecret
 	for _, name := range slices.Sorted(maps.Keys(requested)) {
 		saved, ok := storedSecret{}, false
+		// The value is the one saved for this project. Another project's value of the same name is
+		// never used in its place.
 		if store != nil {
-			saved, ok = store.Secrets[name]
+			if at := store.valueOf(name, valueKey); at >= 0 {
+				saved, ok = store.Secrets[name][at], true
+			}
 		}
 		if !ok && !slices.Contains(optional, name) {
-			return nil, nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved on this machine\n\n  Save it: coop secrets add %s %s",
+			return nil, nil, fmt.Errorf("box.secrets in %s uses %s, which is not saved for this project on this machine\n\n  Save it: coop secrets add %s %s",
 				project.File, name, name, shellHosts(secretHosts(requested[name])))
 		}
 		var lines []egress.RequestLine

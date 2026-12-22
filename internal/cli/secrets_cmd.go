@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-var secretsCommands = []string{"find", "ls", "add", "rm"}
+var secretsCommands = []string{"find", "ls", "add", "use", "rm"}
 
 var (
 	readSecretValue       = ui.ReadSecret
@@ -40,6 +41,8 @@ func (a *app) cmdSecrets(args []string) (int, error) {
 		return a.listSecrets(asJSON)
 	case "add":
 		return a.addSecret(rest)
+	case "use":
+		return a.useSecret(rest)
 	case "rm":
 		return a.removeSecret(rest)
 	default:
@@ -63,18 +66,21 @@ func (a *app) listSecrets(asJSON bool) (int, error) {
 		ui.Note("No secrets saved.\n\nSave one:\n  coop secrets add GH_TOKEN api.github.com")
 		return 0, nil
 	}
-	nameWidth, hostWidth, capped := 0, 0, false
+	nameWidth, hostWidth, projectWidth, capped := 0, 0, 0, false
 	for _, secret := range secrets {
 		nameWidth = max(nameWidth, len(secret.Name))
 		hostWidth = max(hostWidth, len(secretHosts(secret.Hosts)))
-		capped = capped || len(secret.Hosts) > secretHostsShown
+		projectWidth = max(projectWidth, len(secretProjects(secret.Projects)))
+		capped = capped || len(secret.Hosts) > secretHostsShown || len(secret.Projects) > secretHostsShown
 	}
+	// One row per saved value: a name with two values has two rows, each with its projects.
 	fmt.Println("Secrets")
 	for _, secret := range secrets {
-		fmt.Printf("  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(secretHosts(secret.Hosts), hostWidth), usageText(secret.Usage))
+		fmt.Printf("  %s  %s  %s  %s\n", padRight(secret.Name, nameWidth), padRight(secretHosts(secret.Hosts), hostWidth),
+			padRight(secretProjects(secret.Projects), projectWidth), usageText(secret.Usage))
 	}
 	if capped {
-		fmt.Println("\nEvery host: coop secrets ls --json")
+		fmt.Println("\nEvery host and project: coop secrets ls --json")
 	}
 	return 0, nil
 }
@@ -87,23 +93,37 @@ func secretHosts(hosts []string) string {
 	return strings.Join(hosts[:secretHostsShown], ", ") + " +" + strconv.Itoa(len(hosts)-secretHostsShown) + " more"
 }
 
-// secretsJSON is coop secrets ls --json: every saved secret with every host it may be sent to and
-// its use on this machine. Never a value.
+// secretProjects is a row's projects column: the folder names of the first secretHostsShown, then
+// how many more there are.
+func secretProjects(projects []string) string {
+	if len(projects) == 0 {
+		return "no project"
+	}
+	names := make([]string, len(projects))
+	for i, project := range projects {
+		names[i] = filepath.Base(project)
+	}
+	return secretHosts(names)
+}
+
+// secretsJSON is coop secrets ls --json: every saved value with every host it may be sent to, the
+// folders of the projects that use it, and the name's use on this machine. Never a value.
 type secretsJSON struct {
 	Version int                `json:"version"`
 	Secrets []secretJSONRecord `json:"secrets"`
 }
 
 type secretJSONRecord struct {
-	Name  string        `json:"name"`
-	Hosts []string      `json:"hosts"`
-	Usage box.SecretUse `json:"usage"`
+	Name     string        `json:"name"`
+	Hosts    []string      `json:"hosts"`
+	Projects []string      `json:"projects"`
+	Usage    box.SecretUse `json:"usage"`
 }
 
 func printSecretsJSON(secrets []box.SecretSummary) error {
-	doc := secretsJSON{Version: 1, Secrets: []secretJSONRecord{}}
+	doc := secretsJSON{Version: 2, Secrets: []secretJSONRecord{}}
 	for _, secret := range secrets {
-		doc.Secrets = append(doc.Secrets, secretJSONRecord{Name: secret.Name, Hosts: secret.Hosts, Usage: secret.Usage})
+		doc.Secrets = append(doc.Secrets, secretJSONRecord{Name: secret.Name, Hosts: secret.Hosts, Projects: append([]string{}, secret.Projects...), Usage: secret.Usage})
 	}
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -130,10 +150,17 @@ func usageText(usage box.SecretUse) string {
 }
 
 func (a *app) addSecret(args []string) (int, error) {
-	const usage = "coop secrets add <NAME> <host>..."
+	const usage = "coop secrets add <NAME> <host>... [--own]"
+	own := false
+	args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool {
+		if arg == "--own" {
+			own = true
+		}
+		return arg == "--own"
+	})
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") {
-			return 2, unknownOptionErr(arg, "coop secrets add", nil)
+			return 2, unknownOptionErr(arg, "coop secrets add", []string{"--own"})
 		}
 	}
 	switch len(args) {
@@ -147,6 +174,11 @@ func (a *app) addSecret(args []string) (int, error) {
 	if err != nil {
 		return 2, &ui.UsageError{Headline: "Cannot save this secret", Cause: sentence(err.Error()),
 			Rows: [][2]string{{"Usage:", usage}, {"Help:", "coop help secrets add"}}}
+	}
+	// A value belongs to projects: this one is saved for the project the command runs in.
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return -1, err
 	}
 	// The value is typed, never piped: a pipe or an argument would leave it in shell history or in
 	// another process's reach.
@@ -166,7 +198,7 @@ func (a *app) addSecret(args []string) (int, error) {
 		return -1, err
 	}
 	defer clear(value)
-	replaced, err := box.SaveSecret(a.cfg, name, hosts, value)
+	replaced, err := box.SaveSecret(a.cfg, repo, name, hosts, value, own)
 	if err != nil {
 		return -1, err
 	}
@@ -174,21 +206,70 @@ func (a *app) addSecret(args []string) (int, error) {
 	if replaced {
 		verb = "Replaced"
 	}
-	ui.OK("%s %s for %s", verb, name, strings.Join(hosts, ", "))
+	ui.OK("%s %s for %s in %s", verb, name, strings.Join(hosts, ", "), filepath.Base(repo))
+	// A replaced value is every sharing project's: say so, since the command named only this one.
+	if key, keyErr := box.SecretProject(repo); replaced && keyErr == nil {
+		if secrets, listErr := box.ListSecrets(a.cfg); listErr == nil {
+			for _, secret := range secrets {
+				if secret.Name == name && slices.Contains(secret.Projects, key) && len(secret.Projects) > 1 {
+					ui.Note("\nAlso replaced for %s.\nOnly this project:\n  coop secrets add %s %s --own",
+						ui.Count(len(secret.Projects)-1, "more project"), name, strings.Join(hosts, " "))
+				}
+			}
+		}
+	}
 	ui.Note("\nList the requests it may be used for in .agent/project.yaml, then run coop approve:\n"+
 		"  box:\n    secrets:\n      %s:\n        - GET https://%s/**", name, strings.TrimPrefix(hosts[0], "*."))
 	return 0, nil
 }
 
+// useSecret makes this project use a value another project already has, with no value typed.
+func (a *app) useSecret(args []string) (int, error) {
+	const command, usage = "coop secrets use", "coop secrets use <NAME> [<project folder>]"
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return 2, unknownOptionErr(arg, command, nil)
+		}
+	}
+	switch {
+	case len(args) == 0:
+		return 2, ui.MissingArgument("secret name", command, usage)
+	case len(args) > 2:
+		return 2, extraArgErr(args[2], command, usage, nil)
+	}
+	// Like add, this gives a project a secret, so only a person at a terminal runs it.
+	if !secretInputIsTerminal() {
+		return 2, &ui.UsageError{
+			Headline: `"coop secrets use" needs an interactive terminal`,
+			Rows:     [][2]string{{"Help:", "coop help secrets use"}},
+		}
+	}
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return -1, err
+	}
+	from := ""
+	if len(args) == 2 {
+		from = args[1]
+	}
+	if err := box.UseSecret(a.cfg, repo, args[0], from); err != nil {
+		return 1, ui.CommandFailed(fmt.Sprintf("Cannot use %s here", ui.SafeInline(args[0])), sentence(err.Error()), [2]string{"Saved secrets:", "coop secrets"})
+	}
+	ui.OK("%s now uses the saved value of %s", filepath.Base(repo), args[0])
+	return 0, nil
+}
+
 func (a *app) removeSecret(args []string) (int, error) {
-	const command, usage = "coop secrets rm", "coop secrets rm <NAME> [--yes]"
-	name, yes := "", false
+	const command, usage = "coop secrets rm", "coop secrets rm <NAME> [--all] [--yes]"
+	name, yes, all := "", false, false
 	for _, arg := range args {
 		switch {
 		case arg == "-y" || arg == "--yes":
 			yes = true
+		case arg == "--all":
+			all = true
 		case strings.HasPrefix(arg, "-"):
-			return 2, unknownOptionErr(arg, command, []string{"--yes"})
+			return 2, unknownOptionErr(arg, command, []string{"--all", "--yes"})
 		case name != "":
 			return 2, extraArgErr(arg, command, usage, nil)
 		default:
@@ -206,6 +287,31 @@ func (a *app) removeSecret(args []string) (int, error) {
 	if !slices.ContainsFunc(secrets, func(s box.SecretSummary) bool { return s.Name == name }) {
 		return 1, noSecretErr(name)
 	}
+	// Without --all the command is about this project's value: the project stops using it, and the
+	// value is deleted once no project uses it.
+	repo := ""
+	if !all {
+		if repo, err = box.ResolveRepo(a.cfg.RepoOverride); err != nil {
+			return -1, err
+		}
+		canonical, err := box.SecretProject(repo)
+		if err != nil {
+			return -1, err
+		}
+		at := slices.IndexFunc(secrets, func(s box.SecretSummary) bool { return s.Name == name && slices.Contains(s.Projects, canonical) })
+		if at < 0 {
+			return 1, ui.CommandFailed(fmt.Sprintf("%s has no saved value of %s", filepath.Base(repo), ui.SafeInline(name)), "",
+				[2]string{"Saved secrets:", "coop secrets"}, [2]string{"Every value:", "coop secrets rm " + name + " --all"})
+		}
+		if len(secrets[at].Projects) > 1 {
+			if _, err := box.DetachSecret(a.cfg, repo, name); err != nil {
+				return -1, err
+			}
+			ui.OK("%s no longer uses %s", filepath.Base(repo), name)
+			ui.Note("\n%s still use the value.", ui.Count(len(secrets[at].Projects)-1, "project"))
+			return 0, nil
+		}
+	}
 	// Coop never shows a saved value, so getting it back means finding the value again. --yes has
 	// already answered, so it prints no question.
 	if !yes {
@@ -221,7 +327,12 @@ func (a *app) removeSecret(args []string) (int, error) {
 	if !yes {
 		ui.Note("") // the Enter that answered the prompt ended its line; keep the result a paragraph
 	}
-	removed, err := box.RemoveSecret(a.cfg, name)
+	var removed bool
+	if all {
+		removed, err = box.RemoveSecret(a.cfg, name)
+	} else {
+		removed, err = box.DetachSecret(a.cfg, repo, name)
+	}
 	if err != nil {
 		return -1, err
 	}

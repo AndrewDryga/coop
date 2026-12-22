@@ -105,7 +105,7 @@ func netAccessDocument(repo string, access box.NetworkAccess, services *box.Serv
 			doc.SSH = append(doc.SSH, netApprovedSSHJSON{Host: grant.Host, Port: grant.Port, User: grant.User})
 		}
 	}
-	doc.Secrets = slices.Sorted(maps.Keys(access.ApprovedSecrets))
+	doc.Secrets = slices.Sorted(maps.Keys(access.UsedSecrets()))
 	if access.Pending != nil {
 		headline, remedy := netPendingWords(access)
 		doc.Pending = &netPendingJSON{

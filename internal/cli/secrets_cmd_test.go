@@ -157,9 +157,9 @@ func TestSecretsListNamesTwoHostsAndJSONListsEvery(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"  MANY  api00.example.com, api01.example.com +30 more  never used\n",
-		"  ONE   api.github.com                                 never used\n",
-		"\nEvery host: coop secrets ls --json\n",
+		"  MANY  api00.example.com, api01.example.com +30 more  coop  never used\n",
+		"  ONE   api.github.com                                 coop  never used\n",
+		"\nEvery host and project: coop secrets ls --json\n",
 	} {
 		if !strings.Contains(listing, want) {
 			t.Errorf("missing %q in:\n%s", want, listing)
@@ -179,7 +179,7 @@ func TestSecretsListNamesTwoHostsAndJSONListsEvery(t *testing.T) {
 		})), &doc); err != nil {
 			t.Fatal(err)
 		}
-		if doc.Version != 1 || len(doc.Secrets) != 2 || doc.Secrets[0].Name != "MANY" || !slices.Equal(doc.Secrets[0].Hosts, hosts) {
+		if doc.Version != 2 || len(doc.Secrets) != 2 || doc.Secrets[0].Name != "MANY" || !slices.Equal(doc.Secrets[0].Hosts, hosts) || len(doc.Secrets[0].Projects) != 1 {
 			t.Errorf("secrets %q = %+v", args, doc)
 		}
 	}
@@ -208,5 +208,13 @@ func TestSecretUsageReadsInAFewWords(t *testing.T) {
 		if got := usageText(c.usage); got != c.want {
 			t.Errorf("usageText(%+v) = %q, want %q", c.usage, got, c.want)
 		}
+	}
+}
+
+// Giving a project a saved value is for a person at a terminal, as saving one is.
+func TestSecretsUseNeedsATerminal(t *testing.T) {
+	a, _ := secretsApp(t, "", false)
+	if code, err := a.cmdSecrets([]string{"use", "GH_TOKEN"}); code != 2 || err == nil || !strings.Contains(err.Error(), "needs an interactive terminal") {
+		t.Fatalf("use with no terminal = %d, %v", code, err)
 	}
 }

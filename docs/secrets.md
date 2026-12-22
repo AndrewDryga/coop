@@ -384,8 +384,9 @@ Each line is a method and an `https` URL. The method is `GET`, `HEAD`, `POST`, `
 A project can list up to 16 secrets, 64 lines per secret and 32 hosts in total.
 
 `coop approve` records each secret's requests with the project's network approval. After you
-remove or change an approved secret, filtered and open runs don't start until you approve it again.
-After you only add a secret, they start without it until you approve it. Offline runs don't
+change an approved secret's requests or its `optional` mark, filtered and open runs don't start until
+you approve it again. After you only add a secret, they start without it until you approve it.
+After you only remove a secret, they start without it and need no new approval. Offline runs don't
 use secrets. A remote session gets its secrets from its controller. See
 [the session API](session-api.md#api-secrets-in-remote-sessions).
 
@@ -419,45 +420,60 @@ requests while the secret is missing. `coop approve` marks each optional secret,
 ### Change or delete a saved secret
 
 ```bash
-coop secrets                               # names, hosts and use
-coop secrets add GH_TOKEN api.github.com   # a new value and hosts
-coop secrets rm GH_TOKEN
+coop secrets                               # values, hosts, projects and use
+coop secrets add GH_TOKEN api.github.com   # a new value and hosts for this project
+coop secrets use GH_TOKEN                  # use a value another project has
+coop secrets rm GH_TOKEN                   # this project stops using it
 ```
 
-`coop secrets` shows each secret's hosts, never its value, and how runs on this machine used it:
-how many requests carried it, when the last one did, and how many requests co:op refused. A secret
-with more than two hosts shows the first two and how many more; `coop secrets ls --json` lists
-every host. Saving a name again replaces its value and hosts.
+A secret's value belongs to the projects you give it to. `coop secrets add` saves it for the
+project you run it in, and no other project can use it until you run `coop secrets use` there. A
+name can have several values, and a project has one value of a name at most. Two client projects
+can each hold their own `GH_TOKEN`, and two checkouts of one project can share a value.
 
-`coop secrets rm` asks first, because co:op can't show or restore the value. Running boxes keep
+`coop secrets` prints one row per saved value: its hosts and projects, never the value, and how
+runs on this machine used the name: how many requests carried it, when the last one did, and how
+many requests co:op refused. A row with more than two hosts or projects shows the first two and
+how many more; `coop secrets ls --json` lists all of them.
+
+Saving again replaces the value and hosts for every project that shares it. `--own` gives this
+project a value of its own and leaves the shared one to the others. With several values saved,
+`coop secrets use GH_TOKEN <folder>` takes the one the project in that folder uses.
+
+`coop secrets rm` makes this project stop using its value. The value is deleted when no other
+project uses it, and co:op asks first, because it can't show or restore a value.
+`coop secrets rm GH_TOKEN --all` deletes every value of the name. Running boxes keep
 the value until they stop. A project that still lists the secret in `box.secrets` doesn't start
-until you save the secret again, or remove it from `box.secrets` and run `coop approve`. An
+until it has a value again, or you remove it from `box.secrets`. An
 optional secret only goes missing from the next box.
 
 ### In the desktop app
 
-The Network page of a project lists every secret its `box.secrets` names: whether a value is saved,
-for which sites, and whether the request lines are approved. **Add the value** opens a form beside
-the page. The form shows the project's request lines and the sites they need. You tick each site
-you trust with the secret, type or paste the value, and save. No site is ticked for you.
+The Secrets page has one row per saved value: the secret's name, the sites the value may go to,
+how runs used the name, and the projects that use the value. A secret that projects list and
+nobody saved has a row with **Add the value**. Selecting a project in the sidebar keeps the rows
+of that project.
 
-**Add** in the panel's head opens a form beside the page that lists a new secret in the project.
-You give its name and one row per request it may be sent with: a method and an `https` URL, such
-as `GET` and `https://api.github.com/repos/acme/app/**`. co:op adds the entry under `box.secrets`
-in `.agent/project.yaml` and changes no other line. A name or a request the project file would
-refuse is refused here with the same words. Adding grants nothing: the app then opens the
-project's access request for your approval, and the secret has no value until you add one.
+**Edit** opens a panel beside the page. Leave the value field empty to keep the saved value, or
+type a new one. Under it you tick the sites the value may be sent to and the projects that use
+it. A project that lists the name and has another value, or none, is listed too: ticking it gives
+it this value. Unticking a project takes it off the value, and its file keeps the entry.
 
-**Remove** on a secret with no saved value takes its entry out of `.agent/project.yaml`, after it
-asks once more. No other line changes. On a secret with a saved value, **Remove** deletes the value
-first; a second **Remove** then takes the entry out.
+**Add** in the panel's head lists a new secret in a project. You choose the project and give the
+name and one row per request it may be sent with: a method and an `https` URL, such as `GET` and
+`https://api.github.com/repos/acme/app/**`. The form marks a field it can't use as you type.
+co:op adds the entry under `box.secrets` in `.agent/project.yaml` and changes no other line. The
+form then asks for the value, and after that opens the project's access request for your approval.
 
-When another project's approval already holds lines for the same name, the form lists that project
-and its lines. A saved value is that project's to use at its next run, for the sites you ticked.
+The **×** on a row deletes that value, after it asks once more, and takes the entry out of the
+file of each project that used it. Other values of the same name stay.
 
 Saving a value approves nothing. The request lines still wait for your approval under Needs you,
-as with `coop approve`. **Remove** deletes the saved value for every project that uses the name,
-after it asks once more.
+as with `coop approve`. A change to a project's file is a change you approve before its next run.
+
+An agent can also put a card for a secret in its conversation. The card shows the name and the
+sites and requests the project file lists, and has a field for the value. The agent never sees
+what you type. After the save, co:op tells the agent that a value is saved, so it can test it.
 
 The value goes from the form to co:op's store and nowhere else. The app keeps it out of drafts,
 undo, the clipboard, search, diagnostics and the files it writes for agents.
@@ -466,7 +482,7 @@ undo, the clipboard, search, diagnostics and the files it writes for agents.
 
 An agent can't save or receive a secret. It has one tool, `secrets_request`, which tells you that
 its work needs a secret the project file lists, with one line of reason. The request appears in the
-desktop app under Needs you and on the project's Network page, with the agent's reason shown as its
+desktop app under Needs you and on the Secrets page, with the agent's reason shown as its
 own words. You save the value there, or decline.
 
 The tool tells the agent only how far your answer has come: waiting, saved, ready or declined. It

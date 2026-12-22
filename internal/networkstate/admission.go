@@ -167,8 +167,10 @@ func (a Admission) pendingApproval(approval *Approval) (*PendingApproval, error)
 	return a.pendingUse(approval)
 }
 
-// pendingSecrets is pending when box.secrets is not exactly what was approved, a narrowing included,
-// as with the rules: the approval always states what the file asks for.
+// pendingSecrets is pending when box.secrets asks for anything that was not approved: a new secret,
+// a secret with other lines, or another optional mark. A file that only dropped approved secrets asks
+// for less than the approval holds and needs no new one: a launch gives the box the secrets the file
+// still lists (Approval.CoversSecrets), never the dropped ones.
 func (a Admission) pendingSecrets(approval *Approval) (*PendingApproval, error) {
 	if mode, err := a.resolveMode(approval); err == nil && mode == egress.None {
 		return nil, nil // box.egress or an approval chose offline: the box reaches nothing
@@ -183,6 +185,9 @@ func (a Admission) pendingSecrets(approval *Approval) (*PendingApproval, error) 
 		approved, optional = approval.Secrets, approval.OptionalSecrets
 	}
 	if equalJSON(requested, approved) && slices.Equal(a.Secrets.Optional(), optional) {
+		return nil, nil
+	}
+	if approval.CoversSecrets(a.Secrets) {
 		return nil, nil
 	}
 	if approval == nil {

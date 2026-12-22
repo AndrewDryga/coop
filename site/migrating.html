@@ -107,6 +107,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#v1800">v18.0.0</a></li>
+<li class="reference-subsection"><a href="#a-saved-secret-belongs-to-projects">A saved secret belongs to projects</a></li>
 <li class="reference-subsection"><a href="#records-from-older-versions-are-not-read">Records from older versions are not read</a></li>
 <li class="reference-subsection"><a href="#name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</a></li>
 <li class="reference-subsection"><a href="#handle-two-more-refusals-with-exit-code-3">Handle two more refusals with exit code 3</a></li>
@@ -119,6 +120,16 @@
 <p>Older upgrade notes are in
 <a href="https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md" target="_blank" rel="nofollow noopener">the v16.2.2 copy of this file</a>.</p>
 </section><section class="doc-section reference-section" id="v1800"><h2>v18.0.0</h2>
+<h3 id="a-saved-secret-belongs-to-projects">A saved secret belongs to projects</h3>
+<p>Before, one saved value of a secret served every project that listed its name. Now a value
+belongs to the projects it was given to, and <code>~/.config/coop/secrets.json</code> has a new form. This
+version doesn&#39;t read or convert the old file: it refuses it and names it. Remove the file and save
+each secret again with <code>coop secrets add &lt;NAME&gt; &lt;host&gt;...</code> in a project that uses it, then run
+<code>coop secrets use &lt;NAME&gt;</code> in every other project that should share the value, or tick those
+projects in the desktop app&#39;s Secrets page.
+<code>coop secrets rm &lt;NAME&gt;</code> now makes the current project stop using its value;
+<code>coop secrets rm &lt;NAME&gt; --all</code> deletes every value of the name, as <code>rm</code> did before.
+<code>coop secrets ls --json</code> is version 2: one object per value, with a <code>projects</code> list.</p>
 <h3 id="records-from-older-versions-are-not-read">Records from older versions are not read</h3>
 <p>This version reads one version of each record it keeps under <code>~/.local/state/coop</code> and
 <code>~/.config/coop</code>, and no longer names the older version that could convert an old one.

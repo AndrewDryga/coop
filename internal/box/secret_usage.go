@@ -34,6 +34,36 @@ type SecretUse struct {
 	Refused     int64     `json:"refused"`
 	LastUse     time.Time `json:"last_use,omitzero"`
 	LastRefused time.Time `json:"last_refused,omitzero"`
+	// Hours is the same use by the hour it was recorded in, oldest first, for the last
+	// secretUsageHours hours that had any: enough to draw use over time, and bounded.
+	Hours []SecretUseHour `json:"hours,omitempty"`
+}
+
+// SecretUseHour is one hour's use of a secret; At is the start of the hour, in UTC.
+type SecretUseHour struct {
+	At      time.Time `json:"at"`
+	Uses    int64     `json:"uses,omitempty"`
+	Refused int64     `json:"refused,omitempty"`
+}
+
+// secretUsageHours is how far back the hourly record goes: seven days.
+const secretUsageHours = 7 * 24
+
+// addHour folds a run's new counts into the hour they were recorded in and drops hours past the
+// record's length.
+func addHour(hours []SecretUseHour, now time.Time, uses, refused int64) []SecretUseHour {
+	at := now.UTC().Truncate(time.Hour)
+	if n := len(hours); n > 0 && hours[n-1].At.Equal(at) {
+		hours[n-1].Uses += uses
+		hours[n-1].Refused += refused
+	} else {
+		hours = append(hours, SecretUseHour{At: at, Uses: uses, Refused: refused})
+	}
+	oldest := at.Add(-(secretUsageHours - 1) * time.Hour)
+	for len(hours) > 0 && hours[0].At.Before(oldest) {
+		hours = hours[1:]
+	}
+	return hours
 }
 
 func secretUsagePath() (string, error) {
@@ -84,6 +114,7 @@ func addSecretUsage(delta map[string]SecretUse) error {
 			current.Refused += add.Refused
 			current.LastUse = later(current.LastUse, add.LastUse)
 			current.LastRefused = later(current.LastRefused, add.LastRefused)
+			current.Hours = addHour(current.Hours, time.Now(), add.Uses, add.Refused)
 			store.Secrets[name] = current
 		}
 		data, err := json.MarshalIndent(store, "", "  ")
@@ -127,10 +158,10 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// followUsage folds the broker's counts in every 30 seconds while the run lasts; close folds the
-// last ones.
+// followUsage folds the broker's counts in every few seconds while the run lasts, so a watcher sees
+// a use soon after it happens; close folds the last ones. A tick with no new use writes nothing.
 func (r *nativeRun) followUsage(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

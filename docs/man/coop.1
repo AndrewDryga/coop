@@ -2372,14 +2372,18 @@ coop secrets: keep API secrets out of boxes and find exposed ones
 Usage: coop secrets [<command>]
 
 COMMANDS
-  find                  check project files for exposed secrets
-  ls                    list saved secrets (also the default)
-  add <NAME> <host>...  save a secret for the hosts it may be sent to
-  rm <NAME>             delete a saved secret
+  find                   check project files for exposed secrets
+  ls                     list saved secrets (also the default)
+  add <NAME> <host>...   save this project's value of a secret
+  use <NAME> [<folder>]  use a value another project already has
+  rm <NAME>              stop using a secret here, or delete it
 
   In the box, a saved secret's environment variable holds a fake value. co:op
   replaces it with the real value only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
+
+  A name can have several values. Each value belongs to the projects you gave
+  it to, and a project has one value of a name at most.
 
 EXAMPLES
   coop secrets find
@@ -2418,12 +2422,13 @@ coop secrets ls: list saved secrets
 Usage: coop secrets ls [--json]
 
 OPTIONS
-  --json  print every secret and all of its hosts for scripts
+  --json  print every value with all of its hosts and projects for scripts
 
-  Shows each secret's name, the hosts it may be sent to and how runs on this
-  machine used it: how many requests carried it, when the last one did, and
-  any request co:op refused. Never its value. A secret with more than two
-  hosts shows the first two and how many more.
+  One row per saved value: the secret's name, the hosts it may be sent to,
+  the projects that use it and how runs on this machine used the name: how
+  many requests carried it, when the last one did, and any request co:op
+  refused. Never the value. A row with more than two hosts or projects shows
+  the first two and how many more.
 
 EXAMPLES
   coop secrets ls
@@ -2431,13 +2436,20 @@ EXAMPLES
 
 ==============================================================================
 
-coop secrets add: save a secret for the hosts it may be sent to
+coop secrets add: save this project's value of a secret
 
-Usage: coop secrets add <NAME> <host>...
+Usage: coop secrets add <NAME> <host>... [--own]
+
+OPTIONS
+  --own  give this project a value of its own and leave the value it shared
 
   Asks for the value without showing what you type. It never comes from a
   pipe or an argument, so it stays out of shell history.
-  Saving a name again replaces its value and hosts.
+
+  The value is saved for the project you run the command in. Other projects
+  cannot use it until you run coop secrets use there. Saving again replaces
+  the value and hosts for every project that shares it; --own replaces them
+  for this project only.
 
   The hosts are a limit the project cannot widen: box.secrets can use the
   secret only on requests to them. *.example.com matches one label under
@@ -2448,24 +2460,43 @@ Usage: coop secrets add <NAME> <host>...
 
 EXAMPLES
   coop secrets add GH_TOKEN api.github.com github.com
+  coop secrets add GH_TOKEN api.github.com --own
 
 ==============================================================================
 
-coop secrets rm: delete a saved secret
+coop secrets use: use a value another project already has
 
-Usage: coop secrets rm <NAME> [--yes]
+Usage: coop secrets use <NAME> [<project folder>]
+
+  Gives this project a saved value of the secret, with no value typed. With
+  one saved value of the name, that one. With several, name the folder of a
+  project that uses the one you want. The project leaves the value it used
+  before.
+
+EXAMPLES
+  coop secrets use GH_TOKEN
+  coop secrets use GH_TOKEN ~/src/other-project
+
+==============================================================================
+
+coop secrets rm: stop using a secret here, or delete it
+
+Usage: coop secrets rm <NAME> [--all] [--yes]
 
 OPTIONS
+  --all      delete every saved value of the name, for every project
   -y, --yes  skip confirmation
 
-  Asks before deleting, because co:op cannot show or restore the value.
-  Running boxes keep the value until they stop. A project that still lists
-  the secret under box.secrets as required cannot start until you save it
-  again, or remove it from box.secrets and run coop approve. A box starts
-  without an optional one.
+  Without --all, this project stops using its value. The value is deleted
+  when no other project uses it; co:op asks first, because it cannot show or
+  restore a value. Running boxes keep the value until they stop. A project
+  that still lists the secret under box.secrets as required cannot start
+  until it has a value again, or you remove the entry and run coop approve.
+  A box starts without an optional one.
 
 EXAMPLES
   coop secrets rm GH_TOKEN
+  coop secrets rm GH_TOKEN --all
 
 ==============================================================================
 

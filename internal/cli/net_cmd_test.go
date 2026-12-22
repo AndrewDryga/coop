@@ -2035,7 +2035,9 @@ func TestApprovedAccessListsRulesSecretsAndSSH(t *testing.T) {
 				{Host: "github.com", Port: 22, UseKey: "SHA256:key", HostKeys: []string{"a"}},
 			},
 		},
-		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/acme/app/**"}},
+		// OLD_KEY is approved and no longer in the project file: a box does not get it.
+		Secrets:         map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/acme/app/**"}},
+		ApprovedSecrets: map[string][]string{"GH_TOKEN": {"GET https://api.github.com/repos/acme/app/**"}, "OLD_KEY": {"GET https://old.example.com/**"}},
 	}
 	var b strings.Builder
 	writeApprovedAccess(&b, ui.Palette{}, access)

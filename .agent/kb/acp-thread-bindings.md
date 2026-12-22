@@ -105,3 +105,14 @@ NEWEST native session comes back; the older fragments stay on disk under their o
   exact cap instead of writing a file Lookup can never read.
 - 2026-09-12 — created with the cold-load resolution, the provider hold, and the file store; verified
   against `TestProxyColdLoad*`, `TestProxyBindingsFollowNewAndDelete`, `TestThreadBindings*`
+
+## Where Antigravity keeps a session (2026-12-21)
+
+Measured with one real turn on a scratch project: agy writes a session into the ACP home on the host,
+`<config>/agents/antigravity/acp-homes/<project key>/home/antigravity-cli/` (`conversations/<id>.db`,
+`brain/<id>/.system_generated/logs/transcript.jsonl`, `annotations/<id>.pbtxt`,
+`conversation_summaries.db`). A finished turn therefore survives a box stop and a new `coop acp`:
+`session/load` answered with success and replayed the answer. A load that finds no session is not a
+lost home. Unproven suspects for that case: the session was stopped during its first turn, before agy
+wrote it, or its id came from a holding box.
+

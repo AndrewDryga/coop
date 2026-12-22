@@ -41,7 +41,7 @@ func AddProjectSecret(repo, name string, requests []string) error {
 	}
 	// The entry alone first: the parser judges the name and every request, in its own words, and
 	// gives each request the form it reads it in, which is the form written.
-	alone, err := addSecretYAML(nil, name, requests)
+	alone, err := addSecretYAML(nil, name, requests, false)
 	if err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func AddProjectSecret(repo, name string, requests []string) error {
 		want.Box.Secrets = project.Secrets{}
 	}
 	want.Box.Secrets[name] = project.Secret{Requests: slices.Clone(requests)}
-	next, err := addSecretYAML(before.data, name, requests)
+	next, err := addSecretYAML(before.data, name, requests, false)
 	if err != nil {
 		return err
 	}
@@ -98,6 +98,68 @@ func AddProjectSecret(repo, name string, requests []string) error {
 			return ErrSettingsChanged
 		}
 		return nil
+	}
+	return swapSecretFile(root, before, next)
+}
+
+// ReplaceProjectSecret gives a listed secret a new list of requests, in one write: the entry's own
+// lines go and the new entry is written, and the result is the file co:op's parser reads back as
+// the old project with exactly these requests for the name, or nothing is written. An optional
+// secret stays optional: its entry is written in the mapping form.
+func ReplaceProjectSecret(repo, name string, requests []string) error {
+	if len(requests) == 0 {
+		return errors.New("name at least one request the secret may be sent on, " + "such as GET https://api.github.com/**")
+	}
+	path, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	before, present, err := readProjectFile(root, project.File, project.File)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return ErrSecretNotListed
+	}
+	defer before.dir.Close()
+	want, err := project.Parse(before.data)
+	if err != nil {
+		return err
+	}
+	was, listed := want.Box.Secrets[name]
+	if !listed {
+		return ErrSecretNotListed
+	}
+	// The parser judges every request and gives each the form it is written in.
+	alone, err := addSecretYAML(nil, name, requests, false)
+	if err != nil {
+		return err
+	}
+	only, err := project.Parse(alone)
+	if err != nil {
+		return err
+	}
+	requests = slices.Clone(only.Box.Secrets[name].Requests)
+	if len(requests) == 0 {
+		return ErrSecretLayout
+	}
+	want.Box.Secrets[name] = project.Secret{Requests: slices.Clone(requests), Optional: was.Optional}
+	without, err := removeSecretYAML(before.data, name)
+	if err != nil {
+		return err
+	}
+	next, err := addSecretYAML(without, name, requests, was.Optional)
+	if err != nil {
+		return err
+	}
+	got, err := project.Parse(next)
+	if err != nil || !reflect.DeepEqual(got, want) || len(next) > maxReadBytes {
+		return ErrSecretLayout
 	}
 	return swapSecretFile(root, before, next)
 }
@@ -228,7 +290,7 @@ func removeSecretYAML(data []byte, name string) ([]byte, error) {
 
 // addSecretYAML inserts the entry's lines after the last line of box.secrets, of box, or of the
 // file, whichever is the innermost that exists, at that mapping's own indent.
-func addSecretYAML(data []byte, name string, requests []string) ([]byte, error) {
+func addSecretYAML(data []byte, name string, requests []string, optional bool) ([]byte, error) {
 	if strings.ContainsAny(strings.ReplaceAll(string(data), "\r\n", ""), "\r\u0085  ") {
 		return nil, ErrSecretLayout
 	}
@@ -263,6 +325,10 @@ func addSecretYAML(data []byte, name string, requests []string) ([]byte, error) 
 	switch {
 	case box == nil:
 		add = append(add, "box:")
+	case box.Kind == yaml.ScalarNode && box.Tag == "!!null" && box.Value == "" && box.Line >= 1 && box.Line <= len(lines):
+		// An empty "box:", as a file is left with when its only secret is taken out: the entry
+		// goes under that line. The caller's parse of the result refuses any other spelling.
+		at = box.Line
 	case !block(box) || len(box.Content) == 0:
 		return nil, ErrSecretLayout
 	default:
@@ -286,8 +352,14 @@ func addSecretYAML(data []byte, name string, requests []string) ([]byte, error) 
 		return string(out)
 	}
 	add = append(add, indent+name+":")
+	item := indent + "  - "
+	if optional {
+		// The mapping form is the only one that holds the mark.
+		add = append(add, indent+"  optional: true", indent+"  requests:")
+		item = indent + "    - "
+	}
 	for _, request := range requests {
-		add = append(add, indent+"  - "+quote(request))
+		add = append(add, item+quote(request))
 	}
 	out := slices.Concat(lines[:at], add, lines[at:])
 	if at == len(lines) {

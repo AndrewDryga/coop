@@ -69,6 +69,25 @@ func (a *Approval) KeepsSecrets(secrets project.Secrets) bool {
 	return true
 }
 
+// CoversSecrets says every secret box.secrets names was approved with the same lines and the same
+// optional mark. Approved secrets the file dropped are not looked at: dropping one asks for less.
+func (a *Approval) CoversSecrets(secrets project.Secrets) bool {
+	if a == nil {
+		return false
+	}
+	requested, err := CanonicalSecrets(secrets.Requests())
+	if err != nil {
+		return false
+	}
+	for name, lines := range requested {
+		approved, ok := a.Secrets[name]
+		if !ok || !equalJSON(approved, lines) || secrets[name].Optional != slices.Contains(a.OptionalSecrets, name) {
+			return false
+		}
+	}
+	return true
+}
+
 // KeepsSSH says box.ssh still holds every approved host as it was approved. Hosts it names beyond
 // those are not looked at.
 func (a *Approval) KeepsSSH(hosts []project.SSHHost) bool {

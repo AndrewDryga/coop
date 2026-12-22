@@ -500,7 +500,7 @@ var wantManualOrder = []string{
 	"up", "down", "uses",
 	"doctor", "approve", "net", "net settings", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
-	"secrets", "secrets find", "secrets ls", "secrets add", "secrets rm", "sign",
+	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "status", "completion",

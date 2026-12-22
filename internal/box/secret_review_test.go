@@ -3,6 +3,7 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,13 +82,19 @@ func TestSecretReviewNamesEveryOtherApprovalThatHoldsTheName(t *testing.T) {
 		t.Fatalf("an approval for a folder co:op does not know: %+v", unknown)
 	}
 	secretReviewProjects = func() []string { return []string{other.repo} }
+	// Its file no longer lists the name, so its launch leaves the secret out: it is not named.
+	writeSecretsFile(t, other.repo, "OTHER_KEY:\n      - GET https://api.example.com/x\n")
+	if dropped := reviewEntry(t, l, "NEW_KEY"); len(dropped.OtherProjects) != 0 {
+		t.Fatalf("a project whose file dropped the name: %+v", dropped)
+	}
+	writeSecretsFile(t, other.repo, "NEW_KEY:\n      optional: true\n      requests:\n        - ANY https://api.example.com/**\n")
 	known := reviewEntry(t, l, "NEW_KEY")
 	if known.OtherApprovals != 0 || len(known.OtherProjects) != 1 || known.OtherProjects[0].Path != other.repo ||
 		strings.Join(known.OtherProjects[0].Lines, "|") != "ANY https://api.example.com/**" || known.Digest == unknown.Digest {
 		t.Fatalf("a known project's approval: %+v", known)
 	}
 	// A save made with the review from before the other approval existed is refused.
-	if _, err := SaveReviewedSecret(l.cfg, l.repo, before.Digest, "NEW_KEY", []string{"api.example.com"}, []byte("fixture_new_value_1")); err != ErrSecretReviewChanged {
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, before.Digest, "NEW_KEY", []string{"api.example.com"}, []byte("fixture_new_value_1"), false); err != ErrSecretReviewChanged {
 		t.Fatalf("a save with the older review = %v", err)
 	}
 }
@@ -107,14 +114,14 @@ func TestSaveReviewedSecretSavesOnlyWhatTheReviewShowed(t *testing.T) {
 		"a host never shown": {entry.Digest, "NEW_KEY", []string{"api.example.com", "evil.example.net"}, "the host evil.example.net is not one"},
 		"a wider host":       {entry.Digest, "NEW_KEY", []string{"*.example.com"}, "is not one this project"},
 	} {
-		if _, err := SaveReviewedSecret(l.cfg, l.repo, refused.digest, refused.secret, refused.hosts, value); err == nil || !strings.Contains(err.Error(), refused.want) {
+		if _, err := SaveReviewedSecret(l.cfg, l.repo, refused.digest, refused.secret, refused.hosts, value, false); err == nil || !strings.Contains(err.Error(), refused.want) {
 			t.Errorf("%s: %v, want %q", name, err, refused.want)
 		}
 	}
 	if names := SecretNames(l.cfg); len(names) != 1 {
 		t.Fatalf("a refused save changed the store: %q", names)
 	}
-	replaced, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, value)
+	replaced, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, value, false)
 	if err != nil || replaced {
 		t.Fatalf("save = %v, %v", replaced, err)
 	}
@@ -123,12 +130,12 @@ func TestSaveReviewedSecretSavesOnlyWhatTheReviewShowed(t *testing.T) {
 		t.Fatalf("after the save: %+v", after)
 	}
 	// The same form sent twice: the review changed with the first save, so the second is refused.
-	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, value); err != ErrSecretReviewChanged {
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, value, false); err != ErrSecretReviewChanged {
 		t.Fatalf("a second save with the same review = %v", err)
 	}
 	// A replace may keep a host the value is already saved for.
 	gh := reviewEntry(t, l, "GH_TOKEN")
-	if replaced, err := SaveReviewedSecret(l.cfg, l.repo, gh.Digest, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret)); err != nil || !replaced {
+	if replaced, err := SaveReviewedSecret(l.cfg, l.repo, gh.Digest, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret), false); err != nil || !replaced {
 		t.Fatalf("replace = %v, %v", replaced, err)
 	}
 }
@@ -158,7 +165,7 @@ func TestRequestSecretAsksAndTellsOnlyThePersonsAnswer(t *testing.T) {
 	}
 	// The person saves it through the review: the request is answered and the agent learns that.
 	entry := reviewEntry(t, l, "NEW_KEY")
-	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, []byte("fixture_new_value_1")); err != nil {
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, []byte("fixture_new_value_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if state, _ := RequestSecret(l.cfg, l.repo, "task-1", "NEW_KEY", "again"); state != SecretRequestSaved {
@@ -248,7 +255,7 @@ func TestAValueSavedFromTheFormReachesARunOnlyAfterApproval(t *testing.T) {
 	const value, line = "fixture_form_value_77", "POST https://api.example.com/v1/**"
 	l.project = &project.Project{Box: project.Box{Secrets: project.Secrets{"NEW_KEY": {Requests: []string{line}, Optional: true}}}}
 	entry := reviewEntry(t, l, "NEW_KEY")
-	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, []byte(value)); err != nil {
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, entry.Digest, "NEW_KEY", []string{"api.example.com"}, []byte(value), false); err != nil {
 		t.Fatal(err)
 	}
 	if run, err := l.attach(RunSpec{}); err == nil && len(run.secrets) != 0 {
@@ -266,5 +273,120 @@ func TestAValueSavedFromTheFormReachesARunOnlyAfterApproval(t *testing.T) {
 	args, err := run.agentArgs(compositionArtifactOps{}, false)
 	if err != nil || strings.Contains(strings.Join(args, " "), value) {
 		t.Fatalf("box args carry the value, or failed: %v", err)
+	}
+}
+
+// The form of one secret shows every project that lists it. A save names each of them, takes hosts
+// from any of them, and is refused once one of them no longer reads as shown.
+func TestSaveReviewedSecretTakesHostsFromEveryProjectTheFormShowed(t *testing.T) {
+	l := reviewProject(t)
+	other := &secretsLaunch{cfg: l.cfg, root: l.root}
+	var err error
+	if other.repo, err = filepath.EvalSymlinks(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	writeSecretsFile(t, other.repo, "NEW_KEY:\n      requests: [\"GET https://other.example.org/v1/**\"]\n")
+	mine, theirs := reviewEntry(t, l, "NEW_KEY"), reviewEntry(t, other, "NEW_KEY")
+	hosts, value := []string{"api.example.com", "other.example.org"}, []byte("fixture_new_value_1")
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, mine.Digest, "NEW_KEY", hosts, value, false); err == nil || !strings.Contains(err.Error(), "the host other.example.org is not one") {
+		t.Fatalf("a host of a project the save does not name = %v", err)
+	}
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, mine.Digest, "NEW_KEY", hosts, value, false, ReviewedProject{Repo: other.repo, Digest: mine.Digest}); err != ErrSecretReviewChanged {
+		t.Fatalf("another project named with the wrong digest = %v", err)
+	}
+	if store, err := readSecretStore(l.cfg); err != nil || (store != nil && len(store.Secrets["NEW_KEY"]) != 0) {
+		t.Fatalf("a refused save changed the store: %v", err)
+	}
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, mine.Digest, "NEW_KEY", hosts, value, false, ReviewedProject{Repo: other.repo, Digest: theirs.Digest}); err != nil {
+		t.Fatal(err)
+	}
+	if after := reviewEntry(t, other, "NEW_KEY"); !after.Saved || !after.Covered {
+		t.Fatalf("the other project after the save: %+v", after)
+	}
+}
+
+// Changing where a saved value may go keeps the value, makes the same checks as a save, and never
+// creates a secret.
+func TestSetReviewedSecretHostsKeepsTheValue(t *testing.T) {
+	l := reviewProject(t)
+	fresh := reviewEntry(t, l, "NEW_KEY")
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, fresh.Digest, "NEW_KEY", []string{"api.example.com"}); err == nil || !strings.Contains(err.Error(), "has no saved value") {
+		t.Fatalf("hosts for a name with no value = %v", err)
+	}
+	gh := reviewEntry(t, l, "GH_TOKEN")
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, gh.Digest, "GH_TOKEN", []string{"evil.example.net"}); err == nil || !strings.Contains(err.Error(), "is not one") {
+		t.Fatalf("a host never shown = %v", err)
+	}
+	before, err := readSecretStore(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, gh.Digest, "GH_TOKEN", gh.Hosts); err != nil {
+		t.Fatal(err)
+	}
+	after, err := readSecretStore(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, now := before.Secrets["GH_TOKEN"][0], after.Secrets["GH_TOKEN"][0]
+	if now.Value != was.Value || !slices.Equal(now.Hosts, gh.Hosts) || !slices.Equal(now.Projects, []string{l.repo}) {
+		t.Fatalf("after the change: hosts %q, projects %q, value kept %v", now.Hosts, now.Projects, now.Value == was.Value)
+	}
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, gh.Digest, "GH_TOKEN", gh.Hosts); err != nil && err != ErrSecretReviewChanged {
+		t.Fatal(err)
+	}
+}
+
+// A reviewed save puts every project it names on one value, and a value of its own leaves the
+// other project's value as it was. Each review says which projects share its value.
+func TestSaveReviewedSecretAttachesTheProjectsItNames(t *testing.T) {
+	l, other := reviewProject(t), reviewProject(t)
+	other.cfg = l.cfg
+	value := []byte("fixture_new_value_1")
+	mine, theirs := reviewEntry(t, l, "NEW_KEY"), reviewEntry(t, other, "NEW_KEY")
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, mine.Digest, "NEW_KEY", mine.Hosts, value, false, ReviewedProject{Repo: other.repo, Digest: theirs.Digest}); err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs = reviewEntry(t, l, "NEW_KEY"), reviewEntry(t, other, "NEW_KEY")
+	if !mine.Saved || !theirs.Saved || !slices.Equal(mine.Shares, []string{other.repo}) || !slices.Equal(theirs.Shares, []string{l.repo}) {
+		t.Fatalf("after a shared save: %+v / %+v", mine, theirs)
+	}
+	if _, err := SaveReviewedSecret(l.cfg, l.repo, mine.Digest, "NEW_KEY", mine.Hosts, []byte("a_value_of_its_own_2"), true); err != nil {
+		t.Fatal(err)
+	}
+	store, err := readSecretStore(l.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := store.valueOf("NEW_KEY", l.repo), store.valueOf("NEW_KEY", other.repo)
+	if a < 0 || b < 0 || a == b || store.Secrets["NEW_KEY"][b].Value != string(value) || store.Secrets["NEW_KEY"][a].Value != "a_value_of_its_own_2" {
+		t.Fatalf("after a value of its own: %d, %d", a, b)
+	}
+	// Back onto the other project's value, and the other project leaves it, in one change.
+	mine, theirs = reviewEntry(t, l, "NEW_KEY"), reviewEntry(t, other, "NEW_KEY")
+	if err := SetReviewedSecretHosts(l.cfg, other.repo, theirs.Digest, "NEW_KEY", theirs.SavedHosts, ReviewedProject{Repo: l.repo, Digest: "stale"}); err != ErrSecretReviewChanged {
+		t.Fatalf("a project added against an old review = %v", err)
+	}
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, mine.Digest, "NEW_KEY", mine.SavedHosts, ReviewedProject{Repo: other.repo, Digest: "stale", Leave: true}); err != ErrSecretReviewChanged {
+		t.Fatalf("a project taken off against an old review = %v", err)
+	}
+	if store, err = readSecretStore(l.cfg); err != nil || len(store.Secrets["NEW_KEY"]) != 2 {
+		t.Fatalf("refused changes changed the store: %v", err)
+	}
+	if err := SetReviewedSecretHosts(l.cfg, l.repo, mine.Digest, "NEW_KEY", mine.SavedHosts, ReviewedProject{Repo: other.repo, Digest: theirs.Digest, Leave: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reviewEntry(t, other, "NEW_KEY"); got.Saved {
+		t.Fatalf("a project taken off its value still has one: %+v", got)
+	}
+	// Deleting a value is bound to the review that named its projects.
+	if _, err := DropReviewedSecret(l.cfg, l.repo, "stale", "NEW_KEY"); err != ErrSecretReviewChanged {
+		t.Fatalf("a delete against an old review = %v", err)
+	}
+	if found, err := DropReviewedSecret(l.cfg, l.repo, reviewEntry(t, l, "NEW_KEY").Digest, "NEW_KEY"); err != nil || !found {
+		t.Fatalf("delete = %v, %v", found, err)
+	}
+	if store, err = readSecretStore(l.cfg); err != nil || len(store.Secrets["NEW_KEY"]) != 0 {
+		t.Fatalf("after the delete: %v", err)
 	}
 }

@@ -47,7 +47,6 @@ func TestPendingRequestIsAdditiveOnlyWhenItKeepsAllThatWasApproved(t *testing.T)
 		"a rule widened":                {func(in *Admission) { in.Requests = []egress.Rule{wide, db} }, false},
 		"filtered to offline":           {func(in *Admission) { in.ProjectMode = none }, false},
 		"an approved service changed":   {func(in *Admission) { in.Requests = append(in.Requests, b); in.Services["db"] = two }, false},
-		"a secret dropped":              {func(in *Admission) { in.Secrets = nil }, false},
 		"a secret given another line": {func(in *Admission) {
 			in.Secrets["KEY"] = secret(false, "POST https://a.example.com/v1/**", "GET https://b.example.com/**")
 		}, false},

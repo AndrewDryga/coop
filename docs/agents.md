@@ -53,6 +53,11 @@ isn't attached keeps its folders, and so does one a running box still uses. Prov
 belong to one machine: if you sync `~/.config/coop`, keep `native-homes/` and `acp-homes/` out of
 the sync, as [Configuration](configuration.md) describes.
 
+Antigravity writes an editor session to `acp-homes/<repository-key>/home/` once a turn finishes, so
+a finished turn can be reopened after the box stops or the editor restarts. A session that was
+closed during its first turn may have nothing saved. co:op then starts a new session, and the
+desktop app sends the conversation so far with your next message.
+
 ### Resume a session
 
 When an interactive agent exits, co:op prints the command that continues its session:

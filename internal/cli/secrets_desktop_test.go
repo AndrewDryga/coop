@@ -84,7 +84,19 @@ func TestDesktopSecretSaveRefusesATerminalAndBadInput(t *testing.T) {
 	if code, err := a.cmdDesktopSecrets([]string{"save", "API_KEY", digest, "api.example.com"}, strings.NewReader(desktopSecretValue)); code != 2 || err == nil || !strings.Contains(err.Error(), "not for a terminal") {
 		t.Fatalf("a save from a terminal = %d, %v", code, err)
 	}
+	// The commands that change which projects use a value are refused to a terminal too.
+	for _, args := range [][]string{{"hosts", "API_KEY", digest, "api.example.com"}, {"drop", "API_KEY", digest}} {
+		if code, err := a.cmdDesktopSecrets(args, strings.NewReader("")); code != 2 || err == nil || !strings.Contains(err.Error(), "not for a terminal") {
+			t.Fatalf("%s from a terminal = %d, %v", args[0], code, err)
+		}
+	}
 	secretSaveHasTerminal = func() bool { return false }
+	// A delete against a review that is not the current one changes nothing.
+	var stale desktopSecretResult
+	staleOut := captureStdout(t, func() { _, _ = a.cmdDesktopSecrets([]string{"drop", "API_KEY", "stale"}, strings.NewReader("")) })
+	if json.Unmarshal([]byte(staleOut), &stale) != nil || !stale.Changed || stale.Dropped {
+		t.Fatalf("a stale drop = %q", staleOut)
+	}
 	for name, tc := range map[string]struct {
 		args  []string
 		value string

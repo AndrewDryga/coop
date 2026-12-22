@@ -5,6 +5,18 @@ Older upgrade notes are in
 
 ## v18.0.0
 
+### A saved secret belongs to projects
+
+Before, one saved value of a secret served every project that listed its name. Now a value
+belongs to the projects it was given to, and `~/.config/coop/secrets.json` has a new form. This
+version doesn't read or convert the old file: it refuses it and names it. Remove the file and save
+each secret again with `coop secrets add <NAME> <host>...` in a project that uses it, then run
+`coop secrets use <NAME>` in every other project that should share the value, or tick those
+projects in the desktop app's Secrets page.
+`coop secrets rm <NAME>` now makes the current project stop using its value;
+`coop secrets rm <NAME> --all` deletes every value of the name, as `rm` did before.
+`coop secrets ls --json` is version 2: one object per value, with a `projects` list.
+
 ### Records from older versions are not read
 
 This version reads one version of each record it keeps under `~/.local/state/coop` and

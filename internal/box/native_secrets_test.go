@@ -42,7 +42,7 @@ func newSecretsLaunch(t *testing.T, lines ...string) *secretsLaunch {
 	}
 	l := &secretsLaunch{cfg: &config.Config{ConfigDir: t.TempDir(), BoxHome: filepath.Join(t.TempDir(), "coop"), Egress: "open", RepoOverride: repo},
 		repo: repo, root: root, project: &project.Project{Box: project.Box{Secrets: project.Secrets{"GH_TOKEN": {Requests: lines}}}}}
-	if _, err := SaveSecret(l.cfg, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret)); err != nil {
+	if _, err := SaveSecret(l.cfg, l.repo, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte(fixtureSecret), false); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -118,6 +118,20 @@ func TestAttachProjectSecretsLeavesOutASecretThatWaitsForApproval(t *testing.T) 
 	}
 }
 
+// A file that dropped an approved secret asks for less: the box starts with the secrets the file
+// still lists, and the dropped one never enters the run though the approval still holds it.
+func TestAttachProjectSecretsLeavesOutAnApprovedSecretTheFileDropped(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, project.Secrets{"GH_TOKEN": l.project.Box.Secrets["GH_TOKEN"], "OTHER_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
+	run, err := l.attach(RunSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.secrets) != 1 || run.secrets[0].name != "GH_TOKEN" {
+		t.Fatalf("secrets = %+v; want only GH_TOKEN, which the file still lists", run.secrets)
+	}
+}
+
 func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(*testing.T, *secretsLaunch)
@@ -128,15 +142,16 @@ func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 		"edited after approval": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
 		}, RunSpec{}, []string{"not what was approved"}},
-		"an approved secret dropped": {func(t *testing.T, l *secretsLaunch) {
+		"an approved secret dropped, another added": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, project.Secrets{"GH_TOKEN": l.project.Box.Secrets["GH_TOKEN"], "OTHER_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
+			l.project.Box.Secrets["NEW_TOKEN"] = project.Secret{Requests: []string{"GET https://api.github.com/user"}}
 		}, RunSpec{}, []string{"not what was approved"}},
 		"not saved": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, l.project.Box.Secrets)
 			if _, err := RemoveSecret(l.cfg, "GH_TOKEN"); err != nil {
 				t.Fatal(err)
 			}
-		}, RunSpec{}, []string{"GH_TOKEN, which is not saved on this machine", "coop secrets add GH_TOKEN api.github.com"}},
+		}, RunSpec{}, []string{"GH_TOKEN, which is not saved for this project on this machine", "coop secrets add GH_TOKEN api.github.com"}},
 		"outside the saved hosts": {func(t *testing.T, l *secretsLaunch) {
 			l.project.Box.Secrets = project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://uploads.github.com/**"}}}
 			l.approve(t, l.project.Box.Secrets)
@@ -167,7 +182,7 @@ func TestAttachProjectSecretsRefusesAProviderHostAndASignInVariable(t *testing.T
 		t.Fatal("no claude adapter")
 	}
 	l := newSecretsLaunch(t, "GET https://api.anthropic.com/**")
-	if _, err := SaveSecret(l.cfg, "GH_TOKEN", []string{"api.anthropic.com"}, []byte(fixtureSecret)); err != nil {
+	if _, err := SaveSecret(l.cfg, l.repo, "GH_TOKEN", []string{"api.anthropic.com"}, []byte(fixtureSecret), false); err != nil {
 		t.Fatal(err)
 	}
 	l.approve(t, l.project.Box.Secrets)
@@ -487,7 +502,31 @@ func TestAttachProjectSecretsStartsWithoutAnUnsavedOptionalSecret(t *testing.T) 
 		t.Fatalf("a secret approved as optional and now required attached: %v", err)
 	}
 	l.approve(t, l.project.Box.Secrets)
-	if _, err := l.attach(RunSpec{}); err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY, which is not saved on this machine") {
+	if _, err := l.attach(RunSpec{}); err == nil || !strings.Contains(err.Error(), "OPENAI_API_KEY, which is not saved for this project on this machine") {
 		t.Fatalf("an unsaved required secret attached: %v", err)
+	}
+}
+
+// A value saved for another project is never attached here, even with the same name and hosts, and
+// each project that has one gets its own.
+func TestAttachProjectSecretsUsesOnlyThisProjectsValue(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, l.project.Box.Secrets)
+	other, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveSecret(l.cfg, other, "GH_TOKEN", []string{"api.github.com", "github.com"}, []byte("another_projects_value_1"), false); err != nil {
+		t.Fatal(err)
+	}
+	secrets, _, err := approvedRunSecrets(l.cfg, RunSpec{Repo: l.repo}, l.project.Box.Secrets, l.repo)
+	if err != nil || len(secrets) != 1 || secrets[0].value != fixtureSecret {
+		t.Fatalf("this project's value = %+v, %v", len(secrets), err)
+	}
+	if _, err := DetachSecret(l.cfg, l.repo, "GH_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := approvedRunSecrets(l.cfg, RunSpec{Repo: l.repo}, l.project.Box.Secrets, l.repo); err == nil || !strings.Contains(err.Error(), "not saved for this project") {
+		t.Fatalf("a run with only another project's value = %v", err)
 	}
 }

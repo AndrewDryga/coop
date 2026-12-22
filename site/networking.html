@@ -1643,9 +1643,11 @@ retrying.</li>
 <code>coop net --json</code> and <code>coop status --json</code> set <code>pending.runs_on_approval</code>.</li>
 <li>After <code>coop approve</code>, new runs get the new access. An editor session replaces its idle boxes.</li>
 </ul>
-<p>A request that removes or changes anything you approved still stops every launch: a rule, secret or
-SSH host that is dropped or reads differently, a secret&#39;s <code>optional</code> mark, an approved Compose
-service whose definition changed, or a narrower <code>box.egress</code>. A project with no approval stops too.</p>
+<p>A request that removes or changes anything you approved still stops every launch: a rule or SSH host
+that is dropped or reads differently, a secret whose requests or <code>optional</code> mark changed, an approved
+Compose service whose definition changed, or a narrower <code>box.egress</code>. A project with no approval
+stops too. A secret that is only removed from <code>box.secrets</code> is the exception: runs start without it
+and need no new approval.</p>
 <p>After you add <code>registry.npmjs.org</code> to a project that has <code>api.github.com</code> approved, <code>coop net</code>
 prints:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Additions to an approval code example" tabindex="0"><code class="language-text">⚠ New runs need your approval

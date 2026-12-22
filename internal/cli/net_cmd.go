@@ -474,11 +474,12 @@ func writeApprovedAccess(w io.Writer, p ui.Palette, access box.NetworkAccess) {
 			fmt.Fprintf(w, "  %s\n", networkreport.RuleText(rule))
 		}
 	}
-	if len(access.ApprovedSecrets) != 0 {
+	// A secret the project file dropped is not given to a box, so it is not listed as access.
+	if used := access.UsedSecrets(); len(used) != 0 {
 		fmt.Fprintf(w, "\n%s\n", p.Bold(p.Cyan("APPROVED SECRETS")))
-		for _, name := range slices.Sorted(maps.Keys(access.ApprovedSecrets)) {
+		for _, name := range slices.Sorted(maps.Keys(used)) {
 			fmt.Fprintf(w, "  %s\n", ui.SafeInline(name))
-			for _, line := range access.ApprovedSecrets[name] {
+			for _, line := range used[name] {
 				fmt.Fprintf(w, "    %s\n", ui.SafeInline(line))
 			}
 		}

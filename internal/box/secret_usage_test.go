@@ -24,8 +24,8 @@ func writeBrokerUsage(t *testing.T, dir, runID string, uses, refused int64, at t
 // removed secret starts again from nothing.
 func TestRunUsageFoldsIntoTheMachinesCounts(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	cfg := secretStoreConfig(t)
-	if _, err := SaveSecret(cfg, "GH_TOKEN", []string{"api.github.com"}, []byte("ghp_value_12345")); err != nil {
+	cfg, repo := secretStoreConfig(t), secretStoreRepo(t)
+	if _, err := SaveSecret(cfg, repo, "GH_TOKEN", []string{"api.github.com"}, []byte("ghp_value_12345"), false); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -53,5 +53,23 @@ func TestRunUsageFoldsIntoTheMachinesCounts(t *testing.T) {
 	}
 	if got := SecretUsage()["GH_TOKEN"]; got.Uses != 0 {
 		t.Fatalf("a removed secret kept its usage: %+v", got)
+	}
+}
+
+func TestSecretUsageKeepsUseByTheHour(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 40, 0, 0, time.UTC)
+	hours := addHour(nil, start, 2, 0)
+	hours = addHour(hours, start.Add(10*time.Minute), 1, 1)
+	hours = addHour(hours, start.Add(2*time.Hour), 4, 0)
+	if len(hours) != 2 || hours[0].Uses != 3 || hours[0].Refused != 1 || hours[1].Uses != 4 {
+		t.Fatalf("hours = %+v, want the first hour's 3 uses and 1 refusal, then 4 uses", hours)
+	}
+	if want := start.Truncate(time.Hour); !hours[0].At.Equal(want) {
+		t.Fatalf("first hour starts at %v, want %v", hours[0].At, want)
+	}
+	// An hour past the record's length leaves: the near miss is a record that only grows.
+	hours = addHour(hours, start.Add(secretUsageHours*time.Hour), 1, 0)
+	if len(hours) != 2 || hours[0].Uses != 4 {
+		t.Fatalf("hours = %+v, want the oldest hour dropped", hours)
 	}
 }

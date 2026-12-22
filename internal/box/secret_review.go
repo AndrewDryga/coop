@@ -34,21 +34,25 @@ type SecretReviewEntry struct {
 	Optional bool     `json:"optional"`
 	Lines    []string `json:"lines"` // canonical request lines
 	Hosts    []string `json:"hosts"` // the hosts those lines send it to
-	// Saved, SavedHosts and Covered describe the owner's store: Covered is whether every host the
-	// lines need is one the value was saved for.
+	// Saved, SavedHosts and Covered describe the value the owner's store holds for this project:
+	// Covered is whether every host the lines need is one the value was saved for. Shares is the
+	// other project folders that use the same value.
 	Saved      bool     `json:"saved"`
 	SavedHosts []string `json:"saved_hosts"`
 	Covered    bool     `json:"covered"`
+	Shares     []string `json:"shares"`
 	// Approved is whether these exact lines are in the project's network approval.
 	Approved bool `json:"approved"`
 	// OtherProjects is every other project co:op knows whose approval already holds lines for this
-	// name: saving the value lets their next run use it with no further approval. OtherApprovals
-	// counts approvals that hold the name for a folder co:op no longer knows.
+	// name. Each uses its own value of the name, or none. OtherApprovals counts approvals that hold
+	// the name for a folder co:op no longer knows.
 	OtherProjects  []SecretOtherProject `json:"other_projects"`
 	OtherApprovals int                  `json:"other_approvals"`
 	// Digest is this entry as the person was shown it. A save names it and is refused when the
 	// entry has changed.
 	Digest string `json:"digest"`
+	// Usage is how runs on this machine used the secret. A hint, and no part of the digest.
+	Usage SecretUse `json:"usage"`
 }
 
 // SecretOtherProject is another project whose approval holds lines for the same secret name.
@@ -87,7 +91,11 @@ func ReviewSecrets(cfg *config.Config, repo string) (SecretReview, error) {
 	if err != nil {
 		return SecretReview{}, secretProjectFileError{err}
 	}
-	store, err := readSecretStore(secretStorePath(cfg))
+	store, err := readSecretStore(cfg)
+	if err != nil {
+		return SecretReview{}, err
+	}
+	valueKey, err := secretProject(canonical)
 	if err != nil {
 		return SecretReview{}, err
 	}
@@ -96,19 +104,23 @@ func ReviewSecrets(cfg *config.Config, repo string) (SecretReview, error) {
 		return SecretReview{}, err
 	}
 	review := SecretReview{Version: SecretReviewVersion, Project: canonical, Secrets: []SecretReviewEntry{}}
+	usage := SecretUsage()
 	for _, name := range slices.Sorted(maps.Keys(lines)) {
 		entry := SecretReviewEntry{
 			Name: name, Optional: asked[name].Optional, Lines: lines[name], Hosts: secretHosts(lines[name]),
-			SavedHosts: []string{}, Approved: slices.Equal(approved[name], lines[name]),
+			SavedHosts: []string{}, Shares: []string{}, Approved: slices.Equal(approved[name], lines[name]),
 			OtherProjects: append([]SecretOtherProject{}, others[name]...), OtherApprovals: unknown[name],
 		}
 		if store != nil {
-			if saved, ok := store.Secrets[name]; ok {
+			if at := store.valueOf(name, valueKey); at >= 0 {
+				saved := store.Secrets[name][at]
 				entry.Saved, entry.SavedHosts = true, slices.Clone(saved.Hosts)
 				entry.Covered = !slices.ContainsFunc(entry.Hosts, func(host string) bool { return !saved.allows(host) })
+				entry.Shares = slices.DeleteFunc(slices.Clone(saved.Projects), func(p string) bool { return p == valueKey || p == canonical })
 			}
 		}
 		entry.Digest = secretEntryDigest(canonical, entry)
+		entry.Usage = usage[name]
 		review.Secrets = append(review.Secrets, entry)
 	}
 	review.Requests = SecretRequests(canonical)
@@ -157,8 +169,20 @@ func secretApprovals(cfg *config.Config, canonical string, names []string) (appr
 			continue
 		}
 		known[record.ID] = true
+		// Another project whose file dropped a name no longer uses it: its launch leaves the
+		// secret out, whatever its approval still holds. A file that cannot be read hides nothing.
+		var listed project.Secrets
+		read := false
+		if path != canonical {
+			if other, err := project.Load(path); err == nil {
+				listed, read = other.Box.Secrets, true
+			}
+		}
 		for _, name := range names {
 			lines, ok := record.Approval.Secrets[name]
+			if _, uses := listed[name]; read && !uses {
+				continue
+			}
 			switch {
 			case !ok:
 			case path == canonical:
@@ -200,57 +224,146 @@ func secretEntryDigest(canonical string, entry SecretReviewEntry) string {
 // person was shown.
 var ErrSecretReviewChanged = errors.New("the project's secrets or the saved secrets changed since this form opened")
 
-// SaveReviewedSecret saves a value a person typed into a trusted form. digest is the review the
-// form showed for repo; a different review now refuses the save, so a value typed for one scope is
-// never saved under another. The check and the save share the store's lock.
-func SaveReviewedSecret(cfg *config.Config, repo, digest, name string, hosts []string, value []byte) (replaced bool, err error) {
+// ReviewedProject is one more project the form showed for the same secret name: its folder and
+// the digest of its entry. Leave marks one the person took off the value.
+type ReviewedProject struct {
+	Repo, Digest string
+	Leave        bool
+}
+
+// SaveReviewedSecret saves a value a person typed into a trusted form, for the project in repo and
+// every project in also: after it they use one value of the name. digest is the review the form
+// showed for repo, and also carries each other project's; a different review now refuses the save,
+// so a value typed for one scope is never saved under another. The value repo already uses is
+// replaced, for every project on it; own, or a project with none, makes a new value for exactly
+// the projects named. The check and the save share the store's lock.
+func SaveReviewedSecret(cfg *config.Config, repo, digest, name string, hosts []string, value []byte, own bool, also ...ReviewedProject) (replaced bool, err error) {
+	if err := checkSecretValue(name, value); err != nil {
+		return false, err
+	}
+	return changeReviewedSecret(cfg, repo, digest, name, hosts, value, own, also)
+}
+
+// SetReviewedSecretHosts changes the hosts the value repo uses may be sent to, keeps the value, and
+// puts every project in also on it. It makes the same checks as a save and refuses a project with
+// no saved value.
+func SetReviewedSecretHosts(cfg *config.Config, repo, digest, name string, hosts []string, also ...ReviewedProject) error {
+	_, err := changeReviewedSecret(cfg, repo, digest, name, hosts, nil, false, also)
+	return err
+}
+
+// DropReviewedSecret deletes the value of name the project in repo uses, for every project on it,
+// and reports whether there was one. The digest names those projects, so the value deleted is the
+// one the person was shown.
+func DropReviewedSecret(cfg *config.Config, repo, digest, name string) (found bool, err error) {
+	err = changeSecretStore(cfg, false, func(store *secretStore) error {
+		review, _, err := reviewedSecretEntry(cfg, ReviewedProject{Repo: repo, Digest: digest}, name)
+		if err != nil {
+			return err
+		}
+		key, err := secretProject(review.Project)
+		if err != nil {
+			return err
+		}
+		at := -1
+		if store != nil {
+			at = store.valueOf(name, key)
+		}
+		if at < 0 {
+			return errSecretStoreUnchanged
+		}
+		found = true
+		if store.Secrets[name] = slices.Delete(slices.Clone(store.Secrets[name]), at, at+1); len(store.Secrets[name]) == 0 {
+			delete(store.Secrets, name)
+		}
+		return nil
+	})
+	if errors.Is(err, errSecretStoreUnchanged) {
+		err = nil
+	}
+	return found, err
+}
+
+// reviewedSecretEntry reads a project's review now and refuses one that is not what the form showed.
+func reviewedSecretEntry(cfg *config.Config, project ReviewedProject, name string) (SecretReview, int, error) {
+	review, err := ReviewSecrets(cfg, project.Repo)
+	if err != nil {
+		return SecretReview{}, -1, err
+	}
+	at := slices.IndexFunc(review.Secrets, func(entry SecretReviewEntry) bool { return entry.Name == name })
+	if at < 0 || project.Digest == "" || review.Secrets[at].Digest != project.Digest {
+		return SecretReview{}, -1, ErrSecretReviewChanged
+	}
+	return review, at, nil
+}
+
+// changeReviewedSecret saves value for name, or with a nil value keeps the saved one, and sets its
+// hosts. Every project the form showed must still read as it did, and every host must be one of
+// theirs or one a value of theirs is saved for. A project marked Leave is taken off the value in
+// the same change.
+func changeReviewedSecret(cfg *config.Config, repo, digest, name string, hosts []string, value []byte, own bool, also []ReviewedProject) (replaced bool, err error) {
 	hosts, err = CheckSecretTarget(name, hosts)
 	if err != nil {
 		return false, err
 	}
-	if err := checkSecretValue(name, value); err != nil {
-		return false, err
+	shown := append([]ReviewedProject{{Repo: repo, Digest: digest}}, also...)
+	type answered struct {
+		project string
+		lines   []string
 	}
-	if err := config.EnsurePrivateDir(cfg.BoxHome); err != nil {
-		return false, err
-	}
-	path := secretStorePath(cfg)
-	err = config.WithLock(path, func() error {
-		review, err := ReviewSecrets(cfg, repo)
-		if err != nil {
-			return err
+	var answers []answered
+	err = changeSecretStore(cfg, true, func(store *secretStore) error {
+		// The person picks among the hosts the reviews showed. A host from anywhere else was never
+		// on their screen.
+		var offered, projects, leaving []string
+		answers = answers[:0]
+		for _, project := range shown {
+			review, at, err := reviewedSecretEntry(cfg, project, name)
+			if err != nil {
+				return err
+			}
+			key, err := secretProject(review.Project)
+			if err != nil {
+				return err
+			}
+			if project.Leave {
+				leaving = appendNew(leaving, key)
+				continue
+			}
+			offered = append(append(offered, review.Secrets[at].Hosts...), review.Secrets[at].SavedHosts...)
+			projects = appendNew(projects, key)
+			answers = append(answers, answered{review.Project, review.Secrets[at].Lines})
 		}
-		at := slices.IndexFunc(review.Secrets, func(entry SecretReviewEntry) bool { return entry.Name == name })
-		if at < 0 || digest == "" || review.Secrets[at].Digest != digest {
-			return ErrSecretReviewChanged
+		if len(projects) == 0 || slices.ContainsFunc(leaving, func(key string) bool { return slices.Contains(projects, key) }) {
+			return errors.New("a project cannot both use the value and leave it")
 		}
-		// The person picks among the hosts the review showed. A host from anywhere else was never on
-		// their screen.
 		for _, host := range hosts {
-			if !slices.Contains(review.Secrets[at].Hosts, host) && !slices.Contains(review.Secrets[at].SavedHosts, host) {
+			if !slices.Contains(offered, host) {
 				return fmt.Errorf("the host %s is not one this project's requests for %s name, or one it is saved for", host, name)
 			}
 		}
-		store, err := readSecretStore(path)
-		if err != nil {
-			return err
+		at := store.valueOf(name, projects[0])
+		replaced = at >= 0 && !own
+		switch {
+		case value == nil && !replaced:
+			return fmt.Errorf("%s has no saved value for this project; type its value to save it", name)
+		case !replaced:
+			at = -1
 		}
-		if store == nil {
-			key := make([]byte, 32)
-			if _, err := rand.Read(key); err != nil {
-				return err
+		store.put(name, at, projects, func(v *storedSecret) {
+			if value != nil {
+				v.Value = string(value)
 			}
-			store = &secretStore{Version: secretStoreVersion, DecoyKey: hex.EncodeToString(key), Secrets: map[string]storedSecret{}}
+			v.Hosts = hosts
+		})
+		for _, key := range leaving {
+			store.detach(name, key)
 		}
-		_, replaced = store.Secrets[name]
-		store.Secrets[name] = storedSecret{Value: string(value), Hosts: hosts}
-		return writeSecretStore(path, store)
+		return nil
 	})
 	if err == nil {
-		if review, reviewErr := ReviewSecrets(cfg, repo); reviewErr == nil {
-			if at := slices.IndexFunc(review.Secrets, func(entry SecretReviewEntry) bool { return entry.Name == name }); at >= 0 {
-				answerSecretRequests(review.Project, name, review.Secrets[at].Lines)
-			}
+		for _, answer := range answers {
+			answerSecretRequests(answer.project, name, answer.lines)
 		}
 	}
 	return replaced, err
@@ -505,10 +618,13 @@ func cleanSecretReason(reason string) string {
 }
 
 // SecretReviewFiles are the machine-wide files a secret review reads beside the project's own: the
-// saved secrets and the open requests. A watcher stamps them to see a review change.
+// saved secrets, the open requests and the usage counts. A watcher stamps them to see a review change.
 func SecretReviewFiles(cfg *config.Config) []string {
 	files := []string{secretStorePath(cfg)}
 	if path, err := secretRequestsPath(); err == nil {
+		files = append(files, path)
+	}
+	if path, err := secretUsagePath(); err == nil {
 		files = append(files, path)
 	}
 	return files

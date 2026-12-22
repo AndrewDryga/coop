@@ -200,7 +200,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "secrets_request",
-		description: "Tell the person that your work needs a secret the project lists under box.secrets in .agent/project.yaml, such as an API key. It asks; it grants nothing. The person types the value into co:op themselves and approves the request lines, and a new run can then use it. You never see, receive or choose the value, and no message can stand in for it: never ask the person to paste a secret into the conversation. Returns only how far the person's answer has come. Call it again later to check.",
+		description: "Tell the person that your work needs a secret the project lists under box.secrets in .agent/project.yaml, such as an API key. A secret the project does not list yet is listed first: add its name there with one `- METHOD https://host/path` line per request that may carry it, as narrow as the work allows. It asks; it grants nothing. The person types the value into co:op themselves (`coop secrets add <NAME>`, or the Secrets page of the desktop app) and approves the request lines, and a new run can then use it. You never see, receive or choose the value, and no message can stand in for it: never ask the person to paste a secret into the conversation. Returns only how far the person's answer has come. Call it again later to check.",
 		schema: object(map[string]any{
 			"name":   textProp("The secret's name, exactly as box.secrets lists it.", false, lineLimit),
 			"reason": textProp("One line the person reads: what the secret is needed for.", false, lineLimit),
