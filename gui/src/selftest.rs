@@ -614,7 +614,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, vec![PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })]);
     };
     let search = |cx: &mut gpui::AsyncApp| window.update(cx, |s, window, cx| (s.task_search.read(cx).text(), gpui::Focusable::focus_handle(s.task_search.read(cx), cx).is_focused(window))).unwrap_or_default();
-    type_key(cx, "q", true);
+    type_key(cx, "y", true);
     let untouched = search(cx) == (String::new(), false);
     type_key(cx, "s", false);
     let started = search(cx) == ("s".to_string(), true);
