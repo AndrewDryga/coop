@@ -60,6 +60,7 @@ actions!(
         FocusNext,
         NextPanel,
         PreviousPanel,
+        RowMenu,
         ToggleList,
         FocusPrevious,
         AskAgent,
@@ -184,6 +185,7 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("shift-tab", FocusPrevious, None),
         KeyBinding::new("ctrl-tab", NextPanel, None),
         KeyBinding::new("ctrl-shift-tab", PreviousPanel, None),
+        KeyBinding::new("ctrl-enter", RowMenu, None),
         KeyBinding::new("cmd-,", Settings, None),
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-j", AskAgent, None),
@@ -302,6 +304,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 ),
                 row("The page before and the page after", vec![Box::new(PreviousPage), Box::new(NextPage)]),
                 row("The next or previous part of the window", vec![Box::new(NextPanel), Box::new(PreviousPanel)]),
+                row("The menu of the row the keyboard is on", vec![Box::new(RowMenu)]),
                 row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
                 row("Go to anything or run a command by typing", vec![Box::new(QuickSwitch)]),
                 row("Super Agent", vec![Box::new(AskAgent)]),
@@ -472,7 +475,8 @@ mod key_tests {
             // Control with a digit types nothing in a text field and is no editing key there.
             let page = binding.keystrokes().iter().all(|k| k.modifiers().control && k.key().len() == 1 && k.key().as_bytes()[0].is_ascii_digit());
             // Control-Tab moves between the window's panels: a text field has no use for it either.
-            let panel = binding.keystrokes().iter().all(|k| k.modifiers().control && k.key() == "tab");
+            // Control-Return is "right-click, by key": the row's menu.
+            let panel = binding.keystrokes().iter().all(|k| k.modifiers().control && matches!(k.key(), "tab" | "enter"));
             assert!(cmd || page || panel || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
         }
         let all: Vec<KeyBinding> = window_keys().into_iter().chain(input::keys()).collect();
@@ -486,6 +490,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &FocusNext, cx| with_window(cx, |shell, window, cx| shell.tab(true, window, cx)));
     cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |shell, window, cx| shell.tab(false, window, cx)));
     cx.on_action(|_: &NextPanel, cx| with_window(cx, |shell, window, cx| shell.step_panel(true, window, cx)));
+    cx.on_action(|_: &RowMenu, cx| with_window(cx, |shell, window, cx| shell.row_menu(window, cx)));
     cx.on_action(|_: &PreviousPanel, cx| with_window(cx, |shell, window, cx| shell.step_panel(false, window, cx)));
     cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());

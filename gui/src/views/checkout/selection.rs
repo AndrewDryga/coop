@@ -132,6 +132,17 @@ impl Shell {
         self.checkout_menu(ticket, i, ev.position, cx);
     }
 
+    /// Control-Return: the file menu of the file the diff shows, opened at its row. False when no
+    /// such row is drawn.
+    pub(crate) fn checkout_row_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((ticket, i)) = self.checkout.as_ref().filter(|r| !r.loading).and_then(|r| Some((r.snapshot.clone(), r.feed.current_file()?))) else {
+            return false;
+        };
+        let Some(at) = self.row_menu_at.get() else { return false };
+        self.checkout_menu(&ticket, i, at, cx);
+        self.run_menu == Some(MENU)
+    }
+
     /// The file menu of a right click, also opened by a row's More button from the keyboard.
     pub(super) fn checkout_menu(&mut self, ticket: &Arc<Snapshot>, i: usize, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         if self.checkout_writing {

@@ -1089,6 +1089,10 @@ pub struct Shell {
     pub(crate) column_focus: gpui::FocusHandle,
     /// Whether this frame drew that button.
     pub(crate) column_button: Cell<bool>,
+    /// Where this frame drew the row whose menu Control-Return opens.
+    pub(crate) row_menu_at: Rc<Cell<Option<gpui::Point<gpui::Pixels>>>>,
+    /// A menu was opened by key: the keyboard goes to its first entry once it is drawn.
+    menu_enter: u8,
     pub open_needs: HashSet<String>,
     /// Needs newer than this are unread until the person opens them: a small dot on the row's
     /// icon. A live window starts it at the last input of its previous run; None marks none.
@@ -2271,6 +2275,8 @@ impl Shell {
             up_down: false,
             column_focus: cx.focus_handle().tab_index(0).tab_stop(true),
             column_button: Cell::new(false),
+            row_menu_at: Rc::default(),
+            menu_enter: 0,
             open_needs: HashSet::new(),
             unread_after: None,
             needs_seen: HashSet::new(),
@@ -10570,6 +10576,29 @@ impl Shell {
 
     /// Left and Right on a sidebar project whose agents fold: Right lists them all, Left folds
     /// them again.
+    /// Control-Return, "right-click by key": opens the menu of the row the keyboard is on, with
+    /// the keyboard on its first entry. Escape closes it and gives the keyboard back. A row with
+    /// no menu does nothing. Today a changed file in the checkout is the row that has one.
+    pub fn row_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() || self.page != Page::Review {
+            return;
+        }
+        if self.menu_return.is_none() {
+            self.menu_return = window.focused(cx);
+        }
+        if self.checkout_row_menu(cx) {
+            self.menu_enter = 2;
+            cx.notify();
+        } else {
+            self.menu_return = None;
+        }
+    }
+
+    /// The focus handle of a list, which is its one Tab stop.
+    pub(crate) fn list_handle(&self, list: List) -> &gpui::FocusHandle {
+        &self.list_focus[list.ix()]
+    }
+
     /// Whether the screenshot viewer is open: its arrows are its own.
     fn top_layer_modal(&self) -> bool {
         self.lightbox.is_some()
@@ -11496,6 +11525,7 @@ impl Shell {
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
             let ring = self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
+            let lit = ring.ring;
             tree.push(
                 crate::controls::probe(crate::controls::ring_row(crate::controls::row(row(on).id(("project", i))), &ring), || format!("rail project {}", p.name))
                     .group("project")
@@ -11575,8 +11605,10 @@ impl Shell {
                             .items_center()
                             .justify_center()
                             .rounded(px(theme::RADIUS_6))
-                            // Drawn clear instead of hidden, so Tab can stop on it and show it.
+                            // Drawn clear instead of hidden, so Tab can stop on it and show it. The
+                            // row the arrows are on shows it, as the row under the pointer does.
                             .opacity(0.)
+                            .when(lit, |s| s.opacity(1.))
                             .group_hover("project", |s| s.opacity(1.))
                             .hover(|s| s.bg(theme::wash_control_hover()))
                             .tooltip(tip("Takes the project off this list. The folder is not touched."))
@@ -12084,9 +12116,23 @@ impl Render for Shell {
                 self.panel_last[panel.ix()] = Some(at);
             }
         }
+        // A menu opened by key takes the keyboard on its first entry. The frame that first draws
+        // the menu comes before the one that can move the keyboard into it.
+        match (self.menu_enter, self.run_menu.is_some()) {
+            (2, true) => {
+                self.menu_enter = 1;
+                cx.notify();
+            }
+            (1, true) => {
+                self.menu_enter = 0;
+                self.tab(true, window, cx);
+            }
+            _ => self.menu_enter = 0,
+        }
         self.panels_shown.set([false; 4]);
         crate::controls::strips_frame(|| cx.focus_handle());
         self.column_button.set(false);
+        self.row_menu_at.set(None);
         self.box_rows.borrow_mut().clear();
         let list = if self.top_layer() { None } else { self.list_now(window, cx) };
         self.keys_list.set(list);

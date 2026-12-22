@@ -536,6 +536,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // to 20 then. The lower bound fails a round counted on a page that shows no sidebar or
     // detail, which would prove nothing.
     check("one round of Tab on Review is between 10 and 22 stops", (10..22).contains(&stops));
+    // A row's own buttons: Tab from the list goes to the buttons of the row the arrows are on,
+    // and Shift-Tab comes back to the list.
+    let _ = window.update(cx, |s, window, cx| window.focus(&s.list_handle(crate::panels::List::Main).clone(), cx));
+    send(cx, vec![]);
+    key(cx, "down");
+    key(cx, "tab");
+    let inside = window
+        .update(cx, |s, window, cx| {
+            let list = s.list_handle(crate::panels::List::Main);
+            list.contains_focused(window, cx) && !list.is_focused(window)
+        })
+        .unwrap_or(false);
+    key(cx, "shift-tab");
+    let back = window.update(cx, |s, window, _| s.list_handle(crate::panels::List::Main).is_focused(window)).unwrap_or(false);
+    check("Tab from a list goes to the chosen row's own buttons, and Shift-Tab comes back", inside && back);
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
     // The board: the arrows move a ring of their own and open nothing, Return opens the card and
     // takes the keyboard into its panel, and a fresh Up on the top card reaches the column's button.
     let _ = window.update(cx, |s, window, cx| {
@@ -3478,6 +3495,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         key(cx, stroke);
     }
     let gone = draw_until(any, cx, "the discarded file leaving the list", |cx| paths(cx).len() == 2).await;
+    // Control-Return is the right click by key: the menu of the file the diff shows opens at its
+    // row with the keyboard inside, and Escape closes it.
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
+    key(cx, "ctrl-enter");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    let by_key = window
+        .update(cx, |s, window, cx| s.run_menu == Some("checkout-file-menu") && ui::trap_focus(ui::Trap::Menu).is_some_and(|inside| inside.contains_focused(window, cx)))
+        .unwrap_or(false);
+    key(cx, "escape");
+    send(cx, vec![]);
+    check("Control-Return opens the row's menu with the keyboard inside, and Escape closes it", by_key && window.update(cx, |s, _, _| s.run_menu.is_none()).unwrap_or(false));
     check(
         "a whole file is discarded from the keyboard: More, the file menu, Discard and its confirm",
         listed && menu && asked_again && gone && !paths(cx).contains(&"src/quota.rs".to_string()),

@@ -1001,6 +1001,11 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                     )
                                 })
                                 .when(!active, |d| d.hover(|s| s.bg(theme::wash_hover())))
+                                // Where Control-Return opens this row's menu: under its name.
+                                .when(enabled && current == Some(i), |d| {
+                                    let at = this.row_menu_at.clone();
+                                    d.child(gpui::canvas(move |row, _, _| at.set(Some(gpui::point(row.left() + px(40.), row.bottom()))), |_, _, _, _| {}).absolute().size_full())
+                                })
                                 .child(
                                     action_if(("checkout-check", i), enabled)
                                         .size(px(26.))
