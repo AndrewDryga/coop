@@ -311,6 +311,14 @@ pub fn strip_join(base: Stateful<Div>, kind: Strip, id: &ElementId, on: bool) ->
     base.track_focus(&handle.tab_index(0).tab_stop(ROW_STOPS.get()))
 }
 
+/// A mark of a chart or a timeline, as a member of the strip open now (`strip(Strip::Chips, ..)`):
+/// the marks of one row are one Tab stop, Left and Right move the ring, Return presses the mark,
+/// and the keyboard resting on it shows `says` as the pointer's card does.
+pub fn mark(base: Stateful<Div>, id: &ElementId, says: impl Into<SharedString>) -> Stateful<Div> {
+    let base = strip_join(base, Strip::Chips, id, false).ringed(|s| s.shadow(focus_ring()));
+    if keys_in_use() { tip_on_focus(base, says.into()) } else { base }
+}
+
 /// The strip a focused control is in, in the order its members were built, and its place there.
 /// None for a control that is in no strip.
 pub fn strip_of(at: &gpui::FocusHandle) -> Option<(Vec<StripMember>, usize)> {
@@ -2337,7 +2345,7 @@ mod click_tests {
     /// with `action`, `row` or `interactive`, or say on its line which key replaces the click
     /// (`// keys: Return on the row`) or that none is needed and why (`// keys: none, a scrim`).
     /// A file with fewer than its number fails too, so the number only goes down.
-    const RAW_TODAY: [(&str, usize); 1] = [("views/timeline.rs", 2)];
+    const RAW_TODAY: [(&str, usize); 0] = [];
 
     #[test]
     fn no_new_click_site_the_keyboard_cannot_reach() {

@@ -5169,7 +5169,7 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
     let editing = to.as_ref().and_then(|to| shell.queues.editing(to)).is_some();
     let line = to.and_then(|to| queued(shell, to, cx));
     let card = message_box(
-        crate::voice::tools(shell, 0, cx),
+        shell.message_tools(0, cx),
         shell.thread_input.clone(),
         editing,
         thread.is_some_and(|t| t.busy()),

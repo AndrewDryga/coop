@@ -800,15 +800,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     *shell.timeline_releases.borrow_mut() = releases.iter().map(|(at, group)| (*at, group[group.len() - 1].1.name.clone(), group.len() - 1)).collect();
     // The dates, and under them the release labels when one is in view.
     let axis_h = if releases.is_empty() { AXIS } else { AXIS + RELEASE_STRIP };
-    let labels = releases.iter().enumerate().map(|(k, (at, group))| {
+    // The labels are one Tab stop: Left and Right move between them, Return picks one.
+    let labels = crate::controls::strip(crate::controls::Strip::Chips, || releases.iter().enumerate().map(|(k, (at, group))| {
         let (project, newest) = group[group.len() - 1];
         let pick = ReleasePick::Tag(project.to_string(), newest.name.clone());
         let facts = release_facts(group, projects > 1);
         let seen = shell.release_card.clone();
         let (several, name) = (group.len() > 1, newest.name.clone());
         let in_group = group.iter().any(|(p, t)| shell.task_release.as_ref() == Some(&ReleasePick::Tag(p.to_string(), t.name.clone())));
-        div()
-            .id(("release", k))
+        let says = if several { "Lists these releases".to_string() } else { facts.lines().join("\n") };
+        crate::controls::mark(div().id(("release", k)), &gpui::ElementId::from(("release", k)), says)
             .absolute()
             .top(px(AXIS + 2.))
             .left(px(*at))
@@ -834,7 +835,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     facts.clone()
                 }))
             })
-            .when(several, |d| d.tipped("Lists these releases"))
+            .when(several, |d| d.tooltip(tip("Lists these releases")))
+            // keys: a member of the labels' strip, above
             .on_click(cx.listener(move |this, _, _, cx| {
                 if several {
                     // A label that stands for several opens the list of them.
@@ -848,7 +850,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             }))
             .child(newest.name.clone())
             .when(group.len() > 1, |d| d.child(div().text_color(theme::muted()).child(format!("+{}", group.len() - 1))))
-    }).collect::<Vec<_>>();
+    }).collect::<Vec<_>>());
     // The releases of the label that stands for several, newest first: a click picks one.
     let group_menu = (shell.run_menu == Some("release-group"))
         .then(|| releases.iter().find(|(_, g)| g.len() > 1 && g[g.len() - 1].1.name == shell.release_group))
@@ -1390,19 +1392,24 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         }))
                         // Over the marks, one target for each run of marks too close to point at one alone: its
                         // tooltip lists every commit in it, and a press opens the newest, or the fork that holds it.
-                        .children(stacks(&commits).into_iter().enumerate().map(|(k, (from, to, picked))| {
+                        .children(crate::controls::strip(crate::controls::Strip::Chips, || stacks(&commits).into_iter().enumerate().map(|(k, (from, to, picked))| {
                             let list: Vec<&Shipped> = picked.iter().map(|n| commits[*n].3).collect();
                             let newest = picked.iter().copied().max_by_key(|n| commits[*n].3.at).unwrap_or(picked[0]);
                             let (_, _, waiting, c) = commits[newest];
                             let (project, sha, fork) = (p.name.clone(), c.sha.clone(), c.fork.clone().filter(|_| waiting));
-                            let spot = div()
-                                .id(("commit-spot", i * 64 + k))
+                            // What the keyboard resting on the mark shows: the subjects, newest first.
+                            let mut says: Vec<String> = if list.len() > 1 { vec![format!("{} commits", list.len())] } else { Vec::new() };
+                            let mut newest_first = list.clone();
+                            newest_first.sort_by_key(|c| std::cmp::Reverse(c.at));
+                            says.extend(newest_first.iter().take(8).map(|c| c.subject.clone()));
+                            let spot = crate::controls::mark(div().id(("commit-spot", i * 64 + k)), &gpui::ElementId::from(("commit-spot", i * 64 + k)), says.join("\n"))
                                 .absolute()
                                 .top(px(13.))
                                 .left(px(from - 5.))
                                 .w(px(to - from + 10.))
                                 .h(px(10.))
                                 .cursor_pointer()
+                                // keys: a member of the row's strip of marks, above
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     match &fork {
@@ -1414,7 +1421,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 [one] => spot.tooltip(commit_tip(one, shell.commit_card.clone())),
                                 _ => spot.tooltip(commits_tip(&list, shell.stack_card.clone())),
                             }
-                        }))
+                        }).collect::<Vec<_>>()))
                         .when(done && w.closing_commit(&p.name, t).is_none(), |d| {
                             d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(theme::RADIUS_4)).bg(theme::success()))
                         })

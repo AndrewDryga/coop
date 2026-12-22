@@ -4156,6 +4156,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     let _ = crate::controls::take_place("focused why");
+    // The first Tab stop after the field is its Attach files button, the second the send button.
+    key(cx, "tab");
     key(cx, "tab");
     let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     let (why, room) = cx
@@ -4283,6 +4285,78 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !pointed {
         println!("      at {at:?}");
     }
+    // The chart is one Tab stop: Left goes to its newest mark and shows the same card.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.chart_key.set(None);
+        window.focus(&shell.chart_focus.clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "left");
+    send(cx, vec![]);
+    let by_key = window.update(cx, |shell, _, _| shell.chart_key.get().is_some() && shell.hovered_blocks.get() > 0).unwrap_or(false);
+    snap(cx, "chart-key");
+    check("Left on the throughput chart goes to a mark and shows what was blocked", by_key);
+    // The drawer's top edge is a Tab stop: Down makes the drawer shorter, Return resets it.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.chart_key.set(None);
+        shell.ask_agent(cx);
+        window.focus(&shell.grip_focus.clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, window, cx| {
+        window.focus(&shell.grip_focus.clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let tall = window.update(cx, |shell, _, _| shell.dock_h).unwrap_or(0.);
+    key(cx, "down");
+    let short = window.update(cx, |shell, _, _| shell.dock_h).unwrap_or(0.);
+    key(cx, "enter");
+    let reset = window.update(cx, |shell, _, _| shell.dock_h).unwrap_or(0.);
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.agent_open = None;
+        window.blur(cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    check("Down on the drawer's top edge makes the drawer shorter and Return resets it", short < tall && reset == tall);
+    // The viewer by keys: Return puts a comment box, an arrow moves it, Shift with an arrow sizes
+    // it, and `]` moves the divider of a comparison in one pane.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/before-login.png".into()], 0, cx);
+        if let Some(view) = shell.lightbox.as_mut() {
+            view.about = Some((false, "orbit-web".into(), "t".into()));
+        }
+        // The keyboard is where a click on a picture leaves it: on something of the window.
+        window.focus(&shell.rail_focus.clone(), cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    key(cx, "enter");
+    let put = window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.mark.filter(|_| v.box_keyed()))).ok().flatten();
+    key(cx, "right");
+    let moved = window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.mark)).ok().flatten();
+    key(cx, "shift-down");
+    let sized = window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.mark)).ok().flatten();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.lightbox_compare(cx);
+        shell.lightbox_swipe(true, cx);
+    });
+    send(cx, vec![]);
+    let was = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| v.split)).ok().flatten();
+    key(cx, "]");
+    let now_at = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| v.split)).ok().flatten();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        shell.close_lightbox(cx);
+    });
+    send(cx, vec![]);
+    check(
+        "in the viewer Return puts a comment box, Right moves it, Shift-Down sizes it and ] moves the divider",
+        matches!((put, moved, sized), (Some(a), Some(b), Some(c)) if b.0 > a.0 && b.2 > a.2 && c.3 > b.3 && c.1 == b.1) && matches!((was, now_at), (Some(a), Some(b)) if b > a),
+    );
 
     // A blocked host on the map opens why it was blocked, and the rule, beside the Network page.
     // A blocked try waits for nobody, so Needs you lists none.

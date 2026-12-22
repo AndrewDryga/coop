@@ -636,6 +636,9 @@ pub const PAGE_ROOM: f32 = 240.;
 
 /// The drawer's height as drawn: the height the person chose, shortened when the window is too
 /// short to keep `PAGE_ROOM` above it. The chosen height stays for a taller window.
+/// How much one Up or Down on the drawer's top edge changes its height.
+const DOCK_STEP: f32 = 40.;
+
 pub fn dock_drawn(chosen: f32, window_h: f32) -> f32 {
     chosen.min(window_h - CONSOLE_TABS_H - PAGE_ROOM).max(160.)
 }
@@ -1763,6 +1766,11 @@ pub struct Shell {
     /// attempt the pointer is on, and how many attempts that was.
     pub chart_hover: Rc<Cell<bool>>,
     pub chart_box: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The throughput chart's Tab stop, and the time of the mark Left and Right moved to.
+    pub chart_focus: gpui::FocusHandle,
+    pub chart_key: Rc<Cell<Option<f64>>>,
+    /// The Tab stop of the drawer's top edge: Up and Down size the drawer, Return resets it.
+    pub grip_focus: gpui::FocusHandle,
     pub hovered_blocks: Cell<usize>,
     /// The items a notification has already been sent for.
     notified: HashSet<String>,
@@ -2620,6 +2628,9 @@ impl Shell {
             box_open: HashSet::new(),
             chart_hover: Rc::new(Cell::new(false)),
             chart_box: Rc::new(Cell::new(Default::default())),
+            chart_focus: cx.focus_handle(),
+            chart_key: Rc::new(Cell::new(None)),
+            grip_focus: cx.focus_handle(),
             hovered_blocks: Cell::new(0),
             notified: HashSet::new(),
             focused: true,
@@ -6917,6 +6928,31 @@ impl Shell {
         cx.notify();
     }
 
+    /// What sits beside a conversation's message field: a button that asks which files to
+    /// attach, since a drop needs the pointer, and the microphone.
+    pub(crate) fn message_tools(&self, to: u8, cx: &mut Context<Self>) -> Option<Div> {
+        let attach = crate::controls::icon_button(("attach-files", to as usize), Glyph::Attachment, "Attach files")
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_files_for(to, cx)));
+        Some(div().flex().items_center().gap(px(theme::SPACE_4)).child(attach).children(crate::voice::tools(self, to, cx)))
+    }
+
+    /// Asks which files to attach to the message being written, and names them in it. The answer
+    /// is dropped when another conversation is open by then.
+    pub fn choose_files_for(&mut self, to: u8, cx: &mut Context<Self>) {
+        let folder = self.message_folder(to);
+        let asked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = asked.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.message_folder(to) == folder {
+                        this.attach_files(paths, to, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, to: u8, cx: &mut Context<Self>) {
         self.prune_tags(to, cx);
         let files: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_file() || self.mode == Mode::Demo).collect();
@@ -8061,7 +8097,19 @@ impl Shell {
             // A small handle at rest says the edge can be dragged.
             .child(div().absolute().top(px(2.)).left(gpui::relative(0.5)).ml(px(-16.)).w(px(32.)).h(px(3.)).rounded_full().bg(theme::white(0.18))) // wash: the drag handle at rest
             .when(self.dock_full, |d| d.invisible())
-            // keys: none, the drawer's edge is dragged
+            // The drawer's first Tab stop: Up and Down make it taller or shorter, Return resets it.
+            .when(!self.dock_full, |d| d.track_focus(&self.grip_focus).tab_index(0))
+            .ringed(|s| s.bg(theme::cyan()))
+            .on_action(cx.listener(|this, _: &crate::StepUp, window, cx| this.dock_step(1., window, cx)))
+            .on_action(cx.listener(|this, _: &crate::StepDown, window, cx| this.dock_step(-1., window, cx)))
+            .on_action(cx.listener(|this, _: &crate::OpenStep, window, cx| {
+                if !this.grip_focus.is_focused(window) {
+                    return cx.propagate();
+                }
+                this.dock_h = CONSOLE_H;
+                cx.notify();
+            }))
+            // keys: Up, Down and Return on this Tab stop, above
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
@@ -8077,6 +8125,13 @@ impl Shell {
                     cx.notify();
                 }),
             )
+    }
+
+    /// Up or Down on the drawer's top edge: `by` steps taller, from the height drawn.
+    fn dock_step(&mut self, by: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let window_h = f32::from(window.viewport_size().height);
+        self.dock_h = dock_drawn(dock_drawn(self.dock_h, window_h) + by * DOCK_STEP, window_h);
+        cx.notify();
     }
 
     /// The button that makes the bottom drawer cover the middle of the window, and back.
@@ -8284,7 +8339,7 @@ impl Shell {
                                         let stop = project.clone();
                                         let list = suggest_list(self, 1, cx);
                                         div().relative().children(list).child(crate::pieces::message_box(
-                                            crate::voice::tools(self, 1, cx),
+                                            self.message_tools(1, cx),
                                             self.agent_input.clone(),
                                             editing,
                                             thread.busy(),
@@ -10098,9 +10153,17 @@ impl Shell {
     /// the cursor in it. Not while the question about a typed comment shows.
     pub fn lightbox_note_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.lightbox.as_mut().filter(|v| v.asking.is_none()) else { return };
-        if view.change.is_some_and(|i| view.note_change(i)) {
+        if view.box_keyed() {
+            // The second Return: the box is where it should be, and the comment is written.
+            view.keyed = false;
             let focus = self.shot_input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
+            cx.notify();
+        } else if view.change.is_some_and(|i| view.note_change(i)) {
+            let focus = self.shot_input.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            cx.notify();
+        } else if view.change.is_none() && view.key_box() {
             cx.notify();
         }
     }
@@ -10860,7 +10923,8 @@ impl Shell {
     /// through the page's rows, or the sidebar's after a click in it: a Review row or a task card
     /// opens as it is chosen, a need or a Screens view's pictures wait for Return.
     pub fn arrow(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lightbox.as_ref().is_some_and(|v| v.task.is_some()) {
+        if self.lightbox_box_step(0.0, by.signum() as f32, false, cx) {
+        } else if self.lightbox.as_ref().is_some_and(|v| v.task.is_some()) {
             self.step_pair(by, cx)
         } else if self.lightbox.is_some() {
             if !self.step_view(by, cx) {

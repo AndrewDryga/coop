@@ -563,10 +563,10 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     // In the viewer Left and Right show the screenshot before or after; on a sidebar project
     // they fold and unfold its agents.
     cx.on_action(|_: &StepLeft, cx| {
-        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, -1, cx) } else { shell.fold_row(false, window, cx) })
+        with_window(cx, |shell, window, cx| if shell.lightbox_box_step(-1.0, 0.0, false, cx) {} else if shell.lightbox.is_some() { shell.lightbox_step(false, -1, cx) } else { shell.fold_row(false, window, cx) })
     });
     cx.on_action(|_: &StepRight, cx| {
-        with_window(cx, |shell, window, cx| if shell.lightbox.is_some() { shell.lightbox_step(false, 1, cx) } else { shell.fold_row(true, window, cx) })
+        with_window(cx, |shell, window, cx| if shell.lightbox_box_step(1.0, 0.0, false, cx) {} else if shell.lightbox.is_some() { shell.lightbox_step(false, 1, cx) } else { shell.fold_row(true, window, cx) })
     });
     cx.on_action(|_: &StepFirst, cx| with_window(cx, |shell, window, cx| shell.jump(isize::MIN, window, cx)));
     cx.on_action(|_: &StepLast, cx| with_window(cx, |shell, window, cx| shell.jump(isize::MAX, window, cx)));
@@ -1186,6 +1186,14 @@ fn main() {
             controls::watch_keys(cx).detach();
             cx.intercept_keystrokes(move |_, _, cx| {
                 let _ = me.update(cx, |shell, _| views::overview::input_seen(shell, std::time::SystemTime::now()));
+            })
+            .detach();
+            // The viewer's keys that are no action: see `Shell::viewer_key`.
+            let me = cx.entity().downgrade();
+            cx.intercept_keystrokes(move |e, window, cx| {
+                if me.update(cx, |shell, cx| shell.viewer_key(&e.keystroke, window, cx)).unwrap_or(false) {
+                    cx.stop_propagation();
+                }
             })
             .detach();
             let mut shell = Shell::new(live, demo, mode, page, cx);

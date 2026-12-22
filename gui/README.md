@@ -77,6 +77,9 @@ and skips the real project, account, network and container readers.
 | cmd-/ | The shortcut guide, read from these bindings |
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | cmd-\\ | Hide or show the Review list |
+| Left, Right on a chart or a row of marks | With the keyboard on the throughput chart, a timeline row's commit marks or the release labels (each is one Tab stop): the mark before or after, with its card shown |
+| Up, Down, Return on the drawer's top edge | The edge is the drawer's first Tab stop: a taller or shorter drawer, and Return resets its height |
+| Option with an arrow, `[`, `]`, Return, Shift with an arrow | In the screenshot viewer: move a zoomed picture; move the divider of a comparison in one pane; Return puts a comment box on the picture that the arrows move and Shift with an arrow sizes, and a second Return starts the comment |
 | Space, shift-space | With the keyboard on the Tasks board or the Review list: pick the card the arrows are on or the changed file the diff shows; with Shift, every card from the last one picked to it, or every file from the last one clicked |
 | alt-up and alt-down | With the keyboard on a project in the sidebar: move the project one place |
 | Up and Down, Return | In a diff: move between lines, comment on the line |

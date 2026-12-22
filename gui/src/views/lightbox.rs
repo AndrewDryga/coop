@@ -56,6 +56,9 @@ pub struct Lightbox {
     pub task: Option<String>,
     /// A drag draws a box to comment on, not a move of the picture.
     pub noting: bool,
+    /// The box was put there by Return and the arrows still move it: the comment field has not
+    /// taken the keyboard yet.
+    pub keyed: bool,
     /// Where the box being drawn started, in the picture's pixels.
     pub boxing: Option<(f32, f32)>,
     /// How far right of the first pane the box is being drawn.
@@ -78,6 +81,12 @@ pub struct Lightbox {
     /// Where the list of pictures to compare with is scrolled.
     picker: gpui::UniformListScrollHandle,
 }
+
+/// How far one arrow moves or sizes the keyed box, in picture pixels; how far Option with an
+/// arrow moves the picture, in points; how far `[` or `]` moves the divider, as a share.
+const BOX_STEP: f32 = 16.0;
+const PAN_STEP: f32 = 48.0;
+const SPLIT_STEP: f32 = 0.05;
 
 /// Two pictures compared.
 pub struct Diff {
@@ -107,6 +116,7 @@ impl Lightbox {
             about: None,
             task: None,
             noting: false,
+            keyed: false,
             boxing: None,
             box_shift: 0.0,
             mark: None,
@@ -214,7 +224,52 @@ impl Lightbox {
         self.pan = (self.pan.0.clamp(-mx, mx), self.pan.1.clamp(-my, my));
     }
 
+    /// Return with no change chosen: puts a comment box on the middle of the shown picture, a
+    /// quarter of it, for the arrows to move. False when no comment can be written here or a box
+    /// is there already.
+    pub fn key_box(&mut self) -> bool {
+        if self.note_place().is_none() || self.picking || self.mark.is_some() || self.asking.is_some() {
+            return false;
+        }
+        let Some((w, h)) = self.shots.get(self.at).map(|s| self.size(s)) else { return false };
+        self.noting = true;
+        self.boxing = None;
+        self.box_shift = 0.0;
+        self.mark = Some((w * 0.375, h * 0.375, w * 0.625, h * 0.625));
+        self.keyed = true;
+        true
+    }
+
+    /// Whether the arrows move the box Return put on the picture.
+    pub fn box_keyed(&self) -> bool {
+        self.keyed && self.noting && self.mark.is_some() && self.boxing.is_none() && self.asking.is_none()
+    }
+
+    /// Moves the keyed box by picture pixels, or with `size` moves only its right and bottom
+    /// edges. The box stays inside the picture and at least `BOX_LEAST` pixels each way.
+    pub fn box_step(&mut self, dx: f32, dy: f32, size: bool) {
+        const BOX_LEAST: f32 = 8.0;
+        let (Some((a, b, c, d)), Some((w, h))) = (self.mark, self.shots.get(self.at).map(|s| self.size(s))) else { return };
+        let (l, t, r, bt) = (a.min(c), b.min(d), a.max(c), b.max(d));
+        self.mark = Some(if size {
+            (l, t, (r + dx).clamp((l + BOX_LEAST).min(w), w), (bt + dy).clamp((t + BOX_LEAST).min(h), h))
+        } else {
+            let (mx, my) = (dx.clamp(-l, (w - r).max(0.0)), dy.clamp(-t, (h - bt).max(0.0)));
+            (l + mx, t + my, r + mx, bt + my)
+        });
+    }
+
+    /// `[` and `]`: moves the divider of a comparison in one pane. False with no divider.
+    pub fn slide(&mut self, by: f32) -> bool {
+        if !self.swipe || self.other.is_none() {
+            return false;
+        }
+        self.split = (self.split + by).clamp(0.0, 1.0);
+        true
+    }
+
     fn reset_selection(&mut self) {
+        self.keyed = false;
         self.mark = None;
         self.boxing = None;
         self.change = None;
@@ -329,6 +384,7 @@ impl Lightbox {
         let Some(&(x, y, w, h)) = self.regions().and_then(|r| r.get(i)) else { return false };
         self.noting = true;
         self.boxing = None;
+        self.keyed = false;
         self.mark = Some((x as f32, y as f32, (x + w) as f32, (y + h) as f32));
         self.change = Some(i);
         true
@@ -718,6 +774,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             view.box_shift = if view.swipe { 0.0 } else { i as f32 * (pw + GAP) };
                             let p = view.pixel_at(at.0 - view.box_shift, at.1);
                             view.boxing = Some(p);
+                            view.keyed = false;
                             view.mark = Some((p.0, p.1, p.0, p.1));
                         } else if e.click_count == 2 {
                             // A double click goes between the whole picture and its real pixels, at the pointer.
@@ -1381,6 +1438,51 @@ impl Shell {
         cx.notify();
     }
 
+    /// An arrow while the box Return put on the picture still follows the keys: moves it, or
+    /// with `size` its right and bottom edges. False when no such box is there.
+    pub fn lightbox_box_step(&mut self, dx: f32, dy: f32, size: bool, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.lightbox.as_mut().filter(|v| v.box_keyed()) else { return false };
+        view.box_step(dx * BOX_STEP, dy * BOX_STEP, size);
+        cx.notify();
+        true
+    }
+
+    /// The viewer's keys that are no action of the window: Option with an arrow moves a picture
+    /// larger than its pane, `[` and `]` move the divider, and Shift with an arrow sizes the box
+    /// Return put there. Not while a text field has the keyboard. True when the key was used.
+    /// Called for every key before the window hands it out, since the viewer holds no focus of
+    /// its own and the keyboard may be on nothing.
+    pub fn viewer_key(&mut self, key: &gpui::Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.lightbox.as_ref().is_none_or(|v| v.asking.is_some()) || crate::input::typing(window) {
+            return false;
+        }
+        let m = key.modifiers;
+        let (dx, dy) = match key.key.as_str() {
+            "left" => (-1.0, 0.0),
+            "right" => (1.0, 0.0),
+            "up" => (0.0, -1.0),
+            "down" => (0.0, 1.0),
+            "[" | "]" if !m.modified() => {
+                let by = if key.key == "[" { -SPLIT_STEP } else { SPLIT_STEP };
+                let moved = self.lightbox.as_mut().is_some_and(|v| v.slide(by));
+                if moved {
+                    cx.notify();
+                }
+                return moved;
+            }
+            _ => return false,
+        };
+        if m.alt && !m.shift && !m.control && !m.platform {
+            // The picture goes the way the arrow points, as a drag that way would move it.
+            if let Some(view) = self.lightbox.as_mut() {
+                view.move_by(dx * PAN_STEP, dy * PAN_STEP);
+            }
+            cx.notify();
+            return true;
+        }
+        m.shift && !m.alt && !m.control && !m.platform && self.lightbox_box_step(dx, dy, true, cx)
+    }
+
     pub fn lightbox_zoom(&mut self, by: f32, cx: &mut Context<Self>) {
         if let Some(view) = self.lightbox.as_mut() {
             view.zoom_at(by, (0.0, 0.0));
@@ -1453,6 +1555,29 @@ mod tests {
     }
 
     use super::{Lightbox, NUMBER, change_at, number_spot};
+
+    #[test]
+    fn return_puts_a_box_the_arrows_move_and_size_inside_the_picture() {
+        let mut view = Lightbox::new(vec!["a.png".into()], 0);
+        view.sizes.borrow_mut().insert("a.png".into(), Some((400, 200)));
+        // No conversation to comment to: Return puts no box.
+        assert!(!view.key_box());
+        view.about = Some((false, "p".into(), "t".into()));
+        assert!(view.key_box() && view.box_keyed());
+        assert_eq!(view.mark, Some((150., 75., 250., 125.)));
+        // A second Return puts no second box.
+        assert!(!view.key_box());
+        view.box_step(-1000., 10., false);
+        assert_eq!(view.mark, Some((0., 85., 100., 135.)));
+        view.box_step(1000., -1000., true);
+        assert_eq!(view.mark, Some((0., 85., 400., 93.)));
+        // The divider moves only in a comparison in one pane.
+        assert!(!view.slide(0.05));
+        view.other = Some(0);
+        view.swipe = true;
+        view.split = 0.98;
+        assert!(view.slide(0.05) && view.split == 1.0);
+    }
 
     #[test]
     fn escape_closes_the_front_layer_first() {

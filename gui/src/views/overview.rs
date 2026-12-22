@@ -305,7 +305,12 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
     let mouse = window.mouse_position();
     let mx = f32::from(mouse.x);
     let hover = shell.chart_hover.clone();
-    let hot = if hover.get() && width > 0.0 && place.contains(&mouse) {
+    // With the keyboard on the chart, Left and Right choose the mark, and the pointer chooses none.
+    let keyed = shell.chart_focus.is_focused(window) && crate::controls::keys_in_use();
+    let at = shell.chart_key.get().filter(|_| keyed);
+    let hot = if keyed {
+        at.and_then(|t| groups.iter().position(|g| g.0 == t))
+    } else if hover.get() && width > 0.0 && place.contains(&mouse) {
         groups
             .iter()
             .enumerate()
@@ -330,10 +335,19 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         }
     }
     // A blocked try under the pointer comes first; a use is shown when none is.
-    let hot_use = if hot.is_none() && hover.get() && width > 0.0 && place.contains(&mouse) {
+    let hot_use = if keyed {
+        at.filter(|_| hot.is_none()).and_then(|t| used.iter().position(|g| g.0 == t))
+    } else if hot.is_none() && hover.get() && width > 0.0 && place.contains(&mouse) {
         used.iter().enumerate().filter(|(_, g)| (g.1 - mx).abs() < 7.0).min_by(|a, b| (a.1.1 - mx).abs().total_cmp(&(b.1.1 - mx).abs())).map(|(i, _)| i)
     } else {
         None
+    };
+    // Every mark's time, oldest first, for Left and Right; and where the chosen one's card goes.
+    let mut times: Vec<f64> = groups.iter().map(|g| g.0).chain(used.iter().map(|g| g.0)).collect();
+    times.sort_by(|a, b| a.total_cmp(b));
+    let card_at = match (hot.map(|i| groups[i].1), hot_use.map(|i| used[i].1)) {
+        (Some(x), _) | (None, Some(x)) if keyed => gpui::point(px(x + 14.), place.origin.y + px(16.)),
+        _ => gpui::point(mouse.x + px(14.), mouse.y + px(16.)),
     };
     let mut marks: Vec<charts::Mark> = groups.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot == Some(i), color: theme::danger() }).collect();
     marks.extend(used.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot_use == Some(i), color: theme::success() }));
@@ -448,7 +462,31 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                 .child(axis(0.0)),
         )
         .child(
-            div().id("throughput-plot").on_hover(move |over, _, _| hover.set(*over)).flex_1().min_w_0().py(px(theme::SPACE_8)).child(
+            div()
+                .id("throughput-plot")
+                .on_hover(move |over, _, _| hover.set(*over))
+                // One Tab stop: Left and Right go to the mark before and the mark after.
+                .track_focus(&shell.chart_focus)
+                .tab_index(0)
+                .ringed(|s| s.shadow(crate::controls::focus_ring()))
+                .on_action({
+                    let (key, times) = (shell.chart_key.clone(), times.clone());
+                    move |_: &crate::StepLeft, window, _| {
+                        key.set(mark_step(&times, key.get(), -1));
+                        window.refresh();
+                    }
+                })
+                .on_action({
+                    let (key, times) = (shell.chart_key.clone(), times.clone());
+                    move |_: &crate::StepRight, window, _| {
+                        key.set(mark_step(&times, key.get(), 1));
+                        window.refresh();
+                    }
+                })
+                .flex_1()
+                .min_w_0()
+                .py(px(theme::SPACE_8))
+                .child(
                 charts::time_chart(
                     vec![
                         Line { pts: t.rx.clone(), color: theme::cyan(), fill: 0.16 },
@@ -467,10 +505,23 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         // The popup floats above everything, beside the pointer.
         .when_some(popup.or(use_popup), |d, popup| {
             d.child(
-                gpui::deferred(gpui::anchored().position(gpui::point(mouse.x + px(14.), mouse.y + px(16.))).snap_to_window().child(popup))
+                gpui::deferred(gpui::anchored().position(card_at).snap_to_window().child(popup))
                     .with_priority(1),
             )
         })
+}
+
+/// The mark Left (`by` -1) or Right (1) goes to among `times`, oldest first, from the one at
+/// `at`. With none chosen, or one that has left the chart, Left starts at the newest and Right at
+/// the oldest; at an end it stays.
+pub fn mark_step(times: &[f64], at: Option<f64>, by: isize) -> Option<f64> {
+    let last = times.len().checked_sub(1)?;
+    let to = match at.and_then(|t| times.iter().position(|x| *x == t)) {
+        Some(i) => (i as isize + by).clamp(0, last as isize) as usize,
+        None if by < 0 => last,
+        None => 0,
+    };
+    Some(times[to])
 }
 
 /// A short dashed line in a legend: the mark of a moment on the chart.
@@ -1134,5 +1185,24 @@ mod tests {
         assert_eq!(crate::live::plain_problem("app", "co:op did not answer"), "app · co:op did not answer");
         let notes = ["soak ·".to_string(), " · ".into(), String::new(), "· the queue could not be read".into(), "app · it failed".into()];
         assert_eq!(readable(&notes), ["the queue could not be read", "app · it failed"]);
+    }
+}
+
+#[cfg(test)]
+mod mark_step_tests {
+    use super::mark_step;
+
+    /// Left and Right walk the marks in time order and stay at the ends.
+    #[test]
+    fn left_and_right_walk_the_marks() {
+        let times = [1., 5., 9.];
+        assert_eq!(mark_step(&times, None, -1), Some(9.));
+        assert_eq!(mark_step(&times, None, 1), Some(1.));
+        assert_eq!(mark_step(&times, Some(5.), -1), Some(1.));
+        assert_eq!(mark_step(&times, Some(5.), 1), Some(9.));
+        assert_eq!(mark_step(&times, Some(9.), 1), Some(9.));
+        // A mark that scrolled off the chart is as none chosen; a chart with no mark has none.
+        assert_eq!(mark_step(&times, Some(0.5), -1), Some(9.));
+        assert_eq!(mark_step(&[], None, 1), None);
     }
 }
