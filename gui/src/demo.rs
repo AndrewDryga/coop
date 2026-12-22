@@ -3259,6 +3259,12 @@ pub fn pending_rule(w: &mut World, project: &str, request: &crate::net_rule::Rul
     approval_needs(w);
 }
 
+/// Hours of use for a demo secret, as (hours ago, sent, refused).
+fn demo_hours(hours: &[(u64, u64, u64)]) -> Vec<(std::time::SystemTime, u64, u64)> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) / 3600;
+    hours.iter().map(|(ago, uses, refused)| (std::time::UNIX_EPOCH + std::time::Duration::from_secs((now - ago) * 3600), *uses, *refused)).collect()
+}
+
 pub fn approve(w: &mut World, project: &str) {
     grant(w, project);
     approval_needs(w);
@@ -3297,18 +3303,33 @@ pub fn secrets(w: &mut World, project: &str) {
     };
     let secrets = Secrets {
         entries: vec![
-            SecretEntry { saved: true, covered: true, approved: true, saved_hosts: vec!["api.github.com".into()], ..entry("GH_TOKEN", "GET https://api.github.com/repos/acme/**", "api.github.com") },
+            SecretEntry { saved: true, covered: true, approved: true, uses: 184, refused: 3, hours: demo_hours(&[(21, 14, 0), (20, 31, 1), (15, 9, 0), (9, 42, 2), (8, 27, 0), (3, 18, 0), (2, 6, 0)]), last_use: Some(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600)), saved_hosts: vec!["api.github.com".into()], ..entry("GH_TOKEN", "GET https://api.github.com/repos/acme/**", "api.github.com") },
             SecretEntry {
                 others: vec![("~/Projects/ledger".into(), vec!["ANY https://api.stripe.com/**".into()])],
                 ..entry("STRIPE_TEST_KEY", "POST https://api.stripe.com/v1/**", "api.stripe.com")
             },
-            SecretEntry { saved: true, saved_hosts: vec!["sentry.io".into()], ..entry("SENTRY_TOKEN", "POST https://*.ingest.sentry.io/api/**", "*.ingest.sentry.io") },
+            SecretEntry { saved: true, uses: 12, hours: demo_hours(&[(19, 4, 0), (9, 5, 0), (2, 3, 0)]), last_use: Some(std::time::SystemTime::now() - std::time::Duration::from_secs(6 * 86400)), saved_hosts: vec!["sentry.io".into()], ..entry("SENTRY_TOKEN", "POST https://*.ingest.sentry.io/api/**", "*.ingest.sentry.io") },
         ],
         asks: vec![SecretAsk { id: "demo".into(), name: "STRIPE_TEST_KEY".into(), reason: "Run the checkout tests against Stripe's test mode".into(), task: None }],
     };
     let needs = crate::live::secret_needs(project, &secrets);
     p.secrets = Some(secrets);
     w.needs.splice(0..0, needs);
+    // Two more projects list GH_TOKEN: one shares this project's value, one has a value of its own.
+    let mine = w.projects.iter().find(|p| p.name == project).map(|p| p.path.clone()).unwrap_or_default();
+    let ready = |shares: Vec<String>| SecretEntry { saved: true, covered: true, approved: true, uses: 184, refused: 3, hours: demo_hours(&[(21, 14, 0), (20, 31, 1), (15, 9, 0), (9, 42, 2), (8, 27, 0), (3, 18, 0), (2, 6, 0)]), last_use: Some(std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600)), saved_hosts: vec!["api.github.com".into()], shares, ..entry("GH_TOKEN", "GET https://api.github.com/repos/acme/**", "api.github.com") };
+    let mut sharer = None;
+    for (i, other) in w.projects.iter_mut().filter(|p| p.name != project && p.worktree_of.is_empty()).take(2).enumerate() {
+        other.secrets = Some(Secrets { entries: vec![ready(if i == 0 { vec![mine.clone()] } else { Vec::new() })], asks: Vec::new() });
+        if i == 0 {
+            sharer = Some(other.path.clone());
+        }
+    }
+    if let (Some(sharer), Some(p)) = (sharer, w.projects.iter_mut().find(|p| p.name == project))
+        && let Some(entry) = p.secrets.as_mut().and_then(|s| s.entries.iter_mut().find(|e| e.name == "GH_TOKEN"))
+    {
+        entry.shares = vec![sharer];
+    }
 }
 
 /// The project's MCP servers and dependencies change, so they wait for approval again.

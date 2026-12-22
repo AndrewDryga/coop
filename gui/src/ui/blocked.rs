@@ -515,8 +515,13 @@ impl Shell {
             .filter_map(|rule| rule.removal().map(|(host, yaml)| (host, yaml, rule)))
             .collect();
         let left = new.len() - rules.len();
+        // A secret the request adds goes out of the project file too. One whose lines or optional
+        // mark changed stays: only its owner can say which lines were meant.
+        let names = |key: &str| doc[key]["secrets"].as_object().map(|s| s.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let approved = names("approved");
+        let added: Vec<String> = if self.mode == Mode::Demo { Vec::new() } else { names("approve").into_iter().filter(|name| !approved.contains(name)).collect() };
         let dir = if self.mode == Mode::Demo { Some(String::new()) } else { self.approval_dir(&project) };
-        let Some(dir) = dir.filter(|_| !rules.is_empty()) else {
+        let Some(dir) = dir.filter(|_| !rules.is_empty() || !added.is_empty()) else {
             self.declined = Some(Declined { dir: String::new(), undo: Undo::Kept });
             return cx.notify();
         };
@@ -537,7 +542,11 @@ impl Shell {
             let (at, each) = (dir.clone(), rules.clone());
             let result = cx
                 .background_executor()
-                .spawn(async move { each.iter().try_for_each(|(host, yaml, request)| remove_rule(&at, host, yaml, request)) })
+                .spawn(async move {
+                    each.iter().try_for_each(|(host, yaml, request)| remove_rule(&at, host, yaml, request))?;
+                    let program = crate::live::find("coop");
+                    added.iter().try_for_each(|name| crate::views::secrets::unlist_in_project(&program, &at, name))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 // The same declined review is still the one open.

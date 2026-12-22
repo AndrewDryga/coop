@@ -800,6 +800,16 @@ pub fn choices(shell: &Shell, project: &str, t: &Task) -> Choices {
 /// A decision file's text without its options and its recommendation, which the card draws as
 /// answers to press: everything under an "Options" or "Recommendation" label up to the next label.
 fn without_choices(text: &str) -> String {
+    without_labels(text, &["Options", "Recommendation", "Blocks"])
+}
+
+/// A decision file's text without its "Blocks" line, which always names the task the file is in.
+fn without_blocks(text: &str) -> String {
+    without_labels(text, &["Blocks"])
+}
+
+/// A decision file's text without what stands under the given labels, each up to the next label.
+fn without_labels(text: &str, dropped: &[&str]) -> String {
     let label = |line: &str| {
         let t = line.trim();
         let heading = t.starts_with('#').then(|| t.trim_start_matches('#').trim().trim_end_matches(':').to_string());
@@ -808,7 +818,7 @@ fn without_choices(text: &str) -> String {
     let (mut out, mut skipping) = (Vec::new(), false);
     for line in text.lines() {
         if let Some(name) = label(line) {
-            skipping = name == "Options" || name == "Recommendation";
+            skipping = dropped.contains(&name.as_str());
         }
         if !skipping {
             out.push(line);
@@ -1046,7 +1056,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 .unwrap_or_default();
                                             let text = if last == "Resolution" { kept[..kept.len() - 1].join("\n") } else { text };
                                             // The options and the recommendation are the rows under this text.
-                                            if has_choices { without_choices(&text) } else { text }
+                                            if has_choices { without_choices(&text) } else { without_blocks(&text) }
                                         });
                                         draw_prose(&blocks, &doc, cx)
                                     }))
@@ -1130,7 +1140,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             }
             if !decision_text.trim().is_empty() && t.state != TaskState::Blocked {
                 let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
-                let blocks = kept_prose(&doc, decision_text, false, str::to_string);
+                let blocks = kept_prose(&doc, decision_text, false, without_blocks);
                 parts.push(("Decision, answered", draw_prose(&blocks, &doc, cx).into_any_element()));
             }
             let state_doc = Doc::of_task(shell, &project.name, &t.id, "state");
@@ -3424,6 +3434,12 @@ fn form_part(title: &'static str, body: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(title)).child(body)
 }
 
+/// A part of the new-task form whose field takes dictation: the microphone sits at the head's right.
+fn dictated(title: &'static str, slot: u8, shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let head = div().flex().items_center().child(div().flex_1().min_w_0().child(form_head(title))).children(crate::voice::tools(shell, slot, cx));
+    div().flex().flex_col().gap(px(theme::SPACE_8)).child(head).child(shell.create_inputs[slot as usize - 4].clone())
+}
+
 /// A small picture of a file, square, that opens the full one.
 fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
     action(id)
@@ -3760,7 +3776,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .child(div().pb(px(theme::SPACE_12)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
-                .child(form_part("What do you want?", shell.create_inputs[1].clone()))
+                .child(dictated("What do you want?", 5, shell, cx))
                 // How it is filed is the person's call, so it is always in sight: the priority and
                 // the labels. What an agent writes when it is left empty waits under Details, last.
                 .when(!shell.create_backlog, |d| {
@@ -3856,8 +3872,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         ),
                 ))
                 .child(probe(details_toggle(shell, cx), || "create details"))
-                .when(details, |d| d.child(form_part("Acceptance", shell.create_inputs[2].clone())))
-                .when(details, |d| d.child(form_part("Approach", shell.create_inputs[3].clone())))
+                .when(details, |d| d.child(dictated("Acceptance", 6, shell, cx)))
+                .when(details, |d| d.child(dictated("Approach", 7, shell, cx)))
                 .when(details, |d| d.child(form_part(
                     "Subtasks",
                     div()
@@ -4581,7 +4597,7 @@ fn promote_button(key: &'static str, p: &Project, t: &Task, cx: &mut Context<She
 
 /// How tall a row of the Changes list is, and how many rows a long list shows before it scrolls.
 const CHANGE_ROW_H: f32 = 52.;
-pub const CHANGES_SHOWN: usize = 4;
+pub const CHANGES_SHOWN: usize = 2;
 
 /// One row of what a task changed: a mark, two lines of words, the size of the change, and a
 /// chevron, since the row opens it on the Review page.
@@ -5881,13 +5897,23 @@ fn rich_view(
                 row
             }
             Block::Actions(offers) => {
-                let mut row = div().flex().flex_wrap().gap(px(theme::SPACE_8));
+                let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_8));
+                // A secret's card carries the approval's button itself.
+                let carded = offers.iter().any(|(kind, _)| kind == "secret");
                 for (k, (kind, about)) in offers.iter().enumerate() {
+                    if kind == "approve" && carded {
+                        continue;
+                    }
                     // A preview of a fork this project does not have is no button at all.
                     if kind == "preview" && !shell.offer_names_fork(dir, about) {
                         continue;
                     }
                     let offer_key = (key.0, key.1, part + k);
+                    // A secret is a card of its own: coop's facts about it, and the value's field.
+                    if kind == "secret" {
+                        row = row.child(views::secrets::chat_card(shell, offer_key, dir, about, uid + k, cx));
+                        continue;
+                    }
                     let taken = shell.offers_taken.contains(&offer_key);
                     // What it names, by its title, and why it cannot be pressed when that is not there.
                     let mut look = shell.offer_look(key.0, dir, kind, about, taken);
@@ -6812,7 +6838,8 @@ pub fn said(
                 // A message still being written gets no reply marks: its paragraphs are not final.
                 let settled = !(last && busy);
                 rich_view(shell, ((key, ix), version), &blocks, &thread.spec.dir, asking, answered.get(&ix).map(|a| a.as_slice()), settled, cx)
-                    .when(blocked && !busy, |d| d.child(as_answer(ix, text, cx)))
+                    // A message that offers its own answer already has the button for it.
+                    .when(blocked && !busy && !blocks.iter().any(|b| matches!(b, crate::markdown::Block::Actions(o) if o.iter().any(|(kind, _)| kind == "answer"))), |d| d.child(as_answer(ix, text, cx)))
                     .into_any_element()
             }
             Item::Tool(_) => {
@@ -7789,6 +7816,8 @@ impl Shell {
                     serves: p.dev_server,
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
+                    secrets: p.secrets.as_ref().map(|s| s.entries.clone()).unwrap_or_default(),
+                    approval_waits: p.policy.as_ref().is_some_and(|policy| policy.pending.is_some()),
                     tagged: w.shipped.iter().filter(|c| c.project == p.name).fold(HashMap::new(), |mut n, c| {
                         *n.entry(c.task.clone()).or_insert(0) += 1;
                         n
@@ -8089,6 +8118,13 @@ impl Shell {
         let Some(project) = project else { return };
         if self.offers_taken.contains(&key) || self.offer_look(key.0, dir, kind, about, false).why_not.is_some() {
             return;
+        }
+        if kind == "approve" {
+            // The agent hears of the approval without a message from the person.
+            let of = if about.is_empty() { project.as_str() } else { about };
+            if !of.is_empty() {
+                self.approval_watch.borrow_mut().insert((of.to_string(), key.0));
+            }
         }
         // A handoff only opens its preview: it is taken when the person sends it there.
         if kind == "handoff" {
@@ -9811,6 +9847,9 @@ mod choice_tests {
         assert_eq!(super::without_choices(file), "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.");
         let headed = "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Options\n\n- A\n\n## Recommendation\n\nA.\n\n## Notes\n\nKept.";
         assert_eq!(super::without_choices(headed), "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Notes\n\nKept.");
+        let written = "# Decision: keep it?\n\n**Blocks:** this task (keep-it).\n\n**Why it is blocked:** W\n\n**Options:**\n\n- A";
+        assert_eq!(super::without_blocks(written), "# Decision: keep it?\n\n**Why it is blocked:** W\n\n**Options:**\n\n- A");
+        assert_eq!(super::without_choices(written), "# Decision: keep it?\n\n**Why it is blocked:** W");
     }
 
     #[test]

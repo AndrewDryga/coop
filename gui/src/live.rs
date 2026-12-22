@@ -5435,11 +5435,25 @@ fn secrets_from(v: &Value) -> Option<Secrets> {
             hosts: words(e, "hosts"),
             saved: flag(e, "saved"),
             saved_hosts: words(e, "saved_hosts"),
+            shares: words(e, "shares"),
             covered: flag(e, "covered"),
             approved: flag(e, "approved"),
             others: list(e, "other_projects").iter().map(|o| (text(o, "path"), words(o, "lines"))).collect(),
             other_approvals: e.get("other_approvals").and_then(Value::as_u64).unwrap_or(0) as usize,
             digest: text(e, "digest"),
+            uses: e.pointer("/usage/uses").and_then(Value::as_u64).unwrap_or(0),
+            refused: e.pointer("/usage/refused").and_then(Value::as_u64).unwrap_or(0),
+            last_use: e.pointer("/usage/last_use").and_then(Value::as_str).and_then(crate::model::parse_time),
+            hours: e
+                .pointer("/usage/hours")
+                .and_then(Value::as_array)
+                .map(|hours| {
+                    hours
+                        .iter()
+                        .filter_map(|h| Some((crate::model::parse_time(h.get("at")?.as_str()?)?, h.get("uses").and_then(Value::as_u64).unwrap_or(0), h.get("refused").and_then(Value::as_u64).unwrap_or(0))))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
         .filter(|e| !e.name.is_empty())
         .collect();

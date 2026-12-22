@@ -295,7 +295,7 @@ fn agent_command(argv: &[String]) -> String {
 
 /// What the window draws from a reply beyond plain markdown, told to every new session.
 // text: written for an agent
-const SHOWS: &str = "\n\nYour replies are shown in a window that draws markdown, and more:\n- A picture: `![caption](path/to/file.png)` on its own line, written plainly with no backslash before the `!`, the path from the project folder. Two or more on one line open side by side for comparison, so use that for before and after.\n- A link to a file in the project: `[label](path/to/file)`. A page (.html) opens in the browser, a picture in a viewer, any other file in the editor.\n- A list of steps: when the work has several steps and you have a todo or plan tool, keep the list with it; the window shows it and ticks the steps as you go.\n- Names: a task's id, a commit's id written as code, and a fork's name written as code become links that open them, so name them exactly.\n- Offers: a fenced block with the language `actions` shows buttons the person may press; nothing happens until they do. One per line: `run <task id>` runs that task in a fork, `task <title>` files a new task with that title, `answer <text>` answers this task's open decision with that text and returns the task to todo, `group <fork name> <task id> <task id> ...` starts one new fork whose loop works those todo tasks one after another, `reopen <task id> <feedback>` returns a finished task to todo with that feedback for the next worker, `rework <fork> <feedback>` gives a fork's agent that feedback and starts its loop on it, `undo <commit id>` opens that landed commit with its undo card, where the person can have an agent prepare a change that reverses it (with every commit of the task it closed) for them to review and merge, and `promote <task id>` moves a backlog task into todo, where the loop can take it: offer it once the task's task.md says all a worker needs. You cannot answer a decision or move a task yourself, so when the person agrees on an answer, offer it this way. Use it instead of doing either yourself when the person has not asked for it yet. An offer is one line: text after a line break is lost, so write a long answer on one line. A line that starts with a word not listed for you, or whose text starts with `-`, is not shown. For example:\n```actions\nrun 2026-01-05-fix-login\ntask Add a retry to the upload\n```\n- A question to the person, when you need a decision before going on: a fenced block with the language `ask`, the question on the first line, then one choice per line. `- [ ] choice` lets them pick several, `- choice` exactly one, and no choices asks for a written answer. To ask several things at once, put them in one block: each question on its own line, followed by its choices, with an empty line between questions. Their answer comes back as their next message, each question quoted with the picks and what they wrote under it. Ask only when the answer changes what you do.";
+const SHOWS: &str = "\n\nYour replies are shown in a window that draws markdown, and more:\n- A picture: `![caption](path/to/file.png)` on its own line, written plainly with no backslash before the `!`, the path from the project folder. Two or more on one line open side by side for comparison, so use that for before and after.\n- A link to a file in the project: `[label](path/to/file)`. A page (.html) opens in the browser, a picture in a viewer, any other file in the editor.\n- A list of steps: when the work has several steps and you have a todo or plan tool, keep the list with it; the window shows it and ticks the steps as you go.\n- Names: a task's id, a commit's id written as code, and a fork's name written as code become links that open them, so name them exactly.\n- Offers: a fenced block with the language `actions` shows buttons the person may press; nothing happens until they do. One per line: `run <task id>` runs that task in a fork, `task <title>` files a new task with that title, `answer <text>` answers this task's open decision with that text and returns the task to todo, `group <fork name> <task id> <task id> ...` starts one new fork whose loop works those todo tasks one after another, `reopen <task id> <feedback>` returns a finished task to todo with that feedback for the next worker, `rework <fork> <feedback>` gives a fork's agent that feedback and starts its loop on it, `undo <commit id>` opens that landed commit with its undo card, where the person can have an agent prepare a change that reverses it (with every commit of the task it closed) for them to review and merge, `promote <task id>` moves a backlog task into todo, where the loop can take it: offer it once the task's task.md says all a worker needs, and `secret <NAME>` shows a card with a field where the person types the value of a secret this project lists: when work needs a secret such as an API key, list it under `box.secrets` in `.agent/project.yaml` (the name, then one `- METHOD https://host/path` line per request that may carry it, as narrow as the work allows), call the `secrets_request` tool if you have it, and offer this card. The value goes to co:op only: you never see it, so never ask for it in a message. You are told when it is saved, and it works in a box started after the person approves the changed project file. You cannot answer a decision or move a task yourself, so when the person agrees on an answer, offer it this way. Use it instead of doing either yourself when the person has not asked for it yet. An offer is one line: text after a line break is lost, so write a long answer on one line. A line that starts with a word not listed for you, or whose text starts with `-`, is not shown. For example:\n```actions\nrun 2026-01-05-fix-login\ntask Add a retry to the upload\n```\n- A question to the person, when you need a decision before going on: a fenced block with the language `ask`, the question on the first line, then one choice per line. `- [ ] choice` lets them pick several, `- choice` exactly one, and no choices asks for a written answer. To ask several things at once, put them in one block: each question on its own line, followed by its choices, with an empty line between questions. Their answer comes back as their next message, each question quoted with the picks and what they wrote under it. Ask only when the answer changes what you do.";
 
 /// What a conversation needs to start its agent.
 #[derive(Clone, Default)]
@@ -508,6 +508,8 @@ pub struct Thread {
     /// The last lines coop wrote for this session apart from the conversation: why a box could
     /// not be built is said here.
     errs: Mutex<Vec<String>>,
+    /// coop's reason the box could not start, from its last notice, until a later one or an answer.
+    box_problem: Mutex<Option<String>>,
     pub startup_output: Arc<Mutex<live::ConsoleText>>,
     /// The steps the agent listed for the answer it is working on, each with how far it is:
     /// 0 waiting, 1 on it, 2 done.
@@ -793,6 +795,7 @@ impl Thread {
             away: AtomicBool::new(false),
             errs: Mutex::new(Vec::new()),
             startup_output: Default::default(),
+            box_problem: Mutex::new(None),
             usage: Mutex::new(usage),
             peak: AtomicU64::new(0),
             plan: Mutex::new(Vec::new()),
@@ -1074,6 +1077,11 @@ impl Thread {
 
     /// This conversation's startup as background work: when it began, when it ended, and
     /// whether it failed. None before any startup has written a line.
+    /// Why coop last said this conversation's box could not start, while that still holds.
+    pub fn box_problem(&self) -> Option<String> {
+        locked(&self.box_problem).clone()
+    }
+
     pub fn startup_work(&self) -> Option<(std::time::Instant, Option<std::time::Instant>, bool)> {
         if locked(&self.startup_output).lines.is_empty() {
             return None;
@@ -1947,6 +1955,9 @@ impl Thread {
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
                                     let text = notice_shown(text);
+                                    // coop's latest word decides: a later notice that the box
+                                    // starts or is ready takes the problem away.
+                                    *locked(&self.box_problem) = box_problem_of(&text);
                                     if !text.is_empty() {
                                         let mut kept = locked(&self.items);
                                         let items = Arc::make_mut(&mut kept);
@@ -1964,6 +1975,8 @@ impl Thread {
                                     }
                                     continue;
                                 }
+                                // The agent answers, so its box runs.
+                                *locked(&self.box_problem) = None;
                                 let mut kept = locked(&self.items);
                                 let items = Arc::make_mut(&mut kept);
                                 match items.last_mut() {
@@ -2120,6 +2133,20 @@ impl Thread {
     }
 }
 
+/// Why coop says this conversation's box could not start, from its own notice: the first line of
+/// the reason, or of the notice when it gives none. None for every other notice.
+fn box_problem_of(notice: &str) -> Option<String> {
+    let mut parts = notice.split("\n\n").map(str::trim).filter(|p| !p.is_empty());
+    let title = parts.next()?;
+    let failed = title.starts_with('⚠') && title.contains("box") && ["could not start", "did not answer", "took too long"].iter().any(|how| title.contains(how));
+    if !failed {
+        return None;
+    }
+    let plain = |text: &str| text.replace(['*', '`', '\\'], "").trim_start_matches('⚠').trim().to_string();
+    let why = parts.next().map(plain).filter(|why| !why.is_empty()).unwrap_or_else(|| plain(title));
+    Some(why.lines().next().unwrap_or_default().chars().take(140).collect())
+}
+
 /// Whether a `session/update` is something coop says itself, not the agent.
 fn coop_notice(v: &Value) -> bool {
     v.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
@@ -2174,6 +2201,9 @@ mod tests {
         assert_eq!(notice_shown("One.\n\n---\n\nTwo."), "One.\n\nTwo.");
         let said = |id: &str| json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "messageId": id}}});
         assert!(coop_notice(&said("coop-notice-1")) && !coop_notice(&said("msg_1")));
+        let failed = "⚠ **co:op could not start this project's box.**\n\nbox.secrets in .agent/project.yaml uses `GH_TOKEN`, which is not saved on this machine\n\nco:op tries again later.";
+        assert_eq!(box_problem_of(failed).as_deref(), Some("box.secrets in .agent/project.yaml uses GH_TOKEN, which is not saved on this machine"));
+        assert_eq!(box_problem_of("**Starting this project's box.**\n\nYour messages go out once it is ready."), None);
     }
 
     use super::*;

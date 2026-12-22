@@ -941,6 +941,12 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             let (old, new) = (lines(&was), lines(&now));
             // Becoming optional or required changes what a yes saves, with the same request lines.
             let moved = !before.is_null() && was.contains_key(name) && was_optional.contains(name) != now_optional.contains(name);
+            // The project file no longer lists it: said as a removal, never as a changed secret.
+            if !now.contains_key(name) && !now_optional.contains(name) {
+                rows.push(Row { mark: '-', depth: 0, text: format!("{name} will no longer be used for:") });
+                rows.extend(old.iter().map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
+                continue;
+            }
             let said = match (moved, now_optional.contains(name)) {
                 (true, true) => format!("{name} (now optional) may be used for:"),
                 (true, false) => format!("{name} (now required) may be used for:"),

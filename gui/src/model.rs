@@ -575,6 +575,8 @@ pub struct SecretEntry {
     pub hosts: Vec<String>,
     pub saved: bool,
     pub saved_hosts: Vec<String>,
+    /// The folders of the other projects that use the same saved value.
+    pub shares: Vec<String>,
     /// Every host the lines need is one the value is saved for.
     pub covered: bool,
     pub approved: bool,
@@ -585,6 +587,12 @@ pub struct SecretEntry {
     pub other_approvals: usize,
     /// coop's digest of this entry: a save names it and is refused once the entry changed.
     pub digest: String,
+    /// Requests on this Mac that carried the value, the ones coop refused, and when one last carried it.
+    pub uses: u64,
+    pub refused: u64,
+    pub last_use: Option<SystemTime>,
+    /// The same use by the hour coop recorded it in, oldest first: (the hour's start, sent, refused).
+    pub hours: Vec<(SystemTime, u64, u64)>,
 }
 
 impl SecretEntry {
@@ -6067,9 +6075,60 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
 pub struct ModelList {
     pub configured: Option<String>,
     names: Vec<String>,
+    /// The full ids coop offers under an alias, newest first: `opus` → its versions.
+    versions: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl ModelList {
+    /// The versions a person can pin under an alias. Empty for a model that is not an alias.
+    pub fn versions(&self, alias: &str) -> &[String] {
+        self.versions.get(alias).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// The alias a full id is a version of, and the version's number: `claude-opus-4-8` is
+    /// (`opus`, `4.8`).
+    pub fn version_of<'a>(&'a self, id: &str) -> Option<(&'a str, String)> {
+        let (alias, _) = self.versions.iter().find(|(_, ids)| ids.iter().any(|v| v == id))?;
+        let number = id.rsplit_once(&format!("{alias}-")).map(|(_, n)| n.replace('-', "."))?;
+        Some((alias, number))
+    }
+
+    /// A model as a picker names it: a pinned version reads `opus 4.8`, anything else as `label`.
+    pub fn shown(&self, choice: Option<&str>) -> String {
+        match choice.and_then(|id| self.version_of(id)) {
+            Some((alias, number)) => format!("{alias} {number}"),
+            None => self.label(choice).to_owned(),
+        }
+    }
+
+    /// The menu's rows: a plain choice, or a family of models with one button per version.
+    /// Names written `<maker>-<number>-<family>`, such as `gpt-6.3-astra`, are one row per
+    /// family once any family has two; the versions keep the order the agent lists them in.
+    pub fn rows(&self) -> Vec<ModelRow<'_>> {
+        fn named(m: &str) -> Option<&str> {
+            family_of(m).map(|(family, _)| family)
+        }
+        let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+        for name in self.names.iter().map(String::as_str) {
+            if let Some(family) = named(name) {
+                match groups.iter_mut().find(|(f, _)| *f == family) {
+                    Some((_, ids)) => ids.push(name),
+                    None => groups.push((family, vec![name])),
+                }
+            }
+        }
+        let grouped = groups.iter().any(|(_, ids)| ids.len() > 1);
+        let mut rows = Vec::new();
+        for choice in self.choices() {
+            match choice.and_then(named).filter(|_| grouped) {
+                Some(family) if rows.iter().any(|r| matches!(r, ModelRow::Family(f, _) if *f == family)) => {}
+                Some(family) => rows.push(ModelRow::Family(family, groups.iter().find(|(f, _)| *f == family).map(|(_, ids)| ids.clone()).unwrap_or_default())),
+                None => rows.push(ModelRow::Plain(choice)),
+            }
+        }
+        rows
+    }
+
     pub fn label<'a>(&'a self, choice: Option<&'a str>) -> &'a str {
         choice.or(self.configured.as_deref()).unwrap_or("Auto")
     }
@@ -6078,7 +6137,9 @@ impl ModelList {
         // The configured model is the first row, marked as the default. With none configured
         // every row names a model: nothing is left for the agent to choose.
         let configured = self.configured.as_deref();
-        configured.map(|_| None).into_iter().chain(self.names.iter().map(String::as_str).filter(move |&m| Some(m) != configured).map(Some))
+        // A full id that is a version of a listed alias is picked in that alias's row.
+        let pinned = |m: &str| self.version_of(m).is_some_and(|(alias, _)| self.names.iter().any(|n| n == alias));
+        configured.map(|_| None).into_iter().chain(self.names.iter().map(String::as_str).filter(move |&m| Some(m) != configured && !pinned(m)).map(Some))
     }
 
     /// The model a place starts with when the person picked none and none is configured: the
@@ -6120,7 +6181,14 @@ pub fn parse_models_json(text: &str) -> std::collections::HashMap<String, ModelL
                 .filter(|s| valid(s))
                 .map(str::to_owned)
                 .collect();
-            Some((name, ModelList { configured, names }))
+            let versions = a
+                .get("versions")
+                .and_then(|v| v.as_object())
+                .into_iter()
+                .flatten()
+                .map(|(alias, ids)| (alias.clone(), ids.as_array().into_iter().flatten().filter_map(|id| id.as_str()).filter(|s| valid(s)).map(str::to_owned).collect()))
+                .collect();
+            Some((name, ModelList { configured, names, versions }))
         })
         .collect()
 }
@@ -6147,6 +6215,47 @@ fn model_choices_show_the_configured_name_once_and_keep_the_follow_value_empty()
     assert_eq!(lists["antigravity"].choices().collect::<Vec<_>>(), [Some("gemini")]);
     assert_eq!(lists["grok"].label(None), "Auto");
     assert_eq!(ModelList::default().label(None), "Auto");
+}
+
+/// One row of the model menu.
+#[derive(Debug, PartialEq)]
+pub enum ModelRow<'a> {
+    Plain(Option<&'a str>),
+    /// A family's name, and its models as the agent lists them.
+    Family(&'a str, Vec<&'a str>),
+}
+
+/// The family and the version number of a model named `<maker>-<number>-<family>`.
+pub fn family_of(name: &str) -> Option<(&str, &str)> {
+    let (rest, family) = name.rsplit_once('-')?;
+    let (_, number) = rest.rsplit_once('-')?;
+    let numeric = number.starts_with(|c: char| c.is_ascii_digit()) && number.chars().all(|c| c.is_ascii_digit() || c == '.');
+    (numeric && !family.is_empty() && family.chars().all(|c| c.is_ascii_lowercase())).then_some((family, number))
+}
+
+#[test]
+fn models_named_by_number_and_family_are_one_row_per_family() {
+    let lists = parse_models_json(r#"{"agents":[{"agent":"codex","models":["gpt-6.3-astra","gpt-6.2-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-sol","o-preview"]},{"agent":"grok","models":["grok-5-fast","grok-code"]}]}"#);
+    assert_eq!(
+        lists["codex"].rows(),
+        [
+            ModelRow::Family("astra", vec!["gpt-6.3-astra", "gpt-6.2-astra"]),
+            ModelRow::Family("sol", vec!["gpt-6.2-sol", "gpt-6-sol"]),
+            ModelRow::Family("terra", vec!["gpt-6.1-terra"]),
+            ModelRow::Plain(Some("o-preview")),
+        ]
+    );
+    // No family has two models: the names stay as they are.
+    assert_eq!(lists["grok"].rows(), [ModelRow::Plain(Some("grok-5-fast")), ModelRow::Plain(Some("grok-code"))]);
+    assert_eq!(family_of("claude-opus-4-8"), None);
+}
+
+#[test]
+fn a_version_of_a_listed_alias_is_no_row_of_its_own() {
+    let lists = parse_models_json(
+        r#"{"agents":[{"agent":"claude","models":["sonnet","opus","claude-opus-4-8","claude-other-1"],"versions":{"opus":["claude-opus-5-5","claude-opus-4-8"]}}]}"#,
+    );
+    assert_eq!(lists["claude"].choices().collect::<Vec<_>>(), [Some("sonnet"), Some("opus"), Some("claude-other-1")]);
 }
 
 /// `coop presets --json`: the names of the presets that load, sorted.

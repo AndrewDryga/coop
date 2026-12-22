@@ -414,9 +414,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         };
         let before = names(cx);
         let (from, mid, to, modifiers) = (
-            gpui::point(gpui::px(70.), gpui::px(626.)),
-            gpui::point(gpui::px(74.), gpui::px(560.)),
-            gpui::point(gpui::px(70.), gpui::px(426.)),
+            gpui::point(gpui::px(70.), gpui::px(660.)),
+            gpui::point(gpui::px(74.), gpui::px(594.)),
+            gpui::point(gpui::px(70.), gpui::px(460.)),
             Modifiers::default(),
         );
         send(
@@ -2269,8 +2269,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         pinned && activity(cx).is_none() && window.update(cx, |s, _, _| s.record.as_ref().is_some_and(|r| r.1 == "c2d8")).unwrap_or(false),
     );
     key(cx, "escape");
-    key(cx, "ctrl-6");
-    check("cmd-6 opens Boxes", state(cx).0 == Page::Boxes);
+    key(cx, "ctrl-7");
+    check("cmd-7 opens Boxes", state(cx).0 == Page::Boxes);
     // Boxes: coop's helpers are folded, a click opens a log, and a project's
     // services stop and start.
     let boxes = |cx: &mut gpui::AsyncApp| {
@@ -5541,7 +5541,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let opened = window
             .update(cx, |s, _, _| matches!(&s.landing, Some(ui::Landing::Commit { sha, .. }) if *sha == format!("{:040x}", 12)))
             .unwrap_or(false);
-        let ok = found.is_some() && (shown - 234.).abs() < 2. && room > 300. && under > 200. && at_end && opened;
+        let ok = found.is_some() && (shown - 130.).abs() < 2. && room > 300. && under > 200. && at_end && opened;
         check("a task's long Changes list scrolls inside its card, and its last commit opens", ok);
         if !ok {
             println!("      found {found:?} shown {shown} room {room} under {under} at_end {at_end} last {last:?} opened {opened}");
@@ -7136,7 +7136,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         // Listing a secret: the form refuses an empty entry and closes once the entry is taken.
         let _ = window.update(cx, |s, window, cx| s.open_secret_add("atlas-api", window, cx));
         let _ = window.update(cx, |s, _, cx| s.save_secret_add(cx));
-        let refused = window.update(cx, |s, _, _| s.secret_add.as_ref().is_some_and(|a| a.error.is_some() && !a.busy)).unwrap_or(false);
+        let refused = window.update(cx, |s, _, _| s.secret_add.as_ref().is_some_and(|a| a.tried && !a.busy) && crate::views::secrets::url_fault("example.com").is_some() && crate::views::secrets::name_fault("gh token").is_some() && crate::views::secrets::url_fault("https://api.github.com/**").is_none()).unwrap_or(false);
         let _ = window.update(cx, |s, _, cx| {
             s.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
             if let Some((_, url)) = s.secret_add.as_ref().and_then(|a| a.rows.first()) {
@@ -7148,8 +7148,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("the form that lists a secret refuses an empty entry and closes once the entry is taken", refused && closed);
         // Taking a secret off the list asks once more first; the armed row is forgotten once it acts.
         let _ = window.update(cx, |s, _, cx| {
-            s.secret_remove = Some(("atlas-api".into(), "GH_TOKEN".into()));
-            s.unlist_secret("atlas-api", "GH_TOKEN", cx);
+            s.secret_remove = Some(("GH_TOKEN".into(), "atlas-api".into()));
+            s.delete_secret("GH_TOKEN", "atlas-api", cx);
         });
         let disarmed = window.update(cx, |s, _, _| s.secret_remove.is_none()).unwrap_or(false);
         check("removing a listed secret leaves no armed row behind", disarmed);

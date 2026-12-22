@@ -1226,7 +1226,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(panel_head("Throughput", super::overview::legend(&traffic)))
+                        .child(panel_head("Throughput", super::overview::legend(&traffic, !shell.secret_marks.is_empty())))
                         .child(div().px(px(theme::SPACE_16)).child(super::overview::throughput(shell, w, window, &traffic, 168., 120.0)))
                         .child(
                             div()
@@ -1239,7 +1239,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 )
                 .child(runs(shell, w, cx).when(narrow, |d| d.w_full())),
         )
-        .children(super::secrets::section(shell, w, cx))
         .children(super::overview::notes(w, cx))
         .scrolled(&shell.scroll("network"))
 }
@@ -1704,6 +1703,40 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             review.parts.push(Part { title: "Network rules".into(), legend: String::new(), rows });
         }
     }
+    // A settled review has nothing to ask, so the panel shows what is approved now, as coop net
+    // and coop's secret review report it: the sites, each agent's provider, and the secrets.
+    let mut current: Vec<crate::approve::Part> = Vec::new();
+    if let Some(policy) = policy.filter(|_| review.settled && review.parts.iter().all(|p| p.rows.is_empty())) {
+        use crate::approve::{Part, Row};
+        let line = |r: &Rule| crate::approve::destination_line(&r.host, &r.ports, &r.proto);
+        let filtered = review.settings.as_ref().is_some_and(|s| s.mode == "filtered");
+        let approved = || policy.rules.iter().filter(|r| !r.pending);
+        if filtered {
+            let rows: Vec<Row> = approved().filter(|r| r.agent.is_empty()).map(|r| Row { mark: ' ', depth: 0, text: line(r) }).collect();
+            if !rows.is_empty() {
+                current.push(Part { title: "Sites agents can reach".into(), legend: String::new(), rows });
+            }
+            let mut agents: Vec<&str> = approved().filter(|r| !r.agent.is_empty()).map(|r| r.agent.as_str()).collect();
+            agents.sort();
+            agents.dedup();
+            let mut rows = Vec::new();
+            for agent in agents {
+                rows.push(Row { mark: ' ', depth: 0, text: agent.to_string() });
+                rows.extend(approved().filter(|r| r.agent == agent).map(|r| Row { mark: ' ', depth: 1, text: line(r) }));
+            }
+            if !rows.is_empty() {
+                current.push(Part { title: "Each agent’s own provider".into(), legend: String::new(), rows });
+            }
+        }
+        let mut rows = Vec::new();
+        for entry in project.secrets.iter().flat_map(|s| s.entries.iter()).filter(|e| e.approved) {
+            rows.push(Row { mark: ' ', depth: 0, text: entry.name.clone() });
+            rows.extend(entry.lines.iter().map(|l| Row { mark: ' ', depth: 1, text: l.clone() }));
+        }
+        if !rows.is_empty() {
+            current.push(Part { title: "Secrets".into(), legend: String::new(), rows });
+        }
+    }
     let preview = review.settings_preview();
     let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
@@ -1750,6 +1783,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .children(current.iter().map(review_part))
         .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
@@ -1851,7 +1885,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(
                         ButtonSize::LARGE.button("approval-no", if first { "Decline" } else { "No" }, false)
                             .when(first, |d| {
-                                d.tooltip(tip("Approves nothing and takes the new network rules out of the project file, so agents run with what was approved before.\nRuns coop net settings --remove-rule."))
+                                d.tooltip(tip("Approves nothing and takes the new network rules and the new secrets out of the project file, so agents run with what was approved before."))
                             })
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )

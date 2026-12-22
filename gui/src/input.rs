@@ -278,6 +278,7 @@ impl TextInput {
             viewport: Default::default(),
             revealed: None,
             bare: false,
+            invalid: false,
             area: false,
             tab_adds: false,
             tall: false,
@@ -753,6 +754,8 @@ pub struct TextInput {
     pub content: SharedString,
     placeholder: SharedString,
     bare: bool,
+    /// What it holds cannot be used as it is: the frame says so.
+    pub invalid: bool,
     /// A field of several lines: text wraps, Enter starts a new line, and it grows with its text.
     area: bool,
     /// A field that adds one item at a time: Tab adds what is typed, like Enter, and stays.
@@ -2165,7 +2168,7 @@ impl Render for TextInput {
             .children(self.reply_marks(cx))
             .when(!self.bare && !self.area && !self.title, |d| {
                 let d = d.h(px(36.)).px(px(crate::theme::SPACE_12)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
-                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
+                if self.invalid { d.border_color(crate::theme::danger()) } else if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             .when(self.tall, |d| d.min_h(px(84.)))
             .when(self.reader, |d| d.items_start())
@@ -2173,7 +2176,7 @@ impl Render for TextInput {
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
             .when(self.area && !self.reader && !self.bare, |d| {
                 let d = d.items_start().px(px(crate::theme::SPACE_12)).py(px(crate::theme::SPACE_8)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
-                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
+                if self.invalid { d.border_color(crate::theme::danger()) } else if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             // A bare field and a title have no padding to hold the caret before their text: they
             // take `CARET_ROOM`.

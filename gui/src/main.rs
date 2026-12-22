@@ -69,6 +69,7 @@ actions!(
         GoNetwork,
         GoBoxes,
         GoAccounts,
+        GoSecrets,
         PreviousPage,
         NextPage,
         OpenProject,
@@ -194,8 +195,9 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-3", GoTasks, None),
         KeyBinding::new("ctrl-4", GoReview, None),
         KeyBinding::new("ctrl-5", GoNetwork, None),
-        KeyBinding::new("ctrl-6", GoBoxes, None),
-        KeyBinding::new("ctrl-7", GoAccounts, None),
+        KeyBinding::new("ctrl-6", GoSecrets, None),
+        KeyBinding::new("ctrl-7", GoBoxes, None),
+        KeyBinding::new("ctrl-8", GoAccounts, None),
         // Shift with [ arrives as "{" on some layouts and as shift-[ on others; the second form is
         // bound last so the guide shows it.
         KeyBinding::new("cmd-{", PreviousPage, None),
@@ -240,6 +242,7 @@ pub fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         c("Go to Tasks", GoTasks),
         c("Go to Review", GoReview),
         c("Go to Network", GoNetwork),
+        c("Go to Secrets", GoSecrets),
         c("Go to Boxes", GoBoxes),
         c("Go to Accounts", GoAccounts),
         c("Go back", GoBack),
@@ -279,6 +282,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                         Box::new(GoTasks),
                         Box::new(GoReview),
                         Box::new(GoNetwork),
+                        Box::new(GoSecrets),
                         Box::new(GoBoxes),
                         Box::new(GoAccounts),
                     ],
@@ -540,9 +544,9 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     for (action_by, by) in [(true, -1isize), (false, 1)] {
         let step = move |cx: &mut App| {
             with_shell(cx, move |shell, cx| {
-                const PAGES: [Page; 7] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Network, Page::Boxes, Page::Accounts];
+                const PAGES: [Page; 8] = Page::ALL;
                 if let Some(at) = PAGES.iter().position(|p| *p == shell.page).filter(|_| !shell.is_bare()) {
-                    shell.go(PAGES[(at as isize + by).rem_euclid(7) as usize], cx)
+                    shell.go(PAGES[(at as isize + by).rem_euclid(8) as usize], cx)
                 }
             })
         };
@@ -559,6 +563,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     go_on::<GoNetwork>(cx, Page::Network);
     go_on::<GoBoxes>(cx, Page::Boxes);
     go_on::<GoAccounts>(cx, Page::Accounts);
+    go_on::<GoSecrets>(cx, Page::Secrets);
     cx.bind_keys(window_keys());
     // After the window's own keys: a key both bind, such as an arrow, goes to the text field that has
     // focus, and to the window only when none has.
@@ -598,6 +603,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             MenuItem::action("Tasks", GoTasks),
             MenuItem::action("Review", GoReview),
             MenuItem::action("Network", GoNetwork),
+            MenuItem::action("Secrets", GoSecrets),
             MenuItem::action("Boxes", GoBoxes),
             MenuItem::action("Accounts", GoAccounts),
             MenuItem::separator(),
@@ -895,7 +901,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["secrets", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1245,20 +1251,27 @@ fn main() {
                     // "secret-add:<project>": the Secrets panel with the form that lists a new one.
                     ("secret-add", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
-                        shell.page = ui::Page::Network;
+                        shell.page = ui::Page::Secrets;
                         shell.set_scope(Some(project.to_string()), None, cx);
                         let url = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
                         url.update(cx, |i, cx| i.set_text("https://api.github.com/repos/acme/app/**", cx));
                         let more = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
-                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), dir: String::new(), busy: false, error: None, rows: vec![("GET", url), ("POST", more)], picking: 0 });
+                        shell.secret_add = Some(views::secrets::SecretAdd { project: project.to_string(), busy: false, tried: false, error: None, rows: vec![("GET", url), ("POST", more)], picking: 0, ..Default::default() });
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
+                    }
+                    // "secrets-none:<project>": the Secrets page of a project that lists none.
+                    ("secrets-none", project) if mode == Mode::Demo => {
+                        shell.page = ui::Page::Secrets;
+                        shell.set_scope(Some(project.to_string()), None, cx);
                     }
                     ("secrets", project) | ("secret-form", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
-                        shell.page = ui::Page::Network;
-                        shell.set_scope(Some(project.to_string()), None, cx);
+                        shell.page = ui::Page::Secrets;
+                        // The list is of every project, so a name's several values show; the form
+                        // is opened from the project, on the value it shares with another.
                         if what.starts_with("secret-form") {
-                            shell.open_secret(project, "STRIPE_TEST_KEY", cx);
+                            shell.set_scope(Some(project.to_string()), None, cx);
+                            shell.open_secret(project, "GH_TOKEN", cx);
                         }
                     }
                     // The open fork's pull request panel while its preview is prepared.
@@ -1846,6 +1859,19 @@ fn main() {
                                         "Fork quota is ready. Start its preview to use it in the browser before you merge.\n\n```actions\npreview quota\npreview no-such-fork\n```".into(),
                                     ));
                                     shell.project_threads.insert("atlas-api".into(), t);
+                                }
+                                // "agent=secret": the agent offers the cards of two secrets atlas-api
+                                // lists, one that needs a value and one that has it, and of one it does not list.
+                                if how == "secret" {
+                                    shell.shared().update(|w| demo::secrets(w, "atlas-api"));
+                                    let dir = shell.shared().world.lock().unwrap().project("atlas-api").map(|p| p.path.clone()).unwrap_or_default();
+                                    let t = acp::Thread::open(acp::Spec { dir, ..Default::default() });
+                                    t.push(acp::Item::You("Set up the Stripe test key so the checkout tests can run.".into()));
+                                    t.push(acp::Item::Agent(
+                                        "I listed `STRIPE_TEST_KEY` in the project file for the two requests the checkout tests make. Type its value below, then approve the changed project file.\n\n```actions\nsecret STRIPE_TEST_KEY\nsecret GH_TOKEN\nsecret NOT_LISTED\napprove\n```".into(),
+                                    ));
+                                    shell.project_threads.insert("atlas-api".into(), t);
+                                    shell.dock_full = true;
                                 }
                                 // "agent=working": the same conversation, still answering.
                                 if how == "working" {

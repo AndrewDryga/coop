@@ -1182,7 +1182,7 @@ pub(crate) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
 
 /// The closed model picker names the model only: the menu says which one is the default.
 fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
-    div().min_w_0().clipped(models.label(choice).to_owned())
+    div().min_w_0().clipped(models.shown(choice))
 }
 
 pub(crate) fn model_row(
@@ -1389,11 +1389,63 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 gpui::deferred(
                     menu("menu-model", theme::MENU_PICKER, cx)
                         .child(menu_head("Model"))
-                        .children(models.choices().enumerate().map(|(i, m)| {
-                            let selected = models.selected(run_model.as_deref(), m);
+                        .children(models.rows().into_iter().enumerate().map(|(i, row)| {
+                            let m = match row {
+                                ModelRow::Plain(m) => m,
+                                // A family: its name, then one button per version. The row itself picks the first listed.
+                                ModelRow::Family(family, ids) => {
+                                    let on = run_model.clone().or_else(|| models.configured.clone()).or_else(|| models.first_explicit());
+                                    let first = ids.first().map(|id| id.to_string());
+                                    let parts = ids
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(n, id)| {
+                                            let number = family_of(id).map(|(_, number)| number.to_string()).unwrap_or_else(|| id.to_string());
+                                            let pick = Some(id.to_string());
+                                            segment(("model-family", i * 16 + n), number, on.as_deref() == Some(*id)).tooltip(tip(id.to_string())).on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.pick_run("model", pick.clone(), cx)
+                                            }))
+                                        })
+                                        .collect::<Vec<_>>();
+                                    return menu_row(("model", i), None, family.to_string(), None, false)
+                                        .child(segmented_small(parts))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", first.clone(), cx)));
+                                }
+                            };
+                            // An alias with several versions offers them in its row: the alias
+                            // follows the newest, and a version stays on that one.
+                            let versions = m.map(|alias| models.versions(alias)).filter(|v| v.len() > 1).unwrap_or(&[]);
+                            let pinned = run_model.as_deref().filter(|id| versions.iter().any(|v| v == id));
+                            let selected = models.selected(run_model.as_deref(), m) || pinned.is_some();
                             let value = m.map(str::to_owned);
-                            model_row(("model", i), None, &target, models, m, selected)
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
+                            let row = model_row(("model", i), None, &target, models, m, selected && versions.is_empty());
+                            let row = if versions.is_empty() {
+                                row
+                            } else {
+                                let latest = value.clone();
+                                let parts = std::iter::once(
+                                    segment(("model-latest", i), "Latest", selected && pinned.is_none())
+                                        .tooltip(tip("Follows the newest model of this family."))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.pick_run("model", latest.clone(), cx)
+                                        })),
+                                )
+                                .chain(versions.iter().enumerate().map(|(n, id)| {
+                                    let number = models.version_of(id).map(|(_, number)| number).unwrap_or_else(|| id.clone());
+                                    let pick = Some(id.clone());
+                                    segment(("model-version", i * 16 + n), number, pinned == Some(id.as_str()))
+                                        .tooltip(tip(format!("Stays on {id}.")))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.pick_run("model", pick.clone(), cx)
+                                        }))
+                                }))
+                                .collect::<Vec<_>>();
+                                row.child(segmented_small(parts))
+                            };
+                            row.on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
                         })),
                 )
                 .with_priority(2),

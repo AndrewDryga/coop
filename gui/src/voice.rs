@@ -237,6 +237,10 @@ impl Shell {
                 Some(crate::ui::Landing::Fork { project, name }) => Some((self.fork_input.clone(), self.queues.draft_key(&To::Fork(project, name)))),
                 _ => None,
             },
+            // A form's field, while the form is open.
+            3 => self.auto_review_open.then(|| (self.review_ask.clone(), "review-ask".to_string())),
+            4 => (self.run_menu == Some("review")).then(|| (self.review_note.clone(), "review-note".to_string())),
+            5..=7 => self.creating.then(|| (self.create_inputs[slot as usize - 4].clone(), format!("create-{slot}"))),
             _ => None,
         }
     }
@@ -551,12 +555,17 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                                 gpui::MouseButton::Right,
                                 cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
+                                    // The review comment box is a menu itself: opening this one would close it.
+                                    if slot == 4 {
+                                        return;
+                                    }
                                     this.run_menu = if this.run_menu == Some(menu) { None } else { Some(menu) };
                                     cx.notify();
                                 }),
                             ),
                     )
-                    .when(open, |d| d.child(gpui::deferred(mic_choices(shell.voice_fake.is_some(), true, cx)))),
+                    // Above the card or drawer the icon sits in, like their own picker menus.
+                    .when(open, |d| d.child(gpui::deferred(mic_choices(shell.voice_fake.is_some(), true, cx)).with_priority(2))),
             )
         }
     })

@@ -286,6 +286,8 @@ pub struct Mark {
     pub t: f64,
     /// The pointer is on it.
     pub hot: bool,
+    /// What kind of moment it is: red for a blocked try, green for a secret that was used.
+    pub color: Hsla,
 }
 
 /// Seconds without a sample after which a held time chart steps on without one.
@@ -413,9 +415,9 @@ pub fn time_chart(
                     b.move_to(pt(x, y0 + 1.0));
                     b.line_to(pt(x, y0 + h - 1.0));
                     if let Ok(p) = b.build() {
-                        window.paint_path(p, alpha(theme::danger(), if mark.hot { 1.0 } else { 0.7 }));
+                        window.paint_path(p, alpha(mark.color, if mark.hot { 1.0 } else { 0.7 }));
                     }
-                    dot(window, x, y0 + 3.0, if mark.hot { 3.5 } else { 2.5 }, theme::danger());
+                    dot(window, x, y0 + 3.0, if mark.hot { 3.5 } else { 2.5 }, mark.color);
                 }
             });
         },

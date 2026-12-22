@@ -1858,6 +1858,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                     .gap(px(theme::SPACE_8))
                     // Who reviews: the same pickers as under a conversation.
                     .child(crate::pieces::run_pickers(shell, w, 4, dir, cx))
+                    .children(crate::voice::tools(shell, 3, cx))
                     .child(div().flex_1())
                     .child(button("auto-review-start", "Start review", true).tooltip(tip("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
             )
@@ -2093,6 +2094,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     d.child(
                         gpui::deferred(
                             review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, div()
+                                .children(crate::voice::tools(shell, 4, cx))
                                 .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {
@@ -4500,14 +4502,12 @@ fn worktree_push(b: &Branch) -> (String, Hsla) {
 fn branch_info(w: &World, p: &Project, b: &Branch, state: Option<Div>) -> Div {
     let repo = repo_name(w, &p.name);
     let worktree = !p.worktree_of.is_empty();
-    let label = if worktree { worktree_name(&p.name, &repo) } else { &b.name };
-    let label = div()
-        .min_w_0()
-        .when(!worktree, |d| d.font_family(MONO))
-        .type_sm()
-        .text_color(theme::muted())
-        .clipped_as(label.to_owned(), if worktree { p.name.clone() } else { b.name.clone() });
-    let title = div().min_w_0().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(repo);
+    // A worktree's row is titled by the worktree: under its repository, the repository's name
+    // would only repeat on every row. Its branch follows when it is named differently.
+    let name = if worktree { worktree_name(&p.name, &repo).to_owned() } else { repo };
+    let branch = if worktree && b.name == name { "" } else { b.name.as_str() };
+    let label = div().min_w_0().font_family(MONO).type_sm().text_color(theme::muted()).clipped(branch.to_owned());
+    let title = div().min_w_0().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped_as(name, p.name.clone());
     div()
         .flex_1()
         .min_w_0()
@@ -4877,6 +4877,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         Some("Another command is running. Wait for it to finish.")
     } else if shell.pulling.contains(&project.name) {
         Some("An update from the remote is running here. Wait for it to finish.")
+    } else if b.name.is_empty() || b.name == "HEAD" {
+        Some("This checkout is on no branch, so there is nothing to push. Switch to a branch first.")
     } else if b.upstream.is_empty() {
         // A new branch: Push publishes it, to the remote this names.
         crate::git::publish_remote(&b.remotes, &b.name).err()

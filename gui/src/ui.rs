@@ -39,10 +39,16 @@ pub enum Page {
     Network,
     Boxes,
     Accounts,
+    Secrets,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Network, Page::Boxes, Page::Accounts];
+    pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Network, Page::Secrets, Page::Boxes, Page::Accounts];
+
+    /// Whether the page has the side panels of the Network page: Secrets has the two secret forms.
+    pub fn holds_panels(self) -> bool {
+        matches!(self, Page::Network | Page::Secrets)
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -53,6 +59,7 @@ impl Page {
             Page::Network => "Network",
             Page::Boxes => "Boxes",
             Page::Accounts => "Accounts",
+            Page::Secrets => "Secrets",
         }
     }
 
@@ -65,6 +72,7 @@ impl Page {
             Page::Network => Glyph::Network,
             Page::Boxes => Glyph::Boxes,
             Page::Accounts => Glyph::Accounts,
+            Page::Secrets => Glyph::SignIn,
         }
     }
 
@@ -856,7 +864,19 @@ pub struct Shell {
     /// The form that saves a secret's value, open beside the Network page.
     pub secret_form: Option<views::secrets::SecretForm>,
     /// The saved secret whose Remove was pressed once, as (project, name): the next press deletes it.
+    /// The row whose delete button is armed: the secret, and a project that uses that value.
     pub secret_remove: Option<(String, String)>,
+    /// Each secret's use count as last read, and every growth since as a mark on the throughput chart.
+    pub secret_seen: std::collections::HashMap<String, u64>,
+    /// Secrets whose delete was pressed, as (name, a project on the value, when): their rows are
+    /// hidden at once, while coop works and until the next reading no longer has them.
+    pub secret_deleting: Vec<(String, String, std::time::Instant)>,
+    /// Conversations that showed an access request still waiting, as (project, conversation):
+    /// each is told once when the request no longer waits.
+    pub approval_watch: RefCell<std::collections::HashSet<(String, usize)>>,
+    /// The projects whose access request the person approved in this window and no conversation was told of yet.
+    pub approved_here: std::collections::HashSet<String>,
+    pub secret_marks: std::collections::VecDeque<views::secrets::UseMark>,
     /// The open form that lists a new secret in a project: its project, whether coop is writing
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
     pub secret_add: Option<views::secrets::SecretAdd>,
@@ -986,6 +1006,8 @@ pub struct Shell {
     pub task_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the Review page's list of forks, branches, worktrees and commits.
     pub review_search: gpui::Entity<crate::input::TextInput>,
+    /// The Secrets page's filter: a name, a site or a project.
+    pub secret_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
@@ -1869,6 +1891,8 @@ impl Shell {
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
         let review_search = cx.new(|cx| crate::input::TextInput::new("Search forks and commits", cx).bare());
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
+        let secret_search = cx.new(|cx| crate::input::TextInput::new("Filter by name, site or project", cx).bare());
+        cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
         let file_filter = cx.new(|cx| crate::input::TextInput::new("Find files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
@@ -2148,6 +2172,7 @@ impl Shell {
             timeline_anchor: Cell::new(None),
             task_search,
             review_search,
+            secret_search,
             file_filter,
             menu_filter,
             task_labels: HashSet::new(),
@@ -2202,6 +2227,11 @@ impl Shell {
             preset_agents_cache: HashMap::new(),
             secret_form: None,
             secret_remove: None,
+            secret_seen: Default::default(),
+            secret_deleting: Vec::new(),
+            approval_watch: Default::default(),
+            approved_here: Default::default(),
+            secret_marks: Default::default(),
             secret_add: None,
             secret_name,
             blocked: None,
@@ -2220,7 +2250,7 @@ impl Shell {
             service_refused: None,
             models: if mode == Mode::Demo {
                 parse_models_json(r#"{"agents":[
-                    {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"]},
+                    {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"],"versions":{"opus":["claude-opus-5-5","claude-opus-4-8"],"fable":["claude-fable-5-2"]}},
                     {"agent":"codex","default_model":"gpt-6.2-sol","models":["gpt-6.2-sol","gpt-6.2-astra","gpt-6.1-terra"]},
                     {"agent":"grok","models":["grok-4.7","grok-4.6"]},
                     {"agent":"antigravity","models":["gemini-4-hydrogen"]}
@@ -2738,7 +2768,7 @@ impl Shell {
         if page != Page::Review {
             self.just_merged = None;
         }
-        if page != Page::Network || self.activity.open {
+        if !page.holds_panels() || page != self.page || self.activity.open {
             self.clear_network_panel();
         }
         self.page = page;
@@ -4210,6 +4240,15 @@ impl Shell {
                 ("Waits for your review", WaitGoes::Needs(p.name.clone()))
             };
             rows.push(("Box build".to_string(), p.name.clone(), why.to_string(), goes));
+        }
+        // A conversation whose box coop could not start, with coop's own reason.
+        let stuck = (self.project_threads.iter().map(|(p, t)| (p, t, WaitGoes::Agent(p.clone()))))
+            .chain(self.fork_threads.iter().map(|((p, _), t)| (p, t, WaitGoes::Project(p.clone()))))
+            .chain(self.threads.iter().map(|((p, id), t)| (p, t, WaitGoes::Task(p.clone(), id.clone()))));
+        for (project, thread, goes) in stuck {
+            if let Some(why) = thread.box_problem() {
+                rows.push(("Box could not start".to_string(), project.clone(), why, goes));
+            }
         }
         let mut lines: Vec<_> = self.queues.lines().filter(|(_, line)| !line.items.is_empty()).collect();
         lines.sort_by_key(|(to, _)| to.key());
@@ -7523,7 +7562,7 @@ impl Shell {
         let room = f32::from(window.viewport_size().width)
             - RAIL
             - if (self.page == Page::Tasks && views::tasks::has_detail(self, w))
-                || (self.page == Page::Network && views::network::has_side_panel(self, w))
+                || (self.page.holds_panels() && views::network::has_side_panel(self, w))
             {
                 PANEL_WIDTH
             } else {
@@ -10550,7 +10589,10 @@ impl Shell {
     /// A press landed outside the automatic review's card: it closes, unless the press was in
     /// one of its own picker menus, which open outside its frame.
     pub fn shut_auto_review(&mut self, cx: &mut Context<Self>) {
-        let own_menu = self.picker_at.get() == 4 && (self.run_menu.is_some() || now() - self.run_menu_shut.1 < 0.1);
+        let recent = now() - self.run_menu_shut.1 < 0.1;
+        // The microphone's menu also opens outside the card's frame.
+        let mic_menu = self.run_menu.is_some_and(|m| m.starts_with("mic-menu")) || (recent && self.run_menu_shut.0.starts_with("mic-menu"));
+        let own_menu = mic_menu || self.picker_at.get() == 4 && (self.run_menu.is_some() || recent);
         if self.auto_review_open && !own_menu {
             self.auto_review_open = false;
             self.auto_review_shut = now();
@@ -10838,6 +10880,14 @@ impl Shell {
                 }
                 // Boxes, not containers: co:op's helper containers come and go with each box.
                 Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).filter(|b| !b.internal).count() as u32, false),
+                Page::Secrets => {
+                    // Secrets a run waits for: listed, approved or asked for, with no saved value.
+                    let waits = w.projects.iter().filter(|p| self.scope.project.as_ref().is_none_or(|s| *s == p.name)).filter_map(|p| p.secrets.as_ref()).flat_map(|s| &s.entries).filter(|e| !e.saved).count() as u32;
+                    if waits > 0 {
+                        explain = if waits == 1 { "1 secret has no saved value".to_string() } else { format!("{waits} secrets have no saved value") };
+                    }
+                    (Vec::new(), waits, waits > 0)
+                }
                 Page::Accounts => {
                     let q = w.quota();
                     if let Some(used) = q.average_used() {
@@ -11336,6 +11386,7 @@ impl Shell {
             Page::Boxes if self.diagnostics.open => None,
             Page::Boxes => Some("boxes"),
             Page::Accounts => Some("accounts"),
+            Page::Secrets => Some("secrets"),
             Page::Tasks | Page::Review => None,
         }
         .map(|key| -f32::from(self.scroll(key).handle.offset().y))
@@ -11513,6 +11564,8 @@ impl Drop for RenderTime {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.secret_rows_follow(window, cx);
+        self.note_secret_uses();
+        self.note_approvals();
         let _time = RenderTime(std::time::Instant::now());
         crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);
@@ -11643,8 +11696,8 @@ impl Render for Shell {
         let bare = self.bare(w);
         let onboarding = (bare || self.setup.is_some() || self.new_project.is_some()) && !self.diagnostics.open;
         let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
-        let show_network = self.page == Page::Network && !onboarding && !self.activity.open;
-        if show_network && (!full || self.record.is_some()) {
+        let show_network = self.page.holds_panels() && !onboarding && !self.activity.open;
+        if self.page == Page::Network && show_network && (!full || self.record.is_some()) {
             views::network::sync_lists(self, w);
         }
         // The page and the sidebar list again the rows Up and Down step through.
@@ -11661,6 +11714,7 @@ impl Render for Shell {
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
             Page::Accounts => views::accounts::render(self, w, window, cx).into_any_element(),
+            Page::Secrets => views::secrets::render(self, w, window, cx).into_any_element(),
         };
         // The console takes the bottom of the middle of the window: the rail and an open side
         // panel run the window's whole height beside it.
@@ -11702,7 +11756,7 @@ impl Render for Shell {
             .when(!bare, |d| d.child(self.rail(w, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
-                let network_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
+                let network_panel = self.page.holds_panels() && views::network::has_side_panel(self, w);
                 let net_panel = network_panel || (self.start_review_here() && views::network::services_panel_open(self));
                 // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
                 self.net_modal.set(network_panel && !views::network::panel_fits(window));
@@ -11805,7 +11859,7 @@ impl Render for Shell {
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| framed("secret-panel").child(panel)))
-                    .children(views::secrets::add_panel(self, cx).map(|panel| framed("secret-add-panel").child(panel)))
+                    .children(views::secrets::add_panel(self, w, cx).map(|panel| framed("secret-add-panel").child(panel)))
             })
             // Create rule… on Blocked activity opens the blocked panel beside the list.
             .when(self.showing_activity() && !onboarding, |d| {
@@ -12840,6 +12894,9 @@ pub(crate) struct ProjectFacts {
     /// The running boxes: id, agent, and what the rail calls it.
     pub(crate) boxes: Vec<(String, String, String)>,
     pub(crate) looping: bool,
+    /// coop's review of the secrets the project lists, and whether its access request waits.
+    pub(crate) secrets: Vec<SecretEntry>,
+    pub(crate) approval_waits: bool,
     /// By task id: how many of the commits read (the last 15 days) carry its Coop-Task trailer.
     pub(crate) tagged: HashMap<String, usize>,
 }

@@ -570,6 +570,11 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                         "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" | "promote" | "undo" => !about.trim().is_empty(),
                         // A fork of the conversation's project, by its name alone.
                         "preview" => !about.trim().is_empty() && !about.trim().contains(char::is_whitespace),
+                        // A secret this conversation's project lists, by its name alone.
+                        "secret" => {
+                            let name = about.trim().trim_matches('`');
+                            !name.is_empty() && crate::views::secrets::name_fault(name).is_none()
+                        }
                         // The tasks whose screenshots to show, in the order to show them.
                         "screens" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.
@@ -1351,6 +1356,11 @@ pub fn selftest() -> Vec<String> {
         "an offer to show screenshots names its tasks in order",
         matches!(&shots[..], [Block::Actions(a)]
             if a.len() == 1 && a[0] == ("screens".to_string(), "2026-01-05-a ledger/2026-01-06-b".to_string())),
+    );
+    let secret = parse("```actions\nsecret GH_TOKEN\nsecret gh token\nsecret\n```", None);
+    expect(
+        "an offer of the card of a secret names the secret alone",
+        matches!(&secret[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("secret".to_string(), "GH_TOKEN".to_string())),
     );
     let m = parse("```actions\npromote 2026-01-05-a\npromote\n```", None);
     expect(
