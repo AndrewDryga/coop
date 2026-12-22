@@ -48,7 +48,7 @@ type desktopSecretResult struct {
 
 func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 	if len(args) == 0 {
-		return 1, errors.New("expected review, list, relist, unlist, save, hosts, drop or decline")
+		return 1, errors.New("expected review, list, relist, unlist, detach, save, hosts, drop or decline")
 	}
 	switch args[0] {
 	case "review":
@@ -142,7 +142,11 @@ func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 		}
 		return 0, nil
 	case "unlist":
-		// unlist <NAME> takes a secret out of the project file. A saved value stays in the store.
+		// unlist <NAME> takes a secret out of the project file and the project off its value of
+		// that name, so no value stays attached to a project that does not list it.
+		if secretSaveHasTerminal() {
+			return 2, desktopSecretNoTerminal()
+		}
 		if len(args) != 2 {
 			return 1, errors.New("expected a name")
 		}
@@ -153,6 +157,8 @@ func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 		result := desktopSecretResult{Unlisted: true}
 		if err := scaffold.RemoveProjectSecret(repo, args[1]); err != nil {
 			result = desktopSecretResult{Error: sentence(err.Error())}
+		} else if _, err := box.DetachSecret(a.cfg, repo, args[1]); err != nil {
+			result = desktopSecretResult{Error: sentence(err.Error())}
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			return 1, err
@@ -161,6 +167,22 @@ func (a *app) cmdDesktopSecrets(args []string, stdin io.Reader) (int, error) {
 			return 1, nil
 		}
 		return 0, nil
+	case "detach":
+		// detach <NAME> takes this folder off its value of the name and leaves its project file
+		// alone. It only narrows who uses a value, so it needs no review: it is how a folder that
+		// no longer lists the secret, and so has no review of it, leaves the value.
+		if secretSaveHasTerminal() {
+			return 2, desktopSecretNoTerminal()
+		}
+		if len(args) != 2 {
+			return 1, errors.New("expected a name")
+		}
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return 1, err
+		}
+		found, err := box.DetachSecret(a.cfg, repo, args[1])
+		return desktopSecretAnswer(desktopSecretResult{Dropped: found}, err)
 	case "decline":
 		if len(args) != 2 {
 			return 1, errors.New("expected a request id")

@@ -181,6 +181,14 @@ func TestDesktopSecretUnlistTakesTheEntryOut(t *testing.T) {
 	file := filepath.Join(repo, ".agent", "project.yaml")
 	before, _ := os.ReadFile(file)
 	var code int
+	// It takes a project off a saved value, so like the other changes it is the app's alone.
+	if code, _ = a.cmdDesktopSecrets([]string{"unlist", "API_KEY"}, strings.NewReader("")); code != 2 {
+		t.Fatalf("unlist from a terminal = %d, want 2", code)
+	}
+	if after, _ := os.ReadFile(file); string(after) != string(before) {
+		t.Fatal("unlist from a terminal changed the project file")
+	}
+	secretSaveHasTerminal = func() bool { return false }
 	out := captureStdout(t, func() { code, _ = a.cmdDesktopSecrets([]string{"unlist", "NOT_THERE"}, strings.NewReader("")) })
 	if after, _ := os.ReadFile(file); code == 0 || strings.Contains(out, `"unlisted":true`) || string(after) != string(before) {
 		t.Fatalf("an unknown name: %d, %q", code, out)
@@ -192,5 +200,56 @@ func TestDesktopSecretUnlistTakesTheEntryOut(t *testing.T) {
 	review, err := box.ReviewSecrets(a.cfg, repo)
 	if err != nil || len(review.Secrets) != 0 {
 		t.Fatalf("review = %+v, %v", review, err)
+	}
+}
+
+// A project that no longer lists a secret must not stay on its value: unlist takes it off, and
+// detach does the same for a folder whose file was changed some other way.
+func TestDesktopSecretUnlistAndDetachTakeTheProjectOffItsValue(t *testing.T) {
+	a, repo := desktopSecretsApp(t, false)
+	file := filepath.Join(repo, ".agent", "project.yaml")
+	listed, _ := os.ReadFile(file)
+	saved := func() bool {
+		t.Helper()
+		review, err := box.ReviewSecrets(a.cfg, repo)
+		if err != nil || len(review.Secrets) != 1 {
+			t.Fatalf("review = %+v, %v", review, err)
+		}
+		return review.Secrets[0].Saved
+	}
+	save := func() {
+		t.Helper()
+		if _, err := box.SaveSecret(a.cfg, repo, "API_KEY", []string{"api.example.com"}, []byte(desktopSecretValue), false); err != nil || !saved() {
+			t.Fatalf("save: %v", err)
+		}
+	}
+	run := func(args ...string) (code int, out string) {
+		out = captureStdout(t, func() { code, _ = a.cmdDesktopSecrets(args, strings.NewReader("")) })
+		return code, out
+	}
+
+	save()
+	if code, out := run("unlist", "API_KEY"); code != 0 {
+		t.Fatalf("unlist = %d, %q", code, out)
+	}
+	if err := os.WriteFile(file, listed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved() {
+		t.Fatal("the project listed the secret again and still had the value it left")
+	}
+
+	save()
+	if code, out := run("detach", "API_KEY"); code != 0 || !strings.Contains(out, `"dropped":true`) || saved() {
+		t.Fatalf("detach = %d, %q, saved %v", code, out, saved())
+	}
+	if code, out := run("detach", "API_KEY"); code != 0 || strings.Contains(out, `"dropped":true`) {
+		t.Fatalf("a second detach = %d, %q", code, out)
+	}
+
+	save()
+	secretSaveHasTerminal = func() bool { return true }
+	if code, _ := run("detach", "API_KEY"); code != 2 || !saved() {
+		t.Fatalf("detach from a terminal = %d, saved %v", code, saved())
 	}
 }
