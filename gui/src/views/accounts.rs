@@ -80,8 +80,12 @@ fn plan_name(provider: &str, plan: &str) -> String {
 
 /// One account: who it is and its plan, then its limits, then when they were read and what its
 /// requests would cost.
-fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, models: Option<usize>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let command = a.command.clone();
+    // A server's group already names it, so its card does not repeat how it signs in.
+    let facts: Vec<&(String, String)> = a.facts.iter().filter(|(k, _)| a.server.is_none() || k != "Sign-in").collect();
+    let spent = a.estimate.as_ref().map(|e| fmt_money(e).trim_end_matches("/30d").to_string());
+    let models = models.filter(|n| *n > 0).map(|n| format!("{n} model{}", if n == 1 { "" } else { "s" }));
     panel()
         .id(SharedString::from(format!("account-{provider}-{ix}")))
         .flex_1()
@@ -126,8 +130,18 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .flex_col()
                 .gap(px(theme::SPACE_16))
                 .children(a.limits.iter().enumerate().map(|(i, l)| limit_row(l).id(("limit", i))))
-                .when(!a.facts.is_empty(), |d| {
-                    d.child(div().flex().flex_col().gap(px(theme::SPACE_4)).children(a.facts.iter().map(|(k, v)| {
+                .when(a.server.is_some() && a.ok, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme::SPACE_4))
+                            .child(num(spent.clone().unwrap_or_else(|| "$0".into())).type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()))
+                            .child(div().type_base().text_color(theme::muted()).child("Spent in 30 days")),
+                    )
+                })
+                .when(!facts.is_empty(), |d| {
+                    d.child(div().flex().flex_col().gap(px(theme::SPACE_4)).children(facts.iter().map(|(k, v)| {
                         div()
                             .flex()
                             .items_center()
@@ -137,11 +151,8 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                             .child(num(v.clone()).text_color(theme::body()))
                     })))
                 })
-                .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
-                    d.child(div().type_base().text_color(theme::muted()).child(match a.server {
-                        Some(_) => "Used only when you pick it. Its limits are the server’s own.",
-                        None => "No limits reported for this account.",
-                    }))
+                .when(a.limits.is_empty() && a.ok && facts.is_empty() && a.server.is_none(), |d| {
+                    d.child(div().type_base().text_color(theme::muted()).child("No limits reported for this account."))
                 })
                 .when(!a.ok, |d| {
                     d.child(
@@ -175,7 +186,8 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     Some(at) => d.child(ago_after(SharedString::from(format!("refreshed-{provider}-{ix}")), "refreshed", at)),
                     None => d.clipped(a.status.clone()),
                 }))
-                .when_some(a.estimate.clone(), |d, e| {
+                .when_some(models, |d, m| d.child(div().flex_none().type_sm().text_color(theme::muted()).child(m)))
+                .when_some(a.estimate.clone().filter(|_| a.server.is_none()), |d, e| {
                     d.child(
                         num(fmt_money(&e).trim_end_matches("/30d").to_string())
                             .id(SharedString::from(format!("estimate-{provider}-{ix}")))
@@ -382,7 +394,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .flex()
                     .items_stretch()
                     .gap(px(theme::SPACE_16))
-                    .children(cards.iter().enumerate().map(|(i, a)| account(&name, a, row * columns + i, plan_row, cx)))
+                    .children(cards.iter().enumerate().map(|(i, a)| account(&name, a, row * columns + i, plan_row, None, cx)))
                     .children((cards.len()..columns).map(|_| div().flex_1()))
             }))
         })
@@ -411,15 +423,46 @@ fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) ->
     // The signed-in servers, each a card under its own name.
     let held: Vec<(String, &Account)> =
         w.providers.iter().flat_map(|p| p.accounts.iter().filter(|a| a.server.is_some()).map(move |a| (p.name.clone(), a))).collect();
-    let cards = held.chunks(columns).enumerate().map(|(row, cards)| {
-        div()
+    // Each server is a provider of its own: a group under its name, like an agent's.
+    let mut names: Vec<String> = Vec::new();
+    for (_, a) in &held {
+        let name = a.server.clone().unwrap_or_default();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut groups: Vec<Div> = Vec::new();
+    for (g, name) in names.iter().enumerate() {
+        let own: Vec<&(String, &Account)> = held.iter().filter(|(_, a)| a.server.as_deref() == Some(name.as_str())).collect();
+        let count = shell.models.values().flat_map(|l| l.servers.iter()).find(|s| &s.name == name).map(|s| s.models.len());
+        let title = if name == "openrouter" { "OpenRouter".to_string() } else { name.clone() };
+        let head = div()
+            .h(px(30.))
             .flex()
-            .items_stretch()
-            .gap(px(theme::SPACE_16))
-            .children(cards.iter().enumerate().map(|(i, (provider, a))| account(&format!("server-{provider}"), a, row * columns + i, false, cx)))
-            .children((cards.len()..columns).map(|_| div().flex_1()))
-    });
-    let cards: Vec<Div> = cards.collect();
+            .items_center()
+            .gap(px(theme::SPACE_12))
+            .child(
+                div()
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::RADIUS_6))
+                    .bg(theme::fill_control())
+                    .child(icon(Glyph::Network, theme::ICON_MD, theme::text())),
+            )
+            .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title));
+        let rows = own.chunks(columns).enumerate().map(|(row, cards)| {
+            div()
+                .flex()
+                .items_stretch()
+                .gap(px(theme::SPACE_16))
+                .children(cards.iter().enumerate().map(|(i, (provider, a))| account(&format!("server-{g}-{provider}"), a, row * columns + i, false, count, cx)))
+                .children((cards.len()..columns).map(|_| div().flex_1()))
+        });
+        groups.push(div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).children(rows));
+    }
     let head = div()
         .h(px(30.))
         .flex()
@@ -507,7 +550,7 @@ fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) ->
                     ),
             )
     });
-    div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).children(form).children(cards)
+    div().flex().flex_col().gap(px(theme::SPACE_24)).children(groups).child(div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).children(form))
 }
 
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.

@@ -4021,6 +4021,8 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
                 Some(a) => {
                     (a.status, a.refreshed) = if !a.ok && ca.ok { (SIGNED_OUT.into(), None) } else { (ca.status.clone(), ca.refreshed) };
                     a.default = ca.default;
+                    // Only the credentials say an account is a server's; usage does not.
+                    a.server = ca.server.clone();
                     // An installed credential can still be refused by its provider.
                     a.ok &= ca.ok;
                     if ca.command.is_some() {
@@ -4036,6 +4038,21 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
     }
     out.retain(|p| !p.accounts.is_empty() || p.subtotal.is_some());
     out
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn a_servers_account_stays_a_servers_once_usage_lists_it() {
+        let held = Account { name: "openrouter".into(), ok: true, server: Some("openrouter".into()), ..Default::default() };
+        let creds = vec![Provider { name: "Codex".into(), accounts: vec![held], ..Default::default() }];
+        let used = Account { name: "openrouter".into(), ok: true, ..Default::default() };
+        let usage = vec![Provider { name: "Codex".into(), accounts: vec![used], ..Default::default() }];
+        let merged = merge_accounts(&creds, usage);
+        assert_eq!(merged[0].accounts[0].server.as_deref(), Some("openrouter"));
+    }
 }
 
 fn valid_list(out: &str, key: &str) -> bool {

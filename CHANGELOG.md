@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: a web address in the console or in a container's log is a link. A click opens it in the browser; only `http` and `https` addresses are links, and a link opens exactly the letters shown.
+- Desktop: on the Accounts page a server such as OpenRouter is a group of its own, not a card under Codex. Its card shows what it spent in 30 days and how many models it offers.
 - Desktop: Option alone is the dictation key. Two taps start dictation in the text box that has the keyboard, or in the open conversation's message box; one tap stops it. Holding Option talks until you let go. Option with any other key, modifier or click stays an ordinary Option.
 - Desktop: an agent that takes over a conversation is told which target it runs as, so it no longer repeats an earlier model's name as its own. The Speed choice is hidden for a server such as OpenRouter. An empty list with the keyboard on it shows a thin frame inside its empty card, where the ring around the whole page was cut by the window's edge.
 - Desktop: on the Tasks timeline, Left and Right on the row the arrows are on step over the parts of its bar (each state, wait and stage) and show that part's card. Past the last part the bar's own card shows again.

@@ -945,7 +945,7 @@ fn args() -> Args {
 /// `every_step_the_code_reads_is_known` holds this list to the code that reads the steps.
 const TASK_STEPS: &[&str] = &[
     "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
-    "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
+    "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "accounts-scroll", "days", "done", "stacked", "down", "pan",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
@@ -1722,6 +1722,11 @@ fn main() {
                             // "feed-scroll=<points>": the Screens view scrolled down.
                             ("feed-scroll", y) => shell
                                 .scroll("screens-feed")
+                                .handle
+                                .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
+                            // "accounts-scroll=<points>": the Accounts page scrolled down.
+                            ("accounts-scroll", y) => shell
+                                .scroll("accounts")
                                 .handle
                                 .set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.)))),
                             // "rail-scroll=<points>": the rail's project list scrolled down.

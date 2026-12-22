@@ -2044,6 +2044,7 @@ impl Shell {
         let server_url = cx.new(|cx| crate::input::TextInput::new("https://llm.example.com/v1", cx).bare());
         cx.subscribe(&server_url, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_server(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
+        cx.subscribe(&console_text, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| this.open_web_link(&link.0, cx)).detach();
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
             cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task. @ names a file, / a command", cx).area().sends().bare().low().chips());
@@ -6077,7 +6078,9 @@ impl Shell {
             }
             (shown, spans)
         };
-        self.console_text.update(cx, |i, cx| i.show_set(&shown, spans, cx));
+        let links = crate::input::web_links(&shown);
+        let spans = crate::input::link_spans(spans, &links);
+        self.console_text.update(cx, |i, cx| i.show_styled(&shown, spans, links, cx));
     }
 
     /// The console: the command, what it printed, and a line to answer it with.
@@ -8883,10 +8886,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Div {
         let mut fields = self.output_fields.borrow_mut();
-        let field = fields.entry(id).or_insert_with(|| cx.new(|cx| crate::input::TextInput::new("", cx).reader()));
+        let field = fields.entry(id).or_insert_with(|| {
+            let field = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
+            cx.subscribe(&field, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| this.open_web_link(&link.0, cx)).detach();
+            field
+        });
         if self.scroll(id).follow(source, total, field, cx) {
             let (text, spans) = crate::input::log_text(lines);
-            field.update(cx, |f, cx| f.show_set(&text, spans, cx));
+            let links = crate::input::web_links(&text);
+            let spans = crate::input::link_spans(spans, &links);
+            field.update(cx, |f, cx| f.show_styled(&text, spans, links, cx));
         }
         div().flex_none().w_full().child(field.clone())
     }
@@ -9130,6 +9139,18 @@ impl Shell {
         let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
         roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
         link_left_its_root(std::path::Path::new(path), &roots)
+    }
+
+    /// A web address in a command's output: the browser opens it. Nothing else a command prints
+    /// is a link.
+    pub fn open_web_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        if !(target.starts_with("https://") || target.starts_with("http://")) {
+            return;
+        }
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac this opens the address in the browser.", cx);
+        }
+        cx.open_url(target);
     }
 
     pub fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {

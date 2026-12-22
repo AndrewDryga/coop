@@ -590,15 +590,6 @@ impl TextInput {
         self.on_link = false;
     }
 
-    /// Shows new text in a reader. A selection stays while the text it covers is still there.
-    /// `show`, with the ranges of the text that are set apart: a terminal's colours.
-    pub fn show_set(&mut self, text: &str, spans: Vec<(std::ops::Range<usize>, u16)>, cx: &mut Context<Self>) {
-        if self.spans != spans {
-            self.spans = spans;
-            cx.notify();
-        }
-        self.show(text, cx);
-    }
 
     pub fn show(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.content.as_ref() == text {
@@ -2601,6 +2592,53 @@ fn line_style(line: &str) -> u16 {
 }
 
 /// Keep output selectable across lines, including check failures and fork logs.
+/// The web addresses written out in a command's output, as links to themselves. Only `http://`
+/// and `https://`, only printable ASCII, and the link opens exactly the letters shown: output
+/// cannot name one address and lead to another.
+pub fn web_links(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut links = Vec::new();
+    let mut at = 0;
+    while let Some(found) = text[at..].find("http") {
+        let start = at + found;
+        let rest = &text[start..];
+        let scheme = if rest.starts_with("https://") { 8 } else if rest.starts_with("http://") { 7 } else { 0 };
+        let inside_word = text[..start].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
+        if scheme == 0 || inside_word {
+            at = start + 4;
+            continue;
+        }
+        let len = rest.find(|c: char| !c.is_ascii_graphic() || matches!(c, '"' | '<' | '>' | '`' | '\'' | '\\')).unwrap_or(rest.len());
+        let url = rest[..len].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+        if url.len() > scheme {
+            links.push((start..start + url.len(), url.to_string()));
+        }
+        at = start + len.max(4);
+    }
+    links
+}
+
+/// `spans` with every range of `links` underlined as a link, whatever spans it crosses.
+pub fn link_spans(spans: Vec<(Range<usize>, u16)>, links: &[(Range<usize>, String)]) -> Vec<(Range<usize>, u16)> {
+    if links.is_empty() {
+        return spans;
+    }
+    let mut cuts: Vec<usize> = spans.iter().flat_map(|(r, _)| [r.start, r.end]).chain(links.iter().flat_map(|(r, _)| [r.start, r.end])).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<(Range<usize>, u16)> = Vec::new();
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let style = spans.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|(_, s)| *s).unwrap_or(0);
+        let style = if links.iter().any(|(r, _)| r.start <= a && b <= r.end) { style | crate::markdown::LINK } else { style };
+        match out.last_mut() {
+            Some((last, kept)) if last.end == a && *kept == style => last.end = b,
+            _ if style != 0 => out.push((a..b, style)),
+            _ => {}
+        }
+    }
+    out
+}
+
 pub fn log_text<'a>(lines: impl Iterator<Item = &'a String>) -> (String, Vec<(Range<usize>, u16)>) {
     let mut text = String::new();
     let mut spans = Vec::new();
@@ -2620,4 +2658,31 @@ pub fn log_text<'a>(lines: impl Iterator<Item = &'a String>) -> (String, Vec<(Ra
         }
     }
     (text, spans)
+}
+
+#[cfg(test)]
+mod web_link_tests {
+    use super::{link_spans, web_links};
+
+    #[test]
+    fn output_links_are_the_addresses_written_out_and_nothing_else() {
+        let text = "If the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?c=1&x=a-b_c.\nsee (http://localhost:8080/x), xhttps://no ftp://no https://";
+        let found: Vec<String> = web_links(text).into_iter().map(|(_, to)| to).collect();
+        assert_eq!(found, ["https://claude.ai/oauth/authorize?c=1&x=a-b_c", "http://localhost:8080/x"]);
+        for (range, to) in web_links(text) {
+            assert_eq!(&text[range], to, "a link opens exactly the letters shown");
+        }
+        // A hidden character or a non-ASCII letter ends the address.
+        assert_eq!(web_links("https://a.example/\u{202e}evil")[0].1, "https://a.example/");
+        assert_eq!(web_links("https://exаmple.com")[0].1, "https://ex");
+    }
+
+    #[test]
+    fn a_link_is_underlined_across_the_spans_it_crosses() {
+        let link = crate::markdown::LINK;
+        let links = vec![(4..10, "x".to_string())];
+        assert_eq!(link_spans(vec![], &links), [(4..10, link)]);
+        assert_eq!(link_spans(vec![(0..6, 1), (8..12, 2)], &links), [(0..4, 1), (4..6, 1 | link), (6..8, link), (8..10, 2 | link), (10..12, 2)]);
+        assert_eq!(link_spans(vec![(0..3, 1)], &[]), [(0..3, 1)]);
+    }
 }
