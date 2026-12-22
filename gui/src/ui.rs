@@ -11373,9 +11373,14 @@ impl Shell {
             return false;
         }
         let over_list = self.list_now(window, cx) == Some(List::Main) || self.panel_handle(Panel::Page).is_focused(window);
+        // In the panel of an open task or fork a letter starts the message to its agent: the
+        // message box is the last stop of a long panel.
+        let in_detail = !over_list && self.panel_now(window, cx) == Panel::Detail;
         let search = match self.page {
             Page::Tasks if over_list => self.task_search.clone(),
             Page::Review if over_list && !self.wide_diff => self.review_search.clone(),
+            Page::Tasks if in_detail && self.task.is_some() && self.thread_input.read(cx).drawn().is_some() => self.thread_input.clone(),
+            Page::Review if in_detail && matches!(self.landing, Some(Landing::Fork { .. })) && self.fork_input.read(cx).drawn().is_some() => self.fork_input.clone(),
             _ => return false,
         };
         let text = search.read(cx).text() + typed;

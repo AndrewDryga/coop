@@ -1559,6 +1559,14 @@ fn next_task(w: &mut World, project: &str, worker: Option<String>, rng: &mut Rng
     next
 }
 
+/// Puts the simulated world back as it was seeded, for a self-test flow that needs every kind of
+/// need, fork and task the seed has after earlier checks used them up. The seed is the same each
+/// time, so the simulation's own links still fit it.
+pub fn reseed(shared: &Shared) {
+    let (world, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    shared.update(|w| *w = world);
+}
+
 /// Starts the simulated world the first time it is asked for, and never twice.
 pub fn spawn_once(shared: Arc<Shared>) {
     static STARTED: std::sync::Once = std::sync::Once::new();

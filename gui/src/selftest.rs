@@ -97,7 +97,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
 
     let any: gpui::AnyWindowHandle = window.into();
     cx.background_executor().timer(Duration::from_millis(1500)).await;
+    // How many pointer events the test itself sent: a flow that claims to need only keys reads it
+    // before and after.
+    let mouse_sent = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let send = |cx: &mut gpui::AsyncApp, events: Vec<PlatformInput>| {
+        let pointer = events.iter().filter(|e| !matches!(e, PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) | PlatformInput::ModifiersChanged(_))).count();
+        mouse_sent.set(mouse_sent.get() + pointer);
         let _ = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             for event in events {
@@ -8146,6 +8151,202 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     };
     let pressed = press(cx, "blocked-save");
     check("Allow on the fix opens access review", pressed && window.update(cx, |s, _, _| s.approval.is_some() && s.blocked.is_none()).unwrap_or(false));
+
+    // The flows of the keyboard design, each from a freshly seeded world, each with keys alone
+    // and within the count the design gives it. `rest` stands for the moment a person takes
+    // between keys: the guards on Approve, Merge and a menu's first entry refuse a key that
+    // follows at once.
+    let keys_used = std::cell::Cell::new(0usize);
+    let fresh_in = |cx: &mut gpui::AsyncApp, project: Option<&'static str>| {
+        let _ = window.update(cx, |s, window, cx| {
+            crate::demo::reseed(&s.shared());
+            s.close_task(cx);
+            s.sheet = None;
+            s.approval = None;
+            s.blocked = None;
+            s.activity.open = false;
+            s.set_scope(project.map(str::to_string), None, cx);
+            s.go(Page::Overview, cx);
+            window.blur(cx);
+        });
+        send(cx, vec![]);
+        keys_used.set(0);
+        mouse_sent.get()
+    };
+    let fresh = |cx: &mut gpui::AsyncApp| fresh_in(cx, None);
+    let stroke = |cx: &mut gpui::AsyncApp, stroke: &'static str| {
+        let _ = window.update(cx, |s, _, _| s.rest());
+        key(cx, stroke);
+        send(cx, vec![]);
+        keys_used.set(keys_used.get() + 1);
+    };
+    let letter = |cx: &mut gpui::AsyncApp, c: &'static str| {
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: c.to_lowercase().into(), key_char: Some(c.into()) }, cx);
+        });
+        send(cx, vec![]);
+        keys_used.set(keys_used.get() + 1);
+    };
+    let decisions = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.needs.iter().filter(|n| n.action == "Answer").count()).unwrap_or(0)).unwrap_or(0)
+    };
+    // Down, then Up, until the Needs page's cursor is on the need with these words in its title.
+    // Finding the row is the "n" of a flow's count, which the pointer has to find as well.
+    let need_on = |cx: &mut gpui::AsyncApp, title: &'static str, project: &'static str| {
+        window
+            .update(cx, |s, _, _| {
+                let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                w.needs.iter().any(|n| n.title.contains(title) && n.project == project && s.need_cursor.as_ref() == Some(&crate::ui::need_key(n)))
+            })
+            .unwrap_or(false)
+    };
+    let down_to = |cx: &mut gpui::AsyncApp, title: &'static str, project: &'static str| {
+        // The cursor starts on the need it was on last, which may be under the wanted one.
+        for (arrow, most) in [("down", 12), ("up", 24)] {
+            let mut pressed = 0;
+            while !need_on(cx, title, project) && pressed < most {
+                key(cx, arrow);
+                send(cx, vec![]);
+                pressed += 1;
+            }
+        }
+        need_on(cx, title, project)
+    };
+    // 1. Answer a blocked decision with the recommended option: 5 keys.
+    let mouse = fresh(cx);
+    let before = decisions(cx);
+    stroke(cx, "ctrl-2");
+    let found = down_to(cx, "Keep the", "atlas-api");
+    stroke(cx, "enter");
+    stroke(cx, "shift-tab");
+    stroke(cx, "enter");
+    let recommended =
+        window.update(cx, |s, _, cx| !s.answer_text(cx).is_empty() && s.answer_text(cx) == s.open_choices().options.first().cloned().unwrap_or_default()).unwrap_or(false);
+    stroke(cx, "cmd-enter");
+    check(
+        "flow: a blocked decision is answered with its recommendation in 5 keys and no pointer",
+        found && recommended && decisions(cx) + 1 == before && keys_used.get() <= 5 && mouse_sent.get() == mouse,
+    );
+    // 2. The same with another option, by its letter: 4 keys.
+    let mouse = fresh(cx);
+    let before = decisions(cx);
+    stroke(cx, "ctrl-2");
+    let found = down_to(cx, "Keep the", "atlas-api");
+    stroke(cx, "enter");
+    letter(cx, "B");
+    let typed = window.update(cx, |s, _, cx| s.answer_input.read(cx).text() == "B").unwrap_or(false);
+    stroke(cx, "cmd-enter");
+    check(
+        "flow: a blocked decision is answered with another option's letter in 4 keys and no pointer",
+        found && typed && decisions(cx) + 1 == before && keys_used.get() <= 4 && mouse_sent.get() == mouse,
+    );
+    // 3. Start the loop, with a project in scope: the column's button is above its top card.
+    let mouse = fresh_in(cx, Some("dispatch"));
+    stroke(cx, "ctrl-3");
+    stroke(cx, "cmd-up");
+    stroke(cx, "up");
+    let _ = window.update(cx, |s, _, _| s.toast = None);
+    stroke(cx, "enter");
+    let started = window.update(cx, |s, _, _| s.toast.as_ref().is_some_and(|t| t.text.contains("started on dispatch"))).unwrap_or(false);
+    check("flow: the loop is started in 4 keys and no pointer", started && keys_used.get() <= 4 && mouse_sent.get() == mouse);
+    // 4. Review and merge a fork: the fork is tested first, then Merge asks, then it merges.
+    let forks = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.project("atlas-api").map_or(0, |p| p.forks.len())).unwrap_or(0)).unwrap_or(0)
+    };
+    let mouse = fresh(cx);
+    let before = forks(cx);
+    stroke(cx, "ctrl-4");
+    stroke(cx, "enter");
+    stroke(cx, "shift-tab");
+    stroke(cx, "shift-tab");
+    let on_main = window.update(cx, |s, window, _| s.confirm_opener[0].is_focused(window)).unwrap_or(false);
+    stroke(cx, "enter");
+    let tested = wait_op(cx).await == Some(0);
+    send(cx, vec![]);
+    stroke(cx, "enter");
+    let asked = window.update(cx, |s, window, _| s.confirm_merge && s.confirm_focus.is_focused(window)).unwrap_or(false);
+    stroke(cx, "enter");
+    let merged = wait_op(cx).await == Some(0);
+    send(cx, vec![]);
+    check(
+        "flow: a fork is tested, then merged after its question, in 7 keys and no pointer",
+        on_main && tested && asked && merged && forks(cx) + 1 == before && keys_used.get() <= 7 && mouse_sent.get() == mouse,
+    );
+    // 5. Approve a network request: 3 keys and the arrows to its row.
+    let approvals = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.projects.iter().filter(|p| p.policy.as_ref().is_some_and(|p| p.pending.is_some())).count()).unwrap_or(0)).unwrap_or(0)
+    };
+    let mouse = fresh(cx);
+    let before = approvals(cx);
+    stroke(cx, "ctrl-2");
+    let found = down_to(cx, "New runs need your approval", "ledger");
+    stroke(cx, "enter");
+    let opened = window.update(cx, |s, _, _| s.approval.as_deref() == Some("ledger")).unwrap_or(false);
+    stroke(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    send(cx, vec![]);
+    check(
+        "flow: a network request is approved in 3 keys and no pointer",
+        found && opened && approvals(cx) + 1 == before && keys_used.get() <= 3 && mouse_sent.get() == mouse,
+    );
+    // 6. Open a task and send its agent a message: 3 keys, the arrow to the card and the text.
+    // A letter typed in the task's panel starts the message.
+    let mouse = fresh(cx);
+    stroke(cx, "ctrl-3");
+    stroke(cx, "down");
+    stroke(cx, "enter");
+    let open = window.update(cx, |s, _, _| s.task.is_some()).unwrap_or(false);
+    letter(cx, "h");
+    letter(cx, "i");
+    let written = window.update(cx, |s, _, cx| s.thread_input.read(cx).text() == "hi").unwrap_or(false);
+    stroke(cx, "enter");
+    let sent = window.update(cx, |s, _, cx| s.thread_input.read(cx).text().is_empty() && s.task.clone().is_some_and(|t| s.threads.contains_key(&t))).unwrap_or(false);
+    check(
+        "flow: a task is opened and its agent gets a typed message in 4 keys beside the text and no pointer",
+        open && written && sent && keys_used.get() <= 4 + 2 && mouse_sent.get() == mouse,
+    );
+    // 7. Switch project: 2 keys and the arrow to it.
+    let mouse = fresh(cx);
+    // The flow starts with the keyboard in a page, which a page key puts there.
+    key(cx, "ctrl-3");
+    send(cx, vec![]);
+    stroke(cx, "ctrl-shift-tab");
+    stroke(cx, "down");
+    stroke(cx, "enter");
+    let scoped = window.update(cx, |s, _, _| s.scope.project.is_some()).unwrap_or(false);
+    check("flow: a project is put in scope in 3 keys and no pointer", scoped && keys_used.get() <= 3 && mouse_sent.get() == mouse);
+    // Create a task: the form's key, its title, Return.
+    let tasks = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.projects.iter().map(|p| p.tasks.len()).sum::<usize>()).unwrap_or(0)).unwrap_or(0)
+    };
+    let mouse = fresh_in(cx, Some("dispatch"));
+    let before = tasks(cx);
+    stroke(cx, "cmd-n");
+    letter(cx, "x");
+    stroke(cx, "enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    send(cx, vec![]);
+    let filed = window.update(cx, |s, _, _| !s.creating).unwrap_or(false) && tasks(cx) == before + 1;
+    check("flow: a task is created in 2 keys beside its title and no pointer", filed && keys_used.get() <= 2 + 1 && mouse_sent.get() == mouse);
+    // Change a setting: Settings, Tab to the switch, Space.
+    let mouse = fresh(cx);
+    let prefs = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.preferences).ok();
+    let was = prefs(cx);
+    stroke(cx, "cmd-,");
+    for _ in 0..5 {
+        stroke(cx, "tab");
+    }
+    stroke(cx, "space");
+    let changed = matches!((was, prefs(cx)), (Some(a), Some(b)) if a.build_idle != b.build_idle);
+    let still_open = window.update(cx, |s, _, _| s.sheet.is_some()).unwrap_or(false);
+    stroke(cx, "space");
+    stroke(cx, "escape");
+    check(
+        "flow: a setting is changed in 7 keys and no pointer, and Settings stays open until Escape",
+        changed && still_open && prefs(cx) == was && window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false) && mouse_sent.get() == mouse,
+    );
+    // The flows used up needs and forks: the checks after this one start from the seed again.
+    let _ = fresh(cx);
 
     // The first launch, from a plan saved from a real project. Each stage's main button names
     // the first thing still missing.
