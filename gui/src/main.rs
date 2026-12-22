@@ -150,7 +150,7 @@ fn go_on<A: Action>(cx: &mut App, page: Page) {
     cx.on_action(move |_: &A, cx| {
         with_shell(cx, move |shell, cx| {
             if !shell.is_bare() {
-                shell.go(page, cx)
+                shell.go_by_key(page, cx)
             }
         })
     });
@@ -537,7 +537,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &GoBack, cx| with_shell(cx, |shell, cx| shell.go_back(cx)));
     cx.on_action(|_: &GoForward, cx| with_shell(cx, |shell, cx| shell.go_forward(cx)));
     // The screenshot viewer's keys. They do nothing while it is closed.
-    cx.on_action(|_: &Dismiss, cx| with_shell(cx, |shell, cx| shell.dismiss(cx)));
+    cx.on_action(|_: &Dismiss, cx| with_window(cx, |shell, window, cx| shell.escape_key(window, cx)));
     cx.on_action(|_: &ZoomIn, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.4, cx)));
     cx.on_action(|_: &ZoomOut, cx| with_shell(cx, |shell, cx| shell.lightbox_zoom(1.0 / 1.4, cx)));
     cx.on_action(|_: &ZoomFit, cx| with_shell(cx, |shell, cx| shell.lightbox_fit(cx)));
@@ -574,7 +574,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             with_shell(cx, move |shell, cx| {
                 const PAGES: [Page; 8] = Page::ALL;
                 if let Some(at) = PAGES.iter().position(|p| *p == shell.page).filter(|_| !shell.is_bare()) {
-                    shell.go(PAGES[(at as isize + by).rem_euclid(8) as usize], cx)
+                    shell.go_by_key(PAGES[(at as isize + by).rem_euclid(8) as usize], cx)
                 }
             })
         };

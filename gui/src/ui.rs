@@ -106,6 +106,16 @@ impl Landing {
         }
     }
 }
+/// Where a key sends the keyboard once the frame it needs is drawn.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Enter {
+    /// Into the detail panel a row opened.
+    Detail,
+    /// To the page's list.
+    List,
+    /// To the page's list, when the detail panel Escape was pressed in has closed.
+    ListAfterDetail,
+}
 
 /// A row Up and Down step to: a Review row, a task card, a need, a sidebar scope, or a view's
 /// before and after pictures in the Screens view, by project, task id and view name.
@@ -1093,6 +1103,10 @@ pub struct Shell {
     pub(crate) row_menu_at: Rc<Cell<Option<gpui::Point<gpui::Pixels>>>>,
     /// A menu was opened by key: the keyboard goes to its first entry once it is drawn.
     menu_enter: u8,
+    /// Where the keyboard goes once the frames that draw it have run, and how many are left.
+    pub(crate) focus_after: Option<(Enter, u8)>,
+    /// The lists this frame drew.
+    lists_shown: Cell<[bool; 3]>,
     pub open_needs: HashSet<String>,
     /// Needs newer than this are unread until the person opens them: a small dot on the row's
     /// icon. A live window starts it at the last input of its previous run; None marks none.
@@ -1972,6 +1986,16 @@ impl Shell {
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
         let secret_search = cx.new(|cx| crate::input::TextInput::new("Filter by name, site or project", cx).bare());
         cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
+        // Down in a search field goes to the list it filters.
+        for search in [&task_search, &review_search, &secret_search] {
+            cx.subscribe(search, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+                if *nudge == crate::input::Nudge::Down {
+                    this.focus_after = Some((Enter::List, 1));
+                    cx.notify();
+                }
+            })
+            .detach();
+        }
         let file_filter = cx.new(|cx| crate::input::TextInput::new("Find files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
@@ -2277,6 +2301,8 @@ impl Shell {
             column_button: Cell::new(false),
             row_menu_at: Rc::default(),
             menu_enter: 0,
+            focus_after: None,
+            lists_shown: Cell::new([false; 3]),
             open_needs: HashSet::new(),
             unread_after: None,
             needs_seen: HashSet::new(),
@@ -2825,6 +2851,9 @@ impl Shell {
     /// With no row for the arrows to be on yet, the list itself has the ring.
     pub(crate) fn list_root<E: InteractiveElement>(&self, list: List, root: E) -> E {
         let rowless = !self.steps.borrow().iter().any(|(s, ..)| s.list() == list && self.step_at(s));
+        let mut shown = self.lists_shown.get();
+        shown[list.ix()] = true;
+        self.lists_shown.set(shown);
         let root = root.track_focus(&self.list_focus[list.ix()]);
         if rowless { root.ringed(|s| s.shadow(crate::controls::focus_ring())) } else { root }
     }
@@ -10784,6 +10813,7 @@ impl Shell {
             let row = self.box_cursor.as_ref().and_then(|id| self.box_rows.borrow().get(id).cloned());
             if let Some((container, role, cli, total)) = row {
                 if !total {
+                    self.focus_after = Some((Enter::Detail, 2));
                     return self.open_log(&container, &role, &cli, cx);
                 }
                 if !self.box_open.remove(&container) {
@@ -10794,7 +10824,109 @@ impl Shell {
         }
         if free && self.page == Page::Needs && self.sheet.is_none() && self.steps.borrow().iter().any(|(s, ..)| self.step_on(s)) {
             self.open_chosen_need(cx);
+            self.focus_after = Some((Enter::Detail, 2));
         }
+        // On Review the arrows already show the row's fork or commit: Return goes into it.
+        if self.page == Page::Review && self.sheet.is_none() && self.list_now(window, cx) == Some(List::Main) {
+            self.enter(Enter::Detail, window, cx);
+        }
+    }
+
+    /// Escape left a text field: the keyboard goes to the list of the panel the field is in, and
+    /// the text stays. A field in a menu, a sheet or a card only loses the keyboard, as before.
+    fn field_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() {
+            return window.blur(cx);
+        }
+        match self.panel_now(window, cx) {
+            Panel::Page => self.enter(Enter::List, window, cx),
+            panel => {
+                window.focus(&self.panel_handle(panel).clone(), cx);
+                self.panel = panel;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Puts the keyboard where a key sent it, in what the last frame drew.
+    fn enter(&mut self, to: Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() {
+            return;
+        }
+        let detail = self.panels_shown.get()[Panel::Detail.ix()];
+        let root = self.panel_handle(Panel::Detail).clone();
+        match to {
+            Enter::Detail if detail => {
+                // A field the panel took the keyboard for, a blocked task's answer, keeps it.
+                if root.contains_focused(window, cx) && !root.is_focused(window) {
+                    return;
+                }
+                // A fork or a commit: on its tabs. Any other panel: on the panel itself.
+                let tabs = if self.page == Page::Review { crate::controls::tabs_in(&root, window) } else { None };
+                window.focus(&tabs.unwrap_or(root), cx);
+                self.panel = Panel::Detail;
+            }
+            Enter::Detail => return,
+            // The panel Escape was pressed in is still there: one thing inside it closed.
+            Enter::ListAfterDetail if detail => return,
+            Enter::List | Enter::ListAfterDetail => {
+                let list = if self.lists_shown.get()[List::Main.ix()] { self.list_handle(List::Main) } else { self.panel_handle(Panel::Page) };
+                window.focus(&list.clone(), cx);
+                self.panel = Panel::Page;
+            }
+        }
+        crate::controls::reveal_focused(window, cx);
+        cx.notify();
+    }
+
+    /// The Escape key outside a text field, one step at a time: a menu, a sheet or a card closes;
+    /// in a detail panel the keyboard goes back to the row it came from; in the page's list the
+    /// picked rows clear, then a search that filters the list, then what is open closes.
+    pub fn escape_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.top_layer() {
+            return self.dismiss(cx);
+        }
+        let panel = self.panel_now(window, cx);
+        if self.list_now(window, cx) == Some(List::Main) && self.picked.is_empty() && self.clear_page_search(cx) {
+            return;
+        }
+        let open = self.task.clone().filter(|_| self.page == Page::Tasks);
+        let closed = self.close_top(cx);
+        if panel != Panel::Detail {
+            if !closed {
+                self.clear_picked(cx)
+            }
+        } else if !closed {
+            self.enter(Enter::List, window, cx)
+        } else {
+            // The card of the task that closed is the row the keyboard comes back to.
+            if let Some((project, id)) = open.filter(|_| self.task.is_none()) {
+                self.board_cursor = Some(ListStep::Task(project, id));
+            }
+            self.focus_after = Some((Enter::ListAfterDetail, 2));
+        }
+    }
+
+    /// Empties the search that filters this page's list. False when it filters nothing.
+    fn clear_page_search(&mut self, cx: &mut Context<Self>) -> bool {
+        let search = match self.page {
+            Page::Tasks => &self.task_search,
+            Page::Review => &self.review_search,
+            Page::Secrets => &self.secret_search,
+            _ => return false,
+        };
+        if search.read(cx).text().is_empty() {
+            return false;
+        }
+        search.clone().update(cx, |input, cx| input.set_text("", cx));
+        cx.notify();
+        true
+    }
+
+    /// A page key: the keyboard goes to the page's list once the page is drawn.
+    pub fn go_by_key(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.go(page, cx);
+        self.focus_after = Some((Enter::List, 2));
     }
 
     /// Escape dismisses one layer, starting at the front.
@@ -12105,7 +12237,11 @@ impl Render for Shell {
         charts::set_window_active(self.focused);
         charts::set_figures_shown(matches!(self.page, Page::Overview | Page::Network | Page::Boxes));
         next_frame();
-        if window.focused(cx).is_some() {
+        if crate::input::left_field() {
+            self.field_left(window, cx);
+        }
+        // A panel that only holds the keyboard after Escape left its field is not a new focus.
+        if !self.keyboard_free(window, cx) {
             self.drawer_escaped = false;
         }
         // Each panel remembers the control that had the keyboard in it.
@@ -12129,7 +12265,17 @@ impl Render for Shell {
             }
             _ => self.menu_enter = 0,
         }
+        // The same wait for a panel or a page a key just opened.
+        match self.focus_after.take() {
+            Some((to, wait)) if wait > 1 => {
+                self.focus_after = Some((to, wait - 1));
+                cx.notify();
+            }
+            Some((to, _)) => self.enter(to, window, cx),
+            None => {}
+        }
         self.panels_shown.set([false; 4]);
+        self.lists_shown.set([false; 3]);
         crate::controls::strips_frame(|| cx.focus_handle());
         self.column_button.set(false);
         self.row_menu_at.set(None);

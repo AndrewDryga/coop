@@ -96,6 +96,16 @@ pub enum Nudge {
 
 impl EventEmitter<Nudge> for TextInput {}
 
+thread_local! {
+    static LEFT_FIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether Escape left a field since this was last asked. The field keeps the keyboard until the
+/// shell, which knows the panel it is in, moves it.
+pub fn left_field() -> bool {
+    LEFT_FIELD.replace(false)
+}
+
 /// What a paste carried besides text: a picture (whether it is a PNG, and its bytes) or a file.
 pub enum Carried {
     Picture(bool, Vec<u8>),
@@ -997,7 +1007,9 @@ impl TextInput {
         if self.picking {
             return cx.emit(Nudge::Dismiss);
         }
-        window.blur(cx);
+        // The shell places the keyboard: on the list of the panel this field is in.
+        LEFT_FIELD.set(true);
+        window.refresh();
         cx.emit(Nudge::Escape);
     }
 

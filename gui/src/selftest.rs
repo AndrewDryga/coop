@@ -574,6 +574,74 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("Return opens the card the arrows are on and the keyboard is in its panel", opened);
+    // Escape comes back out: from the task's panel to the card it was opened from.
+    key(cx, "escape");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    let back = window
+        .update(cx, |s, window, cx| s.task.is_none() && s.board_cursor == moved.0 && s.list_now(window, cx) == Some(crate::panels::List::Main))
+        .unwrap_or(false);
+    check("Escape in a task's panel closes it and the keyboard is back on its card", back);
+    // Escape in a field keeps the text and gives the keyboard to the list; the next Escape, in
+    // the list, clears the search; Down in the search field goes to the list too.
+    let _ = window.update(cx, |s, window, cx| {
+        s.task_search.update(cx, |input, cx| input.set_text("a", cx));
+        let field = gpui::Focusable::focus_handle(s.task_search.read(cx), cx);
+        window.focus(&field, cx);
+    });
+    send(cx, vec![]);
+    key(cx, "escape");
+    send(cx, vec![]);
+    let kept = window.update(cx, |s, window, cx| s.task_search.read(cx).text() == "a" && s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false);
+    check("Escape in a search field keeps its text and the keyboard goes to the list", kept);
+    key(cx, "escape");
+    send(cx, vec![]);
+    let cleared = window.update(cx, |s, window, cx| s.task_search.read(cx).text().is_empty() && s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false);
+    check("a second Escape, in the list, clears the search that filters it", cleared);
+    let _ = window.update(cx, |s, window, cx| {
+        let field = gpui::Focusable::focus_handle(s.task_search.read(cx), cx);
+        window.focus(&field, cx);
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    send(cx, vec![]);
+    check("Down in a search field goes to the list", window.update(cx, |s, window, cx| s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false));
+    // A page key puts the keyboard in that page's list; there Return goes into the row's panel,
+    // on its tabs, and Escape comes back to the list with the panel still open.
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
+    key(cx, "ctrl-4");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    check(
+        "a page key puts the keyboard in the page's list",
+        window.update(cx, |s, window, cx| s.page == Page::Review && s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false),
+    );
+    key(cx, "enter");
+    send(cx, vec![]);
+    let inside = window
+        .update(cx, |s, window, cx| {
+            let on_tabs = window.focused(cx).and_then(|at| crate::controls::strip_of(&at)).is_some_and(|(strip, i)| strip[i].kind == crate::controls::Strip::Tabs);
+            s.panel_now(window, cx) == crate::panels::Panel::Detail && on_tabs
+        })
+        .unwrap_or(false);
+    check("Return on a Review row puts the keyboard on the tabs of its panel", inside);
+    key(cx, "escape");
+    send(cx, vec![]);
+    check(
+        "Escape in a panel beside the list gives the keyboard back to the list",
+        window.update(cx, |s, window, cx| s.list_now(window, cx) == Some(crate::panels::List::Main)).unwrap_or(false),
+    );
+    let _ = window.update(cx, |s, window, cx| {
+        s.go(Page::Tasks, cx);
+        s.board_cursor = None;
+        window.blur(cx);
+    });
+    send(cx, vec![]);
+    key(cx, "down");
+    key(cx, "down");
+    key(cx, "right");
+    key(cx, "enter");
     let _ = window.update(cx, |s, window, cx| {
         s.close_task(cx);
         window.blur(cx);

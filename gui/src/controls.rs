@@ -264,6 +264,15 @@ pub fn strip_of(at: &gpui::FocusHandle) -> Option<(Vec<StripMember>, usize)> {
 }
 
 /// The member of a strip that Tab stops at: the chosen one, or the first when none is chosen.
+/// The tab bar inside a panel: its chosen tab, else its first.
+pub fn tabs_in(root: &gpui::FocusHandle, window: &gpui::Window) -> Option<gpui::FocusHandle> {
+    STRIP_MEMBERS.with_borrow(|members| {
+        let first = members.iter().find(|m| m.kind == Strip::Tabs && root.contains(&m.handle, window))?;
+        let strip: Vec<StripMember> = members.iter().filter(|m| m.strip == first.strip).cloned().collect();
+        Some(strip[strip_entry(&strip)].handle.clone())
+    })
+}
+
 pub fn strip_entry(strip: &[StripMember]) -> usize {
     strip.iter().position(|m| m.on).unwrap_or(0)
 }
