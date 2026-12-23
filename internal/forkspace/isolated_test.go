@@ -135,15 +135,25 @@ func TestIsolatedGenerationPersistsAndRecoversItsBoundary(t *testing.T) {
 	if isolated, err := IsolatedGeneration(repo, identity); err != nil || !isolated {
 		t.Fatalf("recovery downgraded isolation = %v, %v", isolated, err)
 	}
+	if private, err := PrivateProviderHomes(repo, identity); err != nil || !private {
+		t.Fatalf("recovered private homes = %v, %v", private, err)
+	}
 }
 
 func TestIsolatedRecoveryRefusesRewrittenMarkerContract(t *testing.T) {
-	for _, attack := range []string{"ordinary-mode", "creation-base"} {
+	for _, attack := range []string{"ordinary-mode", "creation-base", "shared-home"} {
 		t.Run(attack, func(t *testing.T) {
 			repo, ws, identity := isolatedFixture(t)
 			body := forkGenerationAnchorBody(identity.Name, identity.Generation)
+			if attack == "shared-home" {
+				base, err := IsolatedCreationBase(repo, identity)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = []byte(sharedHomeMarker + "\n" + identity.Name + "\n" + string(identity.Generation) + "\n" + base + "\n")
+			}
 			if attack == "creation-base" {
-				body = []byte("coop-fork-generation-v4-isolated\n" + identity.Name + "\n" + string(identity.Generation) + "\n" + strings.Repeat("a", 40) + "\n")
+				body = []byte(isolatedHomeMarker + "\n" + identity.Name + "\n" + string(identity.Generation) + "\n" + strings.Repeat("a", 40) + "\n")
 			}
 			if err := os.WriteFile(filepath.Join(ws, GenerationMarkerName), body, 0o600); err != nil {
 				t.Fatal(err)

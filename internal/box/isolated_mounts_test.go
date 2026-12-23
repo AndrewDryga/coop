@@ -155,7 +155,7 @@ func isolatedMountFixture(t *testing.T, repo string) (string, forkspace.Identity
 	return namedIsolatedMountFixture(t, repo, "safe")
 }
 
-func namedIsolatedMountFixture(t *testing.T, repo, name string) (string, forkspace.Identity) {
+func isolatedCloneFixture(t *testing.T, repo, name string) (string, string) {
 	t.Helper()
 	command, err := forkspace.GitCommand(context.Background(), repo, "rev-parse", "HEAD")
 	if err != nil {
@@ -165,10 +165,17 @@ func namedIsolatedMountFixture(t *testing.T, repo, name string) (string, forkspa
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := forkspace.SetupPinnedContext(context.Background(), repo, name, strings.TrimSpace(string(head)))
+	base := strings.TrimSpace(string(head))
+	ws, err := forkspace.SetupPinnedContext(t.Context(), repo, name, base)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return ws, base
+}
+
+func namedIsolatedMountFixture(t *testing.T, repo, name string) (string, forkspace.Identity) {
+	t.Helper()
+	ws, _ := isolatedCloneFixture(t, repo, name)
 	unlock, err := forkspace.LockState(repo, name)
 	if err != nil {
 		t.Fatal(err)

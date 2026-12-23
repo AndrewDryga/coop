@@ -20,10 +20,13 @@ import (
 )
 
 const (
-	forkGenerationVersion         = 3
-	forkGenerationIsolatedVersion = 4
-	forkGenerationLimit           = 4096
-	forkGenerationCount           = 4096
+	forkGenerationVersion           = 3
+	forkGenerationSharedHomeVersion = 4
+	forkGenerationIsolatedVersion   = 5
+	sharedHomeMarker                = "coop-fork-generation-v4-isolated"
+	isolatedHomeMarker              = "coop-fork-generation-v5-isolated"
+	forkGenerationLimit             = 4096
+	forkGenerationCount             = 4096
 	// GenerationMarkerName is the ignored workspace-side half of a fork's private hardlink
 	// identity. Destructive workspace maintenance must preserve it; validation still requires
 	// the matching private anchor and generation record.
@@ -44,7 +47,8 @@ type Identity struct {
 
 // generationRecord binds a fork's logical generation to one physical workspace. Version 3 names a
 // private hardlink anchor whose live inode is compared with the marker in the workspace on every
-// authoritative open; version 4 is the same for an isolated fork. Any other version is refused.
+// authoritative open. Version 4 isolated forks keep their original shared history. Version 5
+// isolated forks have their own provider homes so a name reused later starts clean.
 type generationRecord struct {
 	Version         int        `json:"version"`
 	Name            string     `json:"name"`
@@ -92,7 +96,11 @@ func generationAnchorName(record generationRecord) string {
 	if record.Isolated {
 		// Marker bytes are writable through the public hardlink. The private filename binds
 		// mode/base too, so missing-record recovery cannot authorize a rewritten contract.
-		return "generation-" + string(record.Generation) + "-isolated-" + record.CreationBase + ".anchor"
+		kind := "-isolated-"
+		if record.Version == forkGenerationIsolatedVersion {
+			kind = "-isolated-v5-"
+		}
+		return "generation-" + string(record.Generation) + kind + record.CreationBase + ".anchor"
 	}
 	return forkGenerationAnchorName(record.Generation)
 }
@@ -129,7 +137,11 @@ func requireOneDisk(repo, name string) error {
 func forkGenerationBinding(repo string, record generationRecord, state *os.Root) fsidentity.Binding {
 	body := forkGenerationAnchorBody(record.Name, record.Generation)
 	if record.Isolated {
-		body = []byte("coop-fork-generation-v4-isolated\n" + record.Name + "\n" + string(record.Generation) + "\n" + record.CreationBase + "\n")
+		marker := sharedHomeMarker
+		if record.Version == forkGenerationIsolatedVersion {
+			marker = isolatedHomeMarker
+		}
+		body = []byte(marker + "\n" + record.Name + "\n" + string(record.Generation) + "\n" + record.CreationBase + "\n")
 	}
 	return fsidentity.Binding{
 		RootPath: Workspace(repo, record.Name), MarkerName: GenerationMarkerName,
@@ -143,14 +155,14 @@ func validateGenerationRecord(record generationRecord, name string) error {
 		record.CreatedAt.IsZero() {
 		return errors.New("invalid fork generation record")
 	}
-	if record.Isolated != (record.Version == forkGenerationIsolatedVersion) {
+	if record.Isolated != (record.Version == forkGenerationIsolatedVersion || record.Version == forkGenerationSharedHomeVersion) {
 		return errors.New("fork isolation does not match its authority version")
 	}
 	if record.Isolated && !ValidObjectID(record.CreationBase) || !record.Isolated && record.CreationBase != "" {
 		return errors.New("fork creation base does not match its isolation authority")
 	}
 	switch record.Version {
-	case forkGenerationVersion, forkGenerationIsolatedVersion:
+	case forkGenerationVersion, forkGenerationSharedHomeVersion, forkGenerationIsolatedVersion:
 		if record.WorkspaceAnchor != generationAnchorName(record) {
 			return errors.New("invalid anchored fork generation record")
 		}
@@ -173,8 +185,8 @@ func readGenerationRecord(repo, name string) (generationRecord, error) {
 	var header struct {
 		Version int `json:"version"`
 	}
-	if json.Unmarshal(data, &header) == nil && header.Version != forkGenerationVersion && header.Version != forkGenerationIsolatedVersion {
-		return generationRecord{}, fmt.Errorf("fork generation record %s is version %d; this co:op reads version %d or %d", path, header.Version, forkGenerationVersion, forkGenerationIsolatedVersion)
+	if json.Unmarshal(data, &header) == nil && header.Version != forkGenerationVersion && header.Version != forkGenerationSharedHomeVersion && header.Version != forkGenerationIsolatedVersion {
+		return generationRecord{}, fmt.Errorf("fork generation record %s is version %d; this co:op reads versions %d, %d or %d", path, header.Version, forkGenerationVersion, forkGenerationSharedHomeVersion, forkGenerationIsolatedVersion)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -210,14 +222,26 @@ func ReadGeneration(repo, name string) (Identity, bool, error) {
 
 // IsolatedGeneration reads the host-owned execution boundary, never workspace configuration.
 func IsolatedGeneration(repo string, identity Identity) (bool, error) {
+	record, err := matchingGeneration(repo, identity)
+	return record.Isolated, err
+}
+
+// PrivateProviderHomes is fixed when a fork is created. Reopening older isolated forks keeps
+// their existing conversations available until they can be migrated independently.
+func PrivateProviderHomes(repo string, identity Identity) (bool, error) {
+	record, err := matchingGeneration(repo, identity)
+	return record.Version == forkGenerationIsolatedVersion, err
+}
+
+func matchingGeneration(repo string, identity Identity) (generationRecord, error) {
 	record, err := readGenerationRecord(repo, identity.Name)
 	if err != nil {
-		return false, err
+		return generationRecord{}, err
 	}
 	if record.Generation != identity.Generation {
-		return false, errors.New("fork generation changed")
+		return generationRecord{}, errors.New("fork generation changed")
 	}
-	return record.Isolated, nil
+	return record, nil
 }
 
 // IsolatedCreationBase is the immutable source boundary before the first publication.
@@ -509,14 +533,17 @@ func recoverUnrecordedGeneration(repo, name string, state *os.Root) (Identity, b
 	lines := strings.Split(string(body), "\n")
 	if len(lines) < 4 || lines[1] != name || !ValidGeneration(Generation(lines[2])) ||
 		!(lines[0] == "coop-fork-generation-v3" && len(lines) == 4 && lines[3] == "" ||
-			lines[0] == "coop-fork-generation-v4-isolated" && len(lines) == 5 && ValidObjectID(lines[3]) && lines[4] == "") {
+			(lines[0] == sharedHomeMarker || lines[0] == isolatedHomeMarker) && len(lines) == 5 && ValidObjectID(lines[3]) && lines[4] == "") {
 		return Identity{}, false, errors.New("reserved fork identity marker exists without a valid generation record")
 	}
 	generation := Generation(lines[2])
 	record := generationRecord{Version: forkGenerationVersion, Name: name, Generation: generation,
 		CreatedAt: time.Now().UTC()}
-	if lines[0] == "coop-fork-generation-v4-isolated" {
+	if lines[0] == sharedHomeMarker || lines[0] == isolatedHomeMarker {
 		record.Version, record.Isolated = forkGenerationIsolatedVersion, true
+		if lines[0] == sharedHomeMarker {
+			record.Version = forkGenerationSharedHomeVersion
+		}
 		record.CreationBase = lines[3]
 	}
 	record.WorkspaceAnchor = generationAnchorName(record)

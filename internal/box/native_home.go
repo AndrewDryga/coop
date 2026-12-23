@@ -11,17 +11,27 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
 )
 
 // Ownership is outside the mounted home. A writable native index or settings file
 // cannot change which repository/account the host will select on the next launch.
 type nativeHomeOwner struct {
-	Version  int    `json:"version"`
-	Provider string `json:"provider"`
-	Account  string `json:"account,omitempty"`
-	Project  string `json:"project"`
-	ACP      bool   `json:"acp"`
+	Version    int                  `json:"version"`
+	Provider   string               `json:"provider"`
+	Account    string               `json:"account,omitempty"`
+	Project    string               `json:"project"`
+	Generation forkspace.Generation `json:"generation,omitempty"`
+	ACP        bool                 `json:"acp"`
+}
+
+func (d historyDomain) owner(provider, account string, acp bool) nativeHomeOwner {
+	version := 1
+	if d.generation != "" {
+		version = 2
+	}
+	return nativeHomeOwner{Version: version, Provider: provider, Account: account, Project: d.project, Generation: d.generation, ACP: acp}
 }
 
 // PrepareNativeHome selects the complete native state domain before both host
@@ -78,10 +88,11 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 	if cfg == nil || !accountNameValid(provider) {
 		return "", errors.New("invalid native home selection")
 	}
-	key, project, err := HistoryKey(repo)
+	domain, err := resolveHistory(repo)
 	if err != nil {
 		return "", err
 	}
+	key := domain.key()
 	parts := []string{provider, "acp-homes", key}
 	if acp {
 		account = ""
@@ -101,7 +112,7 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 		return "", fmt.Errorf("lock native home custody: %w", err)
 	}
 	defer lock.Close()
-	want := nativeHomeOwner{Version: 1, Provider: provider, Account: account, Project: project, ACP: acp}
+	want := domain.owner(provider, account, acp)
 	home := filepath.Join(root.path, "home")
 	var owner nativeHomeOwner
 	published, err := config.ReadRecord(filepath.Join(root.path, "owner.json"), &owner)

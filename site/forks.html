@@ -356,6 +356,13 @@ none of your repo&#39;s later commits into the fork, even when a merge conflicts
 <p>The fork has no Git remote, so a <code>git fetch</code> in it can&#39;t reach your repo, and its <code>origin/*</code>
 branches stay as they were at creation. co:op also prevents the box from mounting your checkout or
 its Git storage, including through another path, a service or a volume that co:op inspects.</p>
+<p>New isolated forks also get their own agent settings and conversation history. Reopening the
+fork keeps that history, including editor conversations when you switch accounts. Reusing a
+fork name starts with fresh storage. Your existing sign-ins still work.</p>
+<p>Older isolated forks keep sharing the project&#39;s agent folders so you can resume their
+conversations. If you need separate agent settings, create a new isolated fork under another
+name. You can keep the old fork for its history. Earlier versions of co:op cannot open new
+isolated forks.</p>
 <p>A fork stays isolated when you reopen it, run a loop in it or connect an editor session to it. You
 can&#39;t convert an existing ordinary fork, so create a new isolated one. <code>coop fork ls</code> marks an
 isolated fork with <code>Isolated: yes</code>, and <code>coop fork ls --json</code> has an <code>isolated</code> field for every

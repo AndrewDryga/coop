@@ -3,7 +3,7 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
@@ -283,7 +283,10 @@ to a process or a container, or prints, it is supervision.
 - The host-owned `<name>.generation.json` binds name and generation to a private two-link anchor
   ([[identity-fences-compare-the-inode]]). Workers, runtime labels, executions, assignments,
   candidates and cleanup all carry that exact identity, so `--fresh` cannot rebind a stale
-  namesake. Generation publication is crash-replayable: a session-create retry adopts a published
+  namesake. Version 3 remains an ordinary fork. Versions 4 and 5 both identify isolated
+  forks. Version 5 binds a separate provider home to the generation. The private anchor
+  filename and the marker distinguish both formats during recovery. Version 4 keeps the
+  existing shared history. Generation publication is crash-replayable: a session-create retry adopts a published
   record with its anchor and workspace. Reservation rollback retires the generation before deleting the workspace.
 - Workspace creation is all-or-nothing before generation authority exists: `SetupContext` keeps the
   clone only once `HEAD` is on the requested branch, Git identity and signing settings have
@@ -454,6 +457,8 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+
+- 2026-12-23 — bound the provider home choice to both halves of an isolated fork identity.
 - 2026-12-20 — body text describes the records folder threat, the worker without a note, the
   unread start reservations and lock files that outlive their fork without naming older builds.
   Verified against internal/forkspace/state.go, gone_records.go and lock_sweep.go.

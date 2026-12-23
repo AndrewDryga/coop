@@ -2300,7 +2300,7 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 		return nil, configErr
 	}
 	privateCfg.ConfigDir = privateRoot
-	nativeHome, err := box.PrepareNativeHome(ctx, privateCfg, target.Provider, target.Account(), bound.Repository, true)
+	nativeHome, err := box.PrepareNativeHome(ctx, privateCfg, target.Provider, target.Account(), bound.Workspace, true)
 	if err != nil {
 		return nil, acpFailure(sessionACPProcessError, "session native home identity is invalid")
 	}

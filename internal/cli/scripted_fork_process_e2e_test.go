@@ -32,6 +32,28 @@ import (
 func TestProviderScriptedForkSessionProcess(t *testing.T) {
 	suite := newDirectProcessSuite(t)
 
+	t.Run("isolated fork resumes in its private home", func(t *testing.T) {
+		resetForkProcessRepo(t, suite)
+		const name, provider, account = "private-home", "claude", "personal"
+		const model, effort = "fork-model-claude", "high"
+		ws := forkspace.Workspace(suite.layout.Repo, name)
+		target := forkProcessTarget(provider, model, effort, account)
+		result, trace := runForkProcess(t, suite, []string{name, target, "--isolated"}, provider)
+		assertForkProcessSuccess(t, result, provider)
+		id := forkctl.ReadForkSession(ws, provider, account)
+		if id == "" {
+			t.Fatal("no session saved for isolated fork")
+		}
+		assertForkProcessContract(t, suite, trace, ws, provider, account, forkStartArgv(provider, model, effort, id), model, effort)
+		if processNativeHome(t, suite.layout, provider, account, ws) == processNativeHome(t, suite.layout, provider, account, suite.layout.Repo) {
+			t.Fatal("isolated session uses the parent home")
+		}
+		writeForkProviderSession(t, suite, provider, account, ws, id, "cli", time.Now())
+		result, trace = runForkProcess(t, suite, []string{name}, provider)
+		assertForkProcessSuccess(t, result, provider)
+		assertForkProcessContract(t, suite, trace, ws, provider, account, forkResumeArgv(provider, model, effort, id), model, effort)
+	})
+
 	t.Run("fresh resume new and remembered provider", func(t *testing.T) {
 		resetForkProcessRepo(t, suite)
 		name, provider, account := "session-life", "claude", "personal"

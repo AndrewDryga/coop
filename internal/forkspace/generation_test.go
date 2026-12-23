@@ -158,7 +158,7 @@ func TestForkGenerationDoesNotPersistReusableAllocatorIdentity(t *testing.T) {
 // A generation record of another version is refused, never read as no generation, and left as it
 // is; every read reports the same refusal.
 func TestForkGenerationRecordOfAnotherVersionIsRefused(t *testing.T) {
-	for _, version := range []int{2, 5} {
+	for _, version := range []int{2, 6} {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			repo := committedSetupRepo(t)
 			if _, err := Setup(repo, "old"); err != nil {
@@ -174,7 +174,7 @@ func TestForkGenerationRecordOfAnotherVersionIsRefused(t *testing.T) {
 			}
 			check := func(what string, err error) {
 				t.Helper()
-				want := fmt.Sprintf("%s is version %d; this co:op reads version 3 or 4", GenerationPath(repo, "old"), version)
+				want := fmt.Sprintf("%s is version %d; this co:op reads versions 3, 4 or 5", GenerationPath(repo, "old"), version)
 				if err == nil || !strings.Contains(err.Error(), want) {
 					t.Fatalf("%s = %v; want %q", what, err, want)
 				}

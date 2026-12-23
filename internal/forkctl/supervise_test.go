@@ -1811,7 +1811,7 @@ func TestForkStopRefusesAGenerationRecordOfAnotherVersion(t *testing.T) {
 		}},
 	}
 	code, err := c.ForkStop([]string{"perf"})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads version 3 or 4") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads versions 3, 4 or 5") {
 		t.Fatalf("ForkStop = (%d, %v); want a refusal naming the record's version", code, err)
 	}
 	if got, readErr := os.ReadFile(forkspace.GenerationPath(repo, "perf")); readErr != nil || string(got) != record {

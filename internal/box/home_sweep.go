@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -134,12 +135,25 @@ func homeGone(home goneHome, now time.Time) bool {
 	if err != nil || !ok {
 		return false
 	}
-	want := nativeHomeOwner{Version: 1, Provider: home.provider, Account: home.account, Project: owner.Project, ACP: home.acp}
-	if owner != want || !filepath.IsAbs(owner.Project) || filepath.Clean(owner.Project) != owner.Project ||
-		historyKeyOf(owner.Project) != home.key {
+	domain := historyDomain{project: owner.Project, generation: owner.Generation}
+	if owner != domain.owner(home.provider, home.account, home.acp) || !filepath.IsAbs(owner.Project) ||
+		filepath.Clean(owner.Project) != owner.Project || domain.key() != home.key ||
+		owner.Generation != "" && !forkspace.ValidGeneration(owner.Generation) {
 		return false
 	}
-	if _, err := os.Lstat(owner.Project); !errors.Is(err, fs.ErrNotExist) || onDetachedVolume(owner.Project) {
+	info, err := os.Lstat(owner.Project)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if onDetachedVolume(owner.Project) {
+			return false
+		}
+	case err == nil && info.IsDir() && owner.Generation != "":
+		// A reused name is proof of retirement only with a different, validated binding.
+		_, current, err := forkspace.ResolveProjectBinding(owner.Project)
+		if err != nil || current == nil || current.Generation == owner.Generation {
+			return false
+		}
+	default:
 		return false
 	}
 	// Every launch sets owner.json's time (prepareNativeHome); a box can only make home's newer.

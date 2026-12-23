@@ -40,21 +40,62 @@ func NativeHomePath(cfg *config.Config, provider, account, repo string, acp bool
 	return filepath.Join(cfg.ConfigDir, provider, "native-homes", account, key, "home"), nil
 }
 
-// HistoryKey names a repository's complete native state domain. A validated
-// fork binding joins its project; path spelling alone never establishes it.
+// HistoryKey names the same state for resume, launch and editor thread bindings.
 func HistoryKey(repo string) (key, project string, err error) {
-	if repo == "" || !filepath.IsAbs(repo) {
-		return "", "", fmt.Errorf("session history needs an absolute repository path, got %q", repo)
-	}
-	project, _, err = forkspace.ResolveProjectBinding(repo)
+	domain, err := resolveHistory(repo)
 	if err != nil {
 		return "", "", err
 	}
-	canonical, err := filepath.EvalSymlinks(project)
-	if err != nil {
-		return "", "", fmt.Errorf("resolve the repository for its session history: %w", err)
+	return domain.key(), domain.project, nil
+}
+
+type historyDomain struct {
+	project    string
+	generation forkspace.Generation
+}
+
+func (d historyDomain) key() string {
+	if d.generation == "" {
+		return historyKeyOf(d.project)
 	}
-	return historyKeyOf(canonical), canonical, nil
+	// A fork name can be reused. Include the exact generation and workspace, and keep
+	// the key short even when the fork name is near the filesystem's name limit.
+	sum := sha256.Sum256([]byte(d.project + "\x00" + string(d.generation)))
+	return "isolated-" + hex.EncodeToString(sum[:16])
+}
+
+func resolveHistory(repo string) (historyDomain, error) {
+	if repo == "" || !filepath.IsAbs(repo) {
+		return historyDomain{}, fmt.Errorf("session history needs an absolute repository path, got %q", repo)
+	}
+	canonical, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return historyDomain{}, fmt.Errorf("resolve the repository for its session history: %w", err)
+	}
+	// Check a named binding before following any alias, so a replaced workspace still
+	// fails validation. Resolve aliases of a fork to its own domain as well.
+	project, identity, err := forkspace.ResolveProjectBinding(repo)
+	if err == nil && identity == nil && canonical != repo {
+		project, identity, err = forkspace.ResolveProjectBinding(canonical)
+	}
+	if err != nil {
+		return historyDomain{}, err
+	}
+	if identity == nil {
+		return historyDomain{project: canonical}, nil
+	}
+	private, err := forkspace.PrivateProviderHomes(project, *identity)
+	if err != nil {
+		return historyDomain{}, err
+	}
+	if private {
+		return historyDomain{project: canonical, generation: identity.Generation}, nil
+	}
+	parent, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		return historyDomain{}, fmt.Errorf("resolve the project for its session history: %w", err)
+	}
+	return historyDomain{project: parent}, nil
 }
 
 // historyKeyOf is the key of a project already resolved to its real path.
