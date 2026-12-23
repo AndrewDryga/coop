@@ -119,6 +119,28 @@ impl Snapshot {
         out
     }
 
+    /// Each staged rename as the place of its new path in `files`, with the place of the path it
+    /// left. The list shows the pair as one row; Git still takes each path alone.
+    pub fn rename_pairs(&self) -> HashMap<usize, usize> {
+        let renames = self.staged_renames();
+        if renames.is_empty() {
+            return HashMap::new();
+        }
+        let at: HashMap<&str, usize> = self.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();
+        renames
+            .iter()
+            .filter_map(|(to, moved)| match moved {
+                Moved::From(from) => Some((*at.get(to.as_str())?, *at.get(from.as_str())?)),
+                Moved::To(_) => None,
+            })
+            .collect()
+    }
+
+    /// How many changed files a person counts: a staged rename is one, as `git status` lists it.
+    pub fn changed(&self) -> usize {
+        self.files.len() - self.rename_pairs().len()
+    }
+
     /// For a picture: `from` deleted and staged again as `to`, as `git mv` leaves them.
     pub fn simulate_rename(&mut self, from: &str, to: &str) {
         let id = "8f3c0e6b2d1a4c5e9b7f0a1d2c3e4f5a6b7c8d9e";

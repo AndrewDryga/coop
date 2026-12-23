@@ -54,8 +54,9 @@ impl Highlights {
 }
 
 impl Review {
+    /// The highlighted rows' files: a renamed row gives both of its paths.
     pub(super) fn highlighted_files(&self) -> Selection {
-        self.highlights.files.iter().map(|&i| (i, Pick::File)).collect()
+        self.with_old_paths(self.highlights.files.iter().map(|&i| (i, Pick::File)).collect())
     }
 
     /// The files the open discard question names, only while they are still exactly the
@@ -81,10 +82,15 @@ impl Shell {
         if self.checkout_writing || r.loading || !r.snapshot.files[i].selectable() {
             return;
         }
-        if r.feed.fully_staged(i, r.checked.get(&i)) {
+        // A renamed row takes the path it left too, so a commit never holds half a rename by accident.
+        let pairs = r.snapshot.rename_pairs();
+        let old = pairs.get(&i).copied();
+        if r.row_staged(i, &pairs) == (true, false) {
             r.checked.remove(&i);
+            old.map(|o| r.checked.remove(&o));
         } else {
             r.checked.insert(i, Pick::File);
+            old.map(|o| r.checked.insert(o, Pick::File));
         }
         r.selection_changed(cx);
         cx.notify();
@@ -187,15 +193,24 @@ pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx
     let position = *position;
     let named = r.discard_named().cloned();
     let targets = named.clone().unwrap_or_else(|| r.highlighted_files());
-    let (&first, _) = targets.first_key_value()?;
-    let count = targets.len();
+    // A renamed row holds two paths and reads as one file: the count and the words go by rows.
+    let pairs = r.snapshot.rename_pairs();
+    let left: BTreeSet<usize> = pairs.values().copied().collect();
+    let rows: Vec<usize> = targets.keys().copied().filter(|i| !left.contains(i)).collect();
+    let &first = rows.first()?;
+    let count = rows.len();
+    let renamed = (count == 1).then(|| pairs.get(&first).copied()).flatten();
     let ticket = r.snapshot.clone();
     let mut card = crate::pieces::menu_card(MENU, if named.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
     if named.is_some() {
         // The shared question: Cancel takes the keyboard, so Return keeps the files.
-        let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();
+        let new = rows.iter().filter(|&&i| ticket.files[i].is_new() && !pairs.contains_key(&i)).count();
         let path = &ticket.files[first].path;
-        let title = discard_question(count, new, path.rsplit('/').next().unwrap_or(path));
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let title = match renamed {
+            Some(_) => format!("Discard the rename to {}?", crate::model::path_line(name)),
+            None => discard_question(count, new, name),
+        };
         let detail = div()
             .when(count == 1 && path.contains('/'), |d| d.child(div().min_w_0().clipped_path(crate::model::path_line(path))))
             .child(if count == 1 { "You can restore it from Discarded changes." } else { "You can restore them from Discarded changes." });
@@ -231,7 +246,9 @@ pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx
         let all = targets.keys().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
         let verb = if all { "Unstage" } else { "Stage" };
         let what = if count == 1 { "file".to_owned() } else { format!("{count} files") };
-        let discard = if count == 1 && ticket.files[first].is_new() {
+        let discard = if renamed.is_some() {
+            "Discard rename…".to_owned()
+        } else if count == 1 && ticket.files[first].is_new() {
             "Discard new file…".to_owned()
         } else if count == 1 {
             "Discard changes…".to_owned()
@@ -255,6 +272,29 @@ pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx
                     cx.notify();
                 }
             })))
+            // One path of a rename alone, for the commit that needs it: the row's box takes both.
+            .when_some(renamed, |card, old| {
+                let only = |id: &'static str, label: String, keep: usize, drop: usize, cx: &mut Context<Shell>| {
+                    let (check, selected) = (ticket.clone(), targets.clone());
+                    menu_row(id, None, label, None, false).on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.shut_run_menu(cx);
+                        if let Some(r) = shell.checkout.as_mut().filter(|r| {
+                            !shell.checkout_writing && !r.loading && Arc::ptr_eq(&r.snapshot, &check) && r.highlighted_files() == selected
+                        }) {
+                            r.checked.remove(&drop);
+                            r.checked.insert(keep, Pick::File);
+                            r.selection_changed(cx);
+                            cx.notify();
+                        }
+                    }))
+                };
+                let short = |i: usize| {
+                    let path = ticket.files[i].shown();
+                    crate::model::path_line(path.rsplit('/').next().unwrap_or(path))
+                };
+                card.child(only("stage-new-path", format!("Stage only the new file {}", short(first)), first, old, cx))
+                    .child(only("stage-old-path", format!("Stage only the removal of {}", short(old)), old, first, cx))
+            })
             .child(menu_row("discard-file", None, discard, None, false).text_color(theme::danger()).on_click(cx.listener(
                 move |shell, _, _, cx| {
                     if let Some(r) =

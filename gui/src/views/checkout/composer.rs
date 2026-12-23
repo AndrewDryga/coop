@@ -127,7 +127,14 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         "Stage files or hunks".into()
     } else {
         // Not "staged": Git's index is left as it is, and may hold other files.
-        format!("{} in this commit", summary(&r.checked))
+        // A rename with both of its paths in the commit counts as one file, as its row does.
+        let mut counted = r.checked.clone();
+        for (new, old) in r.snapshot.rename_pairs() {
+            if counted.contains_key(&new) {
+                counted.remove(&old);
+            }
+        }
+        format!("{} in this commit", summary(&counted))
     };
     let held = if r.checked.is_empty() {
         Some("Stage files or hunks to generate a commit message.")

@@ -1299,8 +1299,12 @@ fn a_staged_rename_pairs_its_two_rows_for_display() {
     assert_eq!(renames.get("-new name"), Some(&checkout::Moved::From("old name".into())));
     assert_eq!(renames.get("old name"), Some(&checkout::Moved::To("-new name".into())));
     assert_eq!(renames.len(), 2, "{renames:?}");
-    // Commit only the new name: the old one stays a staged deletion, and the pair stays with it.
+    // The list shows the pair as one row, so it counts one file fewer than the paths.
     let new = data.files.iter().position(|f| f.path == "-new name").unwrap();
+    let old = data.files.iter().position(|f| f.path == "old name").unwrap();
+    assert_eq!(data.rename_pairs(), std::collections::HashMap::from([(new, old)]));
+    assert_eq!(data.changed(), data.files.len() - 1);
+    // Commit only the new name: the old one stays a staged deletion, and the pair stays with it.
     checkout::apply_selection(dir, &data, &[new], Some("add the new name")).unwrap();
     assert_eq!(s.ok(&repo, &["show", "--name-status", "--format=", "HEAD"]), "A\t-new name");
     let data = checkout::inspect(dir).unwrap();

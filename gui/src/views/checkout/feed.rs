@@ -632,8 +632,14 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
     let Some(&i) = r.feed.files.get(p) else { return div().into_any_element() };
     let file = &r.snapshot.files[i];
     let slot = &r.feed.slots[i];
-    let pick = r.checked.get(&i);
-    let full = r.feed.fully_staged(i, pick);
+    // A renamed file's heading names both paths, and its box goes by both, as its row does.
+    let pairs = r.snapshot.rename_pairs();
+    let (any, partial) = r.row_staged(i, &pairs);
+    let (pick, full) = (any.then_some(()), any && !partial);
+    let shown = match pairs.get(&i).and_then(|&o| r.snapshot.files.get(o)) {
+        Some(old) => format!("{} → {}", crate::model::path_line(old.shown()), crate::model::path_line(file.shown())),
+        None => crate::model::path_line(file.shown()).to_string(),
+    };
     let enabled = file.selectable() && !r.loading && !shell.checkout_writing;
     let stats = r.snapshot.stats.get(&file.path).copied().or_else(|| slot.preview.as_ref().map(|p| (p.diff.added, p.diff.removed)));
     let ticket = r.snapshot.clone();
@@ -647,7 +653,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
             }
         }))
         .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-        .child(div().min_w_0().flex_1().font_family(MONO).type_base().clipped_path(crate::model::path_line(file.shown())))
+        .child(div().min_w_0().flex_1().font_family(MONO).type_base().clipped_path(shown))
         .when(r.feed.hidden(i), |d| d.child(review::hidden_mark(("checkout-hidden", i))))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
         .when(file.selectable(), |d| {

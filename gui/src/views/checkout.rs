@@ -170,10 +170,33 @@ impl Review {
         self.feed.redisplay(self.visible(&q));
     }
 
+    // A staged rename is one row, at its new path: the path it left has no row of its own, and
+    // the filter finds the row by either name.
     fn visible(&self, q: &str) -> Vec<usize> {
+        let pairs = self.snapshot.rename_pairs();
+        let old: BTreeSet<usize> = pairs.values().copied().collect();
+        let named = |i: usize| self.snapshot.files[i].shown().to_lowercase().contains(q);
         (0..self.snapshot.files.len())
-            .filter(|&i| !self.discarding.contains(&i) && (q.is_empty() || self.snapshot.files[i].shown().to_lowercase().contains(q)))
+            .filter(|i| !old.contains(i))
+            .filter(|&i| !self.discarding.contains(&i) && (q.is_empty() || named(i) || pairs.get(&i).is_some_and(|&o| named(o))))
             .collect()
+    }
+
+    /// Whether row `i` is in the commit, and whether only a part of it is: some hunks, or one
+    /// path of a rename.
+    fn row_staged(&self, i: usize, pairs: &HashMap<usize, usize>) -> (bool, bool) {
+        let old = pairs.get(&i).copied();
+        let any = self.checked.contains_key(&i) || old.is_some_and(|o| self.checked.contains_key(&o));
+        let full = self.feed.fully_staged(i, self.checked.get(&i)) && old.is_none_or(|o| self.checked.contains_key(&o));
+        (any, any && !full)
+    }
+
+    /// `rows` with the path each renamed row left, so an action on the row takes both paths.
+    fn with_old_paths(&self, mut rows: Selection) -> Selection {
+        let pairs = self.snapshot.rename_pairs();
+        let old: Vec<usize> = rows.iter().filter(|(_, p)| matches!(p, Pick::File)).filter_map(|(i, _)| pairs.get(i).copied()).collect();
+        rows.extend(old.into_iter().map(|o| (o, Pick::File)));
+        rows
     }
 }
 
@@ -384,7 +407,7 @@ impl Shell {
     fn update_checkout(&mut self, parent: bool, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let slot = if parent { &mut self.parent_watch } else { &mut self.checkout_watch };
         let Some(watch) = slot else { return };
-        watch.count = Some(result.as_ref().map(|data| data.files.len()).map_err(|_| ()));
+        watch.count = Some(result.as_ref().map(|data| data.changed()).map_err(|_| ()));
         if watch.fork.is_none()
             && let Ok(data) = &result
         {
@@ -867,9 +890,10 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let unfiltered = r.filter.read(cx).content.trim().is_empty();
     // On scroll, reuse the feed's filter. Materialize a bulk selection only on click.
     let rows = r.feed.files();
+    let pairs = r.snapshot.rename_pairs();
     let mut selectable = rows.iter().copied().filter(|&i| r.snapshot.files[i].selectable()).peekable();
     let any = selectable.peek().is_some();
-    let all = any && selectable.all(|i| r.feed.fully_staged(i, r.checked.get(&i)));
+    let all = any && selectable.all(|i| r.row_staged(i, &pairs) == (true, false));
     let ticket = r.snapshot.clone();
     let mut list = div()
         .w(px(310.))
@@ -920,13 +944,14 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                     return;
                                 }
                                 if let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && Arc::ptr_eq(&r.snapshot, &ticket)) {
-                                    let selectable: BTreeSet<_> =
-                                        r.feed.files().iter().copied().filter(|&i| r.snapshot.files[i].selectable()).collect();
+                                    let rows: Selection =
+                                        r.feed.files().iter().copied().filter(|&i| r.snapshot.files[i].selectable()).map(|i| (i, Pick::File)).collect();
+                                    let selectable = r.with_old_paths(rows);
                                     r.selection_changed(cx);
                                     if all {
-                                        r.checked.retain(|i, _| !selectable.contains(i));
+                                        r.checked.retain(|i, _| !selectable.contains_key(i));
                                     } else {
-                                        r.checked.extend(selectable.iter().map(|&i| (i, Pick::File)));
+                                        r.checked.extend(selectable);
                                     }
                                     cx.notify();
                                 }
@@ -950,13 +975,20 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
             cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                 let Some(r) = &this.checkout else { return Vec::new() };
                 let current = r.feed.current_file();
-                let renames = r.snapshot.staged_renames();
+                let pairs = r.snapshot.rename_pairs();
                 range
                     .filter_map(|n| {
                         let &i = r.feed.files().get(n)?;
                         let f = r.snapshot.files.get(i)?;
-                        let checked = r.checked.contains_key(&i);
-                        let partial = checked && !r.feed.fully_staged(i, r.checked.get(&i));
+                        let (checked, partial) = r.row_staged(i, &pairs);
+                        // The path it left, by its name alone when the folder is the same.
+                        let renamed_from = pairs.get(&i).and_then(|&o| r.snapshot.files.get(o)).map(|o| {
+                            let old = o.shown();
+                            match (old.rsplit_once('/'), f.shown().rsplit_once('/')) {
+                                (Some((dir, name)), Some((same, _))) if dir == same => name,
+                                _ => old,
+                            }
+                        });
                         let stats = matches!(f.status.as_str(), " M" | "M " | "MM")
                             .then(|| r.snapshot.stats.get(&f.path))
                             .flatten()
@@ -972,6 +1004,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                         let (state, color) = match f.status.trim() {
                             _ if f.folder.is_some() => ("New folder", theme::success()),
                             _ if !f.selectable() => ("Read only", theme::muted()),
+                            _ if renamed_from.is_some() => ("Renamed", theme::body()),
                             "??" => ("New", theme::success()),
                             "A" | "AM" => ("Added", theme::success()),
                             "D" | "MD" => ("Deleted", theme::danger()),
@@ -1041,24 +1074,18 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                         .text_color(if active { theme::text() } else { theme::body() })
                                                         .clipped_as(path_line(name), path_line(shown)),
                                                 )
-                                                // A staged rename names its other half in place of the folder,
+                                                // A staged rename names the path it left in place of the folder,
                                                 // which the name shows on hover.
-                                                .map(|d| match renames.get(&f.path) {
-                                                    Some(moved) => {
-                                                        let (said, other) = match moved {
-                                                            checkout::Moved::From(path) => ("Renamed from", path),
-                                                            checkout::Moved::To(path) => ("Renamed to", path),
-                                                        };
-                                                        d.child(
-                                                            div()
-                                                                .flex()
-                                                                .gap(px(theme::SPACE_4))
-                                                                .text_color(theme::muted())
-                                                                .type_xs()
-                                                                .child(div().flex_none().child(said))
-                                                                .child(div().min_w_0().clipped_path(path_line(other))),
-                                                        )
-                                                    }
+                                                .map(|d| match renamed_from {
+                                                    Some(other) => d.child(
+                                                        div()
+                                                            .flex()
+                                                            .gap(px(theme::SPACE_4))
+                                                            .text_color(theme::muted())
+                                                            .type_xs()
+                                                            .child(div().flex_none().child("from"))
+                                                            .child(div().min_w_0().clipped_path(path_line(other))),
+                                                    ),
                                                     None if !parent.is_empty() => d.child(
                                                         div()
                                                             .text_color(theme::muted())
