@@ -262,7 +262,7 @@ func TestOrphanControllers(t *testing.T) {
 	all := append(slices.Clone(controllers), box)
 	exists := func(path string) bool { return strings.HasPrefix(path, live) || !gone(path) && false }
 	got := orphanControllers(controllers, all, exists)
-	if !slices.Equal(got, []string{"orphan"}) {
+	if !slices.Equal(got, []orphanController{{ID: "orphan", State: dead + "/filesystem-controllers/coop-fs-controller-a-1"}}) {
 		t.Errorf("orphans = %q, want only the one nothing uses", got)
 	}
 }

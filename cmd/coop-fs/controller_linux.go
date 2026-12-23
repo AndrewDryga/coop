@@ -100,6 +100,10 @@ func sharedCommand(args []string) (bool, error) {
 		}
 		return true, retireKernel(slice, args...)
 	}
+	// A controller whose host state folder is gone: no receipt names its pins (see abandon_pins).
+	if len(args) == 2 && args[0] == "abandon-pins" && fsfilter.ValidController(args[1]) {
+		return true, retireKernel(fsfilter.ControllerSlice(args[1]), args...)
+	}
 	if len(args) == 3 && (args[0] == "release-run" || args[0] == "retire-run") {
 		var birth fsfilter.RunBirth
 		var controller fsfilter.ControllerReady

@@ -518,6 +518,11 @@ func referencedControllers() (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	return referencedControllersIn(state)
+}
+
+// referencedControllersIn is referencedControllers for the admission records in state.
+func referencedControllersIn(state string) (map[string]bool, error) {
 	entries, err := os.ReadDir(state)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -697,12 +702,15 @@ func privateFilesystemControllerState(state string, roots []string) error {
 
 const controllerStateFolder = "/filesystem-controllers/coop-fs-controller-"
 
+// orphanController is a controller container orphanControllers picked and the state folder it binds.
+type orphanController struct{ ID, State string }
+
 // orphanControllers picks the filesystem controllers a killed process left: each binds its own state
 // folder, and when that folder is gone nothing can lease or stop the controller again. One is chosen
 // only when no other container binds anything under the same state root, so a box still enforced by
 // it keeps it. A controller bound to an existing folder is never chosen.
-func orphanControllers(controllers, all []ContainerBindsView, exists func(string) bool) []string {
-	var orphans []string
+func orphanControllers(controllers, all []ContainerBindsView, exists func(string) bool) []orphanController {
+	var orphans []orphanController
 	for _, c := range controllers {
 		state := ""
 		for _, bind := range c.Binds {
@@ -726,7 +734,7 @@ func orphanControllers(controllers, all []ContainerBindsView, exists func(string
 			}
 		}
 		if !used {
-			orphans = append(orphans, c.ID)
+			orphans = append(orphans, orphanController{ID: c.ID, State: state})
 		}
 	}
 	return orphans
@@ -735,8 +743,22 @@ func orphanControllers(controllers, all []ContainerBindsView, exists func(string
 // ContainerBindsView is runtime.ContainerBinds, kept here so the choice can be tested without Docker.
 type ContainerBindsView = runtime.ContainerBinds
 
-// sweepOrphanControllers removes the controllers orphanControllers picks.
+// orphanControllerDocker is what retiring an orphan asks its daemon; a *runtime.Docker in the pass.
+type orphanControllerDocker interface {
+	InspectContainer(ctx context.Context, ref runtime.DockerRef) (runtime.DockerContainer, bool, error)
+	CgroupParentUnused(ctx context.Context, parent string) error
+	RemoveContainer(ctx context.Context, ref runtime.DockerRef) error
+}
+
+// sweepOrphanControllers retires the controllers orphanControllers picks: the container and the
+// guard links it pinned in the kernel. It returns how many went and why each of the others stayed.
 func sweepOrphanControllers(ctx context.Context, rt runtime.Runtime) (int, error) {
+	return sweepOrphanControllersAt(ctx, rt, time.Now())
+}
+
+// sweepOrphanControllersAt is sweepOrphanControllers at a given time, so a live test need not wait
+// until the controller it orphaned is old enough to judge.
+func sweepOrphanControllersAt(ctx context.Context, rt runtime.Runtime, now time.Time) (int, error) {
 	controllers, err := rt.LabelledContainerBinds(ctx, map[string]string{LabelKey: "filesystem", "coop.filesystem.role": "controller"})
 	if err != nil || len(controllers) == 0 {
 		return 0, err
@@ -749,14 +771,144 @@ func sweepOrphanControllers(ctx context.Context, rt runtime.Runtime) (int, error
 		_, err := os.Lstat(path)
 		return !errors.Is(err, os.ErrNotExist)
 	}
+	orphans := orphanControllers(controllers, all, exists)
+	if len(orphans) == 0 {
+		return 0, nil
+	}
+	endpoint, daemon := rt.ComposeBinding()
+	docker, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon)
+	if err != nil {
+		return 0, err
+	}
+	defer docker.Close()
+	// The record that named the cgroup driver and the helper profile went with the state folder, so
+	// the helper runs as a new controller's would on this daemon. The driver may have changed since,
+	// so Docker must hold no container under either spelling of the controller's cgroup.
+	driver, err := filesystemCgroups(docker.Info())
+	if err != nil {
+		return 0, err
+	}
+	profile := ""
+	if driver == "systemd" && daemonAppArmor(docker.Info()) && appArmorProfileLoaded() {
+		profile = fsfilter.AppArmorProfile
+	}
 	removed := 0
 	var problems []error
-	for _, id := range orphanControllers(controllers, all, exists) {
-		if err := rt.RemoveListedContainer(ctx, id); err != nil {
-			problems = append(problems, err)
+	for _, orphan := range orphans {
+		record := filesystemControllerRecord{Name: controllerOfDirectory(filepath.Base(orphan.State)), CgroupDriver: driver, AppArmor: profile}
+		abandon := func(ctx context.Context) error { return abandonControllerPins(ctx, docker, record) }
+		parents := []string{"/" + record.Name, fsfilter.ControllerSlice(record.Name)}
+		if err := retireOrphanController(ctx, docker, orphan, parents, abandon, now); err != nil {
+			problems = append(problems, fmt.Errorf("filesystem controller of the removed %s kept: %w", orphan.State, err))
 			continue
 		}
 		removed++
 	}
 	return removed, errors.Join(problems...)
+}
+
+// retireOrphanController removes one orphan's pinned guard links, then its container. The pins hold
+// the guard programs attached after the container is gone, and the kernel has room for 38 programs
+// on a hook, so orphans that keep theirs end up refusing every new controller.
+//
+// Nothing names the pins once the state folder is gone, so the container is the proof of whose they
+// are: it is the one container Docker can name <controller>-controller, and the folder it binds is
+// gone, so no record can lease the controller or enroll under it again. The container therefore
+// stays until the pins are gone, and any step that fails or cannot be read keeps both for the next
+// pass. Every judgement reads the state root the container binds, never the one this process runs
+// under, so a pass given another root picks the same orphans and can never pick a controller whose
+// folder exists.
+//
+// Registry then generation is the lock order: the registry is the one beside the removed folder,
+// while its parent still exists, and the generation lease went with the folder.
+func retireOrphanController(ctx context.Context, docker orphanControllerDocker, orphan orphanController, parents []string, abandon func(context.Context) error, now time.Time) error {
+	name := controllerOfDirectory(filepath.Base(orphan.State))
+	if name == "" {
+		return errors.New("its state folder does not name a controller")
+	}
+	registry := filepath.Dir(orphan.State)
+	if _, err := os.Lstat(registry); err == nil {
+		lock, err := filesystemControllerLock(ctx, filepath.Join(registry, "registry"), true, true)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := os.Lstat(orphan.State); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(errors.New("its state folder is not gone"), err)
+	}
+	// An admission enrolled before the folder went may not have its containers yet.
+	used, err := referencedControllersIn(filepath.Join(filepath.Dir(registry), "filesystem"))
+	if err != nil {
+		return err
+	}
+	if used[name] {
+		return errors.New("an admission record still names it")
+	}
+	ref := filesystemRef(name, "controller")
+	value, present, err := docker.InspectContainer(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if !present || value.ID != orphan.ID {
+		return errors.New("another container holds the controller's name")
+	}
+	ref.ID = value.ID
+	// A controller this young may still be starting: the helper writes its birth before it pins.
+	if value.State.StartedAt.IsZero() || now.Sub(value.State.StartedAt) < unfinishedCreateSettle {
+		return errors.New("it started too recently to judge")
+	}
+	// Stopped containers count: Docker starts one under the same cgroup again.
+	for _, parent := range parents {
+		if err = docker.CgroupParentUnused(ctx, parent); err != nil {
+			return err
+		}
+	}
+	// The container keeps running until the helper has accepted and finished, so a refusal changes
+	// nothing. Its process holds the links open, so the guards detach when it is removed; a removal
+	// that fails leaves the container for the next pass, which finds the pins gone and removes it.
+	if err = abandon(ctx); err != nil {
+		return err
+	}
+	return docker.RemoveContainer(ctx, ref)
+}
+
+// abandonControllerPins runs this release's helper to remove an orphan controller's cgroup and then
+// unpin its links and objects (abandon_pins in shared.h). The helper refuses a pin folder that holds
+// anything this release does not pin, and a cgroup that holds a task, a recent admission cgroup or
+// one that is not empty; it unpins nothing unless the cgroup went. The image is never built here: without it the
+// orphan waits for a pass after a launch built one.
+func abandonControllerPins(ctx context.Context, docker *runtime.Docker, r filesystemControllerRecord) error {
+	image, labels, err := docker.Image(ctx, fsimage.Tag())
+	if err != nil {
+		return err
+	}
+	if labels[fsimage.BuildLabel] != fsimage.Fingerprint() {
+		return errors.New("the filesystem helper image is not this release's")
+	}
+	ref := filesystemRef(r.Name, "recovery")
+	// A helper an interrupted pass left is removed before its name is used again.
+	if value, present, err := docker.InspectContainer(ctx, ref); err != nil {
+		return err
+	} else if present {
+		ref.ID = value.ID
+		if err = docker.RemoveContainer(ctx, ref); err != nil {
+			return err
+		}
+		ref.ID = ""
+	}
+	options := (&filesystemAdmission{}).helperOptions(true, r)
+	ref.ID, err = docker.CreateContainer(ctx, runtime.DockerCreate{Ref: ref, Image: image, Options: options, Command: []string{"abandon-pins", r.Name}})
+	if err != nil {
+		return err
+	}
+	var output bytes.Buffer
+	code, err := docker.StartAttached(ctx, ref, nil, &output, &output, nil)
+	removeErr := docker.RemoveContainer(ctx, ref)
+	if code != 0 || err != nil {
+		return errors.Join(fmt.Errorf("controller cleanup failed: %s", strings.TrimSpace(output.String())), err, removeErr)
+	}
+	return removeErr
 }

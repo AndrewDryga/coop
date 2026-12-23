@@ -407,6 +407,75 @@ static int abandon(const char *controller,const char *parent) {
     if(!parent){char pin[PATH_MAX];if(path_at(pin,"/host-bpf",controller))return -1;if(rmdir(pin)&&errno!=ENOENT)return -1;}
     return rmdir(path)&&errno!=ENOENT?-1:0;
 }
+/* A controller whose host state folder is gone has no birth receipt to check its pins against, so
+ * release-controller cannot run and abandon stops at the pins. This retires it on what the kernel
+ * still shows. Nothing changes until every pin has a name and object kind this helper gives one; a
+ * pin of another release keeps them all (ESTALE).
+ *
+ * The cgroup goes before any pin. rmdir is the kernel's own proof that a cgroup holds no task and
+ * no child, and an admission that raced here cannot make its cgroup under a removed parent
+ * (own_admission verifies the parent's identity and never recreates it), so it fails rather than
+ * start a box that no guard covers. Admission cgroups a killed box left are removed first, each by
+ * rmdir, which refuses one that holds a task or a child. One made in the last ten minutes stays and
+ * keeps everything: it may belong to an admission that is still starting and holds it open, whose
+ * box Docker would then start under a cgroup made again by name. The host proves separately that
+ * Docker holds no container that could start under this cgroup, and that no admission record names
+ * the controller. Links are unpinned first, so no pinned guard outlives its maps. */
+#define ABANDON_CHILD_SETTLE 600
+static int abandon_pins(const char *controller) {
+    if(!owned_name(controller,"coop-fs-controller-")||kernel_filesystems())return -1;
+    char root[PATH_MAX];if(controller_path(root,controller)||path_at(pin_directory,"/host-bpf",controller))return -1;
+    static char names[96][80];char kinds[96];int count=0;
+    int pins=open(pin_directory,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(pins<0&&errno!=ENOENT)return -1;
+    if(pins>=0) {
+        custody_phase="check orphan pins";
+        DIR *dir=fdopendir(pins);if(!dir){close(pins);return -1;}
+        for(;;) {
+            errno=0;struct dirent *e=readdir(dir);
+            if(!e){int err=errno;closedir(dir);if(err){errno=err;return -1;}break;}
+            if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;
+            char kind=0;
+            if(!strncmp(e->d_name,"map_",4)&&known_ref('m',e->d_name+4))kind='m';
+            else if(!strncmp(e->d_name,"program_",8)&&known_ref('p',e->d_name+8))kind='p';
+            else if(known_ref('l',e->d_name))kind='l';
+            if(!kind||count>=96){closedir(dir);errno=ESTALE;return -1;}
+            strcpy(names[count],e->d_name);kinds[count++]=kind;
+        }
+        for(int i=0;i<count;i++) {
+            char path[PATH_MAX];if(path_at(path,pin_directory,names[i]))return -1;
+            int object=bpf_obj_get(path);if(object<0)return -1;
+            int result=object_kind(object,kinds[i]);close(object);if(result)return -1;
+        }
+    }
+    custody_phase="remove orphan cgroup";
+    int fd=open(root,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0&&errno!=ENOENT)return -1;
+    if(fd>=0) {
+        static char children[1024][256];int nchildren=0;time_t now=time(NULL);
+        int copy=openat(fd,".",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(copy<0)return -1;
+        DIR *dir=fdopendir(copy);if(!dir)return -1;
+        for(;;) {
+            errno=0;struct dirent *e=readdir(dir);
+            if(!e){if(errno)return -1;break;}
+            if(!strcmp(e->d_name,".")||!strcmp(e->d_name,".."))continue;
+            struct stat st;if(fstatat(fd,e->d_name,&st,AT_SYMLINK_NOFOLLOW))return -1;
+            if(!S_ISDIR(st.st_mode))continue;
+            if(nchildren>=1024||strlen(e->d_name)>=256||now-st.st_mtime<ABANDON_CHILD_SETTLE){errno=EBUSY;return -1;}
+            strcpy(children[nchildren++],e->d_name);
+        }
+        closedir(dir);
+        for(int i=0;i<nchildren;i++)if(unlinkat(fd,children[i],AT_REMOVEDIR)&&errno!=ENOENT)return -1;
+        close(fd);
+        if(rmdir(root)&&errno!=ENOENT)return -1;
+    }
+    custody_phase="unpin orphan";
+    for(int pass=0;pass<2;pass++)for(int i=0;i<count;i++) {
+        if((kinds[i]=='l')!=(pass==0))continue;
+        char path[PATH_MAX];if(path_at(path,pin_directory,names[i])||unlink(path))return -1;
+    }
+    return pins>=0&&rmdir(pin_directory)?-1:0;
+}
 #ifdef FS_LINKED
 /* In a single-use VM the runtime prepares an empty leaf before vmexec.
  * Both owner references belong to this task. Only the LSM links need
@@ -451,6 +520,7 @@ int main(int argc,char **argv) {
 #endif
     if(argc==4&&!strcmp(argv[1],"controller"))result=install_controller(argv[2],argv[3]);
     else if((argc==3||argc==4)&&!strcmp(argv[1],"abandon"))result=abandon(argv[2],argc==4?argv[3]:NULL);
+    else if(argc==3&&!strcmp(argv[1],"abandon-pins"))result=abandon_pins(argv[2]);
     else if(argc>10&&!strcmp(argv[1],"owner")) {
         uint64_t token;if(!decimal(argv[5],&token)&&!parse_shared(argc-6,argv+6))result=own_admission(argv[2],argv[3],argv[4],token);
     } else if(argc>10&&!strcmp(argv[1],"release-run")) {

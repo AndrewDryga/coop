@@ -286,7 +286,11 @@ func (a *filesystemAdmission) helperOptions(readonlyState bool, controller files
 	descriptors := fsfilter.MaxPaths + 128
 	options := []string{"--network", "none", "--user", "0", "--read-only", "--no-healthcheck", "--cap-drop", "ALL", "--cap-add", "SYS_ADMIN", "--cap-add", "DAC_OVERRIDE", "--security-opt", "seccomp=unconfined", "--cgroupns", "host", "--tmpfs", "/tmp:exec", "--pids-limit", "32", "--memory", "512m",
 		"--ulimit", fmt.Sprintf("nofile=%d:%d", descriptors, descriptors),
-		"--mount", networkMount("bind", "/sys/fs/cgroup", "/host-cgroup", false), "--mount", networkMount("bind", "/sys/fs/bpf", "/host-bpf", false), "--mount", networkMount("bind", a.dir, "/state", readonlyState)}
+		"--mount", networkMount("bind", "/sys/fs/cgroup", "/host-cgroup", false), "--mount", networkMount("bind", "/sys/fs/bpf", "/host-bpf", false)}
+	// A controller whose state folder is gone is retired with no state to bind (abandonControllerPins).
+	if a.dir != "" {
+		options = append(options, "--mount", networkMount("bind", a.dir, "/state", readonlyState))
+	}
 	if controller.systemd() {
 		options = append(options, "--security-opt", controller.appArmorOption(), "-e", fsfilter.SystemdCgroups, "--mount", networkMount("bind", systemdbus.Socket, systemdbus.Socket, false))
 	}

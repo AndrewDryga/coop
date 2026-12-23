@@ -888,6 +888,40 @@ or obsolete generations retire; the current live generation stays warm. Controll
 pins; run birth precedes shared-table insertion. Recovery checks exact object kinds, IDs, schemas
 and known pin names before mutation. Missing birth after READY retains custody.
 
+A controller whose state folder is gone has no record, so recovery never sees it, and its pinned
+links keep the guard programs attached after its container goes (38 programs fit on one LSM hook).
+The daily pass retires it (`sweepOrphanControllers`, `retireOrphanController`). The container is the
+only proof of whose the pins are, so it stays until they are gone. Every judgement reads the state
+root the container binds, never the one the process runs under, so a pass under a test root cannot
+pick a controller whose folder exists. One is retired only when all of these hold: its container
+binds a `filesystem-controllers/coop-fs-controller-<id>-…` folder that no longer exists and nothing
+else binds under that state root (`orphanControllers`); the folder is still gone under the registry
+lock beside it (taken when its parent exists; the generation lease went with the folder); no
+admission record under that root names the controller; Docker's `<id>-controller` name is that same
+container; it started more than `unfinishedCreateSettle` ago; `CgroupParentUnused` passes for both
+spellings of its cgroup (plain and slice, because the record that named the driver is gone). Then
+the current helper image runs `abandon-pins <controller>` with no state mount, and the container is
+removed after it: the container runs until the helper finished, so a refusal changes nothing, and
+its process holds the links open, so the guards detach when it goes.
+
+`abandon_pins` (shared.h) works in this order. It first checks that every pin has a name and object
+kind this release pins; a pin of an older release with another name keeps them all (ESTALE), so
+such an orphan waits for a restart. It then removes the admission cgroups a killed box left under
+the controller's cgroup, one level, each by `rmdir`, which refuses one with a task or a child. One
+made in the last ten minutes (by the VM's clock) keeps everything: a launch releases the registry
+lock before it writes its admission record, so its `admit` helper may hold a cgroup that no record
+names yet, and Docker would make a removed one again by name for the box. It then removes the
+controller's cgroup, and only after that `rmdir` succeeded does it unpin, links first. The `rmdir`
+is the kernel's proof that the cgroup has no task and no child, and an admission that raced cannot
+make its cgroup afterwards: `own_admission` opens the parent by its recorded inode and uses
+`mkdirat` on that descriptor, never a path that would be made again, so that launch fails. Under
+systemd slices the helper does the same on the slice cgroups and stops the controller's slice
+afterwards; a slice systemd made again has another inode and `own_admission` refuses it (reasoned,
+not run on a systemd host). Any failure keeps the container and the pins for the next pass; the
+helper image is never built by the pass. Not covered: a pin folder whose container is already gone
+(removed by hand or by a pass of an earlier release). Nothing says which state root made it, so it
+stays until the Docker VM or the host restarts.
+
 The private record stores frozen endpoint/daemon identity, immutable images and consumers,
 creation intent, supervisor identity, READY/birth receipts, probe custody and a held lease.
 Birth is synced before the first LSM attachment. Recovery accepts only the recorded pin directory,
@@ -1059,6 +1093,24 @@ Each function needs its own fault setting or the test loader fails to compile.
   before and after three runs; a test without the helper, a failing test and a container-only
   retirement each gave the expected result. Product gap, not built: `sweepOrphanControllers`
   removes such a container and leaves its pin folder, and nothing sweeps a pin folder with no record.
+- 2026-12-23 — the daily pass retires an orphan controller's pins before its container. The plan was
+  to list pin folders and run `abandon <controller>`; that command only removes an empty pin folder
+  (`rmdir`), and a folder alone does not say which state root made it, so a pass under a test root
+  would have judged the owner's pin folders by the wrong records. The container that binds the
+  removed folder is the anchor instead, and the helper gained `abandon-pins` (shared.h,
+  cmd/coop-fs), which changes the helper image for everyone once. Behavior changes for the
+  container: an orphan younger than ten minutes, one with a container under its cgroup, and one on
+  a daemon without the current helper image now stay for a later pass. After the security review
+  the helper removes the cgroup before any pin (it checked the cgroup, then unpinned, and an
+  admission could make its cgroup in between), removes old leftover admission cgroups (a killed
+  box's kept the orphan forever) and the pass no longer stops the container first. Checked: 16
+  mutations of the unit tests in filesystem_orphan_pins_test.go; the live
+  `TestFilesystemOrphanControllerPinsRuntime` (orphan kept while young, kept with a new admission
+  cgroup, kept with an old one that holds another, then container, pin folder and cgroup gone, the
+  recorded controller untouched and reused) and three live mutations (no helper step: the pin
+  folder stays; unpin before the cgroup goes: pins gone with the cgroup kept; no age floor: a new
+  admission cgroup is removed). Not checked live: a foreign pin name, a task in the cgroup, a
+  systemd-slice host, the race itself, a container-less pin folder (not swept, see above).
 - 2026-12-23 — Codex host files: `.codex/config.toml`, `hooks.json`, `hooks/`, `rules/` and the
   scripts their commands name are protected and proposed like the Claude files
   (hostsurface/codex.go, `settingsFolder`). Sibling sweep found the census-order fault in
