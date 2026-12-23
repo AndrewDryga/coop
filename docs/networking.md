@@ -66,6 +66,11 @@ curl: (6) Could not resolve host: example.com
 000
 ```
 
+A registry can receive a publish request over that connection. The registry decides
+whether to accept it. To let a package manager download with a project token, review
+the [requests that may use the token](secrets.md#which-requests-a-line-allows) in
+`coop approve`. A download rule for the token gives it no permission to publish.
+
 `coop net check <url>` answers the same question without starting a box. For a blocked site, such
 as `https://example.com`, it prints the rule to add:
 

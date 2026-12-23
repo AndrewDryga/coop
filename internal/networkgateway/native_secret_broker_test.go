@@ -1060,6 +1060,9 @@ func TestSecretBrokerRegistryReadAndPublishPermissions(t *testing.T) {
 		{"module proxy", "GET", "/modules/example.test/team/tool/@v/v1.0.0.zip", testSecretDecoy, 200},
 		{"package archive", "GET", "/npm/team/package/-/package-1.0.0.tgz", testOtherDecoy, 200},
 		{"public index", "GET", "/index", "", 200},
+		// A host grant permits the request. The registry decides whether
+		// to accept a write without credentials.
+		{"host permission only", "PUT", "/npm/team/other", "", 200},
 		{"approved publish", "PUT", "/npm/team/package", testOtherDecoy, 200},
 		{"read grant only", "PUT", "/modules/example.test/team/tool", testSecretDecoy, 403},
 		{"another package", "PUT", "/npm/team/other", testOtherDecoy, 403},

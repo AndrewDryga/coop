@@ -385,6 +385,11 @@ The review in `coop approve` and the desktop explains the patterns in the propos
 | `ANY https://api.github.com/**` | every GitHub API request, with any method |
 | `GET https://*.example.com/**` | `GET` and `HEAD` requests to one label under `example.com`, such as `eu.example.com`, as in network rules. Save the secret for `*.example.com` too. |
 
+When a download redirects, the broker returns the redirect to the client. If the client
+follows it, co:op checks the new request separately. For a public archive on a second
+host, the client can download without a token if the network rules allow that host.
+Approve token use on the second host only if the archive needs it.
+
 A project can list up to 16 secrets, 64 lines per secret and 32 hosts in total.
 
 `coop approve` records each secret's requests with the project's network approval. After you
