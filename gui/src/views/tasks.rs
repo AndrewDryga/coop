@@ -6180,7 +6180,7 @@ fn rich_view(
                                                 .gap(px(theme::SPACE_8))
                                                 .type_xs()
                                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("You"))
-                                                .child(div().text_color(theme::muted()).child("sent with your next message"))
+                                                .child(div().text_color(theme::muted()).child("goes with your next message"))
                                                 .child(
                                                     action(("note-reply-edit", uid))
                                                         .text_color(theme::cyan())
@@ -6217,7 +6217,7 @@ fn rich_view(
                                                 .flex_1()
                                                 .type_sm()
                                                 .text_color(theme::muted())
-                                                .child("Sent with your next message to this agent."),
+                                                .child("Goes with your next message."),
                                         )
                                         .child(
                                             button(("note-reply-cancel", uid), "Cancel", false)

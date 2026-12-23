@@ -1490,7 +1490,16 @@ fn main() {
                                 }
                             }
                         }
-                        Ok(_) => shell.first_read(cx),
+                        // "outdated": the first finding's file changed after it was found.
+                        Ok(stage) => {
+                            shell.first_read(cx);
+                            if stage == "outdated"
+                                && let Some(landing) = shell.landing.clone()
+                                && let Some(c) = shell.comments.get_mut(&landing).map(std::sync::Arc::make_mut).and_then(|l| l.iter_mut().find(|c| c.suggested))
+                            {
+                                c.outdated = true;
+                            }
+                        }
                         Err(_) => {}
                     }
                     // COOP_GUI_REVIEW_SEND sends them, so the picture shows the agent's answers.

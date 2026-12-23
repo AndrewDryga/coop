@@ -125,7 +125,7 @@ fn next_step(shell: &Shell, files: &[FileSpan], current: usize, back: bool) -> O
     let rows = shell
         .open_comments()
         .iter()
-        .filter(|c| c.open() || matches!(c.state(), ThreadState::Draft | ThreadState::Suggested))
+        .filter(|c| c.open() || c.state() == ThreadState::Draft || crate::model::stands(c))
         .filter_map(|c| c.row)
         .collect::<Vec<_>>()
         .into_iter();
@@ -457,7 +457,7 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
     // sits between the word and the chevron, so the chevron is added here. It is the size of
     // the other buttons of the diff's bar.
     ButtonSize::SMALL
-        .button("review-open", "Review", false)
+        .button("review-open", "Comment", false)
         .gap(px(theme::SPACE_6))
         .when(open, |d| d.bg(theme::wash_control_hover()))
         .when(count > 0, |d| d.child(count_badge(count, false)))
@@ -1182,6 +1182,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
         ThreadState::Replying => ("Reply not sent yet".to_string(), theme::attention()),
         ThreadState::Answered => ("The agent answered".to_string(), theme::cyan()),
+        ThreadState::Suggested if c.outdated => ("Found before the file changed".to_string(), theme::muted()),
         ThreadState::Suggested => ("Found by the agent’s review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
     };
@@ -1202,7 +1203,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Suggested => actions
             .child(
                 link(("note-take", ix), "Keep as my comment")
-                    .tipped("Makes it your comment. It is sent with your next message.")
+                    .tipped("Makes it your comment. It goes with your next message.")
                     .on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(ix, cx))),
             )
             .child(
@@ -1317,7 +1318,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_1().type_sm().text_color(theme::muted()).child("Sent with your next message."))
+                            .child(div().flex_1().type_sm().text_color(theme::muted()).child("Goes with your next message."))
                             .child(comment_cancel(("reply-cancel", ix)).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
                             .child(if empty {
                                 idle_button(("reply-add", ix), "Add reply", "Type a reply first.")
@@ -1759,11 +1760,10 @@ pub(super) fn review_menu(
         // What will be sent at the left, both buttons after it, on one row.
         row.child(div().flex_1().min_w_0().type_sm().font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
             .child(if drops.is_some() {
-            button("review-discard", "Discard", false)
-                .tipped("Deletes every comment in this review that was not sent")
+            crate::controls::icon_button("review-discard", Glyph::Discard, "Deletes every comment in this review that was not sent")
                 .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
         } else {
-            idle_button("review-discard", "Discard", "No comments to discard")
+            crate::controls::icon_button_if("review-discard", Glyph::Discard, "Discard", false, "No comments to discard")
         })
         .child(actions.flex().flex_none().items_center().gap(px(theme::SPACE_8)))
     };
@@ -1806,10 +1806,17 @@ fn toggle_auto_review(this: &mut Shell, _: &gpui::ClickEvent, window: &mut gpui:
 fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &mut Context<Shell>) -> AnyElement {
     let open = shell.auto_review_open;
     let running = shell.first_reads.contains_key(landing);
-    let outcome = shell.auto_reviews.get(landing).filter(|_| !running);
+    // The findings still open: one kept, dismissed or written before the file changed is not counted.
+    let left = shell.comments.get(landing).map_or(0, |list| list.iter().filter(|c| crate::model::stands(c)).count());
+    let outcome = match shell.auto_reviews.get(landing).filter(|_| !running) {
+        Some(AutoReview::Found(_)) if left == 0 => None,
+        Some(AutoReview::Found(_)) => Some(AutoReview::Found(left)),
+        other => other.cloned(),
+    };
+    let outcome = outcome.as_ref();
     let start_tip = "The agent you pick reviews this first and leaves its findings as comments on their lines. You keep or dismiss each one. It changes nothing.";
     let face: AnyElement = if running {
-        ButtonSize::REGULAR
+        ButtonSize::SMALL
             .busy_as("fork-first-read", Glyph::Ai, "Reviewing…")
             .w(px(AUTO_REVIEW_W))
             .tab_index(0)
@@ -1822,13 +1829,13 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .into_any_element()
     } else if let Some(AutoReview::Found(n)) = outcome {
         split_button(
-            ButtonSize::REGULAR
+            ButtonSize::SMALL
                 .button("fork-first-read", auto_review_label(outcome), false)
                 .flex_1()
                 .min_w_0()
                 .tipped(if *n == 1 { "Goes to the finding on its line." } else { "Goes to the first finding on its line." })
                 .on_click(cx.listener(|this, _, _, cx| this.show_first_finding(cx))),
-            ButtonSize::REGULAR
+            ButtonSize::SMALL
                 .arrow("auto-review-again", false, open)
                 .when(!open, |d| d.tipped("Starts another Auto review"))
                 .on_click(cx.listener(toggle_auto_review)),
@@ -1836,7 +1843,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
         .w(px(AUTO_REVIEW_W))
         .into_any_element()
     } else {
-        ButtonSize::REGULAR
+        ButtonSize::SMALL
             .chevron()
             .button("fork-first-read", auto_review_label(outcome), false)
             .w(px(AUTO_REVIEW_W))
@@ -2109,7 +2116,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     d.child(
                         gpui::deferred(
                             review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, crate::voice::tools(shell, 4, cx), div()
-                                .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
+                                .when(draft.is_some(), |d| d.child(crate::controls::icon_button("review-copy", Glyph::Copy, "Copies the review").on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {
                                     let as_new = shell.review_as_new;
@@ -3468,6 +3475,18 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
     }
     let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
     let id = "local-changes";
+    // With no change and nothing discarded to bring back there is nothing to review: a project
+    // offers its folder, which a fork has in its own menu.
+    if !matches!(watch.and_then(|w| w.count), Some(Ok(1..) | Err(_))) && watch.is_none_or(|w| w.history.is_empty()) {
+        let name = project.to_owned();
+        return fork.is_none().then(|| {
+            div().flex_none().child(
+                button("checkout-open", "Open in editor", false)
+                    .tipped(format!("Opens {name}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&name, cx))),
+            )
+        });
+    }
     let changes = match watch.and_then(|w| w.count) {
         None => idle_button(id, super::checkout::TITLE, "Checking for changes…"),
         Some(Ok(0)) => idle_button(id, super::checkout::TITLE, "No uncommitted changes"),
@@ -3549,7 +3568,8 @@ fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut
         let (at, gone) = (project.name.clone(), branch.clone());
         const DELETES: &str = "Deletes this branch. Never forced: Git keeps a branch whose commits are nowhere else.\nRuns git branch -d.";
         // Quiet until the pointer is on its row, as every row's own button is.
-        let delete = (!current).then(|| match deletes {
+        // The project's main branch has no delete: every fork and worktree starts from it.
+        let delete = (!current && !matches!(branch.as_str(), "main" | "master")).then(|| match deletes {
             Some(why) => IconSize::SMALL.button_if(("branch-delete", i), Glyph::Discard, DELETES, false, why),
             None => IconSize::SMALL.quiet(("branch-delete", i), Glyph::Discard, DELETES, "branch-row").on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -4192,11 +4212,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::attention())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
-                // The least important fact, which the list's row also shows, gives way on a narrow page
-                // before the line wraps.
-                .when_some(f.updated_at.filter(|_| destination.is_none() && !compact), |d, at| {
-                    part(d).child(ago_after("fork-updated", "updated", at).flex_none())
-                })
                 .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
@@ -4805,16 +4820,10 @@ fn commit_known(w: &World, project: &Project, sha: &str) -> (Option<String>, Opt
     (task, Some((c.added, c.removed)))
 }
 
-/// The line under a branch's title, when there is something to say that the title does not.
+/// The line under a branch's title, when there is something to say that neither the title nor
+/// the page's empty state does.
 fn branch_summary(b: &Branch) -> Option<&'static str> {
-    if b.upstream.is_empty() {
-        Some("Not published yet")
-    } else if b.ahead.is_empty() {
-        // Commits only: files changed and not committed are on this Mac alone.
-        Some("All commits are pushed")
-    } else {
-        None
-    }
+    (b.upstream.is_empty() && !b.ahead.is_empty()).then_some("Not published yet")
 }
 
 /// How many tasks the commits to push close: a second count beside the commits' own.
@@ -6208,7 +6217,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
                 let project = p.name.clone();
                 let ring = shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
-                let word = if b.upstream.is_empty() { "Follows no remote" } else { "Nothing to push" };
+                let word = if b.upstream.is_empty() { "Not published" } else { "Nothing to push" };
                 list.push(
                     crate::controls::ring_row(item(SharedString::from(format!("group-{gi}")), on), &ring)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
@@ -7208,6 +7217,8 @@ impl Shell {
             noted: false,
             question: false,
             suggested: false,
+            seen: 0,
+            outdated: false,
         });
         self.composing = None;
         self.compose_from = None;
@@ -7268,6 +7279,8 @@ impl Shell {
                         noted: true,
                         question: false,
                         suggested: false,
+                        seen: 0,
+                        outdated: false,
                     });
                     noted = true;
                     continue;
@@ -7391,6 +7404,8 @@ impl Shell {
                     noted: true,
                     question: false,
                     suggested: true,
+                    seen: 0,
+                    outdated: false,
                 });
                 found += 1;
             }
@@ -7460,7 +7475,7 @@ impl Shell {
 
     /// The open diff's first comment the Auto review left, shown.
     pub fn show_first_finding(&mut self, cx: &mut Context<Self>) {
-        if let Some(row) = self.open_comments().iter().filter(|c| c.suggested).filter_map(|c| c.row).min() {
+        if let Some(row) = self.open_comments().iter().filter(|c| crate::model::stands(c)).filter_map(|c| c.row).min() {
             crate::views::review::show_row(self, row);
         }
         cx.notify();
@@ -7536,6 +7551,8 @@ impl Shell {
                     noted: true,
                     question: false,
                     suggested: true,
+                    seen: 0,
+                    outdated: false,
                 });
                 found += 1;
             }
@@ -9542,6 +9559,8 @@ mod layout_tests {
             noted: false,
             question: false,
             suggested: false,
+            seen: 0,
+            outdated: false,
         }
     }
 
@@ -9587,6 +9606,27 @@ mod layout_tests {
         // Control characters from coop's or the agent's text are taken out; an empty reason still says something.
         assert_eq!(AutoReview::failed("Signed\u{1b} out\n\tof   claude\u{7}"), AutoReview::Failed("Signed out of claude".into()));
         assert_eq!(AutoReview::failed("\n"), AutoReview::Failed("The agent stopped before it answered.".into()));
+    }
+
+    #[test]
+    fn a_finding_is_outdated_once_its_file_changes_and_only_then() {
+        let diff = |file: &str, lines: &[&str]| {
+            let mut rows = vec![DiffRow { kind: RowKind::File, text: file.into(), old: None, new: None, counts: (0, 0), detail: None }];
+            rows.extend(lines.iter().enumerate().map(|(i, l)| DiffRow { kind: RowKind::Add, new: Some(i as u32 + 1), text: (*l).into(), old: None, counts: (0, 0), detail: None }));
+            rows
+        };
+        let mut found = vec![Comment { suggested: true, noted: true, file: "a.txt".into(), code: "one".into(), line: 1, ..comment(1) }];
+        reanchor(&mut found, &diff("a.txt", &["one"]));
+        assert!(crate::model::stands(&found[0]));
+        // Another file's change leaves it as it was, and so does a diff that is not read yet.
+        let mut both = diff("a.txt", &["one"]);
+        both.extend(diff("b.txt", &["new"]));
+        reanchor(&mut found, &both);
+        reanchor(&mut found, &[]);
+        assert!(crate::model::stands(&found[0]));
+        // Its own file's change does not, even where its line is the same.
+        reanchor(&mut found, &diff("a.txt", &["one", "two"]));
+        assert!(!crate::model::stands(&found[0]) && found[0].row.is_some());
     }
 
     #[test]

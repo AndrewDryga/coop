@@ -494,7 +494,7 @@ impl Fork {
             "working" => "Working on requested changes",
             "waiting" => "Requested changes need a decision",
             "not_answered" => "Changes requested",
-            "answered" => "Requested changes reviewed",
+            // Reviewed again: the fork's own state says what is next.
             _ => return None,
         })
     }
@@ -2835,6 +2835,37 @@ pub struct Comment {
     /// A finding of an agent that read the fork first. It is the person's to send on to the
     /// fork's agent, or to dismiss.
     pub suggested: bool,
+    /// For a finding: the sum of its file's changed lines when it was placed. 0 until then.
+    pub seen: u64,
+    /// The file's change is another one than the finding was about, so it may be fixed already.
+    pub outdated: bool,
+}
+
+/// A finding that still speaks of the change as it is.
+pub fn stands(c: &Comment) -> bool {
+    c.suggested && !c.outdated
+}
+
+/// A sum of one file's changed lines, the same in every run of the app: it is saved with a finding.
+fn change_sum(rows: &[DiffRow], file: &str) -> u64 {
+    let mut inside = false;
+    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+    for row in rows {
+        if row.kind == RowKind::File {
+            inside = row.text == file;
+        }
+        let sign = match row.kind {
+            RowKind::Add => b'+',
+            RowKind::Del => b'-',
+            _ => continue,
+        };
+        if inside {
+            for b in std::iter::once(sign).chain(row.text.bytes()).chain(std::iter::once(b'\n')) {
+                sum = (sum ^ b as u64).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+    }
+    sum
 }
 
 /// What the agent did about a comment, as it says in its answer.
@@ -3041,6 +3072,13 @@ pub fn viewed_key(project: &str, path: &str) -> u64 {
 /// whose line is gone keeps its words and loses its row.
 pub fn reanchor(comments: &mut [Comment], rows: &[DiffRow]) {
     for c in comments.iter_mut() {
+        if c.suggested && !rows.is_empty() {
+            let sum = change_sum(rows, &c.file);
+            if c.seen == 0 {
+                c.seen = sum;
+            }
+            c.outdated = c.seen != sum;
+        }
         let mut best: Option<(u32, usize)> = None;
         let mut file = "";
         for (ix, row) in rows.iter().enumerate() {
@@ -6883,7 +6921,7 @@ mod op_tests {
         assert_eq!(diff.spans[0].hidden, 1);
         let c = Comment {
             row: Some(4), file: "f".into(), line: 1, removed: false, code: row.text.clone(), text: "Why?".into(), sent: None, above: Vec::new(),
-            first: 1, id: 0, replies: Vec::new(), resolved: false, noted: false, question: false, suggested: false,
+            first: 1, id: 0, replies: Vec::new(), resolved: false, noted: false, question: false, suggested: false, seen: 0, outdated: false,
         };
         assert!(c.brief().contains(line) && c.brief_md().contains(line));
         // A file with none counts none.

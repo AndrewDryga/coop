@@ -4049,7 +4049,7 @@ impl Shell {
             let Landing::Fork { project, name } = landing else { continue };
             for c in list.iter() {
                 let replies: Vec<serde_json::Value> = c.replies.iter().map(|r| serde_json::json!({"mine": r.mine, "kind": match r.kind { ReplyKind::Fixed => "fixed", ReplyKind::Disagrees => "disagree", ReplyKind::Asks => "question", ReplyKind::Said => "said" }, "text": r.text, "commit": r.commit, "sent": r.sent})).collect();
-                comments.push(serde_json::json!({"project": project, "fork": name, "file": c.file, "line": c.line, "removed": c.removed, "code": c.code, "text": c.text, "above": c.above, "first": c.first, "sent": c.sent, "id": c.id, "resolved": c.resolved, "noted": c.noted, "question": c.question, "suggested": c.suggested, "replies": replies}));
+                comments.push(serde_json::json!({"project": project, "fork": name, "file": c.file, "line": c.line, "removed": c.removed, "code": c.code, "text": c.text, "above": c.above, "first": c.first, "sent": c.sent, "id": c.id, "resolved": c.resolved, "noted": c.noted, "question": c.question, "suggested": c.suggested, "seen": c.seen.to_string(), "replies": replies}));
             }
         }
         comments.sort_by_cached_key(|c| format!("{}\t{}\t{}\t{:08}", c["project"], c["fork"], c["file"], c["line"].as_u64().unwrap_or(0)));
@@ -4287,6 +4287,8 @@ impl Shell {
                 noted: c["noted"].as_bool().unwrap_or(false),
                 question: c["question"].as_bool().unwrap_or(false),
                 suggested: c["suggested"].as_bool().unwrap_or(false),
+                seen: c["seen"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+                outdated: false,
             });
         }
         // Older unscoped drafts stay in the file. They have no safe destination.
