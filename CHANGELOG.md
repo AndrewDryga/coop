@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: the app keeps fetching a project by itself after two fetches ran at once.** Two projects fetched at the same moment could make the app forget that one of them had been fetched before, and it then stopped updating that project until you pressed Fetch.
 - **Desktop: stopping the project agent's own box no longer starts a new one.** A "Stop box" action in the project conversation, aimed at the box that conversation runs in, now stops the agent. The next message starts it again.
 - **A task a loop is working on is no longer reported as missing.** `coop status` and the desktop app showed "no task in the queue matches" for a task a running loop had claimed. The task was there; one of the two queue readings had not read the project's own queue.
 - **Desktop: an agent's approve action shows beside a secret the project file does not list.** It was hidden, and that secret's card has no way to the approval.

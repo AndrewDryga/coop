@@ -204,6 +204,11 @@ fn fetched_remotes() -> BTreeMap<String, String> {
 /// Records that a person's own fetch or update reached the addresses `dir` named when it began.
 fn remember_remotes(dir: &str, digest: Option<String>) {
     let Some(digest) = digest else { return };
+    // Two checkouts are fetched at once. One writer at a time reads the file and puts a whole
+    // new one in its place, so neither loses the other's entry and no reader sees half a file:
+    // a lost entry stops the app's own fetch of that checkout until the next press.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut known = fetched_remotes();
     if known.get(dir) == Some(&digest) {
         return;
@@ -212,7 +217,10 @@ fn remember_remotes(dir: &str, digest: Option<String>) {
     let file = fetched_file();
     if let (Some(folder), Ok(data)) = (file.parent(), serde_json::to_vec(&known)) {
         let _ = std::fs::create_dir_all(folder);
-        let _ = std::fs::write(file, data);
+        let fresh = file.with_extension(format!("json.{}", std::process::id()));
+        if std::fs::write(&fresh, data).is_ok() && std::fs::rename(&fresh, &file).is_err() {
+            let _ = std::fs::remove_file(&fresh);
+        }
     }
 }
 
@@ -8114,6 +8122,30 @@ mod tests {
 
     /// The app's own fetch reaches only remote addresses a pressed fetch has reached: after the
     /// address changes, as an agent could change it, nothing is fetched until the next press.
+    #[test]
+    fn remembered_addresses_survive_writers_at_once() {
+        let names: Vec<String> = (0..24).map(|i| format!("/remembered-at-once-{}-{i}", std::process::id())).collect();
+        let writers: Vec<_> = names
+            .iter()
+            .cloned()
+            .map(|dir| {
+                std::thread::spawn(move || {
+                    for round in 0..8 {
+                        remember_remotes(&dir, Some(format!("digest-{round}")));
+                        assert!(fetched_remotes().contains_key(&dir), "an entry was lost or the file was read half written");
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        let known = fetched_remotes();
+        for dir in &names {
+            assert_eq!(known.get(dir).map(String::as_str), Some("digest-7"), "{dir}");
+        }
+    }
+
     #[test]
     fn an_unasked_fetch_waits_for_a_press_at_a_new_address() {
         let (dir, git) = scratch_repo("unasked");
