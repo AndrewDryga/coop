@@ -2637,6 +2637,37 @@ mod tests {
     }
 
     #[test]
+    fn a_local_html_report_opens_only_on_a_click() {
+        let root = std::env::temp_dir().join(format!("coop-report-click-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let page = root.join("report.html");
+        std::fs::write(&page, "<title>Test report</title>").unwrap();
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).prose());
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let events = opened.clone();
+            cx.subscribe(&field, move |_, link: &OpenLink, _| events.borrow_mut().push(link.0.clone())).detach();
+        });
+        let mut blocks = crate::markdown::parse("[Test report](report.html)", Some(&root));
+        let Some(crate::markdown::Block::Text(report)) = blocks.pop() else { panic!("expected a report link") };
+        field.update(cx, |f, cx| f.show_styled(&report.text, report.spans, report.links, cx));
+        let on_link = point(px(20.), px(6.));
+        cx.simulate_mouse_move(on_link, None, Default::default());
+        assert!(opened.borrow().is_empty());
+        cx.simulate_click(on_link, Default::default());
+        assert_eq!(*opened.borrow(), [format!("file:{}:1", page.display())]);
+
+        // The click still needs a current project file. No browser is started in the test.
+        let roots = [root.to_str().unwrap().to_string()];
+        let real = crate::links::resolved(&page, &roots).unwrap();
+        assert!(crate::links::is_page(&real));
+        std::fs::remove_file(&page).unwrap();
+        assert_eq!(crate::links::resolved(&page, &roots), None);
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
     fn the_keyboard_on_a_link_previews_it_as_the_pointer_does() {
         let mut app = gpui::TestAppContext::single();
         let (field, cx) = app.add_window_view(|_, cx| {
