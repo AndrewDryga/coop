@@ -2005,6 +2005,7 @@ reviewAgain:
 						}
 						reviewBaseline = reviewBaselineAfterVerdict(reviewBaseline, nil, nil, btRun.concurrent)
 						reopenedIDs := btRun.reopened
+						health.noteReopen(reopenedIDs)
 						if len(reopenedIDs) > 0 {
 							reopenedRecords, selectErr := pendingReviewRecordsForIDs(tasks.PendingReviewCohort{Subjects: betweenRecords}, reopenedIDs)
 							if selectErr != nil {

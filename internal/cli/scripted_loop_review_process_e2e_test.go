@@ -722,6 +722,10 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		if result.Err != nil || result.ExitCode != 0 {
 			t.Fatalf("between reopen = exit %d err %v\nstdout:\n%s\nstderr:\n%s", result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}
+		// The closing summary counts a reopening of this stage as it does the final review's.
+		if out := string(result.Stdout) + string(result.Stderr); !strings.Contains(out, "was reopened once by the review.") {
+			t.Fatalf("the closing summary leaves out the reopening:\n%s", out)
+		}
 		records := readLoopStageRecords(t, suite)
 		if len(records) != 5 || records[1].Stage != "between" || records[1].Reopened != 1 || records[1].QueueDoing != 1 || records[1].QueueDone != 0 ||
 			records[3].Stage != "between" || records[3].Reopened != 0 || records[4].Stage != "signoff" {

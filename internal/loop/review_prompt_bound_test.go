@@ -79,7 +79,7 @@ func TestFinalReviewPromptOfALongRangeFitsOneProgramArgument(t *testing.T) {
 		"- portal-handler — Add the portal handler\n    files: internal/portal/handler.go\n",
 		"- portal-checks — Run the portal checks\n    files: Makefile\n",
 		"portal-checks: edited gate file(s) Makefile — confirm the gate wasn't weakened to pass",
-		"portal-handler: signoff reopened it 1×", "GATE INTEGRITY",
+		"portal-handler: review reopened it 1×", "GATE INTEGRITY",
 		// What was left out, and how the reviewer reads it.
 		"Also in this range, not under review this pass:\n- other-task-00 — ",
 		"more task(s) not listed. Read them with: git log --format='%h %s' " + base + ".." + head,

@@ -48,7 +48,7 @@ func (cs loopChangeSet) empty() bool { return len(cs.tasks) == 0 && len(cs.misc)
 // taskHealth is how ONE task's work went during the run — the signals the loop already surfaces
 // as warnings, accumulated so the reviewer's attention goes to the shaky work.
 type taskHealth struct {
-	reopens   int      // times the signoff reopened it before it passed
+	reopens   int      // times a review reopened it before it passed, whatever its stage
 	gateFiles []string // gate-defining files it edited (a task weakening its own checker)
 }
 
@@ -300,14 +300,15 @@ func (h *loopHealth) at(id string) *taskHealth {
 	return h.byTask[id]
 }
 
-// noteReopen records that the signoff reopened the given task ids this round.
+// noteReopen records that a review reopened the given task ids: the one between tasks, the final
+// review or its verification.
 func (h *loopHealth) noteReopen(ids []string) {
 	for _, id := range ids {
 		h.at(id).reopens++
 	}
 }
 
-// wasReopened reports whether a signoff or verification of this run reopened the task.
+// wasReopened reports whether a review of this run reopened the task.
 func (h *loopHealth) wasReopened(id string) bool {
 	th, ok := h.byTask[id]
 	return ok && th.reopens > 0
@@ -697,7 +698,7 @@ func (cs loopChangeSet) reviewBlock(h *loopHealth, subjects []string) string {
 		if (th != nil && th.shaky()) || len(gateFiles) > 0 {
 			var flags []string
 			if th != nil && th.reopens > 0 {
-				flags = append(flags, fmt.Sprintf("signoff reopened it %d×", th.reopens))
+				flags = append(flags, fmt.Sprintf("review reopened it %d×", th.reopens))
 			}
 			if len(gateFiles) > 0 {
 				flags = append(flags, "edited gate file(s) "+abbrev(columns(gateFiles), 3)+" — confirm the gate wasn't weakened to pass")

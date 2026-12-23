@@ -71,7 +71,7 @@ func TestReviewBlockAndHealth(t *testing.T) {
 	block := cs.reviewBlock(h, nil)
 	for _, want := range []string{
 		"task-json", "add --json", "internal/cli/output.go", "Affected areas: internal/box, internal/cli",
-		"Look harder at", "signoff reopened it 1×", "edited gate file(s) internal/cli/output.go", "edited gate file(s) Makefile",
+		"Look harder at", "review reopened it 1×", "edited gate file(s) internal/cli/output.go", "edited gate file(s) Makefile",
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("reviewBlock missing %q:\n%s", want, block)
