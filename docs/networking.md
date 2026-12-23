@@ -1236,6 +1236,7 @@ coop approve --digest <digest> --yes    # save that review
 | `why` | the reason the terminal prints under `Why approval is needed:` |
 | `approved` | the network approval a yes replaces, if there is one; for the service rules offer, the approval a yes adds the rules to |
 | `approve` | the network approval a yes saves: `mode`, `rules`, the digest of each Compose service definition in `services`, `secrets` and `ssh` |
+| `secret_scope` | notes for display explaining the methods, paths, hosts and query strings covered by the remaining secret requests. The request lines in `approve` determine access |
 | `file_access` | with `--case-exposure`, the paths a yes approves, exactly as saved |
 | `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
 | `uses` | the project's `uses:` dependencies a yes approves, when they changed since your last approval: each with its `name`, `repo`, `location` (its checkout, or with `remote` the dev server `coop uses set` named; absent when an optional one isn't on this computer), `location_display`, `start`, `in_loops` and the `ports` the box may reach, each as `host_port` and the producer's `port` |

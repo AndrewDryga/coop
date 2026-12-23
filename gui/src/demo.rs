@@ -3259,12 +3259,12 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
         (
             json!([{"host": "bastion.ledger.example", "port": 22, "user": "deploy", "use_key": "SHA256:u1Yq",
                 "host_keys": ["ssh-ed25519 AAAA"]}]),
-            json!({"STRIPE_API_KEY": ["GET api.stripe.com/v1/balance", "POST api.stripe.com/v1/charges"]}),
+            json!({"STRIPE_API_KEY": ["GET https://api.stripe.com/v1/balance", "POST https://api.stripe.com/v1/charges"]}),
         )
     } else {
         (json!([]), json!({}))
     };
-    Some(json!({
+    let mut doc = json!({
         "version": 2,
         "project": project,
         "pending": true,
@@ -3272,7 +3272,15 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
         "approved": {"mode": "filtered", "rules": approved, "ssh": ssh},
         "approve": {"mode": "filtered", "rules": approve, "secrets": secrets, "ssh": ssh},
         "digest": "5f1d0c3a9e7b",
-    }))
+    });
+    if project == "ledger" {
+        doc["secret_scope"] = json!([
+            "A trailing slash is optional. GET includes HEAD.",
+            "Query values may vary. The _method query parameter requires ANY on that host and path.",
+            "Filtered runs also allow these requests without the secret."
+        ]);
+    }
+    Some(doc)
 }
 
 /// What `coop net settings --json --add-rule` would print for a request in the simulation: the rule

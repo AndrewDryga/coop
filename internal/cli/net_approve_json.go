@@ -32,6 +32,9 @@ type approveReviewJSON struct {
 	// a yes saves, absent when only file access is pending.
 	Approved *approveAccessJSON `json:"approved,omitempty"`
 	Approve  *approveAccessJSON `json:"approve,omitempty"`
+	// SecretScope explains the approved request syntax for display. Only
+	// the underlying request lines belong to the approval and its digest.
+	SecretScope []string `json:"secret_scope,omitempty"`
 	// FileAccess is the paths a yes approves with mount protection (--case-exposure), as saved.
 	// FileAccessDisplay is the same paths as the terminal prints them, hidden characters escaped.
 	FileAccess        []string `json:"file_access,omitempty"`
@@ -233,6 +236,7 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 	if !review.Unchanged() && review.After() != nil {
 		doc.Why = review.Pending().Sentence()
 		doc.Approved, doc.Approve = approveAccess(review.Before()), approveAccess(review.After())
+		doc.SecretScope = secretScopeNotes(review.After(), doc.Approve.Mode)
 		for _, entry := range review.SSHPlan().Entries {
 			switch {
 			case entry.KeyProblem != "":

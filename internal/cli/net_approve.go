@@ -603,14 +603,59 @@ func writeSecretsChange(w io.Writer, p ui.Palette, before, after *networkstate.A
 	}
 	fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("SECRETS")), netRuleLegend(p, slices.Concat(sections...)))
 	writeSecretSections(w, p, names, sections, secretFlags{approved, requested, approvedOptional, after.OptionalSecrets}, 2)
-	if mode == egress.Filtered && len(requested) != 0 {
-		if len(after.OptionalSecrets) != 0 {
-			// An optional secret that is not saved adds no lines, so its requests stay blocked.
-			fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret, while the secret is saved.")
-		} else {
-			fmt.Fprintln(w, "  Filtered runs also allow these requests without the secret.")
+	for _, note := range secretScopeNotes(after, mode) {
+		fmt.Fprintln(w, "  "+note)
+	}
+}
+
+// Explain the lines that will remain active once per review. Removed lines
+// must not make the new grant sound broader than it is.
+func secretScopeNotes(after *networkstate.Approval, mode egress.Mode) []string {
+	var active, get, anyMethod, host, one, many bool
+	for _, lines := range after.Secrets {
+		for _, line := range lines {
+			r, err := egress.ParseRequestLine(line)
+			if err != nil {
+				continue
+			}
+			active = true
+			get = get || r.Method == "GET"
+			anyMethod = anyMethod || r.Method == "ANY"
+			host = host || strings.HasPrefix(r.Host, "*.")
+			for segment := range strings.SplitSeq(r.Path, "/") {
+				one = one || segment == "*"
+				many = many || segment == "**"
+			}
 		}
 	}
+	if !active {
+		return nil
+	}
+	methods := "A trailing slash is optional."
+	if get {
+		methods += " GET includes HEAD."
+	}
+	if anyMethod {
+		methods += " ANY matches every method."
+	}
+	notes := []string{methods, "Query values may vary. The _method query parameter requires ANY on that host and path."}
+	if host {
+		notes = append(notes, "A leading *. matches one subdomain level.")
+	}
+	if one {
+		notes = append(notes, "* matches one path segment.")
+	}
+	if many {
+		notes = append(notes, "** matches zero or more path segments.")
+	}
+	if mode == egress.Filtered {
+		if len(after.OptionalSecrets) != 0 {
+			notes = append(notes, "Filtered runs also allow these requests without the secret, while the secret is saved.")
+		} else {
+			notes = append(notes, "Filtered runs also allow these requests without the secret.")
+		}
+	}
+	return notes
 }
 
 // secretChangeRows is the secrets' diff in the rules' shape: the names in order, and for each its

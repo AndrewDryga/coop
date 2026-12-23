@@ -1227,6 +1227,12 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
             rows.extend(old.iter().filter(|l| !new.contains(l)).map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
         }
+        // The CLI explains only the methods and wildcards still in scope.
+        if !now.is_empty() {
+            for note in list(doc, "secret_scope").iter().filter_map(Value::as_str) {
+                rows.push(Row { mark: ' ', depth: 0, text: note.into() });
+            }
+        }
         parts.push(Part { title: "Secrets".into(), legend: "+ new, − removed".into(), rows });
 
         let host = |g: &Value| {
@@ -1557,6 +1563,27 @@ pub fn files_need(project: &str, paths: usize) -> crate::model::Need {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn secret_scope_explains_the_remaining_grants_once() {
+        let note = "A trailing slash is optional. GET includes HEAD.";
+        let grants = json!({"API_KEY": ["GET https://api.example.com/user"]});
+        let mut doc = json!({"approve": {"mode": "filtered", "secrets": grants}, "secret_scope": [note]});
+        let notes = |doc: &Value| {
+            parts(doc, None)
+                .into_iter()
+                .filter(|part| part.title == "Secrets")
+                .flat_map(|part| part.rows)
+                .filter(|row| row.text == note && row.mark == ' ' && row.depth == 0)
+                .count()
+        };
+        assert_eq!(notes(&doc), 1);
+        doc["approved"] = doc["approve"].take();
+        doc["approve"] = json!({"mode": "filtered"});
+        assert_eq!(notes(&doc), 0);
+        doc["approved"] = Value::Null;
+        assert_eq!(notes(&doc), 0);
+    }
 
     /// "Not approved yet" says no more than the panel's title once the change itself is listed; with
     /// nothing listed it is all there is to say.

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,9 @@ SECRETS (+ new, - removed)
     + POST https://api.github.com/graphql
   NPM_TOKEN will no longer be used for:
     - GET https://registry.npmjs.org/**
+  A trailing slash is optional. GET includes HEAD.
+  Query values may vary. The _method query parameter requires ANY on that host and path.
+  ** matches zero or more path segments.
 `
 	if b.String() != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", b.String(), want)
@@ -69,6 +73,58 @@ func TestApprovalMarksAnOptionalFlip(t *testing.T) {
 		writeSecretsChange(&b, ui.Palette{}, before, &networkstate.Approval{Secrets: lines, OptionalSecrets: c.after}, egress.Open)
 		if !strings.Contains(b.String(), c.want) {
 			t.Errorf("%v → %v: got:\n%s", c.before, c.after, b.String())
+		}
+	}
+}
+
+func TestApprovalExplainsOnlyTheActiveSecretScope(t *testing.T) {
+	a, _ := servicesProject(t, `box:
+  egress: filtered
+  secrets:
+    API_TOKEN:
+      - ANY https://*.example.com/repos/*/issues/**
+      - GET https://api.example.com/status
+    SECOND:
+      - GET https://api.example.com/status
+`, "")
+	doc, _ := approveJSONRun(t, a)
+	want := []string{
+		"A trailing slash is optional. GET includes HEAD. ANY matches every method.",
+		"Query values may vary. The _method query parameter requires ANY on that host and path.",
+		"A leading *. matches one subdomain level.",
+		"* matches one path segment.",
+		"** matches zero or more path segments.",
+		"Filtered runs also allow these requests without the secret.",
+	}
+	if !slices.Equal(doc.SecretScope, want) {
+		t.Fatalf("desktop notes %q, want %q", doc.SecretScope, want)
+	}
+	doc.SecretScope = nil
+	if doc.Digest != approveReviewDigest(doc) {
+		t.Fatal("display notes changed the approval digest")
+	}
+	approved := &networkstate.Approval{Secrets: doc.Approve.Secrets}
+	var terminal strings.Builder
+	writeSecretsChange(&terminal, ui.Palette{}, nil, approved, egress.Filtered)
+	for _, note := range want {
+		if strings.Count(terminal.String(), note) != 1 {
+			t.Errorf("expected %q once in %s", note, terminal.String())
+		}
+	}
+	for _, after := range []*networkstate.Approval{
+		{},
+		{Secrets: map[string][]string{"API_TOKEN": {"POST https://api.example.com/publish"}}},
+	} {
+		terminal.Reset()
+		writeSecretsChange(&terminal, ui.Palette{}, approved, after, egress.Filtered)
+		got := terminal.String()
+		for _, stale := range []string{"matches one", "matches zero", "GET includes", "ANY matches"} {
+			if strings.Contains(got, stale) {
+				t.Errorf("removed grants still explained in %s", got)
+			}
+		}
+		if strings.Contains(got, "Query values may vary.") != (len(after.Secrets) != 0) {
+			t.Errorf("unexpected query note in %s", got)
 		}
 	}
 }

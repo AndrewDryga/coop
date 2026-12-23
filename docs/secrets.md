@@ -371,7 +371,9 @@ secrets have them, Git gets no credential.
 ### Which requests a line allows
 
 Each line is a method and an `https` URL. The method is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`,
-`DELETE`, `OPTIONS` or `ANY`. A line matches any query string:
+`DELETE`, `OPTIONS` or `ANY`. A trailing slash is optional. Query values may vary. When a URL has a
+`_method` query parameter, using the secret requires an `ANY` line for that host and path.
+The review in `coop approve` and the desktop explains the patterns in the proposed rules.
 
 | Line | Allows |
 |---|---|

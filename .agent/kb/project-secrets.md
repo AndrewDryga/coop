@@ -2,7 +2,7 @@
 name: project-secrets
 description: box.secrets — the owner's store locks a secret to hosts, the network approval records its request lines, the box holds a decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines
 subsystem: networking
-sources: [internal/box/secret_review.go, internal/cli/secrets_desktop.go, gui/src/views/secrets.rs, internal/egress/secret_lines.go, internal/box/gitenv.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_diagnostic.go]
+sources: [internal/box/secret_review.go, internal/cli/secrets_desktop.go, gui/src/views/secrets.rs, internal/egress/secret_lines.go, internal/box/gitenv.go, internal/box/controller_secrets.go, internal/sessionsvc/session_secrets.go, internal/workerproto/job.go, internal/workerconnector/capabilities.go, internal/fleet/jobs.go, internal/networkgateway/native_secret_dns.go, internal/box/image.go, internal/box/open_broker.go, internal/networkgateway/native_secret_usage.go, internal/box/secret_usage.go, internal/cli/acp_refresh.go, internal/box/launch_sections.go, internal/project/project.go, internal/box/secret_store.go, internal/box/native_secrets.go, internal/box/native_broker.go, internal/box/run.go, internal/box/filtered.go, internal/box/network_admission.go, internal/box/network_approval.go, internal/networkstate/admission.go, internal/networkstate/approval_review.go, internal/networkstate/authority.go, internal/networkgateway/native_secret_broker.go, internal/networkgateway/native_runtime.go, internal/networkgateway/service.go, internal/networkgateway/controller.go, internal/cli/secrets_cmd.go, internal/cli/net_approve.go, internal/cli/net_approve_json.go, gui/src/approve.rs, internal/cli/net_diagnostic.go]
 updated: 2026-12-23
 ---
 
@@ -29,6 +29,9 @@ Three authorities, one per question, so no single file can widen a secret:
    request, recorded by `coop approve` in the project's network `Approval.Secrets` (sorted per name,
    `networkstate.CanonicalSecrets`). `pendingApproval` compares them in EVERY online mode —
    including a one-off `--egress open`, which skips the rules — and only offline skips them.
+   `secretScopeNotes` derives the terminal and desktop notes from the requested lines only.
+   The JSON field `secret_scope` is for display. The digest covers the request lines. The broker
+   requires a matching ANY grant for a `_method` query parameter.
    `holdingAdmission` strips them so an editor's holding child never carries secrets.
 3. **What the box holds** — a decoy, `coop_decoy_<NAME>_<hmac>`, keyed by the store's `decoy_key`
    over the canonical project path: stable per project per machine, so app data that saved it keeps
@@ -147,6 +150,7 @@ program with a trusted form and no terminal:
   buffer, wiped on pop, clear and drop, no copy, cut, undo, draft or dictation.
 
 ## Changelog
+- 2026-12-23 — Both approval views explain the active request patterns and filtered behavior.
 - 2026-12-23 — the filtered gateway's policy wiring moved into `GuardRuntime.attachNative` so a test pins it; broker tests for the query, a foreign `Host`, another secret's line and a 3xx.
 - 2026-12-21 — a file that only drops approved secrets needs no new approval: `pendingSecrets` passes on `Approval.CoversSecrets`, and `attachProjectSecrets` gives the box only the names the file still lists. A changed line or optional mark still waits. Usage is folded in every 3 s and kept by the hour for 7 days (`SecretUse.Hours`).
 - 2026-12-21 — the desktop app's secret form, the review and its digest, and `secrets_request`
