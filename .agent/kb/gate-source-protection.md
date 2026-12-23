@@ -2,7 +2,7 @@
 name: gate-source-protection
 description: Built-in gate files plus a frozen project-owned exact-path list decide which loop changes require protected review; a change list Git cannot read stops the run
 subsystem: loop
-sources: [internal/project/project.go, internal/tasks/audit.go, internal/tasks/gate_uncommitted.go, internal/loop/gate_uncommitted.go, internal/loop/loop.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/isolated_commands.go, internal/scaffold/projectfile.go]
+sources: [internal/project/project.go, internal/tasks/audit.go, internal/tasks/gate_uncommitted.go, internal/loop/gate_uncommitted.go, internal/loop/gate_uncommitted_test.go, internal/loop/pending_review.go, internal/loop/review.go, internal/loop/loop.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/isolated_commands.go, internal/scaffold/projectfile.go]
 updated: 2026-12-23
 ---
 
@@ -87,7 +87,17 @@ Loop review packets list startup rule paths before current additions. If one rul
 the other existing includes survive. Rule contents, resource limits and environment remain
 live. A fresh invocation loads the current routes, including after a process restart.
 
+The loop resolves its audit reviewer, including a preset's lead targets, when the run starts.
+A work edit to `.agent/loop.yaml` or the preset appears in the audit diff. The reviewer,
+instructions and write scope that judge that edit still come from the start of the run.
+A new invocation loads the new settings for fresh work. Resuming a pending final review
+restores its prompts, write scope, rounds and verification requirement. A configured reviewer
+can replace an unavailable model. The terminal can explicitly substitute a shorter prompt
+when the stored one does not fit. The record of uncommitted gate edits lasts only for the
+running process. The host stores the pending final review separately.
+
 ## Changelog
+- 2026-12-23 — distinguish edits in the current audit, the next launch and a pending final review.
 - 2026-12-23 — per-command gate plans and additive review routes. See
   `TestForkMergeAllKeepsTheSameChecksAcrossKindsOfFork` and
   `TestReviewPacketKeepsStartupRulesAndAddsLiveOnes`.

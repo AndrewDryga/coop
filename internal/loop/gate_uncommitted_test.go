@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/ladder"
+	"github.com/AndrewDryga/coop/internal/loopcfg"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -49,6 +50,8 @@ func gateRepo(t *testing.T) (string, func(...string)) {
 // an edit that was there before the attempt, a file put back, a file the box could not write.
 func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 	const weak = "check:\n\ttrue\n"
+	const reviewer = ".agent/presets/checker/preset.yaml"
+	const original = "between:\n  enabled: true\n  agent: [checker]\n  writes: tasks\n  prompt: Check the initial contract.\n"
 	for _, tc := range []struct {
 		name       string
 		correction bool
@@ -86,6 +89,14 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 				writeTaskFile(t, filepath.Join(repo, ".agent/project.yaml"), "context: {}\n")
 				writeTaskFile(t, filepath.Join(repo, "Makefile"), weak)
 			}},
+		{name: "work changes the audit prompt and write scope", audited: loopcfg.File,
+			leave: func(t *testing.T, repo string) {
+				writeTaskFile(t, filepath.Join(repo, loopcfg.File), "between:\n  enabled: true\n  agent: [claude]\n  writes: repo\n  prompt: Check the new contract.\n")
+			}},
+		{name: "work changes the audit preset", audited: reviewer,
+			leave: func(t *testing.T, repo string) {
+				writeTaskFile(t, filepath.Join(repo, reviewer), "lead:\n  agent: [claude]\n")
+			}},
 		{name: "nothing left behind"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,7 +106,18 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 			if tc.inherit != nil {
 				tc.inherit(t, repo)
 			}
-			c := New(openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true}), runtime.Runtime{Name: "true"}, "test", Host{})
+			host := Host{}
+			configured := tc.audited == loopcfg.File || tc.audited == reviewer
+			if configured {
+				writeTaskFile(t, filepath.Join(repo, loopcfg.File), original)
+				writeTaskFile(t, filepath.Join(repo, reviewer), "lead:\n  agent: [codex]\n")
+				git("add", "-f", loopcfg.File, reviewer)
+				git("commit", "-m", "Configure the audit")
+				host.BuildRotation = func(_ string, targets []agents.Target) (*ladder.Rotation, error) {
+					return ladder.NewRotation(targets), nil
+				}
+			}
+			c := New(openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true}), runtime.Runtime{Name: "true"}, "test", host)
 			// A refused launch ends the run at once: what the review box was given is all this test reads.
 			stop := &box.LaunchRefused{Err: errors.New("the fixture starts no review box")}
 			workBoxes := 1
@@ -158,6 +180,26 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 			}
 			if tc.rule != "" && !strings.Contains(prompt, "Relevant routed rules: "+tc.rule) {
 				t.Errorf("the audit lost the startup route %q", tc.rule)
+			}
+			if configured {
+				// The new text is in the quoted diff. Check the actual reviewer and mount,
+				// and make sure the original instruction still appears outside that diff.
+				review := launches[workBoxes]
+				instructions, _, _ := strings.Cut(prompt, "BEGIN UNTRUSTED WORKING TREE DIFF")
+				if review.Agent != "codex" || !review.RepoReadOnly || !strings.Contains(instructions, "Check the initial contract.") || strings.Contains(instructions, "Check the new contract.") {
+					t.Errorf("audit lost its starting settings: reviewer %q, read-only %t, instructions:\n%s", review.Agent, review.RepoReadOnly, instructions)
+				}
+				next, err := loopcfg.Load(repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rungs, err := c.reviewLadder(repo, next.Between.Agent)
+				if err != nil || len(rungs) != 1 || rungs[0].Provider != "claude" {
+					t.Errorf("fresh review settings = %v, %v", rungs, err)
+				}
+				if tc.audited == loopcfg.File && (!next.Between.Writes.RepositoryWritable() || next.Between.Prompt != "Check the new contract.") {
+					t.Errorf("new runs lost the edited review settings: %+v", next.Between)
+				}
 			}
 			if tc.audited == "Makefile" && !strings.Contains(prompt, "+\ttrue") {
 				t.Errorf("the review prompt lacks the Makefile's uncommitted diff:\n%s", prompt)
