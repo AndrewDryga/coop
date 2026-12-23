@@ -21,6 +21,7 @@ mod housekeeping;
 mod icon_sheet;
 mod input;
 mod keys;
+mod links;
 mod live;
 mod markdown;
 mod model;

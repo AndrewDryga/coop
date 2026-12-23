@@ -1600,7 +1600,7 @@ fn host_file_change(change: &crate::approve::FileChange) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .child(crate::pieces::mono(change.path.clone()).min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).truncate())
+                .child(crate::pieces::mono(change.path.clone()).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).whole())
                 .child(div().flex_none().type_sm().text_color(theme::muted()).child(what.to_string()))
                 .when(change.left_out, |d| d.child(div().flex_none().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::danger()).child("not applied")))
                 .child(div().flex_1())
@@ -2512,14 +2512,15 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .items_end() // the port field sits after the address's last wrapped line
                             .gap(px(theme::SPACE_8))
                             // One address, as everywhere: tls://host:port. A port still to be typed is
                             // the field after the colon.
                             .gap(px(theme::SPACE_2))
                             .map(|d| {
                                 let address = |port: &str| crate::approve::destination_line(&host, &[port], &protocol);
-                                let line = |t: String| div().min_w_0().font_family(MONO).type_base().text_color(theme::text()).clipped(t);
+                                // The whole address, wrapped: Allow is pressed on what this line shows.
+                                let line = |t: String| div().font_family(MONO).type_base().text_color(theme::text()).whole().child(t);
                                 match (ask_port, draft.as_ref().and_then(|d| d.text(&typed)).is_some()) {
                                     // A guessed port says so on hover, where the person changes it.
                                     (true, _) => d.child(line(address(""))).child(

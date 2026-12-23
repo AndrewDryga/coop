@@ -1450,15 +1450,19 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
     // The name and its state on one line, then every request that may carry the value: method,
     // then the address, one to a line.
     let head = |sends: &[String], note: String, words: &'static str, color: gpui::Hsla, buttons: Vec<gpui::AnyElement>| {
-        const MOST: usize = 5;
+        // Every request is listed: one left out is one the value may go to unread. The list is
+        // at most this many lines high and scrolls in place past that, so many requests, or one
+        // long wrapped address, do not push the value's field and the buttons away.
+        const MOST: usize = 12;
         let line = |text: &String| {
             let (method, url) = text.split_once(' ').unwrap_or(("", text.as_str()));
             div()
                 .flex()
+                .flex_none()
                 .items_baseline()
                 .gap(px(theme::SPACE_8))
                 .child(crate::pieces::mono(method.to_string()).flex_none().w(px(52.)).text_color(theme::muted()))
-                .child(crate::pieces::mono(url.to_string()).flex_1().min_w_0().truncate().text_color(theme::body()))
+                .child(crate::pieces::mono(url.to_string()).flex_1().text_color(theme::body()).whole())
         };
         div()
             .flex()
@@ -1476,16 +1480,20 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                     .children(buttons),
             )
             .when(!note.is_empty(), |d| d.child(div().pl(px(theme::SPACE_24)).type_sm().text_color(theme::muted()).child(note)))
+            // How many there are, so a list that scrolls does not read as its first lines only.
+            .when(sends.len() > 1, |d| d.child(div().pl(px(theme::SPACE_24)).type_sm().text_color(theme::muted()).child(format!("{} requests", sends.len()))))
             .when(!sends.is_empty(), |d| {
                 d.child(
                     div()
+                        .id(("secret-sends", uid))
                         .pl(px(theme::SPACE_24))
                         .pb(px(theme::SPACE_2))
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_2))
-                        .children(sends.iter().take(MOST).map(line))
-                        .when(sends.len() > MOST, |d| d.child(div().type_sm().text_color(theme::muted()).child(format!("and {} more", sends.len() - MOST)))),
+                        .max_h(px(theme::LINE_LG * (MOST as f32 + 0.5)))
+                        .overflow_y_scroll()
+                        .children(sends.iter().map(line)),
                 )
             })
     };

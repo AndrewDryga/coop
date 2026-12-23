@@ -2351,6 +2351,22 @@ esac
     }
 
 
+    /// What a box chose reaches its row whole, however long: the end of a host is what is allowed,
+    /// and the end of a path is the file. The rows draw these strings wrapped
+    /// (`controls::ClippedLabel::whole`), so nothing here may shorten them first.
+    #[test]
+    fn a_long_host_and_a_long_path_reach_their_rows_whole() {
+        let host = format!("api.github.com.{}.evil.example", "a".repeat(180));
+        assert_eq!(destination_line(&host, &[443], "TLS"), format!("tls://{host}:443"));
+        assert_eq!(destination_line(&host, &[] as &[String], "TLS"), format!("tls://{host}"));
+        let path = format!("{}.git/hooks/pre-commit", "deep/".repeat(60));
+        let doc = json!({"pending": false, "host_files": {"digest": "f1", "changes": [
+            {"path": path, "path_display": path, "operation": "create", "origin": "box 1", "trigger": "Git runs it.", "diff": []},
+        ]}});
+        let files = Session::simulated("p", Some(doc)).review().host_files.unwrap();
+        assert_eq!(files.changes[0].path, path);
+    }
+
     /// coop gives every string of the host files review escaped for display, and the panel draws
     /// it as given: a code stays a code. A string from a coop that escaped nothing is escaped
     /// here, so text that runs the other way or draws as nothing never reaches a row.

@@ -1016,7 +1016,13 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                     let to = if web { Some(target.to_string()) } else { file_target(target, label, base) };
                     match to {
                         Some(to) if link.is_none() && web => web_link(label, &to, flags, out, base, true),
-                        Some(to) if link.is_none() => inline(label, flags | LINK, Some(&to), out, base),
+                        Some(to) if link.is_none() => {
+                            let from = out.text.len();
+                            inline(label, flags | LINK, Some(&to), out, base);
+                            if let Some(name) = file_note(&out.text[from..], &to, base) {
+                                out.push(&format!(" ({name})"), (flags & !LINK) | DIM, None);
+                            }
+                        }
                         _ => inline(label, flags, link, out, base),
                     }
                     i += len;
@@ -1230,6 +1236,45 @@ fn web_link(label: &str, target: &str, flags: u16, out: &mut Rich, base: Option<
     if let Some(host) = host_note(&out.text[from..], hidden, target) {
         out.push(&format!(" ({host})"), (flags & !LINK) | DIM, None);
     }
+}
+
+/// The file to print after a file link's label, when the label would mislead: it shows a
+/// file's name or a path, and the link opens another file, as `[README.md](.envrc)` does. Muted
+/// and not part of the link, as a web link's host is. A label in plain words gets none, and
+/// neither does one that names the file the link opens, with or without its line.
+/// `label` is the label as drawn; `target` is `file:<path>:<line>`.
+///
+/// A word of the label reads as a file when its last part has an ending after a stem of two
+/// characters or more (`notes.md`, `docs/guide.md`; not `e.g`, `and/or` or `v1.2`). A bare name
+/// agrees with a file of that name. A path agrees only when the opened file's path ends with it,
+/// so `.github/workflows/ci.yml` on a link to `tmp/ci.yml` gets the note, which is then the
+/// opened file's path in the project.
+fn file_note(label: &str, target: &str, base: Option<&Path>) -> Option<String> {
+    let path = target.strip_prefix("file:")?.rsplit_once(':')?.0;
+    let opened = Path::new(path).file_name()?.to_str()?;
+    let names = label.split_whitespace().filter_map(|word| {
+        let word = word.trim_matches(|c: char| matches!(c, '`' | '(' | ')' | '"' | '\'' | ',' | ';' | '!' | '?')).trim_end_matches(['.', ':']);
+        // A line after the name (`task.md:13`) is no part of it.
+        let word = match word.find(':') {
+            Some(at) if word[at + 1..].starts_with(|c: char| c.is_ascii_digit()) => &word[..at],
+            _ => word,
+        };
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let ending = |ext: &str| (1..=10).contains(&ext.len()) && ext.chars().all(char::is_alphanumeric) && ext.chars().any(char::is_alphabetic);
+        name.rsplit_once('.').is_some_and(|(stem, ext)| stem.chars().count() >= 2 && ending(ext)).then_some(word.trim_start_matches("./"))
+    });
+    let names: Vec<&str> = names.collect();
+    let lower = path.to_lowercase();
+    let same = |word: &&str| match word.contains('/') {
+        true => lower.strip_suffix(&word.to_lowercase()).is_some_and(|before| before.ends_with('/') || word.starts_with('/')),
+        false => word.to_lowercase() == opened.to_lowercase(),
+    };
+    if names.is_empty() || names.iter().any(same) {
+        return None;
+    }
+    // Beside a path, the name alone could be the same as the label's: the place tells them apart.
+    let place = base.and_then(|base| Path::new(path).strip_prefix(base).ok()).and_then(Path::to_str).filter(|_| names.iter().any(|word| word.contains('/')));
+    Some(crate::model::path_line(place.unwrap_or(opened)))
 }
 
 /// Plain writing, word by word: a web address or a project file's path becomes a link.
@@ -1861,6 +1906,53 @@ mod link_tests {
         assert_eq!(web_host("https://EXAMPLE.com./a").as_deref(), Some("example.com"));
         assert_eq!(web_host("https://m\u{fc}nchen.de").as_deref(), Some("xn--mnchen-3ya.de"));
         assert_eq!(web_host("mailto:a@example.com"), None);
+    }
+
+    #[test]
+    fn a_label_that_names_another_file_shows_the_real_one() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-label-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        for file in [".envrc", "README.md", "out/x.html", "out/task.md"] {
+            std::fs::write(dir.join(file), "").unwrap();
+        }
+        let shown = |text: &str| match &parse(text, Some(&dir))[..] {
+            [Block::Text(r)] => (r.text.clone(), r.links.len()),
+            other => panic!("{other:?}"),
+        };
+        // The label is a file's name or a path, and the link opens a file of another name.
+        assert_eq!(shown("[README.md](.envrc)"), ("README.md (.envrc)".to_string(), 1));
+        assert_eq!(shown("Read [`notes.md`](out/x.html) now.").0, "Read notes.md (x.html) now.");
+        assert_eq!(shown("[the docs/guide.md page](out/x.html)").0, "the docs/guide.md page (out/x.html)");
+        assert_eq!(shown("[https://example.com/report.html](out/x.html)").0, "https://example.com/report.html (out/x.html)");
+        // A path that names another place is another file, whatever its last part is.
+        assert_eq!(shown("[.github/workflows/task.md](out/task.md)").0, ".github/workflows/task.md (out/task.md)");
+        assert_eq!(shown("[docs/README.md:4](README.md)").0, "docs/README.md:4 (README.md)");
+        // The real name is muted and no part of the link.
+        let blocks = parse("[README.md](.envrc)", Some(&dir));
+        let [Block::Text(r)] = &blocks[..] else { panic!("{blocks:?}") };
+        assert_eq!(&r.text[r.links[0].0.clone()], "README.md");
+        assert!(r.spans.iter().any(|(range, flags)| &r.text[range.clone()] == " (.envrc)" && flags & DIM != 0 && flags & LINK == 0), "{:?}", r.spans);
+        // A label in plain words, and one that names the file the link opens, get nothing added.
+        // Neither do words that only look like a file: a short form, two words with a slash, a
+        // version, an address with no file at its end.
+        for same in [
+            "[the report](out/x.html)",
+            "[x.html](out/x.html)",
+            "[out/x.html](out/x.html)",
+            "[./out/x.html](out/x.html)",
+            "[task.md:13](out/task.md)",
+            "[readme.md](README.md)",
+            "[see README.md](README.md)",
+            "[version 1.2](README.md)",
+            "[e.g. this](README.md)",
+            "[i.e. the and/or case](README.md)",
+            "[input/output notes](README.md)",
+            "[https://example.com/report](out/x.html)",
+        ] {
+            let (text, links) = shown(same);
+            assert!(!text.contains('(') && links == 1, "{same}: {text}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

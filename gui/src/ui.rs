@@ -9303,7 +9303,8 @@ impl Shell {
         parts.sort_by(|a, b| a.0.total_cmp(&b.0));
         let text = parts.into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n\n");
         if !text.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            // Readers show what a box wrote: see `model::copied`.
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&text)));
         }
     }
 
@@ -9560,7 +9561,7 @@ impl Shell {
         }
         if let Some(file) = target.strip_prefix("file:") {
             let (path, line) = file.rsplit_once(':').map(|(p, l)| (p, l.parse().unwrap_or(1))).unwrap_or((file, 1));
-            let lower = path.to_lowercase();
+            // The one branch on the name as written. It starts no program: the viewer draws.
             if is_image(path) {
                 // A picture the person attached may be anywhere. One written as a file of a
                 // project must still be one: a link out of the folder is not shown.
@@ -9576,23 +9577,37 @@ impl Shell {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 return self.warn(format!("{name} now leads outside its project folder, so it was not opened."), cx);
             }
-            if lower.ends_with(".html") || lower.ends_with(".htm") {
+            // A box can name a link `report.html` and point it at a script. What opens from here
+            // on is the file the name leads to, and that file's own name chooses how it opens.
+            let real = (self.mode == Mode::Live).then(|| crate::links::resolved(std::path::Path::new(path), &self.link_roots()));
+            // A real path that is not UTF-8 cannot be handed on as it is, and the name as written
+            // is never opened in its place.
+            let path = match real.as_ref().map(|real| real.as_ref().and_then(|real| real.to_str())) {
+                Some(Some(real)) => real,
+                Some(None) => {
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    return self.warn(format!("{name} is not in that folder now. It may have been moved or deleted."), cx);
+                }
+                None => path,
+            };
+            if real.is_some() && is_image(path) {
+                return self.open_lightbox(vec![path.to_string()], 0, cx);
+            }
+            if crate::links::is_page(std::path::Path::new(path)) {
                 if self.mode == Mode::Demo {
                     return self.say("Simulated data. On this Mac this opens the page in the browser.", cx);
                 }
-                // Only a page goes to the browser: nothing here starts a program.
-                return match std::process::Command::new("/usr/bin/open")
-                    .arg(path)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-                {
+                // Only a page goes to the browser, and only to the browser: nothing here starts a
+                // program, and no setting a box wrote on the file chooses another app for it.
+                let Some(browser) = crate::links::browser() else {
+                    return self.warn("No browser is set for web addresses, so the page was not opened.", cx);
+                };
+                return match crate::links::page_command(std::path::Path::new(path), &browser).spawn() {
                     Ok(_) => self.say("Opened in the browser", cx),
                     Err(err) => self.warn(format!("Could not open the page: {err}"), cx),
                 };
             }
-            if lower.ends_with(".pdf") {
+            if path.to_lowercase().ends_with(".pdf") {
                 return self.quick_look(path, cx);
             }
             let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
@@ -14913,11 +14928,19 @@ pub(crate) struct ProjectFacts {
     pub(crate) approval_waits: bool,
     /// By task id: how many of the commits read (the last 15 days) carry its Coop-Task trailer.
     pub(crate) tagged: HashMap<String, usize>,
+    /// The commits read, id and subject: an offer to undo one says which commit it is.
+    pub(crate) commits: Vec<(String, String)>,
 }
 
 impl ProjectFacts {
     pub(crate) fn tagged(&self, id: &str) -> usize {
         self.tagged.get(id).copied().unwrap_or(0)
+    }
+
+    /// The subject of the one commit whose id starts with `id`, safe to draw. None when no
+    /// commit read does, or when two different ones do.
+    pub(crate) fn subject(&self, id: &str) -> Option<String> {
+        commit_subject(&self.commits, id)
     }
 
     /// Which question a blocked task waits on: its number and its words. None for a task that
@@ -14938,6 +14961,13 @@ impl ProjectFacts {
         let working = task.worker.is_some() || task.fork.as_ref().is_some_and(|f| self.forks.get(f) == Some(&true));
         Some((&task.title, task.state == TaskState::Blocked, working))
     }
+}
+
+/// See `ProjectFacts::subject`. `commits` holds each commit's id and subject.
+fn commit_subject(commits: &[(String, String)], id: &str) -> Option<String> {
+    let mut hits = commits.iter().filter(|(sha, _)| !id.is_empty() && sha.starts_with(id));
+    let (sha, subject) = hits.next()?;
+    hits.all(|(other, _)| other == sha).then(|| crate::model::shown_line(subject).into_owned())
 }
 
 /// How an offer reads: see `Shell::offer_look`.
@@ -16604,6 +16634,20 @@ mod artifact_tests {
         // A file under no known folder never opens.
         assert!(!link_inside_a_root(&root.join("secret.txt"), &roots));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_undo_offer_s_tip_names_the_one_commit_its_id_starts() {
+        let commit = |sha: &str, subject: &str| (sha.to_string(), subject.to_string());
+        // A task's commit is read twice: among the finished tasks and in the history.
+        let commits = [commit("bd23b4e0aa", "Add the ledger export"), commit("bd23b4e0aa", "Add the ledger export"), commit("bd99000000", "Fix a typo\u{202e}")];
+        assert_eq!(commit_subject(&commits, "bd23b4e").as_deref(), Some("Add the ledger export"));
+        // A subject is a box's text: a character that reorders it shows as its code.
+        assert_eq!(commit_subject(&commits, "bd99").as_deref(), Some("Fix a typo<U+202E>"));
+        // An id that two commits start with, one that none does, and no id name no commit.
+        assert_eq!(commit_subject(&commits, "bd"), None);
+        assert_eq!(commit_subject(&commits, "ffff"), None);
+        assert_eq!(commit_subject(&commits, ""), None);
     }
 
     #[test]

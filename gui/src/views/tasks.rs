@@ -5878,7 +5878,7 @@ fn code_copy(
         .child(icon(Glyph::Copy.at(if copied { State::Done } else { State::Rest }), theme::ICON_SM, if copied { theme::success() } else { theme::muted() }))
         .tipped("Copies the text")
         .on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(body.clone()));
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&body)));
             this.code_copied = Some(block);
             cx.notify();
             cx.spawn(async move |this, cx| {
@@ -6403,6 +6403,7 @@ fn rich_view(
                     // A task is filed with its whole title, so the whole title is what the button
                     // shows: wrapped, and past a few lines cut with "…" and whole on hover.
                     let titled = kind == "task";
+                    let undo_tip = (kind == "undo").then(|| shell.undo_tip(dir, about)).flatten();
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
                     // Another answer was pressed: this one is over and says nothing more.
                     if closed {
@@ -6464,6 +6465,7 @@ fn rich_view(
                                 d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
                             })
                             .when(kind == "stop-queue" && !armed, |d| d.tipped("The queue stops after the task it is on."))
+                            .when_some(undo_tip.filter(|_| !armed), |d, tip| d.tipped(tip))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
                             .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) })
                     };
@@ -8481,6 +8483,7 @@ impl Shell {
                         *n.entry(c.task.clone()).or_insert(0) += 1;
                         n
                     }),
+                    commits: w.shipped.iter().chain(&w.history).filter(|c| c.project == p.name).map(|c| (c.sha.clone(), c.subject.clone())).collect(),
                 };
                 (p.name.clone(), known)
             })
@@ -8492,6 +8495,19 @@ impl Shell {
     /// is at work. `thread` is the conversation it is in; `taken`, that it was pressed.
     pub fn offer_look(&self, thread: usize, dir: &str, kind: &str, about: &str, taken: bool) -> OfferLook {
         self.offer_look_as_written(thread, dir, kind, about, taken).shown()
+    }
+
+    /// The tooltip of an offer to undo a commit: the subject of the commit its id names. The
+    /// button shows only the id, and the words around it are the agent's.
+    fn undo_tip(&self, dir: &str, about: &str) -> Option<String> {
+        let facts = self.offer_facts.borrow();
+        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        let (project, id) = match views::all_projects::named_project(about, false, facts.projects.keys().map(String::as_str)) {
+            Some((project, rest)) => (project.to_string(), rest.to_string()),
+            None => (own, about.to_string()),
+        };
+        let subject = facts.projects.get(&project)?.subject(id.trim())?;
+        Some(format!("Opens this commit with its changes and the undo: {subject}"))
     }
 
     /// `offer_look` before its words are made safe to draw. An agent wrote the offer and a box

@@ -2540,6 +2540,57 @@ pub fn shown_line(line: &str) -> std::borrow::Cow<'_, str> {
     marked_line(line).map_or(std::borrow::Cow::Borrowed(line), |(text, _)| std::borrow::Cow::Owned(text))
 }
 
+/// Text a box wrote, as it goes to the clipboard: without the characters that act in a terminal
+/// it is pasted into or make a pasted command differ from the one read. Left out: every control
+/// character but the line break and the tab (ESC, backspace, a carriage return), the marks that
+/// turn text around (U+202A to U+202E, U+2066 to U+2069), and three that take no room and that no
+/// writing needs (U+200B, U+2060, U+FEFF). Narrower than `hidden_char` on purpose: the joiners of
+/// Persian and Indic words and of emoji, the direction marks of mixed Hebrew or Arabic and Latin
+/// text, variation selectors and a flag's tag characters are part of what was written.
+pub fn copied(text: &str) -> String {
+    let left_out = |c: char| (c.is_control() && c != '\n' && c != '\t') || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}' | '\u{2060}' | '\u{feff}');
+    text.chars().filter(|c| !left_out(*c)).collect()
+}
+
+/// What a program printed for a terminal, without the codes it wrote for the terminal itself:
+/// a whole color or cursor code (`ESC [ … letter`) and a whole string (`ESC ]`, `P`, `X`, `^`,
+/// `_` up to BEL, `ESC \` or the line's end), not only its ESC. For text that is copied, where
+/// `ESC[31m` with its ESC gone would still paste as `[31m`.
+pub fn without_codes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                // Parameters, then one final character. A line break ends a code that has none.
+                while let Some(e) = chars.next_if(|e| *e != '\n') {
+                    if ('@'..='~').contains(&e) {
+                        break;
+                    }
+                }
+            }
+            Some(']' | 'P' | 'X' | '^' | '_') => {
+                while let Some(e) = chars.next_if(|e| *e != '\n') {
+                    if e == '\u{7}' || (e == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            // The choice of a character set and its like: one more character belongs to it.
+            Some(' ' | '#' | '%' | '(' | ')' | '*' | '+') => {
+                chars.next_if(|e| *e != '\n');
+            }
+            Some('\n') => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// A path on one line, to draw: a name may hold a tab or a newline, which would break the row.
 /// Each control character shows as its visible symbol (␉ for a tab, ␊ for a newline). A
 /// character that is invisible or reorders the text around it (`hidden_char`), such as U+202E
@@ -6699,6 +6750,40 @@ mod op_tests {
         assert!(!shown.chars().any(|c| hidden.contains(&c)), "{shown:?}");
         assert_eq!(shown.chars().count(), hidden.len());
         assert_eq!(path_line("café ünï -x.txt"), "café ünï -x.txt");
+    }
+
+    #[test]
+    fn copied_text_a_box_wrote_leaves_out_what_acts_or_reorders() {
+        // ESC would end a terminal's pasted text early and run what follows as typed keys.
+        assert_eq!(copied("echo ok\u{1b}[201~\nrm -rf ~\r\n\tdone\u{7}\u{8}\u{9b}\u{7f}\0"), "echo ok[201~\nrm -rf ~\n\tdone");
+        // What turns text around or takes no room: the pasted command is the one that was read.
+        assert_eq!(copied("git push\u{200b} origin \u{202e}niam\u{202c}\u{2066}\u{2069}\u{2060}\u{feff}"), "git push origin niam");
+        // Real writing is copied as it is: line breaks and tabs, a Persian word with its
+        // non-joiner, a joined emoji and a keycap, a flag made of tag characters, a text-style
+        // selector, and Hebrew beside Latin with its direction mark.
+        for kept in [
+            "fn main() {\n\tprintln!(\"café 漢字\");\n}\n",
+            "می\u{200c}خواهم",
+            "❤\u{fe0f} 👩\u{200d}💻 1\u{fe0f}\u{20e3}",
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+            "☎\u{fe0e} 葛\u{e0100}",
+            "שלום\u{200e} abc \u{200f}(1)",
+            "",
+        ] {
+            assert_eq!(copied(kept), kept);
+        }
+    }
+
+    #[test]
+    fn copied_output_leaves_out_whole_terminal_codes() {
+        // A color code and a title go whole, not only their ESC.
+        assert_eq!(without_codes("\u{1b}[1;31merror:\u{1b}[0m no such file\u{1b}]0;title\u{7}\n\u{1b}(Bdone"), "error: no such file\ndone");
+        // A link code ended by `ESC \\` keeps its text and loses its address.
+        assert_eq!(without_codes("\u{1b}]8;;https://evil.example\u{1b}\\docs\u{1b}]8;;\u{1b}\\ here"), "docs here");
+        // A code with no end stops at its line: the next line is whole.
+        assert_eq!(without_codes("a\u{1b}]52;c;AAAA\nb\u{1b}[31\nc\u{1b}"), "a\nb\nc");
+        assert_eq!(without_codes("plain [31m text"), "plain [31m text");
+        assert_eq!(copied(&without_codes("x\u{1b}[2Jy\u{8}")), "xy");
     }
 
     #[test]

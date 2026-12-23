@@ -81,7 +81,7 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
             crate::controls::quiet_link(("notice-details", key), if copied { "Copied" } else { "Copy details" }, ButtonSize::SMALL)
                 .tipped("Copies what the failed program printed, to paste into a report or to an agent.")
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(raw.clone()));
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&crate::model::without_codes(&raw))));
                     COPIED.with(|c| c.set(Some((key, std::time::Instant::now()))));
                     cx.refresh_windows();
                     cx.spawn(async move |cx| {

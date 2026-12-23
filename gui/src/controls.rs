@@ -27,6 +27,13 @@ pub trait ClippedLabel: ParentElement + Styled {
         if clip { self.truncate().child(label_text(text, full.into())) } else { self.child(text) }
     }
 
+    /// A value a box chose, in a row the person decides by: a host, an address, a path. All of it
+    /// is drawn, on as many lines as it needs. Cut at its end, `api.github.com.<padding>.evil.example`
+    /// would read as `api.github.com.…`, and a long folder chain would hide the file's name.
+    fn whole(self) -> Self {
+        self.min_w_0().whitespace_normal()
+    }
+
     #[track_caller]
     fn clipped_as(self, shown: impl Into<SharedString>, full: impl Into<SharedString>) -> Self {
         self.truncate().child(label_text(gpui::StyledText::new(shown), full.into()))
@@ -2050,6 +2057,37 @@ mod tests {
         }
         cx.simulate_click(point(px(6.), px(12.)), Default::default());
         assert_eq!(view.read_with(cx, |row, _| row.0), 1);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_whole_value_wraps_inside_its_row_where_a_clipped_one_is_cut() {
+        struct Rows;
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                // A host and a path with no space to break at, each far wider than its row.
+                let host = format!("tls://api.github.com.{}.evil.example:443", "a".repeat(120));
+                let path = format!("{}.git/hooks/pre-commit", "deep/".repeat(40));
+                let row = || div().w(px(240.)).flex().items_center().gap(px(8.));
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_size(px(14.)) // scale: the wrapping test measures this size
+                    .line_height(px(theme::LINE_XL)) // scale: the wrapping test measures this line
+                    .child(row().child(div().whole().child(host.clone()).debug_selector(|| "host".to_owned())).child(div().flex_none().w(px(40.))))
+                    .child(row().child(div().flex_1().whole().child(path).debug_selector(|| "path".to_owned())))
+                    .child(row().child(div().min_w_0().clipped(host).debug_selector(|| "cut".to_owned())))
+            }
+        }
+
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Rows);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let (host, path, cut) = (cx.debug_bounds("host").unwrap(), cx.debug_bounds("path").unwrap(), cx.debug_bounds("cut").unwrap());
+        // Cut: one line. Whole: as many lines as the text needs, none wider than the row.
+        assert_eq!(cut.size.height, px(theme::LINE_XL));
+        assert!(host.size.height >= px(3. * theme::LINE_XL) && host.size.width <= px(192.), "{host:?}");
+        assert!(path.size.height >= px(3. * theme::LINE_XL) && path.size.width <= px(240.), "{path:?}");
     }
 
     #[test]

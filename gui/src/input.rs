@@ -1242,7 +1242,11 @@ impl TextInput {
             return cx.emit(CopySpan);
         }
         if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.edit_range(self.selected_range.clone())].to_string()));
+            let text = &self.content[self.edit_range(self.selected_range.clone())];
+            // A reader shows what a box wrote, so its hidden characters stay off the clipboard.
+            // A field holds what the person typed, and that is copied as it is.
+            let text = if self.reader { crate::model::copied(text) } else { text.to_string() };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
