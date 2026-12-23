@@ -207,13 +207,14 @@ func TaskCommits(repo, rangeExpr, id string) ([]string, error) {
 }
 
 // gateGuardGlobs name the files that DEFINE what "green" means — the candidate's own verifier: the
-// Makefile/gate, the loop + project config, the hooks, CI. A task that edits these could weaken the
+// Makefile/gate, the loop + project config, the presets (the prompts and models of the lead and the
+// roles that do and review the work), the hooks, CI. A task that edits these could weaken the
 // gate to pass itself (cross-vendor review is no defense when every reviewer trusts the same mutable
 // oracle). A trailing "/" matches a directory prefix; else an exact base name. They are written as
 // hostsurface.Key spells them: lower case.
 var gateGuardGlobs = []string{
 	"makefile", "gnumakefile",
-	".agent/project.yaml", ".agent/loop.yaml",
+	".agent/project.yaml", ".agent/loop.yaml", ".agent/presets/",
 	".agent/skills/sweep/", "queue-guard.sh",
 	".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json",
 	".github/workflows/",

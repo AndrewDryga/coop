@@ -695,6 +695,18 @@ merge goes ahead only when all of them pass, and a refused merge names the check
 Ctrl-C stops the run, and the checks after it report `not_run`. co:op always reads `gate:` from
 your branch, never from the fork, so a fork cannot change its own checks.
 
+co:op reads `gate:` from the file in your checkout. A file marked skip-worktree or assume-unchanged
+can differ from your last commit without Git reporting it. When the commands in that file differ
+from the committed ones, the checks still run and one line shows the committed ones:
+
+```text
+Running project checks
+  Differs from the last commit, which runs: make check
+  Running: make lint
+```
+
+A project that keeps `.agent/project.yaml` out of Git gets no such line.
+
 co:op records each fork's last check run, from `coop fork review --gate` or `coop fork merge`, in
 its own state folder outside the fork. `coop fork ls --json` shows it as `last_checks`. Its
 `commit` is the fork's commit the checks ran on. A gated review whose rebase conflicts is recorded

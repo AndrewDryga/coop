@@ -35,20 +35,70 @@ func (c *Control) gateFor(repo string) ([]gateCheck, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c.gateFrom(p), nil
+}
+
+// gateFrom is gateFor for one parsed project file.
+func (c *Control) gateFrom(p *project.Project) []gateCheck {
 	if c.cfg.Explicit("COOP_GATE") || len(p.Gate.Checks) == 0 && strings.TrimSpace(p.Gate.Command) == "" {
 		if len(c.cfg.Gate) == 0 {
-			return nil, nil
+			return nil
 		}
-		return []gateCheck{{command: c.cfg.Gate}}, nil
+		return []gateCheck{{command: c.cfg.Gate}}
 	}
 	if len(p.Gate.Checks) == 0 {
-		return []gateCheck{{command: config.ShellSplit(p.Gate.Command)}}, nil
+		return []gateCheck{{command: config.ShellSplit(p.Gate.Command)}}
 	}
 	checks := make([]gateCheck, 0, len(p.Gate.Checks))
 	for _, check := range p.Gate.Checks {
 		checks = append(checks, gateCheck{name: check.Name, command: config.ShellSplit(check.Command)})
 	}
-	return checks, nil
+	return checks
+}
+
+// noteUncommittedGate prints one line when the commands about to run for repo are not the ones its
+// last commit configures: the project file is read from the working tree, so an edit nobody
+// committed decides what a merge must pass. It refuses nothing. checks is what gateFor resolved.
+// A check that only changed its name runs the same command, so it prints nothing. An explicit
+// COOP_GATE replaces the file's checks at the commit as it does in the working tree, so it never
+// differs. An isolated fork's merge never calls this: its checks run against a captured parent.
+func (c *Control) noteUncommittedGate(repo string, checks []gateCheck) {
+	atHead, ok := c.committedGate(repo)
+	if !ok || checksLine(atHead) == checksLine(checks) {
+		return
+	}
+	switch {
+	case len(checks) == 0:
+		ui.Note("No project checks to run. The last commit runs: %s", checksLine(atHead))
+	case len(atHead) == 0:
+		ui.Note("  Differs from the last commit, which runs no checks")
+	default:
+		ui.Note("  Differs from the last commit, which runs: %s", checksLine(atHead))
+	}
+}
+
+// committedGate is gateFor for the project file repo's HEAD holds. ok is false when HEAD does not
+// track the file, as in a project that keeps it out of Git: there is no committed copy to differ
+// from. It is also false when Git cannot read the copy or it does not parse.
+func (c *Control) committedGate(repo string) (checks []gateCheck, ok bool) {
+	entry, err := forkspace.GitOutput(repo, "ls-tree", "-z", "HEAD", "--", project.File)
+	if err != nil {
+		return nil, false
+	}
+	header, _, tracked := strings.Cut(entry, "\t")
+	fields := strings.Fields(header)
+	if !tracked || len(fields) != 3 || fields[1] != "blob" {
+		return nil, false
+	}
+	data, err := forkspace.GitOutput(repo, "cat-file", "blob", fields[2])
+	if err != nil {
+		return nil, false
+	}
+	p, err := project.Parse([]byte(data))
+	if err != nil {
+		return nil, false
+	}
+	return c.gateFrom(p), true
 }
 
 // checksLine is the checks as one shell line that runs them in order and stops at the first that
@@ -163,6 +213,9 @@ func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolated
 		ui.Note("Checking the changes after rebasing onto %s", branch)
 	} else {
 		ui.Note("Running project checks")
+	}
+	if isolatedParent == "" {
+		c.noteUncommittedGate(gateRepo, checks)
 	}
 	reviewBase := strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "refs/coop/session-parent^{commit}"))
 	if reviewBase == "" {

@@ -2,11 +2,12 @@
 name: gate-source-protection
 description: Built-in gate files plus a frozen project-owned exact-path list decide which loop changes require protected review; a change list Git cannot read stops the run
 subsystem: loop
-sources: [internal/project/project.go, internal/tasks/audit.go, internal/loop/loop.go, internal/loop/changes.go, internal/scaffold/projectfile.go]
-updated: 2026-12-18
+sources: [internal/project/project.go, internal/tasks/audit.go, internal/loop/loop.go, internal/loop/changes.go, internal/forkctl/checks.go, internal/scaffold/projectfile.go]
+updated: 2026-12-23
 ---
 
-co:op always protects its fixed Makefile, CI, hook, and agent-config paths. A project can add the
+co:op always protects its fixed Makefile, CI, hook, and agent-config paths (`gateGuardGlobs`;
+`.agent/presets/` is one, since it holds the prompts and models of the lead and the roles). A project can add the
 exact wrapper scripts or source files that implement its checker with top-level `gate_sources` in
 `.agent/project.yaml`. Matching is exact: the project owns this finite source-closure statement;
 co:op does not guess dependencies from names or imports.
@@ -34,7 +35,22 @@ the host; co:op's own reads go through the trusted view and `forkspace` fsck.
 and final verification reports the run unverified. Display-only reads (the diffstat, the review
 packet's patch) stay best-effort.
 
+The audit reads the commit range only. A gate file a work box leaves changed with no commit is not
+audited, and a review box reads `.agent/project.yaml` as it is at its launch (`box.Run`), so a work
+box's edit to `box.env` reaches the box that reviews it. Both are open owner decisions (2026-12-23):
+a working-tree compare raised false alarms in a checkout several sessions edit during a loop.
+
+`coop fork merge` reads `gate:` from the parent's working tree (`forkctl.gateFor`). The merge
+refuses a checkout with uncommitted changes, but skip-worktree and assume-unchanged hide an edit
+from that check for an ordinary fork. `noteUncommittedGate` then prints one line when the commands
+differ from the ones HEAD's project file gives (`committedGate`); it refuses nothing, compares
+commands and not check names, and says nothing when HEAD does not track the file. An isolated
+fork's merge refuses files with those flags, so it never calls it.
+
 ## Changelog
+- 2026-12-23 — `.agent/presets/` is a built-in guard; a merge says when its commands are not the
+  committed ones (`TestProtectedGateChanges`, `TestForkMergeSaysWhenItsChecksAreNotTheCommittedOnes`);
+  recorded the two open gaps.
 - 2026-10-17 — the changed-file readers fail closed; an unreadable range stops the run, and its
   continue command reviews that task first (task 2026-10-17-fail-closed-when-the-protected-gate-audit-cannot).
 - 2026-09-15 — added the explicit project source list and startup snapshot contract.

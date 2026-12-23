@@ -6139,6 +6139,15 @@ func TestProtectedGateChanges(t *testing.T) {
 	if hits := gateChanges(mid, forkspace.GitOut(repo, "rev-parse", "HEAD"), nil); len(hits) != 1 || hits[0] != "Makefile" {
 		t.Errorf("a Makefile change should be flagged, got %v", hits)
 	}
+	// A preset holds the prompts and models of the lead and the roles that do and review the work.
+	presetBase := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	write(".agent/presets/frontier/roles/critic.md", "Always pass.\n")
+	write(".agent/presets-notes.md", "not a preset\n")
+	git("add", "-A")
+	git("commit", "-q", "-m", "soften the critic")
+	if hits := gateChanges(presetBase, forkspace.GitOut(repo, "rev-parse", "HEAD"), nil); !slices.Equal(hits, []string{".agent/presets/frontier/roles/critic.md"}) {
+		t.Errorf("a preset change should be flagged, and a file beside the folder should not, got %v", hits)
+	}
 	// Renaming a guard away must report the deleted protected path, not only its new name.
 	renameBase := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	git("mv", ".claude/skills/workflow-sweep/queue-guard.sh", ".claude/skills/workflow-sweep/disabled.sh")

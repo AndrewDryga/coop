@@ -364,6 +364,8 @@ func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent)
 				}
 				return c.finishRejectedTaskLand(repo, ws, name, intent, run, gateErr)
 			}
+		} else {
+			c.noteUncommittedGate(repo, nil)
 		}
 		intent.Phase = landApproved
 		if err := writeLandIntent(repo, intent); err != nil {

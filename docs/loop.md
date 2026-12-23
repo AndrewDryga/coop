@@ -680,7 +680,7 @@ agent and a built-in prompt. These files define the gate:
 - `Makefile` and `GNUmakefile`
 - `.github/workflows/` and `.claude/hooks/`
 - the Claude settings files, the sweep skill and `queue-guard.sh`
-- `.agent/project.yaml` and `.agent/loop.yaml`
+- `.agent/project.yaml`, `.agent/loop.yaml` and `.agent/presets/`
 
 If your gate also depends on wrapper scripts or ordinary source files, list their exact
 repo-relative paths under `gate_sources:` in `.agent/project.yaml`:

@@ -901,6 +901,8 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 		if !run.green {
 			return mergeOutcome{}, checksFailed(name, ws, run)
 		}
+	} else {
+		c.noteUncommittedGate(repo, nil) // no checks, though the last commit may configure some
 	}
 	// Advance the parent by a fast-forward-ONLY merge — an atomic compare-and-swap: it refuses if a
 	// concurrent commit moved the parent since the rebase, so a divergence lands nothing (re-run to
