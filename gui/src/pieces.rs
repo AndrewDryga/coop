@@ -976,11 +976,6 @@ pub fn count_num(text: impl Into<SharedString>) -> Div {
     num(text).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::muted())
 }
 
-/// How many things wait for the person, in the waits-for-you yellow: "2 waiting".
-pub fn waiting_count(n: usize) -> Div {
-    div().flex_none().type_sm().font_features(tnum()).text_color(theme::attention()).font_weight(FontWeight::SEMIBOLD).child(format!("{n} waiting"))
-}
-
 /// A key as a small cap, for the place that says what the key does.
 pub fn keycap(glyph: impl Into<SharedString>, tone: Hsla) -> Div {
     div()

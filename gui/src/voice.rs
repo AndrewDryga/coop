@@ -192,6 +192,9 @@ pub enum Stage {
     Finishing,
 }
 
+/// How long a dictation must have listened before a silent microphone is worth saying.
+const SILENT_TRY: Duration = Duration::from_secs(4);
+
 /// The one dictation in progress.
 pub struct Session {
     pub id: u64,
@@ -518,14 +521,14 @@ impl Shell {
         let heard = voice.partial.trim().to_string();
         cx.notify();
         if heard.is_empty() {
-            // Silence from the microphone is a different fault from speech that was not understood.
+            // A dictation with no words is most often a press by mistake or a change of mind: it
+            // ends without a word. Only a microphone that stayed silent through a real try is
+            // worth a line, and a plain one: the person can fix it in Settings.
             let from = if voice.mic.is_empty() { "the microphone".to_string() } else { voice.mic.clone() };
             return if self.voice_fake.is_some() {
                 self.say("Nothing was heard.", cx)
-            } else if voice.loud {
-                self.warn(format!("Sound came from {from}, but no words were recognized. If you do not speak into {from}, choose your microphone in Settings."), cx)
-            } else {
-                self.warn(format!("No sound came from {from}. Choose your microphone in Settings, or check it is not muted."), cx)
+            } else if !voice.loud && voice.since.elapsed() >= SILENT_TRY {
+                self.say(format!("No sound came from {from}. Choose a microphone in Settings."), cx)
             };
         }
     }

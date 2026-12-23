@@ -543,6 +543,19 @@ impl Shell {
         }
     }
 
+    /// For a picture: the open page as it is after a draft or a commit failed.
+    #[cfg(feature = "shots")]
+    pub fn stage_checkout_error(&mut self, draft: bool) {
+        if let Some(r) = &mut self.checkout {
+            r.error = Some(if draft {
+                // text: what a crashed program prints, kept as it prints it
+                (Failed::Draft, "panic: runtime error: invalid memory address or nil pointer dereference [signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1050a95d8]".into())
+            } else {
+                (Failed::Commit, "Could not sign the commit. Check this Mac’s Git name, email and signing key.: error: cannot run gpg: No such file or directory\nerror: gpg failed to sign the data".into())
+            });
+        }
+    }
+
     pub fn open_checkout(&mut self, project: &str, cx: &mut Context<Self>) {
         if self.checkout_writing {
             return;

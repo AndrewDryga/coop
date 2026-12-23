@@ -649,7 +649,6 @@ fn sections(
     shell.question_used.set(used);
     shell.question_tops.borrow_mut().clear();
     let titles: Vec<&'static str> = parts.iter().map(|p| p.0).collect();
-    let waiting = counts.iter().find(|c| c.0 == "Decision" && c.1 > 0).map(|c| c.1);
     // How far the subtasks are, on the right of their title.
     // How many things a section lists, for those that list files.
     let listed = move |title: &str| {
@@ -670,8 +669,8 @@ fn sections(
     };
     let right = |title: &str| match title {
         "Subtasks" => count(),
-        // Where the person's attention is needed: the questions still open, in yellow.
-        "Decision" => waiting.map(waiting_count),
+        // The task's state and the question itself say that it waits: the title adds no count.
+        "Decision" => None,
         _ => listed(title),
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
@@ -1148,23 +1147,25 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     .mt(px(theme::SPACE_4))
                                     .p(px(theme::SPACE_16))
                                     .rounded(px(theme::RADIUS_10))
-                                    .bg(alpha(theme::attention(), 0.06))
+                                    // A question is no warning: a plain card, with the one amber mark of its label.
+                                    .bg(theme::wash_hover())
                                     .border_1()
-                                    .border_color(alpha(theme::attention(), 0.35))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(theme::SPACE_6))
-                                            .type_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme::attention())
-                                            .child(icon(Glyph::Asks, theme::ICON_SM, theme::attention()))
-                                            .child(match (asking, decision) {
-                                                (Some(q), Some(d)) => format!("Question {} of {}", q.number, d.total),
-                                                (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
-                                            }),
-                                    )
+                                    .border_color(theme::border_control())
+                                    // The panel's header says the task is blocked. A label here says
+                                    // only which question of several this is.
+                                    .when_some(asking.zip(decision).filter(|(_, d)| d.total > 1), |card, (q, d)| {
+                                        card.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(theme::SPACE_6))
+                                                .type_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme::attention())
+                                                .child(icon(Glyph::Asks, theme::ICON_SM, theme::attention()))
+                                                .child(format!("Question {} of {}", q.number, d.total)),
+                                        )
+                                    })
                                     .child(div().mt(px(theme::SPACE_4)).child({
                                         // Its options and recommendation are rows of their own, so a
                                         // text with them is another version of the decision.
@@ -1216,6 +1217,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             Some(o) => chosen.as_deref() == Some(o.trim()),
                                             None => typed == recommendation,
                                         };
+                                        // An option that carries the "Recommended" mark is pressed itself.
+                                        if named.is_some() {
+                                            return d;
+                                        }
                                         let (pick, choose) = (named.cloned().unwrap_or_else(|| recommendation.clone()), named.is_some());
                                         let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                             if choose { this.choose_option(&pick, window, cx) } else { this.use_as_answer(&pick, window, cx) }
@@ -6499,7 +6504,8 @@ fn rich_view(
                         }
                         None => button,
                     };
-                    row = if wraps { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
+                    // A line of text has a row of its own, so the buttons stay together in theirs.
+                    row = if wraps || taken || missing.is_some() { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
                     if held && let Some(f) = followup {
                         row = row.child(followup_card(offer_key, f, uid + k, cx));
                     }
@@ -6522,8 +6528,9 @@ fn rich_view(
                 // Answered questions are read only; so are ones something newer was said after.
                 let live = asking.filter(|_| answered.is_none());
                 let mut card = div().flex().flex_col().p(px(theme::SPACE_16)).rounded(px(theme::RADIUS_10)).border_1();
+                // An ordinary question is no warning: the card is plain, and only its mark is amber.
                 card = if live.is_some() {
-                    card.bg(alpha(theme::attention(), 0.05)).border_color(alpha(theme::attention(), 0.28))
+                    card.bg(theme::wash_hover()).border_color(theme::border_control())
                 } else {
                     card.bg(theme::wash_hover()).border_color(theme::ring())
                 };
@@ -6597,13 +6604,35 @@ fn rich_view(
                                         .child(div().flex_1().min_w_0().child(option.clone())),
                                 );
                             }
-                            body = body.children((!options.is_empty()).then_some(list)).child(div().child(shell.ask_field(ask_key, cx)));
+                            // Choices answer most questions. The field shows when there are none, when
+                            // something is written in it, or when the person asks for it.
+                            let written = shell.ask_inputs.borrow().get(&ask_key).is_some_and(|f| !f.read(cx).content.trim().is_empty());
+                            let writes = options.is_empty() || written || shell.ask_writes.contains(&ask_key);
+                            body = body.children((!options.is_empty()).then_some(list));
+                            body = if writes {
+                                body.child(div().child(shell.ask_field(ask_key, cx)))
+                            } else {
+                                body.child(
+                                    div().pl(px(theme::SPACE_8)).flex().child(
+                                        crate::controls::quiet_link(("ask-write", key.1 * 1_000_000 + qpart), "Write another answer", ButtonSize::SMALL).on_click(cx.listener(
+                                            move |this, _, window, cx| {
+                                                this.ask_writes.insert(ask_key);
+                                                let field = this.ask_field(ask_key, cx);
+                                                let handle = field.focus_handle(cx);
+                                                window.focus(&handle, cx);
+                                                cx.notify();
+                                            },
+                                        )),
+                                    ),
+                                )
+                            };
                         }
                         // What was answered: the choices with the picked ones ticked, then what was written.
                         (None, Some(answer)) => {
                             let mut list = div().pl(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_6));
-                            for option in options.iter() {
-                                let on = answer.picks.contains(option);
+                            // Only what was chosen: the choices not taken are in the question above no longer.
+                            for option in options.iter().filter(|o| answer.picks.contains(o)) {
+                                let on = true;
                                 list = list.child(
                                     div().flex().gap(px(theme::SPACE_8)).child(box_of(on, false)).child(
                                         div()
@@ -6624,7 +6653,7 @@ fn rich_view(
                                         .child(div().flex_1().min_w_0().child(pick.clone())),
                                 );
                             }
-                            body = body.children((!options.is_empty() || !answer.picks.is_empty()).then_some(list)).children(
+                            body = body.children((!answer.picks.is_empty()).then_some(list)).children(
                                 (!answer.note.is_empty()).then(|| {
                                     div()
                                         .ml(px(theme::SPACE_8))
@@ -6656,7 +6685,19 @@ fn rich_view(
                     }
                     card = card.child(body);
                 }
-                // Answers go out with the person's next message, from the message box.
+                // The card sends its own answers. They also go out with the person's next message.
+                if let Some(thread) = live {
+                    let ready = shell.has_answers(Some(thread), cx);
+                    let thread_key = thread.key();
+                    let send = if ready {
+                        ButtonSize::SMALL.button(("ask-send", key.1), if run.len() > 1 { "Send answers" } else { "Send answer" }, true).on_click(cx.listener(
+                            move |this, _, _, cx| this.send_answers(thread_key, cx),
+                        ))
+                    } else {
+                        ButtonSize::SMALL.idle(("ask-send", key.1), if run.len() > 1 { "Send answers" } else { "Send answer" }, "Choose or write an answer first.")
+                    };
+                    card = card.child(div().mt(px(theme::SPACE_12)).flex().justify_end().child(send));
+                }
                 card
             }
         });
@@ -7776,6 +7817,9 @@ pub fn said(
     }
 }
 
+/// The longest task title coop files, in bytes (`TaskTitleLimit` in internal/tasks/channel.go).
+const TASK_TITLE_LIMIT: usize = 256;
+
 /// The title of the one notice about a message the app may not have delivered.
 const UNSENT_TITLE: &str = "The app closed while your last message was being sent";
 
@@ -8506,7 +8550,13 @@ impl Shell {
                     (!task).then(|| "Only the task’s own conversation can answer its decision. Open the task to answer it.".to_string()),
                 )
             }
-            "task" => (about.to_string(), None),
+            // coop files a title of one line and at most 256 bytes. A longer one cannot be filed,
+            // so the button says that before a press does.
+            "task" => (
+                about.to_string(),
+                (!taken && (about.len() > TASK_TITLE_LIMIT || about.contains('\n')))
+                    .then(|| "The title is too long to file. Ask the agent for one under 250 characters.".to_string()),
+            ),
             // A landed commit, by its id: the button opens its undo card, which says what it covers.
             "undo" => (wide(name.chars().take(8).collect()), None),
             // A name that is no project is shown as written, so the button says what was asked.
@@ -9177,6 +9227,20 @@ impl Shell {
 
     /// Picks or drops a choice of the question an agent asked. One that takes a single answer
     /// keeps only the last pick.
+    /// Sends the answers picked in a conversation's question card, through the message box of
+    /// the place that conversation is open in, so they queue, attach and wait as a message does.
+    pub fn send_answers(&mut self, thread: usize, cx: &mut Context<Self>) {
+        if self.open_thread().is_some_and(|t| t.key() == thread) {
+            self.send_thread(cx);
+        } else if let Some(Landing::Fork { project, name }) = self.landing.clone()
+            && self.fork_thread(&project, &name).is_some_and(|t| t.key() == thread)
+        {
+            self.send_fork(cx);
+        } else {
+            self.send_agent(cx);
+        }
+    }
+
     pub fn pick_ask(&mut self, key: (usize, usize, usize), choice: usize, of: usize, multi: bool, cx: &mut Context<Self>) {
         let picked = self.asks.entry(key).or_insert_with(|| vec![false; of]);
         picked.resize(of, false);

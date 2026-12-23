@@ -967,7 +967,7 @@ const TASK_STEPS: &[&str] = &[
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
     "merge", "said-files", "dock", "start", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
-    "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
+    "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout", "checkout-failed",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
@@ -2407,6 +2407,9 @@ fn main() {
                             // "checkout=<project>": Uncommitted changes for that project, over the open
                             // fork's page (after merge-dirty, the simulated files that stopped its merge).
                             ("checkout", project) => shell.open_checkout(project, cx),
+                            // "checkout-failed=draft|commit": the open Uncommitted changes page after
+                            // that action failed, with what a program printed.
+                            ("checkout-failed", what) => shell.stage_checkout_error(what == "draft"),
                             // "actions-jobs=<n>": the GitHub Actions jobs panel on Review with n simulated
                             // jobs (12 when no number follows), read from no GitHub.
                             ("actions-jobs", n) if mode == Mode::Demo => shell.stage_demo_jobs(n.parse().unwrap_or(12), cx),

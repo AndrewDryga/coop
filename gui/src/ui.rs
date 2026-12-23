@@ -1576,6 +1576,8 @@ pub struct Shell {
     pub at_work: RefCell<Vec<(String, bool, String)>>,
     /// The choices picked in an agent's question, by the message and the block it is in.
     pub asks: HashMap<(usize, usize, usize), Vec<bool>>,
+    /// The questions with choices whose "Write another answer" was pressed: their field shows.
+    pub ask_writes: HashSet<(usize, usize, usize)>,
     /// The offers of an agent the person has pressed.
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
     /// What each conversation was when its `decide` offers were last looked for: what was said
@@ -2288,6 +2290,7 @@ impl Shell {
             ask_inputs: RefCell::new(HashMap::new()),
             at_work: RefCell::new(Vec::new()),
             asks: HashMap::new(),
+            ask_writes: HashSet::new(),
             offers_taken: std::collections::HashSet::new(),
             decides_read: RefCell::new(HashMap::new()),
             followups: HashMap::new(),
@@ -9845,6 +9848,7 @@ impl Shell {
         }
         for (key, _, _) in asked {
             self.asks.remove(key);
+            self.ask_writes.remove(key);
             if let Some(field) = self.ask_inputs.borrow_mut().remove(key) {
                 field.update(cx, |i, cx| i.set_text("", cx));
             }
