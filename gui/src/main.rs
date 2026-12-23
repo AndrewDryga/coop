@@ -2070,6 +2070,25 @@ fn main() {
                                         }
                                     }
                                 }
+                                // "agent=plan": commands the agent answered with no words, and plan mode on.
+                                // "agent=all": the All projects conversation before its first message.
+                                if how == "plan" {
+                                    let t = acp::Thread::shown(
+                                        vec![
+                                            acp::Item::You("/goal Ship the CSV export".into()),
+                                            acp::Item::Coop("Goal set".into()),
+                                            acp::Item::You("/plan".into()),
+                                            acp::Item::Coop("Plan mode is on".into()),
+                                        ],
+                                        acp::State::Waiting,
+                                    );
+                                    t.show_plans();
+                                    shell.project_threads.insert("atlas-api".into(), t);
+                                }
+                                if how == "all" {
+                                    shell.project_threads.insert(views::all_projects::KEY.into(), acp::Thread::shown(Vec::new(), acp::State::Waiting));
+                                    shell.show_agent(views::all_projects::KEY, cx);
+                                }
                                 // "agent=preview": the agent offers a preview of fork quota, and of a fork
                                 // atlas-api does not have, which draws no button. An offer names a fork of
                                 // the conversation's own project, so this one runs in the project's folder.

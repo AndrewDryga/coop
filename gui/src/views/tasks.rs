@@ -496,7 +496,8 @@ fn reading_heading(level: u8) -> Div {
     let heading = match level {
         1 => title_xl(),
         2 => div().type_read().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()),
-        _ => div().type_read().font_weight(FontWeight::MEDIUM).text_color(theme::text()),
+        // Smaller and quieter than bold words in the text, which are as large as the text.
+        _ => div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()),
     };
     heading.max_w(px(theme::MEASURE))
 }
@@ -748,26 +749,16 @@ fn sections(
             let line = top + n as f32 * SECTION_H + 12.0;
             let before = said_at.iter().any(|t| *t < line - 2.0);
             let step = |id: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
-                let why = match id {
-                    "talk-start" => "Already at the start of the conversation",
-                    "talk-prev" => "No earlier message of yours",
-                    _ => "Already at the newest message",
-                };
-                icon_button_if(id, glyph, says, goes, why).rounded_full().when(goes, |d| {
+                crate::controls::scroll_step(id, glyph, says, goes).when(goes, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| match id {
-                        "talk-start" => {
-                            if let Some(ix) = talk_at {
-                                this.jump_section(ix, false, cx)
-                            }
-                        }
                         "talk-prev" => this.step_question(false, cx),
                         "talk-next" => this.step_question(true, cx),
                         _ => this.jump_section(0, true, cx),
                     }))
                 })
             };
-            // All four, always in the same places, so quick presses land on the same arrow. One
-            // that has nowhere to go is dim.
+            // Each keeps its place, so quick presses land on the same arrow. One that has nowhere
+            // to go is not drawn, and with none to draw the group is gone.
             let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
             // The agent's open question out of view: the arrow toward it is amber and goes to it.
             let (need_up, need_down) = (need_at.iter().any(|t| *t < line - 2.0), need_at.iter().any(|t| *t > bottom - 24.0));
@@ -778,11 +769,10 @@ fn sections(
                     .rounded_full()
                     .on_click(cx.listener(move |this, _, _, cx| this.step_need("task-body", forward, cx)))
             };
-            if inside && !said_at.is_empty() {
-                steps.push(step("talk-start", Glyph::First, "The start of the conversation", before, cx));
-                steps.push(if need_up { asks("talk-prev", Glyph::Up, false, cx) } else { step("talk-prev", Glyph::Up, "Your previous message", before, cx) });
-                steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", !at_end, cx) });
+            if inside && !said_at.is_empty() && (before || need_up || !at_end) {
                 steps.push(step("talk-end", Glyph::Last, "The newest message", !at_end, cx));
+                steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", !at_end, cx) });
+                steps.push(if need_up { asks("talk-prev", Glyph::Up, false, cx) } else { step("talk-prev", Glyph::Up, "Your previous message", before, cx) });
             }
             (!steps.is_empty())
                 .then(|| div().absolute().bottom(px(12.)).right(px(18.)).child(scroll_steps("talk-steps", false).children(steps)))
@@ -1354,11 +1344,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 // Who works on the task and who answers, with the task's actions at the row's right.
                 .child({
                     let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
-                    let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                        agent_stop("agent-end", "Stops this task’s agent. It stops by itself after ten quiet minutes.")
-                            .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
-                    });
-                    agent_row(shell, w, 0, project.path.clone(), meter, stop, cx).child(div().flex_1()).children(run_bar(shell, w, project, t, cx))
+                    agent_row(shell, w, 0, project.path.clone(), meter, thread.as_ref(), cx).child(div().flex_1()).children(run_bar(shell, w, project, t, cx))
                 })
                 .child(composer_box(shell, thread.as_ref(), cx)),
         )

@@ -243,6 +243,34 @@ pub struct Returned {
     pub retry: bool,
 }
 
+/// Whether the agent's options say it only plans. `None` when the list does not tell: a partial
+/// one, such as a subagent's model.
+fn plan_mode_of(options: &Value) -> Option<bool> {
+    let options = options.as_array()?;
+    let named = |id: &str| options.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(id));
+    match named("collaboration_mode") {
+        Some(mode) => Some(mode.get("currentValue").and_then(Value::as_str) == Some("plan")),
+        // A full list without it is an agent that has no such mode.
+        None => named("model").map(|_| false),
+    }
+}
+
+/// The line that confirms a slash command the agent answered with nothing. `None` for a message
+/// that is no command.
+fn command_done(sent: &str, plans: bool) -> Option<String> {
+    let mut words = sent.trim().strip_prefix('/')?.split_whitespace();
+    let name = words.next().filter(|n| crate::suggest::plain_name(n))?;
+    Some(match (name, words.next()) {
+        ("plan", _) if plans => "Plan mode is on".into(),
+        ("plan", _) => "Plan mode is off".into(),
+        ("goal", Some("clear")) => "Goal cleared".into(),
+        ("goal", Some("pause")) => "Goal paused".into(),
+        ("goal", Some("resume")) => "Goal resumed".into(),
+        ("goal", Some(_)) => "Goal set".into(),
+        _ => format!("/{name} is done"),
+    })
+}
+
 /// Whether a failure is one that usually passes by itself: the provider or the connection, not
 /// the request.
 pub fn passes(said: &str) -> bool {
@@ -520,6 +548,8 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
+    /// The agent said it only plans: codex's `collaboration_mode`.
+    plans: AtomicBool,
     /// The commands the agent says it takes after `/`, each with what it does.
     commands: Mutex<Arc<Vec<(String, String)>>>,
     speed: Mutex<Option<Speed>>,
@@ -849,6 +879,7 @@ impl Thread {
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
+            plans: AtomicBool::new(false),
             commands: Mutex::new(Arc::new(Vec::new())),
             speed: Mutex::new(None),
             closing: AtomicBool::new(false),
@@ -993,6 +1024,11 @@ impl Thread {
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
+    }
+
+    #[cfg(feature = "shots")]
+    pub fn show_plans(&self) {
+        self.plans.store(true, Ordering::Relaxed);
     }
 
     #[cfg(feature = "shots")]
@@ -1732,6 +1768,11 @@ impl Thread {
         *locked(&self.speed) = speed;
     }
 
+    /// The agent is in plan mode: it plans and changes nothing.
+    pub fn plans(&self) -> bool {
+        self.plans.load(Ordering::Relaxed)
+    }
+
     /// The commands the agent offers after `/`. The names and what they do are the agent's own
     /// text: shown as plain text, and a name is kept only if it is one plain word.
     pub fn commands(&self) -> Arc<Vec<(String, String)>> {
@@ -2059,6 +2100,9 @@ impl Thread {
                 None => v.pointer("/result/configOptions"),
                 _ => None,
             };
+            if let Some(plans) = options.and_then(plan_mode_of) {
+                self.plans.store(plans, Ordering::Relaxed);
+            }
             if let Some(text) = self.switch_response(&v, options) {
                 self.prompt(text, &child);
                 continue;
@@ -2162,6 +2206,14 @@ impl Thread {
                     } else if !cancelled {
                         // An answer came: the next failure may try once again.
                         *locked(&self.retried) = None;
+                        // A command that ended with no word from the agent is confirmed here.
+                        let done = match locked(&self.items).last() {
+                            Some(Item::You(sent)) => command_done(sent, self.plans()),
+                            _ => None,
+                        };
+                        if let Some(done) = done {
+                            self.push(Item::Coop(done));
+                        }
                     }
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
                     if let (Some(before), Some(after)) = (before, after) {
@@ -2439,6 +2491,22 @@ fn refusal(error: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plan_mode_and_commands_are_told() {
+        let mode = |v: &str| json!([{"id": "model", "currentValue": "m"}, {"id": "collaboration_mode", "currentValue": v}]);
+        assert_eq!((plan_mode_of(&mode("plan")), plan_mode_of(&mode("default"))), (Some(true), Some(false)));
+        // An agent without the mode leaves it; a partial list says nothing.
+        assert_eq!(plan_mode_of(&json!([{"id": "model"}])), Some(false));
+        assert_eq!(plan_mode_of(&json!([{"id": "subagent_model"}])), None);
+        assert_eq!(command_done("/plan", true).as_deref(), Some("Plan mode is on"));
+        assert_eq!(command_done("/plan", false).as_deref(), Some("Plan mode is off"));
+        assert_eq!(command_done("/goal clear", false).as_deref(), Some("Goal cleared"));
+        assert_eq!(command_done("/goal ship the export", false).as_deref(), Some("Goal set"));
+        assert_eq!(command_done("/compact", false).as_deref(), Some("/compact is done"));
+        assert_eq!(command_done("/Users/me/file.txt is wrong", false), None);
+        assert_eq!(command_done("hello /plan", false), None);
+    }
+
     #[test]
     fn a_bare_internal_error_names_its_cause() {
         assert_eq!(refusal(&json!({"code": -32603, "message": "Internal error", "data": {"details": "model\nnot found"}})), "Internal error: model not found");

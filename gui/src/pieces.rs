@@ -1429,7 +1429,7 @@ pub fn agent_row(
     at: u8,
     dir: String,
     meter: Option<Div>,
-    stop: Option<gpui::Stateful<Div>>,
+    thread: Option<&std::sync::Arc<crate::acp::Thread>>,
     cx: &mut Context<Shell>,
 ) -> Div {
     div()
@@ -1439,12 +1439,20 @@ pub fn agent_row(
         .min_w_0()
         .child(run_pickers(shell, w, at, dir, cx))
         .children(meter)
-        .children(stop)
+        .children(thread.and_then(plan_mark))
 }
 
-/// The button in `agent_row` that stops an idle agent; the caller says what stops and how.
-pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    IconSize::SMALL.button(id, Glyph::Stop, says)
+/// Says that the agent is in plan mode, beside its pickers. Nothing in its usual mode.
+pub fn plan_mark(thread: &std::sync::Arc<crate::acp::Thread>) -> Option<gpui::Stateful<Div>> {
+    thread.plans().then(|| {
+        div()
+            .id("plan-mode")
+            .flex_none()
+            .type_sm()
+            .text_color(theme::cyan())
+            .tipped("The agent plans and changes nothing. Send /plan to leave.")
+            .child("Plan mode")
+    })
 }
 
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.

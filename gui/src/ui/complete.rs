@@ -238,6 +238,8 @@ pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<
     });
     let count = open.rows.len();
     let folders = open.kind == Kind::File && open.rows.iter().any(|r| r.value.ends_with('/'));
+    // Which rows are in view, when not all of them are.
+    let place = (count > suggest::ROWS).then(|| format!("{}–{} of ", open.first + 1, (open.first + suggest::ROWS).min(count))).unwrap_or_default();
     let what = match (open.kind, count) {
         (Kind::File, n) if folders => format!("{n} files and folders"),
         (Kind::File, 1) => "1 file".to_string(),
@@ -253,7 +255,7 @@ pub fn suggest_list(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<
         .justify_between()
         .type_xs()
         .text_color(theme::muted())
-        .child(what)
+        .child(format!("{place}{what}"))
         .child("↑↓ move\u{2003}⏎ pick\u{2003}esc close");
     Some(
         gpui::deferred(
@@ -292,10 +294,16 @@ const DEMO_FILES: [&str; 12] = [
     "web/src/App.tsx",
 ];
 
-const DEMO_COMMANDS: [(&str, &str); 5] = [
+const DEMO_COMMANDS: [(&str, &str); 11] = [
+    ("compact", "Summarize the conversation to free context."),
+    ("goal", "Set, pause, resume or clear the goal."),
     ("investigate", "Root-cause a failure before fixing it."),
+    ("plan", "Switch plan mode on or off."),
+    ("release", "Cut a versioned release."),
     ("review-board", "A multi-hat review before landing."),
     ("spec", "Design a plan for a non-obvious change."),
+    ("status", "Show the session’s settings and usage."),
     ("sweep", "Drain the task queue to a ship-ready bar."),
+    ("verify-api", "Confirm an API exists before using it."),
     ("work", "Execute an approved plan with focused checks."),
 ];

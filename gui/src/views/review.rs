@@ -3234,9 +3234,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
         // A file dropped here is named in the message, as under a task.
         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.attach_files(dropped.paths().to_vec(), 2, cx)))
         .child({
-            // Who answers, how full its context is, the way to stop it, and the arrows.
-            let alive = thread.as_ref().is_some_and(|t| t.state() == crate::acp::State::Waiting);
-            let rest = thread.clone();
+            // Who answers, how full its context is, and the arrows.
             div()
                 .h(px(28.))
                 .flex()
@@ -3244,18 +3242,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .gap(px(theme::SPACE_8))
                 .child(crate::pieces::run_pickers(shell, w, 2, project.path.clone(), cx))
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
-                .when(alive, |d| {
-                    d.child(
-                        IconSize::SMALL
-                            .button("fork-agent-rest", Glyph::Stop, "Stops this agent. Your next message starts it again.")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(t) = &rest {
-                                    t.close();
-                                }
-                                this.say("Agent stopped", cx);
-                            })),
-                    )
-                })
+                .children(thread.as_ref().and_then(crate::pieces::plan_mark))
                 .child(div().flex_1())
                 .children(shell.talk_steps(
                     true,

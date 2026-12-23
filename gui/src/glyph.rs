@@ -111,8 +111,8 @@ glyphs! {
     Options => "sliders", "How a list is shown: what it holds and in what order.";
     Wrap => "wrap", "Wraps long lines.";
     Sidebar => "sidebar", "Shows or hides a side list.";
-    Maximize => "maximize", "Covers the page.";
-    Minimize => "minimize", "Returns to the drawer’s size.";
+    Maximize => "maximize", "Full size.";
+    Minimize => "minimize", "Drawer size.";
     Dock => "panel-bottom-close", "Collapses a drawer to its tab below.";
     // Directions
     OpensBelow => "chevron-down", "Opens below: a menu, an open fold.";

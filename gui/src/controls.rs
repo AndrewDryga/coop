@@ -849,6 +849,15 @@ pub fn icon_button_if(
     IconSize::REGULAR.button_if(id, glyph, label, enabled, why)
 }
 
+/// An arrow that scrolls a conversation. With nowhere to go only its place is kept, so the
+/// others do not move.
+pub fn scroll_step(id: &'static str, glyph: Glyph, says: &'static str, goes: bool) -> Stateful<Div> {
+    if goes {
+        return icon_button(id, glyph, says).rounded_full();
+    }
+    div().id(id).flex_none().size(px(theme::HEIGHT_REGULAR))
+}
+
 /// How long the pointer rests on a control that cannot be pressed before it says why: shorter
 /// than a label's tooltip, as the reason is what the person came for.
 pub const WHY_DELAY: std::time::Duration = std::time::Duration::from_millis(120);

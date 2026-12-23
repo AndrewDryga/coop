@@ -4618,6 +4618,8 @@ impl Shell {
         };
         let open = self.run_menu == Some(menu);
         let fresh = thread.clone();
+        // An agent at rest can be stopped here; one that answers has Stop in the message box.
+        let rest = matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Waiting).then(|| thread.clone());
         let label = |text: &'static str| div().type_xs().text_color(theme::muted()).child(text);
         Some(
             div()
@@ -4683,7 +4685,19 @@ impl Shell {
                                 menu_row("context-fresh", None, "Start fresh".into(), None, false)
                                     .tipped("Starts a new session. It is given the end of this conversation with your next message.")
                                     .on_click(cx.listener(move |this, _, _, cx| this.start_fresh(&fresh, cx))),
-                            ),
+                            )
+                            .children(rest.map(|rest| {
+                                menu_row("context-stop", None, "Stop the agent".into(), None, false)
+                                    .tipped("Your next message starts it again.")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.run_menu = None;
+                                        if menu == "context-task" {
+                                            return this.end_thread(cx);
+                                        }
+                                        rest.close();
+                                        this.say("Agent stopped", cx);
+                                    }))
+                            })),
                     ))
                 }),
         )
@@ -5507,16 +5521,10 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| this.step_need(key, forward, cx)))
         };
         let step = |id: &'static str, to: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Self>| {
-            let why = match to {
-                "start" => "Already at the start of the conversation",
-                "prev" => "No earlier message of yours",
-                _ => "Already at the newest message",
-            };
-            icon_button_if(id, glyph, says, goes, why)
-                .rounded_full()
+            crate::controls::scroll_step(id, glyph, says, goes)
                 .when(goes, |d| d.on_click(cx.listener(move |this, _, _, cx| this.step_talk(fork, to, cx))))
         };
-        // All four, always in their places once the person has said something; one with nowhere to go is dim.
+        // Up is at the row's end, where it stays when the two toward the end are not drawn.
         any.then(|| {
             div().flex_none().child(
                 div()
@@ -5525,31 +5533,23 @@ impl Shell {
                     .items_center()
                     .gap(px(theme::SPACE_2))
                     .child(step(
-                        if fork { "fork-step-start" } else { "agent-step-start" },
-                        "start",
-                        Glyph::First,
-                        "The start of the conversation",
-                        before || used < -1.0,
-                        cx,
-                    ))
-                    .child(if need_up {
-                        asks(if fork { "fork-step-prev" } else { "agent-step-prev" }, Glyph::Up, false, cx)
-                    } else {
-                        step(if fork { "fork-step-prev" } else { "agent-step-prev" }, "prev", Glyph::Up, "Your previous message", before, cx)
-                    })
-                    .child(if need_down {
-                        asks(if fork { "fork-step-next" } else { "agent-step-next" }, Glyph::Down, true, cx)
-                    } else {
-                        step(if fork { "fork-step-next" } else { "agent-step-next" }, "next", Glyph::Down, "Your next message", !at_end, cx)
-                    })
-                    .child(step(
                         if fork { "fork-step-end" } else { "agent-step-end" },
                         "end",
                         Glyph::Last,
                         "The newest message",
                         !at_end,
                         cx,
-                    )),
+                    ))
+                    .child(if need_down {
+                        asks(if fork { "fork-step-next" } else { "agent-step-next" }, Glyph::Down, true, cx)
+                    } else {
+                        step(if fork { "fork-step-next" } else { "agent-step-next" }, "next", Glyph::Down, "Your next message", !at_end, cx)
+                    })
+                    .child(if need_up {
+                        asks(if fork { "fork-step-prev" } else { "agent-step-prev" }, Glyph::Up, false, cx)
+                    } else {
+                        step(if fork { "fork-step-prev" } else { "agent-step-prev" }, "prev", Glyph::Up, "Your previous message", before, cx)
+                    }),
             )
         })
     }
@@ -5634,11 +5634,10 @@ impl Shell {
                         TabState::Failed => "Stopped on an error. ",
                         TabState::Idle => "",
                     };
-                    let whose = if project == views::all_projects::KEY { "the Super Agent for all your projects".to_string() } else { format!("{project}’s Super Agent") };
                     d.tipped(if open {
-                        format!("{now}Collapses the conversation with {whose}\u{a0}\u{a0}⌘J")
+                        format!("{now}Collapse\u{a0}\u{a0}⌘J")
                     } else {
-                        format!("{now}Talk to {whose}: it sees the queue, the forks and what waits for you\u{a0}\u{a0}⌘J")
+                        format!("{now}Open\u{a0}\u{a0}⌘J")
                     })
                 })
                 .child(mark)
@@ -8538,7 +8537,7 @@ impl Shell {
     /// The button that makes the bottom drawer cover the middle of the window, and back.
     fn dock_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let full = self.dock_full;
-        icon_button("dock-full", if full { Glyph::Minimize } else { Glyph::Maximize }, if full { "Returns to the drawer’s size" } else { "Covers the page" })
+        icon_button("dock-full", if full { Glyph::Minimize } else { Glyph::Maximize }, if full { "Drawer size" } else { "Full size" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dock_full = !this.dock_full;
                 // The press took the keyboard to this button: it goes back to the message box, so
@@ -8613,8 +8612,6 @@ impl Shell {
             None if project == views::all_projects::KEY => thread.spec.dir.clone(),
             None => String::new(),
         };
-        let waiting = matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Waiting);
-        let rest = thread.clone();
         // Beside the conversation, when the drawer has the room for it.
         let room = f32::from(window.viewport_size().width)
             - RAIL
@@ -8678,7 +8675,7 @@ impl Shell {
                         .child(div().flex_1())
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("agent-fold", Glyph::Dock, "Collapses the drawer. Its tab stays below.")
+                            icon_button("agent-fold", Glyph::Dock, "Collapse")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.switch_agent(None, cx);
                                     cx.notify();
@@ -8716,6 +8713,7 @@ impl Shell {
                                         .px(px(theme::PAGE_GUTTER))
                                         .pb(px(theme::SPACE_8))
                                         .child(views::tasks::said(self, w, &thread, false, &self.agent_input, cx))
+                                        .when(all && thread.items().is_empty(), |d| d.child(self.all_empty(cx)))
                                         .scrolled(&self.scroll("agent-thread")),
                                     )
                                 )
@@ -8726,17 +8724,9 @@ impl Shell {
                                 // The same row as over a task's message box.
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pt(px(theme::SPACE_6)).child({
                                     let meter = self.context_meter("context-agent", &thread, cx);
-                                    let stop = waiting.then(|| {
-                                        crate::pieces::agent_stop("agent-rest", "Stops this agent. Your next message starts it again.").on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                rest.close();
-                                                this.say("Agent stopped", cx);
-                                            }),
-                                        )
-                                    });
                                     // The scroll steps end the row, as over a fork's message box: floating over the
                                     // conversation's foot they covered its last line.
-                                    crate::pieces::agent_row(self, w, 1, dir, meter, stop, cx).child(div().flex_1()).children(steps).w_full().max_w(px(900.)).mx_auto()
+                                    crate::pieces::agent_row(self, w, 1, dir, meter, Some(&thread), cx).child(div().flex_1()).children(steps).w_full().max_w(px(900.)).mx_auto()
                                 }))
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).pt(px(theme::SPACE_6)).child(
                                     div().w_full().max_w(px(900.)).mx_auto().children(views::tasks::queued(self, to, cx)).child({
@@ -8758,6 +8748,41 @@ impl Shell {
                         .children(side),
                 ),
         )
+    }
+
+    /// The All projects conversation before its first message: what it is for, and questions to
+    /// start with. A press writes one in the message box.
+    fn all_empty(&self, cx: &mut Context<Self>) -> Div {
+        const ASKS: [&str; 3] = ["What needs me today?", "Which tasks were done today?", "What should run next?"];
+        div()
+            .w_full()
+            .max_w(px(900.))
+            .mx_auto()
+            .pt(px(theme::SPACE_28))
+            .flex()
+            .flex_col()
+            .child(crate::controls::title_xl().child("Ask about all your projects"))
+            .child(div().h(px(theme::SPACE_8)))
+            .children(ASKS.into_iter().enumerate().map(|(ix, ask)| self.ask_row(("all-ask", ix), ask, cx).mx(px(-theme::SPACE_8))))
+    }
+
+    /// A suggested question. A press writes it in the drawer's message box.
+    fn ask_row(&self, id: (&'static str, usize), ask: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        action(id)
+            .px(px(theme::SPACE_8))
+            .py(px(theme::SPACE_6))
+            .flex()
+            .items_start()
+            .gap(px(theme::SPACE_8))
+            .rounded(px(theme::RADIUS_6))
+            .hover(|s| s.bg(theme::wash_hover()))
+            .child(div().pt(px(theme::SPACE_2)).child(icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
+            .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
+                this.agent_focus.set(true);
+                cx.notify();
+            }))
     }
 
     /// What is beside a project's conversation when the drawer is wide: what waits for the
@@ -9097,24 +9122,7 @@ impl Shell {
         asks.extend(["Which tasks were done today?", "What should I do next?"]);
         col = col.child(title("Ask"));
         for (ix, ask) in asks.into_iter().enumerate() {
-            col = col.child(
-                action(("agent-side-ask", ix))
-                    .mx(px(theme::SPACE_8))
-                    .px(px(theme::SPACE_8))
-                    .py(px(theme::SPACE_6))
-                    .flex()
-                    .items_start()
-                    .gap(px(theme::SPACE_8))
-                    .rounded(px(theme::RADIUS_6))
-                    .hover(|s| s.bg(theme::wash_hover()))
-                    .child(div().pt(px(theme::SPACE_2)).child(icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
-                    .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
-                        this.agent_focus.set(true);
-                        cx.notify();
-                    })),
-            );
+            col = col.child(self.ask_row(("agent-side-ask", ix), ask, cx).mx(px(theme::SPACE_8)));
         }
         div().flex_none().h_full().child(col)
     }
