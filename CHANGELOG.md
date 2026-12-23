@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **AI commit messages work with Apple’s container tool.** Drafting one crashed when the project’s network was restricted. The loop’s repair of a badly formatted review ran the same way and is fixed too.
 - **Desktop: the GitHub Actions card closes when the pointer leaves it.** It could stay open when the page redrew while you rested the pointer on a commit's checks mark. In a bar chart, Right no longer jumps to the oldest bar when the hour turns.
 - **Desktop: cancelling dictation gives back the text it replaced.** Dictating over selected text and cancelling deleted the selection. One dictation is now also one Undo, a phrase as long as the one before a pause no longer replaces it, and a shortcut with Option or Control no longer starts dictation or the key guide when the other key is let go first.
 - **Desktop: a quoted table shows in chat.** A Markdown table inside a quote disappeared; its rows now show as lines of the quote.

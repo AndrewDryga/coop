@@ -185,3 +185,29 @@ func TestAppleProjectGateLease(t *testing.T) {
 	requestGate(t, t.Context(), gate, 'G')
 	requestGate(t, t.Context(), gate, 'W').stop()
 }
+
+// A draft with network rules used to start with no guard and crash on it.
+func TestAppleGuardPlan(t *testing.T) {
+	project := []Mount{{Kind: Bind, Source: "/project", Target: "/workspace"}}
+	for _, tc := range []struct {
+		name       string
+		spec       RunSpec
+		restricted bool
+		guard      bool
+		folders    int
+	}{
+		{"agent", RunSpec{}, true, true, 1},
+		{"agent with open network", RunSpec{}, false, true, 1},
+		{"draft with network rules", RunSpec{FormatCorrection: true}, true, true, 0},
+		{"draft with open network", RunSpec{FormatCorrection: true}, false, false, 0},
+		{"sign-in", RunSpec{Login: true}, true, false, 0},
+		{"grading", RunSpec{GradeSnapshot: true}, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guard, folders := appleGuardPlan(tc.spec, tc.restricted, project)
+			if guard != tc.guard || len(folders) != tc.folders {
+				t.Fatalf("guard %v with %d folders, want %v with %d", guard, len(folders), tc.guard, tc.folders)
+			}
+		})
+	}
+}

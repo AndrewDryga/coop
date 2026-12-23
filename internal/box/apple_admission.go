@@ -37,8 +37,17 @@ type appleAdmission struct {
 
 var appleUnicode = sync.OnceValues(fsfilter.UnicodeData)
 
-func prepareAppleAdmission(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string)) (*appleAdmission, error) {
-	return prepareAppleGuest(ctx, rt, cfg, parent, mounts, progress, "", false, nil)
+// appleGuardPlan says whether a run starts Apple's guest guard, and with which mounts. A commit
+// message draft and a review format repair get no project folder, so there is no file to guard,
+// but restricted network rules live in the same guest and need it all the same.
+func appleGuardPlan(spec RunSpec, restricted bool, mounts []Mount) (bool, []Mount) {
+	switch {
+	case spec.Login || spec.GradeSnapshot:
+		return false, nil
+	case spec.FormatCorrection:
+		return restricted, nil
+	}
+	return true, mounts
 }
 
 func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Config, parent string, mounts []Mount, progress func(string), rules string, service bool, grants []string) (*appleAdmission, error) {

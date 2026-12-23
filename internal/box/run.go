@@ -1305,9 +1305,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 		var admissionErr error
-		if rt.AppleReady() && !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
-			appleGuard, admissionErr = prepareAppleAdmission(nativeCtx, rt, cfg, artifacts.parent, mounts, sections.filesystemProgress)
-			if admissionErr == nil {
+		if guard, folders := appleGuardPlan(spec, appleNetwork != nil, mounts); rt.AppleReady() && guard {
+			appleGuard, admissionErr = prepareAppleGuest(nativeCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil)
+			if admissionErr == nil && !spec.FormatCorrection {
 				filesystemSpec.OnFilesystemReport(FilesystemReport{Backend: "bpf"})
 			}
 			return admissionErr
