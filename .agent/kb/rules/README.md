@@ -216,6 +216,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [gui-actions-are-small-buttons-on-their-thing](gui-actions-are-small-buttons-on-their-thing.md) — an action is a small button on what it changes, a way back a small button at the left, the owed answer the panel's main control, a status line's action a quiet dashed link
 - [gui-one-icon-one-meaning](gui-one-icon-one-meaning.md) — one icon has one meaning and one meaning has one icon; the table of fixed glyphs
 - [gui-colors-keep-one-meaning](gui-colors-keep-one-meaning.md) — cyan working, green finished, yellow waits for the person, amber the main button and selected tab, red only on failure and the destructive button
+- [gui-controls-keep-their-place](gui-controls-keep-their-place.md) — a control that cannot be used now stays in its place, dim, with its reason on hover; one that can never work is not drawn
 - [gui-rare-detail-on-hover](gui-rare-detail-on-hover.md) — rarely needed detail shows on hover (and Tab) of the line that sums it up, not as rows on the page
 - [gui-times-read-as-time-ago](gui-times-read-as-time-ago.md) — a time on a card is time ago with the full date on hover, through `ui::ago`
 - [gui-rows-leave-out-the-chosen-scope](gui-rows-leave-out-the-chosen-scope.md) — a card or row does not repeat the chosen project's name; one shared rule decides

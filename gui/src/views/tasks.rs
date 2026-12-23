@@ -650,6 +650,7 @@ fn sections(
     shell.question_used.set(used);
     shell.question_tops.borrow_mut().clear();
     let titles: Vec<&'static str> = parts.iter().map(|p| p.0).collect();
+    let waiting = counts.iter().find(|c| c.0 == "Decision" && c.1 > 0).map(|c| c.1);
     // How far the subtasks are, on the right of their title.
     // How many things a section lists, for those that list files.
     let listed = move |title: &str| {
@@ -670,8 +671,8 @@ fn sections(
     };
     let right = |title: &str| match title {
         "Subtasks" => count(),
-        // The task's state and the question itself say that it waits: the title adds no count.
-        "Decision" => None,
+        // Where the person's attention is needed: the questions still open, in yellow.
+        "Decision" => waiting.map(waiting_count),
         _ => listed(title),
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
@@ -751,14 +752,19 @@ fn sections(
             let step = |id: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
                 crate::controls::scroll_step(id, glyph, says, goes).when(goes, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| match id {
+                        "talk-start" => {
+                            if let Some(ix) = talk_at {
+                                this.jump_section(ix, false, cx)
+                            }
+                        }
                         "talk-prev" => this.step_question(false, cx),
                         "talk-next" => this.step_question(true, cx),
                         _ => this.jump_section(0, true, cx),
                     }))
                 })
             };
-            // Each keeps its place, so quick presses land on the same arrow. One that has nowhere
-            // to go is not drawn, and with none to draw the group is gone.
+            // All four, always in the same places, so quick presses land on the same arrow. One
+            // that has nowhere to go is dim.
             let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
             // The agent's open question out of view: the arrow toward it is amber and goes to it.
             let (need_up, need_down) = (need_at.iter().any(|t| *t < line - 2.0), need_at.iter().any(|t| *t > bottom - 24.0));
@@ -769,15 +775,11 @@ fn sections(
                     .rounded_full()
                     .on_click(cx.listener(move |this, _, _, cx| this.step_need("task-body", forward, cx)))
             };
-            if inside && !said_at.is_empty() && (before || need_up || !at_end) {
-                // At the end the pill is one arrow wide: Up is last, so it stays where it was.
-                if !at_end {
-                    steps.push(step("talk-end", Glyph::Last, "The newest message", true, cx));
-                }
-                if !at_end || need_down {
-                    steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", true, cx) });
-                }
+            if inside && !said_at.is_empty() {
+                steps.push(step("talk-start", Glyph::First, "The start of the conversation", before, cx));
                 steps.push(if need_up { asks("talk-prev", Glyph::Up, false, cx) } else { step("talk-prev", Glyph::Up, "Your previous message", before, cx) });
+                steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", !at_end, cx) });
+                steps.push(step("talk-end", Glyph::Last, "The newest message", !at_end, cx));
             }
             (!steps.is_empty())
                 .then(|| div().absolute().bottom(px(12.)).right(px(18.)).child(scroll_steps("talk-steps", false).children(steps)))
@@ -1142,10 +1144,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     .mt(px(theme::SPACE_4))
                                     .p(px(theme::SPACE_16))
                                     .rounded(px(theme::RADIUS_10))
-                                    // A question is no warning: a plain card, with the one amber mark of its label.
-                                    .bg(theme::wash_hover())
+                                    // It waits for the person, so it is tinted in the waits-for-you yellow.
+                                    .bg(alpha(theme::attention(), 0.06))
                                     .border_1()
-                                    .border_color(theme::border_control())
+                                    .border_color(alpha(theme::attention(), 0.35))
                                     // The panel's header says the task is blocked. A label here says
                                     // only which question of several this is.
                                     .when_some(asking.zip(decision).filter(|(_, d)| d.total > 1), |card, (q, d)| {
@@ -5603,8 +5605,8 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         };
         let resume = to.clone();
         let project = matches!(&to, crate::queue::To::Agent(_));
-        // A stop the person pressed is no warning: the queue waits, in the plain colour.
-        let warns = paused.as_deref().is_some_and(|why| why != crate::ui::STOPPED);
+        // A paused queue sends nothing until the person acts, also after their own Stop.
+        let warns = paused.is_some();
         let tone = if warns { theme::amber() } else { theme::muted() };
         // Its own band over the messages: a rule under it, and a faint amber ground when it warns.
         div()
@@ -6379,6 +6381,10 @@ fn rich_view(
                     if kind == "decide" && !taken && look.why_not.is_none() && let Some(question) = &look.question {
                         look.why_not = shell.decide_bind(offer_key, question).why_not().map(String::from);
                     }
+                    // What it names is not there, so no press could ever work.
+                    if look.gone && !taken {
+                        continue;
+                    }
                     // A reopen coop refused offers a follow-up task under it, and once that is filed
                     // the button opens it.
                     let followup = shell.followups.get(&offer_key);
@@ -6465,36 +6471,10 @@ fn rich_view(
                     let titled = kind == "task";
                     let undo_tip = (kind == "undo").then(|| shell.undo_tip(dir, about)).flatten();
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
-                    // Another answer was pressed: this one is over and says nothing more.
-                    if closed {
-                        continue;
-                    }
-                    // What already happened, or cannot happen, is a line of text: only what can be
-                    // pressed looks like a button.
-                    let button = if taken || missing.is_some() {
-                        let why = missing.clone();
-                        action_if(("offer", uid + k), false)
-                            .max_w_full()
-                            .min_h(px(22.))
-                            .flex()
-                            .items_start()
-                            .gap(px(theme::SPACE_6))
-                            .type_sm()
-                            .text_color(theme::muted())
-                            .cursor_default()
-                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(if taken {
-                                icon(Glyph::Ticked, theme::ICON_XS, theme::success())
-                            } else {
-                                icon(glyph, theme::ICON_XS, theme::faint())
-                            }))
-                            .child(div().min_w_0().clamped(TITLE_LINES, match why {
-                                Some(why) => format!("{label} · {why}"),
-                                None => label,
-                            }))
-                    } else {
-                        action_if(("offer", uid + k), true)
-                            .when(look.now.is_none(), |d| guard_offer(d, offer_key, &kind, (&dir, of, &about, about_s, &look.stop_box), cx))
-                            .max_w_full()
+                    // Every offer keeps its frame and its place, so none moves under the pointer:
+                    // pressed, it has a tick; off, it is dim and says why on hover.
+                    let face = |d: gpui::Stateful<Div>| {
+                        d.max_w_full()
                             .min_h(px(30.))
                             .py(px(theme::SPACE_4))
                             .px(px(theme::SPACE_12))
@@ -6505,6 +6485,24 @@ fn rich_view(
                             .border_1()
                             .type_base()
                             .font_weight(FontWeight::MEDIUM)
+                    };
+                    let words = |label: String| if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) };
+                    let off = missing.clone().or_else(|| closed.then(|| "Another answer was sent.".to_string()));
+                    let button = if taken {
+                        face(action_if(("offer", uid + k), false))
+                            .border_color(theme::ring())
+                            .text_color(theme::muted())
+                            .cursor_default()
+                            .child(icon(Glyph::Ticked, theme::ICON_XS, theme::success()))
+                            .child(words(label))
+                    } else if let Some(why) = off {
+                        crate::controls::disabled(face(action_if(("offer", uid + k), false)).border_color(theme::ring()), why)
+                            .cursor_default()
+                            .child(icon(glyph, theme::ICON_SM, theme::text_disabled()))
+                            .child(words(label))
+                    } else {
+                        face(action_if(("offer", uid + k), true))
+                            .when(look.now.is_none(), |d| guard_offer(d, offer_key, &kind, (&dir, of, &about, about_s, &look.stop_box), cx))
                             // A second press stops it: the same words in red, so the button keeps its place and width.
                             .when(armed, |d| {
                                 d.border_color(alpha(theme::danger(), 0.6))
@@ -6528,7 +6526,7 @@ fn rich_view(
                             .when(kind == "stop-queue" && !armed, |d| d.tipped("The loop stops after the task it is on."))
                             .when_some(undo_tip.filter(|_| !armed), |d, tip| d.tipped(tip))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
-                            .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) })
+                            .child(words(label))
                     };
                     // The thing it is about is at work: the button is its state, and opens or stops it.
                     let button = match look.now.clone() {
@@ -6571,8 +6569,7 @@ fn rich_view(
                         }
                         None => button,
                     };
-                    // A line of text has a row of its own, so the buttons stay together in theirs.
-                    row = if wraps || taken || missing.is_some() { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
+                    row = if wraps { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
                     if held && let Some(f) = followup {
                         row = row.child(followup_card(offer_key, f, uid + k, cx));
                     }
@@ -6595,9 +6592,9 @@ fn rich_view(
                 // Answered questions are read only; so are ones something newer was said after.
                 let live = asking.filter(|_| answered.is_none());
                 let mut card = div().flex().flex_col().p(px(theme::SPACE_16)).rounded(px(theme::RADIUS_10)).border_1();
-                // An ordinary question is no warning: the card is plain, and only its mark is amber.
+                // An open question waits for the person, so it is tinted in the waits-for-you yellow.
                 card = if live.is_some() {
-                    card.bg(theme::wash_hover()).border_color(theme::border_control())
+                    card.bg(alpha(theme::attention(), 0.05)).border_color(alpha(theme::attention(), 0.28))
                 } else {
                     card.bg(theme::wash_hover()).border_color(theme::ring())
                 };
@@ -7887,6 +7884,41 @@ pub fn said(
 /// The longest task title coop files, in bytes (`TaskTitleLimit` in internal/tasks/channel.go).
 const TASK_TITLE_LIMIT: usize = 256;
 
+/// The title a task offered in a conversation is filed with, and the whole text when that is
+/// longer than a title may be: it goes to the task's context, so nothing the agent wrote is lost.
+pub fn offered_task(text: &str) -> (String, Option<String>) {
+    let text = text.trim();
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line == text && text.len() <= TASK_TITLE_LIMIT {
+        return (text.to_string(), None);
+    }
+    let most = TASK_TITLE_LIMIT - "…".len();
+    if line.len() <= most {
+        return (line.to_string(), Some(text.to_string()));
+    }
+    let end = (0..=most).rev().find(|i| line.is_char_boundary(*i)).unwrap_or(0);
+    let cut = &line[..end];
+    let cut = cut.rsplit_once(' ').map_or(cut, |(words, _)| words);
+    (format!("{}…", cut.trim_end()), Some(text.to_string()))
+}
+
+#[cfg(test)]
+mod offered_task_tests {
+    use super::{TASK_TITLE_LIMIT, offered_task};
+
+    #[test]
+    fn a_long_offer_is_filed_whole() {
+        assert_eq!(offered_task(" Add a retry "), ("Add a retry".into(), None));
+        assert_eq!(offered_task("Add a retry\nIt fails twice"), ("Add a retry".into(), Some("Add a retry\nIt fails twice".into())));
+        for word in ["retry ", "é", "x"] {
+            let long = word.repeat(300);
+            let (title, whole) = offered_task(&long);
+            assert!(title.len() <= TASK_TITLE_LIMIT && title.ends_with('…'), "{title}");
+            assert_eq!(whole.as_deref(), Some(long.trim()));
+        }
+    }
+}
+
 /// The title of the one notice about a message the app may not have delivered.
 const UNSENT_TITLE: &str = "The app closed while your last message was being sent";
 
@@ -8636,7 +8668,9 @@ impl Shell {
                     _ => about.to_string(),
                 };
                 let why_not = refused.or_else(|| named.is_none().then(|| format!("There is no project named {shown}.")));
-                return OfferLook { stop_box: None, shown, other: None, why_not, now: None, followup: false, question: None };
+                // A project the person left out of this conversation can be put back; the rest never work.
+                let gone = why_not.is_some() && !(all && named.is_some_and(|p| !takes_part(p)));
+                return OfferLook { stop_box: None, shown, other: None, why_not, gone, now: None, followup: false, question: None };
             }
         }
         // As `offer_about`: `<project>/<name>`, or a project alone.
@@ -8648,9 +8682,10 @@ impl Shell {
         // A fork of this conversation's own project, by its exact name: Start preview's review for it.
         if kind == "preview" {
             let known = facts.projects.get(&own);
+            let gone = !self.offer_names_fork(dir, about);
             let serves = known.map(|k| k.fork_serves.get(about).copied().unwrap_or(k.serves));
             let why_not = match serves {
-                _ if !self.offer_names_fork(dir, about) => Some(format!("{own} has no fork named {about}.")),
+                _ if gone => Some(format!("{own} has no fork named {about}.")),
                 Some(false) if known.is_some_and(|k| k.serves) => {
                     Some(format!("The fork {about} has no dev server command in its own project file, so there is nothing to preview."))
                 }
@@ -8662,6 +8697,7 @@ impl Shell {
                 shown: about.to_string(),
                 other: None,
                 why_not,
+                gone,
                 now: None,
                 followup: false,
                 question: None,
@@ -8681,21 +8717,22 @@ impl Shell {
         let mut followup = false;
         let mut question = None;
         let mut stop_box = None;
+        // The reason of an offer that names nothing real: see `OfferLook::gone`.
+        let lost = std::cell::Cell::new(false);
+        let gone = |why: String| {
+            lost.set(true);
+            Some(why)
+        };
         let (shown, why_not) = match kind {
             "answer" => {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
                 (
                     about.to_string(),
-                    (!task).then(|| "Only the task’s own conversation can answer its decision. Open the task to answer it.".to_string()),
+                    if task { None } else { gone("Only the task’s own conversation can answer its decision. Open the task to answer it.".into()) },
                 )
             }
-            // coop files a title of one line and at most 256 bytes. A longer one cannot be filed,
-            // so the button says that before a press does.
-            "task" => (
-                about.to_string(),
-                (!taken && (about.len() > TASK_TITLE_LIMIT || about.contains('\n')))
-                    .then(|| "The title is too long to file. Ask the agent for one under 250 characters.".to_string()),
-            ),
+            // A text too long for a title is filed whole all the same: see `offered_task`.
+            "task" => (about.to_string(), None),
             // A landed commit, by its id: the button opens its undo card, which says what it covers.
             "undo" => (wide(name.chars().take(8).collect()), None),
             // A name that is no project is shown as written, so the button says what was asked.
@@ -8705,6 +8742,7 @@ impl Shell {
                     shown: name.clone(),
                     other: Some(name.clone()),
                     why_not: Some(format!("There is no project named {name}.")),
+                    gone: true,
                     now: None,
                     followup: false,
                     question: None,
@@ -8742,7 +8780,7 @@ impl Shell {
                     }
                     (wide(format!("\"{title}\"")), None)
                 }
-                None => (name.clone(), Some(format!("{project} has no task with this id."))),
+                None => (name.clone(), gone(format!("{project} has no task with this id."))),
             },
             // A backlog task goes to todo. One that is there already says so.
             "promote" => {
@@ -8760,7 +8798,7 @@ impl Shell {
                         now = Some((wide(format!("“{title}” is in the queue")), press, "Opens the task."));
                         (wide(format!("\"{title}\"")), None)
                     }
-                    (None, None) => (name.clone(), Some(format!("{project} has no task with this id."))),
+                    (None, None) => (name.clone(), gone(format!("{project} has no task with this id."))),
                 }
             }
             "decide" => {
@@ -8771,7 +8809,7 @@ impl Shell {
                     Some((title, false, _)) => {
                         (format!("“{title}”: {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
                     }
-                    None => (format!("{id}: {}", answer.trim()), Some(format!("{project} has no task with this id."))),
+                    None => (format!("{id}: {}", answer.trim()), gone(format!("{project} has no task with this id."))),
                 }
             }
             // Tasks whose screenshots to show, any project's: "<id> <project>/<id> …".
@@ -8789,7 +8827,7 @@ impl Shell {
                     (n, _) => format!("{n} tasks"),
                 };
                 let why = if found.is_empty() {
-                    Some("No task here has these ids.".to_string())
+                    gone("No task here has these ids.".into())
                 } else if found.iter().all(|t| t.more.shots.is_empty()) {
                     Some("None of these tasks has screenshots.".to_string())
                 } else {
@@ -8809,7 +8847,7 @@ impl Shell {
                 } else if known.is_some_and(|k| k.forks.contains_key(&fork)) {
                     Some(format!("{project} already has a fork named {fork}."))
                 } else if let Some(at) = found.iter().position(Option::is_none) {
-                    Some(format!("{project} has no task with the id {}.", ids[at]))
+                    gone(format!("{project} has no task with the id {}.", ids[at]))
                 } else if let Some(t) = found.iter().flatten().find(|t| t.state != TaskState::Todo || t.more.backlog) {
                     Some(format!("“{}” is not in Todo.", t.title))
                 } else {
@@ -8836,7 +8874,7 @@ impl Shell {
             "rework" => {
                 let (fork, feedback) = name.split_once(' ').unwrap_or((&name, ""));
                 let why = match known.and_then(|k| k.forks.get(fork)) {
-                    None => Some(format!("{project} has no fork named {fork}.")),
+                    None => gone(format!("{project} has no fork named {fork}.")),
                     Some(true) => Some("That fork’s loop is running. Stop it or wait for it first.".to_string()),
                     Some(false) => None,
                 };
@@ -8844,11 +8882,11 @@ impl Shell {
             }
             "review" | "merge" => (
                 wide(name.clone()),
-                (!known.is_some_and(|k| k.forks.contains_key(&name))).then(|| format!("{project} has no fork named {name}.")),
+                if known.is_some_and(|k| k.forks.contains_key(&name)) { None } else { gone(format!("{project} has no fork named {name}.")) },
             ),
             "stop" => match known.and_then(|k| k.forks.get(&name)) {
                 Some(running) => (wide(name.clone()), (!taken && !running).then(|| "That fork’s loop is not running.".to_string())),
-                None => (wide(name.clone()), Some(format!("{project} has no fork named {name}."))),
+                None => (wide(name.clone()), gone(format!("{project} has no fork named {name}."))),
             },
             "stop-box" => {
                 let found: Vec<(&String, &(String, String, String))> = facts
@@ -8885,7 +8923,11 @@ impl Shell {
             }
             _ => (about.to_string(), None),
         };
-        OfferLook { stop_box, shown, other: (project != own).then_some(project), why_not, now, followup, question }
+        // What a project not read yet holds is not known, so nothing of it is gone.
+        let unread = lost.get() && known.is_none() && kind != "answer";
+        let gone = lost.get() && !unread;
+        let why_not = if unread { Some("co:op is still reading this project.".to_string()) } else { why_not };
+        OfferLook { stop_box, shown, other: (project != own).then_some(project), why_not, gone, now, followup, question }
     }
 
     /// Whether a `decide` offer may answer `question`, the task's open one now
@@ -10466,14 +10508,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// Ends the open task's agent now. What was said stays, and the next message starts it again.
-    pub fn end_thread(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = self.open_thread() {
-            t.close();
-            self.say("Agent stopped", cx);
-        }
-    }
-
     /// Shows a run of agent steps in full, or folds it back to its last two.
     pub fn toggle_steps(&mut self, key: (usize, usize), cx: &mut Context<Self>) {
         let mut open = self.steps_open.borrow_mut();
@@ -10768,6 +10802,7 @@ mod offer_guard_tests {
             shown: "the agent".into(),
             other: None,
             why_not: None,
+            gone: false,
             now: None,
             followup: false,
             question: None,

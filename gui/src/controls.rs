@@ -858,13 +858,15 @@ pub fn icon_button_if(
     IconSize::REGULAR.button_if(id, glyph, label, enabled, why)
 }
 
-/// An arrow that scrolls a conversation. With nowhere to go only its place is kept, so the
-/// others do not move.
+/// An arrow that scrolls a conversation. With nowhere to go it stays in its place, dim, and says
+/// why, so quick presses land on the same arrow.
 pub fn scroll_step(id: &'static str, glyph: Glyph, says: &'static str, goes: bool) -> Stateful<Div> {
-    if goes {
-        return icon_button(id, glyph, says).rounded_full();
-    }
-    div().id(id).flex_none().size(px(theme::HEIGHT_REGULAR))
+    let why = match glyph {
+        Glyph::First => "Already at the start of the conversation",
+        Glyph::Up => "No earlier message of yours",
+        _ => "Already at the newest message",
+    };
+    icon_button_if(id, glyph, says, goes, why).rounded_full()
 }
 
 /// How long the pointer rests on a control that cannot be pressed before it says why: shorter

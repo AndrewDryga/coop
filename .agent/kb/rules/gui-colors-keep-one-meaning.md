@@ -4,7 +4,7 @@ description: each desktop color keeps one meaning - cyan working, green finished
 scope: architecture
 sources: [gui/src/theme.rs, gui/src/controls.rs, gui/src/ui.rs, gui/src/views/timeline.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/lightbox.rs]
 check: make desktop-test
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Give each color one meaning
@@ -36,6 +36,12 @@ consistent with the rest of the app. Keep the existing red Discard button as the
 accent." The meanings themselves are the owner's answer of 2026-12-18 to the color decision: yellow
 means it waits for the person, amber stays for the main button and the selected tab.
 
+Do not take the yellow away to make a page calmer. The owner, 2026-12-23, after the "1 waiting"
+count, the decision card and the stopped queue were made neutral: "It must be there!" and "it's
+something user needs to see. You went too far into 'removing yellow'". A question or decision that
+is open keeps its yellow count and tint, and a queue that sends nothing until the person acts keeps
+its warning header, also when they stopped the agent themselves.
+
 **How to apply:** in a diff, a raw `theme::cyan()` or `theme::amber()` outside the table's uses,
 a colored figure or date, and a red fill or border around a destructive button are violations.
 `git grep -n "amber()" gui/src` should list only the main button, the tab underlines, the
@@ -45,6 +51,7 @@ the terminal's ANSI yellow. `make desktop-test` runs `every_need_kind_has_its_ow
 view tints its own red or amber strip). Review catches the rest.
 
 ## Changelog
+- 2026-12-23 — open questions, decisions and a paused queue keep their colour; restored in the app.
 - 2026-12-18 — written from the owner's notes (tasks 2026-12-18-timeline-draw-the-queue-empties-date-like-the-ot,
   commit 120eba6b0; 2026-12-18-uncommitted-changes-ask-the-file-discard-questio feedback round 1,
   commit ca8578ee0) and the color tasks before them (2026-12-17-give-things-that-wait-for-the-person-one-color-a,

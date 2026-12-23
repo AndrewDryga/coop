@@ -1749,7 +1749,8 @@ pub(super) fn review_menu(
     asked: bool,
     discard: fn(&mut Shell, &mut Context<Shell>),
     mic: Option<Div>,
-    actions: Div,
+    extra: Div,
+    send: Stateful<Div>,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
     let row = div().flex().items_center().gap(px(theme::SPACE_8));
@@ -1772,15 +1773,17 @@ pub(super) fn review_menu(
             discard(this, cx);
         })))
     } else {
-        // What will be sent at the left, both buttons after it, on one row.
+        // What will be sent at the left, the icons after it, then Discard beside the button that sends.
         row.child(div().flex_1().min_w_0().type_sm().font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+            .child(extra.flex().flex_none().items_center().gap(px(theme::SPACE_8)))
             .child(if drops.is_some() {
-            crate::controls::icon_button("review-discard", Glyph::Discard, "Deletes every comment in this review that was not sent")
-                .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
-        } else {
-            crate::controls::icon_button_if("review-discard", Glyph::Discard, "Discard", false, "No comments to discard")
-        })
-        .child(actions.flex().flex_none().items_center().gap(px(theme::SPACE_8)))
+                button("review-discard", "Discard", false)
+                    .tipped("Deletes every comment in this review that was not sent")
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
+            } else {
+                idle_button("review-discard", "Discard", "No comments to discard")
+            })
+            .child(send)
     };
     crate::pieces::menu_card("menu-review", REVIEW_MENU_W, cx)
         .top(relative(1.))
@@ -2143,12 +2146,12 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                 // A fork: the same review can instead go to its agent, to talk it over first.
                                 .when(draft.is_some() && reworks, |d| {
                                     d.child(if shell.sending || fork_busy {
-                                        idle_button("review-ask", "Ask its agent instead", "The fork’s loop or its agent is working. Stop it or wait for it first.")
+                                        crate::controls::icon_button_if("review-ask", Glyph::SuperAgent, "", false, "The fork’s loop or its agent is working. Stop it or wait for it first.")
                                     } else {
-                                        button("review-ask", "Ask its agent instead", false).tipped("Sends the comments to the task’s conversation, where its agent answers each one before anything changes.").on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
+                                        crate::controls::icon_button("review-ask", Glyph::SuperAgent, "Ask the agent first. It answers each comment before anything changes.").on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
                                     })
                                 })
-                                .child(if draft.is_none() {
+                                , if draft.is_none() {
                                     idle_button("review-send", label, "Comment on a line or write a comment here first.")
                                 } else if shell.sending {
                                     idle_button("review-send", label, "Sending now.")
@@ -2160,7 +2163,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
-                                }), cx),
+                                }, cx),
                         )
                         .with_priority(2),
                     )
@@ -3257,6 +3260,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .gap(px(theme::SPACE_8))
                 .child(crate::pieces::run_pickers(shell, w, 2, project.path.clone(), cx))
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
+                .child(crate::pieces::agent_stop("fork-agent-rest", thread.clone(), cx))
                 .children(thread.as_ref().and_then(crate::pieces::plan_mark))
                 .child(div().flex_1())
                 .children(shell.talk_steps(

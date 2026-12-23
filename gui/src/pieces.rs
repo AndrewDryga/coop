@@ -104,7 +104,8 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
         .border_1()
         .border_color(theme::tint_border(color))
         .font_family(SANS)
-        .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(glyph, theme::ICON_SM, color)))
+        // Beside the title, also where the caller centers a button against the whole box.
+        .child(div().self_start().mt(px(theme::SPACE_2)).flex_none().child(icon(glyph, theme::ICON_SM, color)))
         .child(
             div()
                 .flex_1()
@@ -810,6 +811,11 @@ pub fn panel() -> Div {
     div().flex_shrink_0().bg(theme::surface()).border_1().border_color(theme::ring()).rounded(px(theme::RADIUS_12))
 }
 
+/// How many things wait for the person, in the waits-for-you yellow: "2 waiting".
+pub fn waiting_count(n: usize) -> Div {
+    div().flex_none().type_sm().font_features(tnum()).text_color(theme::attention()).font_weight(FontWeight::SEMIBOLD).child(format!("{n} waiting"))
+}
+
 /// A section's heading inside a page or a panel: 12 semibold muted, with its count beside it.
 pub fn section_label(title: impl Into<SharedString>, count: Option<String>) -> Div {
     div()
@@ -1439,7 +1445,25 @@ pub fn agent_row(
         .min_w_0()
         .child(run_pickers(shell, w, at, dir, cx))
         .children(meter)
+        .child(agent_stop(if at == 0 { "agent-end" } else { "agent-rest" }, thread.cloned(), cx))
         .children(thread.and_then(plan_mark))
+}
+
+/// Stops an agent at rest. Always in its place beside the context ring: while the agent
+/// answers, or is not running, it is off and says why.
+pub fn agent_stop(id: &'static str, thread: Option<std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    use crate::acp::State;
+    let state = thread.as_ref().map(|t| t.state());
+    let rests = matches!(state, Some(State::Preparing | State::Waiting));
+    let why = if matches!(state, Some(State::Working)) { "The agent is answering. Stop it in the message box." } else { "The agent is not running" };
+    IconSize::SMALL
+        .button_if(id, Glyph::Stop, "Stops this agent. Your next message starts it again.", rests, why)
+        .when_some(thread.filter(|_| rests), |d, thread| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                thread.close();
+                this.say("Agent stopped", cx);
+            }))
+        })
 }
 
 /// Says that the agent is in plan mode, beside its pickers. Nothing in its usual mode.

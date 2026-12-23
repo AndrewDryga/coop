@@ -1446,7 +1446,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
     let project = facts.paths.get(dir).cloned().unwrap_or_default();
     let known = facts.projects.get(&project);
     let entry = known.and_then(|k| k.secrets.iter().find(|e| e.name == name));
-    let frame = || div().w_full().flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
+    let frame = || div().w_full().max_w(px(520.)).flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
     // The name and its state on one line, then every request that may carry the value: method,
     // then the address, one to a line.
     let head = |sends: &[String], note: String, words: &'static str, color: gpui::Hsla, buttons: Vec<gpui::AnyElement>| {
@@ -1498,7 +1498,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
             })
     };
     let Some(entry) = entry else {
-        let why = if project.is_empty() { "no project here".to_string() } else { format!("not in {project}’s project file") };
+        let why = if project.is_empty() { "co:op is still reading this project".to_string() } else { format!("not in {project}’s project file") };
         return frame().child(head(&[], why, "Not listed", theme::muted(), Vec::new()));
     };
     let sends = &entry.lines;

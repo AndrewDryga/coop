@@ -4618,8 +4618,6 @@ impl Shell {
         };
         let open = self.run_menu == Some(menu);
         let fresh = thread.clone();
-        // An agent at rest can be stopped here; one that answers has Stop in the message box.
-        let rest = matches!(thread.state(), crate::acp::State::Preparing | crate::acp::State::Waiting).then(|| thread.clone());
         let label = |text: &'static str| div().type_xs().text_color(theme::muted()).child(text);
         Some(
             div()
@@ -4685,19 +4683,7 @@ impl Shell {
                                 menu_row("context-fresh", None, "Start fresh".into(), None, false)
                                     .tipped("Starts a new session. It is given the end of this conversation with your next message.")
                                     .on_click(cx.listener(move |this, _, _, cx| this.start_fresh(&fresh, cx))),
-                            )
-                            .children(rest.map(|rest| {
-                                menu_row("context-stop", None, "Stop the agent".into(), None, false)
-                                    .tipped("Your next message starts it again.")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.run_menu = None;
-                                        if menu == "context-task" {
-                                            return this.end_thread(cx);
-                                        }
-                                        rest.close();
-                                        this.say("Agent stopped", cx);
-                                    }))
-                            })),
+                            ),
                     ))
                 }),
         )
@@ -5524,7 +5510,7 @@ impl Shell {
             crate::controls::scroll_step(id, glyph, says, goes)
                 .when(goes, |d| d.on_click(cx.listener(move |this, _, _, cx| this.step_talk(fork, to, cx))))
         };
-        // Up is at the row's end, where it stays when the two toward the end are not drawn.
+        // All four, always in their places once the person has said something.
         any.then(|| {
             div().flex_none().child(
                 div()
@@ -5533,23 +5519,31 @@ impl Shell {
                     .items_center()
                     .gap(px(theme::SPACE_2))
                     .child(step(
+                        if fork { "fork-step-start" } else { "agent-step-start" },
+                        "start",
+                        Glyph::First,
+                        "The start of the conversation",
+                        before || used < -1.0,
+                        cx,
+                    ))
+                    .child(if need_up {
+                        asks(if fork { "fork-step-prev" } else { "agent-step-prev" }, Glyph::Up, false, cx)
+                    } else {
+                        step(if fork { "fork-step-prev" } else { "agent-step-prev" }, "prev", Glyph::Up, "Your previous message", before, cx)
+                    })
+                    .child(if need_down {
+                        asks(if fork { "fork-step-next" } else { "agent-step-next" }, Glyph::Down, true, cx)
+                    } else {
+                        step(if fork { "fork-step-next" } else { "agent-step-next" }, "next", Glyph::Down, "Your next message", !at_end, cx)
+                    })
+                    .child(step(
                         if fork { "fork-step-end" } else { "agent-step-end" },
                         "end",
                         Glyph::Last,
                         "The newest message",
                         !at_end,
                         cx,
-                    ))
-                    .child(if need_down {
-                        asks(if fork { "fork-step-next" } else { "agent-step-next" }, Glyph::Down, true, cx)
-                    } else {
-                        step(if fork { "fork-step-next" } else { "agent-step-next" }, "next", Glyph::Down, "Your next message", !at_end, cx)
-                    })
-                    .child(if need_up {
-                        asks(if fork { "fork-step-prev" } else { "agent-step-prev" }, Glyph::Up, false, cx)
-                    } else {
-                        step(if fork { "fork-step-prev" } else { "agent-step-prev" }, "prev", Glyph::Up, "Your previous message", before, cx)
-                    }),
+                    )),
             )
         })
     }
@@ -6641,7 +6635,13 @@ impl Shell {
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated: filed “{text}”"), cx);
         }
-        let argv = vec!["coop".into(), "tasks".into(), "add".into(), task_text_arg(text)];
+        let (title, whole) = views::tasks::offered_task(text);
+        let mut argv = vec!["coop".into(), "tasks".into(), "add".into(), task_text_arg(&title)];
+        if let Some(whole) = whole {
+            // coop takes the three texts together.
+            argv.extend(["--context".into(), whole, "--acceptance".into(), "Everything the context asks for is done and checked.".into()]);
+            argv.extend(["--approach".into(), "Start from the context: it is the whole text the agent offered.".into()]);
+        }
         self.run_quiet(dir.to_string(), argv, "Filed. It is in Todo.".into(), cx);
     }
 
@@ -7844,7 +7844,10 @@ impl Shell {
         self.use_picks_of(1, project);
         if !self.project_threads.contains_key(project) {
             let thread = match self.agent_spec(project) {
-                _ if self.mode == Mode::Demo => crate::acp::Thread::shown(Vec::new(), crate::acp::State::Off),
+                _ if self.mode == Mode::Demo => {
+                    let dir = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).project(project).map(|p| p.path.clone());
+                    crate::acp::Thread::shown_in(&dir.unwrap_or_default(), Vec::new(), crate::acp::State::Off)
+                }
                 Some(spec) => crate::acp::Thread::open(spec),
                 None if project == views::all_projects::KEY => return self.warn("The folder of the All Projects conversation could not be made.", cx),
                 None => return self.warn("That project is no longer available.", cx),
@@ -15037,6 +15040,9 @@ pub struct OfferLook {
     /// The project it is about, when that is not the conversation's own.
     pub other: Option<String>,
     pub why_not: Option<String>,
+    /// It names a task, fork or project that does not exist, or that this conversation can never
+    /// act on: no press will ever work, so no button is drawn.
+    pub gone: bool,
     /// What it shows in place of a button while the thing it is about is at work: the words,
     /// what a press does, and the tooltip.
     pub now: Option<(String, OfferPress, &'static str)>,
@@ -16951,6 +16957,7 @@ mod drawn_words_tests {
             shown: "\"Fix \u{202e}gnp.exe\u{200b}\"".into(),
             other: Some("atlas\u{200d}api".into()),
             why_not: Some("atlas has no fork named x\u{2066}y\u{feff}.".into()),
+            gone: false,
             now: Some(("\u{201c}Fix \u{202e}it\u{201d} is being worked on".into(), OfferPress::None, "Opens the task.")),
             followup: false,
             question: None,
@@ -16963,7 +16970,7 @@ mod drawn_words_tests {
         // Plain words, other scripts and an emoji with its joiner are left as they are.
         let plain = "Fix “naïve” 日本語 👩‍💻 ❤️ now";
         let look =
-            OfferLook { stop_box: None, shown: plain.into(), other: None, why_not: None, now: None, followup: false, question: None }
+            OfferLook { stop_box: None, shown: plain.into(), other: None, why_not: None, gone: false, now: None, followup: false, question: None }
                 .shown();
         assert_eq!(look.shown, plain);
     }
