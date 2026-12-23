@@ -295,6 +295,90 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let at_work = window.update(cx, |shell, _, _| shell.page == Page::Overview && !shell.shared().world.lock().unwrap().runs.is_empty()).unwrap_or(false);
     let charted = first.as_ref().is_some_and(|f| f.2.width() > 0 && f.2.height() > 0);
     check("under Reduce Motion two frames 500 ms apart draw the same marks", at_work && charted && first.is_some() && first == second);
+    // Exercise an actual chat action through the drawer and the keyboard dispatcher.
+    // Only the demo runs exist here. A press cannot stop a real box.
+    {
+        let project = "atlas-api";
+        let fixture = window
+            .update(cx, |s, _, cx| {
+                let (dir, id) = {
+                    let world = s.shared().world.lock().ok()?;
+                    (world.project(project)?.path.clone(), world.runs.iter().find(|r| r.project == project)?.id.clone())
+                };
+                let thread = acp::Thread::shown_in(&dir, vec![acp::Item::You("Which box?".into())], acp::State::Waiting);
+                let old = s.project_threads.insert(project.into(), thread.clone());
+                s.show_agent(project, cx);
+                Some((id, thread, old))
+            })
+            .ok()
+            .flatten();
+        check("the simulated agent has a running box", fixture.is_some());
+        if let Some((id, thread, old)) = fixture {
+            send(cx, vec![]);
+            let before = crate::controls::guarded_all();
+            thread.push(acp::Item::Agent(format!("```actions\nstop-box {id}\n```")));
+            let _ = window.update(cx, |s, window, cx| {
+                window.focus(&s.panel_handle(crate::panels::Panel::Drawer).clone(), cx);
+                cx.notify();
+            });
+            send(cx, vec![]);
+            let stop = crate::controls::guarded_all().into_iter().find(|h| !before.contains(h));
+            let state = |cx: &mut gpui::AsyncApp| {
+                window
+                    .update(cx, |s, _, _| (s.delete_armed.is_some(), s.offers_taken.iter().filter(|k| k.0 == thread.key()).count()))
+                    .unwrap_or((true, usize::MAX))
+            };
+            let reached = stop.is_some_and(|stop| {
+                (0..32).any(|_| {
+                    let _ = window.update(cx, |s, _, _| s.rest());
+                    key(cx, "tab");
+                    window.update(cx, |_, window, _| stop.is_focused(window)).unwrap_or(false)
+                })
+            });
+            check("Tab reaches Stop in an agent reply", reached);
+            if reached {
+                key(cx, "enter");
+                let immediate = state(cx);
+                let _ = window.update(cx, |s, _, _| s.rest());
+                if let Ok(enter) = Keystroke::parse("enter") {
+                    send(
+                        cx,
+                        vec![
+                            PlatformInput::KeyDown(KeyDownEvent {
+                                keystroke: enter.clone(),
+                                is_held: false,
+                                prefer_character_input: false,
+                            }),
+                            PlatformInput::KeyDown(KeyDownEvent { keystroke: enter.clone(), is_held: true, prefer_character_input: false }),
+                            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+                        ],
+                    );
+                }
+                check("immediate and held Return leave the chat Stop button unarmed", immediate == (false, 0) && state(cx) == (false, 0));
+                let _ = window.update(cx, |s, _, _| s.rest());
+                key(cx, "enter");
+                let armed = state(cx);
+                let _ = window.update(cx, |s, _, _| s.rest());
+                key(cx, "enter");
+                check(
+                    "two deliberate presses of chat Stop arm and then stop the named box once",
+                    armed == (true, 0) && state(cx) == (false, 1),
+                );
+            }
+            let _ = window.update(cx, |s, window, cx| {
+                s.switch_agent(None, cx);
+                s.project_threads.remove(project);
+                if let Some(old) = old {
+                    s.project_threads.insert(project.into(), old);
+                }
+                s.offers_taken.retain(|k| k.0 != thread.key());
+                s.delete_armed = None;
+                s.toast = None;
+                window.blur(cx);
+            });
+            send(cx, vec![]);
+        }
+    }
     key(cx, "cmd-,");
     check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
     // Simulate a scheduled offer in the hidden window. No actual updater runs here.
