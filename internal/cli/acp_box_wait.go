@@ -279,6 +279,7 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 				return err
 			}
 			defer release()
+			desktopACPBuildStep()
 			build := spec
 			build.Ctx, build.Quiet, build.Stderr = ctx, true, os.Stderr // stdout is the editor's wire
 			return box.RebuildApprovedProject(a.cfg, a.rt, build, dfRel)
@@ -304,6 +305,7 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			if err != nil {
 				return err
 			}
+			desktopACPBuildStep()
 			return build.Build(ctx, rt, a.cfg, os.Stderr, os.Stderr) // stdout is the editor's wire
 		},
 		recordRefusal: func(ctx context.Context, err error) string {

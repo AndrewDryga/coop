@@ -6796,7 +6796,7 @@ fn talk_rows(
 }
 
 fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
-    ButtonSize::SMALL.button((id, key), label, false).flex_none()
+    crate::controls::quiet_link((id, key), label, ButtonSize::LARGE)
 }
 
 /// The way to a startup's log, beside its step: a quiet link, lighter than the line it belongs to.
@@ -7564,7 +7564,9 @@ pub fn said(
     match state {
         State::Preparing | State::Starting => {
             let slow = secs >= 20.0;
-            let mut line = doing(if slow { theme::warning() } else { theme::cyan() }, thread.startup_label().into(), false);
+            // A build takes minutes by its nature, so its line is not marked as slow.
+            let building = thread.startup_label() == "Building the box";
+            let mut line = doing(if slow && !building { theme::warning() } else { theme::cyan() }, thread.startup_label().into(), false);
             if slow {
                 let agent = thread.clone();
                 line =

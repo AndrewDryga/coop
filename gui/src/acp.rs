@@ -1114,6 +1114,7 @@ impl Thread {
                         | "Waiting for a startup slot"
                         | "Checking for abandoned boxes"
                         | "Checking the box image"
+                        | "Building the box"
                         | "Preparing the box"
                         | "Starting box helpers"
                         | "Preparing project files"
@@ -1881,6 +1882,7 @@ impl Thread {
                             "slot" => "Waiting for a startup slot",
                             "cleanup" => "Checking for abandoned boxes",
                             "image" => "Checking the box image",
+                            "build" => "Building the box",
                             "box" => "Preparing the box",
                             "helpers" => "Starting box helpers",
                             "mounts" => "Preparing project files",

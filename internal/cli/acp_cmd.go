@@ -554,6 +554,14 @@ func desktopACPStep(step string) {
 	fmt.Fprintln(os.Stderr, "coop-desktop-start", step)
 }
 
+// desktopACPBuildStep tells the desktop app that this session now builds its box image, so the
+// app names the minutes of build output that follow. An editor's agent log needs no such line.
+func desktopACPBuildStep() {
+	if os.Getenv("COOP_DESKTOP_ACP") == "1" {
+		desktopACPStep("build")
+	}
+}
+
 // A desktop session can start several children at once. Read the host's retained
 // runs once alongside the repo sweep, before any child can need an old port.
 // Check readiness last so a slow sweep cannot age the answer out before spawn.
