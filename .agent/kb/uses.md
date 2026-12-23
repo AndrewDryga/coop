@@ -2,8 +2,8 @@
 name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
-sources: [internal/cli/desktop_services.go, internal/box/desktop_services.go, internal/runtime/service_observation.go, gui/src/live.rs, internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
-updated: 2026-12-18
+sources: [internal/cli/desktop_services.go, internal/box/desktop_services.go, internal/runtime/service_observation.go, gui/src/live.rs, internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/cli/net_approve_json.go, internal/cli/uses_start_test.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
+updated: 2026-12-23
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
 `internal/project/uses.go`. `Serve` has a hand-written `UnmarshalYAML` because a port is an int or a
@@ -26,11 +26,13 @@ Per-machine state is one JSON file per consumer checkout at
 creation (`box.SnapshotForkApprovals` → `snapshotForkUses`) copies the parent's record to the fork's
 path once, minus `started` (those producers stay the parent's to stop); `ports_approved` stays, so
 the fork's restart offer compares real approval times. A parent with no record removes any file at
-the fork's path, and `RetireForkApprovals` removes the fork's on `coop fork rm`/merge cleanup. `UseGrant` is what
-`coop approve` compares: name, repo, resolved location, start, in_loops and sorted host ports.
-`approveProject` asks about uses first, then runs the network review; an unresolvable dependency
-is returned after the network review so it never blocks that one. `coop approve --json` /
-`--digest --yes` do not cover uses; `approveWithoutTerminal` refuses while uses are pending.
+the fork's path, and `RetireForkApprovals` removes the fork's on `coop fork rm`/merge cleanup. The `UseGrant` that
+`coop approve` compares includes the name, repo, resolved location, start policy, in_loops
+and both sets of sorted ports (host and producer). The health path can change within that grant.
+`approveProject` asks about dependencies, MCP and host files before network access. It still runs
+the network review if a dependency cannot be resolved. Programs can review the dependencies with
+`coop approve --json` and save the reviewed grant with `coop approve --digest <digest> --yes`.
+A plain noninteractive `coop approve` refuses while dependencies are pending.
 
 Starting (`internal/cli/uses_start.go`): `cmdUp` calls `startUses` before either branch. It
 refuses pending approval and a `start: auto` cycle (`box.StartCycle`, a DFS that re-resolves each
@@ -206,6 +208,7 @@ The explicit `down --with-deps` command has broader scope and is never used for 
 
 ## Changelog
 
+- 2026-12-23 — clarified producer port approval, readiness and the JSON review.
 - 2026-12-18 — checks boxes (gate, review) take no serve ports: no publication, no warnings
   (task 2026-12-18-checks-box-do-not-publish-or-warn-about-the-dev).
 - 2026-12-15 — desktop quit releases unshared service launches by process and container identity.

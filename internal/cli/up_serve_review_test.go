@@ -366,3 +366,24 @@ func TestServeWatchWithADigestRefusesAChangedComposeFile(t *testing.T) {
 		}
 	}
 }
+
+// A review authorizes the command and its access. Editing local watch
+// patterns or a local preview port should not ask the same question again.
+func TestUpServeReviewKeepsLocalPreviewSettingsLive(t *testing.T) {
+	const mode = "box:\n  egress: filtered\n"
+	repo := serveProject(t, mode+devServer, false)
+	a, launched := serveReviewApp(t, repo, composeShim{})
+	doc := serveReview(t, a, "--watch")
+	changed := strings.Replace(devServer, "ports: [5173]", "ports: [5174]\n  watch: ['src/**/*.ts']", 1)
+	if changed == devServer {
+		t.Fatal("fixture lost the original preview port")
+	}
+	writeProjectYAML(t, repo, mode+changed)
+	current := serveReview(t, a, "--watch")
+	if current.Digest != doc.Digest || *launched != nil {
+		t.Fatalf("preview changed the review or launched a command: %+v, %v", current, *launched)
+	}
+	if withoutWatch := serveReview(t, a); withoutWatch.Digest == doc.Digest {
+		t.Fatal("a change to the watch switch must still change the review")
+	}
+}

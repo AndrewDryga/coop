@@ -397,15 +397,20 @@ func TestServiceLaunchRefusesRunningWritableComposeBind(t *testing.T) {
 }
 
 func TestServiceLaunchRefusesCaseAliasedRunningWritableBind(t *testing.T) {
-	repo := t.TempDir()
-	alias := filepath.Join(filepath.Dir(repo), strings.ToUpper(filepath.Base(repo)))
+	// t.TempDir itself ends in digits, so uppercasing its basename
+	// would skip even on a case-insensitive filesystem.
+	dir := t.TempDir()
+	repo, alias := filepath.Join(dir, "project"), filepath.Join(dir, "PROJECT")
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	left, leftErr := os.Stat(repo)
 	right, rightErr := os.Stat(alias)
-	if leftErr != nil || rightErr != nil || !os.SameFile(left, right) || alias == repo {
+	if leftErr != nil || rightErr != nil || !os.SameFile(left, right) {
 		t.Skip("host filesystem does not provide a case alias")
 	}
 	shim := filepath.Join(t.TempDir(), "docker")
-	script := "#!/bin/sh\ncase \"$1\" in ps) echo sidecar ;; inspect) echo '[{\"Type\":\"bind\",\"Source\":\"" + alias + "\",\"RW\":true}]' ;; esac\n"
+	script := "#!/bin/sh\ncase \"$1\" in ps) echo sidecar ;; inspect) echo '{\"Mounts\":[{\"Type\":\"bind\",\"Source\":\"" + alias + "\",\"RW\":true}],\"Requested\":null}' ;; esac\n"
 	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

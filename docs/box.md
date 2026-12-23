@@ -1221,11 +1221,15 @@ that digest. If the Compose file, an image or a volume changed, it starts none o
 services and says to review again. For a project with `uses:`, the review also binds the approved dependencies.
 co:op checks that review before starting any producer. When the project has dependencies and
 no Compose file, `compose` and `compose_sha256` are empty and only the dependencies start.
+A dependency can change its health check path on an approved port. If it changes the port,
+run `coop approve` in the project that uses it and get a fresh start review.
 
 `coop up --serve --json` reviews a start of the dev server too, and `coop up --serve --digest
 <digest> --yes` starts it, asking nothing. Add `--watch` to both. The review adds `serve`, so a
-dev-server review and a plain one never share a digest: each starts only what it showed. When
-the box starts the services itself, in a filtered or offline project, the review covers no Compose
+dev-server review and a plain one never share a digest: each starts only what it showed. Changing
+the command, network mode or `--watch` switch requires a new review. You can still change
+local preview ports and watch patterns within the same permissions. When the box starts
+the services itself, in a filtered or offline project, the review covers no Compose
 file. Under `--watch`, the yes covers only the Compose file it reviewed. After a change to that
 file, the services don't start again until you review it again. In an open project the watch also
 rebuilds the box, as `coop build --egress open` does, when the box's build files change, as a

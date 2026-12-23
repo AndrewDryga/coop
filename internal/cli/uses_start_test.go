@@ -775,3 +775,39 @@ func TestUpComposeReviewAlsoBindsTheProducers(t *testing.T) {
 	writeProjectYAML(t, consumer, "uses: {}\n")
 	refused()
 }
+
+// A dependency can change its health check without acquiring access to
+// another port. A changed port needs fresh approval even under the same name.
+func TestUpReviewKeepsReadinessLiveAndBindsTheProducerPort(t *testing.T) {
+	consumer, producer := approvedPair(t, "    start: auto\n")
+	dirs, _ := fakeProducer(t, "exit 1")
+	a := &app{cfg: &config.Config{RepoOverride: consumer}}
+	doc := upReview(t, a)
+	file := filepath.Join(producer, ".agent", "project.yaml")
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "ready: /health") || !strings.Contains(string(body), "port: 5173") {
+		t.Fatal("fixture lost the named port or health check")
+	}
+	updated := strings.Replace(string(body), "ready: /health", "ready: /status", 1)
+	writeProjectYAML(t, producer, updated)
+	if current := upReview(t, a); current.Digest != doc.Digest || current.UsesSHA256 == "" {
+		t.Fatalf("a new health path changed the approved ports: %+v", current)
+	}
+	writeProjectYAML(t, producer, strings.Replace(updated, "port: 5173", "port: 5174", 1))
+	review, err := box.ReviewUses(t.Context(), consumer, mustLoad(t, consumer))
+	if err != nil || !review.Pending() {
+		t.Fatalf("changed port did not require approval: %v", err)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 1 || len(*dirs) != 0 {
+		t.Fatalf("changed dependency port: exit %d, started %v, output %s", code, *dirs, out)
+	}
+	if err := review.Approve(); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := upStart(t, a, "--digest", doc.Digest, "--yes"); code != 1 || len(*dirs) != 0 || !strings.Contains(out, "review changed") {
+		t.Fatalf("stale review after approval = %d, started %v: %s", code, *dirs, out)
+	}
+}
