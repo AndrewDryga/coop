@@ -1,0 +1,144 @@
+package box
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/preset"
+)
+
+// Open the same home twice through Run. Check what the runtime actually
+// mounts, including the provider's role directory after assembly. No live
+// client or credential is needed for these launch inputs.
+func TestGeneratedInputsFollowTheCurrentLaunchInAReusedHome(t *testing.T) {
+	for _, name := range agents.Names() {
+		for _, acp := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/acp=%t", name, acp), func(t *testing.T) {
+				checkHomeLaunches(t, name, acp)
+			})
+		}
+	}
+}
+
+func checkHomeLaunches(t *testing.T, name string, acp bool) {
+	t.Helper()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", MCPInBox: "/home/node/.mcp.json"}
+	cfg.MCPFile = filepath.Join(cfg.ConfigDir, "mcp.json")
+	repo := t.TempDir()
+	ag, _ := agents.Get(name)
+	support := ag.NativeSubagents()
+	if support.Render == nil || support.HomeDir == "" {
+		t.Fatal("provider does not declare native role support")
+	}
+	generated, _ := support.Render(agents.NativeSubagent{Name: "coop-thinker"})
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home, err := NativeHomePath(cfg, name, cfg.ActiveProfile(name), repo, acp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := NativeHomePath(cfg, name, cfg.ActiveProfile(name), repo, !acp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(cfg.HomeInBox, agents.HomeDir(name))
+	roles := filepath.Join(home, strings.TrimPrefix(support.HomeDir, agents.HomeDir(name)+"/"))
+	for _, marker := range []string{"firstlaunch", "nextlaunch"} {
+		write(cfg.Instructions(), "Instruction "+marker)
+		write(cfg.MCPFile, fmt.Sprintf(`{"mcpServers":{"%s":{"command":"true"}}}`, marker))
+		lead := agents.Target{Provider: name}
+		p := &preset.Preset{Name: "team", LeadTargets: []agents.Target{lead}, Roles: []preset.Role{
+			{Name: "thinker", Mode: preset.ModeNative, Targets: []agents.Target{lead}, PromptText: "Role " + marker},
+		}}
+		spec := RunSpec{Image: "i", Repo: repo, Cmd: ag.Interactive(cfg), Agent: name, AgentCommand: true,
+			ConsultLead: name, Preset: p, Homes: true, ShareACPSessions: acp, Batch: true, Quiet: true}
+		ops := defaultCompositionArtifactOps()
+		files := map[string]string{}
+		file, dir := ops.writeFile, ops.assembleAgentsDir
+		ops.writeFile = func(parent, content string) (string, error) {
+			path, err := file(parent, content)
+			if err == nil {
+				files[path] = content
+			}
+			return path, err
+		}
+		var roleDir string
+		ops.assembleAgentsDir = func(parent string, roles []genFile) (string, error) {
+			path, err := dir(parent, roles)
+			if err != nil {
+				return "", err
+			}
+			roleDir = path
+			got, err := os.ReadFile(filepath.Join(path, generated))
+			if err != nil || !strings.Contains(string(got), "Role "+marker) ||
+				(marker == "nextlaunch" && strings.Contains(string(got), "firstlaunch")) {
+				t.Errorf("invalid role for %s: %v", marker, err)
+			}
+			if marker == "nextlaunch" {
+				if own, err := os.ReadFile(filepath.Join(path, "helper.md")); err != nil || string(own) != "personal helper" {
+					t.Errorf("personal helper missing: %v", err)
+				}
+			}
+			return path, nil
+		}
+		record := filepath.Join(t.TempDir(), "runtime")
+		if code, err := runWithCompositionArtifacts(cfg, recorderRuntime(t, record), spec, ops); err != nil || code != 0 {
+			t.Fatalf("%s: exit %d, %v", marker, code, err)
+		}
+		args, err := os.ReadFile(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(args), networkMount("bind", home, target, false)) ||
+			strings.Contains(string(args), networkMount("bind", other, target, false)) ||
+			roleDir == "" || !strings.Contains(string(args), roleDir+":"+cfg.HomeInBox+"/"+support.HomeDir+":ro") {
+			t.Fatalf("%s: expected selected home and read-only role folder", marker)
+		}
+		mcpTarget := cfg.MCPInBox
+		if native, ok := ag.(agents.NativeMCPFiler); ok {
+			mcpTarget = filepath.Join(target, native.NativeMCPFile())
+		}
+		for target, want := range map[string]string{filepath.Join(target, ag.InstructionFile()): "Instruction " + marker, mcpTarget: marker} {
+			found := false
+			for source, body := range files {
+				if strings.Contains(string(args), source+":"+target+":ro") && strings.Contains(body, want) {
+					found = true
+					if marker == "nextlaunch" && strings.Contains(body, "firstlaunch") {
+						t.Errorf("stale marker in %s", target)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("%s: missing current read-only %s", marker, target)
+			}
+		}
+		for source := range files {
+			if _, err := os.Lstat(source); !os.IsNotExist(err) {
+				t.Errorf("generated file still present: %s", source)
+			}
+		}
+		if _, err := os.Lstat(roleDir); !os.IsNotExist(err) {
+			t.Errorf("role directory left behind")
+		}
+		if marker == "firstlaunch" {
+			write(filepath.Join(roles, "helper.md"), "personal helper")
+			write(filepath.Join(roles, generated), "firstlaunch")
+			write(filepath.Join(home, "session-fixture"), "keep history")
+		}
+	}
+	if session, err := os.ReadFile(filepath.Join(home, "session-fixture")); err != nil || string(session) != "keep history" {
+		t.Errorf("existing session data lost: %v", err)
+	}
+}
