@@ -13,7 +13,7 @@ import (
 
 func TestRuntimeComposeHiddenAncestors(t *testing.T) {
 	rt := composeTestRuntime(t)
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	liveServiceState(t)
 	for _, tc := range hiddenAncestorCases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, file := hiddenAncestorFixture(t, tc.policy, tc.rules, tc.parent)

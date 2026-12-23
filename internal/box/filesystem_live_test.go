@@ -225,7 +225,7 @@ func TestFilesystemServiceGrantsRuntime(t *testing.T) {
 		t.Skip("requires an explicit installed client image and local runtime")
 	}
 	if os.Getenv("COOP_RUNTIME") == "container" {
-		t.Setenv(ServiceStateRootEnv, t.TempDir())
+		liveServiceState(t)
 	}
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -1558,7 +1558,7 @@ func TestFilesystemGitSettingsRuntime(t *testing.T) {
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
 	}
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	liveServiceState(t)
 	repo, git := gitrepo.New(t)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -1701,7 +1701,7 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
 	}
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	liveServiceState(t)
 	repo, git := gitrepo.New(t)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -1808,7 +1808,7 @@ func TestFilesystemGuardLeavesNoProcessRuntime(t *testing.T) {
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
 	}
-	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	liveServiceState(t)
 	repo, _ := gitrepo.New(t)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
