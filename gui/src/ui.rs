@@ -8025,6 +8025,10 @@ impl Shell {
             Some("Waits until the message on its way reaches the agent")
         } else if matches!(to, crate::queue::To::Agent(_)) && self.queue_thread(to).is_some_and(|t| t.delivery_uncertain()) {
             Some("Delivery of the previous message could not be confirmed. Use Send next to send it again.")
+        } else if self.queue_thread(to).is_some_and(|t| t.state() == crate::acp::State::Starting) {
+            // Nothing answers yet, so there is no answer to stop: the press would only swap
+            // which message waits for the box.
+            Some("The box is still starting. Messages go in order when it is ready.")
         } else {
             None
         }
