@@ -113,6 +113,23 @@ impl Queues {
         self.ids
     }
 
+    /// Puts a message that got no answer back at the front of its line, held with `why` until
+    /// the person sends it again. Every message of the line gets a new id in its order, as in
+    /// `send_now`: an id is also a delivery receipt, which counts every lower id as sent.
+    pub fn put_back(&mut self, to: To, message: Queued, why: impl Into<String>) -> u64 {
+        let line = self.lines.entry(to).or_default();
+        let editing = line.editing.and_then(|id| line.items.iter().position(|m| m.id == id));
+        line.items.insert(0, message);
+        for message in &mut line.items {
+            self.ids += 1;
+            message.id = self.ids;
+        }
+        line.editing = editing.map(|at| line.items[at + 1].id);
+        line.paused = Some(why.into());
+        (line.now, line.interrupted) = (None, false);
+        line.items[0].id
+    }
+
     /// IDs in the project transcript are durable dispatch receipts. Restored
     /// queue entries keep their IDs, and new entries follow the latest receipt.
     pub fn after(&mut self, id: u64) {
@@ -320,6 +337,26 @@ pub fn together(messages: &[Queued]) -> Result<Queued, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_returned_message_goes_first_and_holds_its_line() {
+        let mut q = Queues::default();
+        let to = To::Fork("p".into(), "f".into());
+        let one = q.add(to.clone(), msg("one"));
+        let two = q.add(to.clone(), msg("two"));
+        q.begin_edit(&to, two);
+        let back = q.put_back(to.clone(), msg("back"), "It failed");
+        let line = q.line(&to).unwrap();
+        let texts: Vec<_> = line.items.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["back", "one", "two"]);
+        // Every id is new and in order: an id is also a receipt that covers the lower ones.
+        assert!(back > two && line.items[0].id == back && line.items[1].id > back && line.items[2].id > line.items[1].id);
+        assert!(line.items[1].id != one);
+        // The open edit follows its message, and nothing goes until the person says so.
+        assert_eq!(q.editing(&to), Some(line.items[2].id));
+        assert_eq!(line.paused.as_deref(), Some("It failed"));
+        assert_eq!(q.due(&to, Seen::Answered), None);
+    }
 
     fn msg(text: &str) -> Queued {
         Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() }

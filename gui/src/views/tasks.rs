@@ -7268,6 +7268,20 @@ pub fn said(
                     .child(icon(Glyph::Warning, theme::ICON_SM, theme::amber()))
                     .child(div().flex_none().text_color(theme::body()).child(title.to_string()))
                     .child(div().flex_1().min_w_0().truncate().text_color(theme::muted()).child(detail.to_string()))
+                    // A failure after the agent ran steps: the message is not sent again, since
+                    // that could repeat its work. The person asks it to go on.
+                    .when(
+                        !busy && thread.stalled() && items[ix + 1..].iter().all(|i| matches!(i, Item::Coop(_))),
+                        |row| {
+                            let thread = thread.clone();
+                            row.child(
+                                ButtonSize::SMALL
+                                    .button(("continue-answer", ix), "Continue", false)
+                                    .tipped("Asks the agent to go on from where it stopped")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.continue_answer(&thread, cx))),
+                            )
+                        },
+                    )
                     .into_any_element()
             }
         };

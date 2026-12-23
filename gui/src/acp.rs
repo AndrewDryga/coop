@@ -231,6 +231,27 @@ pub enum Item {
     Coop(String),
 }
 
+/// A message of the person's that the agent did not answer and that is safe to send again: it
+/// never reached the agent, or the answer failed before the agent ran any step. The window puts
+/// it back at the front of the conversation's queue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Returned {
+    pub text: String,
+    /// The failure, in the words the conversation shows. Empty when it only was not sent.
+    pub why: String,
+    /// The failure is one that usually passes, and this message was not sent again yet.
+    pub retry: bool,
+}
+
+/// Whether a failure is one that usually passes by itself: the provider or the connection, not
+/// the request.
+pub fn passes(said: &str) -> bool {
+    let said = said.to_lowercase();
+    ["502", "503", "504", "429", "bad gateway", "unavailable", "overloaded", "timed out", "timeout", "connection reset", "connection closed", "too many requests"]
+        .iter()
+        .any(|sign| said.contains(sign))
+}
+
 /// What the app says under an answer that ended for another reason than being finished or
 /// stopped. The sentences are the app's own: nothing the agent sent is shown.
 pub fn stop_line(reason: &str) -> Option<&'static str> {
@@ -475,6 +496,16 @@ pub struct Thread {
     // The new user row is visible while the box boots. Until the prompt is
     // written, an interrupted launch must not turn it into conversation history.
     unsent: AtomicBool,
+    /// A message of the person's that did not get an answer and can go again: see `Returned`.
+    returned: Mutex<Option<Returned>>,
+    /// The message the window sent again by itself after a failure: it is sent again once.
+    retried: Mutex<Option<String>>,
+    /// The last answer failed after the agent ran steps: the message stays where it is, and the
+    /// person can ask the agent to go on.
+    stalled: AtomicBool,
+    /// The message in flight is shown as it was sent: its shown text is all it takes to send it
+    /// again. One sent with a brief, or shown as a line of the app's own, is not.
+    plain: AtomicBool,
     /// Names this conversation in the window's caches for as long as the app runs, unlike its
     /// address, which a later conversation can reuse.
     key: usize,
@@ -784,6 +815,10 @@ impl Thread {
             spec,
             settled: std::sync::atomic::AtomicUsize::new(items.len()),
             unsent: AtomicBool::new(false),
+            returned: Mutex::new(None),
+            retried: Mutex::new(None),
+            stalled: AtomicBool::new(false),
+            plain: AtomicBool::new(false),
             items: Mutex::new(Arc::new(items)),
             key: KEYS.fetch_add(1, Ordering::Relaxed),
             decision: Mutex::default(),
@@ -1155,6 +1190,45 @@ impl Thread {
         }
     }
 
+    /// The message that got no answer and can go again, once: the window queues it.
+    pub fn take_returned(&self) -> Option<Returned> {
+        locked(&self.returned).take()
+    }
+
+    /// An answer failed. When the agent ran no step for it, the person's message can go again
+    /// without repeating any work, so it is handed back; a failure that usually passes is marked
+    /// for one more try, once per message.
+    fn hand_back(&self, why: &str) -> bool {
+        let mut items = locked(&self.items);
+        let at = self.settled.load(Ordering::Relaxed);
+        let after = items.get(at + 1..).unwrap_or_default();
+        if after.iter().any(|item| matches!(item, Item::Tool(_))) {
+            // It did part of the work: the person asks it to go on.
+            self.stalled.store(true, Ordering::Relaxed);
+            return false;
+        }
+        if !self.plain.load(Ordering::Relaxed) {
+            return false;
+        }
+        let Some(Item::You(text)) = items.get(at).cloned() else { return false };
+        // An adapter may put the provider's error in the answer's own text.
+        let said: Vec<&str> = after.iter().filter_map(|item| if let Item::Agent(text) = item { Some(text.as_str()) } else { None }).collect();
+        let mut retried = locked(&self.retried);
+        let retry = (passes(why) || said.iter().any(|text| passes(text))) && retried.as_deref() != Some(text.as_str());
+        if retry {
+            *retried = Some(text.clone());
+        }
+        // The queue shows the message from here on: the conversation keeps only the failure.
+        Arc::make_mut(&mut items).truncate(at);
+        *locked(&self.returned) = Some(Returned { text, why: why.to_string(), retry });
+        true
+    }
+
+    /// The last answer failed after the agent ran steps, and nothing was said since.
+    pub fn stalled(&self) -> bool {
+        self.stalled.load(Ordering::Relaxed)
+    }
+
     pub fn sending(&self) -> u64 {
         self.sending.load(Ordering::Acquire)
     }
@@ -1239,6 +1313,16 @@ impl Thread {
             // The queue already owns a retryable copy with its attachment tags.
             if self.sending() != 0 && at + 1 == items.len() && matches!(items.last(), Some(Item::You(_))) {
                 Arc::make_mut(&mut items).pop();
+                return;
+            }
+            // The person's own message that never went: it goes back to the queue, where it can be
+            // changed, removed or sent again. Anything said after it keeps the note in its place.
+            if self.plain.load(Ordering::Relaxed)
+                && at + 1 == items.len()
+                && let Some(Item::You(text)) = items.last().cloned()
+            {
+                Arc::make_mut(&mut items).pop();
+                *locked(&self.returned) = Some(Returned { text, why: String::new(), retry: false });
                 return;
             }
             if let Some(item) = Arc::make_mut(&mut items).get_mut(at)
@@ -1421,6 +1505,8 @@ impl Thread {
         }
         *locked(&self.decision) = None;
         *locked(&self.cut) = None;
+        self.stalled.store(false, Ordering::Relaxed);
+        self.plain.store(matches!(&shown, Item::You(said) if *said == text), Ordering::Relaxed);
         self.settled.store(locked(&self.items).len(), Ordering::Relaxed);
         self.unsent.store(true, Ordering::Release);
         self.push(shown);
@@ -1939,7 +2025,11 @@ impl Thread {
                         if self.spec.project_agent {
                             crate::diagnostics::note(&self.spec.dir, "Agent response", self.busy_for(), "ACP returned an error");
                         }
+                        self.hand_back(&why);
                         self.push(Item::Note(why));
+                    } else if !cancelled {
+                        // An answer came: the next failure may try once again.
+                        *locked(&self.retried) = None;
                     }
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
                     if let (Some(before), Some(after)) = (before, after) {
@@ -2309,7 +2399,9 @@ mod tests {
             ]
         );
         assert!(task.can_retry_startup());
-        assert_eq!(task.items().is_empty(), state == State::Preparing);
+        // A message that waited for the stopped start goes back to the queue, not into a note.
+        assert!(task.items().is_empty());
+        assert_eq!(task.take_returned().map(|r| r.text), (state != State::Preparing).then(|| "Check this fork".to_string()));
         assert!(!task.delivery_uncertain());
         let log = locked(&task.startup_output);
         assert!(log.exit.is_some());
@@ -2477,9 +2569,62 @@ mod tests {
         let t = Thread::shown(vec![Item::You("earlier".into())], State::Preparing);
         t.send("hi".into());
         t.mark_unsent();
-        assert!(matches!(&t.items()[1], Item::Note(s) if s == "Not sent\n\nhi"));
+        // It never went: the conversation lets go of it and the queue takes it back.
+        assert_eq!(t.items().len(), 1);
+        assert_eq!(t.take_returned(), Some(Returned { text: "hi".into(), why: String::new(), retry: false }));
+        assert_eq!(t.take_returned(), None);
         t.push(Item::You("hi".into()));
         assert_eq!(t.earlier(), "Person: earlier");
+    }
+
+    #[test]
+    fn a_failed_answer_with_no_step_hands_the_message_back_and_tries_once() {
+        let t = Thread::shown(vec![Item::You("earlier".into())], State::Preparing);
+        t.send("hi".into());
+        t.push(Item::Agent("unexpected status 502 Bad Gateway".into()));
+        assert!(t.hand_back("Internal error"));
+        // The message and the half answer leave the conversation: the queue shows the message.
+        assert_eq!(t.items().len(), 1);
+        assert_eq!(t.take_returned(), Some(Returned { text: "hi".into(), why: "Internal error".into(), retry: true }));
+        // The same message failing again waits for the person.
+        *locked(&t.state) = State::Preparing;
+        t.send("hi".into());
+        assert!(t.hand_back("503 Service Unavailable"));
+        assert_eq!(t.take_returned().map(|r| r.retry), Some(false));
+    }
+
+    #[test]
+    fn a_failed_answer_after_a_step_keeps_the_message() {
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        t.send("fix it".into());
+        t.push(Item::Tool("edit a.rs".into()));
+        assert!(!t.hand_back("502 Bad Gateway"));
+        assert_eq!(t.take_returned(), None);
+        assert_eq!(t.items().len(), 2);
+        assert!(t.stalled());
+    }
+
+    #[test]
+    fn a_message_sent_with_more_than_it_shows_is_never_handed_back() {
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        t.send_as("The task brief.\n\nThe person adds: go".into(), Item::You("go".into()));
+        assert!(!t.hand_back("502 Bad Gateway"));
+        assert!(!t.stalled());
+        assert_eq!(t.items().len(), 1);
+        t.mark_unsent();
+        assert_eq!(t.take_returned(), None);
+        assert!(matches!(&t.items()[0], Item::Note(s) if s == "Not sent\n\ngo"));
+    }
+
+    #[test]
+    fn only_passing_failures_are_tried_again() {
+        assert!(passes("unexpected status 502 Bad Gateway: native provider unavailable"));
+        assert!(passes("429 Too Many Requests"));
+        assert!(!passes("Invalid params: unknown model"));
+        let t = Thread::shown(Vec::new(), State::Preparing);
+        t.send("hi".into());
+        assert!(t.hand_back("Invalid params"));
+        assert_eq!(t.take_returned().map(|r| r.retry), Some(false));
     }
 
     #[test]

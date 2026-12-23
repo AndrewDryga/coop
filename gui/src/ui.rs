@@ -1253,6 +1253,8 @@ pub struct Shell {
     pub subtask_edit: gpui::Entity<crate::input::TextInput>,
     /// Messages written while an agent works, by conversation.
     pub queues: crate::queue::Queues,
+    /// Lines whose first message goes once more by itself, and when.
+    queue_retry: Vec<(crate::queue::To, std::time::Instant)>,
     /// The add-a-subtask field takes the keyboard on the next frame.
     focus_subtask: bool,
     pub create_labels: Vec<String>,
@@ -2378,6 +2380,7 @@ impl Shell {
             subtask_editing: None,
             subtask_edit,
             queues: Default::default(),
+            queue_retry: Vec::new(),
             focus_subtask: false,
             create_labels: Vec::new(),
             create_files: Vec::new(),
@@ -8069,6 +8072,7 @@ impl Shell {
     /// Each frame: the oldest queued message of each conversation whose agent has answered goes
     /// out, to that conversation, whatever the window shows. Open edits hold their line.
     pub fn deliver_queued(&mut self, cx: &mut Context<Self>) {
+        self.take_returned(cx);
         self.clear_dispatched(cx);
         for to in self.queues.now_lines() {
             self.deliver_now(&to, cx);
@@ -8079,6 +8083,87 @@ impl Shell {
                 self.send_queued(&to, message, cx);
             }
         }
+    }
+
+    /// Every open conversation with the line its messages queue in.
+    fn talks(&self) -> Vec<(crate::queue::To, Arc<crate::acp::Thread>)> {
+        use crate::queue::To;
+        let agents = self.project_threads.iter().map(|(p, t)| (To::Agent(p.clone()), t.clone()));
+        let tasks = self.threads.iter().map(|((p, id), t)| (To::Task(p.clone(), id.clone()), t.clone()));
+        let forks = self.fork_threads.iter().map(|((p, f), t)| (To::Fork(p.clone(), f.clone()), t.clone()));
+        agents.chain(tasks).chain(forks).collect()
+    }
+
+    /// Puts a message a conversation handed back at the front of its line: one that never
+    /// reached the agent, or whose answer failed before the agent ran a step. It waits there for
+    /// the person, except that a failure that usually passes goes once more by itself.
+    fn take_returned(&mut self, cx: &mut Context<Self>) {
+        use crate::queue::To;
+        for (to, thread) in self.talks() {
+            let Some(back) = thread.take_returned() else { continue };
+            if matches!(to, To::Agent(_)) {
+                self.queues.after(thread.dispatched().max(thread.sending()));
+            }
+            let why = if back.retry {
+                RETRYING.to_string()
+            } else if !back.why.is_empty() {
+                "The agent failed before it did anything. Send it again when you are ready.".to_string()
+            } else {
+                match thread.state() {
+                    crate::acp::State::Failed(why) => {
+                        let first: String = why.lines().next().unwrap_or_default().chars().take(160).collect();
+                        format!("Not sent: {first}")
+                    }
+                    _ => "Not sent. Send it again when you are ready.".to_string(),
+                }
+            };
+            let message = crate::queue::Queued { id: 0, text: back.text, files: Vec::new(), dir: thread.spec.dir.clone() };
+            self.queues.put_back(to.clone(), message, why);
+            if back.retry {
+                self.queue_retry.push((to.clone(), std::time::Instant::now() + RETRY_AFTER));
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(RETRY_AFTER + Duration::from_millis(100)).await;
+                    let _ = this.update(cx, |this, cx| this.retry_queued(cx));
+                })
+                .detach();
+            }
+            if matches!(to, To::Agent(_)) && self.mode == Mode::Live {
+                self.keep_drafts(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Sends again, once, the messages whose wait is over. A line the person changed since, by
+    /// sending, removing or holding, is left alone.
+    fn retry_queued(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let due: Vec<_> = self.queue_retry.iter().filter(|(_, at)| *at <= now).map(|(to, _)| to.clone()).collect();
+        self.queue_retry.retain(|(_, at)| *at > now);
+        for to in due {
+            let waits = self.queues.line(&to).is_some_and(|l| l.paused.as_deref() == Some(RETRYING));
+            if waits && self.queue_seen(&to) != crate::queue::Seen::Busy {
+                self.resume_queue(to, cx);
+            } else if waits {
+                self.queues.pause(&to, "The agent failed before it did anything. Send it again when you are ready.");
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks the agent of a conversation whose answer failed part way to go on. The message goes
+    /// before any that wait in the line.
+    pub fn continue_answer(&mut self, thread: &Arc<crate::acp::Thread>, cx: &mut Context<Self>) {
+        let Some((to, thread)) = self.talks().into_iter().find(|(_, t)| Arc::ptr_eq(t, thread)) else { return };
+        if thread.busy() || !thread.stalled() {
+            return;
+        }
+        if matches!(to, crate::queue::To::Agent(_)) {
+            self.queues.after(thread.dispatched().max(thread.sending()));
+        }
+        let message = crate::queue::Queued { id: 0, text: "Continue.".into(), files: Vec::new(), dir: thread.spec.dir.clone() };
+        self.queues.put_back(to.clone(), message, "");
+        self.resume_queue(to, cx);
     }
 
     /// Takes out of the project conversation's line every message its receipt covers: ids follow
@@ -14171,6 +14256,9 @@ fn link_file(target: &str) -> Option<String> {
 /// Why a line of queued messages waits after the person pressed Stop.
 pub(crate) const STOPPED: &str = "You stopped the agent";
 const NOT_RUNNING: &str = "The agent is not running";
+/// A returned message's line while it waits for its one automatic try.
+const RETRYING: &str = "The agent failed before it did anything. Sending it once more in a few seconds.";
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Task attachment paths can move between queueing, editing and delivery.
 fn queued_files(mut files: Vec<(String, String)>) -> Vec<(String, String)> {
