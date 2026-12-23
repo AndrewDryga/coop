@@ -109,14 +109,15 @@ func TestSentencesWriteTheNameCoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, ok := strings.Cut(string(changelog), "\n## Unreleased\n")
+	// The newest section: Unreleased, or at a release's finalize commit the version it was renamed to.
+	_, rest, ok := strings.Cut(string(changelog), "\n## ")
 	if !ok {
-		t.Fatal("CHANGELOG.md has no Unreleased section")
+		t.Fatal("CHANGELOG.md has no section")
 	}
-	unreleased, _, _ := strings.Cut(rest, "\n## ")
-	for _, line := range strings.Split(unreleased, "\n") {
+	newest, _, _ := strings.Cut(rest, "\n## ")
+	for _, line := range strings.Split(newest, "\n")[1:] {
 		if namesWithCapital(line, false) {
-			found = append(found, "CHANGELOG.md (Unreleased): "+line)
+			found = append(found, "CHANGELOG.md (newest section): "+line)
 		}
 	}
 	if len(found) > 0 {
