@@ -1869,6 +1869,7 @@ fn main() {
                             }
                             ("work-list", _) => shell.run_menu = Some("strip-work"),
                             // A fork's log, followed.
+                            #[cfg(feature = "shots")]
                             ("log", _) => {
                                 let lines = ["Preparing task environment", "  ✓ No secret paths to hide", "Configuring network access", "  Filtered by default.", "  ✓ OpenAI endpoints allowed", "⚙ git status", "⚙ make test"];
                                 shell.show_console(ui::Console::canned("Fork loop · search · atlas-api", &lines), cx);
@@ -2086,6 +2087,7 @@ fn main() {
                                         ],
                                         acp::State::Working,
                                     );
+                                    #[cfg(feature = "shots")]
                                     t.show_command();
                                     shell.project_threads.insert("atlas-api".into(), t);
                                 }
@@ -2101,6 +2103,7 @@ fn main() {
                                         ],
                                         acp::State::Waiting,
                                     );
+                                    #[cfg(feature = "shots")]
                                     t.show_plans();
                                     shell.project_threads.insert("atlas-api".into(), t);
                                 }
@@ -2457,6 +2460,7 @@ fn main() {
                             ("checkout", project) => shell.open_checkout(project, cx),
                             // "checkout-failed=draft|commit": the open Uncommitted changes page after
                             // that action failed, with what a program printed.
+                            #[cfg(feature = "shots")]
                             ("checkout-failed", what) => shell.stage_checkout_error(what == "draft"),
                             // "actions-jobs=<n>": the GitHub Actions jobs panel on Review with n simulated
                             // jobs (12 when no number follows), read from no GitHub.
