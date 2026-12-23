@@ -518,6 +518,11 @@ func (s *Server) locate(id string) (located, *toolResult) {
 	}
 	switch len(hits) {
 	case 1:
+		// The loop leases (queue, ID). Check again on every lookup, including
+		// the one after validating a completion against the commit history.
+		if id == s.authority.Assigned && hits[0].root != s.authority.AssignedRoot {
+			return located{}, refusal(fmt.Sprintf("the assigned task %s is no longer in its leased queue", id))
+		}
 		return hits[0], nil
 	case 0:
 		return located{}, refusal(fmt.Sprintf("no task with id %q in the queue — tasks_list shows every id", id))
@@ -628,7 +633,7 @@ type listedTask struct {
 
 func (s *Server) listed(root string, item tasks.Item) listedTask {
 	out := listedTask{ID: item.ID, Title: item.Title, State: tasks.StateLabel(item.State), Queue: root,
-		Assigned: item.ID == s.authority.Assigned, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn,
+		Assigned: item.ID == s.authority.Assigned && root == s.authority.AssignedRoot, HasDecision: item.HasDecision, WaitsOn: item.WaitsOn,
 		NeedsHost: item.NeedsHost, NotBefore: item.NotBefore}
 	out.Subtasks.Total = len(item.Subtasks)
 	for _, done := range item.Subtasks {
@@ -1442,10 +1447,8 @@ func (s *Server) proposalRoot(queue string) (string, *toolResult) {
 		}
 		return queue, nil
 	}
-	if s.authority.Assigned != "" {
-		if loc, r := s.locate(s.authority.Assigned); r == nil {
-			return loc.root, nil
-		}
+	if s.authority.AssignedRoot != "" {
+		return s.authority.AssignedRoot, nil
 	}
 	return roots[0], nil
 }

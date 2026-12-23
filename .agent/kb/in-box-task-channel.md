@@ -48,6 +48,9 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
   person's unblock (an `UnblockPending` audit record, on which no lease could start).
   `tasks_list`/`tasks_get` show a session who holds each live task (`claim`: `yours` or the
   owner's label).
+- The host passes the leased queue and ID together. Every lookup of the assignment,
+  including the second lookup during completion, checks both. The host retires the server
+  under the tool mutex after the last correction and before auditing or releasing the lease.
 - A loop box changes only its assigned task (`assignedOnlyRefusal` in internal/taskmcp/tools.go):
   `tasks_update_state` (needs_host included), `tasks_append_log`, `tasks_set_subtasks`,
   `tasks_complete` and `tasks_block` refuse every other task before any lease or claim is read, in
@@ -304,6 +307,8 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+
+- 2026-12-23 — Bind the assignment to its queue and drain tool calls before the host audit.
 - 2026-12-23 — a loop box's writing tools take only the assigned task (`assignedOnlyRefusal`), and
   an answer's source lives in a host record (decision_answers.go) that the resume prompt and the
   preflight line read. Checked the loop's own flows first: the final review, reopen and the

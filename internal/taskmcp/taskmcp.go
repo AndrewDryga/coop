@@ -59,6 +59,9 @@ type Authority struct {
 	// AssignLoopTaskOnly). Mutations on it run under that lease; the server never takes a second
 	// one on the same id. Empty when nothing is assigned: then every mutation leases for itself.
 	Assigned string
+	// AssignedRoot identifies the exact leased queue in a multi-project workspace.
+	// Single-queue callers may omit it.
+	AssignedRoot string
 	// ValidateAssignedCompletion checks the launching iteration's immutable commit boundary
 	// before the assigned folder moves. It gives the live agent a chance to repair a missing
 	// commit; the host's complete post-exit audit still decides whether completion is accepted.
@@ -109,6 +112,7 @@ type Server struct {
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
 	// every mutation is a read-check-write on the filesystem.
 	mu              sync.Mutex
+	retired         bool
 	terminalRefusal AssignedTerminalRefusal
 	waitBase        string
 	blockHead       string
@@ -161,6 +165,16 @@ func New(authority Authority) (*Server, error) {
 			return nil, errors.New("an interactive session's task tools need the process its claims bind to")
 		}
 	}
+	if authority.Assigned != "" {
+		if authority.AssignedRoot == "" && len(authority.QueueRoots) == 1 {
+			authority.AssignedRoot = authority.QueueRoots[0]
+		}
+		if !slices.Contains(authority.QueueRoots, authority.AssignedRoot) {
+			return nil, errors.New("the assigned task needs its leased queue root")
+		}
+	} else if authority.AssignedRoot != "" {
+		return nil, errors.New("a leased queue root needs an assigned task")
+	}
 	paths := slices.Clone(authority.QueueRoots)
 	if authority.ProposalOutbox != "" {
 		paths = append(paths, authority.ProposalOutbox)
@@ -172,6 +186,14 @@ func New(authority Authority) (*Server, error) {
 		}
 	}
 	return &Server{authority: authority}, nil
+}
+
+// Retire waits for the last tool call and closes this iteration to new calls.
+// The host can then audit under the lease without a worker changing the result.
+func (s *Server) Retire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retired = true
 }
 
 // Authority returns the authority the server was built from.
@@ -423,6 +445,9 @@ func (s *Server) call(ctx context.Context, params json.RawMessage) (*toolResult,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.retired {
+		return refusal("this task session has ended"), nil
+	}
 	if r := missingRequiredArguments(t, call.Arguments); r != nil {
 		s.rememberTerminalRefusal(call.Name, call.Arguments, r)
 		return r, nil

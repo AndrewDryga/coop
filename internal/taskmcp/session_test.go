@@ -508,3 +508,65 @@ func TestSessionClaimRefusesATaskBeforeItsTime(t *testing.T) {
 		t.Fatalf("a task whose time has passed was not claimed: %v", err)
 	}
 }
+
+func TestAssignmentStaysInItsLeasedQueue(t *testing.T) {
+	root := queue(t, map[string]string{"other": tasks.StateTodo})
+	workspace := filepath.Dir(filepath.Dir(root))
+	second := queueIn(t, workspace, filepath.Join("second", ".agent", "tasks"), map[string]string{"mine": tasks.StateInProgress})
+	finishChecklist(t, second, "mine")
+	authority := Authority{Workspace: workspace, QueueRoots: []string{root, second}, Assigned: "mine"}
+	if _, err := New(authority); err == nil {
+		t.Fatal("multiple queues require a lease root")
+	}
+	authority.AssignedRoot = second
+	authority.ValidateAssignedCompletion = func(CompletionClaim) error {
+		// Model a concurrent queue move while the host validates the commit.
+		return os.Rename(filepath.Join(second, tasks.StateInProgress, "mine"), filepath.Join(root, tasks.StateInProgress, "mine"))
+	}
+	server, err := New(authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := newSession(t, server)
+	sess.mustCall("tasks_get", map[string]any{"id": "other"})
+	sess.mustCall("tasks_append_log", map[string]any{"id": "mine", "entry": "ready"})
+	for _, check := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"tasks_complete", map[string]any{"id": "mine", "unrun_checks": []string{}}},
+		{"tasks_append_log", map[string]any{"id": "mine", "entry": "late"}},
+		{"tasks_wait", map[string]any{"id": "mine", "on": "other", "reason": "dependency"}},
+	} {
+		if got := sess.mustRefuse(check.name, check.args); !strings.Contains(got, "leased queue") {
+			t.Fatalf("%s: %s", check.name, got)
+		}
+	}
+	if queue, refused := server.proposalRoot(""); refused != nil || queue != second {
+		t.Fatalf("default proposal drifted from the leased queue: %q %v", queue, refused)
+	}
+	if queue, refused := server.proposalRoot(root); refused != nil || queue != root {
+		t.Fatalf("explicit proposal queue: %q %v", queue, refused)
+	}
+	if current, ok, err := tasks.CurrentTask(root, "mine"); err != nil || !ok || current.State != tasks.StateInProgress || server.listed(root, current).Assigned {
+		t.Fatalf("moved task: %+v %v", current, err)
+	}
+}
+
+func TestRetiredAssignmentRefusesLateToolCalls(t *testing.T) {
+	root := queue(t, map[string]string{"mine": tasks.StateInProgress})
+	server := newServer(t, root, "mine")
+	sess := newSession(t, server)
+	entry := map[string]any{"id": "mine", "entry": "work"}
+	sess.mustCall("tasks_append_log", entry)
+	server.Retire()
+	for _, client := range []*session{sess, newSession(t, server)} {
+		if got := client.mustRefuse("tasks_append_log", entry); !strings.Contains(got, "session has ended") {
+			t.Fatal(got)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(root, tasks.StateInProgress, "mine", "log.md"))
+	if err != nil || strings.Count(string(data), "work") != 1 {
+		t.Fatalf("log after retirement: %s %v", data, err)
+	}
+}

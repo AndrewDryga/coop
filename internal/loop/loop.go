@@ -1190,7 +1190,7 @@ reviewAgain:
 				return forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
 			}
 			taskTools, toolsErr := taskmcp.New(taskmcp.Authority{
-				Workspace: repo, QueueRoots: hosts, Assigned: assigned.Item.ID, ProposalOutbox: c.proposalOutboxPath(repo),
+				Workspace: repo, QueueRoots: hosts, Assigned: assigned.Item.ID, AssignedRoot: assigned.Root, ProposalOutbox: c.proposalOutboxPath(repo),
 				RequestSecret: func(name, reason string) (string, error) {
 					state, err := box.RequestSecret(c.cfg, repo, assigned.Item.ID, name, reason)
 					return string(state), err
@@ -1244,6 +1244,7 @@ reviewAgain:
 				preparedServices = serviceFingerprint
 			}
 			if stopsTheRun(runErr) {
+				taskTools.Retire()
 				// Nothing ran in the box, so its completion window has nothing to audit. The CLI
 				// prints the refusal itself, unless the launch already did.
 				noteTaskStop(assigned, "loop stopped before the agent started: "+attemptCause(attemptSubject(agent, custom), code, runErr))
@@ -1317,6 +1318,9 @@ reviewAgain:
 					}
 				}
 			}
+			// A correction reuses the same assignment. Drain calls only once
+			// the last correction is over, before the host takes its snapshot.
+			taskTools.Retire()
 			// A resumed worker can still edit gate files during terminal correction.
 			leftUncommitted, uncommittedErr := uncommittedGate.End()
 			if uncommittedErr != nil {

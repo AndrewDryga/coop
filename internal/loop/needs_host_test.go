@@ -27,6 +27,7 @@ func TestHostHandoffContinuesOtherWork(t *testing.T) {
 		t.Run(map[int]string{0: "review", 1: "task limit"}[limit], func(t *testing.T) {
 			repo, git, queue, c := waitLoopFixture(t)
 			var worked []string
+			var handedOff box.TaskToolServer
 			c.boxRun = func(s box.RunSpec) (int, error) {
 				if s.TaskTools == nil {
 					worked = append(worked, "review")
@@ -43,6 +44,7 @@ func TestHostHandoffContinuesOtherWork(t *testing.T) {
 					t.Fatalf("repeated host work: %v", worked)
 				}
 				if id == "alpha-docs" {
+					handedOff = s.TaskTools
 					callWaitTestTaskTool(t, s, "tasks_update_state", map[string]any{"id": id, "needs_host": "check the live editor", "next_action": "Run editor check on host"})
 				} else {
 					writeTaskFile(t, filepath.Join(repo, id+".txt"), "implemented\n")
@@ -64,6 +66,9 @@ func TestHostHandoffContinuesOtherWork(t *testing.T) {
 			}
 			if err != nil || code != exit || strings.Join(worked, " ") != want {
 				t.Fatalf("loop %d %v %v\n%s", code, err, worked, output)
+			}
+			if refused, reply := callTaskTool(t, handedOff, "tasks_append_log", map[string]any{"id": "alpha-docs", "entry": "late"}); !refused || !strings.Contains(reply, "session has ended") {
+				t.Fatalf("previous iteration still active: %s", reply)
 			}
 			item, ok, err := tasks.CurrentTask(queue, "alpha-docs")
 			if err != nil || !ok || item.State != tasks.StateInProgress || item.NeedsHost == "" {
