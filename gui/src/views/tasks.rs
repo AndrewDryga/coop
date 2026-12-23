@@ -645,6 +645,7 @@ fn sections(
     // Where the person's messages are now: their places as last drawn, moved by how far the page
     // has scrolled since.
     let said_at: Vec<f32> = shell.question_tops.borrow().iter().map(|t| t + used - shell.question_used.get()).collect();
+    let need_at: Vec<f32> = shell.take_needs(&shell.question_tops).iter().map(|t| t + used - shell.question_used.get()).collect();
     shell.question_used.set(used);
     shell.question_tops.borrow_mut().clear();
     let titles: Vec<&'static str> = parts.iter().map(|p| p.0).collect();
@@ -750,7 +751,7 @@ fn sections(
             let step = |id: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
                 let why = match id {
                     "talk-start" => "Already at the start of the conversation",
-                    "talk-prev" => "No earlier message of yours or open question",
+                    "talk-prev" => "No earlier message of yours",
                     _ => "Already at the newest message",
                 };
                 icon_button_if(id, glyph, says, goes, why).rounded_full().when(goes, |d| {
@@ -769,10 +770,19 @@ fn sections(
             // All four, always in the same places, so quick presses land on the same arrow. One
             // that has nowhere to go is dim.
             let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
+            // The agent's open question out of view: the arrow toward it is amber and goes to it.
+            let (need_up, need_down) = (need_at.iter().any(|t| *t < line - 2.0), need_at.iter().any(|t| *t > bottom - 24.0));
+            let asks = |id: &'static str, glyph: Glyph, forward: bool, cx: &mut Context<Shell>| {
+                let says = if forward { "The agent’s question below, which waits for you" } else { "The agent’s question above, which waits for you" };
+                crate::controls::IconSize::REGULAR
+                    .button_tinted(id, glyph, says, theme::amber())
+                    .rounded_full()
+                    .on_click(cx.listener(move |this, _, _, cx| this.step_need("task-body", forward, cx)))
+            };
             if inside && !said_at.is_empty() {
                 steps.push(step("talk-start", Glyph::First, "The start of the conversation", before, cx));
-                steps.push(step("talk-prev", Glyph::Up, "Your previous message, or an open question", before, cx));
-                steps.push(step("talk-next", Glyph::Down, "Your next message, or an open question", !at_end, cx));
+                steps.push(if need_up { asks("talk-prev", Glyph::Up, false, cx) } else { step("talk-prev", Glyph::Up, "Your previous message", before, cx) });
+                steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", !at_end, cx) });
                 steps.push(step("talk-end", Glyph::Last, "The newest message", !at_end, cx));
             }
             (!steps.is_empty())
@@ -5793,6 +5803,37 @@ fn rich_view(
         if matches!(block, Block::Ask { .. }) && bi > 0 && matches!(blocks[bi - 1], Block::Ask { .. }) {
             continue;
         }
+        // The part of an open message that asks the person something notes where it is, for the
+        // arrow that goes to it. The mark has no height and gives back the gap it would add.
+        let asks = match block {
+            Block::Ask { .. } => answered.is_none(),
+            Block::Text(rich) => rich.text.lines().any(|l| l.trim_end().ends_with('?')),
+            _ => false,
+        };
+        if asks && let Some(place) = *shell.need_into.borrow() {
+            let need_tops = shell.need_tops.clone();
+            // In a long text the question's own line, not the text's first: the reader knows
+            // where its lines are once it was laid out.
+            let mut lines = match block {
+                Block::Text(rich) => reader(part, rich, cx).read(cx).question_offsets(),
+                _ => Vec::new(),
+            };
+            if lines.is_empty() {
+                lines.push(0.0);
+            }
+            out = out.child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        let top = f32::from(bounds.top());
+                        need_tops.borrow_mut().entry(place).or_default().extend(lines.iter().map(|at| top + at));
+                    },
+                    |_, _, _, _| {},
+                )
+                    .h(px(0.))
+                    .w(px(1.))
+                    .mb(px(-theme::SPACE_12)),
+            );
+        }
         out = out.child(match block {
             // Reading text, headings, quotes and lists stop at the measure; code and tables may run wider.
             Block::Text(rich) => div().max_w(px(theme::MEASURE)).child(reader(part, rich, cx)),
@@ -6805,10 +6846,28 @@ pub fn said(
             .h(px(1.)),
         );
     }
-    let blank = |height: f32, stops: Vec<f32>| {
-        let tops = tops.clone().filter(|_| !stops.is_empty());
+    let need_tops = shell.need_tops.clone();
+    let need_key = tops.as_ref().map(|t| std::rc::Rc::as_ptr(t) as usize);
+    // The agent's last message, when it asks the person something nobody answered yet: an ask
+    // card, or a line that ends in a question mark.
+    let need_row = (!busy).then_some(talk.last_said).flatten().filter(|&at| match &items[at] {
+        Item::Agent(text) => !answered.contains_key(&at) && (text.contains("```ask") || text.lines().any(|l| l.trim_end().ends_with('?'))),
+        _ => false,
+    });
+    let blank = |height: f32, stops: Vec<f32>, needs: Vec<f32>| {
+        let tops = tops.clone().filter(|_| !stops.is_empty() || !needs.is_empty());
+        let need_tops = need_tops.clone();
         div().flex_none().h(px(height)).relative().children(tops.map(|tops| {
-            gpui::canvas(move |bounds, _, _| tops.borrow_mut().extend(stops.iter().map(|at| f32::from(bounds.top()) + at)), |_, _, _, _| {})
+            gpui::canvas(
+                move |bounds, _, _| {
+                    let top = f32::from(bounds.top());
+                    tops.borrow_mut().extend(stops.iter().map(|at| top + at));
+                    if !needs.is_empty() {
+                        need_tops.borrow_mut().entry(std::rc::Rc::as_ptr(&tops) as usize).or_default().extend(needs.iter().map(|at| top + at));
+                    }
+                },
+                |_, _, _, _| {},
+            )
                 .absolute()
                 .top_0()
                 .size(px(1.))
@@ -6817,7 +6876,7 @@ pub fn said(
     // How far down the rows the next one starts, and the rows left out just before it: their
     // height with the gaps between them, and where the person's messages among them start.
     let mut y = 0.0f32;
-    let mut skipped: Option<(f32, Vec<f32>)> = None;
+    let mut skipped: Option<(f32, Vec<f32>, Vec<f32>)> = None;
     let mut asked = 0;
     let mut drawn = (0, usize::MAX);
     // A search hit's message: how far down its row starts, once every row above it is measured.
@@ -6856,19 +6915,26 @@ pub fn said(
         let near = band.is_none_or(|(from, to)| y + height >= from && y <= to);
         y += height + TALK_GAP;
         if fresh && !near {
-            let (h, stops) = skipped.get_or_insert((-TALK_GAP, Vec::new()));
+            let (h, stops, needs) = skipped.get_or_insert((-TALK_GAP, Vec::new(), Vec::new()));
             *h += TALK_GAP;
             if matches!(items[ix], Item::You(_)) {
                 stops.push(*h);
                 asked += 1;
             }
+            // Not drawn, so its question's own place is not known: the message's start stands for it.
+            if need_row == Some(ix) {
+                needs.push(*h);
+            }
             *h += height;
             continue;
         }
-        if let Some((height, stops)) = skipped.take() {
-            out = out.child(blank(height, stops));
+        if let Some((height, stops, needs)) = skipped.take() {
+            out = out.child(blank(height, stops, needs));
         }
         drawn = (drawn.0 + 1, drawn.1.min(ix));
+        *shell.need_into.borrow_mut() = need_key.filter(|_| need_row == Some(ix));
+        // What coop asks to be run on this Mac waits for the person too, while it is the newest.
+        let row_need = need_key.filter(|_| matches!(&items[ix], Item::Coop(text) if ix + 2 >= items.len() && thread_command(w, &thread.spec, text).is_some()));
         let row = match &items[ix] {
             // A review that was sent: each comment, question and reply on a line of its own.
             Item::You(full) if !folded.contains_key(&ix) && review_lines(full).is_some() => {
@@ -7344,9 +7410,17 @@ pub fn said(
                 .relative()
                 .when(lit == Some(ix), |d| d.rounded(px(theme::RADIUS_12)).bg(alpha(theme::amber(), 0.10)))
                 .child(row)
-                .child(gpui::canvas(measure, |_, _, _, _| {}).absolute().inset_0()),
+                .child(gpui::canvas(measure, |_, _, _, _| {}).absolute().inset_0())
+                .children(row_need.map(|place| {
+                    let need_tops = need_tops.clone();
+                    gpui::canvas(move |bounds, _, _| need_tops.borrow_mut().entry(place).or_default().push(f32::from(bounds.top())), |_, _, _, _| {})
+                        .absolute()
+                        .top_0()
+                        .size(px(1.))
+                })),
         );
     }
+    *shell.need_into.borrow_mut() = None;
     if let Some((_, said, tries)) = goto {
         let moved = match (&place, goto_row) {
             (Some((handle, at)), Some((row, row_y))) if measured && at.get().0 == key => {
@@ -7374,8 +7448,8 @@ pub fn said(
         let id = cx.entity_id();
         out = out.child(gpui::canvas(move |_, window, _| window.on_next_frame(move |_, cx| cx.notify(id)), |_, _, _, _| {}).absolute().size(px(1.)));
     }
-    if let Some((height, stops)) = skipped.take() {
-        out = out.child(blank(height, stops));
+    if let Some((height, stops, needs)) = skipped.take() {
+        out = out.child(blank(height, stops, needs));
     }
     shell.talk_drawn.set(drawn);
     // What the agent is doing now, as one quiet line where its next message will be: a pulse,

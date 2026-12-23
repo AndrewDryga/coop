@@ -1493,6 +1493,11 @@ pub struct Shell {
     /// The same for the project conversation in the drawer: where its stops were last drawn,
     /// how far it was scrolled then, and the files named in the message being written.
     pub agent_tops: Rc<RefCell<Vec<f32>>>,
+    /// Where the agent's open questions are in each conversation place, as drawn: the places
+    /// that need the person. Keyed by the place's list of stops.
+    pub need_tops: Rc<RefCell<HashMap<usize, Vec<f32>>>>,
+    /// The place whose needs the message being drawn now adds to, if it is one that asks.
+    pub need_into: RefCell<Option<usize>>,
     pub agent_used: Cell<f32>,
     /// The same for the open fork's conversation on the Review page.
     pub fork_tops: Rc<RefCell<Vec<f32>>>,
@@ -2279,6 +2284,8 @@ impl Shell {
             fork_input,
             question_tops: Rc::new(RefCell::new(Vec::new())),
             agent_tops: Rc::new(RefCell::new(Vec::new())),
+            need_tops: Rc::new(RefCell::new(HashMap::new())),
+            need_into: RefCell::new(None),
             agent_used: Cell::new(0.0),
             dock_h: CONSOLE_H,
             dock_full: false,
@@ -5389,6 +5396,39 @@ impl Shell {
         cx.notify();
     }
 
+    /// Where the agent's open questions of a conversation place are, as last drawn.
+    pub fn needs_of(&self, tops: &Rc<RefCell<Vec<f32>>>) -> Vec<f32> {
+        self.need_tops.borrow().get(&(Rc::as_ptr(tops) as usize)).cloned().unwrap_or_default()
+    }
+
+    /// The same, taken out before the place is drawn again and notes them anew.
+    pub fn take_needs(&self, tops: &Rc<RefCell<Vec<f32>>>) -> Vec<f32> {
+        self.need_tops.borrow_mut().remove(&(Rc::as_ptr(tops) as usize)).unwrap_or_default()
+    }
+
+    /// Moves a conversation to the agent's open question above the view, or below it.
+    pub fn step_need(&mut self, place: &'static str, forward: bool, cx: &mut Context<Self>) {
+        let (tops, was, follow) = match place {
+            "task-body" => (&self.question_tops, &self.question_used, &self.thread_follow),
+            "fork-thread" => (&self.fork_tops, &self.fork_used, &self.fork_follow),
+            _ => (&self.agent_tops, &self.agent_used, &self.agent_follow),
+        };
+        let handle = self.scroll(place).handle;
+        let (top, bottom) = (f32::from(handle.bounds().top()), f32::from(handle.bounds().bottom()));
+        let used = f32::from(handle.offset().y);
+        let moved = used - was.get();
+        let line = top + if place == "task-body" { self.sections_n.get() as f32 * views::tasks::SECTION_H } else { 0.0 } + 12.0;
+        let needs: Vec<f32> = self.needs_of(tops).iter().map(|t| t + moved).collect();
+        let to = if forward { needs.iter().copied().find(|t| *t > bottom - 24.0) } else { needs.iter().rev().copied().find(|t| *t < line - 2.0) };
+        if let Some(t) = to {
+            let max = f32::from(handle.max_offset().y);
+            // A little under the top edge, so the lines before the question show too.
+            handle.set_offset(gpui::point(handle.offset().x, px((used + (line + 40.0 - t)).clamp(-max, 0.0))));
+            follow.set(false);
+        }
+        cx.notify();
+    }
+
     /// The four arrows of a conversation: its start, the person's message or open question
     /// before, the one after, and its end. Shown once it is longer than its place. The
     /// project's in the drawer, or the open fork's on the Review page.
@@ -5399,14 +5439,25 @@ impl Shell {
         let handle = self.scroll(key).handle;
         let (top, used, max) = (f32::from(handle.bounds().top()), f32::from(handle.offset().y), f32::from(handle.max_offset().y));
         let said_at: Vec<f32> = tops.borrow().iter().map(|t| t + used - was.get()).collect();
+        let need_at: Vec<f32> = self.take_needs(tops).iter().map(|t| t + used - was.get()).collect();
         was.set(used);
         tops.borrow_mut().clear();
         let at_end = used <= -max + 40.0;
         let before = said_at.iter().any(|t| *t < top + 10.0);
+        // The agent's open question out of view: the arrow toward it is amber and goes to it.
+        let bottom = f32::from(handle.bounds().bottom());
+        let (need_up, need_down) = (need_at.iter().any(|t| *t < top + 10.0), need_at.iter().any(|t| *t > bottom - 24.0));
+        let asks = |id: &'static str, glyph: Glyph, forward: bool, cx: &mut Context<Self>| {
+            let says = if forward { "The agent’s question below, which waits for you" } else { "The agent’s question above, which waits for you" };
+            crate::controls::IconSize::REGULAR
+                .button_tinted(id, glyph, says, theme::amber())
+                .rounded_full()
+                .on_click(cx.listener(move |this, _, _, cx| this.step_need(key, forward, cx)))
+        };
         let step = |id: &'static str, to: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Self>| {
             let why = match to {
                 "start" => "Already at the start of the conversation",
-                "prev" => "No earlier message of yours or open question",
+                "prev" => "No earlier message of yours",
                 _ => "Already at the newest message",
             };
             icon_button_if(id, glyph, says, goes, why)
@@ -5429,22 +5480,16 @@ impl Shell {
                         before || used < -1.0,
                         cx,
                     ))
-                    .child(step(
-                        if fork { "fork-step-prev" } else { "agent-step-prev" },
-                        "prev",
-                        Glyph::Up,
-                        "Your previous message, or an open question",
-                        before,
-                        cx,
-                    ))
-                    .child(step(
-                        if fork { "fork-step-next" } else { "agent-step-next" },
-                        "next",
-                        Glyph::Down,
-                        "Your next message, or an open question",
-                        !at_end,
-                        cx,
-                    ))
+                    .child(if need_up {
+                        asks(if fork { "fork-step-prev" } else { "agent-step-prev" }, Glyph::Up, false, cx)
+                    } else {
+                        step(if fork { "fork-step-prev" } else { "agent-step-prev" }, "prev", Glyph::Up, "Your previous message", before, cx)
+                    })
+                    .child(if need_down {
+                        asks(if fork { "fork-step-next" } else { "agent-step-next" }, Glyph::Down, true, cx)
+                    } else {
+                        step(if fork { "fork-step-next" } else { "agent-step-next" }, "next", Glyph::Down, "Your next message", !at_end, cx)
+                    })
                     .child(step(
                         if fork { "fork-step-end" } else { "agent-step-end" },
                         "end",

@@ -410,6 +410,19 @@ impl TextInput {
         }
     }
 
+    /// How far under the text's top each line that ends in a question mark starts, as last laid
+    /// out. Empty before the first layout.
+    pub fn question_offsets(&self) -> Vec<f32> {
+        self.last_area
+            .iter()
+            .filter(|(start, line, _)| {
+                let end = (start + line.len()).min(self.content.len());
+                self.content.get(*start..end).is_some_and(|text| text.trim_end().ends_with('?'))
+            })
+            .map(|(_, _, y)| f32::from(*y))
+            .collect()
+    }
+
     /// The line of the text under a window point, for the reply marks.
     fn hover_para(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let row = position.and_then(|p| {

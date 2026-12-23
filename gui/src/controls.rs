@@ -790,6 +790,11 @@ impl IconSize {
         self.button_if(id, glyph, label, true, "")
     }
 
+    /// An icon button whose glyph has a color of its own: it points at something that waits.
+    pub fn button_tinted(self, id: impl Into<ElementId>, glyph: impl Into<Drawn>, label: impl Into<SharedString>, color: gpui::Hsla) -> Stateful<Div> {
+        self.frame(action_if(id, true)).hover(|s| s.bg(theme::wash_control_hover())).tipped(label).child(icon(glyph.into(), self.glyph, color))
+    }
+
     /// An icon button that may not be pressable now: then it shows `why` in place of its label.
     pub fn button_if(
         self,

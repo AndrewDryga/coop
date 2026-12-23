@@ -1909,6 +1909,12 @@ fn main() {
                                     t.push(acp::Item::You("What is stuck?".into()));
                                     t.push(acp::Item::Tool("tasks_list".into()));
                                     t.push(acp::Item::Agent("Two tasks wait for your answer, and the csv-export fork failed its checks.".into()));
+                                    // "agent=asks": a long answer whose question is far above its end.
+                                    if how == "asks" {
+                                        t.push(acp::Item::You("Clean up the export code.".into()));
+                                        let rest: String = (1..=40).map(|n| format!("Step {n} of the plan changes one module and its test.\n\n")).collect();
+                                        t.push(acp::Item::Agent(format!("I can do it two ways.\n\n{rest}Should the old CSV columns stay, or may I drop them?\n\n{rest}That is the whole plan.")));
+                                    }
                                     // "agent=held": three messages wait in a queue that paused with coop's notice.
                                     if how == "held" {
                                         let to = queue::To::Agent("atlas-api".into());

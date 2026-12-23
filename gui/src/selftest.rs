@@ -5981,6 +5981,44 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !(1..80).contains(&at_end.0) || !(1..80).contains(&at_start.0) {
         println!("      drew {at_end:?} at the end, {at_start:?} at the start");
     }
+    // A question deep inside a long answer: the arrow toward it knows its line, and a press on
+    // it brings that line into view.
+    let _ = window.update(cx, |shell, _, cx| {
+        let rest: String = (1..=40).map(|n| format!("Step {n} of the plan changes one module and its test.\n\n")).collect();
+        let items = vec![
+            acp::Item::You("Clean up the export code.".into()),
+            acp::Item::Agent(format!("I can do it two ways.\n\n{rest}Should the old CSV columns stay, or may I drop them?\n\n{rest}That is the whole plan.")),
+        ];
+        shell.project_threads.insert("atlas-api".into(), acp::Thread::shown(items, acp::State::Waiting));
+        shell.show_agent("atlas-api", cx);
+    });
+    for _ in 0..4 {
+        send(cx, Vec::new());
+    }
+    // Where the question is, against the view: above it at first, inside it after the press.
+    let seen = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let handle = shell.scroll("agent-thread").handle;
+                let (top, bottom) = (f32::from(handle.bounds().top()), f32::from(handle.bounds().bottom()));
+                let moved = f32::from(handle.offset().y) - shell.agent_used.get();
+                let needs: Vec<f32> = shell.needs_of(&shell.agent_tops).iter().map(|t| t + moved).collect();
+                (needs.len(), needs.iter().any(|t| *t < top), needs.iter().any(|t| *t >= top && *t < bottom))
+            })
+            .unwrap_or_default()
+    };
+    let far = seen(cx);
+    snap(cx, "agent-question-above");
+    let _ = window.update(cx, |shell, _, cx| shell.step_need("agent-thread", false, cx));
+    for _ in 0..4 {
+        send(cx, Vec::new());
+    }
+    let near = seen(cx);
+    snap(cx, "agent-question-shown");
+    check("the arrow toward an agent's open question knows the question's line and goes to it", far == (1, true, false) && near == (1, false, true));
+    if far != (1, true, false) || near != (1, false, true) {
+        println!("      far {far:?}, near {near:?}");
+    }
     // An agent's startup is a row of the background work list. A press opens its steps under
     // it, each with its time; no line about it stands in the conversation.
     let steps = window
