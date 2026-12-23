@@ -5697,7 +5697,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         key(cx, "up");
         let back = steps(cx);
         // A page may open its first row by itself; Down then chooses the one after it.
-        first.0 >= 2 && first.1.is_some() && second.1 == first.1.map(|i| i + 1) && back.1 == first.1
+        let ok = first.0 >= 2 && first.1.is_some() && second.1 == first.1.map(|i| i + 1) && back.1 == first.1;
+        if !ok {
+            println!("  arrows on {page:?}: {first:?} then {second:?} then back {back:?}");
+        }
+        ok
     };
     let review_rows = rows(cx, Page::Review);
     let task_rows = rows(cx, Page::Tasks);
@@ -5705,6 +5709,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "enter");
     send(cx, Vec::new());
     let need_opened = state(cx).0 != Page::Needs || state(cx).1;
+    if !need_opened {
+        println!("  Return on a need: still on Needs with nothing open");
+    }
     check(
         "Up and Down choose the Review list's rows, the Tasks board's cards and the needs, and Return opens a need",
         review_rows && task_rows && need_rows && need_opened,
