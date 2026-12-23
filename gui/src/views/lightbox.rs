@@ -184,7 +184,8 @@ impl Lightbox {
         Some((a.min(c).round() as u32, b.min(d).round() as u32, a.max(c).round() as u32, b.max(d).round() as u32))
     }
 
-    pub fn shown_size(&self) -> (u32, u32) {
+    #[cfg(test)]
+    fn shown_size(&self) -> (u32, u32) {
         let (w, h) = self.shots.get(self.at).map(|s| self.size(s)).unwrap_or((0.0, 0.0));
         (w as u32, h as u32)
     }
@@ -1348,6 +1349,22 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     )
 }
 
+/// A file's tag that also says which part of the picture is meant: "area 212,120–428,240 of
+/// before.png". The corners are in the picture's own pixels, left, top, right and bottom.
+fn area_tag((l, t, r, b): (u32, u32, u32, u32), file: &str) -> String {
+    format!("area {l},{t}–{r},{b} of {file}")
+}
+
+/// `area_tag` under a name no other file in the message has: a second "v1.png" is "v1-2.png".
+fn free_area_tag(held: &[(String, String)], area: (u32, u32, u32, u32), file: &str, path: &str) -> String {
+    let (stem, ext) = file.rsplit_once('.').map_or((file, String::new()), |(stem, ext)| (stem, format!(".{ext}")));
+    std::iter::once(file.to_string())
+        .chain((2..).map(|n| format!("{stem}-{n}{ext}")))
+        .map(|file| area_tag(area, &file))
+        .find(|name| !held.iter().any(|(taken, at)| taken == name && at != path))
+        .unwrap_or_default()
+}
+
 impl Shell {
     /// Adds the comment on the box drawn on a screenshot to the message being written for the
     /// conversation the picture belongs to: the file, the box in the picture's pixels, and what
@@ -1366,7 +1383,6 @@ impl Shell {
         if note.is_empty() {
             return;
         }
-        let (w, h) = view.shown_size();
         // The agent's box has the project at another place: the file is named from the
         // project folder, or from its `.agent` folder.
         let dir = self.project_path(&project).unwrap_or_default();
@@ -1378,16 +1394,17 @@ impl Shell {
             };
             (file.rsplit('/').next().unwrap_or(&file).replace(['[', ']'], ""), file)
         };
+        // The marked area, in the picture's own pixels, is part of the first file's tag, so the
+        // message box shows one tag and the person's words.
         let files: Vec<(String, String, String)> = std::iter::once(path.clone())
             .chain(beside)
-            .map(|path| {
+            .enumerate()
+            .map(|(i, path)| {
                 let (tag, file) = named(&path);
-                (tag, file, path)
+                // A fork's note is linked at once; the others get a free name below.
+                (if i == 0 && fork { area_tag((l, t, r, b), &tag) } else { tag }, file, path)
             })
             .collect();
-        let about =
-            // text: written for an agent
-            format!("the area from ({l}, {t}) to ({r}, {b}) of {} {w}x{h} pixels: {note}", if files.len() > 1 { "their" } else { "its" });
         // No task or fork named: the pictures are the project conversation's.
         let to_agent = !fork && view.about.as_ref().is_some_and(|a| a.2.is_empty());
         // From the Screens view the note goes to the Super agent of the task's project.
@@ -1402,23 +1419,23 @@ impl Shell {
         let (field, line) = if fork {
             (
                 self.fork_input.clone(),
-                format!("{} {about}", files.iter().map(|(tag, file, _)| format!("[@{tag}]({file})")).collect::<Vec<_>>().join(" and ")),
+                format!("{}: {note}", files.iter().map(|(tag, file, _)| format!("[@{tag}]({file})")).collect::<Vec<_>>().join(" and ")),
             )
         } else {
             // Each file goes by one name in the message; one named like another gets a number.
             let held = if to_agent { &mut self.agent_files } else { &mut self.message_files };
             let tags: Vec<String> = files
                 .iter()
-                .map(|(tag, _, path)| {
-                    let name = free_tag(held, tag, path);
+                .enumerate()
+                .map(|(i, (tag, _, path))| {
+                    let name = if i == 0 { free_area_tag(held, (l, t, r, b), tag, path) } else { free_tag(held, tag, path) };
                     if !held.iter().any(|(taken, _)| *taken == name) {
                         held.push((name.clone(), path.clone()));
                     }
                     format!("[@{name}]")
                 })
                 .collect();
-            let of = task.as_ref().map(|id| format!(" of task {id}:")).unwrap_or_default();
-            (if to_agent { self.agent_input.clone() } else { self.thread_input.clone() }, format!("{}{of} {about}", tags.join(" and ")))
+            (if to_agent { self.agent_input.clone() } else { self.thread_input.clone() }, format!("{}: {note}", tags.join(" and ")))
         };
         field.update(cx, |i, cx| {
             let held = i.text().trim_end().to_string();

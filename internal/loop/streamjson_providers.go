@@ -277,6 +277,11 @@ func (d *codexStreamDecoder) itemCompleted(item codexStreamItem) {
 	case "mcp_tool_call":
 		d.showCompletedItem(item, "⚙", codexMCPLabel(item.Tool))
 	case "todo_list":
+	case "tool_call":
+		// A bare wrapper round the calls Codex also reports one by one: it names nothing.
+		if item.Tool != "" {
+			d.showCompletedItem(item, "⚙", codexMCPLabel(item.Tool))
+		}
 	default:
 		d.emitUnknown(item.Type)
 	}
@@ -361,7 +366,13 @@ func (d *codexStreamDecoder) streamOutcome() providerStreamOutcome {
 
 func streamCommandLabel(command string) string {
 	command = strings.TrimSpace(command)
-	command = strings.TrimPrefix(command, "/bin/bash -lc ")
+	if inner, ok := strings.CutPrefix(command, "/bin/bash -lc "); ok {
+		// The shell's whole argument is quoted: without its quotes a leading cd is found.
+		command = inner
+		if n := len(inner); n > 1 && (inner[0] == '\'' || inner[0] == '"') && inner[n-1] == inner[0] {
+			command = inner[1 : n-1]
+		}
+	}
 	return firstLine(stripLeadingCD(command))
 }
 

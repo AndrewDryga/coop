@@ -102,11 +102,11 @@ func TestDefaultFilteredRunSaysSoFirst(t *testing.T) {
 		want   string
 	}{
 		{"default agent", RunSpec{Agent: "codex", CapturedEgress: &CapturedEgress{Default: true}}, policy,
-			"  Filtered by default. Use --egress open for unrestricted access.\n  ✓ OpenAI endpoints allowed\n  ✓ Everything else blocked\n"},
+			"  Filtered by default.\n  ✓ OpenAI endpoints allowed\n  ✓ Everything else blocked\n"},
 		{"chosen agent", RunSpec{Agent: "codex", CapturedEgress: &CapturedEgress{}}, policy,
 			"  ✓ OpenAI endpoints allowed\n  ✓ Everything else blocked\n"},
 		{"default raw run", RunSpec{Cmd: []string{"true"}, CapturedEgress: &CapturedEgress{Default: true}}, egress.Snapshot{Mode: egress.Filtered},
-			"  Filtered by default. Use --egress open for unrestricted access.\n  ✓ Everything blocked\n"},
+			"  Filtered by default.\n  ✓ Everything blocked\n"},
 	} {
 		got := captureStderr(t, func() { newLaunchSections(c.spec).internet(cfg, c.spec, &c.policy, nil) })
 		if want := "Configuring network access\n" + c.want; got != want {

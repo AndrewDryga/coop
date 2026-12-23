@@ -548,6 +548,8 @@ pub struct Thread {
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
+    /// The newest step is a shell command.
+    commanding: AtomicBool,
     /// The agent said it only plans: codex's `collaboration_mode`.
     plans: AtomicBool,
     /// The commands the agent says it takes after `/`, each with what it does.
@@ -879,6 +881,7 @@ impl Thread {
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
+            commanding: AtomicBool::new(false),
             plans: AtomicBool::new(false),
             commands: Mutex::new(Arc::new(Vec::new())),
             speed: Mutex::new(None),
@@ -1024,6 +1027,11 @@ impl Thread {
         *locked(&t.items) = Arc::new(items);
         *locked(&t.state) = state;
         t
+    }
+
+    #[cfg(feature = "shots")]
+    pub fn show_command(&self) {
+        self.commanding.store(true, Ordering::Relaxed);
     }
 
     #[cfg(feature = "shots")]
@@ -1768,6 +1776,11 @@ impl Thread {
         *locked(&self.speed) = speed;
     }
 
+    /// Whether the newest step is a shell command, as the agent reports it.
+    pub fn runs_command(&self) -> bool {
+        self.commanding.load(Ordering::Relaxed)
+    }
+
     /// The agent is in plan mode: it plans and changes nothing.
     pub fn plans(&self) -> bool {
         self.plans.load(Ordering::Relaxed)
@@ -2336,6 +2349,7 @@ impl Thread {
                             self.touch();
                         }
                         "tool_call" => {
+                            self.commanding.store(update.get("kind").and_then(Value::as_str) == Some("execute"), Ordering::Relaxed);
                             let title = update
                                 .get("title")
                                 .and_then(Value::as_str)

@@ -6297,10 +6297,16 @@ impl Shell {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .font_family(MONO)
                                 .type_base()
                                 .text_color(theme::text())
-                                .clipped(console.title.clone()),
+                                // A log is named for what it follows; a command is shown as typed.
+                                .map(|d| {
+                                    if console.follows {
+                                        d.font_weight(FontWeight::MEDIUM).clipped(console.label.clone())
+                                    } else {
+                                        d.font_family(MONO).clipped(console.title.clone())
+                                    }
+                                }),
                         )
                         .child(state)
                         .when(stalled, |d| {

@@ -2326,7 +2326,12 @@ pub fn hunk_label(text: &str) -> Option<(String, String)> {
         1 => format!("Line {start}"),
         n => format!("Lines {start}–{}", start + n - 1),
     };
-    Some((lines, after.trim().to_string()))
+    // Git names the last line that starts with a letter. In a plain text file that is any line,
+    // so it is kept only when it reads as code or a heading.
+    let after = after.trim();
+    let code = after.contains(['(', '{', ':', '=', '<', '#', '[', ';'])
+        || ["class ", "module ", "struct ", "interface ", "def ", "type ", "func ", "fn ", "enum ", "trait ", "impl "].iter().any(|k| after.starts_with(k));
+    Some((lines, if code { after.to_string() } else { String::new() }))
 }
 
 /// A generated file can exhaust its own preview, never the next file's.
@@ -4633,7 +4638,8 @@ pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
                 let rest = l.strip_prefix("- [ ]")?;
                 (false, rest)
             };
-            Some((done, rest.trim().to_string()))
+            // A feedback round names the file's own section, which the panel shows by itself.
+            Some((done, rest.trim().trim_end_matches(" (see ## Feedback)").to_string()))
         })
         .filter(|s| !template_line(&s.1))
         .collect()
@@ -6708,6 +6714,7 @@ mod op_tests {
         );
         assert_eq!(label("@@ -27 +27 @@"), Some(("Line 27".into(), String::new())));
         // A hunk that only removes names the old file's lines.
+        assert_eq!(label("@@ -52,7 +52,7 @@ line 51"), Some(("Lines 52–58".into(), String::new())));
         assert_eq!(label("@@ -5,3 +4,0 @@"), Some(("Lines 5–7".into(), String::new())));
         assert_eq!(label("@@ -0,0 +1,2 @@"), Some(("Lines 1–2".into(), String::new())));
         assert_eq!(label("@@ -3,0 +4,0 @@"), Some(("After line 3".into(), String::new())));

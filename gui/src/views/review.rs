@@ -589,14 +589,29 @@ pub(super) struct CheckoutLine {
     pub can_comment: bool,
 }
 
-/// A hunk header as a row on every diff surface: the lines it covers and the function Git names,
-/// with Git's own header on hover. `base` is the row's frame, which sets its height.
+/// coop's line about a fork whose branch moved, without the commands it names for a terminal.
+fn drift_words(line: &str) -> String {
+    let line = line.strip_prefix("Changed: ").unwrap_or(line);
+    let line = line.split("; coop fork").next().unwrap_or(line);
+    let line = line.split(": coop fork").next().unwrap_or(line);
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(" (coop fork") {
+        out.push_str(&rest[..at]);
+        rest = rest[at..].find(')').map_or("", |end| &rest[at + end + 1..]);
+    }
+    out.push_str(rest);
+    let mut letters = out.chars();
+    letters.next().map(|c| c.to_uppercase().chain(letters).collect::<String>() + ".").unwrap_or_default()
+}
+
+/// A hunk header as a row on every diff surface: the lines it covers and the function Git names.
+/// `base` is the row's frame, which sets its height.
 pub(super) fn hunk_row(base: Stateful<Div>, text: &str, wrap: bool) -> Stateful<Div> {
     let base = base.px(px(theme::SPACE_12)).gap(px(theme::SPACE_12)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted());
     // The function Git names is a line of the file: its hidden characters show by their code too.
     match hunk_label(text) {
         Some((lines, function)) => base
-            .tipped(shown_line(text).into_owned())
             .child(div().flex_none().font_family(theme::SANS).text_color(theme::body()).child(lines))
             .when(!function.is_empty(), |d| d.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(&function).into_owned()))),
         None => base.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(text).into_owned())),
@@ -4203,7 +4218,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
-            d.child(notice(Tone::Warn, "Its loop cannot review this change", f.drift_line.clone()))
+            d.child(notice(Tone::Warn, "Its loop cannot review this change", drift_words(&f.drift_line)))
         })
         // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
         .when(shell.confirm_merge && can_merge && previewing, |d| {
@@ -9019,6 +9034,18 @@ mod shipped_tests {
 
     /// `git show --format=` of one commit in a scratch repository (git 2.50): a mode change with
     /// edits, a rename with edits, a final newline gained and one lost, a rename alone, a mode alone.
+    #[test]
+    fn a_moved_forks_line_names_no_command() {
+        let said = [
+            ("Changed: its repository is shallow; coop fork merge a says how to go on", "Its repository is shallow."),
+            ("Conflicts with main; rebase and review: coop fork a --loop", "Conflicts with main; rebase and review."),
+            ("Changed: it would land changed; change it, or discard it (coop fork rm a --force) and start again", "It would land changed; change it, or discard it and start again."),
+        ];
+        for (line, words) in said {
+            assert_eq!(drift_words(line), words);
+        }
+    }
+
     const KINDS: &str = "diff --git a/both.sh b/both.sh\nold mode 100644\nnew mode 100755\nindex 4ea150a..05cfd7f\n--- a/both.sh\n+++ b/both.sh\n@@ -1,2 +1,2 @@\n #!/bin/sh\n-echo old\n+echo new\ndiff --git a/edit.txt b/edited.txt\nsimilarity index 85%\nrename from edit.txt\nrename to edited.txt\nindex b566061..8767b06 100644\n--- a/edit.txt\n+++ b/edited.txt\n@@ -3,4 +3,4 @@ two\n three\n four\n five\n-six\n+SIX\ndiff --git a/gain.txt b/gain.txt\nindex 1b32298..b77b4eb 100644\n--- a/gain.txt\n+++ b/gain.txt\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+y\ndiff --git a/lose.txt b/lose.txt\nindex b77b4eb..1b32298 100644\n--- a/lose.txt\n+++ b/lose.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+y\n\\ No newline at end of file\ndiff --git a/keep.txt b/moved.txt\nsimilarity index 100%\nrename from keep.txt\nrename to moved.txt\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n";
 
     #[test]

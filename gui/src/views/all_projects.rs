@@ -441,8 +441,7 @@ pub fn handoff_card(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<D
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(icon(Glyph::Agent, theme::ICON_SM, theme::attention()))
-                    .child(div().flex_none().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Hand off to {}", h.project)))
-                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped_path(h.dir.clone())),
+                    .child(div().flex_1().min_w_0().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(format!("Hand off to {}", h.project))),
             )
             .child(
                 div()

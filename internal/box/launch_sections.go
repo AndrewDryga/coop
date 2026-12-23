@@ -310,7 +310,7 @@ func (s *launchSections) internet(cfg *config.Config, spec RunSpec, policy *egre
 	switch {
 	case policy != nil:
 		if spec.CapturedEgress != nil && spec.CapturedEgress.Default {
-			ui.Note("  Filtered by default. Use --egress open for unrestricted access.")
+			ui.Note("  Filtered by default.")
 		}
 		rows := append(networkAllowances(*policy, providers, brokeredMCP...), secretAllowances(spec.native)...)
 		for _, row := range rows {

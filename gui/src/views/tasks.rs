@@ -1253,7 +1253,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 parts.push(("Screenshots", shots.into_any_element()));
             }
             parts.push((
-                "The task",
+                // With nothing written the section holds only the ID and the labels.
+                if task_text.is_empty() { "Details" } else { "The task" },
                 div()
                     .child(
                         action("copy-id")
@@ -7670,9 +7671,7 @@ pub fn said(
     let compact = startup && !thread.spec.project_agent;
     let (secs, total) = if startup { thread.startup_times() } else { (thread.busy_for(), 0.0) };
     let timer = || {
-        let took =
-            if startup { format!("{} this step · {} total", fmt_dur(secs as u64), fmt_dur(total as u64)) } else { fmt_dur(secs as u64) };
-        num(took).flex_none().type_sm().text_color(theme::muted())
+        num(fmt_dur(if startup { total } else { secs } as u64)).flex_none().type_sm().text_color(theme::muted())
     };
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
         let breath = if charts::still() { 0.8 } else { 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5) };
@@ -7784,6 +7783,8 @@ pub fn said(
         }
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
         State::Working => match items.last() {
+            // A command is long and only the agent's own: the steps above list it in full.
+            Some(Item::Tool(_)) if thread.runs_command() => out.child(doing(theme::working(), "Running a command".into(), false)),
             Some(Item::Tool(title)) => out.child(doing(theme::working(), title.clone(), true)),
             Some(Item::Agent(_)) => out.child(doing(theme::working(), "Writing".into(), false)),
             // coop holds the message until something is done on this Mac: the agent is not thinking.

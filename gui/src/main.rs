@@ -983,7 +983,7 @@ const TASK_STEPS: &[&str] = &[
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
     "fork-shots", "answer", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
-    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "all-say", "all-wait", "all-handoff", "all-wait2", "all-remember", "all-queue", "all-draft", "all-show", "voice",
+    "log", "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "all-say", "all-wait", "all-handoff", "all-wait2", "all-remember", "all-queue", "all-draft", "all-show", "voice",
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
@@ -1868,6 +1868,11 @@ fn main() {
                                 shell.consoles.extend(staged);
                             }
                             ("work-list", _) => shell.run_menu = Some("strip-work"),
+                            // A fork's log, followed.
+                            ("log", _) => {
+                                let lines = ["Preparing task environment", "  ✓ No secret paths to hide", "Configuring network access", "  Filtered by default.", "  ✓ OpenAI endpoints allowed", "⚙ git status", "⚙ make test"];
+                                shell.show_console(ui::Console::canned("Fork loop · search · atlas-api", &lines), cx);
+                            }
                             // The console after a command that printed a few lines. Live mode only.
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,
@@ -2069,6 +2074,20 @@ fn main() {
                                             t.push(acp::Item::Agent(format!("Answer {n}.\n\n- One point about it.\n- A second point.\n- A third point, so the drawer has to scroll.")));
                                         }
                                     }
+                                }
+                                // "agent=command-runs": the agent runs a shell command.
+                                if how == "command-runs" {
+                                    let t = acp::Thread::shown(
+                                        vec![
+                                            acp::Item::You("Which section covers code?".into()),
+                                            acp::Item::Agent("I’ll read only the code section.".into()),
+                                            // text: a shell command as an agent types it
+                                            acp::Item::Tool("sed -n '/^SECTION code$/,/^END$/p' samples.md".into()),
+                                        ],
+                                        acp::State::Working,
+                                    );
+                                    t.show_command();
+                                    shell.project_threads.insert("atlas-api".into(), t);
                                 }
                                 // "agent=plan": commands the agent answered with no words, and plan mode on.
                                 // "agent=all": the All projects conversation before its first message.
@@ -2969,11 +2988,22 @@ fn main() {
                                     if how == "fork" {
                                         view.about = Some((true, "atlas-api".into(), "quota".into()));
                                     }
-                                    view.about.get_or_insert((false, "atlas-api".into(), "x".into()));
+                                    // "note=sent": the comment is written and added to the project's message.
+                                    let task = if how == "sent" { String::new() } else { "x".to_string() };
+                                    view.about.get_or_insert((false, "atlas-api".into(), task));
                                     if how != "ready" {
                                         view.noting = true;
                                         view.mark = Some((300.0, 200.0, 900.0, 520.0));
                                     }
+                                }
+                                if how == "sent" {
+                                    if let Some(view) = shell.lightbox.as_mut() {
+                                        view.about = Some((false, "atlas-api".into(), String::new()));
+                                        view.task = Some("export-page".into());
+                                    }
+                                    shell.shot_input.update(cx, |i, cx| i.set_text("Make these numbers line up.", cx));
+                                    shell.send_shot_note(cx);
+                                    shell.close_lightbox(cx);
                                 }
                             }
                             ("shots", list) => shell.open_lightbox(list.split(';').map(String::from).collect(), 0, cx),

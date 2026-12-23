@@ -27,3 +27,18 @@ func TestBashDisplayStripsCD(t *testing.T) {
 		t.Errorf("Bash display = %q, want %q", label, "mix test")
 	}
 }
+
+// Codex reports its shell with the whole script quoted: the label is the command inside.
+func TestStreamCommandLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"/bin/bash -lc 'cd /private/tmp/x && git status'": "git status",
+		`/bin/bash -lc "cd /repo && rg 'a b'"`:            "rg 'a b'",
+		"/bin/bash -lc ls":                                "ls",
+		"/bin/bash -lc 'echo a' b":                        "'echo a' b",
+		"echo 'kept'":                                     "echo 'kept'",
+	} {
+		if got := streamCommandLabel(in); got != want {
+			t.Errorf("streamCommandLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -1439,8 +1439,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .update(cx, |shell, _, cx| {
                 let text = shell.agent_input.read(cx).text();
                 shell.agent_open.as_deref() == Some(project.as_str())
-                    && text.contains(&format!("[@v1.png] of task {id}: the area"))
-                    && text.contains("[@v1-2.png] of task 2026-12-14-another: the area")
+                    && text.contains("[@area 10,10–40,30 of v1.png]: the chip is cut off")
+                    && text.contains("[@area 10,10–40,30 of v1-2.png]: the chip is cut off")
                     && shell.agent_files.len() == 2
                     // The viewer stays open and says where the comment waits.
                     && shell.lightbox.as_ref().is_some_and(|v| v.notes == 1 && v.mark.is_none())

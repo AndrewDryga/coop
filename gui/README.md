@@ -13,9 +13,9 @@ drawer is open, typing starts it again. Drafts stay local until you send them.
 In a task conversation, typing starts the box for that task. Opening the task alone
 starts nothing. If the task belongs to a fork, sending uses the fork's conversation.
 The drawer and a task's panel have the same row over the message box: **Agent**, the agent
-and model pickers, the options, the context meter and, while the agent idles, a button that
-stops it. The arrows to the start, previous, next and newest message float at the
-conversation's lower right. Drag the small handle on the drawer's top edge to resize it.
+and model pickers, the options and the context meter, whose card also starts a new session and
+stops an idle agent. Arrows to the previous, next and newest message show at the conversation's
+lower right when there is one to go to. Drag the small handle on the drawer's top edge to resize it.
 It always leaves the page 240 points: a shorter window draws it shorter, and a taller one
 gives back the height you chose.
 Rest the pointer on **Startup · 8.3s** in a task, the Super Agent drawer or **Review →
