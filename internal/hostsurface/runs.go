@@ -122,6 +122,21 @@ func (c Configured) told(change gitdiff.Change, read Content) surface {
 		return surface{reason: "Runs when you use nix-shell.", when: whenNix}
 	case "default.nix":
 		return surface{reason: "Runs when you use nix-build or nix-shell.", when: whenNix}
+	case ".devcontainer.json":
+		return devContainer()
+	case "devcontainer.json":
+		dir := path.Dir(p)
+		if path.Base(dir) == ".devcontainer" || path.Base(path.Dir(dir)) == ".devcontainer" {
+			return devContainer()
+		}
+	case "hooks.json":
+		if path.Base(path.Dir(p)) == ".cursor" {
+			return surface{reason: "Can run hooks during a Cursor session.", when: "Cursor hooks"}
+		}
+	case "worktrees.json":
+		if path.Base(path.Dir(p)) == ".cursor" {
+			return surface{reason: "Can run setup commands when Cursor creates a worktree.", when: "Cursor worktree setup"}
+		}
 	case "opencode.json", "opencode.jsonc":
 		return surface{reason: agentConfigReason, when: whenAgent}
 	case "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml":
@@ -136,10 +151,20 @@ func (c Configured) told(change gitdiff.Change, read Content) surface {
 			return surface{reason: miseReason, when: whenMise}
 		}
 	}
+	if ext := path.Ext(base); ext == ".js" || ext == ".ts" {
+		dir := path.Dir(p)
+		if (path.Base(dir) == "plugins" || path.Base(dir) == "plugin") && path.Base(path.Dir(dir)) == ".opencode" {
+			return surface{reason: "Loads a plugin when you start OpenCode.", when: "OpenCode plugin"}
+		}
+	}
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") || strings.HasSuffix(base, ".dockerfile") {
 		return surface{reason: "Runs build steps when you build the image.", when: whenImage}
 	}
 	return surface{}
+}
+
+func devContainer() surface {
+	return surface{reason: "Can run commands on this computer when you start a dev container.", when: "dev container setup"}
 }
 
 const (

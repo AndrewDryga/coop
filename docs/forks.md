@@ -715,6 +715,9 @@ fuller list, run `coop secrets find --include-ignored` in the fork.
 | `R`, `brew bundle` | `.Rprofile`, `Brewfile` |
 | `mise`, `asdf or mise` | `mise.toml`, `.mise.toml`, `config.toml` in a `mise` or `.mise` folder, `.tool-versions` |
 | `nix` | `flake.nix`, `shell.nix`, `default.nix` |
+| `Cursor hooks`, `Cursor worktree setup` | `.cursor/hooks.json`, `.cursor/worktrees.json` |
+| `dev container setup` | `.devcontainer.json`, `.devcontainer/devcontainer.json`, `.devcontainer/<name>/devcontainer.json` |
+| `OpenCode plugin` | JavaScript and TypeScript files directly under `.opencode/plugins/` or `.opencode/plugin/` |
 | `editor task` | `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.zed/tasks.json`, `.zed/settings.json`, `.idea/*.xml` |
 | `agent session`, `agent skill`, `MCP server` | files in `.claude/`, `.codex/`, `.gemini/`, `.grok/` and `.agents/`, `opencode.json`, skills in `.agent/skills/`, `.mcp.json` and `mcp.json` |
 | `image build`, `docker compose` | a `Dockerfile`, a Compose file, and the ones `.agent/project.yaml` names |

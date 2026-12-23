@@ -4,7 +4,7 @@ description: full implementation requests continue past verified slices through 
 scope: agent-workflow
 sources: [AGENTS.md, .agent/skills/work/SKILL.md, .agent/skills/spec/SKILL.md, .agent/skills/sweep/SKILL.md, internal/scaffold/templates/skills/work/SKILL.md, internal/scaffold/templates/skills/spec/SKILL.md, internal/scaffold/templates/skills/sweep/SKILL.md]
 check: none
-updated: 2026-10-13
+updated: 2026-12-23
 ---
 
 # Let the requested outcome control when work stops
@@ -45,6 +45,10 @@ red gates before proceeding. Continue into the next authorized step after green.
 and authority boundaries: a genuine blocker requiring human input still warrants a concise question;
 persistence never authorizes unrelated work, deployment, or destructive actions.
 
+When the owner requires existing workflows to keep working, a prototype that breaks one
+fails acceptance. Try another design within the agreed scope and continue independent work.
+Do not ask the owner to choose which part of the requirement to give up.
+
 A blocker question must be answerable without reconstructing prior chat or decoding engineering
 jargon. State the user-visible problem, why progress stopped, the available options and their
 consequences, and the recommended choice with its reason. Explain what approval changes and what
@@ -58,6 +62,11 @@ and options using simple language and show recommended one". The final answer mu
 choices itself; a linked spec is supporting detail, not a substitute for an understandable question.
 
 ## Changelog
+
+- 2026-12-23 — a Git prototype broke normal branch changes and the agent asked the owner
+  to choose between two regressions. Checked AGENTS.md and both copies of work, spec and
+  sweep. All seven sources allow continued implementation within existing authority.
+  Deciding whether a prototype meets the requested behavior still needs review.
 - 2026-10-13 — recorded the plain-language blocker correction. Swept all seven listed instruction
   sources: they already require explicit decisions and preserved authority, with no requirement
   to ask a bare letter-only question. Inspected both current blocked notes: one prerequisite and

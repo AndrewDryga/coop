@@ -33,7 +33,8 @@ somebody else's sentence. Change the wording here and every consumer follows; th
 
 A third group is only TOLD, never a blocker and not in `Classify` at all: `Configured.Runs` (runs.go)
 adds a `package.json` whose "scripts" differ (`ScriptsDiffer`; a dependency bump or a lock file is
-never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, a Dockerfile or Compose file
+never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, direct OpenCode plugins,
+Cursor hooks and worktree setup, dev container initialization, a Dockerfile or Compose file
 in any folder, every file under `Configured.HooksFolder`, and the startup files of build and
 package tools (cargo config, rust-toolchain, CMake, `.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`,
 `bunfig.toml`, `conftest.py`, tox, nox, `.Rprofile`, `Brewfile`, mise, `.tool-versions`, nix).
@@ -111,6 +112,9 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+
+- 2026-12-23 — include Cursor setup, dev container initialization and OpenCode plugins in
+  `Runs`. These notices leave merge permissions and checkout behavior unchanged.
 - 2026-12-23 — Shared local comparisons between fork review and the full scan. Checked both fork kinds, quiet dependency bumps and explicit partial results.
 
 - 2026-12-23 — Full local scans also explain build and install changes. Default scans retain

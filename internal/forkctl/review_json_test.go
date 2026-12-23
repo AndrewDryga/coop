@@ -337,6 +337,13 @@ func TestForkLocalFilesStaySeparateFromTheMerge(t *testing.T) {
 			if out := run(); !strings.Contains(out, "excluded from this merge") || !strings.Contains(out, "Makefile") || !strings.Contains(out, "npm scripts") {
 				t.Errorf("missing local work from text: %s", out)
 			}
+			write(".devcontainer.json", "{}")
+			withSetup := review()
+			if len(withSetup.Attention.Local) != 3 || withSetup.Attention.Local[0].Path != ".devcontainer.json" ||
+				withSetup.Attention.Local[0].When != "dev container setup" || !reflect.DeepEqual(withSetup.Files, clean.Files) ||
+				!reflect.DeepEqual(withSetup.Attention.MergeBlocked, clean.Attention.MergeBlocked) {
+				t.Fatalf("local dev container settings = %+v", withSetup.Attention)
+			}
 		})
 	}
 }
