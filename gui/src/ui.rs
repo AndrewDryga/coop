@@ -3786,6 +3786,12 @@ impl Shell {
         // Bring the selected reader forward without polling every pending approval and runtime.
         self.live.relist.store(true, Ordering::Relaxed);
         let also = project.as_deref().map(|p| self.worktrees_of(p)).unwrap_or_default();
+        // Pictures an agent picked are of its own project: another project chosen shows its own.
+        if let (Some(pick), Some(now)) = (&self.screens_pick, &project)
+            && !pick.iter().any(|(of, _)| of == now)
+        {
+            self.screens_pick = None;
+        }
         self.scope = Scope { project, run, also };
         let activity = self.showing_activity();
         self.reconcile_scope(cx);
@@ -8519,6 +8525,9 @@ impl Shell {
         icon_button("dock-full", if full { Glyph::Minimize } else { Glyph::Maximize }, if full { "Returns to the drawer’s size" } else { "Covers the page" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dock_full = !this.dock_full;
+                // The press took the keyboard to this button: it goes back to the message box, so
+                // what is typed next is written and Return does not press the button again.
+                this.agent_focus.set(true);
                 cx.notify();
             }))
     }
@@ -8887,7 +8896,13 @@ impl Shell {
             .filter_map(|t| done_at(t).filter(|at| at.elapsed().is_ok_and(|d| d < day)).map(|at| (at, t)))
             .collect();
         finished.sort_by_key(|(at, _)| *at);
-        let running: Vec<&Task> = p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| t.state == TaskState::InProgress).collect();
+        // A task a fork finished stays in progress until the fork is merged. Nothing works on it:
+        // it waits for the person, so it is counted apart from what runs.
+        let to_merge = |t: &Task| t.state == TaskState::InProgress && t.fork.is_some() && t.phase == "ready";
+        let merging = p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| to_merge(t)).count() as u32;
+        let doing = doing.saturating_sub(merging);
+        let running: Vec<&Task> =
+            p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| t.state == TaskState::InProgress && !to_merge(t)).collect();
         let mut next: Vec<&Task> = p
             .into_iter()
             .flat_map(|p| p.tasks.iter())
@@ -8897,6 +8912,7 @@ impl Shell {
         let parts = [
             (finished.len() as u32, theme::success().opacity(0.75), "done"), // opacity: a chart fill
             (doing, theme::working(), "running"),
+            (merging, theme::cyan(), "to merge"),
             (blocked, theme::attention(), "blocked"),
             (todo, theme::white(0.22), "next"), // wash: the queued part of the Tasks bar
         ];

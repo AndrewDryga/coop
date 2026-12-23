@@ -6249,8 +6249,8 @@ fn rich_view(
             }
             Block::Actions(offers) => {
                 let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_8));
-                // A secret's card carries the approval's button itself.
-                let carded = offers.iter().any(|(kind, _)| kind == "secret");
+                // A secret's card carries the approval's button itself, when it has one to show.
+                let carded = offers.iter().any(|(kind, about)| kind == "secret" && views::secrets::chat_card_reviews(shell, dir, about));
                 for (k, (kind, about)) in offers.iter().enumerate() {
                     if kind == "approve" && carded {
                         continue;
@@ -9323,6 +9323,8 @@ impl Shell {
     /// The Screens view on the tasks an agent named, from the top.
     pub fn show_screens(&mut self, pick: Vec<(String, String)>, cx: &mut Context<Self>) {
         self.close_task(cx);
+        // An expanded conversation covers the page: it returns to its drawer, so the pictures show.
+        self.dock_full = false;
         self.page = Page::Tasks;
         self.task_group = TaskGroup::Screens;
         self.screens_pick = Some(pick);

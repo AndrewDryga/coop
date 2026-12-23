@@ -1433,6 +1433,14 @@ fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
 /// A secret an agent offered in a conversation, as a card there. Every fact on it is coop's review
 /// of the project file: the agent's offer gives only the name. The value is typed here, goes to
 /// coop alone, and the agent is told only that one was saved.
+/// Whether the card of secret `name` shows the way to the project's approval request itself: the
+/// project file lists the secret and its approval waits. A card that only says "Not listed" does not.
+pub fn chat_card_reviews(shell: &Shell, dir: &str, name: &str) -> bool {
+    let facts = shell.offer_facts.borrow();
+    let project = facts.paths.get(dir).cloned().unwrap_or_default();
+    facts.projects.get(&project).is_some_and(|k| k.approval_waits && k.secrets.iter().any(|e| e.name == name))
+}
+
 pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &str, uid: usize, cx: &mut Context<Shell>) -> Div {
     let facts = shell.offer_facts.borrow();
     let project = facts.paths.get(dir).cloned().unwrap_or_default();

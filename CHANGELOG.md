@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: an agent's approve action shows beside a secret the project file does not list.** It was hidden, and that secret's card has no way to the approval.
+- **Desktop: Show the screenshots opens them in view.** Pressed in an expanded conversation, they opened behind it; and an agent's pick of pictures no longer stays on screen after you choose another project.
+- **Desktop: a task a finished fork holds counts as "to merge", not as running,** in the agent panel.
+- **Desktop: expanding the Super Agent conversation keeps the keyboard in the message box.**
 - **Desktop: a reply to an agent's note goes to that note.** Two notes about the same file line shared one reply, which went out about the wrong one.
 - **Desktop: answers picked in a `~~~ask` block are sent.** The choices showed, and Send did nothing.
 - **Desktop: two questions with the same words keep their own answers** in the answered card.
