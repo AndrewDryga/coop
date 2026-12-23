@@ -70,6 +70,82 @@ exit "$result"`
 		})
 	}
 
+	if rt.SupportsRunLimits() {
+		t.Run("limited boxes keep separate scratch", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+			defer cancel()
+			project := runtimeInitTestRepo(t)
+			limited := *cfg
+			limited.Memory, limited.CPUs = "512m", "0.5"
+			launch := func(command string) error {
+				var stdout, stderr strings.Builder
+				settings := limited
+				code, err := Run(&settings, rt, RunSpec{
+					Ctx: ctx, Image: image, Repo: project, Workdir: "/workspace", Batch: true, Quiet: true,
+					Cmd: []string{"sh", "-ec", command}, Stdout: &stdout, Stderr: &stderr,
+				})
+				if err != nil || code != 0 {
+					return fmt.Errorf("limited box exit %d, %v\n%s%s", code, err, stdout.String(), stderr.String())
+				}
+				return nil
+			}
+			// The sibling owns the same filenames in its private mounts. A
+			// shared source marker coordinates the two without networking.
+			var siblingErr error
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				siblingErr = launch(`echo sibling > /tmp/coop-test
+echo sibling > /dev/shm/coop-test
+echo sibling > /tmp/coop-gate/coop-test
+echo ready > ready
+until test -f checked; do sleep .1; done
+test "$(cat /tmp/coop-test)" = sibling
+test "$(cat /dev/shm/coop-test)" = sibling
+test "$(cat /tmp/coop-gate/coop-test)" = sibling`)
+			}()
+			defer func() {
+				cancel()
+				<-done
+				if siblingErr != nil {
+					t.Error(siblingErr)
+				}
+			}()
+			awaitRuntimeInitMarker(t, filepath.Join(project, "ready"), "ready\n")
+			if err := launch(`
+test ! -e /tmp/coop-test
+echo gate > /tmp/coop-test
+test ! -e /dev/shm/coop-test
+test ! -e /tmp/coop-gate/coop-test
+echo gate > /dev/shm/coop-test
+echo gate > /tmp/coop-gate/coop-test
+test "$(df -Pk /dev/shm | awk 'NR==2 {print $2}')" -gt 0
+test "$(df -Pk /tmp/coop-gate | awk 'NR==2 {print $2}')" = 524288
+if test -f /sys/fs/cgroup/memory.max; then
+  test "$(cat /sys/fs/cgroup/memory.max)" = 536870912
+  awk '$1 * 2 != $2 { exit 1 }' /sys/fs/cgroup/cpu.max
+fi
+unset TMPDIR GOTMPDIR COOP_GATE_SLOT_HELD
+for status in 0 17; do
+  result=0
+  coop-gate-slot sh -ec '
+    case "$TMPDIR" in /tmp/coop-gate/run.*) ;; *) exit 2 ;; esac
+    test "$TMPDIR" = "$GOTMPDIR"
+    echo "$TMPDIR" > location
+    echo ok > "$TMPDIR/sample"
+    exit "$1"
+  ' sh "$status" || result=$?
+  test "$result" = "$status"
+  test ! -e "$(cat location)"
+done
+touch checked`); err != nil {
+				t.Fatal(err)
+			}
+			// Give the sibling time to finish inspecting its own mounts.
+			<-done
+		})
+	}
+
 	t.Run("clean provider exit stays successful", func(t *testing.T) {
 		code, err := run("exit 0", "-e", "COOP_DESCENDANT_TIMEOUT=1")
 		if err != nil || code != 0 {
