@@ -636,8 +636,8 @@ func commitAddsCredential(repo string, previous isolatedTreeEntry, present bool,
 
 // gateIsolatedCandidate runs the project's checks on a private copy of the candidate. The run comes
 // back with errIsolatedGateRed too, so a review can report each check.
-func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCandidate, review bool) (checkRun, error) {
-	if img == "" {
+func (c *Control) gateIsolatedCandidate(repo string, plan gatePlan, candidate isolatedCandidate, review bool) (checkRun, error) {
+	if plan.image == "" {
 		return checkRun{}, nil
 	}
 	dir, err := os.MkdirTemp("", "coop-isolated-gate-")
@@ -660,7 +660,7 @@ func (c *Control) gateIsolatedCandidate(repo, img string, candidate isolatedCand
 	if err := base.Run(); err != nil {
 		return checkRun{}, err
 	}
-	run, err := c.runChecks(repo, dir, img, review, repo, checkSubject{fork: candidate.identity.Name, commit: candidate.sourceHead, isolated: candidate.identity, tree: candidate.tree})
+	run, err := c.runChecks(repo, dir, plan, review, repo, checkSubject{fork: candidate.identity.Name, commit: candidate.sourceHead, isolated: candidate.identity, tree: candidate.tree})
 	if err != nil {
 		return run, errors.Join(errors.New("isolated candidate gate failed; parent and model source unchanged"), err)
 	}

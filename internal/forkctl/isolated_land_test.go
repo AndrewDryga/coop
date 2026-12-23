@@ -93,7 +93,7 @@ func TestIsolatedPublicationHydratesChangedNativeLFSAndLinkedParents(t *testing.
 			if err := os.Chtimes(filepath.Join(repo, "data.bin"), changedTime, changedTime); err != nil {
 				t.Fatal(err)
 			}
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			defer result.approval.close()
 			if err != nil || !result.landed || result.approval == nil {
 				t.Fatalf("changed hydrated LFS publication: %+v, %v", result, err)
@@ -135,7 +135,7 @@ func TestIsolatedPublicationPreservesNativeGitlinksAndNestedUntrackedWork(t *tes
 	repo, ws, _, c := isolatedTestForkFromRepo(t, repo)
 	isolatedTestCommit(t, ws, "new.txt", "parent only\n")
 	writeTaskFile(t, filepath.Join(ws, "leaf", "valuable.txt"), "uncommitted child work\n")
-	result, err := c.mergeOne(repo, "", "isolated", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 	defer result.approval.close()
 	if err != nil || !result.landed || result.approval == nil {
 		t.Fatalf("unchanged native gitlink publication: %+v, %v", result, err)
@@ -163,7 +163,7 @@ func TestIsolatedPublicationDeniesAutomaticFilesystemAliases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			if err == nil || result.landed {
 				t.Fatalf("automatic filesystem alias accepted: %v", err)
 			}
@@ -177,7 +177,7 @@ func TestIsolatedPublicationDeniesAutomaticFilesystemAliases(t *testing.T) {
 
 func TestIsolatedZeroChangeCandidateFinalizesOriginalTaskAuthority(t *testing.T) {
 	repo, ws, root, identity, c := prepareForkTaskCandidateMode(t, "isolated-zero-change", true, false, nil)
-	result, err := c.mergeOneMode(repo, "", identity.Name, false, true)
+	result, err := c.mergeOneMode(repo, gatePlan{}, identity.Name, false, true)
 	defer result.approval.close()
 	if err != nil || !result.landed || result.skipped {
 		t.Fatalf("zero-change candidate skipped task authority: %+v %v", result, err)
@@ -496,7 +496,7 @@ func TestIsolatedPublicationLeavesSourceAndSupportsKeptFork(t *testing.T) {
 	first := isolatedTestCommit(t, ws, "first.txt", "first\n")
 	// Force a rewritten candidate by independently advancing the trusted parent.
 	isolatedTestCommit(t, repo, "parent.txt", "parent\n")
-	result, err := c.mergeOne(repo, "", "isolated", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 	defer result.approval.close()
 	if err != nil || !result.landed || result.approval == nil {
 		t.Fatalf("land: %+v, %v", result, err)
@@ -520,7 +520,7 @@ func TestIsolatedPublicationLeavesSourceAndSupportsKeptFork(t *testing.T) {
 	if !ForkUnmerged(repo, ws) {
 		t.Fatal("new unpublished source work considered merged")
 	}
-	result2, err := c.mergeOne(repo, "", "isolated", false)
+	result2, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 	defer result2.approval.close()
 	if err != nil || !result2.landed {
 		t.Fatalf("second land: %+v, %v", result2, err)
@@ -548,7 +548,7 @@ func TestIsolatedUnmergedRequiresCurrentPublicationEvidence(t *testing.T) {
 	}
 	isolatedTestCommit(t, ws, "source.txt", "source\n")
 	isolatedTestCommit(t, repo, "parent.txt", "parent\n")
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	defer result.approval.close()
 	if err != nil || !result.landed {
 		t.Fatal("receipt fixture did not land", err)
@@ -602,7 +602,7 @@ func TestIsolatedCutoffRefusesRemovedPublicationBeforeAnyEffect(t *testing.T) {
 			repo, ws, identity, c := isolatedTestFork(t)
 			isolatedTestCommit(t, ws, "first.txt", "first\n")
 			previousParent := isolatedTestCommit(t, repo, "parent.txt", "parent\n")
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			defer result.approval.close()
 			if err != nil || !result.landed {
 				t.Fatal("first publication", err)
@@ -617,7 +617,7 @@ func TestIsolatedCutoffRefusesRemovedPublicationBeforeAnyEffect(t *testing.T) {
 				t.Fatal(err)
 			}
 			source, _ := observed(ws, "rev-parse", "HEAD")
-			result, err = c.mergeOne(repo, "", identity.Name, false)
+			result, err = c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			defer result.approval.close()
 			if err == nil || result.landed {
 				t.Fatalf("removed publication silently became a cutoff: %+v %v", result, err)
@@ -699,7 +699,7 @@ func TestIsolatedPublicationBindsCheckedBytesAcrossCASAndReplay(t *testing.T) {
 				}
 				return nil
 			}
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			defer result.approval.close()
 			if phase != "confirmation" {
 				if err == nil || !result.landed {
@@ -716,7 +716,7 @@ func TestIsolatedPublicationBindsCheckedBytesAcrossCASAndReplay(t *testing.T) {
 					}
 				}
 				c.afterLandFastForward = nil
-				result, err = c.mergeOne(repo, "", identity.Name, false)
+				result, err = c.mergeOne(repo, gatePlan{}, identity.Name, false)
 				defer result.approval.close()
 			}
 			if err == nil {
@@ -751,7 +751,7 @@ func TestIsolatedNativeConversionUsesOnlySafeEffectiveHostSettings(t *testing.T)
 			git(t, repo, "commit", "-qm", "effective native EOL baseline")
 			repo, ws, _, c := isolatedTestForkFromRepo(t, repo)
 			isolatedTestCommit(t, ws, "new.txt", "new\n")
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			defer result.approval.close()
 			if err != nil || !result.landed {
 				t.Fatalf("native %s conversion refused: %+v %v", scope, result, err)
@@ -785,7 +785,7 @@ func TestIsolatedPrivateRebaseFailureGivesSafeSourceGuidance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			if err == nil || result.landed {
 				t.Fatal("private failure fixture did not refuse", err)
 			}
@@ -852,7 +852,7 @@ func TestIsolatedPublicationPreservesNativeCRLFCheckout(t *testing.T) {
 			git(t, repo, "commit", "-qm", "trusted native EOL baseline")
 			repo, ws, _, c := isolatedTestForkFromRepo(t, repo)
 			isolatedTestCommit(t, ws, "new.txt", "new\r\n")
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			defer result.approval.close()
 			if err != nil || !result.landed {
 				t.Fatalf("native CRLF publication: %+v %v", result, err)
@@ -890,7 +890,7 @@ func TestIsolatedPublicationCancellationKeepsParentUnchanged(t *testing.T) {
 		snapshots[path] = data
 	}
 	confirmations := 0
-	result, err := c.mergeIsolatedLocked(repo, "", identity.Name, identity, false, false, func(candidate isolatedCandidate) bool {
+	result, err := c.mergeIsolatedLocked(repo, gatePlan{}, identity.Name, identity, false, false, func(candidate isolatedCandidate) bool {
 		confirmations++
 		if candidate.sourceHead != source || candidate.parent.Head != before.Head {
 			t.Fatal("confirmation was not bound to exact source/base")
@@ -945,7 +945,7 @@ func TestIsolatedPublicationRejectsGateMutationAndConcurrentParent(t *testing.T)
 				}
 				return true
 			}
-			result, err := c.mergeOne(repo, "fixture-image", "isolated", false)
+			result, err := c.mergeOne(repo, fixtureGate(t, c, repo, "fixture-image"), "isolated", false)
 			if err == nil || result.landed {
 				t.Fatalf("mutation accepted: %+v, %v", result, err)
 			}
@@ -1107,7 +1107,7 @@ func TestIsolatedLandedReplayKeepsJournalForPointerOnlyLFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.afterLandFastForward = func() error { return errors.New("post-CAS pause") }
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	if err == nil || !result.landed {
 		t.Fatal("fixture did not pause after landing", err)
 	}
@@ -1115,7 +1115,7 @@ func TestIsolatedLandedReplayKeepsJournalForPointerOnlyLFS(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "data.bin"), pointer, 0755); err != nil {
 		t.Fatal(err)
 	}
-	result, err = c.mergeOne(repo, "", identity.Name, false)
+	result, err = c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	if err == nil {
 		t.Fatal("pointer-only published checkout finalized")
 	}
@@ -1135,7 +1135,7 @@ func TestIsolatedPublicationRejectsIntermediateAutomaticSurfaceAndForce(t *testi
 	git(t, ws, "commit", "-qm", "remove evidence")
 	before, _ := captureIsolatedParent(repo)
 	for _, force := range []bool{false, true} {
-		result, err := c.mergeOne(repo, "", "isolated", force)
+		result, err := c.mergeOne(repo, gatePlan{}, "isolated", force)
 		if err == nil || result.landed {
 			t.Fatalf("unsafe intermediate history accepted (force=%v): %v", force, err)
 		}
@@ -1166,7 +1166,7 @@ func TestIsolatedPublicationRetainsAllImmutableRiskPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, force := range []bool{false, true} {
-				result, err := c.mergeOne(repo, "", "isolated", force)
+				result, err := c.mergeOne(repo, gatePlan{}, "isolated", force)
 				if err == nil || result.landed {
 					t.Fatalf("risk policy bypassed (force=%v): %v", force, err)
 				}
@@ -1243,7 +1243,7 @@ func TestIsolatedPublicationRefusesUnderAnUnreadableCoopignore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, force := range []bool{false, true} {
-		result, err := c.mergeOne(repo, "", "isolated", force)
+		result, err := c.mergeOne(repo, gatePlan{}, "isolated", force)
 		// --force is refused before the scan, as for every isolated policy.
 		want := "--force cannot bypass"
 		if !force {
@@ -1278,7 +1278,7 @@ func TestIsolatedDirtyParentAllowsCommittedReviewButNotPublication(t *testing.T)
 	if err != nil || code != 0 {
 		t.Fatalf("read-only review rejected shared owner work: %d, %v", code, err)
 	}
-	result, err := c.mergeOne(repo, "", "isolated", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 	if err == nil || result.landed {
 		t.Fatal("publication admitted dirty parent")
 	}
@@ -1298,7 +1298,7 @@ func TestIsolatedPublicationReplaysCoherentLandWithoutNewGateOrApproval(t *testi
 	repo, ws, identity, c := isolatedTestFork(t)
 	source := isolatedTestCommit(t, ws, "new.txt", "published\n")
 	c.afterLandFastForward = func() error { return errors.New("injected post-ref interruption") }
-	result, err := c.mergeOne(repo, "", "isolated", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 	if err == nil || !result.landed {
 		t.Fatalf("crash boundary did not land: %+v, %v", result, err)
 	}
@@ -1324,7 +1324,7 @@ func TestIsolatedPublicationNoEffectBindsOriginalBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	defer result.approval.close()
 	if err != nil || !result.landed {
 		t.Fatalf("exact no-effect publication refused: %+v %v", result, err)
@@ -1350,7 +1350,7 @@ func TestIsolatedPublicationNoNewCommitsHydratesNativeLFSPointers(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	defer result.approval.close()
 	if err != nil || !result.landed {
 		t.Fatalf("pointer-only no-new-commits publication stuck: %+v %v", result, err)
@@ -1401,7 +1401,7 @@ func TestIsolatedPublicationHydratedLFSNoEffectBindsOriginalBytes(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	defer result.approval.close()
 	if err != nil || !result.landed {
 		t.Fatalf("hydrated native no-effect publication refused: %+v %v", result, err)
@@ -1418,7 +1418,7 @@ func TestIsolatedPublicationMissingContentProofPreservesCustody(t *testing.T) {
 			repo, ws, identity, c := isolatedTestFork(t)
 			isolatedTestCommit(t, ws, "new.txt", "published\n")
 			c.afterLandFastForward = func() error { return errors.New("injected interruption") }
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			if err == nil || !result.landed {
 				t.Fatal("post-CAS fixture failed", err)
 			}
@@ -1442,7 +1442,7 @@ func TestIsolatedPublicationMissingContentProofPreservesCustody(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.afterLandFastForward = nil
-			if _, err := c.mergeOne(repo, "", identity.Name, false); err == nil {
+			if _, err := c.mergeOne(repo, gatePlan{}, identity.Name, false); err == nil {
 				t.Fatal("missing digest authority inferred from current representation")
 			}
 			after, err := captureIsolatedParent(repo)
@@ -1485,7 +1485,7 @@ func TestIsolatedPublicationRefusesPartialCheckoutAndUncertainLock(t *testing.T)
 				}
 			}
 			index, _ := os.ReadFile(filepath.Join(repo, ".git", "index"))
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			if err == nil || result.landed {
 				t.Fatalf("ambiguous replay accepted: %+v, %v", result, err)
 			}
@@ -1532,7 +1532,7 @@ func TestIsolatedParentRejectsFlagsDirtyModesAndIntroducedIgnoredPaths(t *testin
 				writeTaskFile(t, filepath.Join(repo, ".git", "info", "exclude"), "new.txt\n")
 				writeTaskFile(t, filepath.Join(repo, "new.txt"), "outside ignored work\n")
 			}
-			result, err := c.mergeOne(repo, "", "isolated", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "isolated", false)
 			if err == nil || result.landed {
 				t.Fatalf("unsafe parent %s accepted: %v", kind, err)
 			}

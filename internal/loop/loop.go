@@ -1977,12 +1977,11 @@ reviewAgain:
 						} else {
 							reviewHeader("Reviewing task: "+assignedCompletion.Item.Title, activeRotations.between.Active().String())
 						}
-						projectPolicy, _ := project.Load(repo)
 						prompt, promptErr := seedReviewPrompt(
 							loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, stepChanges, health, nil), finishedDirs, auditGateFiles, leftUncommitted),
 							reviewContext{text: stepChanges.reviewBlock(health, nil)},
 							uncommittedGateBlock(repo, leftUncommitted),
-							reviewContext{text: reviewPacket(repo, projectPolicy, finishedDirs, stepChanges), standIn: reviewPacketStandIn},
+							reviewContext{text: reviewPacket(repo, startupProject, finishedDirs, stepChanges), standIn: reviewPacketStandIn},
 						)
 						// An ordinary configured audit warns and continues. A protected audit is mandatory:
 						// failure stops before another task can trust the changed gate.
@@ -2336,8 +2335,7 @@ reviewAgain:
 			// The signoff runs on signoff.agent's OWN target — a stronger, usually different-vendor model
 			// reviews the work loop's output — and fails CLOSED: if it can't run after retries, stop loudly
 			// rather than let "nothing reopened" read as an accepting signoff.
-			projectPolicy, _ := project.Load(repo)
-			signoff, promptErr := stage.build(partSubjects, at, projectPolicy)
+			signoff, promptErr := stage.build(partSubjects, at, startupProject)
 			if promptErr != nil {
 				return promptTooLong(promptErr)
 			}
@@ -2539,8 +2537,7 @@ reviewAgain:
 				if promptErr == nil {
 					plannedParts = len(parts) - 1
 					partIDs, at = parts[0], place(1, len(parts))
-					projectPolicy, _ := project.Load(repo)
-					vPrompt, promptErr = stage.build(partIDs, at, projectPolicy)
+					vPrompt, promptErr = stage.build(partIDs, at, startupProject)
 				}
 				if promptErr != nil {
 					// No part can start: the work stays unverified.

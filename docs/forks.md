@@ -745,8 +745,11 @@ merge goes ahead only when all of them pass, and a refused merge names the check
 Ctrl-C stops the run, and the checks after it report `not_run`. co:op always reads `gate:` from
 your branch, never from the fork, so a fork cannot change its own checks.
 
-co:op reads `gate:` from the file in your checkout. A file marked skip-worktree or assume-unchanged
-can differ from your last commit without Git reporting it. When the commands in that file differ
+co:op selects the checks from your checkout once per review or merge, before it prepares the
+image. Editing `gate:` while the image builds changes the next command. With `merge --all`, the
+same checks run on each rebased fork, including when the batch mixes ordinary and isolated forks.
+
+A file marked skip-worktree or assume-unchanged can differ from your last commit without Git reporting it. When the commands in that file differ
 from the committed ones, the checks still run and one line shows the committed ones:
 
 ```text

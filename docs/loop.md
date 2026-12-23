@@ -730,7 +730,9 @@ gate_sources: [run, tools/internal/devtool/gates.go]
 ```
 
 The loop uses the list it read at startup, so a task can't avoid the review by editing the list.
-Restart the loop to apply a change to it.
+Restart the loop to apply a change to it. Reviewers also get the relevant rule paths from the
+loop's starting `context.routes` and any new paths that apply. Editing a route during a run
+doesn't remove the earlier rule from that review. Rule files and other project settings stay live.
 
 The review also covers a gate file that the work changed and did not commit, because the next
 task's checks read the file on disk. Before each work attempt the loop records what these files

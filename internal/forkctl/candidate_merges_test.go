@@ -107,7 +107,7 @@ func TestLandRefusesATreeTheRebaseChangedWhenTheParentDidNotMove(t *testing.T) {
 	if err := writeLandIntent(repo, intent); err != nil {
 		t.Fatal(err)
 	}
-	_, landed, err := c.advanceTaskLand(repo, ws, identity.Name, "", intent)
+	_, landed, err := c.advanceTaskLand(repo, ws, identity.Name, gatePlan{}, intent)
 	if landed || err == nil || !strings.Contains(err.Error(), "changed the reviewed tree") {
 		t.Fatalf("land of a flattened merge = (%v, %v)", landed, err)
 	}

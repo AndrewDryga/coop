@@ -172,7 +172,7 @@ func TestForkGateUsesSharedNetworkAdmission(t *testing.T) {
 	git(t, repo, "add", project.File)
 	git(t, repo, "commit", "-qm", "request filtered network")
 	c := &Control{cfg: &config.Config{RepoOverride: repo, Gate: []string{"true"}, Egress: "open"}}
-	run, err := c.mergeChecks(repo, "perf", repo, "test-image")
+	run, err := c.mergeChecks(repo, "perf", repo, fixtureGate(t, c, repo, "test-image"))
 	if run.green || err == nil || !strings.Contains(err.Error(), "Review it: coop approve") {
 		t.Fatalf("fork gate without approval = (%v, %v)", run.green, err)
 	}
@@ -266,7 +266,7 @@ func TestDestroyLandedForkRechecksUnsupportedStateUnderLifecycleLock(t *testing.
 		t.Fatal(err)
 	}
 	c := &Control{cfg: &config.Config{}}
-	result, err := c.mergeOne(repo, "", "landed", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "landed", false)
 	t.Cleanup(result.approval.close)
 	if err != nil || result.approval == nil {
 		t.Fatalf("land: %v", err)
@@ -763,9 +763,9 @@ func TestMergeWarnsAboutBulkInALandedTask(t *testing.T) {
 			var err error
 			stderr := captureStderr(t, func() {
 				if tc.isolated {
-					code, err = c.forkMergeIsolatedCommand(repo, identity.Name, identity, false, true, false)
+					code, err = c.forkMergeIsolatedCommand(repo, identity.Name, identity, false, true, false, func() (gatePlan, error) { return c.mergeGate(repo) })
 				} else {
-					code, err = c.forkMergeAll(repo, []string{identity.Name}, "", false, true)
+					code, err = c.forkMergeAll(repo, []string{identity.Name}, gatePlan{}, false, true)
 				}
 			})
 			if code != 0 || err != nil {
@@ -1831,7 +1831,7 @@ func TestForkMergeQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, err := c.forkMergeAll(repo, names, "", false, true); err != nil || code != 0 { // yes=true: approve the bulk land
+	if code, err := c.forkMergeAll(repo, names, gatePlan{}, false, true); err != nil || code != 0 { // yes=true: approve the bulk land
 		t.Fatalf("forkMergeAll = (%d, %v), want (0, nil)", code, err)
 	}
 	if !pathExists(filepath.Join(repo, "a.txt")) || !pathExists(filepath.Join(repo, "b.txt")) {
@@ -2146,7 +2146,7 @@ func TestForkMergeAllRefusesWithoutApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := c.forkMergeAll(repo, names, "", false, false)
+	code, err := c.forkMergeAll(repo, names, gatePlan{}, false, false)
 	if err == nil || code != 2 {
 		t.Fatalf("forkMergeAll = (%d, %v), want explicit refusal", code, err)
 	}
@@ -2232,7 +2232,7 @@ func TestForkMergeAllReportsALandedForkWithUnfinishedRecordsAsMerged(t *testing.
 	var err error
 	var stderr string
 	out := captureStdout(t, func() {
-		stderr = captureStderr(t, func() { code, err = c.forkMergeAll(repo, []string{identity.Name}, "", false, true) })
+		stderr = captureStderr(t, func() { code, err = c.forkMergeAll(repo, []string{identity.Name}, gatePlan{}, false, true) })
 	})
 	out += stderr
 	if code != 1 || err == nil {
@@ -2547,7 +2547,7 @@ func TestMergeNeutralizesForkDrivers(t *testing.T) {
 
 	// The land rebase must NOT fire it. A .gitattributes change is a host surface (the reviewer's
 	// own git would run the filter), so the merge refuses it until forced.
-	if _, err := c.mergeOne(repo, "", "drv", false); err == nil || !strings.Contains(err.Error(), ".gitattributes") {
+	if _, err := c.mergeOne(repo, gatePlan{}, "drv", false); err == nil || !strings.Contains(err.Error(), ".gitattributes") {
 		t.Fatalf("mergeOne without --force = %v; want a refusal naming .gitattributes", err)
 	}
 	landed, err := mergeOneForTest(t, c, repo, "", "drv", true)
@@ -2592,7 +2592,7 @@ func TestMergeGateBlamesTheDaemonNotTheImage(t *testing.T) {
 				cfg: openConfig(&config.Config{Gate: []string{"true"}, BaseImage: "coop-box"}),
 				rt:  runtime.Runtime{Name: shim},
 			}
-			_, err := c.MergeGate(t.TempDir())
+			_, err := c.mergeGate(t.TempDir())
 			if err == nil {
 				t.Fatal("MergeGate succeeded with no image; want an error")
 			}
@@ -2619,11 +2619,11 @@ func TestMergeGateBuildsCoopsBaseAfterAnUpgrade(t *testing.T) {
 	host := Host{EnsureBaseImage: func(io.Writer) error { calls++; return os.WriteFile(built, nil, 0o644) }}
 	base := "coop-box:0123456789abcdef0123456789abcdef"
 	c := New(openConfig(&config.Config{Gate: []string{"true"}, BaseImage: base}), runtime.Runtime{Name: shim}, host)
-	if img, err := c.MergeGate(t.TempDir()); err != nil || img != base || calls != 1 {
-		t.Fatalf("MergeGate = %q, %v after %d base builds; want co:op's base, built once", img, err, calls)
+	if plan, err := c.mergeGate(t.TempDir()); err != nil || plan.image != base || calls != 1 {
+		t.Fatalf("MergeGate = %q, %v after %d base builds; want co:op's base, built once", plan.image, err, calls)
 	}
 	operator := New(openConfig(&config.Config{Gate: []string{"true"}, BaseImage: base, ImageOverride: "mine:1"}), runtime.Runtime{Name: shim}, host)
-	if _, err := operator.MergeGate(t.TempDir()); calls != 1 {
+	if _, err := operator.mergeGate(t.TempDir()); calls != 1 {
 		t.Fatalf("an operator's image made the host build co:op's base (%v)", err)
 	}
 }
@@ -2652,7 +2652,7 @@ func TestJobReviewGateRunsInTheJobImage(t *testing.T) {
 	if run, err := c.ReviewControllerJob(context.Background(), request); !run.Configured || err == nil || !strings.Contains(err.Error(), "review base") {
 		t.Fatalf("job review = configured %v, error %v; want past image selection", run.Configured, err)
 	}
-	if _, err := c.MergeGate(repo); err == nil || !strings.Contains(err.Error(), "isn't built") {
+	if _, err := c.mergeGate(repo); err == nil || !strings.Contains(err.Error(), "isn't built") {
 		t.Fatalf("MergeGate = %v; want it to keep resolving the repository's own image", err)
 	}
 	cfg.ImageOverride = "operator:1"
@@ -2968,8 +2968,8 @@ func TestFilteredMergeGateDoesNotRequireAnOrdinaryImage(t *testing.T) {
 		t.Fatal("filtered gate tried to build the ordinary base")
 		return nil
 	}})
-	if img, err := c.MergeGate(repo); err != nil || img != box.ImageForRepo(repo, cfg.BaseImage, "") {
-		t.Fatalf("filtered gate required the unused ordinary image: %q / %v", img, err)
+	if plan, err := c.mergeGate(repo); err != nil || plan.image != box.ImageForRepo(repo, cfg.BaseImage, "") {
+		t.Fatalf("filtered gate required the unused ordinary image: %q / %v", plan.image, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("filtered gate inspected or built an ordinary image: %v", err)
@@ -3053,7 +3053,7 @@ func TestTaskCandidateCanBeFixedAndRemergedAfterARedGate(t *testing.T) {
 func TestForkMergeAllReplaysZeroAheadLandBookkeeping(t *testing.T) {
 	repo, ws, root, identity, c := prepareForkTaskCandidate(t, "zero-ahead-replay")
 	c.afterLandFastForward = func() error { return errors.New("injected crash after fast-forward") }
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	result.approval.close()
 	if err == nil || !result.landed {
 		t.Fatalf("injected land interruption = %+v, %v", result, err)
@@ -3068,7 +3068,7 @@ func TestForkMergeAllReplaysZeroAheadLandBookkeeping(t *testing.T) {
 	var lines []string
 	ui.SetLiveSink(func(line string) { lines = append(lines, line) })
 	t.Cleanup(func() { ui.SetLiveSink(nil) })
-	code, err := c.forkMergeAll(repo, []string{identity.Name}, "", false, true)
+	code, err := c.forkMergeAll(repo, []string{identity.Name}, gatePlan{}, false, true)
 	if err != nil || code != 0 {
 		t.Fatalf("merge-all replay = %d, %v", code, err)
 	}
@@ -3107,7 +3107,7 @@ func TestForkMergeAllFinalizesZeroAheadCandidate(t *testing.T) {
 	if _, pending, err := readLandIntent(repo, identity); err != nil || pending {
 		t.Fatalf("candidate-only fixture has land journal = %v, %v", pending, err)
 	}
-	code, err := c.forkMergeAll(repo, []string{identity.Name}, "", false, true)
+	code, err := c.forkMergeAll(repo, []string{identity.Name}, gatePlan{}, false, true)
 	if err != nil || code != 0 {
 		t.Fatalf("merge-all candidate finalization = %d, %v", code, err)
 	}
@@ -3132,7 +3132,7 @@ func TestForkMergeAllSkipsOnlyGenuinelyEmptyFork(t *testing.T) {
 	var lines []string
 	ui.SetLiveSink(func(line string) { lines = append(lines, line) })
 	t.Cleanup(func() { ui.SetLiveSink(nil) })
-	code, err := c.forkMergeAll(repo, []string{"empty"}, "", false, true)
+	code, err := c.forkMergeAll(repo, []string{"empty"}, gatePlan{}, false, true)
 	if err != nil || code != 0 {
 		t.Fatalf("empty merge-all = %d, %v", code, err)
 	}

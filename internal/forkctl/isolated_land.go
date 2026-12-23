@@ -362,7 +362,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 
 // The lifecycle lock is already held by mergeOneMode. Exact custody replaces
 // ordinary parent fetch/live-workspace rebase for every isolated generation.
-func (c *Control) mergeIsolatedLocked(repo, img, name string, identity forkspace.Identity, force, skipEmpty bool, confirm func(isolatedCandidate) bool) (outcome mergeOutcome, retErr error) {
+func (c *Control) mergeIsolatedLocked(repo string, plan gatePlan, name string, identity forkspace.Identity, force, skipEmpty bool, confirm func(isolatedCandidate) bool) (outcome mergeOutcome, retErr error) {
 	pin, info, err := forkspace.Pin(forkspace.Workspace(repo, name))
 	if err != nil {
 		return mergeOutcome{}, err
@@ -488,7 +488,7 @@ func (c *Control) mergeIsolatedLocked(repo, img, name string, identity forkspace
 	if confirm != nil && !confirm(candidate) {
 		return mergeOutcome{skipped: true}, nil
 	}
-	if _, err := c.gateIsolatedCandidate(repo, img, candidate, false); err != nil {
+	if _, err := c.gateIsolatedCandidate(repo, plan, candidate, false); err != nil {
 		return mergeOutcome{}, err
 	}
 	intent := isolatedLandIntent{Version: 2, Fork: identity, SourceHead: candidate.sourceHead,

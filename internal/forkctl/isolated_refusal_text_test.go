@@ -88,7 +88,7 @@ func TestIsolatedRefusalsAreOneBlockThatNamesTheCauseAndTheAction(t *testing.T) 
 			tc.setup(t, repo, ws)
 			before := parentFingerprint(t, repo)
 
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			var block *ui.UsageError
 			if err == nil || result.landed || !errors.As(err, &block) {
 				t.Fatalf("the merge was not refused with a block: %+v, %v", result, err)
@@ -141,7 +141,7 @@ func TestIsolatedLockRefusalAfterAnInterruptedPublicationSaysTheJournalIsKept(t 
 	}
 	writeTaskFile(t, filepath.Join(repo, ".git", "index.lock"), "left by the interrupted publication\n")
 
-	_, err = c.mergeOne(repo, "", identity.Name, false)
+	_, err = c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	var block *ui.UsageError
 	if !errors.As(err, &block) {
 		t.Fatalf("the finish of an interrupted publication under a lock = %v, want a block", err)

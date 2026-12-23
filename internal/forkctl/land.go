@@ -265,7 +265,7 @@ func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landInten
 	return intent, false, fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched; candidate restored", name, run.failedNote())
 }
 
-func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent) (landIntent, bool, error) {
+func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent landIntent) (landIntent, bool, error) {
 	if intent.Phase == landRestoring {
 		return c.finishRejectedTaskLand(repo, ws, name, intent, checkRun{}, nil)
 	}
@@ -355,8 +355,8 @@ func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent)
 		if forkspace.GitOut(ws, "rev-parse", "HEAD") != intent.RebasedHead || forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}") != intent.RebasedTree {
 			return intent, false, errors.New("rebased fork changed before its merge gate")
 		}
-		if img != "" {
-			run, gateErr := c.mergeChecks(repo, name, ws, img)
+		if plan.image != "" {
+			run, gateErr := c.mergeChecks(repo, name, ws, plan)
 			if gateErr != nil || !run.green {
 				intent.Phase = landRestoring
 				if err := writeLandIntent(repo, intent); err != nil {

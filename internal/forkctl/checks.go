@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -27,7 +28,7 @@ type gateCheck struct {
 }
 
 // gateFor resolves the checks a merge or a review runs for repo: an explicit COOP_GATE (env/conf)
-// wins, as one check; otherwise the repo's committed .agent/project.yaml gate:, one command or named
+// wins, as one check; otherwise the parent checkout's .agent/project.yaml gate:, one command or named
 // checks in the file's order. They run IN THE BOX (see runChecks), so a repo-authored command
 // executes sandboxed — same trust class as the code it merges.
 func (c *Control) gateFor(repo string) ([]gateCheck, error) {
@@ -44,7 +45,7 @@ func (c *Control) gateFrom(p *project.Project) []gateCheck {
 		if len(c.cfg.Gate) == 0 {
 			return nil
 		}
-		return []gateCheck{{command: c.cfg.Gate}}
+		return []gateCheck{{command: slices.Clone(c.cfg.Gate)}}
 	}
 	if len(p.Gate.Checks) == 0 {
 		return []gateCheck{{command: config.ShellSplit(p.Gate.Command)}}
@@ -197,13 +198,13 @@ func stoppedBySignal(code int) bool {
 // treeDir (the rebased candidate), so a red check never touches the parent. A failed check does not
 // stop the ones after it, so every check reports; one that a signal ended does (stoppedBySignal).
 // An error means a box never started, so the checks did not all run.
-func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolatedParent string, subject checkSubject) (checkRun, error) {
+func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool, isolatedParent string, subject checkSubject) (checkRun, error) {
 	if c.gateOK != nil {
-		return checkRun{green: c.gateOK(gateRepo, treeDir, img)}, nil
+		return checkRun{green: c.gateOK(gateRepo, treeDir, plan.image)}, nil
 	}
-	checks, err := c.gateFor(gateRepo)
-	if err != nil {
-		return checkRun{}, err
+	checks := plan.checks
+	if len(checks) == 0 {
+		return checkRun{}, errors.New("no project checks selected for this gate")
 	}
 	// Live progress: the checks are about to run against a temporary copy rebased onto the parent
 	// branch, so say which tree is being checked and with what, before anything can pass or fail.
@@ -258,7 +259,7 @@ func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolated
 			output = result.output
 		}
 		started := time.Now()
-		code, err := c.runCheck(gateRepo, treeDir, img, review, isolatedParent, reviewBase, subject, check, output)
+		code, err := c.runCheck(gateRepo, treeDir, plan.image, review, isolatedParent, reviewBase, subject, check, output)
 		if err != nil {
 			return checkRun{}, err
 		}

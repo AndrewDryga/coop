@@ -22,7 +22,7 @@ import (
 // the approval here; deletion tests below exercise the actual outcome directly.
 func mergeOneForTest(t *testing.T, c *Control, repo, img, name string, force bool) (bool, error) {
 	t.Helper()
-	result, err := c.mergeOne(repo, img, name, force)
+	result, err := c.mergeOne(repo, fixtureGate(t, c, repo, img), name, force)
 	t.Cleanup(result.approval.close)
 	return result.landed, err
 }
@@ -43,7 +43,7 @@ func prepareLandedFork(t *testing.T, generation bool) (string, string, *landedFo
 	git(t, ws, "add", "feature.txt")
 	git(t, ws, "commit", "-qm", "feature")
 	c := &Control{cfg: &config.Config{}}
-	result, err := c.mergeOne(repo, "", "landed", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "landed", false)
 	t.Cleanup(result.approval.close)
 	if err != nil || !result.landed || result.approval == nil {
 		t.Fatalf("land = %+v, %v", result, err)
@@ -150,10 +150,10 @@ func TestDestroyLandedForkRechecksAfterServiceShutdown(t *testing.T) {
 	git(t, ws, "commit", "-qm", "service")
 	c := &Control{cfg: &config.Config{}}
 	// The compose file runs containers on the reviewer's Docker, so the merge refuses it until forced.
-	if _, err := c.mergeOne(repo, "", "landed", false); err == nil || !strings.Contains(err.Error(), ".agent/compose.yml") {
+	if _, err := c.mergeOne(repo, gatePlan{}, "landed", false); err == nil || !strings.Contains(err.Error(), ".agent/compose.yml") {
 		t.Fatalf("mergeOne without --force = %v; want a refusal naming the compose file", err)
 	}
-	result, err := c.mergeOne(repo, "", "landed", true)
+	result, err := c.mergeOne(repo, gatePlan{}, "landed", true)
 	t.Cleanup(result.approval.close)
 	if err != nil || result.approval == nil {
 		t.Fatalf("land: %v", err)
@@ -200,14 +200,14 @@ func TestMergeOneTaskApprovalTransfersOnlyAfterFinalization(t *testing.T) {
 			repo, ws, _, identity, c := prepareForkTaskCandidate(t, "task-land")
 			if replay {
 				c.afterLandFastForward = func() error { return errors.New("injected finalization failure") }
-				result, err := c.mergeOne(repo, "", identity.Name, false)
+				result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 				t.Cleanup(result.approval.close)
 				if err == nil || !result.landed || result.approval != nil {
 					t.Fatalf("failed finalization transferred approval: %+v, %v", result, err)
 				}
 				c.afterLandFastForward = nil
 			}
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			t.Cleanup(result.approval.close)
 			if err != nil || !result.landed || result.approval == nil {
 				t.Fatalf("finished task land: %+v, %v", result, err)
@@ -233,7 +233,7 @@ func TestForkMergeAllTerminalRefusal(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		code, err := c.forkMergeAll(repo, []string{"untouched"}, "", false, false)
+		code, err := c.forkMergeAll(repo, []string{"untouched"}, gatePlan{}, false, false)
 		if code != 1 || err == nil || err.Error() != "cancelled" || !pathExists(ws) {
 			t.Fatalf("terminal refusal = %d, %v; workspace exists=%v", code, err, pathExists(ws))
 		}
@@ -294,7 +294,7 @@ func TestDestroyLandedForkInspectsEveryPopulatedSubmodule(t *testing.T) {
 				git(t, ws, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", "--quiet")
 			}
 			c := &Control{cfg: &config.Config{}}
-			result, err := c.mergeOne(repo, "", "landed", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "landed", false)
 			t.Cleanup(result.approval.close)
 			if err != nil || result.approval == nil {
 				t.Fatalf("land: %v", err)
@@ -370,7 +370,7 @@ func TestDestroyLandedForkPreservesPostLandWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Control{cfg: &config.Config{}}
-			result, err := c.mergeOne(repo, "", "landed", false)
+			result, err := c.mergeOne(repo, gatePlan{}, "landed", false)
 			t.Cleanup(result.approval.close)
 			if err != nil || !result.landed || result.approval == nil {
 				t.Fatalf("land = %v, %v", result, err)
@@ -423,7 +423,7 @@ func TestLandedCleanupNeverExecutesSubmoduleFilter(t *testing.T) {
 	}
 	git(t, ws, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet")
 	c := &Control{cfg: &config.Config{}}
-	result, err := c.mergeOne(repo, "", "landed", false)
+	result, err := c.mergeOne(repo, gatePlan{}, "landed", false)
 	t.Cleanup(result.approval.close)
 	if err != nil || result.approval == nil {
 		t.Fatalf("land: %v", err)

@@ -71,7 +71,7 @@ func TestIsolatedRefusalBeforeAnyChangeLeavesNoJournalAndTheNextMergeAsksAgain(t
 				t.Fatal(err)
 			}
 
-			result, err := c.mergeIsolatedLocked(repo, "fixture-image", identity.Name, identity, false, false, ask)
+			result, err := c.mergeIsolatedLocked(repo, fixtureGate(t, c, repo, "fixture-image"), identity.Name, identity, false, false, ask)
 			if err == nil || result.landed || !strings.Contains(err.Error(), `"base.txt"`) {
 				t.Fatalf("a file in the way did not refuse the merge: %+v, %v", result, err)
 			}
@@ -95,7 +95,7 @@ func TestIsolatedRefusalBeforeAnyChangeLeavesNoJournalAndTheNextMergeAsksAgain(t
 				t.Fatal(err)
 			}
 			asks, runs = 0, 0
-			result, err = c.mergeIsolatedLocked(repo, "fixture-image", identity.Name, identity, false, false, ask)
+			result, err = c.mergeIsolatedLocked(repo, fixtureGate(t, c, repo, "fixture-image"), identity.Name, identity, false, false, ask)
 			defer result.approval.close()
 			if err != nil || !result.landed {
 				t.Fatalf("the merge after the file moved: %+v, %v", result, err)
@@ -116,7 +116,7 @@ func TestIsolatedInterruptedPublicationStillFinishesFromItsJournal(t *testing.T)
 	repo, ws, identity, c := isolatedTestFork(t)
 	isolatedTestCommit(t, ws, "new.txt", "published\n")
 	c.afterLandFastForward = func() error { return errors.New("injected interruption after the branch moved") }
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	if err == nil || !result.landed {
 		t.Fatalf("the interruption did not follow the branch move: %+v, %v", result, err)
 	}
@@ -180,7 +180,7 @@ func TestForkDeletionRemovesItsPreviewsSourceRecordAndLog(t *testing.T) {
 		}
 		_ = file.Close()
 	}
-	result, err := c.mergeOne(repo, "", identity.Name, false) // keeps the fork and records its source
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false) // keeps the fork and records its source
 	if err != nil || !result.landed {
 		t.Fatalf("publication: %+v, %v", result, err)
 	}

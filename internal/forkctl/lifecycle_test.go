@@ -931,7 +931,7 @@ func TestRemovedForkLeavesNoLockFile(t *testing.T) {
 	}
 
 	repo, ws, _, identity, landing := prepareForkTaskCandidate(t, "gone")
-	result, err := landing.mergeOne(repo, "", identity.Name, false)
+	result, err := landing.mergeOne(repo, gatePlan{}, identity.Name, false)
 	t.Cleanup(result.approval.close)
 	if err != nil || !result.landed {
 		t.Fatalf("merge = %+v, %v", result, err)

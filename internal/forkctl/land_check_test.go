@@ -493,7 +493,7 @@ func assertIsolatedChangedLandRefused(t *testing.T, c *Control, repo string, ide
 		t.Fatal(err)
 	}
 	asked := false
-	outcome, err := c.mergeIsolatedLocked(repo, "", identity.Name, identity, false, false, func(isolatedCandidate) bool { asked = true; return true })
+	outcome, err := c.mergeIsolatedLocked(repo, gatePlan{}, identity.Name, identity, false, false, func(isolatedCandidate) bool { asked = true; return true })
 	unlock()
 	if asked || outcome.landed || err == nil || !strings.Contains(err.Error(), cause) {
 		t.Fatalf("isolated merge with a confirmation = (%v, %v), asked %v; want the refusal before any question", outcome.landed, err, asked)

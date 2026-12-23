@@ -56,6 +56,7 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 		leave      func(t *testing.T, repo string) // while the work box runs, beside its commit
 		backend    string                          // the work box's filesystem report; none when empty
 		audited    string                          // the file the protected audit names; "" means no audit
+		rule       string                          // selected before the work attempt
 	}{
 		{name: "Makefile", audited: "Makefile",
 			leave: func(t *testing.T, repo string) { writeTaskFile(t, filepath.Join(repo, "Makefile"), weak) }},
@@ -75,6 +76,15 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 		{name: "local settings beside a box that could write them", backend: "mounts", audited: ".claude/settings.local.json",
 			leave: func(t *testing.T, repo string) {
 				writeTaskFile(t, filepath.Join(repo, ".claude", "settings.local.json"), "{}\n")
+			}},
+		{name: "work changes a review route", audited: "Makefile", rule: ".agent/kb/rules/initial.md",
+			inherit: func(t *testing.T, repo string) {
+				writeTaskFile(t, filepath.Join(repo, ".agent/kb/rules/initial.md"), "fixture\n")
+				writeTaskFile(t, filepath.Join(repo, ".agent/project.yaml"), "context:\n  routes:\n    - paths: [answer.txt]\n      include: [.agent/kb/rules/initial.md]\n")
+			},
+			leave: func(t *testing.T, repo string) {
+				writeTaskFile(t, filepath.Join(repo, ".agent/project.yaml"), "context: {}\n")
+				writeTaskFile(t, filepath.Join(repo, "Makefile"), weak)
 			}},
 		{name: "nothing left behind"},
 	} {
@@ -145,6 +155,9 @@ func TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited(t *testing.T) {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("the review prompt lacks %q:\n%s", want, prompt)
 				}
+			}
+			if tc.rule != "" && !strings.Contains(prompt, "Relevant routed rules: "+tc.rule) {
+				t.Errorf("the audit lost the startup route %q", tc.rule)
 			}
 			if tc.audited == "Makefile" && !strings.Contains(prompt, "+\ttrue") {
 				t.Errorf("the review prompt lacks the Makefile's uncommitted diff:\n%s", prompt)

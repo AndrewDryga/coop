@@ -75,7 +75,7 @@ func TestIsolatedMergeRefusesTheBoxInputsTheParentConfigures(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			repo, ws, identity, c := isolatedTestForkFromRepo(t, configuredRepo(t))
 			isolatedTestCommit(t, ws, path, "changed by the fork\n")
-			_, err := c.mergeOne(repo, "", identity.Name, false)
+			_, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			var block *ui.UsageError
 			if !errors.As(err, &block) {
 				t.Fatalf("merge = %v, want a refusal", err)

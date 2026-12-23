@@ -896,8 +896,10 @@ every check reports whether it passed, how long it took and, when it failed, its
 merge goes ahead only when all of them pass, and a refused merge names the checks that failed.
 Ctrl-C stops the run, and the checks after it report <code>not_run</code>. co:op always reads <code>gate:</code> from
 your branch, never from the fork, so a fork cannot change its own checks.</p>
-<p>co:op reads <code>gate:</code> from the file in your checkout. A file marked skip-worktree or assume-unchanged
-can differ from your last commit without Git reporting it. When the commands in that file differ
+<p>co:op selects the checks from your checkout once per review or merge, before it prepares the
+image. Editing <code>gate:</code> while the image builds changes the next command. With <code>merge --all</code>, the
+same checks run on each rebased fork, including when the batch mixes ordinary and isolated forks.</p>
+<p>A file marked skip-worktree or assume-unchanged can differ from your last commit without Git reporting it. When the commands in that file differ
 from the committed ones, the checks still run and one line shows the committed ones:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Run your checks before a merge code example" tabindex="0"><code class="language-text">Running project checks
   Differs from the last commit, which runs: make check

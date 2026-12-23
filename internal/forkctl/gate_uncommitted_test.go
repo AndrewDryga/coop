@@ -143,7 +143,7 @@ func TestIsolatedMergeNeverComparesItsChecksWithTheLastCommit(t *testing.T) {
 			boxes := &checkBoxes{}
 			c.checkExit = boxes.exit
 			var err error
-			stderr := captureStderr(t, func() { _, err = c.mergeOne(repo, img, "isolated", false) })
+			stderr := captureStderr(t, func() { _, err = c.mergeOne(repo, fixtureGate(t, c, repo, img), "isolated", false) })
 			if err != nil || (img != "") != (len(boxes.ran) == 1) {
 				t.Fatalf("isolated merge = %v, checks ran %q\n%s", err, boxes.ran, stderr)
 			}

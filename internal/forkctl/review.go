@@ -326,20 +326,20 @@ func (c *Control) ForkReview(args []string) (int, error) {
 				return -1, fmt.Errorf("pin review scratch: %w", identityErr)
 			}
 			pinnedCandidateHead = candidateHead
-			img, gateErr := c.MergeGate(repo)
+			plan, gateErr := c.prepareGate(repo, checks)
 			if gateErr != nil {
 				return -1, gateErr
 			}
-			if img == "" {
+			if plan.image == "" {
 				outcome = forkReviewGateNone
 			} else {
 				// The disposable copy may get ignored build output; the identity and cleanliness check
 				// below catches anything else the checks change.
-				run, gateErr := c.runChecks(repo, candidate.dir, img, true, "", checkSubject{fork: name, commit: candidate.tip})
+				run, gateErr := c.runChecks(repo, candidate.dir, plan, true, "", checkSubject{fork: name, commit: candidate.tip})
 				if gateErr != nil {
 					return -1, fmt.Errorf("run review gate: %w", gateErr)
 				}
-				checks, results = run.checks, run.results // the checks this run read, not the read above
+				results = run.results
 				if run.green {
 					outcome = forkReviewGateGreen
 				} else {

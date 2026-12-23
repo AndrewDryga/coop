@@ -254,7 +254,7 @@ func TestForkMergeRefusesTrackedChangesBeforeAnyRebase(t *testing.T) {
 	parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	var code int
 	var err error
-	stderr = captureStderr(t, func() { code, err = c.forkMergeAll(repo, []string{"perf", "other"}, "", false, true) })
+	stderr = captureStderr(t, func() { code, err = c.forkMergeAll(repo, []string{"perf", "other"}, gatePlan{}, false, true) })
 	if code != 1 || err == nil {
 		t.Fatalf("forkMergeAll = (%d, %v), want a refusal", code, err)
 	}

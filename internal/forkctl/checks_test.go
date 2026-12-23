@@ -330,7 +330,7 @@ func TestNamedChecksIsolatedMergeNamesTheFailedChecks(t *testing.T) {
 	boxes := &checkBoxes{code: map[string]int{"lint": 1, "docs": 1}}
 	c.checkExit = boxes.exit
 	var err error
-	captureStderr(t, func() { _, err = c.mergeOne(repo, "gate-image", "isolated", false) })
+	captureStderr(t, func() { _, err = c.mergeOne(repo, fixtureGate(t, c, repo, "gate-image"), "isolated", false) })
 	if !errors.Is(err, errIsolatedGateRed) || !strings.Contains(err.Error(), "isolated candidate gate failed (lint and docs); parent and model source unchanged") {
 		t.Fatalf("isolated merge with failing checks = %v", err)
 	}
@@ -390,5 +390,97 @@ func TestUnreadableLastCheckRunIsAForkProblem(t *testing.T) {
 	}
 	if err := forkspace.RemoveCheckRun(repo, "perf"); err != nil {
 		t.Errorf("removing a record that is not there = %v", err)
+	}
+}
+
+// Image preparation may take minutes. A concurrent edit to the parent
+// belongs to the next review, including when it removes the gate entirely.
+func TestForkReviewKeepsTheChecksSelectedBeforeImagePreparation(t *testing.T) {
+	repo, _ := setupNamedChecksFork(t)
+	boxes := &checkBoxes{code: map[string]int{"test": 2}}
+	c := namedChecksControl(repo, boxes)
+	c.cfg = openConfig(c.cfg) // prepare the ordinary image even on a filtered host
+	prepared := 0
+	c.host.EnsureBaseImage = func(io.Writer) error {
+		prepared++
+		writeTaskFile(t, filepath.Join(repo, project.File), "serve: {}\n")
+		return nil
+	}
+	review := func(wantCode int) reviewJSONForTest {
+		t.Helper()
+		var out string
+		var code int
+		var err error
+		captureStderr(t, func() {
+			out = captureStdout(t, func() { code, err = c.ForkReview([]string{"perf", "--json", "--stat", "--gate"}) })
+		})
+		if err != nil || code != wantCode {
+			t.Fatalf("review = %d, %v, want %d", code, err, wantCode)
+		}
+		var got reviewJSONForTest
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := review(1)
+	want := []string{"make lint", "go test ./...", "make docs"}
+	if prepared != 1 || !reflect.DeepEqual(boxes.ran, want) || len(first.Checks.List) != len(want) || first.Checks.State != "failed" {
+		t.Fatalf("prepared %d, ran %q, reported %+v", prepared, boxes.ran, first.Checks)
+	}
+	for i, cmd := range want {
+		if got := first.Checks.List[i].Command; got != cmd {
+			t.Errorf("reported %q, ran %q", got, cmd)
+		}
+	}
+	boxes.ran = nil
+	second := review(0)
+	if second.Checks.Configured || len(boxes.ran) > 0 || prepared != 1 {
+		t.Errorf("next review: prepared %d, ran %q, reported %+v", prepared, boxes.ran, second.Checks)
+	}
+}
+
+func TestMergeKeepsTheSelectedChecksAndTheirOrder(t *testing.T) {
+	repo, ws := setupNamedChecksFork(t)
+	boxes := &checkBoxes{code: map[string]int{"test": 2}}
+	c := namedChecksControl(repo, boxes)
+	plan, err := c.mergeGate(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, filepath.Join(repo, project.File), "gate: make small\n")
+	run, err := c.mergeChecks(repo, "perf", ws, plan)
+	if err != nil || run.green || !reflect.DeepEqual(boxes.ran, []string{"make lint", "go test ./...", "make docs"}) {
+		t.Fatalf("merge checks = %q, green %v, %v", boxes.ran, run.green, err)
+	}
+	next, err := c.mergeGate(repo)
+	if err != nil || checksLine(next.checks) != "make small" {
+		t.Fatalf("next merge checks = %q, %v", checksLine(next.checks), err)
+	}
+}
+
+// One confirmation covers the entire batch. The checks selected for the
+// first fork stay in effect when the next one uses a different kind of clone.
+func TestForkMergeAllKeepsTheSameChecksAcrossKindsOfFork(t *testing.T) {
+	repo, ws, _, _ := isolatedTestFork(t)
+	isolatedTestCommit(t, ws, "isolated.txt", "isolated work\n")
+	for _, name := range []string{"a-first", "z-last"} {
+		ordinary, err := forkspace.Setup(repo, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		isolatedTestCommit(t, ordinary, name+".txt", name+"\n")
+	}
+	boxes := &checkBoxes{}
+	c := namedChecksControl(repo, boxes)
+	c.cfg.Gate = []string{"make", "check"}
+	c.checkExit = func(tree string, check gateCheck, out io.Writer) (int, error) {
+		code, err := boxes.exit(tree, check, out)
+		c.cfg.Gate[1] = "later"
+		return code, err
+	}
+	code, err := c.ForkMerge([]string{"--all", "--yes"})
+	if err != nil || code != 0 || !reflect.DeepEqual(boxes.ran, []string{"make check", "make check", "make check"}) {
+		t.Fatalf("merge --all = %d, %v, ran %q", code, err, boxes.ran)
 	}
 }

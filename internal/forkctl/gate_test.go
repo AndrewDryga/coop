@@ -9,7 +9,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 )
 
-// gateFor: an explicit COOP_GATE (env/conf) wins; otherwise the committed .agent/project.yaml gate:.
+// gateFor: an explicit COOP_GATE (env/conf) wins; otherwise the parent checkout supplies gate:.
 func TestGateFor(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "coop.conf")
 	if err := os.WriteFile(conf, nil, 0o600); err != nil {
@@ -69,4 +69,17 @@ func TestGateFor(t *testing.T) {
 			t.Fatalf("invalid project gate = %v, %v; want error", g, err)
 		}
 	})
+}
+
+// fixtureGate supplies a test image without pulling or building it.
+func fixtureGate(t *testing.T, c *Control, repo, image string) gatePlan {
+	t.Helper()
+	if image == "" {
+		return gatePlan{}
+	}
+	checks, err := c.gateFor(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return gatePlan{image: image, checks: checks}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace.Identity, force, yes, skipEmpty bool) (int, error) {
+func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace.Identity, force, yes, skipEmpty bool, gate selectGate) (int, error) {
 	declined := false
 	result, err := func() (mergeOutcome, error) {
 		unlock, err := lockForkForMerge(repo, name)
@@ -28,7 +28,7 @@ func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace
 		if err != nil {
 			return mergeOutcome{}, err
 		}
-		img := ""
+		var plan gatePlan
 		if !pending {
 			if !yes && !ui.CanAsk() {
 				return mergeOutcome{}, mergeNeedsConfirmation()
@@ -37,12 +37,12 @@ func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace
 			if force {
 				return mergeOutcome{}, isolatedForceRefusal()
 			}
-			img, err = c.MergeGate(repo)
+			plan, err = gate()
 			if err != nil {
 				return mergeOutcome{}, err
 			}
 		}
-		return c.mergeIsolatedLocked(repo, img, name, identity, force, skipEmpty, func(candidate isolatedCandidate) bool {
+		return c.mergeIsolatedLocked(repo, plan, name, identity, force, skipEmpty, func(candidate isolatedCandidate) bool {
 			count, _ := observed(candidate.dir, "rev-list", "--count", candidate.parent.Head+".."+candidate.head)
 			n, _ := strconv.Atoi(count)
 			branch := strings.TrimPrefix(candidate.parent.Target, "refs/heads/")
@@ -110,7 +110,7 @@ func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace
 	return 0, nil
 }
 
-func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes bool) (int, error) {
+func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes bool, gate selectGate) (int, error) {
 	if err := ui.DestroyGate("Merge and delete forks that land", yes); err != nil {
 		return ui.DeclineExit(err), ForkCancelled(err, "coop fork merge", "No fork was merged or deleted.")
 	}
@@ -124,7 +124,7 @@ func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes
 			return 1, err
 		}
 		if isolated {
-			if code, err := c.forkMergeIsolatedCommand(repo, name, identity, force, true, true); code != 0 || err != nil {
+			if code, err := c.forkMergeIsolatedCommand(repo, name, identity, force, true, true, gate); code != 0 || err != nil {
 				return code, err
 			}
 		} else {
@@ -136,11 +136,7 @@ func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes
 				ui.Note("Skipped %s — no new commits or pending landing.", name)
 				continue
 			}
-			args := []string{name, "--yes"}
-			if force {
-				args = append(args, "--force")
-			}
-			if code, err := c.ForkMerge(args); code != 0 || err != nil {
+			if code, err := c.mergeSelected(repo, name, false, force, true, gate); code != 0 || err != nil {
 				return code, err
 			}
 		}
@@ -211,19 +207,19 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		}
 		base, tip = candidate.upstream, candidate.sourceHead
 	} else if gate {
-		img, err := c.MergeGate(repo)
+		plan, err := c.prepareGate(repo, checks)
 		if err != nil {
 			return 1, err
 		}
-		if img == "" {
+		if plan.image == "" {
 			outcome = forkReviewGateNone
-		} else if run, err := c.gateIsolatedCandidate(repo, img, candidate, true); errors.Is(err, errIsolatedGateRed) && asJSON {
-			checks, results = run.checks, run.results // the checks this run read, not the read above
-			outcome = forkReviewGateRed               // the review reports red checks; it is the checks that could not run that fail it
+		} else if run, err := c.gateIsolatedCandidate(repo, plan, candidate, true); errors.Is(err, errIsolatedGateRed) && asJSON {
+			results = run.results
+			outcome = forkReviewGateRed // the review reports red checks; it is the checks that could not run that fail it
 		} else if err != nil {
 			return 1, err
 		} else {
-			checks, results = run.checks, run.results
+			results = run.results
 			outcome = forkReviewGateGreen
 		}
 	}

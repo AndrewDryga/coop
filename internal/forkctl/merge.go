@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -399,33 +400,44 @@ func (c *Control) MergeChecks(repo string) ([]MergeCheck, error) {
 	return list, nil
 }
 
-// MergeGate resolves the box image when a merge gate is configured (so a merge can be revalidated
-// in the box), or returns "" when none is.
-func (c *Control) MergeGate(repo string) (string, error) {
-	return c.gateImage(repo, box.ImageForRepo(repo, c.cfg.BaseImage, c.cfg.ImageOverride))
+// A gate's commands and image travel together from selection through
+// reporting. A change to the parent during preparation or confirmation
+// belongs to the next invocation, even if the new gate has no checks.
+type gatePlan struct {
+	image  string
+	checks []gateCheck
 }
 
-func (c *Control) gateImage(repo, img string) (string, error) {
-	gate, err := c.gateFor(repo)
+func (c *Control) mergeGate(repo string) (gatePlan, error) {
+	checks, err := c.gateFor(repo)
 	if err != nil {
-		return "", err
+		return gatePlan{}, err
 	}
-	if len(gate) == 0 {
-		return "", nil // no gate configured → the merge is pure-local, no runtime needed
+	return c.prepareGate(repo, checks)
+}
+
+// Reviews have already selected the ordered checks for their dossier.
+func (c *Control) prepareGate(repo string, checks []gateCheck) (gatePlan, error) {
+	if len(checks) == 0 {
+		return gatePlan{}, nil // no runtime needed
+	}
+	plan := gatePlan{image: box.ImageForRepo(repo, c.cfg.BaseImage, c.cfg.ImageOverride), checks: checks}
+	if plan.image == "" {
+		return gatePlan{}, errors.New("project checks require a box image")
 	}
 	if err := c.ensureRuntime(); err != nil {
-		return "", err
+		return gatePlan{}, err
 	}
 	access, err := box.ProjectNetworkAccess(context.Background(), c.cfg, repo)
 	if err != nil {
-		return "", err
+		return gatePlan{}, err
 	}
 	if access.Mode == "filtered" {
 		// Admission in runCheck proves the separately approved filtered image. Requiring
 		// the ordinary tag here would strand a project prepared with `coop build --egress filtered`.
-		return img, nil
+		return plan, nil
 	}
-	return img, c.ensureGateImage(repo, img, nil)
+	return plan, c.ensureGateImage(repo, plan.image, nil)
 }
 
 func (c *Control) ensureGateImage(repo, img string, output io.Writer) error {
@@ -538,8 +550,8 @@ func (c *Control) ReviewControllerJob(ctx context.Context, request sessionsvc.Re
 // mergeChecks runs the project's checks on fork's rebased clone treeDir, for a merge. A check that
 // exits non-zero is a normal red result; an error means a box never started, so the checks did not
 // all run.
-func (c *Control) mergeChecks(gateRepo, fork, treeDir, img string) (checkRun, error) {
-	return c.runChecks(gateRepo, treeDir, img, false, "", checkSubject{fork: fork})
+func (c *Control) mergeChecks(gateRepo, fork, treeDir string, plan gatePlan) (checkRun, error) {
+	return c.runChecks(gateRepo, treeDir, plan, false, "", checkSubject{fork: fork})
 }
 
 // checksFailed is the refusal of a merge whose checks failed on the rebased fork ws, naming the
@@ -754,8 +766,8 @@ func destroyLandedFork(rt runtime.Runtime, repo, name string, approval *landedFo
 // did NOT happen, while landed=true WITH an error means the commits are in the parent but exact
 // candidate bookkeeping or final validation failed — the caller reports it and stops, never rolls
 // the land back. Task landing resumes from its durable intent; trailers alone never complete tasks.
-func (c *Control) mergeOne(repo, img, name string, force bool) (outcome mergeOutcome, retErr error) {
-	return c.mergeOneMode(repo, img, name, force, false)
+func (c *Control) mergeOne(repo string, plan gatePlan, name string, force bool) (outcome mergeOutcome, retErr error) {
+	return c.mergeOneMode(repo, plan, name, force, false)
 }
 
 // noteRebasing says the rebase starts, after the blank line a header left for it (blankBeforeRebase).
@@ -770,7 +782,7 @@ func (c *Control) noteRebasing(target string) {
 // mergeOneMode keeps the batch-only empty decision inside the same lifecycle lock as land-journal
 // replay and task authority inspection. Single-fork merge gives an empty fork a no-op landing
 // approval, which cleanup validation also uses.
-func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (outcome mergeOutcome, retErr error) {
+func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, skipEmpty bool) (outcome mergeOutcome, retErr error) {
 	ws, refusal := ForkWorkspace(repo, name)
 	if refusal != nil {
 		return mergeOutcome{}, refusal
@@ -786,7 +798,7 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 	if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return mergeOutcome{}, err
 	} else if isolated {
-		return c.mergeIsolatedLocked(repo, img, name, identity, force, skipEmpty, nil)
+		return c.mergeIsolatedLocked(repo, plan, name, identity, force, skipEmpty, nil)
 	}
 	pin, info, err := forkspace.Pin(ws)
 	if err != nil {
@@ -824,7 +836,7 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 			return mergeOutcome{}, err
 		} else if ok {
 			ui.Note("Finishing interrupted merge bookkeeping for %s.", name)
-			finished, landed, err := c.advanceTaskLand(repo, ws, name, img, intent)
+			finished, landed, err := c.advanceTaskLand(repo, ws, name, plan, intent)
 			return finishLand(landed, finished.RebasedHead, err)
 		}
 	}
@@ -910,7 +922,7 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 				return mergeOutcome{}, err
 			}
 			c.noteRebasing(target)
-			finished, landed, err := c.advanceTaskLand(repo, ws, name, img, intent)
+			finished, landed, err := c.advanceTaskLand(repo, ws, name, plan, intent)
 			return finishLand(landed, finished.RebasedHead, err)
 		}
 	}
@@ -922,8 +934,8 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 	}
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
 	// policy. A red gate leaves the parent exactly as it was: no reset --hard of a shared tree.
-	if img != "" {
-		run, gateErr := c.mergeChecks(repo, name, ws, img)
+	if plan.image != "" {
+		run, gateErr := c.mergeChecks(repo, name, ws, plan)
 		if gateErr != nil {
 			return mergeOutcome{}, &gateStartError{name: name, cause: gateErr}
 		}
@@ -1256,6 +1268,16 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	// One confirmation covers a whole batch. Select its checks once, but
+	// keep image preparation lazy for refusals and interrupted landings.
+	gate := sync.OnceValues(func() (gatePlan, error) { return c.mergeGate(repo) })
+	return c.mergeSelected(repo, name, all, force, yes, gate)
+}
+
+type selectGate func() (gatePlan, error)
+
+func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate selectGate) (int, error) {
+	var err error
 	var names []string
 	if all {
 		names, err = forkspace.Names(repo)
@@ -1263,6 +1285,9 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 			return -1, err
 		}
 		for _, n := range names {
+			if !forkspace.ValidExistingName(n) {
+				return 2, InvalidForkName(n, "coop fork merge")
+			}
 			if err := CheckWorkerStateFormat(repo, n); err != nil {
 				return 1, err
 			}
@@ -1277,13 +1302,13 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 			if _, isolated, err := isolatedForkIdentity(repo, n); err != nil {
 				return 1, err
 			} else if isolated {
-				return c.forkMergeIsolatedBatch(repo, names, force, yes)
+				return c.forkMergeIsolatedBatch(repo, names, force, yes, gate)
 			}
 		}
 	} else if identity, isolated, err := isolatedForkIdentity(repo, name); err != nil {
 		return 1, err
 	} else if isolated {
-		return c.forkMergeIsolatedCommand(repo, name, identity, force, yes, false)
+		return c.forkMergeIsolatedCommand(repo, name, identity, force, yes, false, gate)
 	}
 	// Exit 3 (ExitCheckoutChanged) tells a tool that nothing ran and the person's checkout, not the
 	// fork, must change: the desktop app offers Merge again here rather than sending the fork back.
@@ -1299,12 +1324,12 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	if !yes && !ui.CanAsk() {
 		return 2, mergeNeedsConfirmation()
 	}
-	img, err := c.MergeGate(repo)
+	plan, err := gate()
 	if err != nil {
 		return -1, err
 	}
 	if all {
-		return c.forkMergeAll(repo, names, img, force, yes)
+		return c.forkMergeAll(repo, names, plan, force, yes)
 	}
 	ws, refusal := ForkWorkspace(repo, name) // name is non-empty here (the !all && name=="" check above returned)
 	if refusal != nil {
@@ -1346,7 +1371,7 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 		ui.Note("Cancelled. No commits merged.")
 		return 1, nil // a declined confirmation exits 1, as every other one does: nothing changed
 	}
-	result, err := c.mergeOne(repo, img, name, force)
+	result, err := c.mergeOne(repo, plan, name, force)
 	defer result.approval.close()
 	owedBlank := c.blankBeforeRebase // no rebase started to print it
 	c.blankBeforeRebase = false
@@ -1410,7 +1435,7 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 // the result of the previous one and re-gated, so a later fork can't ride in green
 // against a base that an earlier landing already changed. It stops at the first
 // conflict or gate failure, leaving the remaining forks untouched.
-func (c *Control) forkMergeAll(repo string, names []string, img string, force, yes bool) (int, error) {
+func (c *Control) forkMergeAll(repo string, names []string, plan gatePlan, force, yes bool) (int, error) {
 	if len(names) == 0 {
 		ui.Note("No forks to merge.")
 		return 0, nil
@@ -1472,7 +1497,7 @@ func (c *Control) forkMergeAll(repo string, names []string, img string, force, y
 			continue
 		}
 		ws := forkspace.Workspace(repo, n)
-		result, err := c.mergeOneMode(repo, img, n, force, true)
+		result, err := c.mergeOneMode(repo, plan, n, force, true)
 		if result.skipped {
 			ui.Note("Skipped %s — no new commits or pending landing.", n)
 			result.approval.close()

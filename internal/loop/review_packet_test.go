@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -139,4 +140,52 @@ func TestReviewPacketCarriesWorkerReportedVerification(t *testing.T) {
 			t.Fatalf("review packet missing %q:\n%s", want, packet)
 		}
 	}
+}
+
+func TestReviewPacketKeepsStartupRulesAndAddsLiveOnes(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "-q", "--allow-empty", "-m", "base")
+	const before = ".agent/kb/rules/before.md"
+	const after = ".agent/kb/rules/after.md"
+	for _, name := range []string{before, after} {
+		writeTaskFile(t, filepath.Join(repo, name), "fixture\n")
+	}
+	save := func(names ...string) {
+		writeTaskFile(t, filepath.Join(repo, project.File), "context:\n  routes:\n    - paths: ['src/**']\n      include: ["+strings.Join(names, ", ")+"]\n")
+	}
+	load := func() *project.Project {
+		p, err := project.Load(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	save(before)
+	startup := load()
+	check := func(p *project.Project, want string) {
+		t.Helper()
+		packet := reviewPacket(repo, p, nil, loopChangeSet{tasks: []taskChanges{{files: []string{"src/main.go"}}}})
+		_, tail, found := strings.Cut(packet, "Relevant routed rules: ")
+		got, _, _ := strings.Cut(tail, "\n")
+		if !found || got != want {
+			t.Errorf("routed rules = %q, want %q", got, want)
+		}
+	}
+	check(startup, before)
+	save(after, before)
+	check(startup, before+", "+after)
+	save(after)
+	check(startup, before+", "+after)
+	check(load(), after)
+	save(".agent/kb/rules/missing.md")
+	check(startup, before)
+	save(after, before)
+	withNeighbour := load()
+	if err := os.Rename(filepath.Join(repo, after), filepath.Join(repo, ".agent/kb/rules/moved.md")); err != nil {
+		t.Fatal(err)
+	}
+	save(".agent/kb/rules/moved.md")
+	check(withNeighbour, before+", .agent/kb/rules/moved.md")
+	writeTaskFile(t, filepath.Join(repo, project.File), "context: [\n")
+	check(startup, before)
 }

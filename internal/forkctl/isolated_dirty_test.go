@@ -73,7 +73,7 @@ func TestIsolatedDirtyParentRefusalsAreOneBlockThatNamesTheFilesAndTheCommand(t 
 			tc.setup(t, repo)
 			before := parentFingerprint(t, repo)
 
-			result, err := c.mergeOne(repo, "", identity.Name, false)
+			result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 			assertDirtyBlock(t, err, result.landed, tc.want, tc.absent)
 			if pending, err := ForkHasPendingLand(repo, identity); err != nil || pending {
 				t.Errorf("the refusal left a journal: %v, %v", pending, err)
@@ -99,7 +99,7 @@ func TestIsolatedDirtySubmoduleRefusalNamesItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := c.mergeOne(repo, "", identity.Name, false)
+	result, err := c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	assertDirtyBlock(t, err, result.landed, []string{
 		"A submodule of your project has uncommitted changes", "This one is " + child + ".", `Changed: "README.md"`,
 		"git -C " + child + ` commit -a -m "your message"`, "git -C " + child + ` stash push -m "before coop fork merge"`}, nil)
@@ -128,7 +128,7 @@ func TestIsolatedDirtyParentAfterAnInterruptedPublicationKeepsTheRecoveryText(t 
 		t.Fatal(err) // the checkout the interrupted publication had begun: new.txt is staged now
 	}
 
-	_, err = c.mergeOne(repo, "", identity.Name, false)
+	_, err = c.mergeOne(repo, gatePlan{}, identity.Name, false)
 	var block *ui.UsageError
 	if err == nil || errors.As(err, &block) {
 		t.Fatalf("finishing over a half-made checkout = %v, want the recovery text and no block", err)
@@ -160,7 +160,7 @@ func TestIsolatedDirtyParentFoundAfterTheQuestionIsRefusedInTheBlock(t *testing.
 		return true
 	}
 
-	result, err := c.mergeIsolatedLocked(repo, "", identity.Name, identity, false, false, ask)
+	result, err := c.mergeIsolatedLocked(repo, gatePlan{}, identity.Name, identity, false, false, ask)
 	assertDirtyBlock(t, err, result.landed, []string{"Your project has uncommitted changes", `Staged: "dirty.txt"`, dirtyCommit, "Then merge again."}, nil)
 	if pending, err := ForkHasPendingLand(repo, identity); err != nil || pending {
 		t.Errorf("the refusal left a journal: %v, %v", pending, err)
@@ -212,7 +212,7 @@ func TestIsolatedMergeOverUncommittedChangesExitsThree(t *testing.T) {
 	writeTaskFile(t, filepath.Join(repo, "dirty.txt"), "staged before the merge\n")
 	git(t, repo, "add", "dirty.txt")
 
-	code, err := c.forkMergeIsolatedCommand(repo, identity.Name, identity, false, true, false)
+	code, err := c.forkMergeIsolatedCommand(repo, identity.Name, identity, false, true, false, func() (gatePlan, error) { return c.mergeGate(repo) })
 	if code != ExitCheckoutChanged || err == nil {
 		t.Fatalf("the merge exits %d (%v), want %d", code, err, ExitCheckoutChanged)
 	}

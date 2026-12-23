@@ -2,7 +2,7 @@
 name: gate-source-protection
 description: Built-in gate files plus a frozen project-owned exact-path list decide which loop changes require protected review; a change list Git cannot read stops the run
 subsystem: loop
-sources: [internal/project/project.go, internal/tasks/audit.go, internal/tasks/gate_uncommitted.go, internal/loop/gate_uncommitted.go, internal/loop/loop.go, internal/loop/changes.go, internal/forkctl/checks.go, internal/scaffold/projectfile.go]
+sources: [internal/project/project.go, internal/tasks/audit.go, internal/tasks/gate_uncommitted.go, internal/loop/gate_uncommitted.go, internal/loop/loop.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/isolated_commands.go, internal/scaffold/projectfile.go]
 updated: 2026-12-23
 ---
 
@@ -77,7 +77,20 @@ differ from the ones HEAD's project file gives (`committedGate`); it refuses not
 commands and not check names, and says nothing when HEAD does not track the file. An isolated
 fork's merge refuses files with those flags, so it never calls it.
 
+One review or merge selects its ordered checks once before image preparation. A `gatePlan`
+carries them through the check boxes and result records. The same lazy selection serves every
+member of a mixed batch, so a pending isolated landing can still recover without a runtime.
+A later command reads the project again. Check commands are fixed for this operation, while
+the implementation under test remains the rebased candidate.
+
+Loop review packets list startup rule paths before current additions. If one rule was renamed,
+the other existing includes survive. Rule contents, resource limits and environment remain
+live. A fresh invocation loads the current routes, including after a process restart.
+
 ## Changelog
+- 2026-12-23 — per-command gate plans and additive review routes. See
+  `TestForkMergeAllKeepsTheSameChecksAcrossKindsOfFork` and
+  `TestReviewPacketKeepsStartupRulesAndAddsLiveOnes`.
 - 2026-12-23 — the loop audits gate files a work attempt left changed with no commit
   (`UncommittedGate`, `TestUncommittedGateChargesOnlyWhatAnAttemptLeftChanged`,
   `TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited`); the settings freeze stays unbuilt.
