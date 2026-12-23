@@ -402,11 +402,11 @@ func taskNoun(n int) string {
 func printSettledWaits(settled []tasks.SettledWait) {
 	for _, wait := range settled {
 		if wait.Reason == "" {
-			ui.Note("%s no longer waits: %s is done.", wait.Task.Item.ID, wait.WaitsOn)
+			ui.Note("%s no longer waits: %s is done.", wait.Task.Item.ID, ui.SafeInline(wait.WaitsOn))
 			continue
 		}
 		ui.Note("%s is blocked for your decision: it waits for %s, but %s. Answer it: coop tasks decisions -i",
-			wait.Task.Item.ID, wait.WaitsOn, wait.Reason)
+			wait.Task.Item.ID, ui.SafeInline(wait.WaitsOn), wait.Reason)
 	}
 }
 
