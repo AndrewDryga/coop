@@ -1383,7 +1383,7 @@ struct ValueOf<'a> {
 
 impl SecretForm {
     fn field(&self) -> ValueOf<'_> {
-        ValueOf { value: &self.value, sent: self.sent, focus: &self.focus, empty: if self.saved { "Leave empty to keep the saved value" } else { "Type or paste the value" } }
+        ValueOf { value: &self.value, sent: self.sent, focus: &self.focus, empty: if self.saved { "Leave empty to keep the saved value" } else if self.inline.is_some() { "Paste the value. The agent never sees it" } else { "Type or paste the value" } }
     }
 }
 
@@ -1446,7 +1446,7 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
     let project = facts.paths.get(dir).cloned().unwrap_or_default();
     let known = facts.projects.get(&project);
     let entry = known.and_then(|k| k.secrets.iter().find(|e| e.name == name));
-    let frame = || div().w_full().max_w(px(520.)).flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
+    let frame = || div().w_full().flex().flex_col().gap(px(theme::SPACE_8)).px(px(theme::SPACE_12)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::ring()).bg(theme::inset());
     // The name and its state on one line, then every request that may carry the value: method,
     // then the address, one to a line.
     let head = |sends: &[String], note: String, words: &'static str, color: gpui::Hsla, buttons: Vec<gpui::AnyElement>| {
@@ -1501,7 +1501,6 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
         shell.approval_watch.borrow_mut().insert((project.clone(), key.0));
     }
     if let Some(form) = form {
-        let fault = form.value_fault();
         let why_not = form.why_not(cx);
         let save = match (form.busy, why_not) {
             (true, _) => ButtonSize::SMALL.busy(("chat-secret-save", uid), "Saving…"),
@@ -1538,7 +1537,6 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                     .child(ButtonSize::SMALL.button(("chat-secret-cancel", uid), "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_secret(cx))))
                     .child(save),
             )
-            .children(fault.map(fault_line))
             .children(choose)
             .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     }
