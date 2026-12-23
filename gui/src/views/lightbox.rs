@@ -476,13 +476,15 @@ pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
 
 /// `compare`; `own` for pictures the person chose (`Lightbox::own`).
 pub fn compare_as(a: &str, b: &str, own: bool) -> Result<Marks, String> {
-    // Each is measured before it is decoded, unless the person chose the pictures: a box wrote these files.
+    // Each is measured before it is decoded, unless the person chose the pictures: a box wrote
+    // these files. The file is read once, and what was measured is what is decoded.
     let open = |p: &str| {
         let name = p.rsplit('/').next().unwrap_or(p);
-        if !own {
-            crate::picture::check(std::path::Path::new(p)).map_err(|why| format!("{name}: {why}"))?;
+        if own {
+            return image::open(p).map(|i| i.to_rgba8()).map_err(|e| format!("{name}: {e}"));
         }
-        image::open(p).map(|i| i.to_rgba8()).map_err(|e| format!("{name}: {e}"))
+        let (_, bytes) = crate::picture::read(std::path::Path::new(p)).map_err(|why| format!("{name}: {why}"))?;
+        image::load_from_memory(&bytes).map(|i| i.to_rgba8()).map_err(|e| format!("{name}: {e}"))
     };
     let (ia, ib) = (open(a)?, open(b)?);
     let diff = crate::shot_diff::compare(&ia, &ib)?;
@@ -600,10 +602,15 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     let pink = theme::diff_mark();
 
     // A picture the app does not decode shows the mark and the reason where it would be.
-    let picture = |path: &String| match if view.own { Ok((0, 0)) } else { crate::picture::check(std::path::Path::new(path.as_str())) } {
-        Ok(_) => {
+    // One a box wrote is drawn from the bytes that were checked, never from its path again.
+    let picture = |path: &String| match if view.own {
+        Ok(gpui::ImageSource::from(PathBuf::from(path.as_str())))
+    } else {
+        crate::picture::picture(std::path::Path::new(path.as_str())).map(|p| p.source())
+    } {
+        Ok(source) => {
             let (iw, ih) = view.size(path);
-            gpui::img(PathBuf::from(path.as_str()))
+            gpui::img(source)
                 .absolute()
                 .left(px(origin.0))
                 .top(px(origin.1))

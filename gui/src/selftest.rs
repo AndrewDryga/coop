@@ -885,11 +885,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // the one GPUI decoded first.
     let redrawn = std::env::temp_dir().join(format!("coop-gui-redrawn-{}", std::process::id())).join("screenshots/view.png");
     let _ = std::fs::create_dir_all(redrawn.parent().unwrap_or(&redrawn));
+    // The viewer draws a box's picture from the bytes that were checked, so that is what is asked for.
     let loaded = |cx: &mut gpui::AsyncApp| {
-        let source = gpui::Resource::Path(redrawn.clone().into());
         cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
-            cx.fetch_asset::<gpui::ImgResourceLoader>(&source).and_then(Result::ok).map(|image| image.size(0))
+            crate::picture::picture(&redrawn).ok().and_then(|p| p.decoded(cx)).and_then(Result::ok).map(|image| image.size(0))
         })
         .ok()
         .flatten()
@@ -935,10 +935,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         bytes.resize(17 << 20, 0);
         let _ = std::fs::write(&long, &bytes);
         let decoded = |cx: &mut gpui::AsyncApp, file: &std::path::Path| {
-            let source = gpui::Resource::Path(file.to_path_buf().into());
             cx.update_window(any, |_, window, cx| {
                 window.draw(cx).clear(cx);
-                cx.fetch_asset::<gpui::ImgResourceLoader>(&source).and_then(Result::ok).map(|image| image.size(0))
+                crate::picture::picture(file).ok().and_then(|p| p.decoded(cx)).and_then(Result::ok).map(|image| image.size(0))
             })
             .ok()
             .flatten()
@@ -949,7 +948,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         #[cfg(feature = "shots")]
         let handed = |cx: &mut gpui::AsyncApp, file: &std::path::Path| {
             let source = gpui::Resource::Path(file.to_path_buf().into());
-            cx.update(|cx| cx.has_asset::<gpui::ImgResourceLoader>(&source))
+            // By its path, as a picture the person chose is, or by its checked bytes.
+            cx.update(|cx| cx.has_asset::<gpui::ImgResourceLoader>(&source) || crate::picture::picture(file).is_ok_and(|p| p.handed(cx)))
         };
         #[cfg(not(feature = "shots"))]
         let handed = |_: &mut gpui::AsyncApp, _: &std::path::Path| false;
@@ -1034,8 +1034,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, _, _| shell.shared().update(|w| w.projects = before));
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     }
-    // A `decide` button answers the question it was drawn for. Once the task asks another, the
-    // old button sends nothing and says so; a button drawn for the new question answers it.
+    // A `decide` button answers the question that was open when its message arrived. Once the
+    // task asks another, the old button sends nothing and says so; after the app starts again it
+    // still answers its own question and no later one.
     {
         // The simulation is put back as it was after these checks: later ones count its decisions.
         let before = window
@@ -1044,7 +1045,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 (w.projects.clone(), w.needs.clone())
             })
             .unwrap_or_default();
-        let (old, new) = ((usize::MAX, 7, 0), (usize::MAX, 8, 0));
         let asks = |w: &mut model::World, question: &str| {
             let p = w.projects.iter_mut().find(|p| p.tasks.iter().any(|t| t.state == model::TaskState::Blocked))?;
             let t = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Blocked)?;
@@ -1064,61 +1064,140 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .ok()
             .flatten();
-        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        // The conversation's file, as the app keeps one for each: what an offer is bound to is in it.
+        let folder = std::env::temp_dir().join(format!("coop-gui-decides-{}", std::process::id()));
+        let mut held = None;
         if let Some((dir, project, id)) = named {
             use crate::ui::Decide;
             let about = format!("{id} Yes");
-            let later = (usize::MAX, 9, 0);
-            // The frame that draws the button in the agent's newest message binds it to the
-            // question open then. Then the task asks its next question. No frame is drawn in
-            // between: one would forget what is kept for a conversation the window does not hold.
+            let offer = format!("One answer fits.\n\n```actions\ndecide {about}\n```");
+            let spec = || acp::Spec { dir: dir.clone(), file: folder.join("thread.json").to_string_lossy().into_owned(), ..Default::default() };
+            let thread = acp::Thread::open(spec());
+            thread.push(acp::Item::You("What does it wait for?".into()));
+            thread.push(acp::Item::Agent(offer.clone()));
+            // The offer is the second block of its message.
+            let part = 1000;
+            let place = (project.clone(), id.clone());
+            held = Some((place.clone(), window.update(cx, |shell, _, _| shell.threads.insert(place.clone(), thread.clone())).ok().flatten()));
+            // A frame binds the offer of the agent's newest answer to the question open then,
+            // though the conversation is not on screen and no button was drawn.
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            let old = (thread.key(), 1, part);
             let (first, pressed) = window
                 .update(cx, |shell, _, cx| {
                     let look = shell.offer_look(old.0, &dir, "decide", &about, false);
-                    let first = look.why_not.is_none() && look.question.as_ref().is_some_and(|q| q.contains("Keep the old export columns?") && shell.decide_bind(old, q, true) == Decide::Current);
+                    let asked = look.question.clone().unwrap_or_default();
+                    let first = look.why_not.is_none() && asked.contains("Keep the old export columns?") && thread.decide(1, part, &asked, false) == Some(true);
                     shell.shared().update(|w| _ = asks(w, "Delete the customers table?"));
                     let shared = shell.shared().clone();
                     shell.note_offers(&shared.world.lock().unwrap());
                     shell.toast = None;
                     shell.take_offer(old, &dir, "decide", &about, cx);
                     let now = shell.offer_look(old.0, &dir, "decide", &about, false).question.unwrap_or_default();
-                    let stale = shell.decide_bind(old, &now, true) == Decide::Earlier && shell.decide_bind(old, &now, false) == Decide::Earlier;
+                    let stale = shell.decide_bind(old, &now) == Decide::Earlier;
                     (first, stale && !shell.offers_taken.contains(&old) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question")))
                 })
                 .unwrap_or_default();
-            check("a decide button drawn for an earlier question answers nothing and says so", first && pressed && blocked(cx, &project, &id));
-            // A button first seen in a message that is not the newest, as after a restart, and one
-            // no frame has drawn: neither answers.
+            check("a decide button is bound to the question open when its message arrived, also off screen", first);
+            check("a decide button bound to an earlier question answers nothing and says so", first && pressed && blocked(cx, &project, &id));
+            // An offer first seen after the person wrote again: nobody can say which question it
+            // was written for, so it answers nothing.
+            thread.push(acp::Item::You("Go on".into()));
+            thread.push(acp::Item::Agent(offer.clone()));
+            thread.push(acp::Item::You("And then?".into()));
+            let later = (thread.key(), 3, part);
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
             let old_message = window
                 .update(cx, |shell, _, cx| {
                     let now = shell.offer_look(later.0, &dir, "decide", &about, false).question.unwrap_or_default();
                     shell.toast = None;
                     shell.take_offer(later, &dir, "decide", &about, cx);
-                    let undrawn = !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"));
-                    let seen = shell.decide_bind(later, &now, false) == Decide::Old && shell.decide_bind(later, &now, true) == Decide::Old;
+                    let unbound = !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"));
+                    // Drawing it binds nothing either, so a second press does no more than the first.
+                    let seen = shell.decide_bind(later, &now) == Decide::Old && shell.decide_bind(later, &now) == Decide::Old;
                     shell.toast = None;
                     shell.take_offer(later, &dir, "decide", &about, cx);
-                    undrawn && seen && !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"))
+                    unbound && seen && !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"))
                 })
                 .unwrap_or(false);
             check("a decide button in a message that was not the newest when first seen answers nothing", old_message && blocked(cx, &project, &id));
+            // The agent answers again, with a button for the question open now. Then the app
+            // starts again: the conversation is read back from its file.
+            thread.push(acp::Item::Agent(offer.clone()));
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            acp::finish_saves(Duration::from_secs(5));
+            let back = acp::Thread::open(spec());
+            let _ = window.update(cx, |shell, _, _| shell.threads.insert(place.clone(), back.clone()));
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            let (old, later) = ((back.key(), 1, part), (back.key(), 3, part));
+            let restarted = window
+                .update(cx, |shell, _, cx| {
+                    let now = shell.offer_look(old.0, &dir, "decide", &about, false).question.unwrap_or_default();
+                    // The later question is open: the button of the first one still answers nothing.
+                    shell.toast = None;
+                    shell.take_offer(old, &dir, "decide", &about, cx);
+                    let stale = shell.decide_bind(old, &now) == Decide::Earlier && !shell.offers_taken.contains(&old) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question"));
+                    let unknown = shell.decide_bind(later, &now) == Decide::Old;
+                    stale && unknown && back.items().len() == 6 && shell.decide_bind((back.key(), 5, part), &now) == Decide::Current
+                })
+                .unwrap_or(false);
+            check("after a restart a decide button for an earlier question still answers nothing", restarted && blocked(cx, &project, &id));
+            // The task waits on the button's own question again, as when the app was only closed
+            // and opened: the button answers it.
             let _ = window.update(cx, |shell, _, cx| {
+                shell.shared().update(|w| _ = asks(w, "Keep the old export columns?"));
+                let shared = shell.shared().clone();
+                shell.note_offers(&shared.world.lock().unwrap());
                 shell.toast = None;
-                let look = shell.offer_look(new.0, &dir, "decide", &about, false);
-                if look.question.as_ref().is_some_and(|q| shell.decide_bind(new, q, true) == Decide::Current) {
-                    shell.take_offer(new, &dir, "decide", &about, cx);
+                let look = shell.offer_look(old.0, &dir, "decide", &about, false);
+                if look.question.as_ref().is_some_and(|q| shell.decide_bind(old, q) == Decide::Current) {
+                    shell.take_offer(old, &dir, "decide", &about, cx);
                 }
             });
-            let answered = window.update(cx, |shell, _, _| shell.offers_taken.contains(&new)).unwrap_or(false) && !blocked(cx, &project, &id);
-            check("a decide button drawn for the open question answers it", answered);
+            let answered = window.update(cx, |shell, _, _| shell.offers_taken.contains(&old)).unwrap_or(false) && !blocked(cx, &project, &id);
+            check("after a restart a decide button whose question is still the open one answers it", answered);
+            // The task waits again, on a new question, and the agent offers an answer to it: the
+            // button is bound when its message arrives, and a press answers the question.
+            let again = window
+                .update(cx, |shell, _, _| {
+                    let mut again = None;
+                    shell.shared().update(|w| {
+                        (w.projects, w.needs) = before.clone();
+                        again = asks(w, "Drop the legacy import?");
+                    });
+                    again
+                })
+                .ok()
+                .flatten();
+            back.push(acp::Item::You("One more".into()));
+            back.push(acp::Item::Agent(offer.clone()));
+            let new = (back.key(), 7, part);
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            let fresh = window
+                .update(cx, |shell, _, cx| {
+                    shell.toast = None;
+                    let look = shell.offer_look(new.0, &dir, "decide", &about, false);
+                    let bound = look.why_not.is_none() && look.question.as_ref().is_some_and(|q| q.contains("Drop the legacy import?") && shell.decide_bind(new, q) == Decide::Current);
+                    shell.take_offer(new, &dir, "decide", &about, cx);
+                    bound && shell.offers_taken.contains(&new) && shell.toast.as_ref().is_none_or(|t| !t.text.contains("earlier"))
+                })
+                .unwrap_or(false);
+            let same_task = again.as_ref().is_some_and(|(_, p, i)| *p == project && *i == id);
+            check("a decide button bound to the open question answers it when pressed", same_task && fresh && !blocked(cx, &project, &id));
+            let _ = window.update(cx, |shell, _, _| shell.offers_taken.retain(|key| key.0 != old.0));
             let _ = window.update(cx, |shell, _, _| shell.toast = None);
         } else {
             check("the simulated queue has a blocked task to answer", false);
         }
         let _ = window.update(cx, |shell, _, cx| {
             shell.shared().update(|w| (w.projects, w.needs) = before);
-            shell.offers_taken.retain(|key| *key != old && *key != new);
-            shell.decide_for.borrow_mut().retain(|key, _| key.0 != usize::MAX);
+            if let Some((place, was)) = held.take() {
+                match was {
+                    Some(was) => _ = shell.threads.insert(place, was),
+                    None => _ = shell.threads.remove(&place),
+                }
+            }
+            let _ = std::fs::remove_dir_all(&folder);
             shell.refresh_for_test(cx);
         });
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));

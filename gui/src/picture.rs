@@ -3,6 +3,7 @@
 use image::{ImageFormat, ImageReader};
 use std::io::{BufRead, Seek};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 /// The largest picture file the app reads.
@@ -30,6 +31,8 @@ pub enum Refused {
     TooMany,
     /// Not a PNG, JPEG, WebP or GIF, whatever its name says, or its header is cut short.
     Unreadable,
+    /// The file at the path is not the one that was checked. The next frame checks the new one.
+    Changed,
 }
 
 impl Refused {
@@ -42,6 +45,7 @@ impl Refused {
             Refused::TooLarge => "Picture too large to show",
             Refused::TooMany => "Too many pictures to show",
             Refused::Unreadable => "Picture could not be read",
+            Refused::Changed => "Picture changed while it was read",
         }
     }
 }
@@ -149,7 +153,7 @@ trait ReadSeek: std::io::Read + Seek {}
 impl<T: std::io::Read + Seek> ReadSeek for T {}
 
 /// A picture the window may decode: its size, and how many pixels decoding it makes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Measured {
     pub size: (u32, u32),
     /// Width by height by frames.
@@ -159,7 +163,7 @@ pub struct Measured {
 /// A file as it was when it was looked at: its date, its length, and what a box cannot put
 /// back after changing it, its inode and the time the inode last changed. A file rewritten at the
 /// same length with its date restored is another file by this.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Seen {
     modified: Option<SystemTime>,
     len: u64,
@@ -174,23 +178,166 @@ impl Seen {
     }
 }
 
+/// What GPUI is asked to decode: a path, and the file that was checked there. The file is opened
+/// one time, off the window's thread, and only the checked file is decoded: see `read_checked`.
+/// GPUI keeps the decoded picture under all of this, so a file that changed is another picture.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Shown {
+    path: PathBuf,
+    seen: Seen,
+    measured: Measured,
+    /// The folder the opened file must be in, as the system names an open one.
+    root: Option<PathBuf>,
+}
+
+/// A picture the window may draw. It draws `source`, never the path alone, so a file put in the
+/// checked one's place before the decoder opens it is not decoded.
+#[derive(Clone)]
+pub struct Picture {
+    pub measured: Measured,
+    shown: Shown,
+}
+
+impl Picture {
+    /// What an `img` draws. GPUI reads and decodes the file once, off the window's thread.
+    pub fn source(&self) -> gpui::ImageSource {
+        let shown = self.shown.clone();
+        gpui::ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Decode>(&shown, cx)))
+    }
+
+    /// The decoded picture, or why it did not decode. None while it is read; asking starts that.
+    pub fn decoded(&self, cx: &mut gpui::App) -> Option<Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>> {
+        cx.fetch_asset::<Decode>(&self.shown)
+    }
+
+    /// Whether GPUI was handed the picture to decode. Only looks; for a build with GPUI's test support.
+    #[cfg(feature = "shots")]
+    pub fn handed(&self, cx: &gpui::App) -> bool {
+        cx.has_asset::<Decode>(&self.shown)
+    }
+}
+
+/// Reads and decodes a checked picture on GPUI's background threads: what GPUI does for a path,
+/// held to the file that was checked.
+pub enum Decode {}
+
+impl gpui::Asset for Decode {
+    type Source = Shown;
+    type Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>;
+
+    fn load(source: Self::Source, cx: &mut gpui::App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move {
+            let image = read_shown(&source).map_err(|why| gpui::ImageCacheError::from(anyhow::Error::new(why)))?;
+            image.to_image_data(renderer).map_err(Into::into)
+        }
+    }
+}
+
+/// Where an open file or folder is, as the system names it: the path of what was opened, with
+/// no link in it, whatever the path it was opened by leads to now. None when the system does
+/// not say.
+fn place(file: &std::fs::File) -> Option<PathBuf> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        rustix::fs::getpath(file).ok().map(|path| PathBuf::from(std::ffi::OsString::from_vec(path.into_bytes())))
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+    }
+}
+
+/// A picture file read once: what it measures, its kind and its bytes. The file is opened one
+/// time and everything is asked of that handle and of the bytes read from it: a regular file of
+/// at most `MAX_FILE`, whose header names a kind the app draws and whose frames together have
+/// at most `most` pixels. A pipe put in its place cannot hold the reader.
+///
+/// `seen` is the file the window checked: another file at the path now is refused, not decoded.
+/// `root` is the folder the opened file must be in. The system names an open file by one of its
+/// names. When that name is outside `root` and the file has several names (hard links), the
+/// path is followed once more: the file is taken when the path still leads into `root` and to
+/// this same file. When the system gives no name, the folder check made before stands alone.
+fn read_checked(path: &Path, seen: Option<Seen>, root: Option<&Path>, most: u64) -> Result<(Measured, ImageFormat, Vec<u8>), Refused> {
+    use rustix::fs::{Mode, OFlags};
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let file: std::fs::File = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK, Mode::empty()).map_err(|_| Refused::Missing)?.into();
+    let meta = file.metadata().map_err(|_| Refused::Missing)?;
+    if !meta.is_file() {
+        return Err(Refused::NotAFile);
+    }
+    if seen.is_some_and(|seen| seen != Seen::of(&meta)) {
+        return Err(Refused::Changed);
+    }
+    if meta.len() > MAX_FILE {
+        return Err(Refused::TooLarge);
+    }
+    if let (Some(root), Some(real)) = (root, place(&file))
+        && !real.starts_with(root)
+    {
+        let same = |at: PathBuf| at.starts_with(root) && std::fs::metadata(&at).is_ok_and(|m| (m.dev(), m.ino()) == (meta.dev(), meta.ino()));
+        if meta.nlink() < 2 || !std::fs::canonicalize(path).is_ok_and(same) {
+            return Err(Refused::Outside);
+        }
+    }
+    // The file can grow after it was measured, so the read is held to the limit too.
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    (&file).take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(|_| Refused::Unreadable)?;
+    let mut cursor = std::io::Cursor::new(&bytes);
+    let (format, w, h) = measure(bytes.len() as u64, &mut cursor, SHOWN_PIXELS.min(most))?;
+    let pixels = (u64::from(w) * u64::from(h)).saturating_mul(frames(format, &mut cursor));
+    if pixels > SHOWN_PIXELS.min(most) {
+        return Err(Refused::TooLarge);
+    }
+    Ok((Measured { size: (w, h), pixels }, format, bytes))
+}
+
+/// The checked picture's file, read once, for GPUI to decode. It may have no more pixels than
+/// were counted against its message.
+fn read_shown(shown: &Shown) -> Result<gpui::Image, Refused> {
+    let (_, format, bytes) = read_checked(&shown.path, Some(shown.seen), shown.root.as_deref(), shown.measured.pixels)?;
+    let kind = match format {
+        ImageFormat::Png => gpui::ImageFormat::Png,
+        ImageFormat::Jpeg => gpui::ImageFormat::Jpeg,
+        ImageFormat::WebP => gpui::ImageFormat::Webp,
+        _ => gpui::ImageFormat::Gif,
+    };
+    Ok(gpui::Image::from_bytes(kind, bytes))
+}
+
+/// A picture a box wrote, read once and checked as it was read: for work off the window's thread.
+pub fn read(path: &Path) -> Result<(Measured, Vec<u8>), Refused> {
+    read_checked(path, None, None, SHOWN_PIXELS).map(|(measured, _, bytes)| (measured, bytes))
+}
+
+/// A path and the folder it is held to: what `Shown` is besides the file.
+type Drawn = (PathBuf, Option<PathBuf>);
+
 thread_local! {
     /// What `check` found for a file as it was then, so a tile drawn every frame reads its
     /// picture's header once.
     static CHECKED: std::cell::RefCell<std::collections::HashMap<PathBuf, (Seen, Result<Measured, Refused>)>> = Default::default();
-    /// Whether a path was inside its folders when `check_in` last followed its links, and when
-    /// that was: a frame asks for every picture it draws, and following the links of the path
-    /// and of every folder each time is work done under the projects' lock.
-    static INSIDE: std::cell::RefCell<std::collections::HashMap<PathBuf, (std::time::Instant, bool)>> = Default::default();
+    /// The folder a path was inside when `picture_in` last followed its links, and when that
+    /// was: a frame asks for every picture it draws, and following the links of the path and of
+    /// every folder each time is work done under the projects' lock. No folder: it was outside.
+    /// A folder the system gave no name for holds the opened file to nothing more.
+    static INSIDE: std::cell::RefCell<std::collections::HashMap<PathBuf, (std::time::Instant, Option<Option<PathBuf>>)>> = Default::default();
+    /// What the window last asked GPUI to draw for each path, and the ones the file has changed
+    /// under since: GPUI still holds what it decoded of those.
+    static DRAWN: std::cell::RefCell<(std::collections::HashMap<Drawn, Shown>, Vec<Shown>)> = Default::default();
 }
 
-/// How long `check_in` trusts what it found about a path's folder.
+/// How long `picture_in` trusts what it found about a path's folder.
 const INSIDE_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Whether the window may decode a picture a box wrote or an agent named, and its size in pixels
 /// when it may: a regular file of at most `MAX_FILE` whose header names a kind the app draws and
 /// whose frames together have at most `SHOWN_PIXELS`. Links are followed, as the decoder follows
-/// them. The file is looked at on every call, so a picture that changed is measured again.
+/// them. Only the file's header is read. The file is looked at on every call, so a picture that
+/// changed is measured again.
 /// A picture the person chose is not held to this: see `Lightbox::own`.
 pub fn check(path: &Path) -> Result<(u32, u32), Refused> {
     measured(path).map(|m| m.size)
@@ -198,6 +345,11 @@ pub fn check(path: &Path) -> Result<(u32, u32), Refused> {
 
 /// `check`, with how many pixels decoding the picture makes.
 pub fn measured(path: &Path) -> Result<Measured, Refused> {
+    looked(path).map(|(_, m)| m)
+}
+
+/// `measured`, with the file it was found for.
+fn looked(path: &Path) -> Result<(Seen, Measured), Refused> {
     use rustix::fs::{Mode, OFlags};
     let meta = std::fs::metadata(path).map_err(|_| Refused::Missing)?;
     if !meta.is_file() {
@@ -208,7 +360,7 @@ pub fn measured(path: &Path) -> Result<Measured, Refused> {
     }
     let seen = Seen::of(&meta);
     if let Some(known) = CHECKED.with_borrow(|held| held.get(path).filter(|k| k.0 == seen).map(|k| k.1)) {
-        return known;
+        return known.map(|m| (seen, m));
     }
     // The file may have been replaced since it was looked at: what was opened is looked at
     // again, and a pipe put in its place cannot hold the window.
@@ -234,34 +386,73 @@ pub fn measured(path: &Path) -> Result<Measured, Refused> {
         }
         held.insert(path.to_path_buf(), (seen, found));
     });
-    found
+    found.map(|m| (seen, m))
+}
+
+/// The picture at a path for the window to draw, held to `root` when one is given. When the
+/// file at the path is not the one last drawn from it, GPUI is told to let go of that one.
+fn shown(path: &Path, root: Option<PathBuf>) -> Result<Picture, Refused> {
+    let (seen, measured) = looked(path)?;
+    let shown = Shown { path: path.to_path_buf(), seen, measured, root };
+    DRAWN.with_borrow_mut(|(drawn, retired)| {
+        let key = (shown.path.clone(), shown.root.clone());
+        if drawn.get(&key) != Some(&shown) {
+            if drawn.len() >= 2048 {
+                drawn.clear();
+            }
+            retired.extend(drawn.insert(key, shown.clone()));
+        }
+    });
+    Ok(Picture { measured, shown })
+}
+
+/// `measured`, with what the window draws: see `Shown`.
+pub fn picture(path: &Path) -> Result<Picture, Refused> {
+    shown(path, None)
+}
+
+/// Lets GPUI drop what it decoded of pictures whose file has changed since. Once a frame. Only
+/// the picture of that path and that file goes: another path with the same bytes keeps its own.
+pub fn drop_retired(cx: &mut gpui::App) {
+    for old in DRAWN.with_borrow_mut(|(_, retired)| std::mem::take(retired)) {
+        cx.remove_asset::<Decode>(&old);
+    }
 }
 
 /// Whether a path is inside one of `roots` by its text and still inside that one once every
-/// symbolic link on the way is followed: what a file link is held to when it is clicked. `roots`
-/// is asked for only when the answer of the last second is not at hand.
-fn inside(path: &Path, roots: impl FnOnce() -> Vec<String>) -> bool {
+/// symbolic link on the way is followed: what a file link is held to when it is clicked. With
+/// it, the folder as the system names an open one, when it does. `roots` is asked for only when
+/// the answer of the last second is not at hand.
+fn inside(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Option<Option<PathBuf>> {
     let now = std::time::Instant::now();
-    if let Some(known) = INSIDE.with_borrow(|held| held.get(path).filter(|k| now.duration_since(k.0) < INSIDE_FOR).map(|k| k.1)) {
+    if let Some(known) = INSIDE.with_borrow(|held| held.get(path).filter(|k| now.duration_since(k.0) < INSIDE_FOR).map(|k| k.1.clone())) {
         return known;
     }
-    let found = roots().iter().filter(|root| !root.is_empty() && path.starts_with(root)).any(|root| crate::markdown::stays_inside(path, Path::new(root)));
+    let roots = roots();
+    let root = roots.iter().filter(|root| !root.is_empty() && path.starts_with(root)).find(|root| crate::markdown::stays_inside(path, Path::new(root)));
+    let found = root.map(|root| std::fs::File::open(root).ok().and_then(|folder| place(&folder)));
     INSIDE.with_borrow_mut(|held| {
         if held.len() >= 2048 {
             held.clear();
         }
-        held.insert(path.to_path_buf(), (now, found));
+        held.insert(path.to_path_buf(), (now, found.clone()));
     });
     found
 }
 
-/// `measured` for a picture an agent named: it must also be inside one of the folders the app
-/// works in, links followed.
+/// `picture` for one an agent named: it must also be inside one of the folders the app works
+/// in, links followed. The file the decoder opens is held to that folder too, not only the
+/// path: a link changed after the folder was looked at leads to a file that is somewhere else,
+/// and that file is not decoded.
+pub fn picture_in(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Result<Picture, Refused> {
+    let Some(root) = inside(path, roots) else { return Err(if path.exists() { Refused::Outside } else { Refused::Missing }) };
+    shown(path, root)
+}
+
+/// `measured` for a picture an agent named, as `picture_in`.
+#[cfg(test)]
 pub fn check_in(path: &Path, roots: impl FnOnce() -> Vec<String>) -> Result<Measured, Refused> {
-    if !inside(path, roots) {
-        return Err(if path.exists() { Refused::Outside } else { Refused::Missing });
-    }
-    measured(path)
+    picture_in(path, roots).map(|p| p.measured)
 }
 
 /// Takes a picture's pixels out of what its message may still show (`MESSAGE_PIXELS` at the
@@ -486,6 +677,131 @@ mod tests {
         std::fs::write(&path, png(20, 10)).unwrap();
         assert_eq!(check(&path), Ok((20, 10)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn solid(w: u32, h: u32, color: [u8; 4]) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba(color)).write_to(&mut bytes, ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_picture_swapped_after_its_check_is_not_what_is_decoded() {
+        let root = scratch("swapped");
+        let path = root.join("shot.png");
+        let (red, blue) = (solid(40, 30, [200, 30, 30, 255]), solid(20, 10, [30, 30, 200, 255]));
+        std::fs::write(&path, &red).unwrap();
+        // The check: the window hands GPUI this, and GPUI reads the file later, off its thread.
+        let checked = picture(&path).unwrap();
+        assert_eq!(checked.measured.size, (40, 30));
+        // Read with nothing changed, the bytes decoded are the file's.
+        let image = read_shown(&checked.shown).unwrap();
+        assert_eq!((image.bytes(), image::load_from_memory(image.bytes()).unwrap().to_rgba8().get_pixel(0, 0).0), (&red[..], [200, 30, 30, 255]));
+        // A box swaps the file before the decoder opens it: another picture, one whose header
+        // claims 3.6 gigapixels, the same bytes as a new file, a link to a file outside. None is
+        // read as the checked picture, and nothing of the swapped file is decoded.
+        for swap in [blue.clone(), claims(60_000, 60_000)] {
+            std::fs::write(&path, &swap).unwrap();
+            assert_eq!(read_shown(&checked.shown).err(), Some(Refused::Changed));
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(root.join("new.png"), &red).unwrap();
+        std::fs::rename(root.join("new.png"), &path).unwrap();
+        assert_eq!(read_shown(&checked.shown).err(), Some(Refused::Changed));
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", &path).unwrap();
+        assert_eq!(read_shown(&checked.shown).err(), Some(Refused::Changed));
+        // The next frame checks what is there now, and asks GPUI for that.
+        assert_eq!(picture(&path).err(), Some(Refused::Unreadable));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &blue).unwrap();
+        let again = picture(&path).unwrap();
+        assert!(again.shown != checked.shown);
+        assert_eq!((again.measured.size, read_shown(&again.shown).unwrap().bytes()), ((20, 10), &blue[..]));
+        // GPUI is told to let go of the picture it replaced, and of no other.
+        assert!(DRAWN.with_borrow(|(_, retired)| retired.contains(&checked.shown) && !retired.contains(&again.shown)));
+        // A picture may not decode to more pixels than were counted for it.
+        let counted = Shown { measured: Measured { size: (20, 10), pixels: 100 }, ..again.shown.clone() };
+        assert_eq!(read_shown(&counted).err(), Some(Refused::TooLarge));
+        // Read for one use, as the comparison does: the bytes measured are the bytes returned.
+        let (measured, bytes) = read(&path).unwrap();
+        assert_eq!((measured.size, &bytes[..]), ((20, 10), &blue[..]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn two_paths_with_the_same_bytes_are_two_pictures() {
+        let root = scratch("siblings");
+        let (before, after) = (root.join("before.png"), root.join("v1.png"));
+        std::fs::write(&before, png(40, 30)).unwrap();
+        std::fs::write(&after, png(40, 30)).unwrap();
+        let (a, b) = (picture(&before).unwrap(), picture(&after).unwrap());
+        assert!(a.shown != b.shown);
+        // One is drawn again: only its own decoded picture is let go.
+        std::fs::write(&after, png(20, 10)).unwrap();
+        let _ = picture(&after).unwrap();
+        assert!(DRAWN.with_borrow(|(_, retired)| retired.contains(&b.shown) && !retired.contains(&a.shown)));
+        // Asked for again unchanged, a picture is the same one to GPUI: nothing is read again.
+        assert!(picture(&before).unwrap().shown == a.shown);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_moved_after_the_folder_was_checked_is_not_decoded() {
+        let root = scratch("moved");
+        let (project, other) = (root.join("project"), root.join("other"));
+        std::fs::create_dir_all(project.join("shots")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(project.join("shots/in.png"), png(8, 8)).unwrap();
+        std::fs::write(other.join("secret.png"), png(9, 9)).unwrap();
+        let link = project.join("shown.png");
+        std::os::unix::fs::symlink(project.join("shots/in.png"), &link).unwrap();
+        let roots = vec![project.to_string_lossy().to_string()];
+        let first = picture_in(&link, || roots.clone()).unwrap();
+        assert_eq!(read_shown(&first.shown).map(|i| i.bytes().len()).ok(), Some(png(8, 8).len()));
+        // Within the second the folder check is trusted for, the link is pointed outside. The
+        // window asks GPUI for the file now at the path, held to the folder: the file that is
+        // opened is somewhere else, and is not decoded.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(other.join("secret.png"), &link).unwrap();
+        let moved = picture_in(&link, || panic!("asked for the folders again")).unwrap();
+        assert_eq!(read_shown(&moved.shown).err(), Some(Refused::Outside));
+        // The same for a folder on the way.
+        let inner = project.join("shots/in.png");
+        let _ = picture_in(&inner, || roots.clone()).unwrap();
+        std::fs::rename(project.join("shots"), project.join("was")).unwrap();
+        std::os::unix::fs::symlink(&other, project.join("shots")).unwrap();
+        std::fs::write(other.join("in.png"), png(9, 9)).unwrap();
+        let moved = picture_in(&inner, || panic!("asked for the folders again")).unwrap();
+        assert_eq!(read_shown(&moved.shown).err(), Some(Refused::Outside));
+        // A file of the project that has another name elsewhere (a hard link) is the project's
+        // own under whichever name the system gives: the path still leads to it, inside.
+        std::fs::write(project.join("linked.png"), png(8, 8)).unwrap();
+        std::fs::hard_link(project.join("linked.png"), other.join("alias.png")).unwrap();
+        let linked = picture_in(&project.join("linked.png"), || roots.clone()).unwrap();
+        assert!(read_shown(&linked.shown).is_ok());
+        // With no folder to hold it to (the system named none), the folder check stands alone.
+        assert!(read_shown(&Shown { root: None, ..linked.shown.clone() }).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Times what a frame asks of the window's thread for a folder of pictures, one after
+    /// another: `COOP_PICTURE_TIMING=<folder> cargo test --locked timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn timing_of_a_first_frame() {
+        let Ok(folder) = std::env::var("COOP_PICTURE_TIMING") else { return };
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&folder).unwrap().filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        let timed = |what: &str, each: &dyn Fn(&Path) -> bool| {
+            let begun = std::time::Instant::now();
+            let passed = paths.iter().filter(|p| each(p)).count();
+            println!("{what}: {} pictures, {passed} pass, {:.1} ms", paths.len(), begun.elapsed().as_secs_f64() * 1000.0);
+        };
+        timed("first frame, check", &|p| check(p).is_ok());
+        timed("first frame, picture", &|p| picture(p).is_ok());
+        timed("second frame, check and picture", &|p| check(p).is_ok() && picture(p).is_ok());
+        timed("off the window's thread, read and hash", &|p| picture(p).is_ok_and(|p| read_shown(&p.shown).is_ok()));
     }
 
     #[test]

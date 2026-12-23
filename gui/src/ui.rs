@@ -1578,9 +1578,9 @@ pub struct Shell {
     pub asks: HashMap<(usize, usize, usize), Vec<bool>>,
     /// The offers of an agent the person has pressed.
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
-    /// The question each `decide` offer was first drawn for, or nothing for one first drawn in a
-    /// message the person has answered since: see `decide_bind`.
-    pub decide_for: RefCell<HashMap<(usize, usize, usize), Option<String>>>,
+    /// What each conversation was when its `decide` offers were last looked for: what was said
+    /// in it and the tasks, as revisions. See `bind_arrived_decides`.
+    pub decides_read: RefCell<HashMap<usize, (u64, Option<u64>)>>,
     /// The follow-up tasks offered in place of reopens coop refused, by the reopen offer.
     pub followups: HashMap<(usize, usize, usize), FollowUp>,
     /// Where each pressed Reopen offer stands while it runs, or why it did not go through.
@@ -2289,7 +2289,7 @@ impl Shell {
             at_work: RefCell::new(Vec::new()),
             asks: HashMap::new(),
             offers_taken: std::collections::HashSet::new(),
-            decide_for: RefCell::new(HashMap::new()),
+            decides_read: RefCell::new(HashMap::new()),
             followups: HashMap::new(),
             reopening: HashMap::new(),
             checks_asked: HashSet::new(),
@@ -7334,7 +7334,7 @@ impl Shell {
         forget_unheld(&live, &mut self.talk_rows.borrow_mut(), |k| *k, None);
         forget_unheld(&live, &mut self.talk_heights.borrow_mut(), |k| k.0, None);
         self.steps_open.borrow_mut().retain(|k| live.contains(&k.0));
-        forget_unheld(&live, &mut self.decide_for.borrow_mut(), |k| k.0, None);
+        forget_unheld(&live, &mut self.decides_read.borrow_mut(), |k| *k, None);
     }
 
     /// Each frame: the open task is read again when its agent said or did something, since the
@@ -9465,18 +9465,19 @@ impl Shell {
     }
 
     /// Whether the window may draw a picture an agent's text names: inside a folder the app works
-    /// in, as `link_stays_inside`, and one `picture::check` passes. The simulation's pictures are
-    /// the app's own, so only their size is checked.
+    /// in, as `link_stays_inside`, and one `picture::check` passes. What comes back holds the bytes
+    /// that were checked, and the tile draws those. The simulation's pictures are the app's own,
+    /// so only their size is checked.
     ///
     /// A frame calls this while it holds the projects' lock, so the folders come from what the
     /// frame noted of them (`note_offers`): the same folders as `link_roots`, without the lock.
     /// Whether the path stays in those folders is asked of the disk at most once a second.
-    pub(crate) fn agent_picture(&self, path: &str) -> Result<crate::picture::Measured, crate::picture::Refused> {
+    pub(crate) fn agent_picture(&self, path: &str) -> Result<crate::picture::Picture, crate::picture::Refused> {
         let file = std::path::Path::new(path);
         if self.mode != Mode::Live {
-            return crate::picture::measured(file);
+            return crate::picture::picture(file);
         }
-        crate::picture::check_in(file, || {
+        crate::picture::picture_in(file, || {
             let mut roots: Vec<String> = self.offer_facts.borrow().paths.keys().cloned().collect();
             roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
             roots
@@ -10082,7 +10083,7 @@ impl Shell {
     }
 
     /// `thumb_or_picture` for a tile drawn in this frame, which keeps its thumbnail decoded.
-    pub fn tile_picture(&self, path: &str, modified: Option<std::time::SystemTime>) -> Option<std::path::PathBuf> {
+    pub fn tile_picture(&self, path: &str, modified: Option<std::time::SystemTime>) -> Option<gpui::ImageSource> {
         if let Some(thumb) = self.thumbs.get(path).filter(|t| t.0 == modified).and_then(|t| t.1.made()) {
             self.drawn_thumbs.borrow_mut().draw(thumb);
         }
@@ -13423,6 +13424,7 @@ impl Render for Shell {
         for thumb in self.drawn_thumbs.get_mut().next_frame() {
             gpui::ImageSource::from(thumb).remove_asset(cx);
         }
+        crate::picture::drop_retired(cx);
         let at = window.bounds();
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
@@ -13568,6 +13570,7 @@ impl Render for Shell {
             self.note_names(w);
             self.note_offers(w);
         }
+        self.bind_arrived_decides();
         self.take_review_answers();
         self.take_first_reads(cx);
         // The loops and forks at work now, by project folder: a console's stop button needs them.
@@ -14416,11 +14419,12 @@ pub fn thumb_or_picture(
     thumbs: &HashMap<String, (Option<std::time::SystemTime>, Thumb)>,
     path: &str,
     modified: Option<std::time::SystemTime>,
-) -> Option<std::path::PathBuf> {
+) -> Option<gpui::ImageSource> {
     match thumbs.get(path).filter(|t| t.0 == modified).map(|t| &t.1) {
-        Some(Thumb::Made(thumb)) => Some(thumb.clone()),
-        // Quick Look made nothing, so the window decodes the file itself: only one it may.
-        Some(Thumb::Failed) => Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok()),
+        Some(Thumb::Made(thumb)) => Some(thumb.clone().into()),
+        // Quick Look made nothing, so the window decodes the file itself: only one it may, and
+        // from the bytes that were checked.
+        Some(Thumb::Failed) => crate::picture::picture(std::path::Path::new(path)).ok().map(|p| p.source()),
         _ => None,
     }
 }
@@ -14940,8 +14944,9 @@ pub enum Decide {
     Current,
     /// It was drawn for a question the task asked before the open one.
     Earlier,
-    /// It was first seen in a message that was not the conversation's newest, so which question
-    /// it was written for is not known.
+    /// It was first seen in a message that was not the conversation's newest, or in a
+    /// conversation read back with no question kept for it, so which question it was written
+    /// for is not known.
     Old,
 }
 

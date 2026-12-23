@@ -3350,10 +3350,18 @@ fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
         Some(Some(Ok(m))) => late.push(m.mask.to_string_lossy().into_owned()),
         _ => {}
     }
+    // The picture of the differences is the app's own file, drawn from its path.
+    let mask = match marks.map(|d| d.result.as_ref()) {
+        Some(Some(Ok(m))) => Some(m.mask.to_string_lossy().into_owned()),
+        _ => None,
+    };
     // A picture the viewer does not decode never loads: its place says why, and the shot shows that.
     late.retain(|p| {
         let path = std::path::Path::new(p);
-        (view.own || picture::check(path).is_ok()) && cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.into())).is_none()
+        if view.own || Some(p.as_str()) == mask.as_deref() {
+            return cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.into())).is_none();
+        }
+        picture::picture(path).is_ok_and(|picture| picture.decoded(cx).is_none())
     });
     late
 }

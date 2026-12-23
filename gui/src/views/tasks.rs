@@ -4406,7 +4406,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                     let size = file.size.map(|b| fmt_bytes(b as f64)).unwrap_or_default();
                     let thumb = if is_image(path) {
                         if small {
-                            Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok())
+                            crate::picture::picture(std::path::Path::new(path)).ok().map(|p| p.source())
                         } else {
                             shell.tile_picture(path, file.modified)
                         }
@@ -4416,7 +4416,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         if let Some(thumb) = &made {
                             shell.drawn_thumbs.borrow_mut().draw(thumb);
                         }
-                        made
+                        made.map(gpui::ImageSource::from)
                     };
                     let (open, show) = (path.clone(), path.clone());
                     let set = Rc::clone(&pictures);
@@ -4498,7 +4498,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
     out
 }
 
-pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, height: f32) -> gpui::Stateful<Div> {
+pub(super) fn screenshot_tile(id: String, source: Option<gpui::ImageSource>, height: f32) -> gpui::Stateful<Div> {
     action(SharedString::from(id))
         .relative()
         .w_full()
@@ -4629,7 +4629,7 @@ pub fn screenshots(
                 tiles.push(Artifact { path: path.into(), modified, size: None });
                 shell.tile_picture(path, modified)
             }
-            None => Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok()),
+            None => crate::picture::picture(std::path::Path::new(path)).ok().map(|p| p.source()),
         };
         let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
         let what = what.map(String::from);
@@ -6247,14 +6247,14 @@ fn rich_view(
                 // app works in, links followed, and small enough to decode: the check a file link
                 // gets when it is clicked, made on every frame because a box can change the file.
                 // Together they stay under the message's budget: each is small on disk and large decoded.
-                let held: Vec<Option<crate::picture::Refused>> = shots
-                    .iter()
-                    .map(|s| crate::picture::within(&mut pixels_left, shell.agent_picture(&s.1)))
-                    .collect();
+                // What is drawn is what was checked: the bytes read for the check, not the path again.
+                let read: Vec<Result<crate::picture::Picture, crate::picture::Refused>> = shots.iter().map(|s| shell.agent_picture(&s.1)).collect();
+                let held: Vec<Option<crate::picture::Refused>> =
+                    read.iter().map(|p| crate::picture::within(&mut pixels_left, p.as_ref().map(|p| p.measured).map_err(|why| *why))).collect();
                 // The viewer gets the ones that are shown, and no other.
                 let files: Vec<String> = shots.iter().zip(&held).filter(|(_, why)| why.is_none()).map(|(s, _)| s.1.clone()).collect();
                 let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_12));
-                for (k, ((caption, file), why)) in shots.iter().zip(&held).enumerate() {
+                for (k, (((caption, file), why), picture)) in shots.iter().zip(&held).zip(&read).enumerate() {
                     let all = files.clone();
                     let at = all.iter().position(|f| f == file).unwrap_or(0);
                     let frame = div().w_full().h(px(112.)).rounded(px(theme::RADIUS_8)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset());
@@ -6270,11 +6270,11 @@ fn rich_view(
                                     this.open_pictures(key.0, all.clone(), at, several, cx)
                                 }))
                             })
-                            .child(match why {
-                                None => frame
+                            .child(match (why, picture) {
+                                (None, Ok(picture)) => frame
                                     .hover(|s| s.border_color(theme::border_hover()))
-                                    .child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)),
-                                Some(why) => frame.child(picture_refused(*why)),
+                                    .child(gpui::img(picture.source()).size_full().object_fit(gpui::ObjectFit::Contain)),
+                                (Some(why), _) | (None, Err(why)) => frame.child(picture_refused(*why)),
                             })
                             .when(!caption.is_empty(), |d| {
                                 d.child(div().type_sm().line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(caption.clone())) // tighter: a caption under a picture
@@ -6307,8 +6307,7 @@ fn rich_view(
                     let mut look = shell.offer_look(key.0, dir, kind, about, taken);
                     // An answer offered for one question of a task does not answer its next one.
                     if kind == "decide" && !taken && look.why_not.is_none() && let Some(question) = &look.question {
-                        let newest = shell.newest_from_agent(key.0, key.1);
-                        look.why_not = shell.decide_bind(offer_key, question, newest).why_not().map(String::from);
+                        look.why_not = shell.decide_bind(offer_key, question).why_not().map(String::from);
                     }
                     // A reopen coop refused offers a follow-up task under it, and once that is filed
                     // the button opens it.
@@ -8664,42 +8663,65 @@ impl Shell {
         OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup, question }
     }
 
-    /// Binds a `decide` offer to the question it answers, the first time a frame draws it, and
-    /// says whether it may answer `question`, the task's open one now (`OfferLook::question`).
-    /// The button's words name only the task, so one left in an old message must not answer a
-    /// question the task asked later.
+    /// Whether a `decide` offer may answer `question`, the task's open one now
+    /// (`OfferLook::question`), binding it to that question when it has none yet and its message
+    /// is still part of the agent's latest answer. The button's words name only the task, so one
+    /// left in an old message must not answer a question the task asked later.
     ///
-    /// An offer is bound only while the person has said nothing after its message (`newest`):
-    /// it is then part of the agent's latest answer, and a question open now is the one it was
-    /// written for. The agent may have written more in the same answer. One first seen further
-    /// back, as an older message of a conversation read back after a restart is, was written for
-    /// a question nobody can name now, and answers nothing.
-    pub fn decide_bind(&self, key: (usize, usize, usize), question: &str, newest: bool) -> Decide {
-        let mut bound = self.decide_for.borrow_mut();
-        match bound.entry(key).or_insert_with(|| newest.then(|| question.to_string())) {
-            Some(drawn_for) if drawn_for == question => Decide::Current,
-            Some(_) => Decide::Earlier,
+    /// The conversation keeps what each offer is bound to, in its own file: see
+    /// `acp::Thread::decide`. An offer first seen further back, after the person wrote again, or
+    /// in a conversation read back from a file that keeps nothing for it, was written for a
+    /// question nobody can name now, and answers nothing.
+    pub fn decide_bind(&self, key: (usize, usize, usize), question: &str) -> Decide {
+        self.decide_at(key, question, true)
+    }
+
+    /// `decide_bind` for a press: it binds nothing, and an offer bound to no question is `Old`.
+    fn decide_bound(&self, key: (usize, usize, usize), question: &str) -> Decide {
+        self.decide_at(key, question, false)
+    }
+
+    fn decide_at(&self, key: (usize, usize, usize), question: &str, bind: bool) -> Decide {
+        let mut threads = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values());
+        match threads.find(|t| t.key() == key.0).and_then(|t| t.decide(key.1, key.2, question, bind)) {
+            Some(true) => Decide::Current,
+            Some(false) => Decide::Earlier,
             None => Decide::Old,
         }
     }
 
-    /// `decide_bind` for a press: it binds nothing, and an offer no frame has bound is `Old`.
-    fn decide_bound(&self, key: (usize, usize, usize), question: &str) -> Decide {
-        match self.decide_for.borrow().get(&key) {
-            Some(Some(drawn_for)) if drawn_for == question => Decide::Current,
-            Some(Some(_)) => Decide::Earlier,
-            _ => Decide::Old,
-        }
-    }
-
-    /// Whether message `at` belongs to the agent's latest answer in the conversation with this
-    /// key: the person has said nothing after it.
-    pub fn newest_from_agent(&self, thread: usize, at: usize) -> bool {
-        let mut threads = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values());
-        threads.find(|t| t.key() == thread).is_some_and(|t| {
+    /// Binds the `decide` offers of every conversation's latest answer to the questions open
+    /// now, as drawing one does: an answer that arrives while its conversation is not on screen,
+    /// or scrolled out of view, has its offers bound before the person writes again. A
+    /// conversation is read again when something was said in it or the tasks changed.
+    pub(crate) fn bind_arrived_decides(&self) {
+        use crate::acp::Item;
+        let tasks = self.offer_facts.borrow().revision;
+        let threads: Vec<_> = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values()).cloned().collect();
+        for t in threads {
+            let mark = (t.rev(), tasks);
+            if self.decides_read.borrow_mut().insert(t.key(), mark) == Some(mark) {
+                continue;
+            }
             let items = t.items();
-            at < items.len() && !items[at + 1..].iter().any(|i| matches!(i, crate::acp::Item::You(_)))
-        })
+            let from = items.iter().rposition(|i| matches!(i, Item::You(_))).map_or(0, |at| at + 1);
+            for (at, item) in items.iter().enumerate().skip(from) {
+                let Item::Agent(text) = item else { continue };
+                if !(text.contains("actions") && text.contains("decide")) {
+                    continue;
+                }
+                // The parts are numbered as `rich_view` numbers them.
+                for (bi, block) in self.blocks((t.key(), at), t.version(at), text, &t.spec.dir).iter().enumerate() {
+                    let crate::markdown::Block::Actions(offers) = block else { continue };
+                    for (k, (_, about)) in offers.iter().enumerate().filter(|(_, offer)| offer.0 == "decide") {
+                        let look = self.offer_look(t.key(), &t.spec.dir, "decide", about, false);
+                        if look.why_not.is_none() && let Some(question) = &look.question {
+                            t.decide(at, bi * 1000 + k, question, true);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The offer's conversation's project has a fork of exactly this name. A preview offer that

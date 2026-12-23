@@ -1299,7 +1299,7 @@ fn compose(
                     let file = p.thumbnail.as_ref()?;
                     shell.drawn_thumbs.borrow_mut().draw(file);
                     let paths = paths.clone();
-                    let picture = super::tasks::screenshot_tile(format!("pr-shot-{}", p.name), Some(file.clone()), 128.)
+                    let picture = super::tasks::screenshot_tile(format!("pr-shot-{}", p.name), Some(file.clone().into()), 128.)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_lightbox(paths.clone(), at, cx)));
                     Some((picture, p.stage.clone().unwrap_or_else(|| p.label.into())))
                 });

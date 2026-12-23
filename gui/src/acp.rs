@@ -511,6 +511,12 @@ pub struct Thread {
     key: usize,
     // Only the current turn can offer a one-click answer to a specific decision.
     decision: Mutex<Option<(usize, String)>>,
+    /// The question each `decide` offer was written for, by its message and its place in it, as
+    /// `question_mark`. Kept in `spec.file`, which no box can write: see `decide`.
+    decides: Mutex<std::collections::HashMap<(usize, usize), String>>,
+    /// The messages read from a file that kept `decides`. An offer among them with no question
+    /// kept was never seen while its message was the newest, and is bound to nothing now.
+    sealed: std::sync::atomic::AtomicUsize,
     state: Mutex<State>,
     session: Mutex<String>,
     wire: Mutex<Option<Wire>>,
@@ -588,6 +594,13 @@ pub struct Thread {
 }
 
 static KEYS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
+/// What a task's open question is kept as beside a `decide` offer: a digest, so the file holds
+/// a short line whatever a box wrote as the question.
+fn question_mark(question: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(question.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
 
 fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -805,6 +818,15 @@ impl Thread {
         });
         let usage = if session.is_empty() { Default::default() } else { usage };
         let items = items.unwrap_or_default();
+        let kept_decides = kept.get("decides").and_then(Value::as_array);
+        let decides: std::collections::HashMap<(usize, usize), String> = kept_decides
+            .into_iter()
+            .flatten()
+            .filter_map(|d| Some(((d.get(0)?.as_u64()? as usize, d.get(1)?.as_u64()? as usize), d.get(2)?.as_str()?.to_string())))
+            .filter(|((at, _), _)| matches!(items.get(*at), Some(Item::Agent(_))))
+            .collect();
+        // A file written before the app kept them seals nothing: its newest answer is bound as it was then.
+        let sealed = if kept_decides.is_some() { items.len() } else { 0 };
         Arc::new(Thread {
             command: Mutex::new(spec.argv.clone()),
             changing_target: AtomicBool::new(false),
@@ -822,6 +844,8 @@ impl Thread {
             items: Mutex::new(Arc::new(items)),
             key: KEYS.fetch_add(1, Ordering::Relaxed),
             decision: Mutex::default(),
+            decides: Mutex::new(decides),
+            sealed: std::sync::atomic::AtomicUsize::new(sealed),
             state: Mutex::new(State::Off),
             session: Mutex::new(session),
             wire: Mutex::new(None),
@@ -989,6 +1013,34 @@ impl Thread {
 
     pub fn answers(&self, key: &str, index: usize) -> bool {
         locked(&self.decision).as_ref().is_some_and(|(sent, question)| question == key && *sent < index)
+    }
+
+    /// Whether the `decide` offer at `part` of message `at` was written for `question`, the
+    /// task's open one now. None when no question is kept for it.
+    ///
+    /// With `bind`, an offer that has none yet is bound to `question` while the person has said
+    /// nothing after its message: it is then part of the agent's latest answer, and a question
+    /// open now is the one it was written for. What is bound stays, and is saved with the
+    /// conversation, so the button still answers that question, and only that one, after the app
+    /// starts again. The file is the app's own, outside every project: a box cannot write it.
+    pub fn decide(self: &Arc<Self>, at: usize, part: usize, question: &str, bind: bool) -> Option<bool> {
+        let mark = question_mark(question);
+        {
+            // The messages are held while an offer is bound, as they are while a failed answer
+            // is cut with its offers: always the messages first, then the offers.
+            let items = locked(&self.items);
+            let mut decides = locked(&self.decides);
+            if let Some(bound) = decides.get(&(at, part)) {
+                return Some(*bound == mark);
+            }
+            let newest = matches!(items.get(at), Some(Item::Agent(_))) && !items[at + 1..].iter().any(|i| matches!(i, Item::You(_)));
+            if !bind || at < self.sealed.load(Ordering::Relaxed) || !newest {
+                return None;
+            }
+            decides.insert((at, part), mark);
+        }
+        self.save();
+        Some(true)
     }
 
     /// What was said, as it is now. Cheap: the list is shared, not copied.
@@ -1221,6 +1273,8 @@ impl Thread {
         }
         // The queue shows the message from here on: the conversation keeps only the failure.
         Arc::make_mut(&mut items).truncate(at);
+        // An answer that is gone takes its offers' questions with it: another may take its place.
+        locked(&self.decides).retain(|key, _| key.0 < at);
         *locked(&self.returned) = Some(Returned { text, why: why.to_string(), retry });
         true
     }
@@ -1307,6 +1361,8 @@ impl Thread {
         fresh.settled.store(said.len(), Ordering::Relaxed);
         *locked(&fresh.items) = said;
         *locked(&fresh.details) = locked(&old.details).clone();
+        *locked(&fresh.decides) = locked(&old.decides).clone();
+        fresh.sealed.store(old.sealed.load(Ordering::Relaxed), Ordering::Relaxed);
         locked(&fresh.session).clear();
         *locked(&fresh.usage) = Default::default();
         *locked(&fresh.handed) = None;
@@ -1467,10 +1523,13 @@ impl Thread {
         // A crash midway through a selector exchange must not resume the changed
         // session under the old launch command.
         let session = if self.changing_target.load(Ordering::Acquire) { String::new() } else { locked(&self.session).clone() };
+        let mut decides: Vec<((usize, usize), String)> = locked(&self.decides).iter().filter(|(key, _)| key.0 < items.len()).map(|(key, mark)| (*key, mark.clone())).collect();
+        decides.sort();
+        let decides: Vec<Value> = decides.into_iter().map(|((at, part), mark)| json!([at, part, mark])).collect();
         let saved = crate::files::replace(
             path,
             &json!({"session": session, "agent": agent_command(&locked(&self.command)),
-                "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items,
+                "brief": self.told.load(Ordering::Relaxed), "usage": usage, "items": items, "decides": decides,
                 "dispatched": dispatch.unwrap_or_else(|| self.dispatched()), "unconfirmed": dispatch.is_some() || self.delivery_uncertain()
             })
             .to_string(),
@@ -2827,6 +2886,63 @@ mod tests {
         // A step of this answer can still get its title or result; the newest item can grow.
         assert_eq!((t.version(3), t.version(4)), (rev, rev));
         assert_ne!(Thread::shown(Vec::new(), State::Off).key(), t.key());
+    }
+
+    #[test]
+    fn a_decide_offer_keeps_its_question_over_a_restart() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-decides-{}", std::process::id()));
+        let file = dir.join("thread.json").to_string_lossy().to_string();
+        let open = || Thread::open(Spec { file: file.clone(), ..Default::default() });
+        // A bound offer is saved on a thread of its own: each step waits for those.
+        let settled = |t: &Thread| {
+            while t.saves.load(Ordering::Acquire) > 0 {
+                std::thread::yield_now();
+            }
+        };
+        let (first, second) = ("1\tKeep the old export columns?", "2\tDelete the customers table?");
+        let t = open();
+        t.push(Item::You("What is open?".into()));
+        t.push(Item::Agent("One question.".into()));
+        // Nothing is kept for an offer nobody bound, and a look alone binds nothing.
+        assert_eq!(t.decide(1, 0, first, false), None);
+        assert_eq!(t.decide(1, 0, first, true), Some(true));
+        // A second offer in the same answer arrives while the conversation is not on screen.
+        assert_eq!(t.decide(1, 1, first, true), Some(true));
+        // Not a message of the agent's, and not a message at all.
+        assert_eq!((t.decide(0, 0, first, true), t.decide(9, 0, first, true)), (None, None));
+        t.push(Item::You("Thanks".into()));
+        t.push(Item::Agent("Another answer, with an offer no frame drew before the next message.".into()));
+        t.push(Item::You("And now?".into()));
+        t.push(Item::Agent("The newest answer.".into()));
+        // First seen after the person wrote again: which question it was for is not known.
+        assert_eq!(t.decide(3, 0, first, true), None);
+        settled(&t);
+        t.keep();
+        // The app starts again. The offer still answers the question it was bound to, in a
+        // message that is no longer the newest, and never the one the task asked later.
+        let back = open();
+        assert_eq!(back.items().len(), 6);
+        assert_eq!((back.decide(1, 0, first, false), back.decide(1, 1, first, true)), (Some(true), Some(true)));
+        assert_eq!((back.decide(1, 0, second, true), back.decide(1, 0, second, false)), (Some(false), Some(false)));
+        // An offer the file keeps no question for stays unbound, the newest answer's too: the
+        // task may have asked its next question while the app was closed.
+        assert_eq!((back.decide(3, 0, second, true), back.decide(5, 0, second, true)), (None, None));
+        // An answer that arrives now is bound as before, and that is kept too.
+        back.push(Item::You("Again".into()));
+        back.push(Item::Agent("A new offer.".into()));
+        assert_eq!(back.decide(7, 0, second, true), Some(true));
+        settled(&back);
+        let again = open();
+        assert_eq!((again.decide(7, 0, second, false), again.decide(7, 0, first, false), again.decide(1, 0, first, false)), (Some(true), Some(false), Some(true)));
+        // The file holds a digest, not the question a box wrote.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("\"decides\":[[1,0,\"") && !text.contains("export columns"), "{text}");
+        // A file written before the app kept them: its newest answer is bound when it is drawn, as it was.
+        std::fs::write(&file, json!({"items": [{"kind": "you", "text": "a"}, {"kind": "agent", "text": "b"}, {"kind": "you", "text": "c"}, {"kind": "agent", "text": "d"}]}).to_string()).unwrap();
+        let old = open();
+        assert_eq!((old.decide(1, 0, first, true), old.decide(3, 0, first, true)), (None, Some(true)));
+        settled(&old);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
