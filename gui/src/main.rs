@@ -1909,6 +1909,14 @@ fn main() {
                                     t.push(acp::Item::You("What is stuck?".into()));
                                     t.push(acp::Item::Tool("tasks_list".into()));
                                     t.push(acp::Item::Agent("Two tasks wait for your answer, and the csv-export fork failed its checks.".into()));
+                                    // "agent=held": three messages wait in a queue that paused with coop's notice.
+                                    if how == "held" {
+                                        let to = queue::To::Agent("atlas-api".into());
+                                        for text in ["How are you?", "hi", "And the changelog?"] {
+                                            shell.queues.add(to.clone(), queue::Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() });
+                                        }
+                                        shell.queues.pause(&to, "The agent restarted — send your message again.");
+                                    }
                                     // "agent=huge": a conversation of 2,000 messages and steps, drawn at its end.
                                     if how == "huge" {
                                         for n in 1..=500 {

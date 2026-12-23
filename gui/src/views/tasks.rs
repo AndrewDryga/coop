@@ -5365,7 +5365,12 @@ fn queued_tags(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
 fn paused_says(count: usize, why: &str) -> String {
     match why.strip_prefix("Queued ") {
         Some(when) => format!("{count} {} queued {when}", if count == 1 { "message" } else { "messages" }),
-        None => why.to_string(),
+        // coop's own notice ends with what to do, for editors with no queue. Here the button
+        // beside the sentence does it.
+        None => match why.split_once(" — ") {
+            Some((what, _)) => format!("{}.", what.trim_end_matches('.')),
+            None => why.to_string(),
+        },
     }
 }
 
@@ -5462,10 +5467,15 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let resume = to.clone();
         let project = matches!(&to, crate::queue::To::Agent(_));
         let tone = if paused.is_some() { theme::amber() } else { theme::muted() };
+        // Its own band over the messages: a rule under it, and a faint amber ground when it warns.
         div()
             .pl(px(theme::SPACE_12))
             .pr(px(theme::SPACE_6))
-            .pt(px(theme::SPACE_4))
+            .py(px(theme::SPACE_4))
+            .rounded_t(px(theme::RADIUS_10))
+            .border_b_1()
+            .border_color(theme::rule())
+            .when(paused.is_some(), |d| d.bg(alpha(theme::amber(), 0.06)))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
@@ -7505,6 +7515,9 @@ pub fn said(
                 ),
             )
         }
+        // Messages wait in this conversation's queue: its header says why and sends them again,
+        // which starts the agent. A second box here would say the same.
+        State::Failed(why) if matches!(failure_fix(&why), FailureFix::Restart) && shell.waits_for(thread) => out,
         State::Failed(why) => {
             let fix = failure_fix(&why);
             let (label, then) = match fix {

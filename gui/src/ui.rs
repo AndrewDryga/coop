@@ -8087,6 +8087,15 @@ impl Shell {
         }
     }
 
+    /// Whether messages wait in the queue of this conversation.
+    pub fn waits_for(&self, thread: &Arc<crate::acp::Thread>) -> bool {
+        use crate::queue::To;
+        let agent = self.project_threads.iter().find(|(_, t)| Arc::ptr_eq(t, thread)).map(|(p, _)| To::Agent(p.clone()));
+        let task = || self.threads.iter().find(|(_, t)| Arc::ptr_eq(t, thread)).map(|((p, id), _)| To::Task(p.clone(), id.clone()));
+        let fork = || self.fork_threads.iter().find(|(_, t)| Arc::ptr_eq(t, thread)).map(|((p, f), _)| To::Fork(p.clone(), f.clone()));
+        agent.or_else(task).or_else(fork).is_some_and(|to| self.queues.line(&to).is_some_and(|l| !l.items.is_empty()))
+    }
+
     /// Every open conversation with the line its messages queue in.
     fn talks(&self) -> Vec<(crate::queue::To, Arc<crate::acp::Thread>)> {
         use crate::queue::To;
