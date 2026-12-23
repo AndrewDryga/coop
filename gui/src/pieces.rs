@@ -63,6 +63,35 @@ impl Tone {
 pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
     let (glyph, color) = tone.look();
     let detail: SharedString = detail.into();
+    let title: SharedString = title.into();
+    // A failure says its cause in plain words. What a program printed stays one press away.
+    let (detail, raw) = match tone {
+        Tone::Fail => {
+            let (says, raw) = plain_error(&detail);
+            (SharedString::from(says), raw)
+        }
+        _ => (detail, None),
+    };
+    let copy = raw.map(|raw| {
+        let mut hash = DefaultHasher::new();
+        (title.as_ref(), raw.as_str()).hash(&mut hash);
+        let key = hash.finish();
+        let copied = COPIED.with(|c| c.get().is_some_and(|(k, at)| k == key && at.elapsed() < COPIED_FOR));
+        div().flex().child(
+            crate::controls::quiet_link(("notice-details", key), if copied { "Copied" } else { "Copy details" }, ButtonSize::SMALL)
+                .tipped("Copies what the failed program printed, to paste into a report or to an agent.")
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(raw.clone()));
+                    COPIED.with(|c| c.set(Some((key, std::time::Instant::now()))));
+                    cx.refresh_windows();
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(COPIED_FOR).await;
+                        let _ = cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+                }),
+        )
+    });
     div()
         .flex_none()
         .px(px(theme::SPACE_12))
@@ -88,12 +117,109 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
                         .type_base()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text())
-                        .child(title.into()),
+                        .child(title),
                 )
                 .when(!detail.is_empty(), |d| {
                     d.child(div().type_base().text_color(theme::body()).child(detail))
-                }),
+                })
+                .children(copy),
         )
+}
+
+/// How long "Copy details" reads "Copied" after a press.
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+thread_local! {
+    /// The notice whose details were copied last, and when.
+    static COPIED: std::cell::Cell<Option<(u64, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Causes a person can act on, by a phrase the failed program prints.
+const KNOWN_ERRORS: &[(&str, &str)] = &[
+    ("cannot run gpg", "Git could not run gpg to sign the commit. Install GnuPG, or change the signing setting in Git."),
+    ("gpg failed to sign", "gpg could not sign the commit. Check that the signing key in Git’s settings exists and is unlocked."),
+    ("Invalid PNG signature", "The picture file is damaged and cannot be shown."),
+    ("Format error decoding", "The picture file is damaged and cannot be shown."),
+    ("Could not resolve host", "The address could not be reached. Check the network connection."),
+    ("Permission denied (publickey)", "The remote refused this Mac’s SSH key."),
+    ("index.lock", "Another Git command is running in this folder. Try again when it ends."),
+];
+
+/// Where the words of a program start inside an error co:op put its own words before.
+const RAW_MARKS: &[&str] = &["error: ", "fatal: ", "Error: ", "exit status ", "panic: ", "stderr: ", "warning: "];
+
+/// What a failure says in the app, and the full text when that holds more than the app shows.
+/// The app never shows a crash trace, a program's raw lines or more than two sentences.
+pub fn plain_error(raw: &str) -> (String, Option<String>) {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return (String::new(), None);
+    }
+    let full = || Some(raw.to_owned());
+    if ["panic:", "SIGSEGV", "goroutine ", "stack backtrace"].iter().any(|m| raw.contains(m)) {
+        return ("A co:op program stopped unexpectedly. Try again.".into(), full());
+    }
+    if let Some((_, says)) = KNOWN_ERRORS.iter().find(|(needle, _)| raw.contains(needle)) {
+        return ((*says).into(), full());
+    }
+    let first = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+    let cut = RAW_MARKS.iter().filter_map(|m| first.find(m)).min();
+    let mut says = match cut {
+        // co:op's own words come first: keep them, and drop what the program added.
+        Some(at) if first[..at].trim_end_matches([' ', ':']).chars().count() >= 12 => first[..at].trim_end_matches([' ', ':']).to_owned(),
+        // Only the program spoke: its first line without the prefix.
+        Some(at) => RAW_MARKS.iter().find_map(|m| first[at..].strip_prefix(m)).unwrap_or(first).trim().to_owned(),
+        None => first.to_owned(),
+    };
+    let long = says.chars().count() > 220;
+    if long {
+        says = says.chars().take(200).collect::<String>().trim_end().to_owned() + "…";
+    }
+    if let Some(c) = says.chars().next().filter(|c| c.is_lowercase()) {
+        says = c.to_uppercase().collect::<String>() + &says[c.len_utf8()..];
+    }
+    if !says.ends_with(['.', '…', '?', '!']) {
+        says.push('.');
+    }
+    let more = long || cut.is_some() || raw.lines().filter(|l| !l.trim().is_empty()).count() > 1;
+    (says, if more { full() } else { None })
+}
+
+#[cfg(test)]
+mod plain_error_tests {
+    use super::plain_error;
+
+    #[test]
+    fn a_crash_trace_is_never_shown() {
+        let (says, raw) = plain_error("panic: runtime error: invalid memory address or nil pointer dereference. [signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x1050a95d8]");
+        assert_eq!(says, "A co:op program stopped unexpectedly. Try again.");
+        assert!(raw.is_some_and(|r| r.contains("SIGSEGV")));
+    }
+
+    #[test]
+    fn a_known_cause_is_said_in_plain_words() {
+        let (says, raw) = plain_error("Could not sign the commit. Check this Mac’s Git name, email and signing key.: error: cannot run gpg: No such file or directory\nerror: gpg failed to sign the data");
+        assert!(says.starts_with("Git could not run gpg"), "{says}");
+        assert!(raw.is_some());
+        assert_eq!(plain_error("v1.png: Format error decoding Png: Invalid PNG signature.").0, "The picture file is damaged and cannot be shown.");
+    }
+
+    #[test]
+    fn the_app_words_stay_and_the_program_lines_go_behind_copy() {
+        let (says, raw) = plain_error("Could not read the branch list: fatal: not a git repository (or any of the parent directories): .git");
+        assert_eq!(says, "Could not read the branch list.");
+        assert!(raw.is_some());
+        let (says, raw) = plain_error("fatal: unable to access the remote\nhint: try again");
+        assert_eq!(says, "Unable to access the remote.");
+        assert!(raw.is_some());
+    }
+
+    #[test]
+    fn a_plain_sentence_is_left_as_it_is() {
+        assert_eq!(plain_error("The fork branch changed."), ("The fork branch changed.".to_owned(), None));
+        assert_eq!(plain_error("  "), (String::new(), None));
+        assert_eq!(plain_error("select files for the commit message"), ("Select files for the commit message.".to_owned(), None));
+    }
 }
 
 /// The narrowest a confirm card's words get before its buttons move under them.

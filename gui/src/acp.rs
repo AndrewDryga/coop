@@ -2148,16 +2148,14 @@ impl Thread {
                     }
                     let (before, after) = (locked(&self.before).take(), checkout(&self.spec.dir));
                     if let (Some(before), Some(after)) = (before, after) {
-                        let files = changed(&before, &after);
+                        // co:op's own working state (the task queue, attachments) is not the person's work.
+                        let files: Vec<String> =
+                            changed(&before, &after).into_iter().filter(|f| !f.starts_with(".agent/tasks/") && !f.starts_with(".agent/tmp/")).collect();
                         if !files.is_empty() {
                             let shown = files.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
                             let more = if files.len() > 6 { format!(" and {} more", files.len() - 6) } else { String::new() };
-                            // Work the person asked for is listed plainly; anything else is a warning.
-                            self.push(if self.works.load(Ordering::Relaxed) {
-                                Item::Coop(format!("Changed in the project folder: {shown}{more}"))
-                            } else {
-                                Item::Note(format!("Changed in the project folder during this answer: {shown}{more}"))
-                            });
+                            // A fact about the answer, not a warning: the Review page shows the changes.
+                            self.push(Item::Coop(format!("Changed in the project folder: {shown}{more}")));
                         }
                     }
                     tools.clear();

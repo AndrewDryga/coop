@@ -6239,7 +6239,7 @@ impl Shell {
                 theme::muted(),
             ),
             Some(130) => status("Stopped", theme::muted()),
-            Some(code) => status(format!("Failed with exit status {code}"), theme::danger()),
+            Some(_) => status("Failed", theme::danger()),
         };
         let output = div()
             .id("console-output")

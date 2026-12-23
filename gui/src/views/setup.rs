@@ -239,9 +239,9 @@ fn ran(at: Option<std::time::Instant>) -> String {
 /// and a second within 6 s stops it. `n` keeps the ids of the lines apart.
 fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let armed = shell.delete_waits(&Shell::setup_stop_key(image));
-    button(("setup-stop-build", n), if armed { "Press again to stop" } else { "Stop the build" }, false)
+    if armed { danger_button(("setup-stop-build", n), "Stop the build") } else { button(("setup-stop-build", n), "Stop the build", false) }
         .tipped(if armed {
-            "Ends the build now. Steps it finished are kept for the next build."
+            "Press again to end the build now. Steps it finished are kept for the next build."
         } else {
             "Ends the build. The first press asks, a second one stops it."
         })
@@ -2031,8 +2031,8 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .child(div().min_w_0().type_sm().text_color(theme::muted()).when(!line.is_empty(), |d| d.font_family(MONO)).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
             )
             .child(
-                button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
-                    .tipped(if armed { "Ends the clone now and removes the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." })
+                if armed { danger_button("clone-stop", "Stop") } else { button("clone-stop", "Stop", false) }
+                    .tipped(if armed { "Press again to end the clone now and remove the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." })
                     .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx))),
             )
     });

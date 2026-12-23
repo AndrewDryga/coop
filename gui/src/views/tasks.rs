@@ -2213,7 +2213,7 @@ fn card(
                     .items_start()
                     .gap(px(theme::SPACE_6))
                     .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(name, theme::ICON_SM, theme::attention())))
-                    .child(div().flex_1().min_w_0().child(text))
+                    .child(div().flex_1().min_w_0().line_clamp(2).child(text))
             };
             d.child(
                 div()
@@ -2232,7 +2232,11 @@ fn card(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::attention())
                     .when(t.needs_answer, |d| d.child(line(Glyph::Asks, "Needs your answer".into())))
-                    .when_some(stuck.clone(), |d, why| d.child(line(Glyph::Warning, why))),
+                    // A card says what the task needs in a few words. The reason an agent wrote is in the task.
+                    .when_some(stuck.clone(), |d, why| {
+                        let short = if t.more.needs_host.is_some() { why.split(" · ").next().unwrap_or(&why).to_string() } else { why };
+                        d.child(line(Glyph::Warning, short))
+                    }),
             )
         })
         // An agent is to describe it, and has not started or has stopped short of that.
@@ -5573,7 +5577,9 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         };
         let resume = to.clone();
         let project = matches!(&to, crate::queue::To::Agent(_));
-        let tone = if paused.is_some() { theme::amber() } else { theme::muted() };
+        // A stop the person pressed is no warning: the queue waits, in the plain colour.
+        let warns = paused.as_deref().is_some_and(|why| why != crate::ui::STOPPED);
+        let tone = if warns { theme::amber() } else { theme::muted() };
         // Its own band over the messages: a rule under it, and a faint amber ground when it warns.
         div()
             .pl(px(theme::SPACE_12))
@@ -5582,13 +5588,13 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .rounded_t(px(theme::RADIUS_10))
             .border_b_1()
             .border_color(theme::rule())
-            .when(paused.is_some(), |d| d.bg(alpha(theme::amber(), 0.06)))
+            .when(warns, |d| d.bg(alpha(theme::amber(), 0.06)))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
             .type_sm()
             .text_color(tone)
-            .when(paused.is_some(), |d| d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber()))))
+            .when(warns, |d| d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber()))))
             .child(div().flex_1().min_w_0().truncate().child(says))
             .when(paused.is_some() && line.editing.is_none(), |d| {
                 d.child(
@@ -6329,42 +6335,34 @@ fn rich_view(
                         && shell.answers_taken.iter().any(|(thread, message)| *thread == key.0 && *message >= key.1);
                     let armed = shell.delete_waits(&Shell::offer_arm(offer_key));
                     let label = match (kind.as_str(), taken) {
-                        ("answer", false) if closed => format!("Not chosen: {about_s}"),
-                        ("answer", false) => format!("Answer the decision: {about_s}"),
+                        ("answer", false) => format!("Answer: {about_s}"),
                         ("answer", true) => format!("Answered: {about_s}"),
                         ("run", false) => format!("Run {about_s} in a fork"),
                         ("run", true) => format!("Started {about_s}"),
                         ("queue", false) => of.map(|p| format!("Start {p}’s queue")).unwrap_or_else(|| "Start the queue".to_string()),
                         ("queue", true) => "Started the queue".to_string(),
-                        ("stop-queue", false) if armed => "Press again to stop the queue".to_string(),
-                        ("stop-queue", false) => of
-                            .map(|p| format!("Stop {p}’s queue after its task"))
-                            .unwrap_or_else(|| "Stop the queue after its task".to_string()),
+                        ("stop-queue", false) => of.map(|p| format!("Stop {p}’s queue")).unwrap_or_else(|| "Stop the queue".to_string()),
                         ("stop-queue", true) => "Asked the queue to stop".to_string(),
-                        ("approve", _) => of
-                            .map(|p| format!("Review {p}’s approval request"))
-                            .unwrap_or_else(|| "Review the approval request".to_string()),
-                        ("review", _) => format!("Open the review of {about_s}"),
-                        ("screens", _) => format!("Show the screenshots of {about_s}"),
-                        ("preview", _) => format!("Start preview of fork {about_s}"),
+                        ("approve", _) => of.map(|p| format!("Review {p}’s approval")).unwrap_or_else(|| "Review the approval".to_string()),
+                        ("review", _) => format!("Review {about_s}"),
+                        ("screens", _) => format!("Screenshots of {about_s}"),
+                        ("preview", _) => format!("Preview {about_s}"),
                         ("undo", _) => format!("Undo commit {about_s}…"),
                         ("push", _) => {
-                            of.map(|p| format!("Sign and push {p}’s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string())
+                            of.map(|p| format!("Push {p}…")).unwrap_or_else(|| "Push…".to_string())
                         }
                         ("merge", _) => format!("Merge {about_s}…"),
-                        ("stop", false) if armed => format!("Press again to stop fork {about_s}"),
-                        ("stop", false) => format!("Stop the loop of fork {about_s}"),
-                        ("stop", true) => format!("Stopped fork {about_s}"),
-                        ("stop-box", false) if armed => format!("Press again to stop box {about_s}"),
-                        ("stop-box", false) => format!("Stop box {about_s}"),
-                        ("stop-box", true) => format!("Stopped box {about_s}"),
+                        ("stop", false) => format!("Stop {about_s}"),
+                        ("stop", true) => format!("Stopped {about_s}"),
+                        ("stop-box", false) => format!("Stop {about_s}"),
+                        ("stop-box", true) => format!("Stopped {about_s}"),
                         ("group", false) => format!("Run {about_s}"),
                         ("group", true) => format!("Started {about_s}"),
                         ("reopen", false) if look.followup => format!("File a follow-up task: {about_s}"),
                         ("reopen", false) => format!("Reopen {about_s}"),
                         ("reopen", true) => format!("Reopened {about_s}"),
-                        ("rework", false) => format!("Rework fork {about_s}"),
-                        ("rework", true) => format!("Sent to fork {about_s}"),
+                        ("rework", false) => format!("Rework {about_s}"),
+                        ("rework", true) => format!("Sent to {about_s}"),
                         ("promote", false) => format!("Move {about_s} to Todo"),
                         ("promote", true) => format!("Moved {about_s} to Todo"),
                         ("handoff", false) => format!("Hand off to {about_s}…"),
@@ -6381,7 +6379,6 @@ fn rich_view(
                     let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
                     let refused = held.then(|| "co:op cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
-                    let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
                         "reopen" if look.followup => Glyph::Add,
                         "run" | "queue" | "group" => Glyph::Start,
@@ -6402,48 +6399,69 @@ fn rich_view(
                     // shows: wrapped, and past a few lines cut with "…" and whole on hover.
                     let titled = kind == "task";
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
-                    let button = action_if(("offer", uid + k), live)
-                        .max_w_full()
-                        .min_h(px(30.))
-                        .py(px(theme::SPACE_4))
-                        .px(px(theme::SPACE_12))
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_6))
-                        .rounded(px(theme::RADIUS_8))
-                        .border_1()
-                        .type_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .when(taken, |d| {
-                            d.border_color(theme::ring()).text_color(theme::muted()).child(icon(Glyph::Ticked, theme::ICON_XS, theme::success()))
-                        })
-                        .when(closed, |d| d.border_color(theme::ring()).text_color(theme::faint()))
-                        .when_some(missing, |d, why| {
-                            d.border_color(theme::ring())
-                                .text_color(theme::faint())
-                                .child(icon(glyph, theme::ICON_SM, theme::faint()))
-                                .tipped(why)
-                        })
-                        .when(live && armed, |d| {
-                            d.border_color(alpha(theme::danger(), 0.6))
-                                .bg(alpha(theme::danger(), 0.10))
-                                .text_color(theme::text())
-                                .child(icon(glyph, theme::ICON_SM, theme::danger()))
-                        })
-                        .when(live && !armed && opens, |d| {
-                            d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
-                        })
-                        .when(live && !armed && !opens, |d| {
-                            d.border_color(theme::tint_border(theme::attention()))
-                                .text_color(theme::text())
-                                .hover(|s| s.bg(theme::tint_chip(theme::attention())))
-                                .child(icon(glyph, theme::ICON_SM, theme::attention()))
-                        })
-                        .when(live && look.followup, |d| {
-                            d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
-                        })
-                        .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
-                        .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) });
+                    // Another answer was pressed: this one is over and says nothing more.
+                    if closed {
+                        continue;
+                    }
+                    // What already happened, or cannot happen, is a line of text: only what can be
+                    // pressed looks like a button.
+                    let button = if taken || missing.is_some() {
+                        let why = missing.clone();
+                        action_if(("offer", uid + k), false)
+                            .max_w_full()
+                            .min_h(px(22.))
+                            .flex()
+                            .items_start()
+                            .gap(px(theme::SPACE_6))
+                            .type_sm()
+                            .text_color(theme::muted())
+                            .cursor_default()
+                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(if taken {
+                                icon(Glyph::Ticked, theme::ICON_XS, theme::success())
+                            } else {
+                                icon(glyph, theme::ICON_XS, theme::faint())
+                            }))
+                            .child(div().min_w_0().clamped(TITLE_LINES, match why {
+                                Some(why) => format!("{label} · {why}"),
+                                None => label,
+                            }))
+                    } else {
+                        action_if(("offer", uid + k), true)
+                            .max_w_full()
+                            .min_h(px(30.))
+                            .py(px(theme::SPACE_4))
+                            .px(px(theme::SPACE_12))
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_6))
+                            .rounded(px(theme::RADIUS_8))
+                            .border_1()
+                            .type_base()
+                            .font_weight(FontWeight::MEDIUM)
+                            // A second press stops it: the same words in red, so the button keeps its place and width.
+                            .when(armed, |d| {
+                                d.border_color(alpha(theme::danger(), 0.6))
+                                    .bg(alpha(theme::danger(), 0.10))
+                                    .text_color(theme::text())
+                                    .child(icon(glyph, theme::ICON_SM, theme::danger()))
+                                    .tipped("Press again to stop it")
+                            })
+                            .when(!armed && opens, |d| {
+                                d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
+                            })
+                            .when(!armed && !opens, |d| {
+                                d.border_color(theme::tint_border(theme::attention()))
+                                    .text_color(theme::text())
+                                    .hover(|s| s.bg(theme::tint_chip(theme::attention())))
+                                    .child(icon(glyph, theme::ICON_SM, theme::attention()))
+                            })
+                            .when(look.followup, |d| {
+                                d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
+                            })
+                            .when(kind == "stop-queue" && !armed, |d| d.tipped("The queue stops after the task it is on."))
+                            .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
+                            .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) })
+                    };
                     // The thing it is about is at work: the button is its state, and opens or stops it.
                     let button = match look.now.clone() {
                         Some((words, press, tells)) => {
@@ -7663,8 +7681,10 @@ pub fn said(
             },
         ))));
     }
-    if thread.spec.project_agent && thread.delivery_uncertain() && !busy {
-        out = out.child(notice(Tone::Warn, "The app closed while your last message was being sent", "The agent may not have it. Read its last reply before you send the message again."));
+    // One event gets one notice: when the agent also stopped, its notice says both and has the button.
+    let unsent = thread.spec.project_agent && thread.delivery_uncertain() && !busy;
+    if unsent && !matches!(state, State::Failed(_)) {
+        out = out.child(notice(Tone::Warn, UNSENT_TITLE, "The agent may not have it. Read its last reply before you send the message again."));
     }
     match state {
         State::Preparing | State::Starting => {
@@ -7747,11 +7767,17 @@ pub fn said(
                 cx.notify();
             }));
             let said = format!("{}. {then}", why.trim_end().trim_end_matches('.'));
-            out.child(notice(Tone::Fail, "The agent stopped", said).child(press))
+            if unsent && fix == FailureFix::Restart {
+                return out.child(notice(Tone::Warn, UNSENT_TITLE, "The agent may not have it. Start the agent again, then read its last reply before you send the message again.").items_center().child(press));
+            }
+            out.child(notice(Tone::Fail, "The agent stopped", said).items_center().child(press))
         }
         State::Off | State::Waiting => out,
     }
 }
+
+/// The title of the one notice about a message the app may not have delivered.
+const UNSENT_TITLE: &str = "The app closed while your last message was being sent";
 
 /// What fixes the cause of an agent that stopped: a sign-in, or starting it again.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8504,9 +8530,9 @@ impl Shell {
                 match (taken, looping) {
                     (true, true) => {
                         now = Some((
-                            of("The queue stops after its task. Stop it now"),
+                            of("Stop the queue now"),
                             OfferPress::StopNow(project.clone()),
-                            "Stops the loop at once. The task it is on stays in progress.",
+                            "The queue stops after its task. This stops it at once, and the task it is on stays in progress.",
                         ))
                     }
                     (true, false) => now = Some((of("The queue is stopped"), OfferPress::None, "")),
@@ -8652,10 +8678,11 @@ impl Shell {
                         } else {
                             agent.clone()
                         };
-                        (format!("{}{}", &id[..id.len().min(8)], if who.is_empty() { String::new() } else { format!(" · {who}") }), None)
+                        // A person knows a box by who runs in it. The id is shown only when nothing else names it.
+                        (if who == "this agent" { who } else if who.is_empty() { format!("box {}", &id[..id.len().min(8)]) } else { format!("{who}’s box") }, None)
                     }
-                    [] => (name.chars().take(8).collect(), (!taken).then(|| "No running box has this id.".to_string())),
-                    _ => (name.chars().take(8).collect(), Some("More than one running box starts with this id.".to_string())),
+                    [] => ("the box".to_string(), (!taken).then(|| "That box is not running.".to_string())),
+                    _ => (format!("box {}", name.chars().take(8).collect::<String>()), Some("More than one running box starts with this id.".to_string())),
                 }
             }
             _ => (about.to_string(), None),

@@ -182,9 +182,10 @@ pub fn stop_button(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
     let armed = shell.delete_waits(&stop_key(project, fork));
     let named = what(project, fork);
     let (project, fork) = (project.to_string(), fork.map(String::from));
-    ButtonSize::REGULAR.button("preview-stop", if armed { "Press again to stop" } else { "Stop preview" }, false)
+    // A second press stops it: the same words in red, so the button keeps its width.
+    if armed { ButtonSize::REGULAR.danger("preview-stop", "Stop preview") } else { ButtonSize::REGULAR.button("preview-stop", "Stop preview", false) }
         .track_scroll(&shell.scroll("preview-stop").handle)
-        .tipped(format!("Stops {named}’s dev server. Press twice."))
+        .tipped(if armed { "Press again to stop it".to_string() } else { format!("Stops {named}’s dev server. Press twice.") })
         .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, fork.as_deref(), cx)))
 }
 

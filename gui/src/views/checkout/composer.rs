@@ -93,7 +93,7 @@ impl Shell {
                             field.update(cx, |f, cx| f.set_text(&text, cx));
                             r.generated = Some(text);
                         }
-                        Err(e) => r.error = Some(format!("{e:#}")),
+                        Err(e) => r.error = Some((super::Failed::Draft, format!("{e:#}"))),
                     }
                 }
                 cx.notify();

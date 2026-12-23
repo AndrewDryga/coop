@@ -1846,7 +1846,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             // A second press stops it, as stopping any agent at work does.
             let armed = shell.delete_waits("auto-review-stop");
             let stop = if armed {
-                danger_button("auto-review-stop", "Press again to stop").on_click(cx.listener(|this, _, _, cx| {
+                danger_button("auto-review-stop", "Stop review").tipped("Press again to stop the review").on_click(cx.listener(|this, _, _, cx| {
                     this.delete_armed = None;
                     this.stop_auto_review(cx);
                 }))
@@ -2740,6 +2740,12 @@ pub const CONFIRM_BELOW: &str = "Confirm below or press Escape";
 
 const FORK_EDITS: &str = "Save the edits you want to merge.";
 
+/// A review's warnings a person should look at. That the project has no checks is a setting, not
+/// a warning about this fork: the Checks tab says it once, on its own row.
+fn flagged(r: &ForkReview) -> impl Iterator<Item = &(String, String)> {
+    r.warnings.iter().filter(|w| !w.0.contains("No project checks"))
+}
+
 /// What stops a merge coop refused for the project folder's uncommitted edits: the title names how
 /// many files, the detail names them and what to do. A loop at work there is its own reason.
 fn refusal_words(project: &str, files: &[String], looping: bool) -> (String, String) {
@@ -2844,8 +2850,7 @@ fn checks_tab(
     };
     let (rebase, rebase_says) = rebase_step(f, last, &read, conflicted, refused, into);
     let conflict = f.state == "conflict";
-    let flagged: Vec<&(String, String)> =
-        review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
+    let flagged: Vec<&(String, String)> = review.map(|r| flagged(r).collect()).unwrap_or_default();
     let (flag_state, flag_says) = match (review, flagged.len()) {
         (None, _) => (StepState::NotRun, "Reading the fork…".to_string()),
         (_, 0) => (StepState::Passed, "Nothing risky found.".to_string()),
@@ -2975,6 +2980,8 @@ fn checks_tab(
         Some(when) => format!("{rebase_says} {when}"),
         None => rebase_says,
     };
+    // Results older than the fork are not a pass: the first row takes the mark its amber line has.
+    let rebase = if changed_since && rebase == StepState::Passed { StepState::Attention } else { rebase };
     // The button sits in the checks' own row, or in the first row of a project with no check.
     let in_row = |b: Stateful<Div>| b.h(px(26.)).flex_none();
     let mut steps = panel().mx(px(theme::SPACE_20)).flex_none().flex().flex_col().overflow_hidden().child(row(
@@ -3003,10 +3010,10 @@ fn checks_tab(
         steps = steps.child(
             row(
                 "gate".into(),
-                StepState::Attention,
+                StepState::NotRun,
                 "Project checks".into(),
                 None,
-                "The project has no checks, so a merge runs none.".into(),
+                "None are set up, so a merge runs none.".into(),
                 None,
                 false,
             )
@@ -4300,7 +4307,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let edits = shell.fork_edits();
     let show_local = shell.mode == Mode::Live && (dirty || edits.is_some() || count == Some(Err(())));
     let ran = run_read(shell, &project.name, f);
-    let check_mark = checks_mark(ran.as_ref(), f, &head, dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()));
+    let check_mark = checks_mark(ran.as_ref(), f, &head, dirty || review.as_ref().is_some_and(|r| flagged(r).next().is_some()));
     let thread = shell.fork_thread(&project.name, &f.name);
     let bar = tabs(
         shell,
@@ -4341,7 +4348,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             cx,
         )),
         (Tab::Summary, Some(r), _) if f.tasks.is_empty() && f.launch_wait.is_empty() && f.error.is_empty()
-            && failed.is_none() && asked.is_none() && !dirty && r.warnings.is_empty() && r.notes.is_empty()
+            && failed.is_none() && asked.is_none() && !dirty && flagged(r).next().is_none() && r.notes.is_empty()
             && shell.fork_shots.is_empty() && shell.fork_files.is_empty() => {
             if r.commits.is_empty() {
                 blank("No commits yet", "")
@@ -4442,13 +4449,13 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         show_local,
                         |d| {
                             d.child(
-                                button("fork-edits", "Review fork edits", false)
+                                button("fork-edits", "Review them", false)
                                     .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
                             )
                         },
                     ))
                 })
-                .children(r.warnings.iter().enumerate().map(|(i, (title, text))| {
+                .children(flagged(r).enumerate().map(|(i, (title, text))| {
                     // Each warning leads to the Checks tab, which lists it with its state and what
                     // to do about it.
                     notice(Tone::Warn, title.clone(), text.clone()).items_center().child(

@@ -399,6 +399,8 @@ fn shown_paths(dir: &str, root: Option<&File>) -> Result<Vec<Change>> {
 }
 
 /// Why a checkout on no branch is not read.
+/// A write into a fork was refused: the review on screen is older than the fork, or its agent holds it.
+pub const FORK_MOVED: &str = "The fork is busy or has changed since this page loaded.";
 pub const NO_BRANCH: &str = "Switch to a branch to review local changes.";
 
 // Share the list's path handling, without opening and hashing each changed file for a badge.
@@ -621,7 +623,7 @@ impl ForkWrite {
         );
         let mut line = String::new();
         BufReader::new(guard.0.stdout.take().unwrap()).take(64).read_line(&mut line)?;
-        ensure!(line == format!("ready {isolated}\n"), "The fork changed or is in use. Refresh its review before continuing.");
+        ensure!(line == format!("ready {isolated}\n"), FORK_MOVED);
         Ok(guard)
     }
 }

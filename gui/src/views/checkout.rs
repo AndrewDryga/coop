@@ -114,7 +114,8 @@ pub struct Review {
     files: gpui::UniformListScrollHandle,
     loading: bool,
     read_error: Option<String>,
-    error: Option<String>,
+    /// The action that failed and what it said: the title of the notice and its cause.
+    error: Option<(Failed, String)>,
 }
 
 impl Review {
@@ -721,6 +722,11 @@ impl Shell {
         // A row action owns its one reviewed hunk, never the composer's checks.
         // A file action must match the exact paths its question named, still highlighted.
         let commit = matches!(edit, Edit::Commit);
+        let failed = match &edit {
+            Edit::Commit => Failed::Commit,
+            Edit::Restore(_) => Failed::Restore,
+            _ => Failed::Discard,
+        };
         let discard_files = matches!(edit, Edit::DiscardFiles(_));
         let restore = match &edit {
             Edit::Restore(target) if target.available(self, r) => Some(target.clone()),
@@ -822,7 +828,7 @@ impl Shell {
                         if let Some(r) = this.checkout.as_mut().filter(|_| same) {
                             r.menu = None;
                             r.removed = None;
-                            r.error = Some(format!("{e:#}"));
+                            r.error = Some((failed, format!("{e:#}")));
                             r.discarding.clear();
                             r.redisplay(cx);
                         } else {
@@ -1173,6 +1179,26 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
     composer::card(shell, r, w, disabled, cx)
 }
 
+/// The action a checkout notice is about. The notice names it, so the person knows what did not happen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(in crate::views) enum Failed {
+    Draft,
+    Commit,
+    Discard,
+    Restore,
+}
+
+impl Failed {
+    fn title(self) -> &'static str {
+        match self {
+            Failed::Draft => "Could not write the commit message",
+            Failed::Commit => "Could not commit",
+            Failed::Discard => "Could not discard the changes",
+            Failed::Restore => "Could not restore the changes",
+        }
+    }
+}
+
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
     let mut page = div().flex_1().min_h_0().px(px(if r.fork.is_some() { 20. } else { 28. })).pb(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12));
     if let Some(e) = &r.read_error {
@@ -1185,8 +1211,33 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                 notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone()))
             });
     }
-    if let Some(e) = &r.error {
-        page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));
+    if let Some((failed, e)) = &r.error {
+        let close = crate::controls::remove_x("checkout-error-close").tipped("Hide this message").on_click(cx.listener(|this, _, _, cx| {
+            if let Some(r) = &mut this.checkout {
+                r.error = None;
+            }
+            cx.notify();
+        }));
+        let again = (*failed == Failed::Draft).then(|| {
+            ButtonSize::SMALL.ghost("checkout-error-again", "Try again", true).on_click(cx.listener(|this, _, _, cx| {
+                let target = {
+                    let w = this.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::views::draft::Purpose::Commit.target(this, &w)
+                };
+                if let Some(target) = target {
+                    this.draft_checkout_message(target, cx);
+                }
+            }))
+        });
+        let refresh = (e.as_str() == crate::git::checkout::FORK_MOVED).then(|| {
+            ButtonSize::SMALL.ghost("checkout-error-refresh", "Refresh", true).on_click(cx.listener(|this, _, _, cx| {
+                if let Some((project, fork)) = this.checkout.as_ref().and_then(|r| r.fork.as_ref().map(|f| (r.project.clone(), f.name.clone()))) {
+                    this.load_review(&project, &fork, cx);
+                }
+                this.reload_checkout(cx);
+            }))
+        });
+        page = page.child(notice(Tone::Fail, failed.title(), SharedString::from(e.clone())).children(again).children(refresh).child(close));
     }
     if r.snapshot.files.is_empty() && r.history.is_none() {
         return page

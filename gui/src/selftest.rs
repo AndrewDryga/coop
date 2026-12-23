@@ -5290,8 +5290,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             (unread, shown, starts)
         })
         .unwrap_or_default();
-    // What starts may carry the model and effort last used with that agent, as "codex:model".
-    let codex = |spec: &str| spec == "codex" || spec.starts_with("codex:");
+    // What starts may carry the model and effort last used with that agent, as "codex:model" or "codex/effort".
+    let codex = |spec: &str| spec == "codex" || spec.starts_with("codex:") || spec.starts_with("codex/");
+    if !(started.0 == "claude" && started.1 == "codex" && codex(&started.2)) {
+        println!("  one signed-in agent: unread {:?}, shown {:?}, starts {:?}", started.0, started.1, started.2);
+    }
     check(
         "with only one agent signed in, every place shows and starts that agent",
         started.0 == "claude" && started.1 == "codex" && codex(&started.2),

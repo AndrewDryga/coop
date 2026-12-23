@@ -116,11 +116,11 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
         ),
         (None, 1) => (
             "Undo this change?".to_string(),
-            "An agent prepares a change that reverses this one. You review and merge it like any other work. Nothing changes until you merge.".to_string(),
+            "An agent prepares a change that reverses this one, for you to review and merge.".to_string(),
         ),
         (None, n) => (
             format!("Undo this change and its {n} commits?"),
-            "An agent prepares a change that reverses this one. You review and merge it like any other work. Nothing changes until you merge.".to_string(),
+            "An agent prepares a change that reverses this one, for you to review and merge.".to_string(),
         ),
     };
     let held = if shell.op_running() { Some("Another command is running. Wait for it to finish.") } else { None };
