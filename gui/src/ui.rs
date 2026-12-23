@@ -1095,6 +1095,8 @@ pub struct Shell {
     /// A blocked task's panel shows the message box to its agent in place of the answer box.
     /// Set when a task opens, so the next frame puts the cursor in the answer field.
     pub want_focus: Cell<bool>,
+    /// A field a form that just opened wants the keyboard in: the next frame gives it.
+    pub field_focus: Option<gpui::FocusHandle>,
     /// The Tasks page: what is typed in its search, which quick filters and labels are on, how
     /// the board is grouped, and whether the backlog lane shows.
     pub task_search: gpui::Entity<crate::input::TextInput>,
@@ -2586,6 +2588,7 @@ impl Shell {
             question_pick: None,
             answer_input,
             want_focus: Cell::new(false),
+            field_focus: None,
             sending: false,
             answer_choice: None,
             answer_refused: None,
@@ -3782,6 +3785,16 @@ impl Shell {
             self.activity.reset_filters(cx);
         }
         self.dock_follows_scope(cx);
+        // An open task form with nothing in it follows the project just chosen. One with words
+        // keeps the place it was written for.
+        let untouched = self.creating
+            && self.create_inputs.iter().all(|i| i.read(cx).content.trim().is_empty())
+            && self.create_subtasks.is_empty()
+            && self.create_labels.is_empty()
+            && self.create_files.is_empty();
+        if untouched && let Some(name) = self.scope.project.clone() {
+            self.choose_destination(&name, None, None, cx);
+        }
         cx.notify();
     }
 
@@ -11471,7 +11484,12 @@ impl Shell {
                 ListStep::Task(project, id) => self.open_task(&project, &id, cx),
                 ListStep::Need(key) => self.need_cursor = Some(key),
                 ListStep::Scope(project, run) => self.set_scope(project, run, cx),
-                ListStep::Pair(project, id, what) => self.screens_pair = Some((project, id, what)),
+                ListStep::Pair(project, id, what) => {
+                    self.screens_pair = Some((project, id, what));
+                    // The keyboard leaves the view's tab for the list, so Return opens the
+                    // outlined pair and does not press the tab again.
+                    window.focus(&self.list_focus[List::Main.ix()].clone(), cx);
+                }
                 ListStep::Box(id) => self.box_cursor = Some(id),
             }
             cx.notify();
@@ -11966,6 +11984,9 @@ impl Shell {
             if !self.diagnostics.clear_search(cx) {
                 self.go_back(cx);
             }
+        } else if self.new_project.as_ref().is_some_and(|f| f.untouched(cx)) {
+            // Nothing was typed or chosen: Escape goes back, as Cancel does.
+            self.new_project_close(cx)
         } else if self.armed_action().is_some() {
             self.delete_armed = None;
             cx.notify();
@@ -12429,6 +12450,20 @@ impl Shell {
         self.thread_input.update(cx, |i, cx| i.set_text(&text, cx));
         self.message_files = files;
         self.clear_network_panel();
+        // Arriving from another page, as from Needs you: a search or labels left on the board
+        // that this task does not pass would show it beside "nothing matches". They are cleared.
+        if self.page != Page::Tasks {
+            let search = self.task_search.read(cx).content.trim().to_lowercase();
+            let labels: Vec<String> = self.task_labels.iter().cloned().collect();
+            let hidden = (!search.is_empty() || !labels.is_empty()) && {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(project).and_then(|p| p.find_task(id)).is_some_and(|t| !views::tasks::passes(&search, &labels, None, t))
+            };
+            if hidden {
+                self.task_search.update(cx, |i, cx| i.set_text("", cx));
+                self.task_labels.clear();
+            }
+        }
         self.page = Page::Tasks;
         self.kept_thread(project, id);
         self.thread_seen.set(0);
@@ -12465,6 +12500,12 @@ impl Shell {
             c
         });
         let open: u32 = queue.iter().sum();
+        // Todo tasks that cannot start yet: they wait for a time or for another task. The board
+        // shows them in Todo, so the row's hover names them beside the count that leaves them out.
+        let later = views::tasks::task_projects(w, &self.scope)
+            .into_iter()
+            .map(|p| p.counts[TaskState::Todo.index()].saturating_sub(p.active_counts()[TaskState::Todo.index()]))
+            .sum::<u32>();
         // While another project is set up, its row is the selected one: no page and no other
         // project is where the person is.
         let setting_up = self.setup.as_ref().map(|s| (s.dir.as_str(), s.name.as_str()));
@@ -12597,7 +12638,10 @@ impl Shell {
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                 // The bar holds open work only, so a long project's finished tasks never fill it.
                 .when(page == Page::Tasks && open > 0, |d| {
-                    d.tipped(format!("{} in progress · {} blocked · {} to do", queue[0], queue[1], queue[2]))
+                    d.tipped(match later {
+                        0 => format!("{} in progress · {} blocked · {} to do", queue[0], queue[1], queue[2]),
+                        n => format!("{} in progress · {} blocked · {} to do · {n} more in Todo cannot start yet", queue[0], queue[1], queue[2]),
+                    })
                 })
                 .child(rail_glyph(icon(page.icon().at(rail_state(on, page == Page::Needs && number == 0)), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
@@ -13250,6 +13294,9 @@ impl Drop for RenderTime {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(field) = self.field_focus.take() {
+            window.focus(&field, cx);
+        }
         self.secret_rows_follow(window, cx);
         self.note_secret_uses();
         self.note_approvals();

@@ -560,6 +560,11 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             // A button or the unfocused diff can have an empty key context.
             if !input::typing(window) {
                 views::review::advance(shell, false, cx);
+                // In a checkout the diff moves to another file. The keyboard outline must not stay
+                // on the row that was clicked before: two rows would read as the current one.
+                if shell.standalone_checkout().is_some() && !shell.keyboard_free(window, cx) {
+                    window.focus(&shell.panel_handle(panels::Panel::Page).clone(), cx);
+                }
             }
         })
     });

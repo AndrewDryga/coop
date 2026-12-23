@@ -2416,6 +2416,21 @@ pub fn not_made(path: &str, err: &std::io::Error) -> String {
 }
 
 impl NewProject {
+    /// Nothing was typed, no folder chosen and no copy runs: leaving loses nothing.
+    pub fn untouched(&self, cx: &gpui::App) -> bool {
+        let empty = |f: &gpui::Entity<crate::input::TextInput>| f.read(cx).text().trim().is_empty();
+        self.parent.is_none() && self.cloning.is_none() && empty(&self.name) && empty(&self.idea) && self.url.as_ref().is_none_or(empty)
+    }
+
+    /// What is wrong with the typed name itself, shown under its field. `None` for an empty name.
+    pub fn name_error(&self, cx: &gpui::App) -> Option<&'static str> {
+        let name = self.name.read(cx).text();
+        if name.trim().is_empty() {
+            return None;
+        }
+        new_folder(Some("/"), &name).err()
+    }
+
     /// The form's folder and what is there, or why Create cannot run.
     pub fn target(&self, cx: &gpui::App) -> Result<(std::path::PathBuf, Found), &'static str> {
         let mut name = self.name.read(cx).text();
@@ -2468,6 +2483,8 @@ impl Shell {
         let url = clone.then(|| cx.new(|cx| crate::input::TextInput::new("https://host/team/app.git or git@host:team/app.git", cx).bare()));
         let mut watch = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&idea, |_, _, cx| cx.notify())];
         watch.extend(url.iter().map(|url| cx.observe(url, |_, _, cx| cx.notify())));
+        // The first field takes the keyboard, so typing right away lands in it.
+        self.field_focus = Some(gpui::Focusable::focus_handle(url.as_ref().unwrap_or(&name).read(cx), cx));
         self.new_project = Some(NewProject { name, idea, parent: None, error: None, staged: None, url, cloning: None, failure: None, _watch: watch });
         cx.notify();
     }

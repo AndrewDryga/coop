@@ -3987,15 +3987,18 @@ impl World {
         }
     }
 
-    /// Commits that closed a task per day, for the projects in scope.
+    /// Tasks closed per day, for the projects in scope. A task that took several commits counts
+    /// once, on the day of its newest one, so the figure is of tasks and not of commits.
     pub fn shipped_in(&self, scope: &Scope) -> Vec<u32> {
         let mut days = vec![0u32; self.days.len()];
         // Worktrees can share commits.
         let today = local_day(SystemTime::now());
         let mut seen = std::collections::HashSet::new();
+        // Newest first, so a task is met at its newest commit.
         for c in self.shipped.iter().filter(|c| scope.has_project(&c.project)) {
             let ago = today - local_day(c.at);
-            if (0..days.len() as i64).contains(&ago) && seen.insert(&c.sha) {
+            let key = if c.task.is_empty() { &c.sha } else { &c.task };
+            if seen.insert(key) && (0..days.len() as i64).contains(&ago) {
                 days[self.days.len() - 1 - ago as usize] += 1;
             }
         }

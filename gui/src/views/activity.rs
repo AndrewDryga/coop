@@ -551,7 +551,9 @@ fn distribution(d: &Distribution, filters: &[Filter], shell: &Shell, window: &gp
                                     .rounded_t(px(theme::RADIUS_2))
                                     .bg(match selected {
                                         _ if keyed == Some(i) => theme::danger(),
-                                        Some(range) if range == (start, end) => theme::danger(),
+                                        // Every bar the time filter covers is bright, so the chart shows
+                                        // which part of the history the list under it holds.
+                                        Some((lo, hi)) if start < hi && end > lo => theme::danger(),
                                         Some(_) => alpha(theme::danger(), 0.35),
                                         None => alpha(theme::danger(), 0.6),
                                     })

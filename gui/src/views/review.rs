@@ -836,7 +836,11 @@ pub(super) fn diff_row(
                         .child(div().w(px(theme::SPACE_16)).flex_none().text_color(color).child(sign)),
                     None => d.px(px(theme::SPACE_12)),
                 })
-                .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(!wrap, shown_line(&row.text).into_owned()))
+                // Git's own index, named apart from the files and hunks chosen here for the commit.
+                .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(
+                    !wrap,
+                    if row.text == "Staged" { "Staged in Git".to_string() } else { shown_line(&row.text).into_owned() },
+                ))
                 .into_any_element()
         }
         kind => {
@@ -4795,7 +4799,8 @@ fn branch_summary(b: &Branch) -> Option<&'static str> {
     if b.upstream.is_empty() {
         Some("Not published yet")
     } else if b.ahead.is_empty() {
-        Some("Everything is on the remote")
+        // Commits only: files changed and not committed are on this Mac alone.
+        Some("All commits are pushed")
     } else {
         None
     }
@@ -5211,7 +5216,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if b.upstream.is_empty() {
             (Glyph::Branch, "Not published yet", "")
         } else {
-            (Glyph::Push, "Nothing to push", "")
+            (Glyph::Push, "No commits to push", "")
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {

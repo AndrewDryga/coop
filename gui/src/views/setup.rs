@@ -1201,11 +1201,12 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
     if s.base.is_some() || (!s.base_failed && !s.base_network) {
         let step = s.base_progress();
         let took = ran(s.base_at);
-        let first = "The first build downloads several gigabytes and can take 15 minutes or more.";
+        // Says outright that a build runs, and that nobody asked for it: it starts with the page.
+        let first = "co:op builds its own client image now, so a sign-in and the first task do not wait for it. The first build downloads several gigabytes and can take 15 minutes or more.";
         let detail = match step {
-            Some((n, of)) => format!("Client image: step\u{a0}{n} of\u{a0}{of}{took}. {first}"),
-            None if s.base_network => format!("Client image: checking that the network filter works on this Mac{took}."),
-            None => format!("Client image: starting{took}. {first}"),
+            Some((n, of)) => format!("Building the client image: step\u{a0}{n} of\u{a0}{of}{took}. {first}"),
+            None if s.base_network => format!("Building the network filter’s images and checking that the filter works on this Mac{took}. This can take a few minutes."),
+            None => format!("Building the client image{took}. {first}"),
         };
         let show = crate::controls::quiet_link("setup-show-build", "Show the build", ButtonSize::REGULAR)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
@@ -2103,7 +2104,16 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .flex_col()
                 .gap(px(theme::SPACE_16))
                 .children(form.url.as_ref().map(|url| row("Address", div().flex().flex_col().gap(px(theme::SPACE_8)).child(crate::controls::text_field(url)).children(refused).into_any_element())))
-                .child(row("Name", crate::controls::text_field(&form.name).into_any_element()))
+                .child(row(
+                    "Name",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_4))
+                        .child(crate::controls::text_field(&form.name).when(form.name_error(cx).is_some(), |d| d.border_color(theme::danger())))
+                        .children(form.name_error(cx).map(|why| div().type_sm().text_color(theme::danger()).child(why)))
+                        .into_any_element(),
+                ))
                 .child(row("Where", place.into_any_element()))
                 .when(!clone, |d| d.child(row("What do you want to build?", idea.into_any_element())))
                 .children(creates)

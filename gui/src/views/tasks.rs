@@ -1376,7 +1376,7 @@ fn answer_box(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 
 /// Whether a task passes the page's search and labels, and, with a release picked, is among
 /// `shipped`: the tasks that release holds in the task's project.
-fn passes(search: &str, labels: &[String], shipped: Option<&std::collections::HashSet<String>>, t: &Task) -> bool {
+pub(crate) fn passes(search: &str, labels: &[String], shipped: Option<&std::collections::HashSet<String>>, t: &Task) -> bool {
     if shipped.is_some_and(|ids| !ids.contains(task_target(&t.id).1)) {
         return false;
     }
@@ -2031,7 +2031,13 @@ fn card_meta(
     });
     // The day and the cost sit at the bottom left of every card, the lines changed at the right.
     // In a narrow card with a long count the lines move under the day, still on the right.
-    let left = row().flex_none().child(when).when_some(cost, |d, cost| d.child(dot_sep()).child(cost));
+    // In a project with several queues, the card names its own.
+    let queue = (p.queues.len() > 1 && !t.more.queue.is_empty()).then(|| queue_label(p, &t.more.queue));
+    let left = row()
+        .flex_none()
+        .child(when)
+        .when_some(cost, |d, cost| d.child(dot_sep()).child(cost))
+        .when_some(queue, |d, queue| d.child(dot_sep()).child(div().max_w(px(140.)).clipped(queue)));
     let last = row().flex_wrap().gap_y(px(theme::SPACE_6)).child(left).children(commit.map(|c| c.flex_none().ml_auto()));
     if !show_state && !labeled {
         return last;
@@ -3097,7 +3103,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }
         }
         TaskGroup::Project => {
-            for (i, (p, tasks)) in projects.iter().zip(&lists.columns).enumerate() {
+            // Projects with open tasks come first, each group in the sidebar's order: empty
+            // columns must not push the work off the page.
+            let mut order: Vec<_> = projects.iter().zip(&lists.columns).enumerate().collect();
+            order.sort_by_key(|(_, (_, tasks))| tasks.is_empty());
+            for (i, (p, tasks)) in order {
                 columns.push(Column {
                     key: format!("p{i}"),
                     title: p.name.clone(),
@@ -4497,7 +4507,8 @@ pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, he
         // The mark lies under the picture: it shows while the picture loads, or when it cannot be
         // read, never an empty dark box.
         .child(tile_mark().absolute().top_0().left_0())
-        .when_some(source, |d, file| d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)))
+        // The whole picture, not a cut of its middle: a wide page's change is often at its edge.
+        .when_some(source, |d, file| d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Contain)))
 }
 
 /// What a screenshot tile shows in place of its picture.
@@ -9564,12 +9575,20 @@ impl Shell {
         for label in &labels {
             argv.extend(["--label".into(), label.clone()]);
         }
+        // A project with several queues names the one that took the task.
+        let place = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            match world.project(&project).filter(|p| p.queues.len() > 1) {
+                Some(p) => format!("{project} · {}", queue_label(p, &queue)),
+                None => project.clone(),
+            }
+        };
         let done = if investigate {
-            format!("Investigating “{title}” in {project}")
+            format!("Investigating “{title}” in {place}")
         } else if backlog {
-            format!("Saved “{title}” to {project}’s backlog")
+            format!("Saved “{title}” to {place}’s backlog")
         } else {
-            format!("Added “{title}” to {project}’s queue")
+            format!("Added “{title}” to {place}’s queue")
         };
         if self.mode == Mode::Demo {
             let (mut id, mut folder) = (String::new(), String::new());

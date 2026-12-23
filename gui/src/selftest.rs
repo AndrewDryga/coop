@@ -483,7 +483,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     key(cx, "ctrl-1");
     press_drawn(cx, "tile-shipped").await;
-    check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
+    check("the Tasks done today tile opens the Tasks page", state(cx).0 == Page::Tasks);
     key(cx, "ctrl-1");
     press_drawn(cx, "limit line 0").await;
     snap(cx, "limit-row");

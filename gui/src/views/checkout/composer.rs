@@ -126,7 +126,8 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     } else if r.checked.is_empty() {
         "Stage files or hunks".into()
     } else {
-        format!("{} staged", summary(&r.checked))
+        // Not "staged": Git's index is left as it is, and may hold other files.
+        format!("{} in this commit", summary(&r.checked))
     };
     let held = if r.checked.is_empty() {
         Some("Stage files or hunks to generate a commit message.")
