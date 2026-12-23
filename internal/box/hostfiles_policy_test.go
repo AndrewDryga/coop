@@ -3,7 +3,6 @@ package box
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -452,8 +451,9 @@ func TestFilesystemSnapshotProtectsWhatTheMCPListRuns(t *testing.T) {
 	if flags, labelled := entries["tools/mcp/other.js"]; labelled && flags&(fsfilter.ReadOnly|fsfilter.Frozen) != 0 {
 		t.Errorf("a file beside a server's script is protected: %d", flags)
 	}
-	// What npx runs comes from a folder the box writes, so the launch says it could not read it.
-	if !slices.Contains(s.claudeUnread, "npx -y some-mcp") {
+	// What npx runs is a package it fetches or finds, no file of the project to protect or to
+	// name: the launch says nothing about it.
+	if len(s.claudeUnread) != 0 {
 		t.Errorf("unread = %q", s.claudeUnread)
 	}
 }

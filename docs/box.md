@@ -288,12 +288,23 @@ When a protected name is a link to a file or folder in the project, the link and
 are both read-only. A script that does not exist yet cannot be made by the box. When its folder is
 missing too, the box can make the folders and not the script.
 
-A command co:op cannot read to the end, such as one with `eval`, `xargs`, a variable in a path, a
-tool run through `npx` or more than 4096 characters, protects the scripts read so far. The launch prints the command:
+A command co:op cannot read to the end, such as one with `eval`, `xargs`, a variable in a path or
+more than 4096 characters, protects the scripts read so far. The launch prints the command:
 
 ```text
 Claude settings command not read, its scripts stay writable: eval "$HOOK"
 ```
+
+A command that runs a tool by name through `npx`, `bunx` or `pnpx`, or a package script through
+`bun run` or `uv run`, is printed only when it may run a file of the project:
+
+| Command | At the launch |
+|---|---|
+| `npx some-server`, `npx prettier --check .`, `bun run lint`, `uv run pytest` | nothing is printed: the command names no file in the project |
+| `npx zx ./script.mjs`, `npx nodemon server.js`, `npx vite-node tools/x.ts` | printed: a word is spelled like a file. The file stays writable |
+| `uv run -m pkg.mod` | printed: it runs a module of the project |
+| `bun run index`, `npx some-tool notes` | printed when the project has `index.ts` or a file `notes`, and not otherwise |
+| `npx tsx tools/check.ts` | printed, and `tools/check.ts` is read-only |
 
 ### Files Codex runs on the host
 
@@ -316,13 +327,27 @@ folder, not in the checkout, so it works as before.
 `.codex/hooks/` is where a project keeps its hook scripts. Codex runs a file from it only when a
 hook names the file.
 
-co:op reads the commands as it reads Claude Code's: the `command` of each hook in `hooks.json` and
-under `[hooks]` in `config.toml`, the `command` and `args` of each server under `[mcp_servers]`,
-resolved from the server's `cwd` when it has one, and the `notify` program. A command it cannot
-read to the end protects the scripts read so far, and the launch prints it:
+co:op reads the commands as it reads Claude Code's:
+
+| In `config.toml` or `hooks.json` | Read-only file |
+|---|---|
+| the `command` of each hook | the scripts the command runs |
+| `command` and `args` of a server under `[mcp_servers]` | the program or script, found from the server's `cwd` when it has one |
+| `http_headers_helper` of a server reached by URL | the scripts the helper's command runs |
+| `js_repl_node_path` | the file, found from the `.codex` folder |
+| `notify` | the program or script |
+
+A command it cannot read to the end protects the scripts read so far, and the launch prints it:
 
 ```text
-Codex settings command not read, its scripts stay writable: npx some-mcp
+Codex settings command not read, its scripts stay writable: eval "$HOOK"
+```
+
+A `config.toml` that co:op cannot parse as TOML is read-only all the same, and the launch says once
+that the commands in it are not known:
+
+```text
+Codex settings command not read, its scripts stay writable: .codex/config.toml could not be parsed, so the commands in it are not known
 ```
 
 ### Changing one of these files from a box
@@ -407,19 +432,25 @@ checkout, is printed as its code, such as `\u202E`.
   The same one level holds for `.mcp.json`: the program or script a server runs is read-only, and
   what that script runs is not.
 - A command that runs a tool by name through `npx`, `bunx` or `pnpx`, or a package script through
-  `bun run` or `uv run`. The tool comes from a folder in the project that the box can write, such
-  as `node_modules/.bin`, so co:op cannot name the file. It lists the command as not read.
+  `bun run` or `uv run`. The tool comes from a package fetched on the spot or from a folder in the
+  project that the box can write, such as `node_modules/.bin`, so co:op cannot name the file. The
+  launch prints the command only when it may run a file of the project.
 - A box that was already running when you applied a change. It keeps the rules it started with
   until it restarts, so it can still write a script the applied settings name for the first time.
   The review's `names` row says which script.
 - A command co:op cannot read to the end, a program on `PATH` and a path outside the project. A
   settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
   files are protected all the same.
-- A `.claude` or `.codex` folder below the project's top folder, and the settings of Claude Code
-  and Codex in your home folder, which a box never sees. Codex also reads the `.codex` folder of
-  each folder between the project's top folder and the one you start it in.
-- Other settings in `.codex/config.toml` that name a program. co:op reads hooks, MCP servers and
-  `notify`. The file itself is read-only all the same.
+- A `.claude` or `.codex` folder below the project's top folder. Both tools read them: Claude
+  Code reads `.claude/settings.json` from the folder you start it in or move to with `/cd`, and
+  Codex reads `config.toml`, `hooks.json` and `rules/` from the `.codex` folder of each folder
+  between the project's top folder and the one you start it in. These are not protected yet, so
+  a box can change or create them. Before you start Claude Code or Codex in a subfolder, read
+  the settings folder there.
+- The settings of Claude Code and Codex in your home folder, which a box never sees.
+- The `env` of a server and `shell_environment_policy` in `.codex/config.toml`: a `PATH` or
+  `NODE_OPTIONS` value there can lead to a file in the project, which stays writable. The file
+  itself is read-only all the same.
 - A link that leads out of the project: the link is read-only and its target is outside the box.
   When `.claude` itself is a link, each proposed change is listed as a conflict that says so, and
   you copy the change from the proposal folder by hand.

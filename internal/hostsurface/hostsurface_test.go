@@ -272,6 +272,71 @@ func TestReadClaudeCommands(t *testing.T) {
 			t.Errorf("%q names %q (unread %q), want %q and one unread row", command, got.Targets, got.Unread, want)
 		}
 	}
+	// A command that is unread only because a package runner runs a tool or a package script by
+	// name is also listed in Runners, with the words that may be files of the project. Notes
+	// leaves it out unless one of them is a file.
+	for command, names := range map[string]string{
+		`npx prettier --check .`:                 "",
+		`npx -y @scope/mcp-server --stdio`:       "",
+		`npx eslint src`:                         "src",
+		`bunx some-mcp serve`:                    "serve",
+		`pnpx some-mcp`:                          "",
+		`npx`:                                    "-",
+		`bun run lint`:                           "lint",
+		`bun run index`:                          "index",
+		`uv run pytest tests`:                    "pytest,tests",
+		`uv run --with mcp some-server`:          "some-server",
+		`cd web && npx vite build`:               "web/build",
+		`npx a && ./b.sh`:                        "",
+		`npx zx ./script.mjs`:                    "-",
+		`npx nodemon server.js`:                  "-",
+		`npx vite-node tools/x.ts`:               "-",
+		`uv run -m pkg.mod`:                      "-",
+		`uv run --with x -m pkg.mod`:             "-",
+		`npx tsx tools/hook.ts`:                  "-",
+		`npx tool /abs/file`:                     "-",
+		`npx tool ./dir/plain`:                   "-",
+		`npx tool data/config.yaml`:              "-",
+		`cd /opt/app && npx tool`:                "-",
+		`npx tool ../up`:                         "-",
+		`npx tool $FILE`:                         "-",
+		`npx -c ./x.sh`:                          "-",
+		`cd "$DIR" && npx tool`:                  "-",
+		`npx tool && eval "$X"`:                  "-",
+		`bash -c 'npx some-mcp'`:                 "",
+		`bash -c 'npx some-mcp' && python3 -m x`: "-",
+	} {
+		got := readOneCommand(t, command)
+		if len(got.Unread) != 1 {
+			t.Errorf("%q: unread %q, want one row", command, got.Unread)
+			continue
+		}
+		if names == "-" {
+			if len(got.Runners) != 0 || !slices.Equal(got.Notes(func(string) bool { return false }), got.Unread) {
+				t.Errorf("%q is a runner's command: %+v", command, got.Runners)
+			}
+			continue
+		}
+		if len(got.Runners) != 1 || got.Runners[0].Command != got.Unread[0] || strings.Join(got.Runners[0].Names, ",") != names {
+			t.Errorf("%q: runners %+v, want the names %q", command, got.Runners, names)
+			continue
+		}
+		if notes := got.Notes(func(string) bool { return false }); len(notes) != 0 {
+			t.Errorf("%q with no such file in the project: notes %q", command, notes)
+		}
+		for _, name := range got.Runners[0].Names {
+			for _, file := range []string{name, name + ".ts"} {
+				if notes := got.Notes(func(rel string) bool { return rel == file }); !slices.Equal(notes, got.Unread) {
+					t.Errorf("%q with the file %s in the project: notes %q", command, file, notes)
+				}
+			}
+		}
+	}
+	// A runner's command does not make the next command of the settings unread.
+	two := ReadClaudeCommands([]byte(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "npx some-mcp"}, {"type": "command", "command": "./b.sh"}, {"type": "command", "command": "eval $X"}]}]}}`))
+	if !slices.Equal(two.Unread, []string{"npx some-mcp", "eval $X"}) || len(two.Runners) != 1 || !slices.Equal(two.Targets, []string{"b.sh"}) {
+		t.Errorf("after a runner's command: %+v", two)
+	}
 	// Every place a settings file holds a command line, each once, sorted.
 	all := ReadClaudeCommands([]byte(`{
 		"statusLine": {"type": "command", "command": "bash .claude/status.sh"},
@@ -384,6 +449,7 @@ func TestCodexHostFile(t *testing.T) {
 func TestReadCodexCommands(t *testing.T) {
 	settings := `
 notify = ["python3", "tools/notify.py"]
+js_repl_node_path = "bin/node"
 
 [[hooks.PreToolUse]]
 matcher = "Bash"
@@ -416,17 +482,42 @@ cwd = "$HOME/x"
 command = "./run.sh"
 cwd = "../elsewhere"
 
-[model_providers.x]
-command = "not-a-command-codex-runs"
+[mcp_servers.helper]
+url = "https://example.com"
+http_headers_helper = "tools/headers.sh --json"
+
+# Codex runs nothing from these in a project's file.
+[model_providers.x.auth]
+command = "tools/token.sh"
+[profiles.p.mcp_servers.a]
+command = "./profile.sh"
+[agents.reviewer]
+config_file = "agents/reviewer.toml"
+[mcp_servers.env.env]
+PATH = "bin"
 `
 	got := ReadCodexCommands([]byte(settings))
-	if want := []string{"/usr/local/bin/mcp", "tools/after.sh", "tools/gate.sh", "tools/mcp/server.js", "tools/notify.py"}; !slices.Equal(got.Targets, want) {
+	// js_repl_node_path starts in the .codex folder.
+	if want := []string{".codex/bin/node", "/usr/local/bin/mcp", "tools/after.sh", "tools/gate.sh", "tools/headers.sh", "tools/mcp/server.js", "tools/notify.py"}; !slices.Equal(got.Targets, want) {
 		t.Errorf("targets = %q, want %q", got.Targets, want)
 	}
 	if want := []string{"eval $(tools/env.sh)", "./run.sh", "./run.sh", "npx some-mcp"}; len(got.Unread) != 3 || !slices.Contains(got.Unread, want[0]) || !slices.Contains(got.Unread, want[1]) || !slices.Contains(got.Unread, want[3]) {
 		t.Errorf("unread = %q", got.Unread)
 	}
-	if got := ReadCodexCommands([]byte("not = [toml")); len(got.Targets)+len(got.Unread) != 0 {
+	if len(got.Runners) != 1 || got.Runners[0].Command != "npx some-mcp" || got.Unparsed {
+		t.Errorf("runners = %+v, unparsed %v", got.Runners, got.Unparsed)
+	}
+	for settings, unread := range map[string]string{
+		// A runner in a folder co:op cannot name is said as before.
+		"[mcp_servers.a]\ncommand = \"npx\"\nargs = [\"x\"]\ncwd = \"$HOME/x\"":   "npx x",
+		"js_repl_node_path = \"$TOOLS/node\"":                                     "js_repl_node_path = $TOOLS/node",
+		"[mcp_servers.a]\nurl = \"https://x\"\nhttp_headers_helper = \"eval $X\"": "eval $X",
+	} {
+		if got := ReadCodexCommands([]byte(settings)); !slices.Equal(got.Unread, []string{unread}) || len(got.Runners) != 0 {
+			t.Errorf("%q: unread = %q, want %q", settings, got.Unread, unread)
+		}
+	}
+	if got := ReadCodexCommands([]byte("not = [toml")); len(got.Targets)+len(got.Unread) != 0 || !got.Unparsed {
 		t.Errorf("unparsable settings name %+v", got)
 	}
 	if got, ok := FileCommands(".codex/config.toml", []byte("[mcp_servers.a]\ncommand = \"./a.sh\"\n")); !ok || !slices.Equal(got.Targets, []string{"a.sh"}) {

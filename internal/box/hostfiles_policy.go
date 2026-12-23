@@ -301,7 +301,14 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 			return
 		}
 		named := read(data)
-		*unread = append(*unread, named.Unread...)
+		if named.Unparsed {
+			*unread = append(*unread, at+" could not be parsed, so the commands in it are not known")
+		}
+		// A tool a package runner fetches names no file to protect, so nothing is said about it.
+		*unread = append(*unread, named.Notes(func(rel string) bool {
+			at := t.resolve(rel)
+			return at.ok && len(at.missing) == 0 && at.final != "." && !inventory.objects[at.final].mode.IsDir()
+		})...)
 		for _, target := range named.Targets {
 			if rel, inside := projectRelative(root, target); inside {
 				file(rel)

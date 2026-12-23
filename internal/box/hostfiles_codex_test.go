@@ -141,14 +141,73 @@ func TestFilesystemSnapshotProtectsCodexFilesUnderOtherNames(t *testing.T) {
 func TestFilesystemSnapshotCodexSettingsThatCannotBeRead(t *testing.T) {
 	pinHome(t)
 	repo := fixture(t)
-	putHostFile(t, repo, ".codex/config.toml", "[mcp_servers.a]\ncommand = \"npx\"\nargs = [\"some-mcp\"]\n", 0644)
+	putHostFile(t, repo, ".codex/config.toml", "js_repl_node_path = \"bin/node\"\n[mcp_servers.a]\ncommand = \"bash\"\nargs = [\"-c\", \"eval $X\"]\n[mcp_servers.b]\nurl = \"https://example.com\"\nhttp_headers_helper = \"tools/headers.sh --json\"\n", 0644)
+	putHostFile(t, repo, ".codex/bin/node", "\n", 0755)
+	putHostFile(t, repo, "tools/headers.sh", "true\n", 0755)
 	s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
-	if entries[".codex/config.toml"] != fsfilter.ReadOnly || len(s.codexUnread) != 1 || !strings.Contains(s.codexUnread[0], "npx some-mcp") || len(s.claudeUnread) != 0 {
+	if entries[".codex/config.toml"] != fsfilter.ReadOnly || len(s.codexUnread) != 1 || !strings.Contains(s.codexUnread[0], "eval $X") || len(s.claudeUnread) != 0 {
 		t.Errorf("entries %v, unread %q", entries, s.codexUnread)
 	}
+	// The helper of a server reached by URL and the Node program, which starts in .codex.
+	if entries["tools/headers.sh"] != fsfilter.ReadOnly || entries[".codex/bin/node"] != fsfilter.ReadOnly {
+		t.Errorf("entries %v", entries)
+	}
+	// Codex's parser and co:op's may differ, so a file co:op cannot parse is said once: what
+	// it runs is not known.
 	putHostFile(t, repo, ".codex/config.toml", "this is = not [toml\n", 0644)
-	if s, entries, _ = snapshotFlags(t, repo, fsfilter.Profile{}); entries[".codex/config.toml"] != fsfilter.ReadOnly || len(s.codexUnread) != 0 {
+	s, entries, _ = snapshotFlags(t, repo, fsfilter.Profile{})
+	if entries[".codex/config.toml"] != fsfilter.ReadOnly || !slices.Equal(s.codexUnread, []string{".codex/config.toml could not be parsed, so the commands in it are not known"}) || len(s.claudeUnread) != 0 {
 		t.Errorf("unparsable settings: entries %v, unread %q", entries, s.codexUnread)
+	}
+}
+
+// A package runner fetches its tool or finds it in a folder the package manager rebuilds, so a
+// command that runs one by name names no file of the project and a launch says nothing about it.
+// A command that names a file, or may run one of the project's, is said as before.
+func TestFilesystemSnapshotIsQuietAboutPackageRunners(t *testing.T) {
+	pinHome(t)
+	hook := func(commands ...string) string {
+		var hooks []string
+		for _, command := range commands {
+			hooks = append(hooks, `{"type": "command", "command": "`+command+`"}`)
+		}
+		return `{"hooks": {"Stop": [{"hooks": [` + strings.Join(hooks, ",") + `]}]}}`
+	}
+	repo := fixture(t)
+	putHostFile(t, repo, ".codex/config.toml", "[mcp_servers.a]\ncommand = \"npx\"\nargs = [\"-y\", \"some-mcp\"]\n[mcp_servers.b]\ncommand = \"uv\"\nargs = [\"run\", \"--with\", \"mcp\", \"some-server\"]\n", 0644)
+	putHostFile(t, repo, ".mcp.json", `{"mcpServers": {"a": {"command": "npx", "args": ["-y", "@scope/some-mcp", "--stdio"]}, "b": {"command": "bunx", "args": ["other-mcp"]}}}`, 0644)
+	putHostFile(t, repo, ".claude/settings.json", hook("npx prettier --check . && bun run lint", "pnpx eslint src", "uv run pytest"), 0644)
+	if s, _, _ := snapshotFlags(t, repo, fsfilter.Profile{}); len(s.claudeUnread)+len(s.codexUnread) != 0 {
+		t.Errorf("unread = %q, %q", s.claudeUnread, s.codexUnread)
+	}
+	// These name a file by its spelling or run code of the project, whether the file is there or
+	// not, and are said as they were. None of the files was ever protected through a runner.
+	said := []string{"npx zx ./script.mjs", "npx nodemon server.js", "npx vite-node tools/x.ts", "uv run -m pkg.mod", "npx tool $FILE", "npx -c ./x.sh"}
+	putHostFile(t, repo, ".claude/settings.json", hook(said...), 0644)
+	putHostFile(t, repo, "script.mjs", "\n", 0644)
+	s, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if !slices.Equal(s.claudeUnread, said) {
+		t.Errorf("unread = %q, want %q", s.claudeUnread, said)
+	}
+	if entries["script.mjs"] != 0 || len(reserved) != 0 && (reserved["server.js"] != 0 || reserved["tools/x.ts"] != 0) {
+		t.Errorf("entries %v, reserved %v", entries, reserved)
+	}
+	// bun run index runs index.ts when the project has one, and a tool may be given a file of
+	// the project by a bare name. Without the file there is nothing in the project to name.
+	putHostFile(t, repo, ".claude/settings.json", hook("bun run index", "npx some-tool notes"), 0644)
+	if s, _, _ := snapshotFlags(t, repo, fsfilter.Profile{}); len(s.claudeUnread) != 0 {
+		t.Errorf("with no such file: unread = %q", s.claudeUnread)
+	}
+	putHostFile(t, repo, "index.ts", "\n", 0644)
+	putHostFile(t, repo, "notes", "\n", 0644)
+	if s, _, _ := snapshotFlags(t, repo, fsfilter.Profile{}); !slices.Equal(s.claudeUnread, []string{"bun run index", "npx some-tool notes"}) {
+		t.Errorf("with the file: unread = %q", s.claudeUnread)
+	}
+	// A runner given a script still protects it and is still said: that is unchanged.
+	putHostFile(t, repo, ".claude/settings.json", hook("npx tsx tools/hook.ts"), 0644)
+	putHostFile(t, repo, "tools/hook.ts", "\n", 0644)
+	if s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{}); entries["tools/hook.ts"] != fsfilter.ReadOnly || !slices.Equal(s.claudeUnread, []string{"npx tsx tools/hook.ts"}) {
+		t.Errorf("entries %v, unread %q", entries, s.claudeUnread)
 	}
 }
 

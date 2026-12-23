@@ -73,6 +73,37 @@ type ClaudeCommands struct {
 	// Unread are the commands that could not be read to the end, each shortened: a part of the
 	// command runs something this parser cannot name. What it did read is in Targets.
 	Unread []string
+	// Runners are the rows of Unread that are there only because a package runner runs a tool
+	// or a package script by name (npx some-server, uv run tool, bun run lint). Notes leaves one
+	// out when it names no file of the project.
+	Runners []RunnerCommand
+	// Unparsed is a settings file whose text this reader could not parse, so nothing in it was read.
+	Unparsed bool
+}
+
+// RunnerCommand is a command that a package runner makes unread, and the project-relative names
+// among its words that may be files: the script of bun run or uv run, and the tool's arguments.
+type RunnerCommand struct {
+	Command string
+	Names   []string
+}
+
+// Notes is the unread commands worth telling a person about. A package runner fetches its tool or
+// finds it in a folder the package manager rebuilds, so a command that is unread only for that
+// names no file to protect, and is left out, unless a word of it is a file of the project: exists
+// reports whether a project-relative path is one. bun run index runs index.ts, so a name is also
+// tried with each script suffix.
+func (c ClaudeCommands) Notes(exists func(rel string) bool) []string {
+	var notes []string
+	for _, command := range c.Unread {
+		at := slices.IndexFunc(c.Runners, func(runner RunnerCommand) bool { return runner.Command == command })
+		if at < 0 || slices.ContainsFunc(c.Runners[at].Names, func(name string) bool {
+			return exists(name) || slices.ContainsFunc(scriptSuffixes, func(suffix string) bool { return exists(name + suffix) })
+		}) {
+			notes = append(notes, command)
+		}
+	}
+	return notes
 }
 
 // ReadClaudeCommands reads every command in a settings document. For each simple command on a
@@ -118,7 +149,7 @@ func (r *commandReader) document(doc any, keys []string) {
 }
 
 func (r *commandReader) commands() ClaudeCommands {
-	return ClaudeCommands{Targets: slices.Sorted(maps.Keys(r.targets)), Unread: r.unreadRows}
+	return ClaudeCommands{Targets: slices.Sorted(maps.Keys(r.targets)), Unread: r.unreadRows, Runners: r.runners}
 }
 
 // ReadClaudeMCPCommands reads the command of every server in an MCP server list (.mcp.json):
@@ -166,24 +197,83 @@ func (r *commandReader) program(command string, args []any, dir string) {
 		r.unread(line)
 		return
 	}
-	if _, ok := r.simple(words, dir, 0); !ok || !read {
-		r.unread(line)
-	}
+	r.runner, r.names = false, nil
+	_, ok := r.simple(words, dir, 0)
+	r.finish(line, ok && read)
 }
 
 type commandReader struct {
 	targets    map[string]bool
 	unreadRows []string
+	runners    []RunnerCommand
+	// runner is set while one command is read, when a package runner in it runs a tool by name,
+	// and names are that tool's words that may be files.
+	runner bool
+	names  []string
 }
 
-func (r *commandReader) unread(command string) {
+// finish records a command that was read to the end or not. One that was, except for the tool of
+// a package runner, is unread as well, and listed in runners.
+func (r *commandReader) finish(line string, read bool) {
+	if read && !r.runner {
+		return
+	}
+	row := r.unread(line)
+	if read && row != "" && !slices.ContainsFunc(r.runners, func(runner RunnerCommand) bool { return runner.Command == row }) {
+		r.runners = append(r.runners, RunnerCommand{Command: row, Names: r.names})
+	}
+}
+
+// unread records a command as not read and returns the row, "" past the cap on rows.
+func (r *commandReader) unread(command string) string {
 	command = strings.Join(strings.Fields(command), " ")
 	if len(command) > unreadCommandShown {
 		command = strings.ToValidUTF8(command[:unreadCommandShown], "") + "…"
 	}
-	if !slices.Contains(r.unreadRows, command) && len(r.unreadRows) < maxUnreadCommands {
-		r.unreadRows = append(r.unreadRows, command)
+	if slices.Contains(r.unreadRows, command) {
+		return command
 	}
+	if len(r.unreadRows) >= maxUnreadCommands {
+		return ""
+	}
+	r.unreadRows = append(r.unreadRows, command)
+	return command
+}
+
+// tool reads the words after the tool or package script a package runner runs by name. It returns
+// false, as for any command not read to the end, when a word is spelled like a file (./x, ../x,
+// a/x.ts, server.js), is an absolute path, is not literal, names a module (-m) or sits in a
+// folder that is not known. Otherwise the command is unread for the runner alone, and the words
+// that are no options are kept for Notes to look up.
+func (r *commandReader) tool(script *shellToken, args []shellToken, dir string) bool {
+	if dir == "" || strings.HasPrefix(dir, "/") {
+		return false
+	}
+	var names []string
+	words := args
+	if script != nil {
+		words = append([]shellToken{*script}, args...)
+	}
+	for _, word := range words {
+		text := word.text
+		switch {
+		case !word.literal || text == "-m" || text == "--module":
+			return false
+		case strings.HasPrefix(text, "-"):
+			continue
+		case strings.HasPrefix(text, "/") || strings.HasPrefix(text, "./") || strings.HasPrefix(text, "../"):
+			return false
+		case strings.Contains(text, "/") && path.Ext(text) != "" && !strings.HasPrefix(text, "@"):
+			return false
+		case slices.ContainsFunc(scriptSuffixes, func(suffix string) bool { return strings.HasSuffix(text, suffix) }):
+			return false
+		}
+		if name := path.Join(dir, text); name != "." && name != ".." && !strings.HasPrefix(name, "../") {
+			names = append(names, name)
+		}
+	}
+	r.runner, r.names = true, append(r.names, names...)
+	return true
 }
 
 func (r *commandReader) target(name string) bool {
@@ -201,9 +291,8 @@ func (r *commandReader) command(line string) {
 		r.unread(line)
 		return
 	}
-	if !r.line(line, ".", 0) {
-		r.unread(line)
-	}
+	r.runner, r.names = false, nil
+	r.finish(line, r.line(line, ".", 0))
 }
 
 // line reads the simple commands of a shell line run in folder dir (relative to the project, or
@@ -346,13 +435,17 @@ func (r *commandReader) simple(words []shellToken, dir string, depth int) (strin
 			// @scope/name is a package, not a path.
 			if _, known := interpreters[programName(rest[0])]; known || strings.Contains(rest[0].text, "/") && !strings.HasPrefix(rest[0].text, "@") || !rest[0].literal {
 				r.simple(rest, dir, depth)
+				return dir, false
 			}
+			return dir, r.tool(nil, rest[1:], dir)
 		}
 		return dir, false
 	}
 	if subcommands, runner := subcommandRunners[name]; runner && len(rest) > 0 && rest[0].literal && slices.Contains(subcommands, rest[0].text) {
 		rest = rest[1:]
+		module := false
 		for len(rest) > 0 && rest[0].literal && strings.HasPrefix(rest[0].text, "-") {
+			module = module || rest[0].text == "-m" || rest[0].text == "--module"
 			if slices.Contains(runnerValueOptions, rest[0].text) && len(rest) > 1 {
 				rest = rest[1:]
 			}
@@ -360,6 +453,9 @@ func (r *commandReader) simple(words []shellToken, dir string, depth int) (strin
 		}
 		if len(rest) == 0 {
 			return dir, true
+		}
+		if module {
+			return dir, false // uv run -m pkg.mod: code of the project that cannot be named
 		}
 		if _, known := interpreters[programName(rest[0])]; known && name == "uv" {
 			return r.simple(rest, dir, depth)
@@ -372,7 +468,7 @@ func (r *commandReader) simple(words []shellToken, dir string, depth int) (strin
 		}
 		// A script of the project's package file or a tool installed in the project: a box can
 		// write both, and neither can be named.
-		return dir, false
+		return dir, r.tool(&rest[0], rest[1:], dir)
 	}
 	options, interpreter := interpreters[name]
 	if !interpreter {

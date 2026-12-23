@@ -960,18 +960,20 @@ func TestHostFilesAnswerLeavesWhatWasNotShown(t *testing.T) {
 }
 
 // A proposed MCP server list names what its servers run, as proposed settings do: a script a
-// running box can still write, and a command co:op cannot name the program of.
+// running box can still write, and a command co:op cannot name the program of. A package a runner
+// fetches by name is neither.
 func TestHostFilesProposedMCPListNamesWhatItRuns(t *testing.T) {
 	repo, start := hostFilesFixture(t)
 	putHostFile(t, repo, "tools/mcp.js", "\n", 0644)
+	putHostFile(t, repo, "index.ts", "\n", 0644) // what bun run index runs; the project has no lint file
 	box := start()
-	putHostFile(t, box.Source(), ".mcp.json", `{"mcpServers": {"docs": {"command": "node", "args": ["tools/mcp.js"]}, "gate": {"command": "bash", "args": ["tools/check.sh"]}, "pkg": {"command": "npx", "args": ["some-mcp"]}}}`+"\n", 0644)
+	putHostFile(t, box.Source(), ".mcp.json", `{"mcpServers": {"docs": {"command": "node", "args": ["tools/mcp.js"]}, "gate": {"command": "bash", "args": ["tools/check.sh"]}, "pkg": {"command": "npx", "args": ["some-mcp"]}, "watch": {"command": "npx", "args": ["nodemon", "server.js"]}, "lint": {"command": "bun", "args": ["run", "lint"]}, "idx": {"command": "bun", "args": ["run", "index"]}}}`+"\n", 0644)
 	review := hostFileReview(t, repo)
 	if got := hostFileOperations(review); !slices.Equal(got, []string{"create .mcp.json"}) {
 		t.Fatalf("changes = %q", got)
 	}
 	// tools/check.sh is named by the settings at the launch, so the box already cannot write it.
-	if c := review.Changes[0]; !slices.Equal(c.Names, []string{"tools/mcp.js"}) || !slices.Equal(c.Unread, []string{"npx some-mcp"}) {
+	if c := review.Changes[0]; !slices.Equal(c.Names, []string{"tools/mcp.js"}) || !slices.Equal(c.Unread, []string{"bun run index", "npx nodemon server.js"}) {
 		t.Fatalf("names %q, unread %q", c.Names, c.Unread)
 	}
 	if _, err := review.Publish(t.Context()); err != nil {

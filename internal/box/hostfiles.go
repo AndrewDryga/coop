@@ -825,7 +825,10 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
 				unnamed(&c)
 				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
-					c.Unread, c.Names = commands.Unread, unprotectedTargets(repo, commands.Targets, manifest)
+					c.Unread, c.Names = commands.Notes(func(rel string) bool {
+						var info unix.Stat_t
+						return unix.Fstatat(int(root.Fd()), filepath.FromSlash(rel), &info, unix.AT_SYMLINK_NOFOLLOW) == nil && info.Mode&unix.S_IFMT != unix.S_IFDIR
+					}), unprotectedTargets(repo, commands.Targets, manifest)
 				}
 			}
 			scan.changes = append(scan.changes, c)

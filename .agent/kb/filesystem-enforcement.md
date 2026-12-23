@@ -652,12 +652,64 @@ Traps:
 - Codex keeps a trust hash per hook (`hook_hash` over the event, matcher and command), so a
   changed hook command reads as untrusted to a Codex that does not bypass hook trust. The script
   a trusted command names, an MCP server's command and the rules have no such check.
-- Not covered: a `.codex` in a subfolder (Codex loads one per folder from the project root down
-  to its working folder), and other program-naming keys of `config.toml`.
+- Not covered: a `.codex` or `.claude` in a subfolder, and a server's `env` (see the next
+  section).
 - The new reserved names change every project's service digest once.
 
 Live: `TestFilesystemCodexHostFilesRuntime` (testdata/filesystem_codex_host_files.py), with the
 folder present and absent. No Codex runs in it.
+
+## Codex program keys, launch notes, and what was verified about subfolders (2026-12-23)
+
+Verified in the openai/codex source at tag `rust-v0.177.3` (the installed codex-cli) and the
+Claude Code docs. The first two are NOT protected; the rest decide what `ReadCodexCommands` reads.
+
+- Codex loads `.codex/config.toml`, `hooks.json` and `rules/` from every folder between the
+  project root and its working folder (`codex-rs/config/src/loader/mod.rs`
+  `discover_project_layers` walks `cwd.ancestors()` up to `project_root`; trust is
+  `decision_for_dir`, which falls back to the root's saved decision; `hooks/src/engine/discovery.rs`
+  and `core/src/exec_policy.rs` read each layer's folder).
+- Claude Code reads `.claude/settings.json` from the folder a session starts in or moves to with
+  `/cd` (code.claude.com/docs/en/settings). `settings.local.json` is kept at the repository root
+  since v2.1.211, and one an earlier version left in the starting folder is still read.
+- `.codex/agents/**/*.toml` and `agents.<role>.config_file` parse as a whole `ConfigToml`
+  (`agent-roles/src/agent_role_config.rs`), but `apply_role_to_config_inner`
+  (`core/src/agent/role.rs`) applies only instructions, model, reasoning, verbosity, personality,
+  service tier, and the features and skills it turns off. A role file runs nothing.
+- A project's `config.toml` loses `model_provider(s)`, `profile(s)`, `notify`, `otel` and the base
+  URL keys before it is merged (`PROJECT_LOCAL_CONFIG_DENYLIST`), so
+  `model_providers.<id>.auth.command` and `profiles.<name>.*` run nothing from a project. `notify`
+  is still read here, for an older Codex. `zsh_path` is not in the 0.177.3 schema or binary.
+- Read since this date: `mcp_servers.<name>.http_headers_helper` (a shell command, also on a
+  server reached by URL, `config/src/mcp_types.rs`) and `js_repl_node_path` (relative to the
+  `.codex` folder: `resolve_relative_paths_in_config_toml`).
+
+Decided against, for the owner to revisit:
+
+- Protecting an existing `.claude` or `.codex` in a subfolder. A path rule gives every folder
+  above it `Custody`, so in a box `git mv`, `rm -rf dist`, `cargo clean` and a checkout across a
+  commit that deletes the folder fail for any tree that holds one, while a settings folder the
+  box makes after the launch stays writable anyway. Closing that needs a rule by name in
+  filter.c: the kernel side has whole-path hashes (`paths`) and the secret names of `name_key`
+  only, and `.git` has no rule at any depth either (`gitMetadata` leaves a nested repository
+  alone). A name rule would in turn refuse `git worktree add` in a project that tracks
+  `.claude/settings.json`. Reserving the names per folder exceeds `MaxPaths`: the main checkout had
+  20,452 folders. The scan itself is cheap: 7 to 12 ms over 126,874 census paths.
+- Reading a server's `env`. `PATH = "node_modules/.bin"` with a bare command would make that
+  tool's file read-only and break `npm ci` in a box.
+
+Launch notes. A `config.toml` go-toml cannot parse sets `ClaudeCommands.Unparsed`, and
+`readHostFileRules` adds one unread row for it. A command that is unread only because a package
+runner runs a tool or package script by name is also listed in `ClaudeCommands.Runners` with the
+words that may be files; `Notes(exists)` drops it unless one is a file of the project, also with
+a script suffix (`bun run index` runs `index.ts`). `commandReader.tool` refuses the quiet path
+for a word spelled like a file, an absolute path, a variable, `-m`, or an unknown folder, so those
+commands are unread exactly as before. `Unread` itself is unchanged; the launch and the review use
+`Notes`.
+
+Proof: `TestReadClaudeCommands` (the Runners table), `TestReadCodexCommands`,
+`TestFilesystemSnapshotIsQuietAboutPackageRunners`,
+`TestFilesystemSnapshotCodexSettingsThatCannotBeRead`, `TestHostFilesProposedMCPListNamesWhatItRuns`.
 
 ## Trusted-host snapshot contract
 
@@ -974,6 +1026,12 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — Codex `http_headers_helper` and `js_repl_node_path` are read for scripts; an
+  unparsable `config.toml` prints one note; a package runner's tool by name prints none unless a
+  word of the command is a file of the project. Verified and written down, not protected:
+  subfolder `.codex` and `.claude` settings are read by the tools. Verified to run nothing from
+  a project: `.codex/agents/*.toml`, `model_providers`, `profiles`. Sibling sweep: `.mcp.json`
+  in a subfolder is not verified.
 - 2026-12-23 — a box image's HEALTHCHECK no longer selects mount protection. The box writes
   `.agent/Dockerfile`, so the old fallback let a box pick the weaker backend for every later box of
   its project and then write `.git/config`, hooks and the agent settings. `filesystemWorkloadOptions`
