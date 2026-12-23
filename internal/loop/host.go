@@ -133,7 +133,11 @@ type Control struct {
 	// capture is the run's frozen network policy, admitted ONCE at the top of Run
 	// (nil outside filtered mode); net accumulates what each box could not reach.
 	capture *box.CapturedEgress
-	net     *networkLog
+	// repairCapture is what a review format repair runs under when capture reaches the project's
+	// services: that box mounts no project, so it cannot start them. It has none of the project's
+	// rules or the person's flags and is admitted beside capture; nil when a repair can run under capture itself.
+	repairCapture *box.CapturedEgress
+	net           *networkLog
 	// boxRun indirects box.Run so the engine's own suite can prove what every
 	// stage's launch carries without a container runtime. nil in production.
 	boxRun func(box.RunSpec) (int, error)
@@ -176,12 +180,25 @@ func (c *Control) addUsage(res *iterResult) {
 	}
 }
 
+// admitRepair admits the capture a review format repair needs of its own, only when the run's reaches
+// the project's services. It is frozen beside the run's, for the same reason.
+func admitRepair(grantsServices func() (bool, error), admit func() (*box.CapturedEgress, error)) (*box.CapturedEgress, error) {
+	services, err := grantsServices()
+	if err != nil || !services {
+		return nil, err
+	}
+	return admit()
+}
+
 // runBox launches one of this run's boxes. Every loop launch goes through here,
 // which is what makes "admit once, run many" a property of the code rather than
 // a convention: the frozen capture and the report hook are attached in ONE place,
 // and so is the start record coop eval reads.
 func (c *Control) runBox(spec box.RunSpec) (int, error) {
 	spec.CapturedEgress = c.capture
+	if spec.FormatCorrection && c.repairCapture != nil {
+		spec.CapturedEgress = c.repairCapture
+	}
 	spec.OnNetworkReport = c.net.record
 	spec.ReuseServices = spec.ReuseServices || c.reuseServices
 	spec.ActivityUsage = c.usageSoFar()

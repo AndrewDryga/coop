@@ -798,6 +798,41 @@ func TestAdmitHoldingNetworkTakesNothingFromTheProject(t *testing.T) {
 	}
 }
 
+// The same project's own launch reaches its approved service, and the capture beside it reaches none,
+// which is what lets a loop's review format repair start with no project mounted.
+func TestAdmitHoldingNetworkReachesNoService(t *testing.T) {
+	cfg, repo, root := admissionFixture(t)
+	writeCopyFixture(t, filepath.Join(repo, ".agent", "project.yaml"),
+		"box:\n  egress_rules:\n    - to: {service: db}\n      protocol: tcp\n      ports: [5432]\n")
+	writeCopyFixture(t, filepath.Join(repo, ".agent", "compose.yml"), "services:\n  db:\n    image: postgres:17\n")
+	approveFixture(t, cfg, repo)
+	services := func(admit func(*config.Config, runtime.Runtime, RunSpec, NetworkAdmission) (*CapturedEgress, error)) int {
+		t.Helper()
+		earlier, _ := filepath.Glob(filepath.Join(root, "snapshot-*.json"))
+		for _, path := range earlier {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		capture, err := admit(cfg.Clone(), noSetupDocker(t), RunSpec{Repo: repo, Workdir: repo}, NetworkAdmission{ExistingQualification: true, ProjectBuild: DeferProjectBuild})
+		_ = capture.Close()
+		if !errors.Is(err, ErrNetworkSetupRequired) {
+			t.Fatalf("it stopped at %v, want it to reach the host's setup", err)
+		}
+		found := 0
+		for _, policy := range publishedPolicies(t, root) {
+			found += len(serviceGrants(policy))
+		}
+		return found
+	}
+	if got := services(AdmitNetwork); got != 1 {
+		t.Fatalf("the project's own launch reaches %d services, want 1", got)
+	}
+	if got := services(AdmitHoldingNetwork); got != 0 {
+		t.Fatalf("the capture for a box with no project reaches %d services, want none", got)
+	}
+}
+
 // A withdrawal waits for a person even here. The session ends on it rather than start anything.
 func TestAdmitHoldingNetworkRefusesAWithdrawnProject(t *testing.T) {
 	cfg, repo, root := admissionFixture(t)

@@ -91,6 +91,17 @@ func (c *CapturedEgress) Policy() (egress.Snapshot, error) {
 	return c.Store.LoadSnapshot(c.Project, c.Fingerprint)
 }
 
+// GrantsServices reports whether the frozen rules reach a service of the project's Compose file. A
+// box with no project, such as a review format repair, cannot start one and needs another capture.
+// A nil capture, an open or offline run's, has no rules.
+func (c *CapturedEgress) GrantsServices() (bool, error) {
+	if c == nil {
+		return false, nil
+	}
+	policy, err := c.Policy()
+	return len(serviceGrants(policy)) > 0, err
+}
+
 // capturedSessionWorkspace reports whether this run's checkout is exactly the
 // fork workspace the captured project would give this run's fork name. Only a
 // remote session's capture carries a session identity, and only the fork the

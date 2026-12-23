@@ -345,8 +345,9 @@ func captureFilteredNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec
 
 // AdmitHoldingNetwork captures holdingAdmission for an editor session whose real boxes run under
 // another capture: a child that holds prompts runs under this one, so nothing of the project's can stop
-// it. It reads no project file, which an agent may have broken, and never sets the host up. A
-// withdrawal or a replaced folder still refuses.
+// it. A loop's review format repair, which mounts no project, runs under one too when the project's
+// rules reach its services. It reads no project file, which an agent may have broken, and never sets
+// the host up. A withdrawal or a replaced folder still refuses.
 func AdmitHoldingNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options NetworkAdmission) (*CapturedEgress, error) {
 	if cfg == nil {
 		return nil, errors.New("filtered networking needs host configuration")

@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -290,6 +291,63 @@ func TestLoopWithoutFilteredEgressLaunchesUnchanged(t *testing.T) {
 		t.Error("the loop did not pass its unchanged service setup to the work box")
 	}
 	spec.OnNetworkReport(box.NetworkReport{RunID: "r"}) // a nil log must not panic
+}
+
+// A review format repair mounts no project, so it runs under the capture that reaches no service.
+func TestLoopRepairsAReviewUnderItsOwnCapture(t *testing.T) {
+	run, repair := &box.CapturedEgress{Project: "run"}, &box.CapturedEgress{Project: "repair"}
+	for _, tc := range []struct {
+		name          string
+		repairCapture *box.CapturedEgress
+		spec          box.RunSpec
+		want          *box.CapturedEgress
+	}{
+		{"work", repair, box.RunSpec{}, run},
+		{"review", repair, box.RunSpec{Review: true}, run},
+		{"repair", repair, box.RunSpec{Review: true, FormatCorrection: true}, repair},
+		{"repair without service rules", nil, box.RunSpec{Review: true, FormatCorrection: true}, run},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got *box.CapturedEgress
+			c := &Control{cfg: &config.Config{}, capture: run, repairCapture: tc.repairCapture,
+				boxRun: func(s box.RunSpec) (int, error) { got = s.CapturedEgress; return 0, nil }}
+			if _, err := c.runBox(tc.spec); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("launched under %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Only a run whose rules reach a service admits the repair's own capture, and a failure stops the run.
+func TestAdmitRepairOnlyForServiceRules(t *testing.T) {
+	repair, broken := &box.CapturedEgress{Project: "repair"}, errors.New("unreadable")
+	for _, tc := range []struct {
+		name     string
+		services bool
+		err      error
+		want     *box.CapturedEgress
+		admitted int
+	}{
+		{"service rules", true, nil, repair, 1},
+		{"no service rules", false, nil, nil, 0},
+		{"rules that do not read", false, broken, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			admitted := 0
+			got, err := admitRepair(func() (bool, error) { return tc.services, tc.err },
+				func() (*box.CapturedEgress, error) { admitted++; return repair, nil })
+			if got != tc.want || !errors.Is(err, tc.err) || admitted != tc.admitted {
+				t.Fatalf("got %#v, %v after %d admissions; want %#v, %v after %d", got, err, admitted, tc.want, tc.err, tc.admitted)
+			}
+		})
+	}
+	var open *box.CapturedEgress
+	if services, err := open.GrantsServices(); services || err != nil {
+		t.Fatalf("an open run reaches services: %v, %v", services, err)
+	}
 }
 
 // The loop admits before its first box and never again: a run whose admission

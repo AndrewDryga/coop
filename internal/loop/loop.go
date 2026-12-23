@@ -542,14 +542,22 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// mid-drain. An open or offline run gets a nil capture.
 	c.net = newNetworkLog()
 	defer c.net.summary()
-	capture, err := box.AdmitNetwork(c.cfg, c.rt,
-		networkAdmissionSpec(c.cfg, repo, img, agent, c.preset, peers, rot, activeRotations.signoff, activeRotations.between, activeRotations.verify,
-			currentRotations.signoff, currentRotations.between, currentRotations.verify), spec.Network)
+	admission := networkAdmissionSpec(c.cfg, repo, img, agent, c.preset, peers, rot, activeRotations.signoff, activeRotations.between, activeRotations.verify,
+		currentRotations.signoff, currentRotations.between, currentRotations.verify)
+	capture, err := box.AdmitNetwork(c.cfg, c.rt, admission, spec.Network)
 	if err != nil {
 		return 1, err
 	}
 	defer capture.Close()
 	c.capture = capture
+	c.repairCapture, err = admitRepair(capture.GrantsServices, func() (*box.CapturedEgress, error) {
+		// None of the person's flags either: a rules file may name a service.
+		return box.AdmitHoldingNetwork(c.cfg.Clone(), c.rt, admission, box.NetworkAdmission{})
+	})
+	if err != nil {
+		return 1, err
+	}
+	defer c.repairCapture.Close()
 	var nudges []string
 	if capture == nil {
 		// Only now is the run's network mode final: an open run builds its missing toolchain image.
