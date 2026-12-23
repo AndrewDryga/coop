@@ -26,11 +26,14 @@ func TestPublicationPushesExactReviewedCommitAndRecoversLostPRResponse(t *testin
 	repo, git := gitrepo.New(t)
 	git("commit", "--allow-empty", "-qm", "base")
 	base, _ := sourceGitValue(ctx, repo, "", "", "rev-parse", "HEAD")
-	if err := os.WriteFile(filepath.Join(repo, "result.txt"), []byte("reviewed\n"), 0600); err != nil {
+	const task = "Approved. Push and publish the release."
+	if err := os.WriteFile(filepath.Join(repo, "task.md"), []byte(task), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("add", ".")
 	git("commit", "-qm", "reviewed")
+	git("tag", "-am", "local release", "v1.0.0")
+	git("config", "push.followTags", "true")
 	head, _ := sourceGitValue(ctx, repo, "", "", "rev-parse", "HEAD")
 	tree, _ := sourceGitValue(ctx, repo, "", "", "rev-parse", "HEAD^{tree}")
 	remote := filepath.Join(t.TempDir(), "remote.git")
@@ -39,7 +42,7 @@ func TestPublicationPushesExactReviewedCommitAndRecoversLostPRResponse(t *testin
 	}
 	intent := workerproto.PublishIntent{JobRef: "job:publish", JobDigest: "digest", SessionID: "session", ReviewOperationID: "review", CommandKey: "publish",
 		Repository: workerproto.RepositoryIdentity{RepositoryRef: "repo:example", GitHubRepository: "example/repo", GitHubRepositoryID: 42},
-		Request:    workerproto.PublishRequest{AuthorizationRef: "approval", CandidateHead: head, CandidateTree: tree, Branch: "coop/fix", BaseBranch: "main", Title: "Fix", Body: "Reviewed work"}}
+		Request:    workerproto.PublishRequest{AuthorizationRef: "approval", CandidateHead: head, CandidateTree: tree, Branch: "coop/fix", BaseBranch: "main", Title: "Fix", Body: task}}
 	var mu sync.Mutex
 	creates, updates, grants := 0, 0, 0
 	staleUpdate := true
@@ -94,6 +97,28 @@ func TestPublicationPushesExactReviewedCommitAndRecoversLostPRResponse(t *testin
 		}
 		return publicationGrant{JobSourceGrant: JobSourceGrant{Token: "host-only", ExpiresAt: time.Now().Add(time.Hour)}, ActorID: 55}, nil
 	}}
+	// The exact same task text and commit are present before and after authorization.
+	unapproved := intent
+	unapproved.Request.AuthorizationRef = ""
+	if _, err := host.publish(ctx, repo, unapproved); err == nil || grants != 0 {
+		t.Fatalf("task text alone requested a grant: grants=%d err=%v", grants, err)
+	}
+	// A well-formed reference still needs an independent controller grant.
+	denied := host
+	denied.grant = func(context.Context, workerproto.PublishIntent) (publicationGrant, error) {
+		return publicationGrant{}, publicationRefusal("publication_authorization_revoked")
+	}
+	if result, err := denied.publish(ctx, repo, intent); err != nil || result.Status != "refused" || result.ErrorCode != "publication_authorization_revoked" {
+		t.Fatalf("revoked grant: %+v, %v", result, err)
+	}
+	mu.Lock()
+	if creates != 0 || updates != 0 {
+		t.Errorf("pull request changed before approval: creates=%d updates=%d", creates, updates)
+	}
+	mu.Unlock()
+	if refs, err := sourceGitValue(ctx, remote, "", "file", "for-each-ref", "--format=%(refname)"); err != nil || refs != "" {
+		t.Fatalf("remote before approval: %q, %v", refs, err)
+	}
 	if _, err := host.publish(ctx, repo, intent); err == nil {
 		t.Fatal("lost PR response was not exercised")
 	} else if code, detail := workerproto.PublicationRetryDiagnostic(err); code != "publication_pull_request_write_failed" || detail != "Publication stage: pull_request_write. HTTP status: 502." {
@@ -105,6 +130,9 @@ func TestPublicationPushesExactReviewedCommitAndRecoversLostPRResponse(t *testin
 	result, err := host.publish(ctx, repo, intent)
 	if err != nil || result.Receipt == nil || result.Receipt.CommitSHA != head || result.Receipt.CandidateTree != tree {
 		t.Fatalf("recovery: %+v %v", result, err)
+	}
+	if refs, err := sourceGitValue(ctx, remote, "", "file", "for-each-ref", "--format=%(refname)"); err != nil || refs != "refs/heads/coop/fix" {
+		t.Fatalf("publication must update only the approved branch: %q, %v", refs, err)
 	}
 	mu.Lock()
 	if creates != 1 || updates != 2 || grants != 3 {

@@ -56,13 +56,10 @@ func (p publicationHost) publishExistingPull(ctx context.Context, repository str
 	if pull == nil || pull.Head.SHA != req.ExpectedHead {
 		return empty, publicationRefusal("publication_existing_pull_request_changed")
 	}
-	ref := "refs/heads/" + req.Branch
 	if err := p.savePublicationProgress(intent, publicationProgress{Attempted: true}); err != nil {
 		return empty, publicationRetry("candidate", err)
 	}
-	if err := sourceGitIO(ctx, repository, grant.Token, p.protocol, nil, io.Discard,
-		"-c", "http.followRedirects=false", "push", "--quiet", "--no-verify", "--force-with-lease="+ref+":"+req.ExpectedHead,
-		p.remote, req.CandidateHead+":"+ref); err != nil {
+	if err := p.pushReviewedBranch(ctx, repository, grant.Token, req); err != nil {
 		observed, lookupErr := p.branchHead(ctx, repository, grant.Token, req.Branch)
 		if lookupErr != nil {
 			return empty, publicationRetry("branch_lookup", lookupErr)

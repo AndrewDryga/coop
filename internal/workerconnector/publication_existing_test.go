@@ -49,6 +49,10 @@ func TestExistingPullPublicationPreservesTheAuthorsWorkAndMetadata(t *testing.T)
 			}
 			git("add", ".")
 			git("commit", "-qm", "selected fix")
+			if scenario == "success" {
+				git("tag", "-am", "local release", "v1.0.0")
+				git("config", "push.followTags", "true")
+			}
 			head, _ := sourceGitValue(ctx, repo, "", "", "rev-parse", "HEAD")
 			tree, _ := sourceGitValue(ctx, repo, "", "", "rev-parse", "HEAD^{tree}")
 			intent := workerproto.PublishIntent{JobRef: "job:fix", JobDigest: "digest", SessionID: "session", ReviewOperationID: "review", CommandKey: "publish",
@@ -179,6 +183,11 @@ func TestExistingPullPublicationPreservesTheAuthorsWorkAndMetadata(t *testing.T)
 				}
 			}
 			result, err := host.publish(publishCtx, repo, intent)
+			if scenario == "success" {
+				if tags, err := sourceGitValue(ctx, remote, "", "file", "for-each-ref", "refs/tags"); err != nil || tags != "" {
+					t.Fatalf("updating an approved pull request must leave tags alone: %q, %v", tags, err)
+				}
+			}
 			if scenario == "cancelled_wait" {
 				var retry *workerproto.PublicationRetryError
 				saved, readErr := host.readPublicationProgress(intent)

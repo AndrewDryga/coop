@@ -179,6 +179,15 @@ type publicationRefusal string
 
 func (r publicationRefusal) Error() string { return string(r) }
 
+// The grant covers one branch. Even an annotated tag pointing at the
+// approved commit is a separate publication (and may trigger a release).
+func (p publicationHost) pushReviewedBranch(ctx context.Context, repository, token string, req workerproto.PublishRequest) error {
+	ref := "refs/heads/" + req.Branch
+	return sourceGitIO(ctx, repository, token, p.protocol, nil, io.Discard,
+		"-c", "http.followRedirects=false", "push", "--quiet", "--no-verify", "--no-follow-tags",
+		"--force-with-lease="+ref+":"+req.ExpectedHead, p.remote, req.CandidateHead+":"+ref)
+}
+
 // publishCandidate sets confirmed once a new-PR publish has seen its branch at the candidate.
 func (p publicationHost) publishCandidate(ctx context.Context, repository string, intent workerproto.PublishIntent, confirmed *bool) (workerproto.PublishResult, error) {
 	var empty workerproto.PublishResult
@@ -232,15 +241,12 @@ func (p publicationHost) publishCandidate(ctx context.Context, repository string
 		if err := p.pushLFS(ctx, repository, grant.Token, intent); err != nil {
 			return empty, publicationRetry("lfs_upload", err)
 		}
-		ref := "refs/heads/" + req.Branch
 		// As in existing-PR mode, a refusal after a lost response must not read as
 		// "nothing was pushed" (publish).
 		if err := p.savePublicationProgress(intent, publicationProgress{Attempted: true}); err != nil {
 			return empty, publicationRetry("candidate", err)
 		}
-		if err := sourceGitIO(ctx, repository, grant.Token, p.protocol, nil, io.Discard,
-			"-c", "http.followRedirects=false", "push", "--quiet", "--no-verify", "--force-with-lease="+ref+":"+req.ExpectedHead,
-			p.remote, head+":"+ref); err != nil {
+		if err := p.pushReviewedBranch(ctx, repository, grant.Token, req); err != nil {
 			observed, lookupErr := p.branchHead(ctx, repository, grant.Token, req.Branch)
 			if lookupErr != nil {
 				return empty, publicationRetry("branch_lookup", lookupErr)
