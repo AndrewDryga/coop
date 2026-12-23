@@ -696,7 +696,16 @@ A fork with no such file has no list. `coop fork review` names the same files in
 | `direnv` | `.envrc` |
 | `make`, `just`, `task` | `Makefile`, `justfile`, `Taskfile.yml` |
 | `npm scripts` | `package.json`, only when its `scripts` changed. A changed dependency is not listed, and neither is a lock file. |
-| `cargo build`, `pip install` | `build.rs`, `setup.py` |
+| `npm`, `yarn`, `pnpm install`, `bun` | `.npmrc`, `.yarnrc.yml`, `.yarnrc`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `bunfig.toml` |
+| `deno task` | `deno.json`, `deno.jsonc`, only when its `tasks` changed |
+| `cargo build`, `cargo`, `rustup` | `build.rs`, `.cargo/config.toml`, `rust-toolchain.toml`, `rust-toolchain` |
+| `go toolchain` | `go.mod`, `go.work`, only when its `go` or `toolchain` line changed |
+| `cmake` | `CMakeLists.txt`, `CMakePresets.json`, `CMakeUserPresets.json` |
+| `pip install` | `setup.py`, and `pyproject.toml` only when its `[build-system]` table changed |
+| `pytest`, `tox`, `nox` | `conftest.py`, `tox.ini`, `tox.toml`, `noxfile.py` |
+| `R`, `brew bundle` | `.Rprofile`, `Brewfile` |
+| `mise`, `asdf or mise` | `mise.toml`, `.mise.toml`, `config.toml` in a `mise` or `.mise` folder, `.tool-versions` |
+| `nix` | `flake.nix`, `shell.nix`, `default.nix` |
 | `editor task` | `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.zed/tasks.json`, `.zed/settings.json`, `.idea/*.xml` |
 | `agent session`, `agent skill`, `MCP server` | files in `.claude/`, `.codex/`, `.gemini/`, `.grok/` and `.agents/`, `opencode.json`, skills in `.agent/skills/`, `.mcp.json` and `mcp.json` |
 | `image build`, `docker compose` | a `Dockerfile`, a Compose file, and the ones `.agent/project.yaml` names |

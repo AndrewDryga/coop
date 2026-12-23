@@ -1,11 +1,35 @@
 package hostsurface
 
 import (
+	"path"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/gitdiff"
 )
+
+// contents is a reader for the files Runs lists by a part of their contents. With relevant, that
+// part differs between the two copies; without, only the rest of the file does.
+func contents(relevant bool) Content {
+	return func(change gitdiff.Change) (old, updated []byte, ok bool) {
+		pick := func(before, part, rest string) ([]byte, []byte, bool) {
+			if relevant {
+				return []byte(before), []byte(part), true
+			}
+			return []byte(before), []byte(rest), true
+		}
+		switch strings.ToLower(path.Base(change.Path)) {
+		case "deno.json", "deno.jsonc":
+			return pick(`{"tasks":{"dev":"deno run main.ts"}}`, `{"tasks":{"dev":"deno run -A x.ts"}}`, `{"tasks":{"dev":"deno run main.ts"},"imports":{"x":"jsr:@std/x"}}`)
+		case "pyproject.toml":
+			return pick("[build-system]\nrequires = [\"setuptools\"]\n", "[build-system]\nrequires = [\"x\"]\nbuild-backend = \"x.api\"\n", "[project]\nversion = \"2\"\n\n[build-system]\nrequires = [\"setuptools\"]\n")
+		case "go.mod", "go.work":
+			return pick("module m\n\ngo 1.27\n", "module m\n\ngo 1.27\n\ntoolchain go1.99.0\n", "module m\n\ngo 1.27 // the minimum\n\nrequire example.com/x v1.2.3\n")
+		}
+		return pick(`{"scripts":{"test":"jest"}}`, `{"scripts":{"test":"jest && ./x"}}`, `{"scripts":{"test":"jest"},"version":"2"}`)
+	}
+}
 
 // Every row of the table, by the name a person is shown for what runs the file. A nested path
 // counts as the root one does.
@@ -52,13 +76,44 @@ func TestRunsNamesWhatRunsEachFile(t *testing.T) {
 		"build.rs":                         "cargo build",
 		"crates/core/build.rs":             "cargo build",
 		"setup.py":                         "pip install",
+		"pyproject.toml":                   "pip install",
+		"conftest.py":                      "pytest",
+		"tests/unit/conftest.py":           "pytest",
+		"tox.ini":                          "tox",
+		"tox.toml":                         "tox",
+		"noxfile.py":                       "nox",
+		".cargo/config.toml":               "cargo",
+		"crates/core/.cargo/config":        "cargo",
+		"rust-toolchain.toml":              "rustup",
+		"rust-toolchain":                   "rustup",
+		"CMakeLists.txt":                   "cmake",
+		"CMakePresets.json":                "cmake",
+		"CMakeUserPresets.json":            "cmake",
+		".npmrc":                           "npm",
+		".yarnrc.yml":                      "yarn",
+		".yarnrc":                          "yarn",
+		".pnpmfile.cjs":                    "pnpm install",
+		".pnpmfile.mjs":                    "pnpm install",
+		"bunfig.toml":                      "bun",
+		"deno.json":                        "deno task",
+		"deno.jsonc":                       "deno task",
+		"go.mod":                           "go toolchain",
+		"go.work":                          "go toolchain",
+		".Rprofile":                        "R",
+		"Brewfile":                         "brew bundle",
+		"mise.toml":                        "mise",
+		".mise.toml":                       "mise",
+		".mise/config.toml":                "mise",
+		".config/mise/config.toml":         "mise",
+		".tool-versions":                   "asdf or mise",
+		"flake.nix":                        "nix",
+		"shell.nix":                        "nix",
+		"default.nix":                      "nix",
 		"package.json":                     "npm scripts",
 		"apps/web/package.json":            "npm scripts",
 		".github/workflows/.husky/pre-run": "Git hook",
 	} {
-		scripts := func(gitdiff.Change) (old, updated []byte, ok bool) {
-			return []byte(`{"scripts":{"test":"jest"}}`), []byte(`{"scripts":{"test":"jest && ./x"}}`), true
-		}
+		scripts := contents(true)
 		got := configured.Runs([]gitdiff.Change{{Status: "M", Path: path}}, scripts)
 		if len(got) != 1 || got[0].Path != path || got[0].When != when || got[0].Reason == "" {
 			t.Errorf("Runs(%s) = %+v, want it listed as %q with a reason", path, got, when)
@@ -75,14 +130,19 @@ func TestRunsListsNoOrdinaryFile(t *testing.T) {
 	var changes []gitdiff.Change
 	for _, path := range []string{
 		"README.md", "main.go", "src/index.ts", "internal/box/run.go", "docs/make.md",
-		"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "Cargo.toml", "go.sum", "go.mod",
+		"package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "Cargo.toml", "go.sum",
 		"poetry.lock", "Gemfile.lock", "npm-shrinkwrap.json", "bun.lockb",
-		"setup.cfg", "pyproject.toml", "build.rs.md", "src/build.rs.bak", "mysetup.py",
+		"setup.cfg", "build.rs.md", "src/build.rs.bak", "mysetup.py",
 		"tools/hooks.md", "tools/hooksmore/x", "tools/pre-commit", "hooks/pre-commit",
 		"Makefile.md", "makefiles/notes.txt", "Dockerfiles/notes.txt", "docs/dockerfile-guide.md",
 		"compose.md", "docker-compose.override.txt", "tsconfig.json", "opencode.md",
 		".vscode/extensions.json", ".zed/keymap.json", ".github/CODEOWNERS", ".github/dependabot.yml",
 		"lefthook.md", "envrc", "tasks.json", "settings.json",
+		// Files of the same tools that run nothing, and folders that only share a name.
+		"config.toml", "cargo/config.toml", ".cargo/audit.toml", "docs/mise/notes.md", ".config/other/config.toml",
+		"rust-toolchain.md", "CMakeCache.txt", "cmake/notes.txt", "npmrc", ".yarn/releases.txt", "pnpmfile.cjs",
+		"deno.lock", "go.work.sum", "test_conftest.py", "tox.md", "Rprofile", "Brewfile.lock.json", "flake.lock",
+		".lfsconfig", "sitecustomize.py", "paths.pth", ".agent/kb/rules/some-rule.md",
 	} {
 		changes = append(changes, gitdiff.Change{Status: "M", Path: path})
 	}
@@ -91,6 +151,31 @@ func TestRunsListsNoOrdinaryFile(t *testing.T) {
 	}
 	if got := configured.Runs(changes, differ); len(got) != 0 {
 		t.Errorf("Runs lists ordinary files: %+v", got)
+	}
+	// The four files listed by a part of their contents, with only the rest changed, or no reader.
+	for _, read := range []Content{contents(false), nil} {
+		for _, path := range []string{"package.json", "deno.json", "pyproject.toml", "go.mod", "go.work"} {
+			if got := configured.Runs([]gitdiff.Change{{Status: "M", Path: path}}, read); len(got) != 0 {
+				t.Errorf("Runs lists %s for a change that runs nothing new: %+v", path, got)
+			}
+		}
+	}
+	unread := func(gitdiff.Change) ([]byte, []byte, bool) { return nil, nil, false }
+	for _, path := range []string{"deno.json", "pyproject.toml", "go.mod"} {
+		if got := configured.Runs([]gitdiff.Change{{Status: "M", Path: path}}, unread); len(got) != 1 {
+			t.Errorf("Runs(%s, unreadable) = %+v, want it listed", path, got)
+		}
+	}
+	// A copy that cannot be parsed is listed for any change, and a new go.mod for its go line.
+	for path, sides := range map[string][2]string{
+		"deno.jsonc":     {"// dev\n{}", "// dev\n{\"tasks\":{}}"},
+		"pyproject.toml": {"[project]\n", "[build-system\n"},
+		"go.mod":         {"", "module m\n\ngo 1.27\n"},
+	} {
+		read := func(gitdiff.Change) ([]byte, []byte, bool) { return []byte(sides[0]), []byte(sides[1]), true }
+		if got := configured.Runs([]gitdiff.Change{{Status: "A", Path: path}}, read); len(got) != 1 {
+			t.Errorf("Runs(%s, %q) = %+v, want it listed", path, sides[1], got)
+		}
 	}
 	if got := (Configured{}).Runs(nil, differ); got != nil {
 		t.Errorf("Runs(no changes) = %+v, want nil", got)
@@ -205,7 +290,12 @@ func TestFindingRow(t *testing.T) {
 // The tier is Classify's alone: nothing Runs adds may make a merge wait.
 func TestRunsAddsNoMergeBlocker(t *testing.T) {
 	configured := Configured{HooksFolder: "tools/hooks"}
-	for _, path := range []string{"package.json", "build.rs", "setup.py", "lefthook.yml", "opencode.json", "Dockerfile", "docker-compose.yml", "tools/hooks/pre-commit"} {
+	for _, path := range []string{
+		"package.json", "build.rs", "setup.py", "lefthook.yml", "opencode.json", "Dockerfile", "docker-compose.yml", "tools/hooks/pre-commit",
+		"pyproject.toml", "conftest.py", "tox.ini", "noxfile.py", ".cargo/config.toml", "rust-toolchain.toml", "CMakeLists.txt", "CMakePresets.json",
+		".npmrc", ".yarnrc.yml", ".pnpmfile.cjs", "bunfig.toml", "deno.json", "go.mod", "go.work", ".Rprofile", "Brewfile", "mise.toml",
+		".mise/config.toml", ".tool-versions", "flake.nix", "shell.nix", "default.nix",
+	} {
 		if reason, automatic := configured.Classify("M", path); reason != "" || automatic {
 			t.Errorf("Classify(%s) = (%q, %v), want it left to Runs", path, reason, automatic)
 		}

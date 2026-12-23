@@ -812,8 +812,44 @@ Merge these commits? [Y/n]
 <td><code>package.json</code>, only when its <code>scripts</code> changed. A changed dependency is not listed, and neither is a lock file.</td>
 </tr>
 <tr>
-<td><code>cargo build</code>, <code>pip install</code></td>
-<td><code>build.rs</code>, <code>setup.py</code></td>
+<td><code>npm</code>, <code>yarn</code>, <code>pnpm install</code>, <code>bun</code></td>
+<td><code>.npmrc</code>, <code>.yarnrc.yml</code>, <code>.yarnrc</code>, <code>.pnpmfile.cjs</code>, <code>.pnpmfile.mjs</code>, <code>bunfig.toml</code></td>
+</tr>
+<tr>
+<td><code>deno task</code></td>
+<td><code>deno.json</code>, <code>deno.jsonc</code>, only when its <code>tasks</code> changed</td>
+</tr>
+<tr>
+<td><code>cargo build</code>, <code>cargo</code>, <code>rustup</code></td>
+<td><code>build.rs</code>, <code>.cargo/config.toml</code>, <code>rust-toolchain.toml</code>, <code>rust-toolchain</code></td>
+</tr>
+<tr>
+<td><code>go toolchain</code></td>
+<td><code>go.mod</code>, <code>go.work</code>, only when its <code>go</code> or <code>toolchain</code> line changed</td>
+</tr>
+<tr>
+<td><code>cmake</code></td>
+<td><code>CMakeLists.txt</code>, <code>CMakePresets.json</code>, <code>CMakeUserPresets.json</code></td>
+</tr>
+<tr>
+<td><code>pip install</code></td>
+<td><code>setup.py</code>, and <code>pyproject.toml</code> only when its <code>[build-system]</code> table changed</td>
+</tr>
+<tr>
+<td><code>pytest</code>, <code>tox</code>, <code>nox</code></td>
+<td><code>conftest.py</code>, <code>tox.ini</code>, <code>tox.toml</code>, <code>noxfile.py</code></td>
+</tr>
+<tr>
+<td><code>R</code>, <code>brew bundle</code></td>
+<td><code>.Rprofile</code>, <code>Brewfile</code></td>
+</tr>
+<tr>
+<td><code>mise</code>, <code>asdf or mise</code></td>
+<td><code>mise.toml</code>, <code>.mise.toml</code>, <code>config.toml</code> in a <code>mise</code> or <code>.mise</code> folder, <code>.tool-versions</code></td>
+</tr>
+<tr>
+<td><code>nix</code></td>
+<td><code>flake.nix</code>, <code>shell.nix</code>, <code>default.nix</code></td>
 </tr>
 <tr>
 <td><code>editor task</code></td>

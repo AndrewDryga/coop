@@ -34,7 +34,18 @@ somebody else's sentence. Change the wording here and every consumer follows; th
 A third group is only TOLD, never a blocker and not in `Classify` at all: `Configured.Runs` (runs.go)
 adds a `package.json` whose "scripts" differ (`ScriptsDiffer`; a dependency bump or a lock file is
 never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, a Dockerfile or Compose file
-in any folder, and every file under `Configured.HooksFolder`. Agents edit these in ordinary work,
+in any folder, every file under `Configured.HooksFolder`, and the startup files of build and
+package tools (cargo config, rust-toolchain, CMake, `.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`,
+`bunfig.toml`, `conftest.py`, tox, nox, `.Rprofile`, `Brewfile`, mise, `.tool-versions`, nix).
+Three more files are compared like `package.json`: `deno.json` by its "tasks", `pyproject.toml` by
+its `[build-system]` table, `go.mod`/`go.work` by their `go` and `toolchain` lines. A row goes in
+only when the tool's own documentation says the file runs or names a program on the host. Left out
+on that test: `.lfsconfig` (Git LFS reads only URL and fetch keys from it, no program), a
+checkout's `sitecustomize.py` and `*.pth` (Python reads them from site directories, not the
+project folder), Go's `go.env` (read from GOROOT and the user's config folder), `//go:generate`
+and `#cgo` lines (inside ordinary `.go` sources, which every commit touches), and rule cards
+(`tools/checkrules` checks that a `check:` command names a real target or test and never runs
+it). Agents edit these in ordinary work,
 so a row that made a merge wait would be forced through by habit. `TestRunsAddsNoMergeBlocker`
 holds that line: a new row that should block goes in `classify`, one that should only be told goes
 in `told`.
@@ -88,6 +99,10 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+- 2026-12-23: `told` got the startup files of cargo, rustup, CMake, npm, yarn, pnpm, bun, deno,
+  pytest, pip (pyproject build backend), tox, nox, R, Homebrew, mise, asdf, nix and the Go
+  toolchain lines, each checked against the tool's documentation; the card lists what was left out
+  and why. `Classify` is unchanged, so no merge waits for any of them.
 - 2026-12-23: every row got a `When` name; `Runs` adds the told-only files (package.json scripts,
   build.rs, setup.py, lefthook, opencode.json, any Dockerfile or Compose file, the
   `core.hooksPath` folder); fork merge and the loop print `path — When` rows, and the review JSON

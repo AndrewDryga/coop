@@ -642,7 +642,8 @@ func runsOnHost(repo, base, head string) []hostsurface.Finding {
 	}))
 }
 
-// runsReadLimit is the largest package.json runsOnHost compares; a larger one is listed unread.
+// runsReadLimit is the largest file runsOnHost compares, as it does a package.json; a larger one
+// is listed unread.
 const runsReadLimit = 5 << 20
 
 // printTaskRuns lists, under a task's completion line, the files its commits changed that run on

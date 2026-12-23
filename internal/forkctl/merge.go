@@ -68,8 +68,9 @@ func ProjectInputs(p *project.Project, review project.Review) hostsurface.Config
 
 // forkRuns is the fork's changed files that run on this computer once its commits are in repo, as
 // the review and the merge both list them: hostsurface's table, the Dockerfile and compose files
-// the parent's project.yaml names, and the folder core.hooksPath names here. A package.json is
-// compared with the copy the fork's changes start from.
+// the parent's project.yaml names, and the folder core.hooksPath names here. A package.json, and
+// each other file listed by a part of its contents, is compared with the copy the fork's changes
+// start from.
 func forkRuns(repo, ref string, changes []gitdiff.Change) []hostsurface.Finding {
 	surfaces := configuredSurfaces(repo)
 	surfaces.HooksFolder = forkspace.HooksFolder(repo)
