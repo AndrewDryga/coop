@@ -315,28 +315,32 @@ func TestSecretBrokerPassesARedirectBackWithoutFollowingIt(t *testing.T) {
 	}
 }
 
-// A filtered gateway hands its policy to the secret broker. Without it the broker would treat the
-// run as open and send a token-free request for any path of a secret host.
-func TestGuardRuntimeGivesTheSecretBrokerItsRunPolicy(t *testing.T) {
+// Run the filtered guard and both sides of its TLS proxy locally. Only the
+// repository and a single asset have GET grants, with no host-wide network rule.
+func filteredBrokerClient(t *testing.T, upstream http.HandlerFunc) *http.Client {
+	t.Helper()
 	runCA, runKey, runPEM := newMarketplaceTestCA(t)
-	_, secretPEM, secretKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	var origins []NativeSecretOrigin
+	var certificates []tls.Certificate
 	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
-	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
-	var asked atomic.Int32
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked.Add(1)
-		_, _ = io.WriteString(w, "ok")
-	}))
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{upstreamCert}}
+	for _, host := range []string{"api.github.test", "assets.github.test"} {
+		_, secretPEM, secretKey := newMarketplaceLeafCert(t, runCA, runKey, host)
+		origins = append(origins, NativeSecretOrigin{Host: host, Certificate: secretPEM, Key: secretKey})
+		cert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, host)
+		certificates = append(certificates, cert)
+	}
+	server := httptest.NewUnstartedServer(upstream)
+	server.EnableHTTP2 = true
+	server.TLS = &tls.Config{Certificates: certificates}
 	server.StartTLS()
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	runID := strings.Repeat("e", 32)
 	config := NativeRunConfig{Version: 1, RunID: runID,
-		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**")}},
-		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: secretPEM, Key: secretKey}}}
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**", "GET https://assets.github.test/archive")}},
+		SecretOrigins: origins}
 	events := NewGuardEvents(nil)
-	// testPolicy is a filtered policy with no rule for api.github.test.
+	// testPolicy is a filtered policy with no general rule for either host.
 	gateway := &GuardRuntime{guard: &Guard{policy: testPolicy(t), events: events}, native: &nativeRunRuntime{config: config, events: events,
 		dial: map[string]func(context.Context, string, string) (net.Conn, error){},
 		secretDial: func(_, _ string) func(context.Context, string, string) (net.Conn, error) {
@@ -360,7 +364,18 @@ func TestGuardRuntimeGivesTheSecretBrokerItsRunPolicy(t *testing.T) {
 	clientRoots := x509.NewCertPool()
 	clientRoots.AppendCertsFromPEM(runPEM)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: clientRoots}}}
-	defer client.CloseIdleConnections()
+	t.Cleanup(client.CloseIdleConnections)
+	return client
+}
+
+// A filtered gateway hands its policy to the secret broker. Without it the broker would treat the
+// run as open and send a token-free request for any path of a secret host.
+func TestGuardRuntimeGivesTheSecretBrokerItsRunPolicy(t *testing.T) {
+	var asked atomic.Int32
+	client := filteredBrokerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = io.WriteString(w, "ok")
+	})
 	get := func(target string) (int, string) {
 		t.Helper()
 		response, err := client.Get(target)
@@ -941,5 +956,135 @@ func TestNativeRunConfigSeparatesDownloadHostsFromSignInHosts(t *testing.T) {
 	config.SecretOrigins[0].Host = "chatgpt.com"
 	if err := validateNativeRunConfig(config, runID, []string{"chatgpt.com", "github.com"}); err == nil {
 		t.Fatal("a secret on a sign-in host was accepted")
+	}
+}
+
+// Follow redirects in the client so each hop passes through the run's
+// actual broker. Check both the delivered download and which paths the
+// upstream saw. The denied destination must never receive a request.
+func TestFilteredBrokerChecksEveryDownloadRedirect(t *testing.T) {
+	const repo = "/repos/o/r"
+	const origin = "https://api.github.test"
+	const unlisted = "https://unlisted.test/archive"
+	for _, tc := range []struct {
+		name, final      string
+		status, requests int
+	}{
+		{"approved", origin + repo + "/archive", http.StatusOK, 3},
+		{"outside approval", origin + "/other/archive", http.StatusForbidden, 2},
+		{"asset host", "https://assets.github.test/archive", http.StatusOK, 3},
+		{"unapproved asset", "https://assets.github.test/other", http.StatusForbidden, 2},
+		{"unlisted host", unlisted, http.StatusForbidden, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked atomic.Int32
+			client := filteredBrokerClient(t, func(w http.ResponseWriter, r *http.Request) {
+				asked.Add(1)
+				wantAuth := "Bearer " + testSecretValue
+				if r.Host == "assets.github.test" {
+					// The client drops authorization on a cross-origin redirect.
+					// A download must still work without adding any credentials.
+					wantAuth = ""
+				}
+				if r.ProtoMajor != 2 || r.Header.Get("Authorization") != wantAuth {
+					t.Error("unexpected protocol or authorization for this destination")
+				}
+				switch "https://" + r.Host + r.URL.Path {
+				case origin + repo + "/start":
+					http.Redirect(w, r, repo+"/download", http.StatusFound)
+				case origin + repo + "/download":
+					http.Redirect(w, r, tc.final, http.StatusTemporaryRedirect)
+				case origin + repo + "/archive", "https://assets.github.test/archive":
+					_, _ = io.WriteString(w, "part ")
+					w.(http.Flusher).Flush()
+					_, _ = io.WriteString(w, "two")
+				default:
+					t.Error("received a request outside the grant")
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			transport := client.Transport.(*http.Transport)
+			transport.ForceAttemptHTTP2 = true
+			var refused atomic.Bool
+			transport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, request *http.Request, response *http.Response) error {
+				if request.Host == "unlisted.test:443" && response.StatusCode == http.StatusForbidden {
+					refused.Store(true)
+				}
+				return nil
+			}
+			client.Timeout = 10 * time.Second
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+repo+"/start", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer "+testSecretDecoy)
+			r, err := client.Do(req)
+			if tc.final == unlisted {
+				// An unlisted origin fails at CONNECT, before a third HTTP request.
+				if r != nil {
+					r.Body.Close()
+				}
+				if err == nil || !refused.Load() || int(asked.Load()) != tc.requests {
+					t.Fatalf("expected a refused CONNECT after two requests, got %d requests and %v", asked.Load(), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Body.Close()
+			body, err := io.ReadAll(r.Body)
+			if err != nil || r.StatusCode != tc.status || r.Request.URL.String() != tc.final || r.ProtoMajor != 2 || int(asked.Load()) != tc.requests {
+				t.Fatalf("final %s, %s, status %d, received %d requests, read error %v", r.Request.URL.Path, r.Proto, r.StatusCode, asked.Load(), err)
+			}
+			if r.StatusCode == http.StatusOK && string(body) != "part two" {
+				t.Error("approved download was incomplete")
+			}
+		})
+	}
+}
+
+// An ordinary network grant for a registry and permission to use a token
+// are independent. Use a local registry stand-in for downloads and publishing.
+func TestSecretBrokerRegistryReadAndPublishPermissions(t *testing.T) {
+	const registry = "https://packages.test"
+	allow := func(host string, port int) egress.Decision {
+		return egress.Decision{Allowed: host == "packages.test" && port == 443}
+	}
+	f := newSecretFixtureOn(t, "packages.test", mustLines(t, "GET "+registry+"/modules/**"), allow, echoAuthorization,
+		mustLines(t, "GET "+registry+"/npm/**", "PUT "+registry+"/npm/team/package")...)
+	for _, tc := range []struct {
+		name, method, path, token string
+		status                    int
+	}{
+		{"module proxy", "GET", "/modules/example.test/team/tool/@v/v1.0.0.zip", testSecretDecoy, 200},
+		{"package archive", "GET", "/npm/team/package/-/package-1.0.0.tgz", testOtherDecoy, 200},
+		{"public index", "GET", "/index", "", 200},
+		{"approved publish", "PUT", "/npm/team/package", testOtherDecoy, 200},
+		{"read grant only", "PUT", "/modules/example.test/team/tool", testSecretDecoy, 403},
+		{"another package", "PUT", "/npm/team/other", testOtherDecoy, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			if tc.token != "" {
+				header.Set("Authorization", "Bearer "+tc.token)
+			}
+			before := f.count()
+			resp, _ := f.do(t, tc.method, registry+tc.path, header)
+			if resp.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d", resp.StatusCode, tc.status)
+			}
+			if tc.status == http.StatusForbidden {
+				if f.count() != before {
+					t.Fatal("refused operation reached the registry")
+				}
+				return
+			}
+			want := map[string]string{testSecretDecoy: "Bearer " + testSecretValue, testOtherDecoy: "Bearer " + testOtherValue}
+			last := f.last(t)
+			if f.count() != before+1 || last.Method != tc.method || last.URL.Path != tc.path || last.Header.Get("Authorization") != want[tc.token] {
+				t.Fatal("registry did not receive exactly the approved request")
+			}
+		})
 	}
 }
