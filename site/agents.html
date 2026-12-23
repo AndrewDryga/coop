@@ -471,7 +471,10 @@ digits, <code>.</code>, <code>_</code> and <code>-</code>, and can&#39;t be an a
 <p>The key is typed at a prompt and saved with the server on your computer. The box gets no key and
 no access to your computer: a broker outside the box sends only the server&#39;s Responses request
 (<code>POST /v1/responses</code>, or <code>POST /api/v1/responses</code> for OpenRouter), only for the server&#39;s models,
-and adds the key itself. A request for another model or another path is refused.
+and adds the key itself. A request for another model or another path is refused.</p>
+<p><code>coop usage</code> shows what an OpenRouter account has left: the account&#39;s credit, and the key&#39;s own
+limit when it has one. co:op reads both from OpenRouter on your computer with the saved key. A key
+the account&#39;s owner did not make is refused the account&#39;s credit and shows only its own limit.
 Other ports and plain HTTP to another computer aren&#39;t supported.</p>
 <p>A server is never used unless a target names it: no agent&#39;s runs switch to it, and a run on it
 never switches to another account. When the server doesn&#39;t answer, the run stops with that error.
