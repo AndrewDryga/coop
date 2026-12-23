@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1548,11 +1549,159 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 // box therefore reads .git/config, hooks and info and cannot change them, cannot create the files
 // that would override them, and still commits, merges and rebases. After the box, plain Git on the
 // host runs nothing the box asked for.
+// A box's Git commands that save a setting work as they do outside a box, and the next box of the
+// checkout has the remotes and upstreams they saved. The project's own config never changes, a hook
+// or an alias that works in another repository gets that repository, and nothing a box planted for
+// a later box or for host Git to run survives it.
+func TestFilesystemGitSettingsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	repo, git := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(repo, "git-settings-ran")
+	if err := os.WriteFile(filepath.Join(repo, "payload.sh"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-qm", "fixtures")
+	// The remote's folder exists in the box only: the box makes it.
+	git("remote", "add", "origin", "/tmp/elsewhere/origin.git")
+	git("config", "host.key", "from the host")
+	// A hook that works in a repository of its own, as a test suite run from a hook does. Git gives
+	// the hook of a linked worktree that worktree's GIT_DIR, in a box or not, so it does nothing there.
+	hook := `#!/bin/sh
+[ -z "$GIT_DIR" ] || exit 0
+[ -z "$COOP_HOOK_RAN" ] || { echo again >>/tmp/hook/again; exit 0; }
+export COOP_HOOK_RAN=1
+mkdir -p /tmp/hook
+command -v git >/tmp/hook/which
+git init -q /tmp/hook/repo || exit 1
+git -C /tmp/hook/repo -c user.name=H -c user.email=h@h commit -q --allow-empty -m hook || exit 1
+git -C /tmp/hook/repo for-each-ref --format='%(refname)' >/tmp/hook/refs
+git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/hook/common
+`
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "hooks"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-commit"), []byte(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	hostConfig, err := os.ReadFile(filepath.Join(repo, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := folderNames(t, filepath.Join(repo, ".git", "hooks"))
+	script, err := os.ReadFile("testdata/filesystem_git_settings.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := func(phase string) {
+		t.Helper()
+		var output bytes.Buffer
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), phase}})
+		if err != nil || code != 0 {
+			t.Fatalf("%s box: %d %v\n%s", phase, code, err, output.String())
+		}
+		t.Log(output.String())
+		// The host: the project's config and hooks are what they were, the box's folder is gone,
+		// and host Git runs nothing the box named.
+		if after, err := os.ReadFile(filepath.Join(repo, ".git", "config")); err != nil || !bytes.Equal(after, hostConfig) {
+			t.Fatalf("after the %s box the project's config changed: %v\n%s", phase, err, after)
+		}
+		if after := folderNames(t, filepath.Join(repo, ".git", "hooks")); !slices.Equal(after, hooks) {
+			t.Fatalf("after the %s box the project's hooks = %q, were %q", phase, after, hooks)
+		}
+		if left := folderNames(t, filepath.Join(root, "boxes")); len(left) != 0 {
+			t.Fatalf("the %s box's private Git folder stayed: %q", phase, left)
+		}
+		git("status", "--porcelain")
+		git("log", "--oneline", "-1")
+		git("fsck", "--no-dangling")
+		if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+			t.Fatalf("after the %s box Git ran the box's command: %v", phase, err)
+		}
+	}
+	launch("first")
+	saved := savedSettings(t, repo)
+	for key, want := range map[string][]string{
+		"remote.origin.url": {"/tmp/fixture/origin.git"}, "remote.lib.url": {"/tmp/fixture/library"},
+		"branch.topic.remote": {"origin"}, "branch.topic.merge": {"refs/heads/topic"},
+		"branch.side.remote": {"origin"}, "branch.side.merge": {"refs/heads/main"},
+		"submodule.sub.url": {"/tmp/fixture/library"},
+	} {
+		if !slices.Equal(saved[key], want) {
+			t.Errorf("saved %s = %q, want %q", key, saved[key], want)
+		}
+	}
+	for key := range saved {
+		if !savableGitKey(key) {
+			t.Errorf("saved %s, which is not a savable key", key)
+		}
+	}
+	launch("second")
+
+	// A launch that was killed can leave its container running. The next launch asks the runtime
+	// and leaves that box's folder alone until the container is gone.
+	rt := fixtureRuntime(t, &config.Config{ConfigDir: t.TempDir()})
+	if rt.Name != "docker" {
+		return
+	}
+	mounted := gitSettingsMounted(t.Context(), rt)
+	dead, err := prepareGitSettings(repo, repo, mounted)
+	if err != nil || dead == nil {
+		t.Fatalf("prepareGitSettings = %v, %v", dead, err)
+	}
+	name := "coop-git-settings-test-" + dead.id
+	args := append([]string{"run", "-d", "--rm", "--name", name, "--label", LabelKey + "=" + LabelBox, "--network", "none", "--entrypoint", "sleep"},
+		append(gitSettingsArgs(dead.dir, filepath.Join(repo, "payload.sh"), repo), image, "300")...)
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("start a container that outlives its launch: %v\n%s", err, out)
+	}
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			_ = exec.Command("docker", "rm", "-f", name).Run()
+		}
+	}
+	defer stop()
+	dead.lock.Close() // the launch is gone, its container is not
+	next, err := prepareGitSettings(repo, repo, mounted)
+	if err != nil || next == nil {
+		t.Fatalf("prepareGitSettings = %v, %v", next, err)
+	}
+	next.close()
+	if _, err := os.Lstat(filepath.Join(dead.dir, ".git", "config")); err != nil {
+		t.Fatalf("the folder of a box whose container runs was removed: %v", err)
+	}
+	stop()
+	next, err = prepareGitSettings(repo, repo, mounted)
+	if err != nil || next == nil {
+		t.Fatalf("prepareGitSettings = %v, %v", next, err)
+	}
+	next.close()
+	if left := folderNames(t, filepath.Join(root, "boxes")); len(left) != 0 {
+		t.Fatalf("with its container gone the box's folder stayed: %q", left)
+	}
+}
+
 func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
 	}
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	repo, git := gitrepo.New(t)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -1624,6 +1773,22 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	t.Log(output.String())
 	if after := metadata(); !maps.Equal(before, after) {
 		t.Fatalf("the box changed Git metadata:\nbefore %q\nafter  %q", before, after)
+	}
+	// Of what the box saved with `git config` and `git remote add`, co:op keeps the remote and the
+	// upstreams for the next box, and neither the program names nor the box's private folder.
+	if got, want := savedSettings(t, repo), map[string][]string{
+		"remote.box-remote.url": {"/tmp/x"}, "remote.box-remote.fetch": {"+refs/heads/*:refs/remotes/box-remote/*"},
+		"branch.topic.remote": {"."}, "branch.topic.merge": {"refs/heads/main"},
+		"branch.tracked.remote": {"."}, "branch.tracked.merge": {"refs/heads/main"},
+	}; !maps.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Fatalf("saved Git settings = %q, want %q", got, want)
+	}
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := folderNames(t, filepath.Join(root, "boxes")); len(left) != 0 {
+		t.Fatalf("the box's private Git folder stayed: %q", left)
 	}
 	git("status", "--porcelain")
 	git("diff", "--stat")

@@ -148,9 +148,6 @@ func TestPrepareCommitMsgHook(t *testing.T) {
 
 func TestBuildGitConfig(t *testing.T) {
 	// Signing is always disabled — the box holds no GPG/SSH key.
-	if !strings.Contains(buildGitConfig("", ""), "[branch]\n\tautoSetupMerge = false\n") {
-		t.Error("buildGitConfig must stop a new branch from saving an upstream in the read-only .git/config")
-	}
 	if !strings.Contains(buildGitConfig("", ""), "gpgsign = false") {
 		t.Error("buildGitConfig must always disable gpgsign")
 	}

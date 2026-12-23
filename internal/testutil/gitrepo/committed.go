@@ -23,7 +23,7 @@ var committedSeed = sync.OnceValues(func() ([]seedFile, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(root)
-	env := append(os.Environ(), "GIT_CONFIG_GLOBAL="+filepath.Join(root, "noglobal"), "GIT_CONFIG_SYSTEM="+filepath.Join(root, "nosystem"))
+	env := append(Environ(), "GIT_CONFIG_GLOBAL="+filepath.Join(root, "noglobal"), "GIT_CONFIG_SYSTEM="+filepath.Join(root, "nosystem"))
 	env = append(env, noMaintenance...)
 	for _, args := range [][]string{
 		{"init", "-q"}, {"symbolic-ref", "HEAD", "refs/heads/main"},
@@ -88,7 +88,7 @@ func NewCommitted(t *testing.T) (string, func(...string)) {
 			t.Fatal(err)
 		}
 	}
-	env := append(os.Environ(), "GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"), "GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
+	env := append(Environ(), "GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"), "GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
 	env = append(env, noMaintenance...)
 	return repo, func(args ...string) {
 		t.Helper()

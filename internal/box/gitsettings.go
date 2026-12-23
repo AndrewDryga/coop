@@ -1,0 +1,1157 @@
+package box
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"golang.org/x/sys/unix"
+)
+
+// The kernel rules keep a box from writing the project's .git/config, because host Git runs what
+// that file names (filesystem_snapshot.go, gitMetadata). Git keeps a repository's saved settings
+// nowhere else, so `git config`, `git remote add`, `git branch -u` and `git push -u` could no
+// longer save anything in a box.
+//
+// So every box that can write the checkout gets a private common Git folder, built new by the host
+// for that one launch and removed when the box ends. It holds a config file of the box's own (the
+// project's config as it is at launch, with the saved settings applied) and a link to every other
+// entry of the project's .git. A `git` launcher makes Git use it for the project's repository.
+//
+// Nothing a box writes there is used again as it is. When the box ends, the host reads the box's
+// config and saves the settings on a short list of keys that hold data and name no command
+// (savableGitKey). They are kept in co:op's state on the host, which no box mounts, and applied
+// to the config of the next box. The project's .git/config is never written.
+//
+// This is convenience only. The kernel rules are the boundary and none of this is needed for it:
+// a program that runs the real Git directly sees the project's config, read-only, as before.
+
+const (
+	// GitSettingsPath is where a box's private Git folder is mounted. The path is fixed, so what
+	// Git records with it reads the same in every box.
+	GitSettingsPath = "/coop/git"
+	// gitSettingsCommon is the common Git folder in it. It is named .git because `git worktree
+	// list` prints this folder's parent as the main worktree.
+	gitSettingsCommon = GitSettingsPath + "/.git"
+	// gitSettingsExec is the folder the launcher fills with links to Git's own programs, with
+	// itself as `git`, and gives Git as its exec path. Git puts that folder first on PATH for
+	// everything it starts, so a hook's or an alias's `git` is the launcher too.
+	gitSettingsExec = GitSettingsPath + "/exec"
+	// GitLauncherPath is where the git launcher is mounted: in the folder that leads PATH in every
+	// co:op image, so `git` finds it before the real Git.
+	GitLauncherPath = agents.LauncherDir + "/git"
+
+	// maxGitConfig bounds a config file a launch or a harvest reads. A larger one is not read.
+	maxGitConfig = 1 << 20
+
+	gitSettingsVersion = 1
+
+	// maxSavedGitKeys and maxSavedGitBytes bound the record of saved settings: its keys, and the
+	// bytes of every key with its values and the project's values recorded beside them. A box
+	// chooses how many keys it writes, and without a bound a later launch pays for each one.
+	maxSavedGitKeys  = 256
+	maxSavedGitBytes = 64 << 10
+)
+
+// gitSettingsLinks are linked even when the project's .git lacks them, so what Git creates there
+// later lands in the project and not in the private folder. HEAD is here because `git worktree
+// list` reads it from the common folder for the main worktree. Git makes rr-cache through a link
+// to nothing by itself. The launcher makes worktrees and lfs in the project when a command needs
+// them. A launch itself changes nothing in the project's .git.
+var gitSettingsLinks = []string{"HEAD", "objects", "refs", "packed-refs", "logs", "info", "hooks", "shallow", "remotes", "branches", "worktrees", "modules", "lfs", "rr-cache"}
+
+// gitSettings is one box's private Git folder.
+type gitSettings struct {
+	root, repo string
+	id         string
+	dir        string // the folder the box mounts at GitSettingsPath
+	lock       *os.File
+	initial    []byte // the box's config as the launch wrote it
+}
+
+// gitSettingsRoot is the host folder that holds repo's saved Git settings and the private folders
+// of its running boxes, keyed by the checkout's real path as hiddenFilesKey keys one.
+func gitSettingsRoot(repo string) (string, error) {
+	root, err := serviceStateRoot("git-settings")
+	if err != nil {
+		return "", err
+	}
+	canonical, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		if canonical, err = filepath.Abs(repo); err != nil {
+			return "", err
+		}
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return filepath.Join(root, hex.EncodeToString(sum[:])), nil
+}
+
+// prepareGitSettings builds a new private Git folder for one box of repo, or returns nil when the
+// project's .git is not a real folder (a linked worktree, a submodule, or no repository): the box
+// then cannot reach that repository's Git folder at all. workdir is the project's path in the box.
+// The caller closes what it gets once the box has ended. mounted lists the host folders that
+// containers of co:op boxes bind now; it is asked only when a folder was left behind.
+func prepareGitSettings(repo, workdir string, mounted func() ([]string, error)) (*gitSettings, error) {
+	gitDir := filepath.Join(repo, ".git")
+	if info, err := os.Lstat(gitDir); err != nil || !info.IsDir() {
+		return nil, nil
+	}
+	hostConfig, ok := readRegularFile(filepath.Join(gitDir, "config"), maxGitConfig)
+	if !ok {
+		return nil, errors.New("the project's .git/config is not a regular file of at most 1 MiB")
+	}
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Join(root, "boxes"), 0o700); err != nil {
+		return nil, err
+	}
+	// A filtered launch names its mounts by their real paths.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return nil, err
+	}
+	reapGitSettings(root, repo, mounted)
+	removeStaleGitSettingsFiles(root)
+	s, err := newGitSettingsBox(root, repo)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.build(hostConfig, gitDir, workdir+"/.git"); err != nil {
+		s.remove()
+		return nil, err
+	}
+	return s, nil
+}
+
+// newGitSettingsBox takes a new box name by its lock. The lock is held for as long as the box
+// runs, so a later launch can tell a folder a dead launch left from one in use.
+func newGitSettingsBox(root, repo string) (*gitSettings, error) {
+	for range 8 {
+		id := strings.ToLower(rand.Text())
+		lock, err := os.OpenFile(filepath.Join(root, "boxes", id+".lock"), os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		// A launch that is clearing leftovers may have taken the new lock for a moment, or removed
+		// it: then this name is spent and another is taken.
+		info, err := lock.Stat()
+		if err == nil && unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
+			if linked, err := os.Lstat(lock.Name()); err == nil && os.SameFile(info, linked) {
+				return &gitSettings{root: root, repo: repo, id: id, dir: filepath.Join(root, "boxes", id), lock: lock}, nil
+			}
+		}
+		lock.Close()
+	}
+	return nil, errors.New("could not take a name for the box's Git folder")
+}
+
+func (s *gitSettings) build(hostConfig []byte, gitDir, boxGit string) error {
+	common := filepath.Join(s.dir, filepath.Base(gitSettingsCommon))
+	programs := filepath.Join(s.dir, filepath.Base(gitSettingsExec))
+	for _, dir := range []string{s.dir, common, programs} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := os.Symlink(GitLauncherPath, filepath.Join(programs, "git")); err != nil {
+		return err
+	}
+	config := filepath.Join(common, "config")
+	if err := os.WriteFile(config, hostConfig, 0o644); err != nil {
+		return err
+	}
+	if err := anchorGitIncludes(config, hostConfig, boxGit); err != nil {
+		return err
+	}
+	if err := applySavedGitSettings(s.root, s.repo, config, hostConfig); err != nil {
+		return err
+	}
+	initial, ok := readRegularFile(config, maxGitConfig)
+	if !ok {
+		return errors.New("the box's Git config could not be read back")
+	}
+	s.initial = initial
+	// Kept beside the folder, out of the box's reach, for the launch that finds this one left over.
+	if err := os.WriteFile(filepath.Join(s.root, "boxes", s.id+".initial"), initial, 0o600); err != nil {
+		return err
+	}
+	return linkGitSettings(common, gitDir, boxGit)
+}
+
+// close saves what the box changed and removes its folder.
+func (s *gitSettings) close() {
+	if s == nil {
+		return
+	}
+	harvestGitSettings(s.root, s.repo, s.dir, s.initial)
+	s.remove()
+}
+
+func (s *gitSettings) remove() {
+	removeGitSettingsBox(s.root, s.id)
+	s.lock.Close()
+}
+
+// removeGitSettingsBox removes a box's folder, then its lock. The caller holds the lock.
+func removeGitSettingsBox(root, id string) {
+	base := filepath.Join(root, "boxes", id)
+	// A box can leave a folder with no permissions, which nothing below it can be removed from.
+	// The walk gives each folder its owner's permissions back and follows no link.
+	_ = filepath.WalkDir(base, func(path string, entry os.DirEntry, _ error) error {
+		if entry != nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(base)
+	_ = os.Remove(base + ".initial")
+	if _, err := os.Lstat(base); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(base + ".lock")
+	}
+}
+
+// reapGitSettings saves from and removes the folders of boxes that ended without their launch
+// closing them (the launch was killed, or the machine went down). A launch that was killed can
+// leave its container running, and that box still uses its folder. So a folder is removed only
+// when the runtime's list of mounted folders was read and does not hold it. Whatever it cannot
+// read or remove stays for a later launch and never stops this one.
+func reapGitSettings(root, repo string, mounted func() ([]string, error)) {
+	entries, err := os.ReadDir(filepath.Join(root, "boxes"))
+	if err != nil {
+		return
+	}
+	var sources []string
+	asked, known := false, false
+	inUse := func(id string) bool {
+		if !asked {
+			asked = true
+			if mounted != nil {
+				var err error
+				sources, err = mounted()
+				known = err == nil
+			}
+		}
+		// The runtime may spell the path another way, and the random name is enough to tell.
+		return !known || slices.ContainsFunc(sources, func(source string) bool {
+			return filepath.Base(source) == id || strings.Contains(source, "/boxes/"+id+"/")
+		})
+	}
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".lock")
+		if !ok {
+			continue
+		}
+		path := filepath.Join(root, "boxes", entry.Name())
+		lock, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			continue
+		}
+		// A lock that is held belongs to a launch that runs.
+		info, err := lock.Stat()
+		if err == nil && info.Mode().IsRegular() && unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
+			if linked, err := os.Lstat(path); err == nil && os.SameFile(info, linked) && !inUse(id) {
+				dir := filepath.Join(root, "boxes", id)
+				if initial, ok := readRegularFile(dir+".initial", maxGitConfig); ok {
+					harvestGitSettings(root, repo, dir, initial)
+				}
+				removeGitSettingsBox(root, id)
+			}
+		}
+		lock.Close()
+	}
+}
+
+// gitSettingsMounted lists the host folders that the containers of co:op boxes bind, running or
+// not, for reapGitSettings.
+func gitSettingsMounted(ctx context.Context, rt runtime.Runtime) func() ([]string, error) {
+	return func() ([]string, error) {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		binds, err := rt.BindMountsByLabels(ctx, map[string]string{LabelKey: LabelBox}, true, true)
+		if err != nil {
+			return nil, err
+		}
+		sources := make([]string, 0, len(binds))
+		for _, bind := range binds {
+			sources = append(sources, bind.Source)
+		}
+		return sources, nil
+	}
+}
+
+// removeStaleGitSettingsFiles removes the temporary files a killed launch left in root. A file
+// younger than an hour may belong to a launch that runs.
+func removeStaleGitSettingsFiles(root string) {
+	for _, pattern := range []string{"read-*.config", "saved-*.json"} {
+		names, _ := filepath.Glob(filepath.Join(root, pattern))
+		for _, name := range names {
+			if info, err := os.Lstat(name); err == nil && info.Mode().IsRegular() && time.Since(info.ModTime()) > time.Hour {
+				_ = os.Remove(name)
+			}
+		}
+	}
+}
+
+// readRegularFile reads a regular file of at most limit bytes without following a link at its
+// name. The box can write its private folder, and the project's .git where the kernel rules are
+// off, and could leave a link, a pipe or a huge file there.
+func readRegularFile(path string, limit int64) ([]byte, bool) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	return readBounded(file, limit)
+}
+
+func readBounded(file *os.File, limit int64) ([]byte, bool) {
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil, false
+	}
+	return data, true
+}
+
+// readBoxGitConfig reads the config a box left in its private folder. The box owned every name
+// below the folder, so the path is opened inside it and a link that leads out is refused.
+func readBoxGitConfig(dir string) ([]byte, bool) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	file, err := root.OpenFile(filepath.Join(filepath.Base(gitSettingsCommon), "config"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, false
+	}
+	defer file.Close()
+	return readBounded(file, maxGitConfig)
+}
+
+// gitConfigValues is what `git config --list` reports for one file: each key's values in order.
+// Git lower-cases the section and the variable name and keeps the subsection as written.
+type gitConfigValues map[string][]string
+
+// listGitConfig reads a config file with the host's Git. path is a file the host wrote.
+func listGitConfig(path string) (gitConfigValues, error) {
+	out, err := forkspace.ConfigFile(path, "--list", "-z")
+	if err != nil {
+		return nil, err
+	}
+	values := gitConfigValues{}
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		if len(entry) == 0 {
+			continue
+		}
+		// A key with no value at all is a true boolean, which Git prints without the newline.
+		key, value, found := strings.Cut(string(entry), "\n")
+		if !found {
+			value = "true"
+		}
+		values[key] = append(values[key], value)
+	}
+	return values, nil
+}
+
+// listGitConfigBytes is listGitConfig for bytes read from a file the host does not own: Git reads
+// a copy in co:op's state, never the box's file itself.
+func listGitConfigBytes(root string, data []byte) (gitConfigValues, error) {
+	file, err := os.CreateTemp(root, "read-*.config")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return listGitConfig(file.Name())
+}
+
+// anchorGitIncludes makes the relative include paths in the box's copy of the project's config
+// absolute. Git reads a relative one from the folder of the file that names it, which for the copy
+// is the private folder.
+func anchorGitIncludes(config string, data []byte, boxGit string) error {
+	if !bytes.Contains(bytes.ToLower(data), []byte("[include")) {
+		return nil
+	}
+	values, err := listGitConfig(config)
+	if err != nil {
+		return err
+	}
+	for _, key := range slices.Sorted(mapKeys(values)) {
+		if key != "include.path" && !(strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path")) {
+			continue
+		}
+		for _, path := range values[key] {
+			if path == "" || strings.HasPrefix(path, "/") || strings.HasPrefix(path, "~") {
+				continue
+			}
+			// Replaced where it stands: an include reads its file at that point, so its place
+			// among the other settings decides which value wins.
+			if _, err := forkspace.ConfigFile(config, "--fixed-value", "--replace-all", key, boxGit+"/"+path, path); err != nil {
+				return fmt.Errorf("git config --replace-all %s: %w", key, err)
+			}
+		}
+	}
+	return nil
+}
+
+func mapKeys[V any](values map[string]V) func(yield func(string) bool) {
+	return func(yield func(string) bool) {
+		for key := range values {
+			if !yield(key) {
+				return
+			}
+		}
+	}
+}
+
+// savableGitKey reports whether a box's value for key is saved for later boxes. Every key here
+// holds data only: Git never runs a value of one as a command. Left out on purpose are the keys
+// beside them that do name a program (remote.<name>.uploadpack, receivepack, vcs and proxy,
+// submodule.<name>.update, which takes "!command"), every core.* key, and every other section.
+// The sparse-checkout keys are left out too: under the kernel rules the command cannot write its
+// patterns (.git/info/sparse-checkout) or .git/config.worktree, so the keys alone would be saved.
+func savableGitKey(key string) bool {
+	first, last := strings.IndexByte(key, '.'), strings.LastIndexByte(key, '.')
+	if first <= 0 || strings.ContainsFunc(key, isControl) {
+		return false
+	}
+	section, name, named := key[:first], key[last+1:], first != last
+	switch section {
+	case "remote":
+		return named && slices.Contains([]string{"url", "pushurl", "fetch", "push", "tagopt"}, name)
+	case "branch":
+		return named && slices.Contains([]string{"remote", "merge", "rebase"}, name)
+	case "submodule":
+		return named && slices.Contains([]string{"url", "active"}, name)
+	case "user":
+		return !named && (name == "name" || name == "email")
+	}
+	return false
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+
+// savableGitValues reports whether values may be saved for key. A value with a control byte is
+// not. Where Git reads the value as an address (a remote's URLs, a submodule's URL, and a branch's
+// remote, which may be a URL), one that starts with "ext::" names a command to run as the
+// transport, and one that starts with "-" could be read as an option, so neither is saved.
+func savableGitValues(key string, values []string) bool {
+	name := key[strings.LastIndexByte(key, '.')+1:]
+	address := name == "url" || name == "pushurl" || strings.HasPrefix(key, "branch.") && name == "remote"
+	for _, value := range values {
+		if strings.ContainsFunc(value, isControl) {
+			return false
+		}
+		if address && (strings.HasPrefix(value, "ext::") || strings.HasPrefix(value, "-")) {
+			return false
+		}
+	}
+	return true
+}
+
+// savedGitSetting is one saved key: the values a box left for it, and the values the project's
+// own config had for it then. No values means the box removed the key. When the project's values
+// are no longer those, a person changed the setting on the host since, and the host's wins.
+type savedGitSetting struct {
+	Values []string `json:"values"`
+	Base   []string `json:"base"`
+}
+
+// savedGitSettings is the host's record of what boxes of one checkout saved.
+type savedGitSettings struct {
+	Version int `json:"version"`
+	// Repo is the checkout's path, for a later sweep of checkouts that are gone.
+	Repo     string                     `json:"repo"`
+	Settings map[string]savedGitSetting `json:"settings"`
+}
+
+func savedGitSettingsPath(root string) string { return filepath.Join(root, "saved.json") }
+
+// savedGitSettingsFit reports whether a record is within the bounds.
+func savedGitSettingsFit(saved map[string]savedGitSetting) bool {
+	size := 0
+	for key, setting := range saved {
+		size += len(key)
+		for _, value := range setting.Values {
+			size += len(value)
+		}
+		for _, value := range setting.Base {
+			size += len(value)
+		}
+	}
+	return len(saved) <= maxSavedGitKeys && size <= maxSavedGitBytes
+}
+
+// loadSavedGitSettings reads the record. One that is missing, unreadable, of another version or
+// over the bounds holds nothing.
+func loadSavedGitSettings(root string) map[string]savedGitSetting {
+	data, ok := readRegularFile(savedGitSettingsPath(root), maxGitConfig)
+	var record savedGitSettings
+	if !ok || json.Unmarshal(data, &record) != nil || record.Version != gitSettingsVersion || !savedGitSettingsFit(record.Settings) {
+		return nil
+	}
+	return record.Settings
+}
+
+// applySavedGitSettings writes the saved settings into a box's new config. Each key and value is
+// checked again, so the record is trusted for no more than a box is. A key whose values in the
+// project's config are no longer the ones recorded with it is dropped from the record instead.
+//
+// The cost does not grow with the record: Git lists the project's config once, removes each
+// saved key the project's config has (those are bounded by that file, which no box writes), and
+// lists the result once. The new values are written in one go as text co:op quotes itself, and
+// that last listing must show exactly the values meant, or the box gets the project's config
+// with nothing applied.
+func applySavedGitSettings(root, repo, config string, hostConfig []byte) error {
+	saved := loadSavedGitSettings(root)
+	if len(saved) == 0 {
+		return nil
+	}
+	plain, err := os.ReadFile(config)
+	if err != nil {
+		return err
+	}
+	// The project's own values, with no include path rewritten: what the record was saved against.
+	host, err := listGitConfigBytes(root, hostConfig)
+	if err != nil {
+		return err
+	}
+	want, err := listGitConfig(config)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	var added strings.Builder
+	for _, key := range slices.Sorted(mapKeys(saved)) {
+		setting := saved[key]
+		if !savableGitKey(key) || !savableGitValues(key, setting.Values) {
+			continue
+		}
+		if !slices.Equal(host[key], setting.Base) {
+			stale = append(stale, key)
+			continue
+		}
+		if len(host[key]) > 0 {
+			if _, err := forkspace.ConfigFile(config, "--unset-all", key); err != nil {
+				return fmt.Errorf("git config --unset-all %s: %w", key, err)
+			}
+		}
+		delete(want, key)
+		if len(setting.Values) > 0 {
+			want[key] = setting.Values
+			writeGitSetting(&added, key, setting.Values)
+		}
+	}
+	if added.Len() > 0 {
+		file, err := os.OpenFile(config, os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		_, err = file.WriteString("\n" + added.String())
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if got, err := listGitConfig(config); err != nil || !maps.EqualFunc(got, want, slices.Equal[[]string]) {
+		return os.WriteFile(config, plain, 0o644)
+	}
+	if len(stale) > 0 {
+		_ = updateSavedGitSettings(root, repo, func(record map[string]savedGitSetting) {
+			for _, key := range stale {
+				if slices.Equal(record[key].Base, saved[key].Base) {
+					delete(record, key)
+				}
+			}
+		})
+	}
+	return nil
+}
+
+// writeGitSetting writes one savable key's values as config text. The section and the variable
+// are from savableGitKey's fixed lists. The name between them and each value are quoted, with
+// Git's two escapes, and savableGitKey and savableGitValues let no control byte through.
+func writeGitSetting(text *strings.Builder, key string, values []string) {
+	quote := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace
+	first, last := strings.IndexByte(key, '.'), strings.LastIndexByte(key, '.')
+	if first == last {
+		fmt.Fprintf(text, "[%s]\n", key[:first])
+	} else {
+		fmt.Fprintf(text, "[%s \"%s\"]\n", key[:first], quote(key[first+1:last]))
+	}
+	for _, value := range values {
+		fmt.Fprintf(text, "\t%s = \"%s\"\n", key[last+1:], quote(value))
+	}
+}
+
+// harvestGitSettings saves what a box changed. It compares the config the box left with the one
+// the launch gave it. For each savable key whose values the box changed, it records the box's
+// values when they differ from the project's config now, and drops the record when they match.
+// Keys the box did not change keep whatever another box saved. A config that is not a small
+// regular file, or that Git cannot read, saves nothing, and so does a box whose settings would
+// take the record over its bounds: the record then stays as it was.
+func harvestGitSettings(root, repo, dir string, initial []byte) {
+	final, ok := readBoxGitConfig(dir)
+	if !ok || bytes.Equal(final, initial) {
+		return
+	}
+	left, err := listGitConfigBytes(root, final)
+	if err != nil {
+		return
+	}
+	given, err := listGitConfigBytes(root, initial)
+	if err != nil {
+		return
+	}
+	changed := map[string][]string{}
+	for key := range left {
+		if _, had := given[key]; !had {
+			given[key] = nil // a key the box added is compared with no values
+		}
+	}
+	for key, before := range given {
+		if after := left[key]; savableGitKey(key) && !slices.Equal(before, after) && savableGitValues(key, after) {
+			changed[key] = after
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	hostConfig, ok := readRegularFile(filepath.Join(repo, ".git", "config"), maxGitConfig)
+	if !ok {
+		return
+	}
+	host, err := listGitConfigBytes(root, hostConfig)
+	if err != nil {
+		return
+	}
+	_ = updateSavedGitSettings(root, repo, func(saved map[string]savedGitSetting) {
+		for key, values := range changed {
+			if slices.Equal(values, host[key]) {
+				delete(saved, key)
+			} else {
+				saved[key] = savedGitSetting{Values: append([]string{}, values...), Base: append([]string{}, host[key]...)}
+			}
+		}
+	})
+}
+
+// updateSavedGitSettings changes the record under its lock, so two boxes that end at once both
+// land: the later one wins for a key both changed. A change that takes the record over its
+// bounds is not written.
+func updateSavedGitSettings(root, repo string, change func(map[string]savedGitSetting)) error {
+	lock, err := os.OpenFile(filepath.Join(root, "saved.lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	saved := loadSavedGitSettings(root)
+	if saved == nil {
+		saved = map[string]savedGitSetting{}
+	}
+	change(saved)
+	if !savedGitSettingsFit(saved) {
+		return errors.New("the saved Git settings would pass their bounds")
+	}
+	data, err := json.MarshalIndent(savedGitSettings{Version: gitSettingsVersion, Repo: repo, Settings: saved}, "", "  ")
+	if err != nil {
+		return err
+	}
+	next, err := os.CreateTemp(root, "saved-*.json")
+	if err != nil {
+		return err
+	}
+	_, err = next.Write(append(data, '\n'))
+	if closeErr := next.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(next.Name(), savedGitSettingsPath(root))
+	}
+	if err != nil {
+		_ = os.Remove(next.Name())
+	}
+	return err
+}
+
+// linkGitSettings links every entry of the project's .git but its config into the box's common
+// folder, by the path it has in the box, so Git reaches the project's objects, refs, hooks and the
+// rest through it.
+func linkGitSettings(common, gitDir, boxGit string) error {
+	entries, err := os.ReadDir(gitDir)
+	if err != nil {
+		return err
+	}
+	names := slices.Clone(gitSettingsLinks)
+	for _, entry := range entries {
+		// Git's lock files come and go, and config is the one file the box has its own of.
+		if name := entry.Name(); name != "config" && !strings.HasSuffix(name, ".lock") && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if err := os.Symlink(boxGit+"/"+name, filepath.Join(common, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// gitSettingsArgs are the runtime options that give a box its private folder and the launcher.
+func gitSettingsArgs(dir, launcher, workdir string) []string {
+	return []string{
+		"--mount", networkMount("bind", dir, GitSettingsPath, false),
+		"-v", launcher + ":" + GitLauncherPath + ":ro",
+		"-e", "COOP_GIT_PROJECT=" + workdir + "/.git",
+		"-e", "COOP_GIT_COMMON=" + gitSettingsCommon,
+		"-e", "COOP_GIT_EXEC=" + gitSettingsExec,
+	}
+}
+
+// GitLauncherScript is the `git` a box finds first on PATH.
+func GitLauncherScript() string {
+	return strings.ReplaceAll(gitLauncherScript, "@LAUNCHER@", GitLauncherPath)
+}
+
+const gitLauncherScript = `#!/bin/sh
+# co:op's git launcher. A box cannot write the project's .git/config, because Git on the host
+# runs what that file names. So co:op mounts a private common Git folder (COOP_GIT_COMMON) that
+# holds a config of the box's own and links to the rest of the project's Git folder
+# (COOP_GIT_PROJECT). This launcher makes Git use that folder for the project's repository, and
+# for no other: with the variable set for every repository, they would all share the project's
+# objects, refs and settings.
+#
+# The common case, a command run inside the project, is decided with the shell's own tests and
+# starts no other program. Whatever goes wrong here, the real Git runs with the arguments it got.
+
+# The real Git is the first one on PATH that is not this launcher.
+real=
+rest=$PATH:
+while [ -n "$rest" ]; do
+	dir=${rest%%:*}
+	rest=${rest#*:}
+	[ -n "$dir" ] && [ -x "$dir/git" ] && [ ! -d "$dir/git" ] || continue
+	if [ "$dir/git" -ef "$0" ] || [ "$dir/git" -ef "@LAUNCHER@" ]; then
+		continue
+	fi
+	real=$dir/git
+	break
+done
+[ -n "$real" ] || real=/usr/bin/git
+if [ ! -x "$real" ] || [ "$real" -ef "$0" ]; then
+	echo "git: no Git found on PATH" >&2
+	exit 127
+fi
+
+# Not a co:op box with a private folder.
+[ -n "${COOP_GIT_COMMON:-}" ] && [ -n "${COOP_GIT_PROJECT:-}" ] || exec "$real" "$@"
+
+# A common folder the caller chose is the caller's. One that is this box's own was set by this
+# launcher for a Git that then started this command, from a hook, an alias or a test run, and
+# this command may be for another repository. So it is dropped and decided again.
+if [ -n "${GIT_COMMON_DIR+set}" ]; then
+	[ "$GIT_COMMON_DIR" = "$COOP_GIT_COMMON" ] || exec "$real" "$@"
+	unset GIT_COMMON_DIR
+fi
+
+# The box's folder is gone or not whole: its launch was stopped and the folder was removed. Git
+# then works on the project as it is, and only a command that saves a setting fails.
+[ -f "$COOP_GIT_COMMON/config" ] || exec "$real" "$@"
+
+# coop_git_scan reads the options before the command: the command, the folder Git starts from
+# (-C), and a Git folder named outright (--git-dir, GIT_DIR, --bare). It fails when there is no
+# command to run in a repository.
+coop_git_scan() {
+	command=
+	start=${PWD:-}
+	gitdir=${GIT_DIR:-}
+	bare=
+	take=
+	for arg do
+		case $take in
+		C)
+			take=
+			case $arg in
+			"") ;;
+			/*) start=$arg ;;
+			*) start=$start/$arg ;;
+			esac
+			continue
+			;;
+		g)
+			take=
+			gitdir=$arg
+			continue
+			;;
+		x)
+			take=
+			continue
+			;;
+		esac
+		case $arg in
+		-C) take=C ;;
+		--git-dir) take=g ;;
+		--git-dir=*) gitdir=${arg#--git-dir=} ;;
+		--bare) bare=1 ;;
+		-c | --work-tree | --namespace | --config-env | --super-prefix | --shallow-file | --attr-source) take=x ;;
+		-h | -v | --help | --version | --exec-path | --html-path | --man-path | --info-path | --list-cmds=*) return 1 ;;
+		-*) ;;
+		*)
+			command=$arg
+			return 0
+			;;
+		esac
+	done
+	return 1
+}
+
+# coop_git_common_of sets where for a Git folder: "project" when its common folder is the
+# project's .git, "other" when it is another repository's, and nothing when it is no Git folder.
+# A linked worktree's folder names its common folder in a file.
+coop_git_common_of() {
+	common=$1
+	if [ -f "$1/commondir" ]; then
+		line=
+		IFS= read -r line <"$1/commondir" || :
+		case $line in
+		"") ;;
+		/*) common=$line ;;
+		*) common=$1/$line ;;
+		esac
+	fi
+	if [ "$common" -ef "$COOP_GIT_PROJECT" ]; then
+		where=project
+	elif [ -f "$1/HEAD" ]; then
+		where=other
+	fi
+}
+
+# coop_git_where finds the repository this call addresses, as Git would: the Git folder it was
+# given, or the nearest .git above the folder it starts from. It leaves where empty when only Git
+# can say.
+coop_git_where() {
+	where=
+	root=
+	[ -z "${GIT_CEILING_DIRECTORIES:-}" ] || return 0
+	case $start in
+	/*) ;;
+	*) return 0 ;;
+	esac
+	if [ -n "$gitdir" ]; then
+		case $gitdir in
+		/*) ;;
+		*) gitdir=$start/$gitdir ;;
+		esac
+		coop_git_common_of "$gitdir"
+		return 0
+	fi
+	dir=$start
+	while :; do
+		case $dir in
+		?*/) dir=${dir%/} ;;
+		*) break ;;
+		esac
+	done
+	# The shell's idea of the current folder can be stale.
+	[ "$dir" -ef . ] || [ "$start" != "${PWD:-}" ] && [ -d "$dir" ] || return 0
+	if [ -n "$bare" ]; then
+		coop_git_common_of "$dir"
+		return 0
+	fi
+	while :; do
+		if [ -f "$dir/.git" ]; then
+			line=
+			IFS= read -r line <"$dir/.git" || :
+			case $line in
+			"gitdir: /"*) coop_git_common_of "${line#gitdir: }" ;;
+			"gitdir: "*) coop_git_common_of "$dir/${line#gitdir: }" ;;
+			esac
+			root=$dir
+			return 0
+		fi
+		if [ -d "$dir/.git" ]; then
+			coop_git_common_of "$dir/.git"
+			root=$dir
+			return 0
+		fi
+		# Inside a Git folder, or a repository with no work tree.
+		if [ -f "$dir/HEAD" ] && { [ -d "$dir/objects" ] || [ -f "$dir/commondir" ]; }; then
+			coop_git_common_of "$dir"
+			return 0
+		fi
+		case $dir in
+		/ | "")
+			where=other
+			return 0
+			;;
+		esac
+		parent=${dir%/*}
+		[ -n "$parent" ] || parent=/
+		# Through a link the folder above is another one than the path says: let Git say.
+		[ "$dir/.." -ef "$parent" ] || return 0
+		dir=$parent
+	done
+}
+
+# coop_git_probe asks the real Git for the common folder, with the options that choose the
+# repository. It is for the cases the tests above leave open.
+coop_git_probe() {
+	take=
+	seen=
+	for arg do
+		shift
+		[ -z "$seen" ] || continue
+		if [ -n "$take" ]; then
+			take=
+			set -- "$@" "$arg"
+			continue
+		fi
+		case $arg in
+		-C | -c | --git-dir | --work-tree | --namespace | --config-env)
+			take=1
+			set -- "$@" "$arg"
+			;;
+		--git-dir=* | --work-tree=* | --namespace=* | --config-env=* | --bare) set -- "$@" "$arg" ;;
+		--super-prefix | --shallow-file | --attr-source) take=1 ;;
+		-*) ;;
+		*) seen=1 ;;
+		esac
+	done
+	"$real" "$@" rev-parse --path-format=absolute --git-common-dir 2>/dev/null
+}
+
+# coop_git_builtin reports whether a word is a command of Git's own. Git runs one of these whatever
+# an alias of the same name says, so the word needs no lookup.
+coop_git_builtin() {
+	case $1 in
+	add | am | annotate | apply | archive | bisect | blame | branch | bundle | cat-file | check-attr | \
+		check-ignore | check-mailmap | check-ref-format | checkout | checkout-index | cherry | cherry-pick | \
+		clean | clone | column | commit | commit-graph | commit-tree | config | count-objects | credential | \
+		describe | diagnose | diff | diff-files | diff-index | diff-tree | difftool | fast-export | \
+		fast-import | fetch | fetch-pack | fmt-merge-msg | for-each-ref | for-each-repo | format-patch | \
+		fsck | gc | grep | hash-object | help | hook | index-pack | init | init-db | interpret-trailers | \
+		log | ls-files | ls-remote | ls-tree | mailinfo | mailsplit | maintenance | merge | merge-base | \
+		merge-file | merge-index | merge-tree | mergetool | mktag | mktree | multi-pack-index | mv | \
+		name-rev | notes | pack-objects | pack-refs | patch-id | prune | pull | push | range-diff | \
+		read-tree | rebase | receive-pack | reflog | refs | remote | repack | replace | replay | rerere | \
+		reset | restore | rev-list | rev-parse | revert | rm | send-pack | shortlog | show | show-branch | \
+		show-index | show-ref | sparse-checkout | stash | status | stripspace | submodule | switch | \
+		symbolic-ref | tag | unpack-file | unpack-objects | update-index | update-ref | \
+		update-server-info | upload-archive | upload-pack | var | verify-commit | verify-pack | \
+		verify-tag | version | whatchanged | worktree | write-tree | lfs)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+# coop_git_alias replaces a command that is an alias with the command it runs, so an alias for
+# "worktree" or "clone" is treated as that command. An alias that runs a shell command stays:
+# the Git it starts comes back here. It keeps each alias it followed, for a command that then
+# runs without the private folder and so without the config the alias may be saved in.
+coop_git_alias() {
+	expansion=
+	name1=
+	name2=
+	name3=
+	name4=
+	# shellcheck disable=SC2034 # try only counts
+	for try in 1 2 3 4; do
+		coop_git_builtin "$command" && return
+		value=$(GIT_COMMON_DIR=$COOP_GIT_COMMON "$real" --git-dir="$COOP_GIT_PROJECT" config --get "alias.$command" 2>/dev/null) || return
+		case $value in
+		"" | "!"*) return ;;
+		esac
+		case $try in
+		1) name1=$command value1=$value ;;
+		2) name2=$command value2=$value ;;
+		3) name3=$command value3=$value ;;
+		4) name4=$command value4=$value ;;
+		esac
+		expansion=$value
+		set -f
+		# shellcheck disable=SC2086 # split the alias into words
+		set -- $value
+		set +f
+		command=$1
+	done
+}
+
+# coop_git_exec makes Git start its own programs, and so every "git" a hook or an alias runs,
+# through this launcher: Git puts its exec folder first on PATH for what it starts. The folder is
+# filled once per box with links to the real one's programs, around the launcher as "git".
+coop_git_exec() {
+	[ -n "${COOP_GIT_EXEC:-}" ] || return 0
+	if [ -n "${GIT_EXEC_PATH+set}" ] && [ "$GIT_EXEC_PATH" != "$COOP_GIT_EXEC" ]; then
+		return 0
+	fi
+	if [ ! -e "$COOP_GIT_EXEC/.ready" ]; then
+		[ "$COOP_GIT_EXEC/git" -ef "$0" ] || [ "$COOP_GIT_EXEC/git" -ef "@LAUNCHER@" ] || return 0
+		core=$(
+			unset GIT_EXEC_PATH
+			"$real" --exec-path 2>/dev/null
+		) || return 0
+		[ -d "$core" ] || return 0
+		# "git" is there already, so this leaves it and links the rest.
+		ln -s "$core"/* "$COOP_GIT_EXEC"/ 2>/dev/null
+		: >"$COOP_GIT_EXEC/.ready" || return 0
+	fi
+	GIT_EXEC_PATH=$COOP_GIT_EXEC
+	export GIT_EXEC_PATH
+}
+
+# coop_git_lfs reports whether this command stores Git LFS objects: "git lfs" itself, or any
+# command in a checkout whose .gitattributes names the LFS filter, where Git LFS is installed.
+coop_git_lfs() {
+	[ "$command" != lfs ] || return 0
+	[ -n "$root" ] && [ -f "$root/.gitattributes" ] && command -v git-lfs >/dev/null 2>&1 || return 1
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $line in
+		*filter=lfs*) return 0 ;;
+		esac
+	done <"$root/.gitattributes"
+	return 1
+}
+
+# coop_git_output sets rewrite for the two commands that print the common folder's path: "git
+# rev-parse --git-common-dir" and "git worktree list", whose main worktree is that folder's
+# parent. A tool that finds the main checkout from either would get the private folder. Output
+# that ends each entry with a NUL (-z) is left as it is.
+coop_git_output() {
+	rewrite=
+	case $command in
+	rev-parse) wanted=--git-common-dir ;;
+	worktree) wanted=list ;;
+	*) return ;;
+	esac
+	found=
+	set -f
+	# shellcheck disable=SC2086 # the words of an alias count too
+	set -- "$@" $expansion
+	set +f
+	for arg do
+		case $arg in
+		-z) return ;;
+		"$wanted") found=1 ;;
+		esac
+	done
+	[ -z "$found" ] || rewrite=$command
+}
+
+# coop_git_paths copies Git's output and puts the project's path where a line is the private one.
+coop_git_paths() {
+	from=${COOP_GIT_COMMON%/.git}
+	to=${COOP_GIT_PROJECT%/.git}
+	while IFS= read -r line || [ -n "$line" ]; do
+		case $rewrite:$line in
+		"rev-parse:$COOP_GIT_COMMON") line=$COOP_GIT_PROJECT ;;
+		"worktree:worktree $from") line="worktree $to" ;;
+		"worktree:$from "*) line=$to${line#"$from"} ;;
+		esac
+		printf '%s\n' "$line"
+	done
+}
+
+coop_git_scan "$@" || exec "$real" "$@"
+coop_git_where
+if [ -z "$where" ]; then
+	found=$(coop_git_probe "$@") || found=
+	case $found in
+	/*) [ "$found" -ef "$COOP_GIT_PROJECT" ] && where=project ;;
+	esac
+fi
+[ "$where" = project ] || exec "$real" "$@"
+
+coop_git_alias
+case $command in
+# These make or serve another repository, named in their arguments, from wherever they run.
+clone | init | init-db | upload-pack | receive-pack | upload-archive | daemon | http-backend | shell)
+	[ -z "$name4" ] || set -- -c "alias.$name4=$value4" "$@"
+	[ -z "$name3" ] || set -- -c "alias.$name3=$value3" "$@"
+	[ -z "$name2" ] || set -- -c "alias.$name2=$value2" "$@"
+	[ -z "$name1" ] || set -- -c "alias.$name1=$value1" "$@"
+	exec "$real" "$@"
+	;;
+esac
+
+GIT_COMMON_DIR=$COOP_GIT_COMMON
+export GIT_COMMON_DIR
+coop_git_exec
+
+# Git reaches these folders of the project through links in the private folder, and neither Git
+# LFS nor "git worktree add" can create a folder through a link, so they are made in the project
+# when a command first needs them.
+if [ ! -d "$COOP_GIT_PROJECT/lfs" ] && coop_git_lfs; then
+	mkdir "$COOP_GIT_PROJECT/lfs" 2>/dev/null
+fi
+coop_git_output "$@"
+if [ -n "$rewrite" ]; then
+	# Git's exit status comes back on its own descriptor, since a pipe gives the status of its
+	# last command. Descriptor 3 is this launcher's output. Errors go straight to the caller.
+	exec 3>&1
+	status=$({ {
+		"$real" "$@" 3>&- 4>&-
+		echo $? >&4
+	} | coop_git_paths >&3 3>&- 4>&-; } 4>&1)
+	exit "${status:-1}"
+fi
+[ "$command" = worktree ] || exec "$real" "$@"
+[ -d "$COOP_GIT_PROJECT/worktrees" ] || mkdir "$COOP_GIT_PROJECT/worktrees" 2>/dev/null
+
+# "git worktree add" records the common folder's path in the new worktree's .git file. That
+# would be the private folder, which the host and the next box do not have, so the worktree would
+# be broken there. Point each such file at the project's Git folder, where the worktree's folder
+# really is.
+"$real" "$@"
+status=$?
+project=$(cd "$COOP_GIT_PROJECT" 2>/dev/null && pwd -P) || exit "$status"
+private=$(cd "$COOP_GIT_COMMON" 2>/dev/null && pwd -P) || exit "$status"
+for entry in "$project"/worktrees/*/gitdir; do
+	[ -f "$entry" ] || continue
+	file=
+	IFS= read -r file <"$entry" || [ -n "$file" ] || continue
+	[ -f "$file" ] && [ ! -L "$file" ] || continue
+	line=
+	IFS= read -r line <"$file" || [ -n "$line" ] || continue
+	name=${entry%/gitdir}
+	name=${name##*/}
+	case $line in
+	"gitdir: $COOP_GIT_COMMON/worktrees/$name" | "gitdir: $private/worktrees/$name")
+		printf 'gitdir: %s/worktrees/%s\n' "$project" "$name" >"$file"
+		;;
+	esac
+done
+exit "$status"
+`

@@ -98,3 +98,32 @@ func TestFixtureCommitsStartNoMaintenance(t *testing.T) {
 		t.Fatalf("a fixture commit started git maintenance:\n%s", data)
 	}
 }
+
+// A test run that Git itself started, from a hook or `git bisect run`, inherits the variables that
+// tie Git to the developer's repository. A fixture's commands must still work in the fixture.
+func TestFixturesIgnoreAnInheritedRepository(t *testing.T) {
+	other, _ := New(t)
+	head := func() string {
+		data, err := os.ReadFile(filepath.Join(other, ".git", "HEAD"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := head()
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	for name, fixture := range map[string]func(*testing.T) (string, func(...string)){"New": New, "NewCommitted": NewCommitted} {
+		repo, git := fixture(t)
+		git("symbolic-ref", "HEAD", "refs/heads/fixture")
+		git("commit", "-q", "--allow-empty", "-m", "in the fixture")
+		if _, err := os.Stat(filepath.Join(repo, ".git", "refs", "heads", "fixture")); err != nil {
+			t.Errorf("%s: the fixture's commit did not land in the fixture: %v", name, err)
+		}
+	}
+	if after := head(); after != before {
+		t.Fatalf("a fixture wrote the inherited repository: HEAD %q, was %q", after, before)
+	}
+}

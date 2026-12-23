@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +25,7 @@ func New(t *testing.T) (string, func(...string)) {
 	repo := t.TempDir()
 	// Pinned here, not through hermeticEnv: internal's TestHermeticGitTests reads the pins in the
 	// function that runs git init.
-	env := append(os.Environ(),
+	env := append(Environ(),
 		"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"),
 		"GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
 	env = append(env, noMaintenance...)
@@ -123,10 +125,26 @@ func RunPrinted(t *testing.T, dir, line string) (string, error) {
 // hermeticEnv is the environment every helper here runs Git with: empty global and system
 // config, and no automatic maintenance.
 func hermeticEnv(t *testing.T) []string {
-	env := append(os.Environ(),
+	env := append(Environ(),
 		"GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "noglobal"),
 		"GIT_CONFIG_SYSTEM="+filepath.Join(t.TempDir(), "nosystem"))
 	return append(env, noMaintenance...)
+}
+
+// localGitEnv is what `git rev-parse --local-env-vars` lists: the variables that tie a Git command
+// to one repository.
+var localGitEnv = []string{"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+	"GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+	"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"}
+
+// Environ is the process environment without the variables that tie Git to one repository. A test
+// run started by Git itself, from a hook, `git bisect run` or `git rebase --exec`, inherits them,
+// and a fixture's commands would then work in the developer's repository, not the fixture.
+func Environ() []string {
+	return slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(localGitEnv, name)
+	})
 }
 
 // noMaintenance turns off the maintenance git starts after a commit, which since git 2.47 runs in

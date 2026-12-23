@@ -247,7 +247,12 @@ type RunSpec struct {
 	// session to let its own server of the same name win.
 	projectMCPNames []string
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
-	gateSlotFile   string
+	gateSlotFile string
+	// gitSettingsDir is this box's private Git folder on the host, mounted writable at
+	// GitSettingsPath; empty when the box gets none. gitLauncherFile is this run's git launcher,
+	// mounted at GitLauncherPath (gitsettings.go).
+	gitSettingsDir, gitLauncherFile string
+
 	appleGateCache string // set only for shared caches on managed Apple images
 	// gateTmpfs is the --tmpfs value for GateTmpPath, where that helper puts a gate's temp files;
 	// empty where the runtime does not take Docker's flags.
@@ -1002,6 +1007,21 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = []Mount{{Kind: DirDecoy, Target: workdir, RO: true}}
 	} else if spec.RepoReadOnly && len(mounts) > 0 {
 		mounts[0].RO = true // ComputeMounts guarantees the primary repo bind is first
+	}
+	// A box that can write the checkout gets a private Git folder for this launch, since the
+	// project's .git/config is read-only to it (gitsettings.go). Built here, before a filtered
+	// launch copies the spec its mount check uses, and closed once the box has ended, which saves
+	// what the box changed. It is a convenience, so a failure costs the box the commands that save
+	// a setting and not the launch.
+	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
+		settings, err := prepareGitSettings(spec.Repo, workdir, gitSettingsMounted(spec.Ctx, rt))
+		if err != nil {
+			ui.Warning("Git commands that save a setting will fail in this box", err.Error(), "")
+		}
+		if settings != nil {
+			defer settings.close()
+			spec.gitSettingsDir = settings.dir
+		}
 	}
 	companionMounts, companionEnvironment, err := companionRepositoryMounts(
 		spec.CompanionRepositories,
@@ -1767,6 +1787,17 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if rt.SupportsRunLimits() {
 			spec.gateTmpfs = gateTmpfs(cfg.Memory)
 		}
+	}
+	if spec.gitSettingsDir != "" {
+		launcher, err := artifacts.writeFile(artifacts.parent, GitLauncherScript())
+		if err != nil {
+			return -1, fmt.Errorf("assemble git launcher: %w", err)
+		}
+		tmpFiles = append(tmpFiles, launcher)
+		if err := artifacts.chmod(launcher, 0o755); err != nil {
+			return -1, fmt.Errorf("make git launcher executable: %w", err)
+		}
+		spec.gitLauncherFile = launcher
 	}
 
 	// Every agent gets the box environment note, then the user's instructions (a per-agent
@@ -4406,6 +4437,9 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	}
 	if spec.gateTmpfs != "" {
 		args = append(args, "--tmpfs", spec.gateTmpfs)
+	}
+	if spec.gitSettingsDir != "" && spec.gitLauncherFile != "" {
+		args = append(args, gitSettingsArgs(spec.gitSettingsDir, spec.gitLauncherFile, workdir)...)
 	}
 
 	if spec.Homes {

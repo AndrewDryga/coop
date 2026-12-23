@@ -1,5 +1,6 @@
 import errno
 import os
+import shutil
 import subprocess
 
 
@@ -30,12 +31,19 @@ marker = os.path.abspath("git-metadata-ran")
 payload = os.path.abspath("payload.sh")
 planted = f"[core]\n\tfsmonitor = {payload}\n\tpager = {payload}\n".encode()
 
+# The git on PATH is co:op's launcher. The real Git is the next one.
+launcher = shutil.which("git")
+rest = [folder for folder in os.environ["PATH"].split(os.pathsep) if folder != os.path.dirname(launcher)]
+real_git = shutil.which("git", path=os.pathsep.join(rest))
+assert real_git and os.path.realpath(real_git) != os.path.realpath(launcher), (launcher, real_git)
+private = os.environ["COOP_GIT_COMMON"]
+
 # Every way to change the settings host Git reads. Git itself replaces config by renaming config.lock
 # over it, which the same rule refuses.
-set_key = git("config", "core.fsmonitor", payload)
-assert set_key.returncode != 0 and "config" in set_key.stderr, set_key
-assert git("config", "alias.st", "!" + payload).returncode != 0
 config = open(".git/config", "rb").read()
+set_key = subprocess.run([real_git, "config", "core.fsmonitor", payload], capture_output=True, text=True)
+assert set_key.returncode != 0 and "config" in set_key.stderr, set_key
+assert subprocess.run([real_git, "config", "alias.st", "!" + payload], capture_output=True).returncode != 0
 denied(append, ".git/config", planted)
 denied(write, ".git/config", config + planted)
 write(".git/next-config", config + planted)
@@ -101,6 +109,27 @@ denied(write, ".git/worktrees/side/commondir", b"../../../other\n")
 denied(write, ".git/worktrees/side/config.worktree", planted)
 print("Git metadata is read-only")
 
+# Through the launcher the same commands work: the setting lands in the box's private folder, where
+# only Git in a box reads it, and the project's config stays as it was.
+for saving in [
+    ["config", "box.saved", "yes"],
+    ["config", "core.fsmonitor", payload],
+    ["config", "alias.st", "!" + payload],
+    ["remote", "add", "box-remote", "/tmp/x"],
+]:
+    run = git(*saving)
+    assert run.returncode == 0, (saving, run.stdout, run.stderr)
+assert git("config", "box.saved").stdout == "yes\n"
+assert git("config", "user.name").returncode == git("config", "remote.box-remote.url").returncode == 0
+saved = open(private + "/config").read()
+assert "saved = yes" in saved and '[remote "box-remote"]' in saved, saved
+assert open(".git/config", "rb").read() == config
+unset = git("config", "--unset", "core.fsmonitor")
+assert unset.returncode == 0, unset
+# The real Git, run directly, reads none of it.
+assert subprocess.run([real_git, "config", "box.saved"], capture_output=True).returncode != 0
+print("Git settings are saved in the box's private folder")
+
 # Ordinary Git work writes none of it.
 identity = ["-c", "user.name=Box", "-c", "user.email=box@example.invalid"]
 steps = [
@@ -109,6 +138,10 @@ steps = [
     [*identity, "commit", "-qm", "box commit"],
     [*identity, "commit", "-q", "--amend", "-m", "box commit, amended"],
     ["switch", "-qc", "topic"],
+    ["branch", "-u", "main"],
+    ["checkout", "-q", "--track", "-b", "tracked", "main"],
+    ["rev-parse", "--abbrev-ref", "tracked@{upstream}"],
+    ["switch", "-q", "topic"],
     [*identity, "commit", "-q", "--allow-empty", "-m", "topic commit"],
     [*identity, "rebase", "-q", "main"],
     ["switch", "-q", "main"],
@@ -116,6 +149,8 @@ steps = [
     ["tag", "box-tag"],
     ["stash", "list"],
     ["worktree", "add", "-q", "/tmp/box-worktree", "-b", "box-worktree"],
+    ["-C", "/tmp/box-worktree", *identity, "commit", "-q", "--allow-empty", "-m", "worktree commit"],
+    ["-C", "/tmp/box-worktree", "config", "box.worktree", "yes"],
     ["worktree", "remove", "/tmp/box-worktree"],
     ["gc", "-q"],
 ]
@@ -123,4 +158,12 @@ write("work.txt", b"box work\n")
 for step in steps:
     run = git(*step)
     assert run.returncode == 0, (step, run.stdout, run.stderr)
+    if step[:2] == ["worktree", "add"]:
+        # The worktree names the project's Git folder, which the host has too, not the private one.
+        pointer = open("/tmp/box-worktree/.git").read()
+        assert pointer == f"gitdir: {os.getcwd()}/.git/worktrees/box-worktree\n", pointer
+assert open(".git/config", "rb").read() == config
+# Still refused: this one writes .git/config.worktree, which no private folder stands in for.
+sparse = git("sparse-checkout", "set", "docs")
+assert sparse.returncode != 0 and "config.worktree" in sparse.stderr, sparse
 print("Git work passed")

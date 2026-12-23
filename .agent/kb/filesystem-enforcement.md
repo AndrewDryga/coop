@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitenv.go, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
 updated: 2026-12-22
 ---
 
@@ -183,12 +183,14 @@ get wrong:
 - **Git metadata is left out of `digest()`.** The digest decides whether a kept service is
   replaced. Host Git replaces `config` whenever it saves a setting and adds a folder per worktree,
   so with those identities in it a database restarted after `git push -u` on the host.
-- **In the box this breaks only commands that save a setting** (`git config`, `git remote add`,
-  `git branch -u`, `git submodule init`, `git sparse-checkout set`; `push -u` succeeds and prints
-  an error). The box's global config sets `branch.autoSetupMerge = false` (`buildGitConfig`),
-  because Git 2.39 exits 1 on `checkout -b x origin/y` when it cannot save the upstream; 2.47
-  prints an error and exits 0. `git gc` prints that it cannot update `info/refs` and succeeds.
-  co:op's own in-box code writes none of these paths.
+- **On their own the rules break only commands that save a setting** (`git config`, `git remote
+  add`, `git branch -u`, `git submodule init`, `git sparse-checkout set`; `push -u` succeeds and
+  prints an error; Git 2.39 exits 1 on `checkout -b x origin/y` when it cannot save the upstream,
+  2.47 prints an error and exits 0). The private Git folder below gives all of them back
+  except `sparse-checkout set`, which writes the reserved `config.worktree` and the frozen
+  `info/sparse-checkout`. A program that runs the real Git by its full path, or a box without the
+  folder, still sees this. `git gc` prints that it
+  cannot update `info/refs` and succeeds. co:op's own in-box code writes none of these paths.
 - **Not covered** (docs/box.md lists these for users): mount protection (the mount validator
   refuses a bind nested in the writable project, and binds alone do not hold, see above); a NEW
   repository nested in the project, which runs on host `git status` once the box adds a gitlink
@@ -204,6 +206,150 @@ get wrong:
 Tests: `TestFilesystemSnapshotProtectsGitMetadata`, `TestFilesystemSnapshotProtectsGitFile`,
 `TestKernelPolicyReservesPathsWithoutPinningThem`, and live `TestFilesystemGitMetadataRuntime`
 (testdata/filesystem_git_metadata.py), which fails when the classifier's result is dropped.
+
+### Private Git folder
+
+gitsettings.go gives every box that can write a checkout with a real `.git` folder a place where
+Git can save settings, under every protection backend. Each launch builds a new folder on the host
+(`~/.local/state/coop/git-settings/<sha256 of the real path>/boxes/<id>`, mode 0700) and mounts it
+writable at `/coop/git`. Its `.git` is a common Git folder: a `config` that is a full copy of the
+project's, and a link to every other entry of the project's `.git` by its path in the box. Its
+`exec` holds Git's programs for the launcher (below). A `git` launcher, mounted first on PATH
+(`/opt/coop/bin/git`), sets `GIT_COMMON_DIR` to that folder for the project's repository. It is
+convenience only: the kernel rules above are the boundary, with or without it. A sign-in box, a
+read-only checkout, a grading box and a project whose `.git` is a file or a link get none of it
+(such a project's Git folder is outside the mount, so Git does not work in that box at all). A fork
+is a clone with a `.git` folder of its own, so its boxes get it like any checkout's. Facts that are
+easy to get wrong:
+
+The folder and what is saved:
+
+- **The config is a copy, not an include of the project's.** With an include, Git edits only the
+  including file: `remote set-url` added a second URL, `remote rename` died half-way,
+  `config --local --get` of a project key found nothing and `--unset` of one exited 5. Git also
+  does not read the repository format through an include. A relative `include.path` or
+  `includeIf.*.path` in the copy is rewritten to the project's `.git` in the box
+  (`anchorGitIncludes`), because Git reads a relative one from the including file's folder. It is
+  replaced where it stands (`--fixed-value --replace-all`): removing and adding it again moved it
+  to the end of its section and changed which value wins.
+- **Nothing a box wrote is given to another box as it is.** The folder is removed when the launch
+  ends (`gitSettings.close`). A launch holds a lock on `boxes/<id>.lock` for its whole life, so the
+  next launch can tell a dead launch's folder from a running launch's, saves from it and removes
+  it (`reapGitSettings`). A killed launch can leave its container running, so the folder goes only
+  when the runtime's list of bound folders was read and does not hold it (`gitSettingsMounted`);
+  when the runtime cannot say, it stays. Removal first gives each folder its owner's permissions
+  back, since a box can leave one with mode 000, and follows no link. A real folder a box put where a link was, a planted `config.lock` or a huge
+  config dies with the folder.
+- **Saved settings live on the host only**, in `saved.json` beside `boxes/`, never mounted. When a
+  box ends, the host compares the config the box left with the one it was given
+  (`boxes/<id>.initial`, out of the box's reach). For each key in `savableGitKey` that the box
+  changed, it records the box's values when they differ from the project's config, and drops the
+  record when they match. No values records a removal. A box speaks only for keys it changed, so
+  two boxes at once both land, and the later one wins for a key both changed (`saved.lock`).
+- **Each saved key carries the project's values for it at save time** (`base`). At the next
+  launch a key whose project values are no longer those is dropped from the record and not
+  applied: a person changed the setting on the host since, and the host's wins.
+- **The record is bounded**: 256 keys and 64 KiB of keys, values and bases (`savedGitSettingsFit`).
+  A box that would take it past either saves nothing and the record stays as it was; a record over
+  the bounds on disk loads as empty. Without the bounds a box could write 50,000 keys and every
+  later launch paid for them.
+- **Applying does not start Git per saved key.** Git lists the project's config once and the
+  result once; new values are appended in one write as text co:op quotes itself
+  (`writeGitSetting`), and the box gets the plain copy when that last listing is not exactly what
+  was meant. Only a saved key the project's config also has costs one `--unset-all` (254 of them
+  measured 1.7 s on a Mac; a full record of new keys took 3 starts and 21 ms).
+- **The list holds data-only keys**: `remote.<n>.url|pushurl|fetch|push|tagopt`,
+  `branch.<n>.remote|merge|rebase`, `submodule.<n>.url|active`, `user.name`, `user.email`. Beside
+  them are keys that name a program and must stay out: `remote.<n>.uploadpack`, `receivepack`,
+  `vcs`, `proxy`, and `submodule.<n>.update` (takes `!command`). A value with a control byte is not
+  saved. An address (`url`, `pushurl`, and `branch.<n>.remote`, which may be a URL) that starts with
+  `ext::` or `-` is not saved; `tagopt` is not an address, its real values start with `--`. The
+  check runs again when the record is applied, so a changed `saved.json` gives no more than a box
+  has.
+- **`core.sparseCheckout` and `core.sparseCheckoutCone` are not in the list.** `git sparse-checkout
+  set` cannot work under the kernel rules: it writes `config.worktree` (reserved) and
+  `info/sparse-checkout` (frozen). The keys alone would turn sparse mode on with no patterns.
+- **The host reads a box's config as bytes, never as a path.** `readBoxGitConfig` opens it inside
+  the folder (`os.OpenRoot`) with `O_NOFOLLOW|O_NONBLOCK`, and takes a regular file of at most
+  1 MiB. A link out, a pipe, a folder or a large file saves nothing and costs nothing. Git then
+  lists a copy in co:op's state (`forkspace.ConfigFile`: `config --file F --no-includes`, with no
+  repository and no user or system config). Saved settings are applied with Git too
+  (`--unset-all`, then `--add` per value), never by joining text.
+- **`gc.pid` and `lost-found` are not linked into the project**: Git replaces such a file by
+  rename, so a link would not hold. They die with the box.
+- **A launch writes nothing in the project's `.git`.** The scripted suites compare the whole
+  repository, `.git` included, around a read-only command (`liveprovider.VerifyRepository`).
+- **No sweep drops the state of a checkout that is gone.** What stays is `saved.json`. A launch
+  removes its own temporary files there (`read-*.config`, `saved-*.json`) once they are an hour old.
+
+The launcher:
+
+- **The variable is set per command, never box-wide.** With it in the box's environment, an
+  unrelated repository in `/tmp` took the private folder as its common folder.
+- **The common case starts no other program.** For a command run inside the project the launcher
+  finds the repository with the shell's own tests: it walks up from `$PWD` (or the `-C` folder) to
+  the nearest `.git`, follows a `gitdir:` file and a `commondir` file, and compares with `-ef`.
+  `GIT_DIR`, `--git-dir` and `--bare` go through the same test. It asks the real Git
+  (`rev-parse --git-common-dir`) only when it cannot tell: `GIT_CEILING_DIRECTORIES` is set, a
+  folder on the way up is reached through a link, `$PWD` is stale, or a `.git` is not a repository.
+  Measured in the box image, 200 runs of `git status`: 0.56 ms each with the real Git, 0.94 ms
+  through the launcher, 1.78 ms through the first launcher, which always asked.
+- **A child of Git inherits `GIT_COMMON_DIR` and, by default, does not pass the launcher.** Git
+  puts its exec folder first on PATH for hooks, `!` aliases, `rebase -x` and `bisect run`, so
+  their `git` is the real one and a `git init` or a commit in another repository used the
+  project's refs and config. Two things fix it. The launcher sets `GIT_EXEC_PATH` to
+  `/coop/git/exec`, which it fills once per box with links to the real exec folder's programs
+  around itself as `git`. And a `GIT_COMMON_DIR` equal to the box's own private folder is never
+  trusted: the launcher drops it and decides again from the repository this call addresses. Another
+  value is the caller's and is left alone.
+- **Still not covered**: a child that runs Git by its full path (`/usr/bin/git`), or a dashed
+  program (`git-upload-pack`) directly, keeps the inherited variable.
+- **A box that outlives its folder keeps a working Git.** When `$COOP_GIT_COMMON/config` is not a
+  regular file the launcher runs the real Git without the variable: the project as it is, and
+  only saving a setting fails.
+- **`git rev-parse --git-common-dir` and `git worktree list` would print the private folder**
+  (`/coop/git/.git`, and `/coop/git` as the main worktree), and tools find the main checkout that
+  way. For those two the launcher pipes Git's output through a filter that replaces a line that
+  is exactly the private path (or, for the list, starts with it) with the project's. Git's exit
+  status comes back on descriptor 4, since a pipe gives the last command's; errors are not
+  piped; `-z` output is left alone. The printed path still works as `--git-dir`: the launcher
+  sees the project and sets the variable.
+- **Git gives a linked worktree's hook that worktree's `GIT_DIR`**, in a box or not. Every Git
+  command in such a hook is for that repository unless the hook clears the variable.
+- **Commands that make or serve another repository never get the variable**: `clone`, `init`,
+  `upload-pack`, `receive-pack`, `upload-archive` and the like. Run from inside the project they
+  would build or serve on the private folder: Git 2.39 fails a `clone` there with
+  `refs/heads: No such file or directory`.
+- **The command word is looked up as an alias only when it is not one of Git's own commands**
+  (`coop_git_builtin`), since Git ignores an alias with a built-in's name. One `git config --get`
+  per level, four levels at most. An alias for `clone` or `init` is passed along as `-c alias.x=…`,
+  because the config it may be saved in is the private one, which that command does not read. A
+  `!` alias is left alone: the Git it starts comes back to the launcher.
+- **`git worktree add` needs two things.** It cannot create `worktrees/` through a dangling link, so
+  the launcher makes `.git/worktrees` in the project first. And it records the private folder's
+  path in the new worktree's `.git` file, which the host and the next box do not have, so the
+  launcher does not `exec` for `git worktree`: after Git returns it rewrites each such file to the
+  project's `.git/worktrees/<name>`. A submodule's `.git` file and `core.worktree` need no fix.
+- **Git LFS cannot create `lfs/` through a dangling link** and would otherwise keep its objects in
+  the private folder, where they die with the box. The launcher makes `.git/lfs` in the project when
+  the command is `git lfs`, or when the checkout's root `.gitattributes` names `filter=lfs` and
+  `git-lfs` is on PATH. Both tests are shell built-ins and run only while the folder is missing.
+  `rr-cache`, `modules`, `logs`, `packed-refs` and `shallow` need nothing: Git creates those through
+  the link itself (Git 2.39 and 2.47).
+- **The common folder needs a `HEAD` link**, or `git worktree list` shows the main worktree as
+  detached. It prints the folder's parent as the main worktree's path, which is why the common
+  folder is named `.git`.
+- **What a box creates in the common folder that the project lacks dies with the box**:
+  `description`, `gc.log`, `gc.pid`.
+- **The mount passes the validators as an exact source.** The folder is inside co:op's state
+  folder, which `authorityProtection` fences, so `protectRunPrivateState` allows
+  `spec.gitSettingsDir` alone. A filtered launch copies the spec when it is prepared, so the folder
+  is made before that. The launcher is a generated run file like `coop-gate-slot`.
+
+Tests: gitsettings_test.go (the list, the save, the bounded read, dead boxes, the launcher against
+a fake Git that counts how often it is started, and the launcher with the real Git across two
+launches), live `TestFilesystemGitSettingsRuntime` (testdata/filesystem_git_settings.py, two boxes
+on one repository), and the live test above, which shows the real Git is still denied.
 
 ## Trusted-host snapshot contract
 
@@ -510,6 +656,9 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-22 — Private Git folder: each box gets its own common Git folder and a `git` launcher,
+  the host keeps a short list of data-only settings between boxes, and
+  `branch.autoSetupMerge = false` left the box's Git config.
 - 2026-12-22 — Git metadata is read-only in the box: the `Frozen` subtree flag, `Policy.Reserved`
   for paths that do not exist, and the `.git` classifier (task
   2026-12-22-box-can-write-the-repo-s-git-config-giving-host). Mount protection and nested

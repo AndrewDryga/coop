@@ -98,9 +98,6 @@ func hostGitGlobal(args ...string) string { return forkspace.GlobalGitConfig(arg
 // buildGitConfig renders a curated ~/.gitconfig for the box: the given identity
 // (omitted when empty) plus signing turned off — the box holds no GPG/SSH key, so a
 // global commit.gpgsign=true would make every agent commit fail.
-//
-// A new branch records no upstream: that is a write to .git/config, which the box only reads, and
-// Git 2.39 exits 1 on "git checkout -b topic origin/main" when it cannot make it (2.47 only prints).
 func buildGitConfig(name, email string) string {
 	var b strings.Builder
 	if name != "" || email != "" {
@@ -112,7 +109,7 @@ func buildGitConfig(name, email string) string {
 			b.WriteString("\temail = " + email + "\n")
 		}
 	}
-	b.WriteString("[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[branch]\n\tautoSetupMerge = false\n")
+	b.WriteString("[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n")
 	return b.String()
 }
 

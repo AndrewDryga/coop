@@ -245,6 +245,9 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 		if err := validateWrapperMountCardinality(parsed.Run, box.GateSlotPath, true); err != nil {
 			return errors.New("runtime invocation rejected")
 		}
+		if err := validateGitSettingsCardinality(parsed.Run); err != nil {
+			return errors.New("runtime invocation rejected")
+		}
 		// On Docker the helper comes with the memory folder it points a gate's temp files at.
 		if len(parsed.Run.Tmpfs) != 1 {
 			return errors.New("runtime invocation rejected")
@@ -836,6 +839,12 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
+		if m.Target == box.GitSettingsPath {
+			if err := validateGitSettingsMount(root, m); err != nil {
+				return err
+			}
+			continue
+		}
 		if !m.ReadOnly {
 			return fmt.Errorf("unexpected writable mount %q:%q", m.Source, m.Target)
 		}
@@ -866,6 +875,12 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
+		if m.Target == box.GitLauncherPath {
+			if err := validateGeneratedWrapperMount(root, m, box.GitLauncherPath, box.GitLauncherScript(), "git launcher"); err != nil {
+				return err
+			}
+			continue
+		}
 		if !pathAtOrBelow(run.Workdir, m.Target) && !pathAtOrBelow("/home/node", m.Target) {
 			return fmt.Errorf("read-only mount target %q is outside the repo and fixture home", m.Target)
 		}
@@ -875,6 +890,43 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 	}
 	if repoMounts != 1 {
 		return fmt.Errorf("run has %d repo mounts, want one", repoMounts)
+	}
+	return nil
+}
+
+// validateGitSettingsMount accepts a box's private Git folder: a writable bind of a folder made
+// for this launch in co:op's own state, under the checkout's folder there, which a hash names.
+func validateGitSettingsMount(root string, m mount) error {
+	source, err := procharness.CanonicalUnderRoot(root, m.Source)
+	if err != nil {
+		return fmt.Errorf("git settings mount source: %w", err)
+	}
+	info, err := os.Lstat(source)
+	boxes := filepath.Dir(source)
+	checkout := filepath.Base(filepath.Dir(boxes))
+	if m.ReadOnly || m.Named || err != nil || !info.IsDir() || filepath.Base(boxes) != "boxes" ||
+		filepath.Base(filepath.Dir(filepath.Dir(boxes))) != "git-settings" ||
+		len(checkout) != 64 || strings.Trim(checkout, "0123456789abcdef") != "" {
+		return fmt.Errorf("unexpected git settings mount %q:%q", m.Source, m.Target)
+	}
+	return nil
+}
+
+// validateGitSettingsCardinality checks that a run which can write a checkout with a real .git
+// folder carries a private Git folder and the git launcher, once each, and that no
+// other run carries either.
+func validateGitSettingsCardinality(run runCommand) error {
+	want := false
+	for _, m := range run.Mounts {
+		if m.Target == run.Workdir && !m.Named && !m.ReadOnly {
+			info, err := os.Lstat(filepath.Join(m.Source, ".git"))
+			want = err == nil && info.IsDir()
+		}
+	}
+	for _, target := range []string{box.GitSettingsPath, box.GitLauncherPath} {
+		if err := validateWrapperMountCardinality(run, target, want); err != nil {
+			return err
+		}
 	}
 	return nil
 }

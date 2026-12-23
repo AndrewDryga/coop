@@ -428,6 +428,10 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
+		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
+		if mount.Target == "<container>"+box.GitSettingsPath && !mount.ReadOnly && strings.HasPrefix(mount.Source, "<root>/home/.local/state/coop/git-settings/") {
+			continue
+		}
 		if !mount.ReadOnly {
 			t.Errorf("unexpected writable mount %#v", mount)
 		} else if !recordedGeneratedMountPath(mount.Source) {

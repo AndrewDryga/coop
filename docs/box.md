@@ -134,11 +134,45 @@ them:
 | the `.git` file of a project that is a linked worktree or a submodule | read-only |
 
 Commits, merges, rebases, fetches, pushes, tags, stashes and `git worktree add` work as before,
-because none of them writes these paths. A command that saves a setting in `.git/config` is refused
-in the box: `git config` without `--global`, `git remote add`, `git branch -u`, `git submodule init`
-and `git sparse-checkout set`. `git push -u` pushes and then prints that it could not record the
-upstream. A new branch in the box records no upstream, so `git checkout -b <name> origin/<branch>`
-works. Change those settings on the host.
+because none of them writes these paths.
+
+Commands that save a setting work in the box too: `git config`, `git remote add`, `git remote
+set-url`, `git branch -u`, `git push -u`, `git submodule init`, and a new branch that records its
+upstream. The box cannot write `.git/config`, so each box starts with a private copy of it. Git in
+the box reads and writes that copy, and your `.git/config` does not change. This holds under every
+protection, also where the rules above are off.
+
+When a box ends, co:op keeps these settings from its copy and gives them to the next box of the
+same checkout:
+
+- a remote's `url`, `pushurl`, `fetch`, `push` and `tagopt`
+- a branch's `remote`, `merge` and `rebase`
+- a submodule's `url` and `active`
+- `user.name` and `user.email`
+
+Every other setting lasts only for the box that saved it. That covers every setting that names a
+program, such as an alias, `core.fsmonitor`, a filter or a remote's `uploadpack`. An address that
+starts with `ext::` or `-` is not kept either. The kept settings are in
+`~/.local/state/coop/git-settings/`, outside the checkout, and Git on the host never reads them.
+co:op keeps at most 256 settings and 64 KiB per checkout. A box that would pass either limit keeps
+none of its own. When two boxes of one checkout change the same setting, the one that ends last
+wins.
+
+A kept setting is dropped when you change that setting yourself. If a box changed a remote's URL
+and you later change that URL on the host, the next box gets yours. To change a setting for the
+host, run the command on the host.
+
+`git rev-parse --git-common-dir` and `git worktree list` print the project's own paths in the box,
+as they do on the host.
+
+Not restored:
+
+- `git sparse-checkout set` is still refused in the box. It writes `.git/info/sparse-checkout` and
+  `.git/config.worktree`, which the box cannot write.
+- The private copy works through the `git` command on the box's `PATH`, also for the Git commands
+  a hook or an alias runs. A program that runs Git by its full path, such as `/usr/bin/git`, or
+  reads the repository with a Git library, sees only your `.git/config` and cannot write it.
+- A project whose `.git` is a file gets no private copy.
 
 The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box's next start.

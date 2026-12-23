@@ -100,6 +100,12 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 	if spec.SessionOutputRoot != "" {
 		allow.sources[spec.SessionOutputRoot] = true
 	}
+	// The box's private Git folder lives in co:op's state folder. The launch made this exact
+	// folder for this box to write (prepareGitSettings); its siblings, the saved settings among
+	// them, stay fenced.
+	if spec.gitSettingsDir != "" {
+		allow.sources[spec.gitSettingsDir] = true
+	}
 	return allow, nil
 }
 

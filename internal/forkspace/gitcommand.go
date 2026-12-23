@@ -208,6 +208,18 @@ func GlobalGitConfig(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+// ConfigFile runs `git config --file path --no-includes <args>` and returns its output: Git reads
+// or edits that one file and nothing else. No repository is looked for, no include is followed and
+// the person's global and system config stay out, so the file's own contents can name nothing that
+// runs. path must be a file the host owns: a caller copies a box-written file before it reads it.
+func ConfigFile(path string, args ...string) ([]byte, error) {
+	cmd := boundedGitCommand(context.Background(), "", append([]string{"config", "--file", path, "--no-includes"}, args...)...)
+	cmd.Dir = "/"
+	cmd.Env = append(withoutGitEnv(os.Environ()), "GIT_DIR="+noGitDir, "GIT_CEILING_DIRECTORIES=/",
+		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	return cmd.Output()
+}
+
 // GlobalGitignorePath is the user's global ignore file as Git finds it: core.excludesfile from the
 // GLOBAL config (~ expanded), else Git's default $XDG_CONFIG_HOME/git/ignore or ~/.config/git/ignore,
 // which needs no setting. "" when there is no place to look. Forks and boxes both carry it.
