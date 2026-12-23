@@ -839,7 +839,11 @@ pub(super) fn diff_row(
                 // Git's own index, named apart from the files and hunks chosen here for the commit.
                 .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(
                     !wrap,
-                    if row.text == "Staged" { "Staged in Git".to_string() } else { shown_line(&row.text).into_owned() },
+                    match row.text.as_ref() {
+                        "Staged" => "Staged in Git".to_string(),
+                        "Working tree" => "Not staged in Git".to_string(),
+                        text => shown_line(text).into_owned(),
+                    },
                 ))
                 .into_any_element()
         }

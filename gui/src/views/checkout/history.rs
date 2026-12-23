@@ -143,7 +143,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         return pane.child(if waiting {
             shell.loading_state("Reading discards…")
         } else {
-            empty_state(Glyph::Undo, "No recent discards", "")
+            div().flex_1().flex().items_center().justify_center().child(empty_state(Glyph::Undo, "Nothing discarded", ""))
         });
     }
     let list_state = &history.list;
@@ -325,7 +325,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
     };
     let (title, detail) = match line {
         Some(0) => (title, "Hunk".into()),
-        Some(n) => (title, format!("Hunk · Line {n}")),
+        Some(n) => (title, format!("Line {n}")),
         None if count == 1 => (title, "File".into()),
         None => (format!("{count} files"), format!("{title} +{}", count - 1)),
     };
@@ -444,7 +444,7 @@ mod tests {
     fn a_discarded_change_says_how_long_ago() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         assert_eq!(discard_line("File", now - Duration::from_secs(20), now), "File  ·  now");
-        assert_eq!(discard_line("Hunk · Line 12", now - Duration::from_secs(5 * 60), now), "Hunk · Line 12  ·  5m ago");
+        assert_eq!(discard_line("Line 12", now - Duration::from_secs(5 * 60), now), "Line 12  ·  5m ago");
         assert_eq!(discard_line("3 files", now - Duration::from_secs(3 * 86_400), now), "3 files  ·  3d ago");
     }
 }

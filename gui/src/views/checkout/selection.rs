@@ -337,7 +337,6 @@ pub(super) fn hunk(
     let ticket = preview.clone();
     let target = preview.clone();
     let count = preview.hunks.len();
-    let range = &preview.hunks[n].range;
     // Leave two points inside the toolbar on each side of the hover fill.
     let tool = |id: &'static str, active| {
         action_if(id, active).flex().items_center().justify_center().h(px(super::super::review::ROW - 5.)).rounded(px(theme::RADIUS_4))
@@ -364,10 +363,7 @@ pub(super) fn hunk(
         .child(if staged { "Staged" } else { "Stage" })
         .map(|d| {
             if enabled {
-                d.tipped(format!(
-                    "{}\n{range}",
-                    if staged { "Removes this hunk from the next commit" } else { "Adds this hunk to the next commit" }
-                ))
+                d.tipped(if staged { "Removes this hunk from the next commit" } else { "Adds this hunk to the next commit" })
             } else {
                 disabled(d, stage_why(true, r.loading))
             }
@@ -420,10 +416,10 @@ pub(super) fn hunk(
                     })),
             )
         })
-        .child(div().w(px(1.)).h(px(12.)).mx(px(theme::SPACE_4)).bg(theme::border_control()))
-        // Up (previous) before down (next), as every other pair of arrows.
-        .child(jump(true, cx))
-        .child(jump(false, cx));
+        // Up (previous) before down (next), as every other pair of arrows. None for the only hunk.
+        .when(r.feed.neighbor(i, n, true).is_some() || r.feed.neighbor(i, n, false).is_some(), |d| {
+            d.child(div().w(px(1.)).h(px(12.)).mx(px(theme::SPACE_4)).bg(theme::border_control())).child(jump(true, cx)).child(jump(false, cx))
+        });
     Some(controls.into_any_element())
 }
 

@@ -747,10 +747,10 @@ impl Shell {
             _ => None,
         };
         let (selected, success) = match edit {
-            Edit::DiscardFiles(targets) if r.discard_named() == Some(&targets) => (Some(targets), "Discarded file changes."),
-            Edit::Discard(targets) if selection::single_hunk(&targets) => (Some(targets), "Discarded hunk."),
-            Edit::Commit if !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
-            Edit::Restore(_) => (None, "Restored discarded changes."),
+            Edit::DiscardFiles(targets) if r.discard_named() == Some(&targets) => (Some(targets), "Changes discarded."),
+            Edit::Discard(targets) if selection::single_hunk(&targets) => (Some(targets), "Hunk discarded."),
+            Edit::Commit if !r.checked.is_empty() => (Some(r.checked.clone()), "Committed."),
+            Edit::Restore(_) => (None, "Changes restored."),
             _ => return,
         };
         let message = commit.then(|| r.message.read(cx).text().trim().to_owned());
@@ -1024,8 +1024,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             _ if f.folder.is_some() => ("New folder", theme::success()),
                             _ if !f.selectable() => ("Read only", theme::muted()),
                             _ if renamed_from.is_some() => ("Renamed", theme::body()),
-                            "??" => ("New", theme::success()),
-                            "A" | "AM" => ("Added", theme::success()),
+                            "??" | "A" | "AM" => ("New", theme::success()),
                             "D" | "MD" => ("Deleted", theme::danger()),
                             _ => ("Modified", theme::body()),
                         };
@@ -1042,7 +1041,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .flex()
                                 .items_center()
                                 .pl(px(theme::SPACE_2))
-                                .pr(px(theme::SPACE_12))
+                                .when(folder.is_some(), |d| d.pr(px(theme::SPACE_12)))
                                 .gap(px(theme::SPACE_4))
                                 .group("checkout-row")
                                 .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::wash_selected() }))
@@ -1073,8 +1072,12 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         }),
                                 )
                                 .child(
+                                    // To the row's end, so its focus ring goes round all of it.
                                     action(("checkout-file", i))
                                         .h_full()
+                                        .px(px(theme::SPACE_6))
+                                        .when(folder.is_none(), |d| d.pr(px(theme::SPACE_12)))
+                                        .rounded(px(theme::RADIUS_6))
                                         .flex_1()
                                         .min_w_0()
                                         .flex()

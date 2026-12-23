@@ -109,7 +109,7 @@ fn commit_held(git_busy: bool, nothing_staged: bool, drafting: bool, no_message:
     if git_busy {
         Some("Wait for Git to finish.")
     } else if nothing_staged {
-        Some("Stage files or hunks first.")
+        Some("Stage a file or a hunk first.")
     } else if drafting {
         Some("Wait for the message draft.")
     } else if no_message {
@@ -124,7 +124,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     let label = if !r.discarding.is_empty() {
         "Discarding…".into()
     } else if r.checked.is_empty() {
-        "Stage files or hunks".into()
+        "Nothing staged".into()
     } else {
         // Not "staged": Git's index is left as it is, and may hold other files.
         // A rename with both of its paths in the commit counts as one file, as its row does.
@@ -137,7 +137,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         format!("{} in this commit", summary(&counted))
     };
     let held = if r.checked.is_empty() {
-        Some("Stage files or hunks to generate a commit message.")
+        Some("Stage a file or a hunk first.")
     } else if disabled {
         Some("Wait for Git to finish.")
     } else if !empty {
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn commit_says_the_cause_that_holds_it() {
         assert_eq!(commit_held(true, true, true, true), Some("Wait for Git to finish."));
-        assert_eq!(commit_held(false, true, false, true), Some("Stage files or hunks first."));
+        assert_eq!(commit_held(false, true, false, true), Some("Stage a file or a hunk first."));
         assert_eq!(commit_held(false, false, true, true), Some("Wait for the message draft."));
         assert_eq!(commit_held(false, false, false, true), Some("Enter a message."));
         assert_eq!(commit_held(false, false, false, false), None);

@@ -4215,7 +4215,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let card = crate::controls::take_place("focused why");
     check(
         "Tab reaches a disabled button and shows why it cannot be pressed, under it",
-        why.as_ref().map(|(why, _)| why.as_ref()) == Some("Stage files or hunks to generate a commit message.")
+        why.as_ref().map(|(why, _)| why.as_ref()) == Some("Stage a file or a hunk first.")
             && why.zip(card).is_some_and(|((_, at), card)| card.top() >= at.bottom()),
     );
     // The frame is drawn before the field inside it: the frame Tab left is unlit in the very next frame.
