@@ -212,7 +212,7 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 				manifest.Hidden = append(manifest.Hidden, rel)
 				continue
 			}
-			if _, claude := hostsurface.ClaudeHostFile(rel); !claude {
+			if _, fixed := hostsurface.HostFile(rel); !fixed {
 				manifest.Protected = append(manifest.Protected, rel)
 			}
 			state := readHostFile(root, rel)
@@ -708,7 +708,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 	origin += ", started " + manifest.Started.Local().Format("2006-01-02 15:04")
 	targets := currentHookTargets(repo, root)
 	trigger := func(rel string) (string, bool) {
-		if text, ok := hostsurface.ClaudeHostFile(rel); ok {
+		if text, ok := hostsurface.HostFile(rel); ok {
 			return text, true
 		}
 		if kind, ok := gitPathKind(manifest.Git, rel); ok {
@@ -740,7 +740,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 	var gitNow []hostGitPath
 	gitRead := false
 	unnamed := func(c *HostFileChange) {
-		if _, claude := hostsurface.ClaudeHostFile(c.Path); claude || slices.Contains(targets, c.Path) || detail == hostFilesNamed || c.Refused != "" {
+		if _, fixed := hostsurface.HostFile(c.Path); fixed || slices.Contains(targets, c.Path) || detail == hostFilesNamed || c.Refused != "" {
 			return
 		}
 		named, counts := gitPathNamed(manifest.Git, c.Path)
@@ -824,7 +824,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 			default:
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
 				unnamed(&c)
-				if commands, holds := hostsurface.ClaudeFileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
+				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
 					c.Unread, c.Names = commands.Unread, unprotectedTargets(repo, commands.Targets, manifest)
 				}
 			}
@@ -863,12 +863,12 @@ const hostFileUnnamed = "Git's settings on this computer no longer lead to it, s
 // calls can be proposed before a box restarts.
 func currentHookTargets(repo string, root *os.File) []string {
 	var targets []string
-	files := []string{hostsurface.ClaudeMCPFile}
+	files := []string{hostsurface.ClaudeMCPFile, hostsurface.CodexDir + "/" + hostsurface.CodexConfigFile, hostsurface.CodexDir + "/" + hostsurface.CodexHooksFile}
 	for _, name := range hostsurface.ClaudeSettingsFiles {
 		files = append(files, hostsurface.ClaudeDir+"/"+name)
 	}
 	for _, name := range files {
-		commands, _ := hostsurface.ClaudeFileCommands(name, readHostFile(root, name).data)
+		commands, _ := hostsurface.FileCommands(name, readHostFile(root, name).data)
 		for _, target := range commands.Targets {
 			if rel, ok := projectRelative(repo, target); ok {
 				targets = append(targets, rel)
@@ -932,7 +932,7 @@ func unprotectedTargets(repo string, targets []string, manifest hostFilesManifes
 		if !ok {
 			continue
 		}
-		if _, hook := hostsurface.ClaudeHostFile(rel); hook || slices.Contains(manifest.Protected, rel) || slices.Contains(manifest.Hidden, rel) {
+		if _, fixed := hostsurface.HostFile(rel); fixed || slices.Contains(manifest.Protected, rel) || slices.Contains(manifest.Hidden, rel) {
 			continue
 		}
 		if _, seeded := manifest.base(rel); !seeded {
@@ -1606,7 +1606,7 @@ func hostFilesNoteFor(git []hostGitPath) string {
 	}
 	return `
 # Files that run on the owner's computer
-Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain` + gitRuns + `, so these files are read-only in this box: a write is refused with "Permission denied".
+Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain, Codex there runs what .codex/config.toml, .codex/hooks.json, .codex/hooks/, .codex/rules/ and the scripts those settings name contain` + gitRuns + `, so these files are read-only in this box: a write is refused with "Permission denied".
 To change one, write the changed version under ` + HostFilesPath + `/ at the same path (` + HostFilesPath + `/.claude/settings.json; a current copy of each file is already there), and say in your report which files you proposed: the owner reviews the change in co:op and applies it. Put a new hook script in ` + HostFilesPath + `/.claude/hooks/. A commit made in this box cannot include these files.
 `
 }

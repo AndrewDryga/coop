@@ -46,22 +46,9 @@ func ClaudeHostFile(rel string) (trigger string, ok bool) {
 	return "", false
 }
 
-// ClaudeFileCommands reads the commands of the Claude Code file at rel from its bytes: a settings
-// file's hooks and helpers, or the servers of the MCP list. ok is false for a file that holds no
-// commands, such as a hook script.
-func ClaudeFileCommands(rel string, data []byte) (commands ClaudeCommands, ok bool) {
-	switch trigger, _ := ClaudeHostFile(rel); trigger {
-	case claudeSettingsTrigger:
-		return ReadClaudeCommands(data), true
-	case claudeMCPTrigger:
-		return ReadClaudeMCPCommands(data), true
-	}
-	return ClaudeCommands{}, false
-}
-
-// HookTargetTrigger is the trigger text of a file outside the hooks folder that a command in a
-// settings file or the MCP server list names.
-const HookTargetTrigger = "Claude Code runs it: a command in this project's Claude settings or MCP server list names it."
+// HookTargetTrigger is the trigger text of a file outside the hooks folders that a command in a
+// Claude Code or Codex settings file or the MCP server list names.
+const HookTargetTrigger = "Claude Code or Codex runs it: a command in this project's settings or MCP server list names it."
 
 const (
 	maxHookTargets       = 64
@@ -100,6 +87,12 @@ func ReadClaudeCommands(settings []byte) ClaudeCommands {
 		return ClaudeCommands{}
 	}
 	r := &commandReader{targets: map[string]bool{}}
+	r.document(doc, claudeCommandKeys)
+	return r.commands()
+}
+
+// document reads the command line under each of keys, at any depth of a settings document.
+func (r *commandReader) document(doc any, keys []string) {
 	var walk func(value any, depth int)
 	walk = func(value any, depth int) {
 		if depth > maxSettingsDepth {
@@ -113,7 +106,7 @@ func ReadClaudeCommands(settings []byte) ClaudeCommands {
 			}
 		case map[string]any:
 			for _, key := range slices.Sorted(maps.Keys(value)) {
-				if command, ok := value[key].(string); ok && slices.Contains(claudeCommandKeys, key) {
+				if command, ok := value[key].(string); ok && slices.Contains(keys, key) {
 					r.command(command)
 					continue
 				}
@@ -122,6 +115,9 @@ func ReadClaudeCommands(settings []byte) ClaudeCommands {
 		}
 	}
 	walk(doc, 0)
+}
+
+func (r *commandReader) commands() ClaudeCommands {
 	return ClaudeCommands{Targets: slices.Sorted(maps.Keys(r.targets)), Unread: r.unreadRows}
 }
 
@@ -146,28 +142,33 @@ func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
 		if json.Unmarshal(doc.Servers[name], &server) != nil || server.Command == nil {
 			continue
 		}
-		words := []shellToken{{text: *server.Command, literal: !strings.Contains(*server.Command, "$")}}
-		shown := []string{*server.Command}
-		read := len(server.Args) <= maxMCPArguments
-		for _, arg := range server.Args[:min(len(server.Args), maxMCPArguments)] {
-			text, isText := arg.(string)
-			if !isText {
-				read = false
-				continue
-			}
-			words = append(words, shellToken{text: text, literal: !strings.Contains(text, "$")})
-			shown = append(shown, text)
-		}
-		line := strings.Join(shown, " ")
-		if len(line) > maxHookCommandLength {
-			r.unread(line)
+		r.program(*server.Command, server.Args, ".")
+	}
+	return r.commands()
+}
+
+// program reads a program run with its arguments and no shell, in folder dir.
+func (r *commandReader) program(command string, args []any, dir string) {
+	words := []shellToken{{text: command, literal: !strings.Contains(command, "$")}}
+	shown := []string{command}
+	read := len(args) <= maxMCPArguments
+	for _, arg := range args[:min(len(args), maxMCPArguments)] {
+		text, isText := arg.(string)
+		if !isText {
+			read = false
 			continue
 		}
-		if _, ok := r.simple(words, ".", 0); !ok || !read {
-			r.unread(line)
-		}
+		words = append(words, shellToken{text: text, literal: !strings.Contains(text, "$")})
+		shown = append(shown, text)
 	}
-	return ClaudeCommands{Targets: slices.Sorted(maps.Keys(r.targets)), Unread: r.unreadRows}
+	line := strings.Join(shown, " ")
+	if len(line) > maxHookCommandLength {
+		r.unread(line)
+		return
+	}
+	if _, ok := r.simple(words, dir, 0); !ok || !read {
+		r.unread(line)
+	}
 }
 
 type commandReader struct {

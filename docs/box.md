@@ -293,11 +293,42 @@ tool run through `npx` or more than 4096 characters, protects the scripts read s
 Claude settings command not read, its scripts stay writable: eval "$HOOK"
 ```
 
+### Files Codex runs on the host
+
+Codex reads a project's own settings once you trusted the project, which it asks one time. From then
+on it runs the hooks they name and starts their MCP servers when you open a session in the checkout
+on the host. Under the same protection, the box reads these files and cannot change them:
+
+| Path | In the box |
+|---|---|
+| `.codex/config.toml` and `.codex/hooks.json` | read-only, and cannot be created |
+| `.codex/hooks/` and `.codex/rules/`, with everything in them | read-only; nothing is added, removed or renamed. They cannot be created |
+| each script in the project that a hook, an MCP server or `notify` in those two files names | read-only, and cannot be created when it does not exist |
+| the `.codex` folder itself | cannot be renamed or replaced. When it does not exist the box can make it, as a folder only |
+
+The rest of `.codex` stays writable: `.codex/skills`, also when it is a link to `.agent/skills`,
+`.codex/agents` and every other file. Codex in the box keeps its own settings in the box's home
+folder, not in the checkout, so it works as before.
+
+`.codex/rules/` holds the `*.rules` files that let Codex run a command without asking you.
+`.codex/hooks/` is where a project keeps its hook scripts. Codex runs a file from it only when a
+hook names the file.
+
+co:op reads the commands as it reads Claude Code's: the `command` of each hook in `hooks.json` and
+under `[hooks]` in `config.toml`, the `command` and `args` of each server under `[mcp_servers]`,
+resolved from the server's `cwd` when it has one, and the `notify` program. A command it cannot
+read to the end protects the scripts read so far, and the launch prints it:
+
+```text
+Codex settings command not read, its scripts stay writable: npx some-mcp
+```
+
 ### Changing one of these files from a box
 
 Each box has a folder at `/coop/host-files/` with a copy of every protected file at the same path,
 such as `/coop/host-files/.claude/settings.json`. The agent changes the copy, adds a new hook under
-`/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. The
+`/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. The Codex files are there
+under `/coop/host-files/.codex/`, and the
 [Git settings files in the checkout](#settings-files-in-the-checkout) are there too. A change to
 one of those is refused when your Git settings no longer name the path, or when the agent spells
 the path in another way than the checkout does. Nothing changes in the
@@ -382,8 +413,11 @@ checkout, is printed as its code, such as `\u202E`.
 - A command co:op cannot read to the end, a program on `PATH` and a path outside the project. A
   settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
   files are protected all the same.
-- A `.claude` folder below the project's top folder, and Claude Code's settings in your home folder,
-  which a box never sees.
+- A `.claude` or `.codex` folder below the project's top folder, and the settings of Claude Code
+  and Codex in your home folder, which a box never sees. Codex also reads the `.codex` folder of
+  each folder between the project's top folder and the one you start it in.
+- Other settings in `.codex/config.toml` that name a program. co:op reads hooks, MCP servers and
+  `notify`. The file itself is read-only all the same.
 - A link that leads out of the project: the link is read-only and its target is outside the box.
   When `.claude` itself is a link, each proposed change is listed as a conflict that says so, and
   you copy the change from the proposal folder by hand.

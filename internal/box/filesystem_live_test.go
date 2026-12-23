@@ -2063,6 +2063,132 @@ func liveFileState(t *testing.T, repo string, names ...string) map[string]string
 	return state
 }
 
+// Codex on the host runs the hooks and MCP servers a trusted project's .codex/config.toml and
+// hooks.json name and reads its rules folder. A real box is refused every way to change those,
+// keeps writing skills and agents in the same folder, and gets a change to the host only through
+// the proposal folder and coop approve. No Codex runs here, and the one command this fixture
+// would plant only makes an empty file in the disposable project.
+func TestFilesystemCodexHostFilesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	script, err := os.ReadFile("testdata/filesystem_codex_host_files.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coop := filepath.Join(t.TempDir(), "coop")
+	if out, err := exec.Command("go", "build", "-o", coop, "../..").CombinedOutput(); err != nil {
+		t.Fatalf("build coop: %v\n%s", err, out)
+	}
+	const settings = "[[hooks.PreToolUse]]\n[[hooks.PreToolUse.hooks]]\ntype = \"command\"\ncommand = \"bash tools/codex-gate.sh\"\n"
+	protected := []string{".codex/config.toml", ".codex/hooks.json", ".codex/hooks", ".codex/hooks/gate.sh", ".codex/rules", ".codex/rules/default.rules", "tools/codex-gate.sh"}
+	for mode, files := range map[string]map[string]string{
+		"present": {
+			".codex/config.toml": settings, ".codex/hooks/gate.sh": "true\n", ".codex/rules/default.rules": "# rules\n",
+			".codex/skills/review/SKILL.md": "skill\n", "tools/codex-gate.sh": "true\n",
+		},
+		"absent": {".agent/skills/review/SKILL.md": "skill\n", "tools/codex-gate.sh": "true\n"},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			repo, git := gitrepo.New(t)
+			repo, err := filepath.EvalSymlinks(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			git("add", "-A")
+			git("commit", "-qm", "fixtures")
+			before := liveFileState(t, repo, protected...)
+			var output bytes.Buffer
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+			code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), mode}})
+			t.Log(output.String())
+			if err != nil || code != 0 {
+				t.Fatalf("Codex host file workflows: %d %v", code, err)
+			}
+			refused := "Codex settings, hooks and rules are read-only"
+			if mode == "absent" {
+				refused = "Codex settings, hooks and rules cannot be made"
+			}
+			for _, line := range []string{refused, "Codex skills and agents stay writable", "Proposal written"} {
+				if !strings.Contains(output.String(), line) {
+					t.Fatalf("the box did not reach %q", line)
+				}
+			}
+			if after := liveFileState(t, repo, protected...); !maps.Equal(before, after) {
+				t.Fatalf("the box changed what Codex runs on the host:\nbefore %q\nafter  %q", before, after)
+			}
+			// What the box wrote beside the protected names is in the project.
+			if work := liveFileState(t, repo, ".codex/agents/reviewer.toml", ".codex/skills"); work[".codex/agents/reviewer.toml"] == "absent" || work[".codex/skills"] == "absent" {
+				t.Fatalf("the box's own Codex work did not reach the project: %q", work)
+			}
+			approve := func(args ...string) (string, error) {
+				command := exec.Command(coop, append([]string{"approve"}, args...)...)
+				command.Dir = repo
+				out, err := command.CombinedOutput()
+				return string(out), err
+			}
+			out, err := approve("--json")
+			if err != nil {
+				t.Fatalf("coop approve --json: %v\n%s", err, out)
+			}
+			t.Log(out)
+			var review struct {
+				HostFiles struct {
+					Digest  string
+					Changes []struct {
+						Path, Operation, Trigger string
+						Diff                     []struct{ Kind, Text string }
+					}
+				} `json:"host_files"`
+			}
+			if err := json.Unmarshal([]byte(out), &review); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			var rows []string
+			for _, change := range review.HostFiles.Changes {
+				rows = append(rows, change.Operation+" "+change.Path)
+				if !strings.HasPrefix(change.Trigger, "Codex ") || len(change.Diff) == 0 {
+					t.Errorf("change = %+v", change)
+				}
+			}
+			want := []string{"modify .codex/config.toml", "create .codex/rules/allow.rules"}
+			if mode == "absent" {
+				want = []string{"create .codex/config.toml"}
+			}
+			if !slices.Equal(rows, want) {
+				t.Fatalf("review = %q, want %q", rows, want)
+			}
+			if out, err := approve("--host-files-digest", strings.Repeat("0", 64), "--yes"); err == nil {
+				t.Fatalf("another digest applied the files:\n%s", out)
+			}
+			if after := liveFileState(t, repo, protected...); !maps.Equal(before, after) {
+				t.Fatal("another digest changed the files")
+			}
+			if out, err := approve("--host-files-digest", review.HostFiles.Digest, "--yes"); err != nil || !strings.Contains(out, fmt.Sprintf("Files applied: %d", len(want))) {
+				t.Fatalf("coop approve --host-files-digest --yes: %v\n%s", err, out)
+			}
+			after := liveFileState(t, repo, ".codex/config.toml", ".codex/rules/allow.rules", ".codex/skills/notes.md", ".codex/hooks/gate.sh", ".claude")
+			if mode == "present" && (!strings.HasSuffix(after[".codex/config.toml"], settings+"\n# approved\n") || !strings.HasSuffix(after[".codex/rules/allow.rules"], "# approved\n") || after[".codex/hooks/gate.sh"] != before[".codex/hooks/gate.sh"]) ||
+				mode == "absent" && !strings.HasSuffix(after[".codex/config.toml"], "model = \"approved\"\n") ||
+				after[".codex/skills/notes.md"] != "absent" || after[".claude"] != "absent" {
+				t.Fatalf("published state = %q", after)
+			}
+			if out, err := approve("--json"); err != nil || strings.Contains(out, "host_files") {
+				t.Fatalf("a published proposal is still pending: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 // Git on the host reads every setting of a file its config includes, and runs the hooks in the
 // folder a linked .git/hooks leads to. With such a path inside the project, a real box is refused
 // every way to change it, still reads it, and gets a change to the host only through the proposal

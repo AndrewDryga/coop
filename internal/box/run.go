@@ -1440,6 +1440,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			for _, command := range snapshot.claudeUnread {
 				ui.Note("Claude settings command not read, its scripts stay writable: %s", ui.SafeInline(command))
 			}
+			for _, command := range snapshot.codexUnread {
+				ui.Note("Codex settings command not read, its scripts stay writable: %s", ui.SafeInline(command))
+			}
 			// The same for Git's settings: a file that a part co:op could not read includes.
 			for _, row := range snapshot.gitUnread {
 				ui.Note("Git settings not read, what they name stays writable: %s", ui.SafeInline(row))

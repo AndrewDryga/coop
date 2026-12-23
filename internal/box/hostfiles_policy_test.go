@@ -100,7 +100,7 @@ func TestFilesystemSnapshotProtectsClaudeHostFiles(t *testing.T) {
 	}
 	want := map[string]uint32{".claude/settings.local.json": fsfilter.ReadOnly, ".claude/.coop-publish": fsfilter.Frozen, "tools/missing.sh": fsfilter.ReadOnly}
 	for name, flag := range reserved {
-		if !strings.HasPrefix(name, ".git/") && want[name] != flag {
+		if !strings.HasPrefix(name, ".git/") && !strings.HasPrefix(name, ".codex") && want[name] != flag {
 			t.Errorf("reserved %s = %d", name, flag)
 		}
 		delete(want, name)

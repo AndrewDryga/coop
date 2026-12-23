@@ -340,13 +340,102 @@ func TestMCPServerCommandsNameProjectFiles(t *testing.T) {
 		}
 	}
 	// The file's path chooses the reader, and a hook script holds no commands co:op reads.
-	if got, ok := ClaudeFileCommands(".MCP.json", []byte(`{"mcpServers": {"a": {"command": "./a.sh"}}}`)); !ok || !slices.Equal(got.Targets, []string{"a.sh"}) {
+	if got, ok := FileCommands(".MCP.json", []byte(`{"mcpServers": {"a": {"command": "./a.sh"}}}`)); !ok || !slices.Equal(got.Targets, []string{"a.sh"}) {
 		t.Errorf(".mcp.json read as %+v, %v", got, ok)
 	}
-	if got, ok := ClaudeFileCommands(".claude/settings.json", []byte(`{"apiKeyHelper": "./key.sh", "mcpServers": {"a": {"command": "./a.sh"}}}`)); !ok || !slices.Equal(got.Targets, []string{"a.sh", "key.sh"}) {
+	if got, ok := FileCommands(".claude/settings.json", []byte(`{"apiKeyHelper": "./key.sh", "mcpServers": {"a": {"command": "./a.sh"}}}`)); !ok || !slices.Equal(got.Targets, []string{"a.sh", "key.sh"}) {
 		t.Errorf("settings read as %+v, %v", got, ok)
 	}
-	if _, ok := ClaudeFileCommands(".claude/hooks/x.sh", []byte(`{}`)); ok {
+	if _, ok := FileCommands(".claude/hooks/x.sh", []byte(`{}`)); ok {
 		t.Error("a hook script was read for commands")
+	}
+}
+
+func TestCodexHostFile(t *testing.T) {
+	for rel, want := range map[string]string{
+		".codex/config.toml":         codexConfigTrigger,
+		".Codex/Config.TOML":         codexConfigTrigger,
+		".codex/hooks.json":          codexHooksTrigger,
+		".codex/hooks/gate.sh":       codexHookTrigger,
+		".codex/hooks/lib/a.sh":      codexHookTrigger,
+		".codex/rules/default.rules": codexRulesTrigger,
+		".codex":                     "",
+		".codex/hooks":               "",
+		".codex/rules":               "",
+		".codex/skills/x/SKILL.md":   "",
+		".codex/agents/a.toml":       "",
+		".codex/config.toml.bak":     "",
+		"sub/.codex/config.toml":     "",
+		"codex/config.toml":          "",
+	} {
+		got, ok := CodexHostFile(rel)
+		if got != want || ok != (want != "") {
+			t.Errorf("CodexHostFile(%q) = %q, %v, want %q", rel, got, ok, want)
+		}
+		if joined, _ := HostFile(rel); joined != want {
+			t.Errorf("HostFile(%q) = %q, want %q", rel, joined, want)
+		}
+	}
+	if trigger, ok := HostFile(".claude/settings.json"); !ok || trigger != claudeSettingsTrigger {
+		t.Errorf("HostFile no longer knows the Claude Code settings: %q", trigger)
+	}
+}
+
+func TestReadCodexCommands(t *testing.T) {
+	settings := `
+notify = ["python3", "tools/notify.py"]
+
+[[hooks.PreToolUse]]
+matcher = "Bash"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "bash tools/gate.sh && ./tools/after.sh"
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "eval $(tools/env.sh)"
+
+[hooks.state.x]
+trusted_hash = "abc"
+
+[mcp_servers.docs]
+command = "node"
+args = ["server.js", "--port", "1"]
+cwd = "tools/mcp"
+[mcp_servers.abs]
+command = "/usr/local/bin/mcp"
+[mcp_servers.remote]
+url = "https://example.com"
+[mcp_servers.pkg]
+command = "npx"
+args = ["some-mcp"]
+[mcp_servers.moved]
+command = "./run.sh"
+cwd = "$HOME/x"
+[mcp_servers.out]
+command = "./run.sh"
+cwd = "../elsewhere"
+
+[model_providers.x]
+command = "not-a-command-codex-runs"
+`
+	got := ReadCodexCommands([]byte(settings))
+	if want := []string{"/usr/local/bin/mcp", "tools/after.sh", "tools/gate.sh", "tools/mcp/server.js", "tools/notify.py"}; !slices.Equal(got.Targets, want) {
+		t.Errorf("targets = %q, want %q", got.Targets, want)
+	}
+	if want := []string{"eval $(tools/env.sh)", "./run.sh", "./run.sh", "npx some-mcp"}; len(got.Unread) != 3 || !slices.Contains(got.Unread, want[0]) || !slices.Contains(got.Unread, want[1]) || !slices.Contains(got.Unread, want[3]) {
+		t.Errorf("unread = %q", got.Unread)
+	}
+	if got := ReadCodexCommands([]byte("not = [toml")); len(got.Targets)+len(got.Unread) != 0 {
+		t.Errorf("unparsable settings name %+v", got)
+	}
+	if got, ok := FileCommands(".codex/config.toml", []byte("[mcp_servers.a]\ncommand = \"./a.sh\"\n")); !ok || !slices.Equal(got.Targets, []string{"a.sh"}) {
+		t.Errorf("FileCommands(config.toml) = %+v, %v", got, ok)
+	}
+	if got, ok := FileCommands(".codex/hooks.json", []byte(`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "./b.sh"}]}]}}`)); !ok || !slices.Equal(got.Targets, []string{"b.sh"}) {
+		t.Errorf("FileCommands(hooks.json) = %+v, %v", got, ok)
+	}
+	if _, ok := FileCommands(".codex/rules/default.rules", nil); ok {
+		t.Error("a rules file was read for commands")
 	}
 }

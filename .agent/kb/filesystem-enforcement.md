@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
+sources: [internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
 updated: 2026-12-23
 ---
 
@@ -615,6 +615,50 @@ Proof: `TestFilesystemClaudeHostFilesRuntime` (live, both a present and an absen
 `TestReadClaudeCommands`, `TestHostFiles*` in box, `TestApprove*HostFiles*` in cli,
 `TestReservedFolderIsMadeOnlyByMkdir`.
 
+## Codex host files are read-only in the box (2026-12-23)
+
+Codex on the host loads a project's `.codex` folder as a settings layer once the person trusted
+the project (one prompt, stored in `~/.codex/config.toml` as `trust_level = "trusted"`). Names
+confirmed in the openai/codex source on 2026-12-23 and in the strings of codex-cli 0.177.3:
+`config.toml` (`[hooks]`, `[mcp_servers]`, `notify`), `hooks.json` beside it
+(`hooks/src/engine/discovery.rs`: `config_folder.join("hooks.json")`), and `rules/*.rules`
+(`core/src/exec_policy.rs`: `RULES_DIR_NAME`, `RULE_EXTENSION`). `.codex/hooks` is only where
+projects keep hook scripts; Codex names it in its migration of other agents' settings and runs
+nothing from it by itself.
+
+`readHostFileRules` adds, through the same closures as the Claude rules (`settingsFolder` is the
+shared part for `.claude` and `.codex`):
+
+- `.codex/config.toml` and `.codex/hooks.json`: `ReadOnly`, or reserved when absent;
+- `.codex/hooks` and `.codex/rules`: `Frozen` with every descendant, or reserved when absent;
+- each path a command names: `ReadOnly` or reserved. `hostsurface.ReadCodexCommands` parses the
+  TOML (go-toml, already a dependency) and reads hook commands, `mcp_servers.*.command` + `args`
+  in the server's `cwd`, and `notify`; `hooks.json` goes through `ReadClaudeCommands`;
+- `.codex` itself: `Custody` as an ancestor, or a reserved `Folder` when absent, so the box can
+  still make `.codex/skills` and `.codex/agents`.
+
+Proposals, review and publication are the Claude ones: `hostsurface.HostFile` and `FileCommands`
+join the two static classifiers, and the staging folder stays `.claude/.coop-publish`. Unread
+commands have their own list (`codexUnread`) and launch note. co:op's own Codex setup in a box
+writes the box home's `~/.codex/config.toml` (`internal/agent/codex.go`), never the project's.
+
+Traps:
+
+- The census (`filesystemInventory.paths`) is in walk order, not text order: a folder's files
+  come before a sibling such as `hooks.json` or `hooks-old`. `hostFileTree.child` and `subtree`
+  searched it as sorted text, so such a sibling (`.claude-old` beside `.claude` is enough) made
+  the protected files read as absent and left them unflagged. They now search a sorted copy
+  (`hostFileTree.paths`); `TestFilesystemSnapshotFindsProtectedFilesBesideSimilarNames` pins it.
+- Codex keeps a trust hash per hook (`hook_hash` over the event, matcher and command), so a
+  changed hook command reads as untrusted to a Codex that does not bypass hook trust. The script
+  a trusted command names, an MCP server's command and the rules have no such check.
+- Not covered: a `.codex` in a subfolder (Codex loads one per folder from the project root down
+  to its working folder), and other program-naming keys of `config.toml`.
+- The new reserved names change every project's service digest once.
+
+Live: `TestFilesystemCodexHostFilesRuntime` (testdata/filesystem_codex_host_files.py), with the
+folder present and absent. No Codex runs in it.
+
 ## Trusted-host snapshot contract
 
 The host and external editor are trusted. Public edits/hardlinks/moves work normally. Existing
@@ -928,6 +972,13 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — Codex host files: `.codex/config.toml`, `hooks.json`, `hooks/`, `rules/` and the
+  scripts their commands name are protected and proposed like the Claude files
+  (hostsurface/codex.go, `settingsFolder`). Sibling sweep found the census-order fault in
+  `hostFileTree.child`/`subtree`, which also unprotected `.claude` files beside a name such as
+  `.claude-old`; fixed with a sorted copy. Looked at and left: `gateGuardGlobs`
+  (internal/tasks/audit.go) does not list `.codex`; `hostsurface.Classify` already names it for a
+  fork's merge review.
 - 2026-12-23 — Files Git's settings include from the checkout are protected like `.git/config`:
   include targets, `core.attributesFile`, `core.excludesFile` and the targets of a linked
   `.git/hooks`, `.git/info` or `.git/config` (hostfiles_git.go). They reuse the Claude rules'
@@ -939,7 +990,7 @@ Each function needs its own fault setting or the test loader fails to compile.
   read once per name, what stands in an include's place is kept, and a proposal must be spelled
   as the host spells the path.
 - 2026-12-23 — Fourth pass, after the security review: `.mcp.json` server commands are read like
-  hook commands (`ReadClaudeMCPCommands`, chosen by `ClaudeFileCommands`), so their scripts are
+  hook commands (`ReadClaudeMCPCommands`, chosen by `FileCommands`), so their scripts are
   protected and a proposed list gets `names`/`unread`; `npx`, `bunx`, `pnpx`, and a package script
   through `bun run`/`uv run` are always unread (the tool comes from a box-writable folder);
   `projectRelative` follows a project path spelled through a link; a proposed file with a

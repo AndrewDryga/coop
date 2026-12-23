@@ -16,14 +16,16 @@ import (
 
 // Claude Code on the host runs what a project's .claude/settings.json and settings.local.json
 // name: hooks on a session start and on every tool call, a status line, credential helpers. It
-// also starts the MCP servers .mcp.json lists once their names were approved. A box that could
+// also starts the MCP servers .mcp.json lists once their names were approved. Codex on the host
+// does the same from .codex/config.toml and .codex/hooks.json once the project is trusted, and
+// its .codex/rules folder chooses the commands it runs without asking. A box that could
 // write those files, the hooks folder or a script a hook calls would run a command as the person
-// the next time they opened Claude Code in the project, with nothing but a diff to show it. So the
+// the next time they opened Claude Code or Codex in the project, with nothing but a diff to show it. So the
 // box reads these paths and never changes them, as with Git's own folder above. A change goes
 // through the box's proposal folder and coop approve (hostfiles.go).
 //
-// .claude as a whole stays writable: it also holds worktrees, which are whole checkouts, and
-// skills, which is often a link into .agent.
+// .claude and .codex as a whole stay writable: they also hold worktrees, which are whole
+// checkouts, agents, and skills, which is often a link into .agent.
 
 const (
 	// maxHostFileBytes bounds a settings file a launch parses, a file a box is given a copy of and
@@ -45,8 +47,10 @@ type claudeRules struct {
 	// flags are the paths that exist, and reserved the ones that do not and must not be made.
 	flags    map[string]uint32
 	reserved map[string]uint32
-	// unread are the commands in the settings that co:op could not read to the end.
-	unread []string
+	// unread are the commands in the Claude Code settings that co:op could not read to the end,
+	// and codexUnread those in the Codex settings.
+	unread      []string
+	codexUnread []string
 	// git are the paths Git's settings on the host lead to inside the project, as protected, and
 	// gitUnread what of those settings co:op could not read (hostfiles_git.go).
 	git       []hostGitPath
@@ -61,6 +65,18 @@ type hostFileTree struct {
 	inventory *filesystemInventory
 	profile   fsfilter.Profile
 	children  map[string]map[string]string
+	sorted    []string
+}
+
+// paths is the inventory's paths in the order of their text, in which everything below a folder
+// is one run that a search finds. The inventory's own order is a walk's: a folder's files come
+// right after it, before a sibling such as hooks.json or hooks-old, which as text sorts between
+// hooks and hooks/x.
+func (t *hostFileTree) paths() []string {
+	if t.sorted == nil {
+		t.sorted = slices.Sorted(slices.Values(t.inventory.paths))
+	}
+	return t.sorted
 }
 
 // child is the path of dir's entry that the disk opens as name, and whether it exists.
@@ -77,8 +93,7 @@ func (t *hostFileTree) child(dir, name string) (string, bool) {
 		if dir != "." {
 			prefix = dir + "/"
 		}
-		// The inventory is sorted, so a folder's subtree is one run of it.
-		paths := t.inventory.paths
+		paths := t.paths()
 		for i := sort.SearchStrings(paths, prefix); i < len(paths) && strings.HasPrefix(paths[i], prefix); i++ {
 			if rest := paths[i][len(prefix):]; rest != "" && paths[i] != "." && !strings.Contains(rest, "/") {
 				names[fsfilter.NormalizeName(rest, t.profile)] = paths[i]
@@ -180,7 +195,7 @@ func (t *hostFileTree) resolve(rel string) resolved {
 
 // subtree is dir and every path below it.
 func (t *hostFileTree) subtree(dir string) []string {
-	paths := t.inventory.paths
+	paths := t.paths()
 	out := []string{dir}
 	for i := sort.SearchStrings(paths, dir+"/"); i < len(paths) && strings.HasPrefix(paths[i], dir+"/"); i++ {
 		out = append(out, paths[i])
@@ -272,31 +287,48 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		}
 	}
 
-	// commands protects each project file that the commands in a Claude Code file name: a hook's
-	// script, a helper, the program of an MCP server. at is where the file is, "" when it is not
-	// there, and read the reader for the name Claude Code knows it by.
-	commands := func(at string, read func([]byte) hostsurface.ClaudeCommands) {
+	// commands protects each project file that the commands in a Claude Code or Codex file name:
+	// a hook's script, a helper, the program of an MCP server. at is where the file is, "" when it
+	// is not there, read the reader for the name the tool knows it by, and unread the list that
+	// gets what could not be read.
+	commands := func(at string, read func([]byte) hostsurface.ClaudeCommands, unread *[]string) {
 		if at == "" {
 			return
 		}
 		data, err := readSmallFile(root, at)
 		if err != nil {
-			rules.unread = append(rules.unread, at+" could not be read for the commands it runs")
+			*unread = append(*unread, at+" could not be read for the commands it runs")
 			return
 		}
 		named := read(data)
-		rules.unread = append(rules.unread, named.Unread...)
+		*unread = append(*unread, named.Unread...)
 		for _, target := range named.Targets {
 			if rel, inside := projectRelative(root, target); inside {
 				file(rel)
 			}
 		}
 	}
-	finish := func() claudeRules {
-		for name := range rules.flags {
-			delete(rules.reserved, name)
+	// settingsFolder protects the name of a tool's settings folder at the project's top: .claude,
+	// .codex. dir is where its files are, linked whether a link led there, and ok false when
+	// nothing below the name can be protected. The folder itself stays writable.
+	settingsFolder := func(name string) (dir string, linked, ok bool) {
+		at := t.resolve(name)
+		for _, link := range at.links {
+			rules.flags[link] |= fsfilter.ReadOnly
 		}
-		return rules
+		switch {
+		case !at.ok:
+			return "", false, false
+		case len(at.missing) > 0 && len(at.links) == 0:
+			// The box may still make the folder, for its worktrees and skills, but only as a folder.
+			rules.reserved[path.Join(at.final, at.missing[0])] = fsfilter.Folder
+		case len(at.missing) > 0:
+			return "", false, false // a link to a folder that does not exist
+		case !inventory.objects[at.final].mode.IsDir():
+			rules.flags[at.final] |= fsfilter.ReadOnly
+			return "", false, false
+		}
+		return path.Join(append([]string{at.final}, at.missing...)...), len(at.links) > 0, true
 	}
 
 	named := readGitTargets(t)
@@ -319,32 +351,28 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 	}
 	rules.git = named.resolve(t)
 
-	commands(file(hostsurface.ClaudeMCPFile), hostsurface.ReadClaudeMCPCommands)
-	claude := t.resolve(hostsurface.ClaudeDir)
-	for _, link := range claude.links {
-		rules.flags[link] |= fsfilter.ReadOnly
+	commands(file(hostsurface.ClaudeMCPFile), hostsurface.ReadClaudeMCPCommands, &rules.unread)
+	if dir, linked, ok := settingsFolder(hostsurface.ClaudeDir); ok {
+		folder(path.Join(dir, hostsurface.ClaudeHooksDir))
+		if !linked {
+			folder(path.Join(dir, hostFilesStaging))
+		}
+		for _, name := range hostsurface.ClaudeSettingsFiles {
+			commands(file(path.Join(dir, name)), hostsurface.ReadClaudeCommands, &rules.unread)
+		}
 	}
-	switch {
-	case !claude.ok:
-		return finish()
-	case len(claude.missing) > 0 && len(claude.links) == 0:
-		// The box may still make the folder, for its worktrees and skills, but only as a folder.
-		rules.reserved[path.Join(claude.final, claude.missing[0])] = fsfilter.Folder
-	case len(claude.missing) > 0:
-		return finish() // a link to a folder that does not exist
-	case !inventory.objects[claude.final].mode.IsDir():
-		rules.flags[claude.final] |= fsfilter.ReadOnly
-		return finish()
+	// Codex: its settings file, its hooks file, the folder of hook scripts and the rules that let
+	// a command run unasked. Skills and agents in the same folder stay the box's to write.
+	if dir, _, ok := settingsFolder(hostsurface.CodexDir); ok {
+		folder(path.Join(dir, hostsurface.CodexHooksDir))
+		folder(path.Join(dir, hostsurface.CodexRulesDir))
+		commands(file(path.Join(dir, hostsurface.CodexConfigFile)), hostsurface.ReadCodexCommands, &rules.codexUnread)
+		commands(file(path.Join(dir, hostsurface.CodexHooksFile)), hostsurface.ReadClaudeCommands, &rules.codexUnread)
 	}
-	dir := path.Join(append([]string{claude.final}, claude.missing...)...)
-	folder(path.Join(dir, hostsurface.ClaudeHooksDir))
-	if len(claude.links) == 0 {
-		folder(path.Join(dir, hostFilesStaging))
+	for name := range rules.flags {
+		delete(rules.reserved, name)
 	}
-	for _, name := range hostsurface.ClaudeSettingsFiles {
-		commands(file(path.Join(dir, name)), hostsurface.ReadClaudeCommands)
-	}
-	return finish()
+	return rules
 }
 
 // reservedEntries is the reserved paths in path order.

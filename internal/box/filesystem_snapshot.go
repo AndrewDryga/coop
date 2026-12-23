@@ -136,6 +136,8 @@ type filesystemSnapshot struct {
 	claudePaths  []string
 	claudeUnread []string
 	claude       bool
+	// codexUnread are the commands in the Codex settings that could not be read.
+	codexUnread []string
 	// gitPaths are the paths among them that Git's settings on the host name, with what Git does
 	// with each, and gitUnread what of those settings could not be read (hostfiles_git.go).
 	gitPaths  []hostGitPath
@@ -214,7 +216,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	_, s.policy.Reserved = hostMetadata(root, inventory, profile)
 	claude := claudeHostFiles(root, inventory, profile)
 	s.hostFiles, s.claude, s.claudeUnread = map[fileIdentity]bool{}, claude.applies, claude.unread
-	s.gitPaths, s.gitUnread = claude.git, claude.gitUnread
+	s.gitPaths, s.gitUnread, s.codexUnread = claude.git, claude.gitUnread, claude.codexUnread
 	for rel := range claude.flags {
 		s.hostFiles[s.objects[rel].id] = true
 	}
