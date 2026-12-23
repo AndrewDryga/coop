@@ -1224,6 +1224,43 @@ impl Thread {
         true
     }
 
+    /// The person's message that waits for the box to start: its place and its text. The window
+    /// draws it in the queue, not in the conversation, until it goes.
+    pub fn held(&self) -> Option<(usize, String)> {
+        if !self.unsent.load(Ordering::Acquire) || self.state() != State::Starting {
+            return None;
+        }
+        let at = self.settled.load(Ordering::Relaxed);
+        match locked(&self.items).get(at) {
+            Some(Item::You(text)) => Some((at, text.clone())),
+            _ => None,
+        }
+    }
+
+    /// Takes back the message that waits for the box, which goes on starting with nothing to
+    /// send. `None` when the message already went.
+    pub fn withdraw(&self) -> Option<String> {
+        // The start takes the waiting message under this lock: it goes, or it is taken back.
+        let _wire = locked(&self.wire);
+        let (at, text) = self.held()?;
+        locked(&self.pending).take()?;
+        self.unsent.store(false, Ordering::Release);
+        self.sending.store(0, Ordering::Release);
+        {
+            let mut items = locked(&self.items);
+            if at + 1 == items.len() {
+                Arc::make_mut(&mut items).truncate(at);
+            }
+        }
+        self.set(State::Preparing);
+        Some(text)
+    }
+
+    /// The box is starting.
+    pub fn starting_up(&self) -> bool {
+        locked(&self.startup).active
+    }
+
     /// The last answer failed after the agent ran steps, and nothing was said since.
     pub fn stalled(&self) -> bool {
         self.stalled.load(Ordering::Relaxed)
@@ -2591,6 +2628,21 @@ mod tests {
         t.send("hi".into());
         assert!(t.hand_back("503 Service Unavailable"));
         assert_eq!(t.take_returned().map(|r| r.retry), Some(false));
+    }
+
+    #[test]
+    fn a_message_that_waits_for_the_box_can_be_taken_back() {
+        let t = Thread::shown(vec![Item::You("earlier".into())], State::Preparing);
+        assert_eq!(t.held(), None);
+        t.send("hi".into());
+        assert_eq!(t.held(), Some((1, "hi".to_string())));
+        assert_eq!(t.withdraw().as_deref(), Some("hi"));
+        // The conversation lets go of it and the start goes on with nothing to send.
+        assert_eq!(t.items().len(), 1);
+        assert!(t.state() == State::Preparing && locked(&t.pending).is_none());
+        assert_eq!((t.held(), t.withdraw()), (None, None));
+        t.mark_unsent();
+        assert_eq!(t.take_returned(), None);
     }
 
     #[test]

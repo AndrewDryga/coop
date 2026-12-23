@@ -7945,12 +7945,14 @@ impl Shell {
         }
         match thread.state() {
             crate::acp::State::Waiting => thread.cut().map_or(Seen::Answered, Seen::Ended),
+            // Its box is starting with nothing to send yet: what waits goes once it is ready.
+            crate::acp::State::Preparing if thread.starting_up() => Seen::Busy,
             crate::acp::State::Failed(why) => Seen::Ended(why),
             _ => Seen::Ended(NOT_RUNNING.into()),
         }
     }
 
-    fn queue_thread(&self, to: &crate::queue::To) -> Option<&Arc<crate::acp::Thread>> {
+    pub(crate) fn queue_thread(&self, to: &crate::queue::To) -> Option<&Arc<crate::acp::Thread>> {
         use crate::queue::To;
         match to {
             To::Task(project, id) => self.threads.get(&(project.clone(), id.clone())),
@@ -8147,6 +8149,28 @@ impl Shell {
             } else if waits {
                 self.queues.pause(&to, "The agent failed before it did anything. Send it again when you are ready.");
             }
+        }
+        cx.notify();
+    }
+
+    /// Takes back the message that waits for its conversation's box to start: into the message
+    /// box to change it, or away. The box goes on starting.
+    pub fn take_back(&mut self, to: crate::queue::To, edit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.queue_thread(&to).cloned() else { return };
+        // The project conversation's message went from the queue, which still has it.
+        let was = thread.sending();
+        let Some(text) = thread.withdraw() else { return };
+        let kept = self.queues.line(&to).and_then(|l| l.items.iter().find(|m| was != 0 && m.id == was)).map(|m| m.id);
+        match (kept, edit) {
+            (Some(id), true) => self.edit_queued(to, id, window, cx),
+            (Some(id), false) => self.remove_queued(&to, id, cx),
+            (None, true) => {
+                let message = crate::queue::Queued { id: 0, text, files: Vec::new(), dir: thread.spec.dir.clone() };
+                let id = self.queues.put_back(to.clone(), message, "");
+                self.queues.resume(&to);
+                self.edit_queued(to, id, window, cx);
+            }
+            (None, false) => (),
         }
         cx.notify();
     }

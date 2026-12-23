@@ -5369,8 +5369,56 @@ fn paused_says(count: usize, why: &str) -> String {
     }
 }
 
+/// The queue's tray, pulled up from behind the message box: a little narrower, square at the
+/// bottom, and its lower edge is the box's own top edge.
+fn queue_tray() -> Div {
+    div()
+        .mx(px(theme::SPACE_12))
+        .rounded_t(px(theme::RADIUS_10))
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(theme::ring())
+        .bg(theme::wash_hover())
+        .flex()
+        .flex_col()
+}
+
+/// The message that waits for the conversation's box to start. It is drawn here and not in the
+/// conversation: nothing was sent yet, and it can still be changed or removed.
+fn going_row(to: &crate::queue::To, text: &str, alone: bool, cx: &mut Context<Shell>) -> Div {
+    let (edit, drop) = (to.clone(), to.clone());
+    let small = |id: (&'static str, usize)| interactive(remove_button(id, theme::HEIGHT_INLINE));
+    let (shown, _) = queued_tags(text);
+    div()
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_6))
+        .flex()
+        .items_start()
+        .gap(px(theme::SPACE_8))
+        .when(!alone, |d| d.border_b_1().border_color(theme::rule()))
+        .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan())))
+        .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into()))
+        .child(div().mt(px(theme::SPACE_2)).flex_none().type_sm().text_color(theme::muted()).child("Goes when the box is ready"))
+        .child(
+            small(("going-edit", 0))
+                .tipped("Puts the message back in the message box to change it. The box goes on starting.")
+                .on_click(cx.listener(move |this, _, window, cx| this.take_back(edit.clone(), true, window, cx)))
+                .child(icon(Glyph::Edit, theme::ICON_XS, theme::muted())),
+        )
+        .child(
+            small(("going-drop", 0))
+                .tipped("Removes the message. It is not sent, and the box goes on starting.")
+                .on_click(cx.listener(move |this, _, window, cx| this.take_back(drop.clone(), false, window, cx)))
+                .child(icon(Glyph::Close, theme::ICON_XS, theme::muted())),
+        )
+}
+
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
-    let line = shell.queues.line(&to)?;
+    let going = shell.queue_thread(&to).and_then(|t| t.held()).map(|(_, text)| text);
+    let Some(line) = shell.queues.line(&to) else {
+        return going.map(|text| queue_tray().child(going_row(&to, &text, true, cx)));
+    };
     // Tab stops: these are the only way to edit or remove a queued message from the keyboard.
     let small = |id: (&'static str, usize)| {
         interactive(remove_button(id, theme::HEIGHT_INLINE))
@@ -5378,8 +5426,9 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
     // The message on its way to the agent, with any sent together with it, is no longer here.
     let visible: Vec<&crate::queue::Queued> = line.items.iter().filter(|m| !shell.on_its_way(&to, m.id)).collect();
     if visible.is_empty() {
-        return None;
+        return going.map(|text| queue_tray().child(going_row(&to, &text, true, cx)));
     }
+    let going = going.map(|text| going_row(&to, &text, false, cx));
     // Send now stops the answer in progress first, the same way Stop does, so it says so.
     let why_not = shell.send_now_why(&to);
     let busy = matches!(shell.queue_seen(&to), crate::queue::Seen::Busy);
@@ -5512,22 +5561,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                     .child(icon(Glyph::Close, theme::ICON_XS, theme::muted())),
             )
     });
-    // A tray pulled up from behind the message box: a little narrower, square at the bottom, and
-    // its lower edge is the box's own top edge.
-    Some(
-        div()
-            .mx(px(theme::SPACE_12))
-            .rounded_t(px(theme::RADIUS_10))
-            .border_t_1()
-            .border_l_1()
-            .border_r_1()
-            .border_color(theme::ring())
-            .bg(theme::wash_hover())
-            .flex()
-            .flex_col()
-            .children(header)
-            .children(rows),
-    )
+    Some(queue_tray().children(going).children(header).children(rows))
 }
 
 /// The messages of a conversation, oldest first. An agent's message is text to select and
@@ -6781,7 +6815,12 @@ pub fn said(
     let target = goto.and_then(|g| crate::ui::said_at(&items, g.1));
     let (mut goto_row, mut measured) = (None, true);
     let lit = shell.talk_marked.get().filter(|m| m.0 == key && m.2 > crate::model::now()).map(|m| m.1);
+    // The message that waits for the box is in the queue, under the conversation.
+    let held = thread.held().map(|h| h.0);
     for &(ix, end) in talk.rows.iter() {
+        if held == Some(ix) {
+            continue;
+        }
         let last = !busy && talk.last_said == Some(ix);
         let opened = crate::steps_unfolded() || shell.steps_open.borrow().contains(&(key, ix));
         let shows = {
