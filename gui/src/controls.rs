@@ -195,20 +195,29 @@ thread_local! {
 /// the keyboard there and it has rested there (`Shell::press_allowed`). `key` names the button
 /// among those one frame draws.
 pub fn grants(base: Stateful<Div>, key: impl Into<String>) -> Stateful<Div> {
-    guard(base, key.into())
+    guard(base, key.into(), None)
 }
 
 /// A button whose press cannot be taken back: the confirming button of a card that destroys
 /// work, and Start, which spends money. Guarded as `grants` is.
 pub fn destroys(base: Stateful<Div>, key: impl Into<String>) -> Stateful<Div> {
-    guard(base, key.into())
+    guard(base, key.into(), None)
 }
 
-fn guard(base: Stateful<Div>, key: String) -> Stateful<Div> {
+/// A conversation may draw more actions than the window keeps spare handles.
+/// These buttons have an app context, so leave the spares for other controls.
+pub fn guarded_offer(base: Stateful<Div>, key: String, cx: &mut gpui::App) -> Stateful<Div> {
+    guard(base, key, Some(cx))
+}
+
+fn guard(base: Stateful<Div>, key: String, cx: Option<&mut gpui::App>) -> Stateful<Div> {
     let handle = GUARD_HANDLES.with_borrow_mut(|handles| match handles.get(&key) {
         Some(h) => Some(h.clone()),
         None => {
-            let h = GUARD_SPARE.with_borrow_mut(|spare| spare.pop())?;
+            let h = match cx {
+                Some(cx) => cx.focus_handle(),
+                None => GUARD_SPARE.with_borrow_mut(|spare| spare.pop())?,
+            };
             handles.insert(key, h.clone());
             Some(h)
         }

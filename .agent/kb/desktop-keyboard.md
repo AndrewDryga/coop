@@ -2,8 +2,8 @@
 name: desktop-keyboard
 description: how keyboard navigation is built in the desktop app, the one key table, and the GPUI traps
 subsystem: gui
-sources: [gui/src/keys.rs, gui/src/panels.rs, gui/src/controls.rs, gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/shortcuts.rs, gui/src/selftest.rs]
-updated: 2026-12-22
+sources: [gui/src/keys.rs, gui/src/panels.rs, gui/src/controls.rs, gui/src/views/tasks.rs, gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/shortcuts.rs, gui/src/selftest.rs]
+updated: 2026-12-23
 ---
 
 The window is up to four panels (`panels::Panel`: sidebar, page, detail, drawer). `Shell::panel`
@@ -43,5 +43,18 @@ A button that grants or destroys is wrapped in `controls::grants` or `controls::
 never puts the keyboard on one, and Return presses it only after the person's own Tab and a short
 rest (`GUARD_REST`). A source test in `controls.rs` lists the handlers that must sit on one.
 
+Chat offers that start or stop work use `guard_offer` in `views/tasks.rs`. The offer position,
+action and target identify the keyboard stop. The two presses of Stop share a focus handle.
+Stop now and a changed target each get a new one. `controls::guarded_offer` takes a handle
+from the app so a long conversation leaves the frame’s spare handles for other controls.
+A page link or a button that opens a separate confirmation keeps ordinary keyboard navigation.
+
+`OfferLook::stop_key` binds a confirmation to the same offer, wording and destination.
+A box label keeps its resolved project and run ID separately from the displayed text. The
+second press checks the current runs before sending the resolved ID. A project-qualified
+name can only match a run of that project.
+
 ## Changelog
+- 2026-12-23 — Checked chat starts, stops, navigation, changed targets and long conversations
+  against the common keyboard guard and the project and run selection in the task view.
 - 2026-12-22: created with the key table, the keys line and the traps met while building tasks 1 to 12.

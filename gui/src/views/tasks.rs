@@ -5925,6 +5925,34 @@ fn code_copy(
         }))
 }
 
+// A bare ID can refer to any running box. A project name narrows that choice.
+fn box_offer_matches(scope: Option<&str>, prefix: &str, project: &str, id: &str) -> bool {
+    scope.is_none_or(|named| named == project) && prefix.len() >= 4 && id.starts_with(prefix)
+}
+
+impl OfferLook {
+    fn stop_key(&self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str) -> String {
+        format!("offer:{key:?}:{kind}:{dir:?}:{about:?}:{:?}:{:?}:{:?}", self.other, self.shown, self.stop_box)
+    }
+}
+
+// Keep focus between the two presses of Stop. A different action or target
+// at the same position must earn its own deliberate Tab.
+fn guard_offer(
+    button: gpui::Stateful<Div>,
+    key: (usize, usize, usize),
+    kind: &str,
+    target: impl std::fmt::Debug,
+    cx: &mut App,
+) -> gpui::Stateful<Div> {
+    match kind {
+        "run" | "queue" | "group" | "rework" | "stop" | "stop-queue" | "stop-box" | "stop-now" => {
+            crate::controls::guarded_offer(button, format!("offer:{key:?}:{kind}:{target:?}"), cx)
+        }
+        _ => button,
+    }
+}
+
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
 fn rich_view(
@@ -6369,7 +6397,8 @@ fn rich_view(
                     let closed = kind == "answer"
                         && !taken
                         && shell.answers_taken.iter().any(|(thread, message)| *thread == key.0 && *message >= key.1);
-                    let armed = shell.delete_waits(&Shell::offer_arm(offer_key));
+                    let armed = matches!(kind.as_str(), "stop" | "stop-queue" | "stop-box")
+                        && shell.delete_waits(&look.stop_key(offer_key, dir, kind, about));
                     let label = match (kind.as_str(), taken) {
                         ("answer", false) => format!("Answer: {about_s}"),
                         ("answer", true) => format!("Answered: {about_s}"),
@@ -6464,6 +6493,7 @@ fn rich_view(
                             }))
                     } else {
                         action_if(("offer", uid + k), true)
+                            .when(look.now.is_none(), |d| guard_offer(d, offer_key, &kind, (&dir, of, &about, about_s, &look.stop_box), cx))
                             .max_w_full()
                             .min_h(px(30.))
                             .py(px(theme::SPACE_4))
@@ -6505,6 +6535,10 @@ fn rich_view(
                         Some((words, press, tells)) => {
                             let (stops, pressed) = (matches!(press, OfferPress::StopNow(_)), press != OfferPress::None);
                             action_if(("offer-now", uid + k), pressed)
+                                .map(|d| match &press {
+                                    OfferPress::StopNow(project) => guard_offer(d, offer_key, "stop-now", project, cx),
+                                    _ => d,
+                                })
                                 .max_w_full()
                                 .min_h(px(30.))
                                 .py(px(theme::SPACE_4))
@@ -8602,11 +8636,12 @@ impl Shell {
                     _ => about.to_string(),
                 };
                 let why_not = refused.or_else(|| named.is_none().then(|| format!("There is no project named {shown}.")));
-                return OfferLook { shown, other: None, why_not, now: None, followup: false, question: None };
+                return OfferLook { stop_box: None, shown, other: None, why_not, now: None, followup: false, question: None };
             }
         }
         // As `offer_about`: `<project>/<name>`, or a project alone.
-        let (project, name) = match views::all_projects::named_project(about, false, listed()) {
+        let named = views::all_projects::named_project(about, false, listed());
+        let (project, name) = match named {
             Some((p, rest)) => (p.to_string(), rest.to_string()),
             None => (own.clone(), about.to_string()),
         };
@@ -8622,7 +8657,15 @@ impl Shell {
                 Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
                 _ => None,
             };
-            return OfferLook { shown: about.to_string(), other: None, why_not, now: None, followup: false, question: None };
+            return OfferLook {
+                stop_box: None,
+                shown: about.to_string(),
+                other: None,
+                why_not,
+                now: None,
+                followup: false,
+                question: None,
+            };
         }
         let wide = |text: String| if project == own { text } else { format!("{project}: {text}") };
         let of = |text: &str| {
@@ -8637,6 +8680,7 @@ impl Shell {
         let mut now = None;
         let mut followup = false;
         let mut question = None;
+        let mut stop_box = None;
         let (shown, why_not) = match kind {
             "answer" => {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
@@ -8657,6 +8701,7 @@ impl Shell {
             // A name that is no project is shown as written, so the button says what was asked.
             "queue" | "stop-queue" | "approve" | "push" if !name.is_empty() => {
                 return OfferLook {
+                    stop_box: None,
                     shown: name.clone(),
                     other: Some(name.clone()),
                     why_not: Some(format!("There is no project named {name}.")),
@@ -8810,10 +8855,11 @@ impl Shell {
                     .projects
                     .iter()
                     .flat_map(|(p, k)| k.boxes.iter().map(move |b| (p, b)))
-                    .filter(|(_, (id, _, _))| name.len() >= 4 && id.starts_with(&name))
+                    .filter(|(p, (id, _, _))| box_offer_matches(named.map(|(project, _)| project), &name, p, id))
                     .collect();
                 match found.as_slice() {
                     [(of, (id, agent, label))] => {
+                        stop_box = Some((of.to_string(), id.clone()));
                         // The box of the agent that wrote the offer says so: stopping it ends this conversation's agent.
                         let who = if is_super_agent_label(label)
                             && **of == own
@@ -8824,7 +8870,14 @@ impl Shell {
                             agent.clone()
                         };
                         // A person knows a box by who runs in it. The id is shown only when nothing else names it.
-                        (if who == "this agent" { who } else if who.is_empty() { format!("box {}", &id[..id.len().min(8)]) } else { format!("{who}’s box") }, None)
+                        let label = if who == "this agent" {
+                            who
+                        } else if who.is_empty() {
+                            format!("box {}", id.chars().take(8).collect::<String>())
+                        } else {
+                            format!("{who}’s box")
+                        };
+                        (if **of == own { label } else { format!("{of}: {label}") }, None)
                     }
                     [] => ("the box".to_string(), (!taken).then(|| "That box is not running.".to_string())),
                     _ => (format!("box {}", name.chars().take(8).collect::<String>()), Some("More than one running box starts with this id.".to_string())),
@@ -8832,7 +8885,7 @@ impl Shell {
             }
             _ => (about.to_string(), None),
         };
-        OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup, question }
+        OfferLook { stop_box, shown, other: (project != own).then_some(project), why_not, now, followup, question }
     }
 
     /// Whether a `decide` offer may answer `question`, the task's open one now
@@ -8954,7 +9007,7 @@ impl Shell {
         }
         // Stopping takes two presses: the first arms the button, as on the Boxes page.
         if matches!(kind, "stop" | "stop-queue" | "stop-box") {
-            let arm = Self::offer_arm(key);
+            let arm = look.stop_key(key, dir, kind, about);
             if !self.delete_waits(&arm) {
                 return self.arm(arm, cx);
             }
@@ -9048,7 +9101,28 @@ impl Shell {
                     None => _ = self.offers_taken.remove(&key),
                 }
             }
-            "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "stop-box" | "push" | "group" | "reopen" | "rework" => {
+            "stop-box" => {
+                // Never send the short label the agent supplied. A new run may
+                // now share its prefix, even if the same agent name is shown.
+                let Some((project, id)) = look.stop_box else { return };
+                let (running, own) = {
+                    let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    (w.runs.iter().any(|r| r.project == project && r.id == id), own_agent_box(&w.boxes, &project, &id))
+                };
+                if !running {
+                    self.offers_taken.remove(&key);
+                    return self.warn("That box is no longer running.".to_string(), cx);
+                }
+                if self.mode == Mode::Demo {
+                    self.say(format!("Simulated: stopped box {id}"), cx);
+                } else if let Some(thread) = self.project_threads.get(&project).filter(|_| own) {
+                    thread.close();
+                    self.say("Agent stopped", cx);
+                } else if let Some(dir) = self.project_path(&project) {
+                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), id], "Box stopped".into(), cx);
+                }
+            }
+            "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "push" | "group" | "reopen" | "rework" => {
                 if !self.take_wide_offer(&project, kind, about, cx) {
                     self.offers_taken.remove(&key);
                 }
@@ -9200,11 +9274,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The name an offer's stop button is armed under.
-    pub fn offer_arm(key: (usize, usize, usize)) -> String {
-        format!("offer:{}:{}:{}", key.0, key.1, key.2)
-    }
-
     /// The project an offer is about and the rest of what it names. An agent may write
     /// `<project>/<name>`, or a project alone, for one of the person's other projects.
     fn offer_about(&self, own: &str, about: &str) -> (String, String) {
@@ -9282,21 +9351,6 @@ impl Shell {
                         (vec!["coop".into(), "fork".into(), "rework".into(), task_text_arg(what), task_text_arg(feedback)], format!("Fork {what}’s loop started on the feedback."))
                     };
                     self.run_quiet(dir, argv, done, cx);
-                }
-            }
-            "stop-box" if self.mode == Mode::Demo => self.say(format!("Simulated: stopped box {name}"), cx),
-            "stop-box" => {
-                // coop starts a new box for a conversation whose box died. Stopping the project
-                // conversation's own box therefore ends the conversation's agent, so nothing comes back.
-                let own = {
-                    let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
-                    own_agent_box(&w.boxes, &project, &name)
-                };
-                if let Some(thread) = self.project_threads.get(&project).filter(|_| own) {
-                    thread.close();
-                    self.say("Agent stopped", cx);
-                } else if let Some(dir) = self.project_path(&project) {
-                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), name], "Box stopped".into(), cx);
                 }
             }
             _ => return false,
@@ -10684,6 +10738,76 @@ impl Shell {
         self.docs = None;
         self.keep_doc_readers("", "");
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod offer_guard_tests {
+    use super::*;
+    use crate::controls::{guarded_all, strips_frame};
+
+    #[test]
+    fn a_box_prefix_is_resolved_in_the_named_project() {
+        let runs = [("alpha", "1234aa"), ("beta", "1234bb")];
+        let matches = |about: &str| {
+            let (scope, prefix) = views::all_projects::named_project(about, false, ["alpha", "beta"])
+                .map_or((None, about), |(project, rest)| (Some(project), rest));
+            runs.iter().filter(|(project, id)| box_offer_matches(scope, prefix, project, id)).copied().collect::<Vec<_>>()
+        };
+        assert_eq!(matches("alpha/1234"), [runs[0]]);
+        assert!(matches("alpha/1234bb").is_empty());
+        assert_eq!(matches("1234"), runs);
+        assert_eq!(matches("1234b"), [runs[1]]);
+        assert!(matches("beta/123").is_empty());
+    }
+
+    #[test]
+    fn a_second_stop_press_belongs_to_the_same_action_and_run() {
+        let mut offer = OfferLook {
+            stop_box: Some(("alpha".into(), "1234aa".into())),
+            shown: "the agent".into(),
+            other: None,
+            why_not: None,
+            now: None,
+            followup: false,
+            question: None,
+        };
+        let stop = |o: &OfferLook| o.stop_key((9, 1, 0), "dir", "stop-box", "1234");
+        let armed = stop(&offer);
+        assert_eq!(armed, stop(&offer));
+        assert_ne!(armed, offer.stop_key((9, 1, 0), "dir", "stop", "1234"));
+        offer.stop_box = Some(("beta".into(), "1234aa".into()));
+        assert_ne!(armed, stop(&offer));
+        offer.stop_box = Some(("alpha".into(), "1234bb".into()));
+        assert_ne!(armed, stop(&offer));
+    }
+
+    #[test]
+    fn starts_and_stops_keep_focus_only_for_the_same_offer() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let frame = |cx: &mut App, verb: &str, target: &str| {
+                strips_frame(|| cx.focus_handle());
+                let _button = guard_offer(action_if("offer", true), (7, 1, 0), verb, target, cx);
+                guarded_all()
+            };
+            for verb in ["run", "queue", "group", "rework", "stop", "stop-queue", "stop-box", "stop-now"] {
+                let at = frame(cx, verb, "one");
+                assert_eq!(at.len(), 1, "{verb}");
+                assert!(at == frame(cx, verb, "one"));
+                assert!(at != frame(cx, verb, "two"));
+            }
+            assert!(frame(cx, "stop-queue", "one") != frame(cx, "stop-now", "one"));
+            for verb in ["screens", "review", "approve", "merge", "push", "undo", "preview", "handoff"] {
+                assert!(frame(cx, verb, "one").is_empty(), "{verb}");
+            }
+            strips_frame(|| cx.focus_handle());
+            for i in 0..40 {
+                let _button = guard_offer(action_if(("offer", i), true), (7, 1, i), "queue", "one", cx);
+            }
+            let _approve = crate::controls::grants(action_if("approve", true), "approve");
+            assert_eq!(guarded_all().len(), 41);
+        });
     }
 }
 

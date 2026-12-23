@@ -15030,6 +15030,8 @@ fn commit_subject(commits: &[(String, String)], id: &str) -> Option<String> {
 
 /// How an offer reads: see `Shell::offer_look`.
 pub struct OfferLook {
+    /// The project and run ID behind a box label, before any display escaping.
+    pub stop_box: Option<(String, String)>,
     pub shown: String,
     /// The project it is about, when that is not the conversation's own.
     pub other: Option<String>,
@@ -16944,6 +16946,7 @@ mod drawn_words_tests {
     #[test]
     fn an_offer_s_words_show_hidden_characters_as_codes() {
         let look = OfferLook {
+            stop_box: None,
             shown: "\"Fix \u{202e}gnp.exe\u{200b}\"".into(),
             other: Some("atlas\u{200d}api".into()),
             why_not: Some("atlas has no fork named x\u{2066}y\u{feff}.".into()),
@@ -16958,7 +16961,9 @@ mod drawn_words_tests {
         assert_eq!(look.now.as_ref().map(|n| n.0.as_str()), Some("\u{201c}Fix <U+202E>it\u{201d} is being worked on"));
         // Plain words, other scripts and an emoji with its joiner are left as they are.
         let plain = "Fix “naïve” 日本語 👩‍💻 ❤️ now";
-        let look = OfferLook { shown: plain.into(), other: None, why_not: None, now: None, followup: false, question: None }.shown();
+        let look =
+            OfferLook { stop_box: None, shown: plain.into(), other: None, why_not: None, now: None, followup: false, question: None }
+                .shown();
         assert_eq!(look.shown, plain);
     }
 }
