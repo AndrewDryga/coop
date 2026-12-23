@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitenv.go, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 ## Selection and policy
@@ -602,6 +602,14 @@ decoder disallows them) or a helper image with no controller (`errFilesystemReco
 Recovery and service reuse leave such a record and its folder as they are, and controller recovery
 keeps every controller while any admission record cannot be read, so its protection keeps holding.
 
+**No guard process stays in the box.** The box's entry point (`cmd/coop-fs`, guard mode) checks its
+read-only control mount, manifest and boot id, then replaces itself with the workload
+(`syscall.Exec`). After that the box holds only the runtime's init and the workload: there is no
+trusted process for the workload to signal, trace or read, and the rules are in the kernel, where
+`bpf(2)` is refused to the box. `TestFilesystemGuardLeavesNoProcessRuntime` lists every process in a
+real box and checks all of this. A report that "the guard runs as the agent's user" saw the
+workload itself.
+
 ## Apple service reuse
 
 Apple service VMs share one guarded workspace root across their live subpaths. The launch label
@@ -656,6 +664,8 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — recorded that the guard becomes the workload and leaves no process in the box
+  (`TestFilesystemGuardLeavesNoProcessRuntime`).
 - 2026-12-22 — Private Git folder: each box gets its own common Git folder and a `git` launcher,
   the host keeps a short list of data-only settings between boxes, and
   `branch.autoSetupMerge = false` left the box's Git config.

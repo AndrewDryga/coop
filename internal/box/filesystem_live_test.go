@@ -1801,6 +1801,36 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	git("merge-base", "--is-ancestor", "topic", "main")
 }
 
+// The guard validates its manifest and then becomes the workload, so no trusted process stays in the
+// box for the workload to signal, trace or read; the rules it relied on live in the kernel.
+func TestFilesystemGuardLeavesNoProcessRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	repo, _ := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile("testdata/filesystem_guard_process.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	var report FilesystemReport
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script)}})
+	if err != nil || code != 0 {
+		t.Fatalf("guard process check: %d %v\n%s", code, err, output.String())
+	}
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s", report.Backend, report.Reason)
+	}
+	t.Log(output.String())
+}
+
 // deniedAfterOwnerDeath runs a denial probe in a box whose protection lost its owner. The probe
 // proves EACCES, or the box cannot start it at all: on native Linux the image's layers share the
 // protected disk, and a dead owner denies that whole disk, the image's own python3 included.
