@@ -65,6 +65,20 @@ func appleCacheDir(cfg *config.Config, volume string) (string, error) {
 	return dir, config.EnsurePrivateDir(dir)
 }
 
+// Store isolated caches under the same guarded checkout root as private
+// folders so teardown can retire them only after the last VM is gone.
+func appleIsolatedCacheDir(cfg *config.Config, volume, owner string) (string, error) {
+	if !filepath.IsAbs(cfg.LocalDir) || !filepath.IsAbs(owner) || filepath.Base(volume) != volume || !strings.HasPrefix(volume, "coop-cache-") {
+		return "", errors.New("invalid isolated Apple cache path")
+	}
+	base := filepath.Join(cfg.LocalDir, "apple-cache", applePrivateName(owner))
+	if err := config.EnsurePrivateDir(base); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, volume)
+	return dir, config.EnsurePrivateDir(dir)
+}
+
 func applePrivateName(checkout string) string {
 	return fmt.Sprintf("private-%x", sha256.Sum256([]byte(canonicalWorkspace(checkout))))
 }

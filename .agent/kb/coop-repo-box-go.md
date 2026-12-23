@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -38,8 +38,9 @@ stale, so filtered launches here wait for `coop build --egress filtered`, which 
 
 `make check` runs under `tools/gateslot`, which holds one of two flock slots in
 `~/.cache/coop-gate/slots` for the whole gate. Since 2026-11-08 each project has its own cache
-volume, so the slots hold for a project and its forks (isolated forks share their own set), not
-across projects: a shared slot volume nested in `~/.cache` was rejected in review, because an image
+volume, so the slots hold for a project and its ordinary forks. Isolated forks and checks
+share two separate slots per project through a read-only bind at `/coop/gate-slots`
+on Docker or host leases on Apple. A shared slot volume nested in `~/.cache` was rejected in review, because an image
 without the folder made Docker create it root-owned. Flock on a shared
 Docker volume is seen across containers (checked on OrbStack 2026-11-05); a host gate has its own
 `~/.cache`, so host gates and box gates count separately. Across Apple VMs neither guest flock nor
@@ -85,6 +86,13 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — tools/gateslot, the shell helper and the Apple lease client stop waiting
+  after 90 minutes. A command that acquired a slot keeps its own timeouts. A waiting
+  command never runs without a slot on timeout. This does not impose a per-box quota.
+
+- 2026-12-23 — isolated caches use the canonical checkout and generation. Isolated checks
+  reuse a separate cache for the same generation and candidate tree. Ordinary forks still share downloads with the parent.
 - 2026-12-14 — Coordinate two gate slots across Apple VMs using host locks.
 - 2026-12-11 — the Dockerfile installs deadcode from the Staticcheck module for `make deadcode`
   (task 2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).

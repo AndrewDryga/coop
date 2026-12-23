@@ -115,6 +115,7 @@
 <li class="reference-subsection"><a href="#settings-files-in-the-checkout">Settings files in the checkout</a></li>
 <li class="reference-subsection"><a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a></li>
 <li><a href="#files-claude-code-runs-on-the-host">Files Claude Code runs on the host</a></li>
+<li class="reference-subsection"><a href="#desktop-context-in-an-open-box">Desktop context in an open box</a></li>
 <li class="reference-subsection"><a href="#files-codex-runs-on-the-host">Files Codex runs on the host</a></li>
 <li class="reference-subsection"><a href="#changing-one-of-these-files-from-a-box">Changing one of these files from a box</a></li>
 <li class="reference-subsection"><a href="#what-this-does-not-cover">What this does not cover</a></li>
@@ -161,8 +162,11 @@ secrets</a> and <a href="https://coop.dryga.com/docs.html#toolchain">toolchain a
 services</a>.</p>
 </section><section class="doc-section reference-section" id="the-projects-cache-volume"><h2>The project&#39;s cache volume</h2>
 <p>Each project has its own <code>~/.cache</code> volume, which keeps downloads between runs, so one project&#39;s
-box cannot change the modules another project&#39;s box uses. A fork shares its project&#39;s cache, and a
-project&#39;s isolated forks share a separate one. Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
+box cannot change the modules another project&#39;s box uses. An ordinary fork shares its project&#39;s cache.
+Each isolated fork keeps its own downloads across runs. A new fork starts with an empty cache,
+even if it reuses the same name. Checks have a separate cache for each candidate tree.
+Rechecking that tree reuses its downloads. These caches can grow until you remove the fork.
+Claude&#39;s MCP logs in <code>~/.cache/claude-cli-nodejs</code>
 are not in the volume: each run starts with an empty log folder.</p>
 <p>co:op labels each cache volume with its project&#39;s folder. Once a day, co:op checks those folders.
 When one has been missing for 30 days, co:op removes the project&#39;s cache volume, its
@@ -665,6 +669,12 @@ more than 4096 characters, protects the scripts read so far. The launch prints t
 </tr>
 </tbody>
 </table></div></div>
+<h3 id="desktop-context-in-an-open-box">Desktop context in an open box</h3>
+<p>The desktop refreshes the project summary and conversation copies in <code>.agent/tmp/app/</code>
+between messages. Under kernel protection a box can read each update as it arrives.
+Only the desktop or another host process can change those files. The rest of <code>.agent/tmp/</code>
+stays available for ordinary scratch work. Under mount protection the summary remains
+writable. Treat the text as context, never as permission to perform an action.</p>
 <h3 id="files-codex-runs-on-the-host">Files Codex runs on the host</h3>
 <p>Codex reads a project&#39;s own settings once you trusted the project, which it asks one time. From then
 on it runs the hooks they name and starts their MCP servers when you open a session in the checkout

@@ -1170,3 +1170,42 @@ func TestProviderEnvironmentKeepsGitHermetic(t *testing.T) {
 			env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"])
 	}
 }
+
+func TestCacheVolumeIsolatedScope(t *testing.T) {
+	const base = "coop-cache-project-12345678-isolated-"
+	// Eight hex digits also form a valid ordinary volume for a project whose
+	// basename ends in "-12345678-isolated". Keep those ordinary names valid.
+	if !isCacheVolume(cacheVolume(base + "12345678")) {
+		t.Fatal("ordinary checkout ending in isolated refused")
+	}
+	for _, n := range []int{0, 7, 9, 31, 32, 33} {
+		if isCacheVolume(cacheVolume(base+strings.Repeat("a", n))) != (n == 32) {
+			t.Errorf("unexpected isolated digest length accepted or refused: %d", n)
+		}
+	}
+	if isCacheVolume(cacheVolume("coop-cache-project-12345678-isolated")) {
+		t.Fatal("accepted legacy shared isolated cache")
+	}
+}
+
+func TestCacheVolumeIsolatedSlots(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "gate-slots", cacheVolume("coop-cache-project-12345678-isolated"))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []string{"slot-0", "slot-1"} {
+		if err := os.WriteFile(filepath.Join(dir, slot), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := validateIsolatedSlots(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "slot-1"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateIsolatedSlots(root, dir); err == nil {
+		t.Fatal("accepted nonempty lock")
+	}
+}

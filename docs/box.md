@@ -19,8 +19,11 @@ services](https://coop.dryga.com/docs.html#toolchain).
 ## The project's cache volume
 
 Each project has its own `~/.cache` volume, which keeps downloads between runs, so one project's
-box cannot change the modules another project's box uses. A fork shares its project's cache, and a
-project's isolated forks share a separate one. Claude's MCP logs in `~/.cache/claude-cli-nodejs`
+box cannot change the modules another project's box uses. An ordinary fork shares its project's cache.
+Each isolated fork keeps its own downloads across runs. A new fork starts with an empty cache,
+even if it reuses the same name. Checks have a separate cache for each candidate tree.
+Rechecking that tree reuses its downloads. These caches can grow until you remove the fork.
+Claude's MCP logs in `~/.cache/claude-cli-nodejs`
 are not in the volume: each run starts with an empty log folder.
 
 co:op labels each cache volume with its project's folder. Once a day, co:op checks those folders.
@@ -404,6 +407,14 @@ A command that runs a tool by name through `npx`, `bunx` or `pnpx`, or a package
 | `uv run -m pkg.mod` | printed: it runs a module of the project |
 | `bun run index`, `npx some-tool notes` | printed when the project has `index.ts` or a file `notes`, and not otherwise |
 | `npx tsx tools/check.ts` | printed, and `tools/check.ts` is read-only |
+
+### Desktop context in an open box
+
+The desktop refreshes the project summary and conversation copies in `.agent/tmp/app/`
+between messages. Under kernel protection a box can read each update as it arrives.
+Only the desktop or another host process can change those files. The rest of `.agent/tmp/`
+stays available for ordinary scratch work. Under mount protection the summary remains
+writable. Treat the text as context, never as permission to perform an action.
 
 ### Files Codex runs on the host
 

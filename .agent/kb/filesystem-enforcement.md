@@ -528,7 +528,7 @@ box. hookfolder.go:
   `tmpDirs`, which both mount validators take as generated sources, and is removed with
   `removeBoxFolder` when the launch ends. A killed launch leaves it to the daily sweep of run
   files. It is mounted with `-v <copy>:<workdir>/<folder>` after the project's bind.
-- **The kernel rule** (`claudeRules.hookFlags`): the host's folder and each path in it are
+- **The kernel rule** (`claudeRules.privateFlags`): the host's folder and each path in it are
   `Frozen`, which gives every folder above it `Custody`. They are kept apart from
   `claudeRules.flags` so `prepareHostFiles` seeds none of them for proposals, and they are in
   `hostFiles` so the digest counts them by name: Husky's install on the host restarts nothing.
@@ -1151,6 +1151,10 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-23 — the kernel policy freezes the app's live `.agent/tmp/app` brief, including
+  conversation copies, for both projects and forks. The box can still write other scratch
+  files. The brief stays out of host file proposals. Mount fallback has no equivalent rule.
 
 - 2026-12-23 — a box's end lists the Git state that changed while it ran and that is left
   writable: refs gone or moved, dropped stash entries, changed submodule `.git` files, new Git

@@ -234,9 +234,8 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	for rel := range claude.flags {
 		s.hostFiles[s.objects[rel].id] = true
 	}
-	// Counted by name in the digest like the rest: Husky replaces its files on every install on
-	// the host, and a kept service must not restart for that.
-	for rel := range claude.hookFlags {
+	// Neither an app refresh nor a host Husky install should restart a service.
+	for rel := range claude.privateFlags {
 		s.hostFiles[s.objects[rel].id] = true
 	}
 	s.hookFolders = claude.hooks

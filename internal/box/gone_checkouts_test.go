@@ -183,11 +183,14 @@ func TestReapGoneCheckoutsFailsClosed(t *testing.T) {
 // A launch makes the project's cache volume with its checkout's label, and leaves one that is there.
 func TestEnsureCacheVolumeLabelsANewVolumeWithItsCheckout(t *testing.T) {
 	checkout := canonicalWorkspace(t.TempDir())
-	rt, calls := imageAnswersRuntime(t, map[string]string{"volume inspect coop-cache-new": "!fail"})
-	ensureCacheVolume(t.Context(), rt, "coop-cache-new", checkout)
-	ensureCacheVolume(t.Context(), rt, "coop-cache-there", checkout)
+	rt, calls := imageAnswersRuntime(t, map[string]string{"volume inspect coop-cache-new": "!fail", "volume inspect coop-cache-private": "!fail"})
+	ensureCacheVolume(t.Context(), rt, "coop-cache-new", checkout, false)
+	ensureCacheVolume(t.Context(), rt, "coop-cache-there", checkout, false)
+	ensureCacheVolume(t.Context(), rt, "coop-cache-private", checkout, true)
 	want := "volume inspect coop-cache-new\nvolume create --label coop=cache --label " + LabelCacheCheckout + "=" + checkout +
 		" coop-cache-new\nvolume inspect coop-cache-there\n"
+	want += "volume inspect coop-cache-private\nvolume create --label coop=cache --label " + LabelCacheCheckout + "=" + checkout +
+		" --label " + LabelPrivateCheckout + "=" + checkout + " coop-cache-private\n"
 	if got := string(mustReadFile(t, calls)); got != want {
 		t.Fatalf("calls =\n%s\nwant\n%s", got, want)
 	}

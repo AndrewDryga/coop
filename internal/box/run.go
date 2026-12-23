@@ -98,6 +98,10 @@ type RunSpec struct {
 	// IsolatedParent carries the trusted publication boundary into disposable gate
 	// clones, which have no persistent fork generation. Remote/model input cannot set it.
 	IsolatedParent string `json:"-"`
+	// Only the host preparing a pinned publication candidate can supply its
+	// generation and tree. Rechecking that tree may reuse the same downloads.
+	IsolatedFork forkspace.Identity `json:"-"`
+	IsolatedTree string             `json:"-"`
 	// ControllerJob suppresses repository-authored settings outside its frozen runtime grant.
 	// The host child sets this only from the daemon's session environment, never from a box.
 	ControllerJob     bool               `json:"-"`
@@ -345,9 +349,11 @@ type RunSpec struct {
 	ssh           *sshAccess     // the run's SSH access, decided by attachProjectSSH
 	// cachePrivate maps each cache subdirectory a scoped agent keeps per-project data in to this
 	// run's empty stand-in for it (cachePrivateDirs); Run creates them.
-	cachePrivate map[string]string
-	cacheVolume  string // the project's ~/.cache volume (projectCacheVolume); Run sets it
-	cacheOwner   string // the checkout the cache volume belongs to, its label's value
+	cachePrivate  map[string]string
+	cacheVolume   string // the project's ~/.cache volume (projectCacheVolume); Run sets it
+	cacheOwner    string // the checkout the cache volume belongs to, its label's value
+	isolatedSlots string // host directory with two read-only locks, shared only for scheduling
+	isolatedPool  string // common slot key for isolated checkouts of a project
 	// privateVolumes are the checkout's box.private volumes this box mounts (privateFolderMounts);
 	// Run sets them before any mount check reads the spec.
 	privateVolumes []string
@@ -1566,13 +1572,25 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	if spec.Cache {
-		if spec.cacheVolume, spec.cacheOwner, err = projectCacheVolume(spec); err != nil {
+		if spec.cacheVolume, spec.cacheOwner, spec.isolatedPool, err = projectCachePlan(spec); err != nil {
 			return -1, err
 		}
 		if rt.AppleReady() {
-			spec.cacheVolume, err = appleCacheDir(cfg, spec.cacheVolume)
+			if spec.isolatedPool != "" {
+				spec.cacheVolume, err = appleIsolatedCacheDir(cfg, spec.cacheVolume, spec.cacheOwner)
+			} else {
+				spec.cacheVolume, err = appleCacheDir(cfg, spec.cacheVolume)
+			}
 			if err != nil {
 				return -1, err
+			}
+		} else if spec.isolatedPool != "" {
+			spec.isolatedSlots, err = prepareIsolatedSlots(cfg, spec.isolatedPool)
+			if err != nil {
+				return -1, err
+			}
+			if filtered != nil {
+				filtered.authoritySpec.isolatedSlots = spec.isolatedSlots
 			}
 		}
 		for _, dir := range cachePrivateDirs(cfg, spec) {
@@ -1880,6 +1898,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			(spec.Image == appleBase() || appleNetwork != nil || spec.native != nil || spec.TaskTools != nil ||
 				IsToolchainImage(spec.Image) && cfg.BaseImage == appleBase()) {
 			spec.appleGateCache = spec.cacheVolume
+			if spec.isolatedPool != "" {
+				spec.appleGateCache = filepath.Join(cfg.LocalDir, "apple-cache", spec.isolatedPool)
+			}
 			helper = appleGateScript
 		}
 		slot, err := artifacts.writeFile(artifacts.parent, helper)
@@ -2194,7 +2215,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	if spec.Cache && !rt.IsApple() {
-		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner)
+		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner, spec.isolatedPool != "")
 	}
 	// The socket must be listening before the workload starts. Every channel
 	// helper is labeled with the already published execution it serves.
@@ -2675,8 +2696,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				}()
 			}
 		}
-		if len(privateMounts) > 0 {
-			spec.ExtraArgs = append(spec.ExtraArgs, "--label", LabelPrivateCheckout+"="+applePrivateName(spec.Repo))
+		if len(privateMounts) > 0 || spec.isolatedPool != "" {
+			owner := spec.Repo
+			if spec.isolatedPool != "" {
+				owner = spec.cacheOwner
+			}
+			spec.ExtraArgs = append(spec.ExtraArgs, "--label", LabelPrivateCheckout+"="+applePrivateName(owner))
 		}
 		spec.ExtraArgs = append(spec.ExtraArgs, "--label", appleLaunchLabel+"="+appleLaunch, "--progress", "none")
 	}
@@ -4651,6 +4676,9 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	}
 	if spec.Cache && spec.cacheVolume != "" {
 		args = append(args, "-v", spec.cacheVolume+":"+cfg.HomeInBox+"/.cache")
+		if spec.isolatedSlots != "" {
+			args = append(args, "-v", spec.isolatedSlots+":"+IsolatedSlotsPath+":ro")
+		}
 		for _, dir := range cachePrivateDirs(cfg, spec) {
 			if private := spec.cachePrivate[dir]; private != "" {
 				args = append(args, "-v", private+":"+cfg.HomeInBox+"/.cache/"+dir)
@@ -4671,33 +4699,50 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 
 // projectCacheVolume names the ~/.cache volume of spec's project. Each project has its own, so one
 // project's box cannot change the modules and downloads another project's box uses. A fork shares
-// its project's, since it already writes the project's .git; isolated forks of a project share one
-// of their own, so none of them can change what the project's ordinary boxes run.
+// its project's, since it already writes the project's .git. Isolated forks keep
+// their own cache, distinct from the one used to check a publication candidate.
 func projectCacheVolume(spec RunSpec) (name, checkout string, err error) {
-	root, suffix := projectPolicyRepo(spec), ""
+	name, checkout, _, err = projectCachePlan(spec)
+	return
+}
+
+// Keep the host load limit independent of how many private caches a project has.
+func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
+	isolated := func(parent, dir string, id forkspace.Generation, tree string) (string, string, string, error) {
+		name, owner, err := isolatedCacheVolume(parent, dir, id, tree)
+		return name, owner, boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(parent), "coop-") + "-isolated"), err
+	}
+	root := projectPolicyRepo(spec)
 	switch {
 	case spec.IsolatedParent != "":
-		root, suffix = spec.IsolatedParent, "-isolated"
+		if spec.IsolatedFork.Name != "" || spec.IsolatedFork.Generation != "" || spec.IsolatedTree != "" {
+			id := spec.IsolatedFork
+			if !forkspace.ValidExistingName(id.Name) || !forkspace.ValidGeneration(id.Generation) || !forkspace.ValidObjectID(spec.IsolatedTree) {
+				return "", "", "", errors.New("incomplete isolated check cache identity")
+			}
+			return isolated(spec.IsolatedParent, forkspace.Workspace(spec.IsolatedParent, id.Name), id.Generation, spec.IsolatedTree)
+		}
+		return isolated(spec.IsolatedParent, spec.Repo, "", "")
 	case spec.PolicyRepo == "" && spec.Repo != "":
 		parent, identity, err := forkspace.ResolveProjectBinding(spec.Repo)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		if identity != nil {
-			isolated, err := forkspace.IsolatedGeneration(parent, *identity)
+			isIsolated, err := forkspace.IsolatedGeneration(parent, *identity)
 			if err != nil {
-				return "", "", err
+				return "", "", "", err
+			}
+			if isIsolated {
+				return isolated(parent, spec.Repo, identity.Generation, "")
 			}
 			root = parent
-			if isolated {
-				suffix = "-isolated"
-			}
 		}
 	}
 	if root == "" {
-		return "", "", errors.New("a box with a cache needs a project")
+		return "", "", "", errors.New("a box with a cache needs a project")
 	}
-	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-") + suffix), canonicalWorkspace(root), nil
+	return boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(root), "coop-")), canonicalWorkspace(root), "", nil
 }
 
 // cachePrivateDirs lists the ~/.cache subdirectories the run's scoped agents keep per-project data

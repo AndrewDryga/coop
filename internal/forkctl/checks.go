@@ -179,8 +179,10 @@ func (r checkRun) failedNote() string {
 // changes the checked tree holds. An empty commit is the checked tree's HEAD before the first
 // check: a merge checks the fork's own rebased clone.
 type checkSubject struct {
-	fork   string
-	commit string
+	isolated forkspace.Identity
+	tree     string
+	fork     string
+	commit   string
 }
 
 // stoppedBySignal is the exit status a check gets when Ctrl-C, SIGTERM or a closed terminal
@@ -256,7 +258,7 @@ func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolated
 			output = result.output
 		}
 		started := time.Now()
-		code, err := c.runCheck(gateRepo, treeDir, img, review, isolatedParent, reviewBase, check, output)
+		code, err := c.runCheck(gateRepo, treeDir, img, review, isolatedParent, reviewBase, subject, check, output)
 		if err != nil {
 			return checkRun{}, err
 		}
@@ -276,7 +278,7 @@ func (c *Control) runChecks(gateRepo, treeDir, img string, review bool, isolated
 
 // runCheck runs one check in its own box (or the checkExit test seam, when set) and returns its
 // exit status. output, when set, receives both streams instead of the terminal.
-func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedParent, reviewBase string, check gateCheck, output io.Writer) (int, error) {
+func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedParent, reviewBase string, subject checkSubject, check gateCheck, output io.Writer) (int, error) {
 	if c.checkExit != nil {
 		return c.checkExit(treeDir, check, output)
 	}
@@ -290,6 +292,7 @@ func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedP
 	spec := box.RunSpec{
 		Image: img, Repo: treeDir, Cmd: append([]string{box.GateSlotPath}, check.command...), Batch: true,
 		PolicyRepo: gateRepo, IsolatedParent: isolatedParent,
+		IsolatedFork: subject.isolated, IsolatedTree: subject.tree,
 		Review:    review,
 		ExtraArgs: []string{"-e", "COOP_REVIEW_BASE=" + reviewBase},
 		Homes:     c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,

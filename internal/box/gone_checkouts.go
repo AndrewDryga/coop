@@ -36,12 +36,17 @@ const (
 // ensureCacheVolume makes the project's cache volume, labelled with its checkout, when it does not
 // exist yet. Docker makes a volume a box mounts with no labels at all, and nothing could ever tell
 // whose it was. Best effort: a volume it could not make is made by the box's mount, as before.
-func ensureCacheVolume(ctx context.Context, rt runtime.Runtime, name, checkout string) {
+func ensureCacheVolume(ctx context.Context, rt runtime.Runtime, name, checkout string, isolated bool) {
 	if name == "" || checkout == "" || rt.Silent("volume", "inspect", name) {
 		return
 	}
-	_, _ = rt.RunContext(ctx, nil, io.Discard, io.Discard, "volume", "create", "--label", LabelKey+"="+LabelCache,
-		"--label", LabelCacheCheckout+"="+canonicalWorkspace(checkout), name)
+	args := []string{"volume", "create", "--label", LabelKey + "=" + LabelCache, "--label", LabelCacheCheckout + "=" + canonicalWorkspace(checkout)}
+	if isolated {
+		// The fork lifecycle already removes labelled private volumes when the
+		// user removes the fork, after checking that no container uses them.
+		args = append(args, "--label", LabelPrivateCheckout+"="+canonicalWorkspace(checkout))
+	}
+	_, _ = rt.RunContext(ctx, nil, io.Discard, io.Discard, append(args, name)...)
 }
 
 // goneCheckout is the daily pass's record of when it first saw a checkout missing.

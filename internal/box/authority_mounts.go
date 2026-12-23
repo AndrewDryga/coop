@@ -54,6 +54,12 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 		if allow.trustedSharedVolumes == nil {
 			allow.trustedSharedVolumes = map[string]bool{}
 		}
+		if spec.Cache && spec.isolatedSlots != "" {
+			if allow.readonlySources == nil {
+				allow.readonlySources = map[string]bool{}
+			}
+			allow.readonlySources[spec.isolatedSlots] = true
+		}
 		if spec.Cache && filepath.IsAbs(spec.cacheVolume) {
 			allow.sources[spec.cacheVolume] = true
 		} else if spec.Cache {

@@ -55,11 +55,10 @@ type claudeRules struct {
 	// gitUnread what of those settings co:op could not read (hostfiles_git.go).
 	git       []hostGitPath
 	gitUnread []string
-	// hooks are the hooks folders Git tracks nothing in, and hookFlags the rules that freeze the
-	// host's folder: the box works in a copy mounted over it (hookfolder.go). They are kept apart
-	// from flags, whose files a box is given to propose changes to.
-	hooks     []string
-	hookFlags map[string]uint32
+	// Generated hooks and the app's brief have no approval path. Keep them
+	// separate from flags, which the box uses for host file proposals.
+	hooks        []string
+	privateFlags map[string]uint32
 }
 
 // hostFileTree answers questions about the names in a project's inventory, in the disk's own
@@ -221,9 +220,53 @@ func (t *hostFileTree) subtree(dir string) []string {
 func claudeHostFiles(root string, inventory *filesystemInventory, profile fsfilter.Profile) claudeRules {
 	if inventory.hostRules == nil {
 		rules := readHostFileRules(root, inventory, profile)
+		// The desktop also writes a brief in a fork, independently of whether
+		// that checkout has Claude or Git settings to protect.
+		t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
+		rules.protectBrief(t)
 		inventory.hostRules = &rules
 	}
 	return *inventory.hostRules
+}
+
+// The desktop refreshes these files between messages, including in a warm
+// session. Protect the live directory, never a startup snapshot. The desktop
+// refuses symlinked parents, so never freeze a link's destination as a brief.
+const desktopBrief = ".agent/tmp/app"
+
+func (r *claudeRules) protectBrief(t *hostFileTree) {
+	if r.privateFlags == nil {
+		r.privateFlags = map[string]uint32{}
+	}
+	if r.reserved == nil {
+		r.reserved = map[string]uint32{}
+	}
+	dir := "."
+	missing := false
+	for _, part := range strings.Split(desktopBrief, "/") {
+		name, exists := t.child(dir, part)
+		if missing || !exists {
+			missing = true
+			flag := fsfilter.Folder
+			if part == "app" {
+				flag = fsfilter.Frozen
+			}
+			// A settings file may already reserve an ancestor. Do not
+			// relax its protection to allow directory creation.
+			if previous := r.reserved[name]; previous == 0 || previous == fsfilter.Folder {
+				r.reserved[name] = flag
+			}
+		} else if !t.mode(name).IsDir() {
+			r.privateFlags[name] = fsfilter.ReadOnly
+			return
+		}
+		dir = name
+	}
+	if !missing {
+		for _, name := range t.subtree(dir) {
+			r.privateFlags[name] = fsfilter.Frozen
+		}
+	}
 }
 
 // readHostFileRules reads the rules claudeHostFiles returns.
@@ -232,7 +275,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		return claudeRules{}
 	}
 	t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
-	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, hookFlags: map[string]uint32{}}
+	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, privateFlags: map[string]uint32{}}
 	// reserve keeps the names below the last folder that exists from being made: the folders on
 	// the way as folders only, and the last name with flag.
 	reserve := func(at resolved, flag uint32) {
@@ -367,7 +410,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 	rules.hooks = generatedHookFolders(t, &rules.gitUnread)
 	for _, dir := range rules.hooks {
 		for _, name := range t.subtree(dir) {
-			rules.hookFlags[name] = fsfilter.Frozen
+			rules.privateFlags[name] = fsfilter.Frozen
 		}
 	}
 
@@ -469,7 +512,7 @@ func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.
 	for rel, flag := range claude.flags {
 		flags[rel] |= flag
 	}
-	for rel, flag := range claude.hookFlags {
+	for rel, flag := range claude.privateFlags {
 		flags[rel] |= flag
 	}
 	reserved = append(reserved, claude.reservedEntries()...)

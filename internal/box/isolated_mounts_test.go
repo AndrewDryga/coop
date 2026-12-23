@@ -152,6 +152,11 @@ func TestFilteredScratchServiceBoundarySurvivesPreparationAndStart(t *testing.T)
 
 func isolatedMountFixture(t *testing.T, repo string) (string, forkspace.Identity) {
 	t.Helper()
+	return namedIsolatedMountFixture(t, repo, "safe")
+}
+
+func namedIsolatedMountFixture(t *testing.T, repo, name string) (string, forkspace.Identity) {
+	t.Helper()
 	command, err := forkspace.GitCommand(context.Background(), repo, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
@@ -160,20 +165,115 @@ func isolatedMountFixture(t *testing.T, repo string) (string, forkspace.Identity
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := forkspace.SetupPinnedContext(context.Background(), repo, "safe", strings.TrimSpace(string(head)))
+	ws, err := forkspace.SetupPinnedContext(context.Background(), repo, name, strings.TrimSpace(string(head)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := forkspace.LockState(repo, "safe")
+	unlock, err := forkspace.LockState(repo, name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := forkspace.EnsureIsolatedGenerationLocked(repo, "safe")
+	identity, err := forkspace.EnsureIsolatedGenerationLocked(repo, name)
 	unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return ws, identity
+}
+
+func TestIsolatedCachesStayWithTheirGeneration(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "global"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "system"))
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "cache fixture")
+	first, id := isolatedMountFixture(t, repo)
+	second, _ := namedIsolatedMountFixture(t, repo, "sibling")
+	vol := func(dir string) string {
+		t.Helper()
+		name, owner, err := projectCacheVolume(RunSpec{Repo: dir})
+		if err != nil || owner != canonicalWorkspace(dir) {
+			t.Fatalf("volume for %q: %q %q %v", dir, name, owner, err)
+		}
+		return name
+	}
+	name := vol(first)
+	want, _, _ := isolatedCacheVolume(repo, first, id.Generation, "")
+	recreated, _, _ := isolatedCacheVolume(repo, first, forkspace.NewGeneration(), "")
+	if name != want || name != vol(first) || name == vol(second) || name == vol(repo) || name == recreated {
+		t.Fatalf("cache identity was reused across checkouts or lost between runs: %q", name)
+	}
+	check := RunSpec{Repo: t.TempDir(), IsolatedParent: repo, PolicyRepo: repo, IsolatedFork: id, IsolatedTree: strings.Repeat("a", 40)}
+	gate, owner, err := projectCacheVolume(check)
+	if err != nil || gate == name || owner != canonicalWorkspace(first) {
+		t.Fatalf("check cache %s, owner %s: %v", gate, owner, err)
+	}
+	check.Repo = t.TempDir()
+	if again, _, err := projectCacheVolume(check); err != nil || again != gate {
+		t.Fatalf("repeat check cache: %s %v", again, err)
+	}
+	check.IsolatedTree = strings.Repeat("b", 40)
+	if changed, _, err := projectCacheVolume(check); err != nil || changed == gate {
+		t.Fatalf("different check tree: %s %v", changed, err)
+	}
+	check.IsolatedTree = ""
+	if _, _, err := projectCacheVolume(check); err == nil {
+		t.Fatal("accepted incomplete check scope")
+	}
+	cfg := &config.Config{LocalDir: t.TempDir()}
+	_, _, pool, err := projectCachePlan(RunSpec{Repo: first})
+	if err != nil || pool == "" {
+		t.Fatalf("isolated pool %q: %v", pool, err)
+	}
+	check.IsolatedTree = strings.Repeat("b", 40)
+	for _, spec := range []RunSpec{{Repo: second}, check, {Repo: repo}} {
+		_, _, other, err := projectCachePlan(spec)
+		if err != nil || (spec.Repo == repo && other != "") || (spec.Repo != repo && other != pool) {
+			t.Fatalf("pool for %q: %s %v", spec.Repo, other, err)
+		}
+	}
+	slots, err := prepareIsolatedSlots(cfg, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := prepareIsolatedSlots(cfg, pool); err != nil || again != slots {
+		t.Fatalf("shared slots: %q %v", again, err)
+	}
+	spec := RunSpec{Repo: first, Cache: true, isolatedSlots: slots}
+	allow, err := protectRunPrivateState(cfg, spec, authorityMountAllowlist{})
+	if err != nil || !allow.readonlySources[slots] || allow.sources[slots] {
+		t.Fatalf("read-only slots grant: %v %v", allow, err)
+	}
+	putHostFile(t, slots, "extra", "fixture", 0600)
+	if _, err := prepareIsolatedSlots(cfg, pool); err == nil {
+		t.Fatal("accepted unrelated contents in slot directory")
+	}
+	dir, err := appleIsolatedCacheDir(cfg, name, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, dir, "download", "fixture", 0600)
+	for _, ws := range []string{first, second, repo} {
+		var got string
+		if ws == repo {
+			got, err = appleCacheDir(cfg, vol(ws))
+		} else {
+			got, err = appleIsolatedCacheDir(cfg, vol(ws), ws)
+			if filepath.Base(filepath.Dir(got)) != applePrivateName(ws) {
+				t.Fatalf("wrong private cache root: %s", got)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(got, "download"))
+		if ws == first {
+			if err != nil || string(data) != "fixture" {
+				t.Fatal("repeat launch lost its cached file")
+			}
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("%s inherited a different cache: %v", ws, err)
+		}
+	}
 }
 
 func TestIsolatedLaunchRefusesHostAuthorityExtrasBeforeComposition(t *testing.T) {

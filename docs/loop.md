@@ -880,15 +880,20 @@ the host until tests time out. To limit that, tell your agents to run the gate t
 coop-gate-slot make check
 ```
 
-- A project and its forks run at most two gates at once. A third prints
+- A project and its ordinary forks run at most two gates at once. A third prints
   `Waiting for another gate to finish` and starts when a slot is free, so its timeouts count only
   from then.
-- Isolated forks share two slots of their own, and a gate you run on the host takes none.
+- A wait ends after 90 minutes with a diagnostic. This allows time for two 40-minute checks
+  and a margin. The waiting gate exits without running its command. Check which gates are
+  still running before retrying. This limit never stops a check that already has a slot.
+- A project's isolated forks and their candidate checks share a separate pair of slots.
+  They keep separate writable caches. A gate you run directly on the host takes none of
+  the boxes' slots.
 - The `coop fork merge` gate takes a slot too.
 - A gate started inside another gate runs in the outer gate's slot, so a `gate:` command that
   already starts with `coop-gate-slot` doesn't wait for a second slot.
 - On Docker and OrbStack, a project's boxes share the slots through the project's `~/.cache`
-  volume. With Apple Container, the Mac holds the two slots for each shared project cache.
+  volume. Isolated forks share only two read-only lock files. With Apple Container, the Mac holds the locks.
   The gate runs inside its VM. Closing the connection releases the slot, including when
   the gate helper or VM stops. This requires the managed image and caching enabled.
 

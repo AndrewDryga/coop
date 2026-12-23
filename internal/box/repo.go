@@ -312,6 +312,18 @@ func ComposeProject(workspacePath string) string {
 	return ServicesProject(canon) + "-" + hex.EncodeToString(sum[:])[:8]
 }
 
+// A checkout path may be reused after an isolated fork is removed. Include its
+// host-validated generation so that a new fork never inherits the old cache.
+func isolatedCacheVolume(parent, checkout string, generation forkspace.Generation, tree string) (string, string, error) {
+	if checkout == "" {
+		return "", "", errors.New("an isolated cache needs its checkout")
+	}
+	owner := canonicalWorkspace(checkout)
+	scope := sha256.Sum256([]byte(canonicalWorkspace(parent) + "\x00" + owner + "\x00" + string(generation) + "\x00" + tree))
+	name := "coop-cache-" + strings.TrimPrefix(ComposeProject(parent), "coop-") + "-isolated-" + hex.EncodeToString(scope[:16])
+	return boxAgentIdentity().volume(name), owner, nil
+}
+
 // ComposeProjectFor returns ComposeProject's name when owner is empty, and
 // a private Compose project for one logical loop/session otherwise. The owner is hashed rather
 // than embedded because run identifiers are host bookkeeping, not public Docker names.

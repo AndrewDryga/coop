@@ -353,3 +353,33 @@ func waitUntil(t *testing.T, ok func() bool) {
 		}
 	}
 }
+
+func TestAcquisitionDeadlineLeavesHoldersAlone(t *testing.T) {
+	dir := t.TempDir()
+	first, err := acquire(dir, 2, time.Millisecond, func() { t.Fatal("first slot waited") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := acquire(dir, 2, time.Millisecond, func() { t.Fatal("second slot waited") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	var notes int
+	third, err := acquireUntil(dir, 2, time.Millisecond, time.Now().Add(10*time.Millisecond), func() { notes++ })
+	if err == nil || third != nil || !strings.Contains(err.Error(), "did not start") || notes != 1 {
+		t.Fatalf("wait: %v, %d notes", err, notes)
+	}
+	if !busy(t, dir, 0) || !busy(t, dir, 1) {
+		t.Fatal("waiter released an active slot")
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := acquireUntil(dir, 2, time.Millisecond, time.Now().Add(time.Second), func() { t.Fatal("released slot still busy") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Close()
+}

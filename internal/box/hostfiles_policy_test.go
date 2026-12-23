@@ -3,6 +3,7 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,6 +99,12 @@ func TestFilesystemSnapshotProtectsClaudeHostFiles(t *testing.T) {
 		}
 	}
 	want := map[string]uint32{".claude/settings.local.json": fsfilter.ReadOnly, ".claude/.coop-publish": fsfilter.Frozen, "tools/missing.sh": fsfilter.ReadOnly}
+	for _, dir := range []string{".agent", ".agent/tmp"} {
+		if _, err := os.Stat(filepath.Join(repo, dir)); os.IsNotExist(err) {
+			want[dir] = fsfilter.Folder
+		}
+	}
+	want[desktopBrief] = fsfilter.Frozen
 	for name, flag := range reserved {
 		if !strings.HasPrefix(name, ".git/") && !strings.HasPrefix(name, ".codex") && want[name] != flag {
 			t.Errorf("reserved %s = %d", name, flag)
@@ -414,7 +421,7 @@ func TestFilesystemSnapshotLeavesAForksClaudeFilesAlone(t *testing.T) {
 	unlock()
 	putHostFile(t, workspace, ".claude/settings.json", "{}\n", 0644)
 	_, entries, reserved := snapshotFlags(t, workspace, fsfilter.Profile{})
-	if len(entries) != 0 || len(reserved) != 0 {
+	if len(entries) != 0 || len(reserved) != 3 || reserved[desktopBrief] != fsfilter.Frozen || reserved[".agent"] != fsfilter.Folder || reserved[".agent/tmp"] != fsfilter.Folder {
 		t.Errorf("entries %v, reserved %v", entries, reserved)
 	}
 }
@@ -504,5 +511,49 @@ func TestProjectRelativeFollowsTheProjectsOwnSpelling(t *testing.T) {
 	_, entries, _ := snapshotFlags(t, project, fsfilter.Profile{})
 	if entries["tools/gate.sh"]&fsfilter.ReadOnly == 0 {
 		t.Errorf("a hook spelled through a link to the project is not read-only: %d", entries["tools/gate.sh"])
+	}
+}
+
+func TestDesktopBriefIsReadOnlyAcrossHostRefreshes(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	_, _, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if reserved[desktopBrief] != fsfilter.Frozen {
+		t.Fatal("missing app brief is not reserved")
+	}
+	putHostFile(t, repo, ".agent/tmp/job.log", "user\n", 0600)
+	putHostFile(t, repo, desktopBrief+"/status.md", "one\n", 0600)
+	putHostFile(t, repo, desktopBrief+"/conversations/1.md", "message\n", 0600)
+	s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	for _, name := range []string{desktopBrief, desktopBrief + "/status.md", desktopBrief + "/conversations/1.md"} {
+		if entries[name] != fsfilter.Frozen || slices.Contains(s.claudePaths, name) {
+			t.Errorf("bad brief policy for %s", name)
+		}
+	}
+	if entries[".agent/tmp/job.log"] != 0 {
+		t.Fatal("froze unrelated scratch")
+	}
+	before, err := s.digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, desktopBrief+"/next", "two\n", 0600)
+	if err := os.Rename(filepath.Join(repo, desktopBrief, "next"), filepath.Join(repo, desktopBrief, "status.md")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, desktopBrief+"/conversations/2.md", "another message\n", 0600)
+	next, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if got, err := next.digest(); err != nil || got != before || entries[desktopBrief+"/conversations/2.md"] != fsfilter.Frozen {
+		t.Fatalf("refresh changed service policy or lost protection: %v", err)
+	}
+}
+
+func TestDesktopBriefPreservesReservedParents(t *testing.T) {
+	for _, flag := range []uint32{fsfilter.Frozen, fsfilter.ReadOnly} {
+		r := claudeRules{reserved: map[string]uint32{".agent/tmp": flag}}
+		r.protectBrief(&hostFileTree{root: t.TempDir()})
+		if r.reserved[".agent/tmp"] != flag || r.reserved[desktopBrief] != fsfilter.Frozen {
+			t.Fatalf("reservation changed: %v", r.reserved)
+		}
 	}
 }

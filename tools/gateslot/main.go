@@ -35,6 +35,12 @@ import (
 // mounts (internal/box/gateslot.go) takes the same slot files and must keep the same count.
 const slots = 2
 
+const isolatedSlots = "/coop/gate-slots"
+
+// Allow two long (roughly 40 minute) checks plus headroom. This bounds only
+// waiting for a slot. A running gate keeps its own deadlines and exit status.
+const slotWait = 90 * time.Minute
+
 // held is set for every process a gate starts. A gate that finds it set already runs in a slot:
 // waiting for a second one would let two merges, each holding one slot, wait for each other
 // forever. The coop-gate-slot helper sets and reads the same variable.
@@ -48,7 +54,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: gateslot [-tmp DIR [-tmp-min MIB]] SLOTDIR COMMAND [ARG...]")
 		os.Exit(2)
 	}
-	os.Exit(gate(flag.Arg(0), *tmp, *tmpMin<<20, slots, time.Second, os.Stderr, flag.Args()[1:]))
+	dir := flag.Arg(0)
+	if os.Getenv("COOP_BOX") == "1" {
+		if info, err := os.Stat(isolatedSlots); err == nil && info.IsDir() {
+			dir = isolatedSlots
+		}
+	}
+	os.Exit(gate(dir, *tmp, *tmpMin<<20, slots, time.Second, os.Stderr, flag.Args()[1:]))
 }
 
 // gate waits for one of n slots under dir, then runs argv with the slot held and returns its exit
@@ -143,17 +155,34 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 // acquire returns the open file of the first free slot of n under dir, trying again every poll. It
 // calls waiting once, when every slot is first found busy.
 func acquire(dir string, n int, poll time.Duration, waiting func()) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+	return acquireUntil(dir, n, poll, time.Now().Add(slotWait), waiting)
+}
+
+func acquireUntil(dir string, n int, poll time.Duration, deadline time.Time, waiting func()) (*os.File, error) {
+	flags := os.O_RDONLY | syscall.O_NONBLOCK | syscall.O_NOFOLLOW
+	if dir != isolatedSlots {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+		flags |= os.O_CREATE
 	}
-	for told := false; ; time.Sleep(poll) {
+	for told := false; time.Now().Before(deadline); {
 		for i := range n {
-			file, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("slot-%d", i)), os.O_RDONLY|os.O_CREATE, 0o644)
+			file, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("slot-%d", i)), flags, 0o644)
 			if err != nil {
 				return nil, err
 			}
+			info, statErr := file.Stat()
+			if statErr != nil || !info.Mode().IsRegular() {
+				file.Close()
+				return nil, fmt.Errorf("cannot use gate slot %d in %s as a regular file", i, dir)
+			}
 			err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 			if err == nil {
+				if !time.Now().Before(deadline) {
+					file.Close()
+					break
+				}
 				return file, nil
 			}
 			file.Close()
@@ -165,5 +194,7 @@ func acquire(dir string, n int, poll time.Duration, waiting func()) (*os.File, e
 			told = true
 			waiting()
 		}
+		time.Sleep(min(poll, time.Until(deadline)))
 	}
+	return nil, fmt.Errorf("no free slot in %s after %s. The gate did not start. Check running gates and retry", dir, slotWait)
 }

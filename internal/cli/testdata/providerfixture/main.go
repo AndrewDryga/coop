@@ -653,8 +653,8 @@ func cacheVolume(name string) string {
 }
 
 // projectCacheVolumeName is a project's ~/.cache volume, without the identity suffix: its folder
-// name and a digest of its path, and -isolated for isolated forks (box.projectCacheVolume).
-var projectCacheVolumeName = regexp.MustCompile(`^coop-cache-[a-z0-9_-]*-[0-9a-f]{8}(-isolated)?$`)
+// name and a digest of its path, and the scope digest of an isolated cache when present.
+var projectCacheVolumeName = regexp.MustCompile(`^coop-cache-[a-z0-9_-]*-[0-9a-f]{8}(-isolated-[0-9a-f]{32})?$`)
 
 // isCacheVolume reports whether name is exactly a project cache volume's name, for this host's
 // identity.
@@ -765,6 +765,25 @@ func translateWorkdir(root, workdir string, mounts []mount) (string, error) {
 	return procharness.CanonicalUnderRoot(root, host)
 }
 
+func validateIsolatedSlots(root, dir string) error {
+	suffix := "-isolated" + cacheVolume("")
+	name, ok := strings.CutSuffix(filepath.Base(dir), suffix)
+	if !ok || !projectCacheVolumeName.MatchString(name) || !pathAtOrBelow(root, dir) || filepath.Base(filepath.Dir(dir)) != "gate-slots" {
+		return fmt.Errorf("unexpected isolated gate directory %q", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		return fmt.Errorf("expected two project slots under %q", dir)
+	}
+	for i, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() || info.Size() != 0 || entry.Name() != fmt.Sprintf("slot-%d", i) {
+			return fmt.Errorf("unexpected isolated gate file in %q", dir)
+		}
+	}
+	return nil
+}
+
 // validateCachePrivateMount accepts the run's own empty stand-in for a cache subdirectory an
 // adapter keeps per-project data in (box.cachePrivateDirs), and nothing else under ~/.cache.
 func validateCachePrivateMount(m mount, dir string) error {
@@ -865,6 +884,12 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		}
 		if m.Target == preset.DelegateWrapperPath {
 			if err := validateDelegateWrapperMount(root, m); err != nil {
+				return err
+			}
+			continue
+		}
+		if m.Target == box.IsolatedSlotsPath {
+			if err := validateIsolatedSlots(root, m.Source); err != nil {
 				return err
 			}
 			continue

@@ -100,7 +100,7 @@ func holdGateSlot(t *testing.T, slots string, i int) (*os.File, error) {
 func gateSlotHost(t *testing.T, home string) (string, []string) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(GateSlotScript()), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(strings.ReplaceAll(GateSlotScript(), IsolatedSlotsPath, filepath.Join(bin, "isolated-slots"))), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	self, err := os.Executable()
@@ -201,7 +201,7 @@ func TestGateSlotRunsAGateInsideAGateInItsSlot(t *testing.T) {
 // Without flock the slots cannot be taken, and the project's checks still run instead of failing.
 func TestGateSlotRunsTheGateWithoutASlotWhenFlockIsMissing(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(GateSlotScript()), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(strings.ReplaceAll(GateSlotScript(), IsolatedSlotsPath, filepath.Join(bin, "isolated-slots"))), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	sh, err := exec.LookPath("sh")
@@ -602,5 +602,84 @@ func TestGateSlotClearsTheFoldersOfGatesKilledHoursAgo(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Errorf("%s was removed, and is not an old run folder: %v", filepath.Base(path), err)
 		}
+	}
+}
+
+func TestGateSlotTimesOutOnlyBeforeACommandStarts(t *testing.T) {
+	home := t.TempDir()
+	bin, env := gateSlotHost(t, home)
+	slots := filepath.Join(bin, "isolated-slots")
+	for i := range 2 {
+		if _, err := holdGateSlot(t, slots, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Advance only the script's clock. The two locks are real and stay held.
+	clock := `#!/bin/sh
+if [ -f "$HOME/tick" ]; then
+	echo 5500
+else
+	[ ! -f "$HOME/begin" ] || touch "$HOME/tick"
+	touch "$HOME/begin"
+	echo 100
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "date"), []byte(clock), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+	defer cancel()
+	mark := filepath.Join(home, "started")
+	cmd := exec.CommandContext(ctx, filepath.Join(bin, "coop-gate-slot"), "touch", mark)
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if endedWith(err) != 1 || !strings.Contains(string(out), "no free slot after 90 minutes") {
+		t.Fatalf("gate: %v %s", err, out)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatal("gate ran without a slot")
+	}
+}
+
+// Exercise the Apple client's retry path on a host with Node. A local fixture
+// returns busy and then grants a lease exactly at expiry. The command must not run.
+func TestAppleGateSlotDeadline(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Apple gate client requires Node")
+	}
+	home := t.TempDir()
+	const clock = `
+let now=1;
+Date.now=()=>now;
+let tries=0;
+const EventEmitter=require('node:events');
+net.createConnection=()=>{
+  const socket=new EventEmitter();
+  socket.destroy=()=>{};
+  socket.setTimeout=()=>{};
+  setImmediate(()=>{
+    if (++tries===1) socket.emit('data',Buffer.from('B'));
+    else {now+=5400000;socket.emit('data',Buffer.from('G'));}
+  });
+  return socket;
+};
+`
+	script := strings.Replace(appleGateScript, "function acquire() {", clock+"\nfunction acquire() {", 1)
+	file := filepath.Join(home, "gate.js")
+	if err := os.WriteFile(file, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(home, "started")
+	ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, file, "touch", mark)
+	cmd.Env = append(os.Environ(), "COOP_GATE_SLOT_HELD=")
+	out, err := cmd.CombinedOutput()
+	if endedWith(err) != 1 || !strings.Contains(string(out), "no free slot after 90 minutes") {
+		t.Fatalf("Apple client %v: %s", err, out)
+	}
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatal("a late grant started the gate")
 	}
 }

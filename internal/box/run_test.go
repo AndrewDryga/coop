@@ -3681,7 +3681,7 @@ func TestAssembleArgsForkLabel(t *testing.T) {
 }
 
 // Each project's boxes get the project's own ~/.cache: one project's box cannot change the modules
-// another project's box uses. Forks share their project's; isolated forks share one of their own.
+// another project's box uses. Forks share their project's; each isolated checkout has its own cache.
 func TestEachProjectHasItsOwnCacheVolume(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	volumeOf := func(spec RunSpec) string {
@@ -3700,9 +3700,16 @@ func TestEachProjectHasItsOwnCacheVolume(t *testing.T) {
 		t.Errorf("a job run for project a uses %q, want its project's %q", got, first)
 	}
 	// On native Linux the volume names end in the box user's IDs, after the isolated mark.
-	isolated := boxAgentIdentity().volume("coop-cache-" + strings.TrimPrefix(ComposeProject(a), "coop-") + "-isolated")
-	if got := volumeOf(RunSpec{Repo: b, IsolatedParent: a}); got != isolated || got == first {
-		t.Errorf("an isolated fork of a uses %q, want %q", got, isolated)
+	candidate := RunSpec{Repo: b, IsolatedParent: a, PolicyRepo: a}
+	isolated, owner, err := projectCacheVolume(candidate)
+	if err != nil || owner != canonicalWorkspace(b) || !strings.Contains(isolated, "-isolated-") || isolated == first || isolated == second {
+		t.Fatalf("isolated volume %q owner %q err %v", isolated, owner, err)
+	}
+	if volumeOf(candidate) != isolated || volumeOf(RunSpec{Repo: t.TempDir(), IsolatedParent: a}) == isolated {
+		t.Error("a disposable check must reuse its own cache only")
+	}
+	if _, _, err := projectCacheVolume(RunSpec{IsolatedParent: a}); err == nil {
+		t.Error("isolated check without checkout got a volume")
 	}
 	if _, _, err := projectCacheVolume(RunSpec{}); err == nil {
 		t.Error("a cache with no project got a volume")

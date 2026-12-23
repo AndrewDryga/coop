@@ -2931,3 +2931,77 @@ func TestFilesystemGeneratedHooksFolderRuntime(t *testing.T) {
 		}
 	})
 }
+
+// Host refreshes replace the file while the same box stays open. The brief
+// is live input, distinct from the writable scratch folder next to it.
+func TestFilesystemDesktopBriefRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires local Docker qualification")
+	}
+	liveServiceState(t)
+	repo, _ := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, desktopBrief+"/status.md", "first", 0644)
+	putHostFile(t, repo, desktopBrief+"/conversations/one.md", "message", 0644)
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	const read = `
+from pathlib import Path
+from time import sleep
+status=Path(".agent/tmp/app/status.md")
+def check(expected):
+    assert status.read_text()==expected
+    for p in [status, status.parent/"conversations/one.md", status.parent/"new.md"]:
+        try:
+            p.write_text("local")
+        except PermissionError:
+            continue
+        raise AssertionError(str(p))
+check("first")
+Path(".agent/tmp/ready").write_text("ready")
+for _ in range(200):
+    if status.read_text()=="second":
+        break
+    sleep(.05)
+check("second")
+print("Both brief revisions readable and protected")
+`
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var output bytes.Buffer
+	done := make(chan error, 1)
+	rt := fixtureRuntime(t, cfg)
+	go func() {
+		code, err := Run(cfg, rt, RunSpec{Ctx: ctx, Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", read}})
+		if code != 0 || err != nil {
+			done <- fmt.Errorf("brief box exit %d: %v", code, err)
+			return
+		}
+		done <- nil
+	}()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			if err != nil || !strings.Contains(output.String(), "Both brief revisions readable and protected") {
+				t.Fatalf("%v\n%s", err, output.String())
+			}
+			return
+		case <-tick.C:
+			if _, err := os.Stat(filepath.Join(repo, ".agent/tmp/ready")); err != nil {
+				continue
+			}
+			putHostFile(t, repo, desktopBrief+"/next", "second", 0644)
+			if err := os.Rename(filepath.Join(repo, desktopBrief, "next"), filepath.Join(repo, desktopBrief, "status.md")); err != nil {
+				t.Fatal(err)
+			}
+			tick.Stop()
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+}

@@ -1,10 +1,57 @@
 package box
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+
+	"github.com/AndrewDryga/coop/internal/config"
 )
+
+// IsolatedSlotsPath is a read-only bind containing only the project's two
+// empty scheduling files. Sibling forks never mount one another's caches.
+const IsolatedSlotsPath = "/coop/gate-slots"
+
+func prepareIsolatedSlots(cfg *config.Config, pool string) (string, error) {
+	local := cfg.LocalHome()
+	if local == "" {
+		local = cfg.ConfigDir
+	}
+	if !filepath.IsAbs(local) || filepath.Base(pool) != pool || !strings.HasPrefix(pool, "coop-cache-") {
+		return "", fmt.Errorf("invalid project gate slot directory")
+	}
+	parent := filepath.Join(local, "gate-slots")
+	if err := config.EnsurePrivateDir(parent); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(parent, pool)
+	if err := os.Mkdir(dir, 0755); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("invalid gate slot folder %s", dir)
+	}
+	for i := range 2 {
+		file, err := os.OpenFile(filepath.Join(dir, "slot-"+strconv.Itoa(i)), os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0644)
+		if err != nil {
+			return "", err
+		}
+		info, err := file.Stat()
+		file.Close()
+		if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+			return "", fmt.Errorf("invalid project gate slot %d", i)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		return "", fmt.Errorf("expected only the two gate slots in %s", dir)
+	}
+	return filepath.EvalSymlinks(dir)
+}
 
 // GateSlotPath is where coop mounts coop-gate-slot in every box, on PATH, so a project's full gate
 // opts into its project's two gate slots with one word in front of it: `coop-gate-slot make check`.
@@ -65,10 +112,10 @@ func memoryBytes(memory string) (int64, bool) {
 // included. A filtered box may ask for no other tmpfs.
 func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) }
 
-// GateSlotScript is the coop-gate-slot helper. Every box of a project mounts the project's cache
-// volume as ~/.cache, so a flock on a file there is seen by all of them: the project's own boxes and
-// its forks share the slots (isolated forks share their own set). Each project has its own cache
-// volume, so each has its own two slots. Each of the two slots is one file, held for the whole gate; coop's own make check takes the same files through
+// GateSlotScript runs a command under a project slot. Ordinary boxes use
+// ~/.cache. Isolated forks and their checks share a second pool through
+// IsolatedSlotsPath, without sharing their writable caches.
+// Each of the two slots is one file, held for the whole gate; coop's own make check takes the same files through
 // tools/gateslot, which must keep the same count. The kernel drops a flock when its holder dies, so
 // a killed gate frees its slot. Apple VMs use appleGateScript and two host-side locks instead,
 // since VirtioFS does not propagate guest locks across VMs.
@@ -97,7 +144,7 @@ const gateSlotScript = `#!/bin/sh
 #
 #   coop-gate-slot make check
 #
-# Every box of a project shares ~/.cache, so the slots there hold for the project and its forks. A third gate waits for one of
+# Boxes share two slots per pool. A third gate waits for one of
 # the first two to finish, and its command starts only then. A gate inside a gate runs at once, in
 # the outer gate's slot. A gate with no TMPDIR keeps its temp files in a folder of its own in
 # /tmp/coop-gate, which is memory where the runtime allows it: a box's /tmp is on a disk where every
@@ -122,18 +169,35 @@ fi
 launch() { [ -n "$run" ] || exec "$@"; "$@"; exit $?; }
 [ -z "${COOP_GATE_SLOT_HELD-}" ] || launch "$@"
 dir="$HOME/.cache/coop-gate/slots"
+if [ -d /coop/gate-slots ]; then dir=/coop/gate-slots; fi
 if ! command -v flock >/dev/null 2>&1 || ! mkdir -p "$dir" 2>/dev/null; then
 	echo "coop-gate-slot: no gate slot is available here (flock or $dir is missing); running the gate without one" >&2
 	launch "$@"
 fi
-start=$(date +%s)
+start=$(date +%s) || exit 1
+# Same acquisition budget as tools/gateslot and the Apple helper.
+deadline=$((start + 5400))
 told=
 while :; do
+	now=$(date +%s) || exit 1
+	if [ "$now" -ge "$deadline" ]; then
+		echo "coop-gate-slot: no free slot after 90 minutes. The gate did not start. Check running gates and retry." >&2
+		exit 1
+	fi
 	for slot in 0 1; do
 		file="$dir/slot-$slot"
+		if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+			echo "coop-gate-slot: expected a regular file at $file" >&2
+			exit 1
+		fi
 		[ -e "$file" ] || : >>"$file" || exit 1
 		exec 9<"$file" || exit 1
 		if flock -n 9; then
+			now=$(date +%s) || exit 1
+			if [ "$now" -ge "$deadline" ]; then
+				echo "coop-gate-slot: slot granted too late. The gate did not start. Retry." >&2
+				exit 1
+			fi
 			[ -z "$told" ] || echo "Got a gate slot after $(($(date +%s) - start))s" >&2
 			export COOP_GATE_SLOT_HELD=1
 			"$@" 9<&-
