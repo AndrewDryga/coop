@@ -171,14 +171,14 @@ internal/box/run.go), so all four provider projections carry it unchanged (see
 [[mcp-authority-projection]]). No bearer token: the socket is mounted only into this run's box, so
 the mount is the authority, not a secret.
 
-**Authority is explicit, never ambient.** `taskmcp.Authority{Workspace, QueueRoots, Assigned, ProposalOutbox,
-Owner, ValidateAssignedCompletion}` is built host-side by the loop (`internal/loop/loop.go`, where the lease lives). Every tool
-works on every task in those queues — there is no per-run scope; the assigned task is what the prompt
-says to work, not a permission. A mutation on a task
-another live process leases is refused at the call (`tasks.TryTaskLease` / `ErrTaskLeased`), with a
-legible "held by another live process" message — the assigned task runs under the launching
-iteration's own lease and never leases twice. `tasks_complete`/`tasks_block` on another task use the
-host's trusted completion/block (its own lease + receipt). `tasks_complete` refuses a blocked task,
+**Authority is explicit, never ambient.** The host constructs `taskmcp.Authority`. In a loop
+the lease in `internal/loop/loop.go` binds `AssignedRoot` and `Assigned`. The server permits reads
+across the named queues. Only the assigned task can receive state, log, checklist, completion
+or block updates. Ordering another task with `tasks_set_waits_on` needs a separate lease. An
+interactive session follows its own claim rules. A competing lease returns "held by another live
+process". The live test in `internal/box/taskchannel_live_test.go` checks both refusals, worker
+progress and host cleanup. The assigned task runs under the iteration's existing lease.
+`tasks_complete` refuses a blocked task,
 the box's own included, as `coop tasks claim` does. The user's answer returns it to work through
 the host CLI or the interactive session's `tasks_unblock`. `tasks_block` writes through
 `tasks.AddDecision`, as `coop tasks block` does: on a task with an open question it appends its
@@ -308,6 +308,7 @@ chose daily over every push, since the image takes minutes and many downloads to
 
 ## Changelog
 
+- 2026-12-23 — Corrected the authority overview and checked host finalization in a real box.
 - 2026-12-23 — Bind the assignment to its queue and drain tool calls before the host audit.
 - 2026-12-23 — a loop box's writing tools take only the assigned task (`assignedOnlyRefusal`), and
   an answer's source lives in a host record (decision_answers.go) that the resume prompt and the

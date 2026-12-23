@@ -4,10 +4,10 @@
 // (twelve in an interactive session) over internal/tasks, so the box never needs the coop binary, a
 // docker socket, or a network route to change task state.
 //
-// The server is built host-side from an explicit Authority — never ambient config — and every
-// tool works on every task in those queues. Lease refusals protect tasks another live process
-// holds. Assigned completion also has a pre-move commit check for repairable feedback; the
-// post-exit audit remains authoritative.
+// The host supplies the queues and assignment. A loop worker can read the queues
+// and edit its assigned task. Ordering another task requires a separate lease.
+// Interactive sessions follow claim rules. The host checks the assigned commit
+// before completion and audits it again after exit.
 package taskmcp
 
 import (

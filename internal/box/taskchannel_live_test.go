@@ -48,27 +48,44 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		// Completion takes a fully checked checklist.
-		body := "---\nid: " + id + "\ntitle: " + id + "\n---\n\n# " + id + "\n\n**Context:** c\n\n**Acceptance criteria:** a\n\n**Approach:** p\n\n## Subtasks\n- [x] one\n"
+		// Have the channel check the last item and append the evidence.
+		body := "---\nid: " + id + "\ntitle: " + id + "\n---\n\n# " + id + "\n\n**Context:** c\n\n**Acceptance criteria:** a\n\n**Approach:** p\n\n## Subtasks\n- [ ] one\n"
 		if err := os.WriteFile(filepath.Join(dir, "task.md"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		state := "# State — " + id + "\n\n**Status:** running\n**Done so far:** —\n**Next action:** run the test\n**Traps:** —\n"
+		if err := os.WriteFile(filepath.Join(dir, "state.md"), []byte(state), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		// And a log entry of the worker's own.
-		if err := os.WriteFile(filepath.Join(dir, "log.md"), []byte("# Log — "+id+"\n\n- Checked the one subtask.\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "log.md"), []byte("# Log — "+id+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	theirs, _, err := tasks.CurrentTask(queue, "theirs")
-	if err != nil {
-		t.Fatal(err)
+	// The loop holds the assignment until it has retired the channel and
+	// finalized the archive. A different live worker owns the second task.
+	var assigned *tasks.TaskLease
+	for _, id := range []string{"mine", "theirs"} {
+		item, ok, err := tasks.CurrentTask(queue, id)
+		if err != nil || !ok {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		lease, _, err := tasks.TryTaskLease(queue, item, tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"})
+		if err != nil || lease == nil {
+			t.Fatalf("lease %s: %v", id, err)
+		}
+		defer lease.Release()
+		if id == "mine" {
+			assigned = lease
+		}
 	}
-	lease, _, err := tasks.TryTaskLease(queue, theirs, tasks.TaskLeaseOwner{RunID: "other", PID: os.Getpid(), Provider: "codex", Target: "codex"})
-	if err != nil || lease == nil {
-		t.Fatalf("fixture lease: %v", err)
+	for _, name := range []string{"artifacts", "tmp", "screenshots"} {
+		dir := filepath.Join(queue, tasks.StateInProgress, "mine", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer lease.Release()
-
-	server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine"})
+	server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,12 +93,25 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 	// per line, and prints the replies. This is what an agent's MCP client does.
 	probe := `set -e
 [ -S /coop/tasks/mcp.sock ] || { echo "NOSOCKET"; ls -la /coop/tasks; exit 1; }
+task=/workspace/.agent/tasks/10_in_progress/mine
+test -r "$task/task.md"
+for output in tmp artifacts screenshots; do echo kept > "$task/$output/fixture"; done
 command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 {
   echo '{"jsonrpc":"2.0","id":"list","method":"tools/list"}'
   echo '{"jsonrpc":"2.0","id":"held","method":"tools/call","params":{"name":"tasks_set_waits_on","arguments":{"id":"theirs","waits_on":"mine"}}}'
+  echo '{"jsonrpc":"2.0","id":"outside","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"theirs","entry":"foreign entry"}}}'
+  echo '{"jsonrpc":"2.0","id":"state","method":"tools/call","params":{"name":"tasks_update_state","arguments":{"id":"mine","status":"in progress","done_so_far":"Recorded the result","next_action":"complete","traps":"none"}}}'
+  echo '{"jsonrpc":"2.0","id":"log","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Verified the task output."}}}'
+  echo '{"jsonrpc":"2.0","id":"check","method":"tools/call","params":{"name":"tasks_set_subtasks","arguments":{"id":"mine","subtasks":[{"text":"one","done":true}]}}}'
   echo '{"jsonrpc":"2.0","id":"done","method":"tools/call","params":{"name":"tasks_complete","arguments":{"id":"mine","unrun_checks":[]}}}'
-} | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock`
+} | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+done=/workspace/.agent/tasks/99_done/mine
+test -f "$done/task.md"
+test -f "$done/tmp/fixture"
+test ! -e "$task/task.md"
+for output in artifacts screenshots; do test "$(cat "$done/$output/fixture")" = kept; done
+echo archive-visible`
 	var out, errOut strings.Builder
 	code, runErr := box.Run(cfg, rt, box.RunSpec{
 		Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", probe},
@@ -89,23 +119,48 @@ command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 		SuperviseDescendants: true, ExtraArgs: []string{"-e", "COOP_DESCENDANT_TIMEOUT=3"},
 		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut, TaskTools: server,
 	})
-	t.Logf("box exit=%d err=%v\nstdout:\n%s\nstderr:\n%s", code, runErr, out.String(), errOut.String())
+	server.Retire()
+	assigned.Quiesce()
 	if code != 0 || runErr != nil {
-		t.Fatalf("supervised task exit=%d: %v", code, runErr)
+		t.Fatalf("supervised task exit=%d: %v\n%s", code, runErr, errOut.String())
 	}
 	got := out.String()
 	if strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
 		t.Fatalf("box did not see the socket, or coop leaked in:\n%s", got)
 	}
-	for _, want := range []string{`"tasks_complete"`, "held by another live process", "moved to 99_done/"} {
+	for _, want := range []string{`"tasks_complete"`, "held by another live process", "assigned mine and changes only that task", "moved to 99_done/", "archive-visible"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("channel reply missing %q:\n%s", want, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(queue, tasks.StateDone, "mine", "task.md")); err != nil {
-		t.Fatalf("the box's task did not complete through the channel: %v", err)
+	// Only the host finalizes the archive once the worker has exited.
+	item, ok, err := tasks.CurrentTask(queue, "mine")
+	if err != nil || !ok || item.State != tasks.StateDone {
+		t.Fatalf("completion: %v %v", item, err)
 	}
-	if held, _ := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "task.md")); strings.Contains(string(held), "waits_on:") {
-		t.Fatal("the refused mutation wrote to the held task")
+	if err := tasks.FinalizeQueuedCompletion(tasks.QueuedTask{Root: queue, Item: item}); err != nil {
+		t.Fatal(err)
+	}
+	archived := filepath.Join(queue, tasks.StateDone, "mine")
+	for file, want := range map[string]string{
+		"state.md":            "Recorded the result",
+		"log.md":              "Verified the task output.",
+		"task.md":             "[x] one",
+		"artifacts/fixture":   "kept",
+		"screenshots/fixture": "kept",
+	} {
+		body, err := os.ReadFile(filepath.Join(archived, file))
+		if err != nil || !strings.Contains(string(body), want) {
+			t.Errorf("%s lacks %s: %v", file, want, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(archived, "tmp")); !os.IsNotExist(err) {
+		t.Errorf("tmp still present: %v", err)
+	}
+	if held, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "task.md")); err != nil || strings.Contains(string(held), "waits_on:") {
+		t.Fatalf("held task missing or changed after refusal: %v", err)
+	}
+	if held, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "log.md")); err != nil || string(held) != "# Log — theirs\n" {
+		t.Fatalf("other task log missing or changed: %v", err)
 	}
 }
