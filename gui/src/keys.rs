@@ -192,14 +192,14 @@ fn of_page(page: Page) -> Place {
 
 /// The ⌘/ guide's first group: the keys that work everywhere, as (caps, words).
 pub const EVERYWHERE: &[Row] = &[
-    bound(row("⌃Tab ⌃⇧Tab", "The next panel, the panel before"), "ctrl-shift-tab", "PreviousPanel"),
-    bound(row("↑ ↓ ← →", "Move in a list, a board, tabs or a menu"), "up", "StepUp"),
-    bound(row("Tab ⇧Tab", "The next control; from a row, its buttons"), "shift-tab", "FocusPrevious"),
-    bound(row("↩", "Open the row and go into it, or press the button"), "enter", "OpenStep"),
-    row("Space", "Press the button or the switch"),
+    bound(row("⌃Tab ⌃⇧Tab", "Next or previous panel"), "ctrl-shift-tab", "PreviousPanel"),
+    bound(row("↑ ↓ ← →", "Move"), "up", "StepUp"),
+    bound(row("Tab ⇧Tab", "Next or previous control"), "shift-tab", "FocusPrevious"),
+    bound(row("↩", "Open, or press the button"), "enter", "OpenStep"),
+    row("Space", "Press the button"),
     bound(row("esc", "One step back"), ESC.0, ESC.1),
     MENU,
-    row("type", "Start the list’s search"),
+    row("type", "Search the list"),
 ];
 
 /// The held guide's bottom row: the keys that work in every panel, by their short words.

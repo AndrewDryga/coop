@@ -638,7 +638,7 @@ pub fn tools(shell: &Shell, slot: u8, cx: &mut Context<Shell>) -> Option<Div> {
                         mic.hover(|s| s.bg(theme::wash_hover()))
                             .when(open, |d| d.bg(theme::wash_control_hover()))
                             .child(icon(Glyph::Mic, theme::ICON_MD, theme::muted()))
-                            .tipped("Dictate into this message. Speech is recognized on this Mac and no audio is kept or sent. A right click chooses the microphone.\u{a0}\u{a0}⌥ ⌥ or hold ⌥")
+                            .tipped("Dictate, on this Mac only\u{a0}\u{a0}⌥ ⌥ or hold ⌥")
                             .on_click(cx.listener(move |this, _, _, cx| this.voice_start(slot, cx)))
                             .on_mouse_down(
                                 gpui::MouseButton::Right,

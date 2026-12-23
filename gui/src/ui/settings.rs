@@ -546,14 +546,14 @@ impl Shell {
                 } else if changed {
                     engines = engines.child(hint(ON_RESTART));
                 } else if issue.is_none() {
-                    engines = engines.child(hint(&format!("Default uses co:op’s setting for this Mac. {ON_RESTART}")));
+                    engines = engines.child(hint(ON_RESTART));
                 }
             }
             card = card.child(engines).child(
                 group()
                     .child(heading("Stop idle Super Agent boxes after"))
                     .child(row().child(minutes))
-                    .child(hint("Applies at once. Active work continues. Task and fork agents keep their own timeout.")),
+                    .child(hint("Working agents are never stopped.")),
             )
             .child(
                 group()
@@ -561,19 +561,17 @@ impl Shell {
                     .child(checkbox("build-idle", "Build boxes while co:op is in the background", prefs.build_idle).on_click(cx.listener(
                         move |this, _, _, cx| this.set_preferences(Preferences { build_idle: !prefs.build_idle, ..prefs }, cx),
                     )))
-                    .child(hint("One at a time, and only a box whose files you already approved. Files that wait for your review are never built this way.")),
+                    .child(hint("Only boxes whose files you approved.")),
             )
             .child(
                 group()
                     .child(heading("Keyboard"))
-                    .child(checkbox("show-keys", "Show the focused panel’s keys in the bottom bar", prefs.show_keys).on_click(cx.listener(
+                    .child(checkbox("show-keys", "Show keys in the bottom bar while you use the keyboard", prefs.show_keys).on_click(cx.listener(
                         move |this, _, _, cx| this.set_preferences(Preferences { show_keys: !prefs.show_keys, ..prefs }, cx),
                     )))
-                    .child(hint("A line at the right of the bottom bar, drawn only while you use the keyboard."))
-                    .child(checkbox("show-guide", "Show the guide while Control is held", prefs.show_guide).on_click(cx.listener(
+                    .child(checkbox("show-guide", "Show every panel’s keys while Control is held", prefs.show_guide).on_click(cx.listener(
                         move |this, _, _, cx| this.set_preferences(Preferences { show_guide: !prefs.show_guide, ..prefs }, cx),
-                    )))
-                    .child(hint("Every panel’s keys over the window, until you let go. Nothing is pressed from it.")),
+                    ))),
             );
             // The microphone dictation listens to: the Mac's default, or one chosen here.
             if !crate::voice::mics().is_empty() {
@@ -581,7 +579,7 @@ impl Shell {
                     group()
                         .child(heading("Dictation microphone"))
                         .child(div().flex().child(crate::voice::mic_select(self, cx)))
-                        .child(hint("Used the next time you dictate a message. The default follows System Settings, Sound.")),
+                        .child(hint("The default follows System Settings.")),
                 );
             }
         }

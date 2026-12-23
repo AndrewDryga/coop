@@ -211,11 +211,12 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
     out
 }
 
-/// A bar that fills as a build goes through its steps. Before Docker names the first step it
-/// shows a short piece, so the line reads as started.
+/// A bar that fills as a build goes through its steps. Before the build names its first step, and
+/// on a runtime that names none, there is nothing to measure: the line's spinner says it runs.
 fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
+    let Some((n, of)) = step else { return gpui::Empty.into_any_element() };
     // The fill moves from step to step. A build that starts again draws a frame later, from its start.
-    let done = eased("setup-progress", step.map_or(0.03, |(n, of)| (n as f32 / of as f32).clamp(0.03, 1.0)), MOVE);
+    let done = eased("setup-progress", (n as f32 / of as f32).clamp(0.03, 1.0), MOVE);
     div()
         .mt(px(theme::SPACE_8))
         .h(px(4.))
@@ -239,7 +240,8 @@ fn ran(at: Option<std::time::Instant>) -> String {
 /// and a second within 6 s stops it. `n` keeps the ids of the lines apart.
 fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let armed = shell.delete_waits(&Shell::setup_stop_key(image));
-    if armed { danger_button(("setup-stop-build", n), "Stop the build") } else { button(("setup-stop-build", n), "Stop the build", false) }
+    // Quiet beside Show the build until the first press arms it.
+    if armed { danger_button(("setup-stop-build", n), "Stop the build") } else { crate::controls::quiet_link(("setup-stop-build", n), "Stop the build", ButtonSize::REGULAR) }
         .tipped(if armed {
             "Press again to end the build now. Steps it finished are kept for the next build."
         } else {
@@ -258,12 +260,9 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
     if check.as_ref().is_some_and(|c| !c.git_installed) {
         return part(
             Mark::Problem,
-            "Git is not installed. macOS installs it with Apple’s developer tools. This page continues by itself when it is there.",
-            vec![
-                button("setup-git-install", "Install Git", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx)))
-                    .into_any_element(),
-            ],
+            "Git is not installed. It comes with Apple’s developer tools.",
+            // The footer's button installs it.
+            Vec::new(),
         );
     }
     // A fork's .git/config is its agent's, and a fetch there would run what it names.
@@ -325,12 +324,9 @@ fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     part(
         Mark::Todo,
-        "This folder is not a Git repository. co:op keeps each agent’s work on a Git branch, so the project has to be one.",
-        vec![
-            button("setup-git-init", "Create a repository", false)
-                .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
-                .into_any_element(),
-        ],
+        "This folder is not a Git repository. Agents work on Git branches.",
+        // The footer's button creates it.
+        Vec::new(),
     )
 }
 
@@ -1202,10 +1198,10 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
         let step = s.base_progress();
         let took = ran(s.base_at);
         // Says outright that a build runs, and that nobody asked for it: it starts with the page.
-        let first = "co:op builds its own client image now, so a sign-in and the first task do not wait for it. The first build downloads several gigabytes and can take 15 minutes or more.";
+        let first = "The first build downloads several gigabytes and can take 15 minutes or more.";
         let detail = match step {
             Some((n, of)) => format!("Building the client image: step\u{a0}{n} of\u{a0}{of}{took}. {first}"),
-            None if s.base_network => format!("Building the network filter’s images and checking that the filter works on this Mac{took}. This can take a few minutes."),
+            None if s.base_network => format!("Checking the network filter on this Mac{took}. This can take a few minutes."),
             None => format!("Building the client image{took}. {first}"),
         };
         let show = crate::controls::quiet_link("setup-show-build", "Show the build", ButtonSize::REGULAR)
@@ -1302,10 +1298,10 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
         let step = s.prepare_progress();
         let took = ran(s.prepare_at);
-        let says = "co:op builds the image agents run in and checks its network rules. The first time downloads several gigabytes.";
+        let says = "The first build downloads several gigabytes.";
         let detail = match step {
-            Some((n, of)) => format!("Sandbox: step\u{a0}{n} of\u{a0}{of}{took}. {says}"),
-            None => format!("Sandbox: starting{took}. {says}"),
+            Some((n, of)) => format!("Building the sandbox: step\u{a0}{n} of\u{a0}{of}{took}. {says}"),
+            None => format!("Building the sandbox{took}. {says}"),
         };
         let actions = vec![show.into_any_element(), stop_build(1, false, shell, cx)];
         return part(Mark::Busy, detail, actions).under(progress_bar(step));
@@ -1318,7 +1314,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     } else if s.needs_build_approval() {
         "Building approves this project’s Dockerfile and build inputs. Review them first."
     } else {
-        "co:op builds the image agents run in, then checks the project’s tools in it. The first time downloads several gigabytes and can take 15 minutes or more."
+        "The first build downloads several gigabytes and can take 15 minutes or more."
     };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
@@ -1962,7 +1958,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         })
         .child(
             button("new-project-choose", "Choose…", false)
-                .tipped("Opens the folder picker. The project’s folder is made inside the folder you choose.")
+                .tipped("Chooses the folder the project goes in")
                 .on_click(cx.listener(|this, _, _, cx| this.new_project_choose(cx))),
         );
     let idea = div()
@@ -2060,13 +2056,13 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             )
     });
     // The address is checked as it is typed, so a refused one says why before Clone is pressed.
-    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "co:op does not clone from this address", why));
+    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| div().type_sm().text_color(theme::danger()).child(why));
     let busy = form.cloning.is_some();
     let why = form.refusal(cx);
     let (verb, doing) = if clone {
-        ("Clone", "Clones the repository into the new folder with Git, then opens its setup. No hook or submodule of the repository runs.")
+        ("Clone", "Clones the repository, then opens its setup")
     } else {
-        ("Create", "Makes the folder, then opens its setup. co:op makes it a Git repository with the setup files.")
+        ("Create", "Makes the folder and a Git repository, then opens its setup")
     };
     let create = match why {
         Some(why) => HERO.idle("new-project-create", verb, why).into_any_element(),
@@ -2123,51 +2119,32 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .children(other)
         .children(failed)
         .children(stopped);
-    div()
+    let buttons = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(theme::SPACE_8))
+        .child(if busy {
+            HERO.idle("new-project-cancel", "Cancel", STOP_FIRST).into_any_element()
+        } else {
+            HERO.button("new-project-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))).into_any_element()
+        })
+        .child(create);
+    let page = div()
+        .id("new-project-page")
         .flex_1()
         .min_h_0()
+        .overflow_y_scroll()
+        .pt(px(56.))
+        .pb(px(theme::SPACE_20))
+        .px(px(theme::SPACE_28))
         .flex()
         .flex_col()
-        .child(
-            div()
-                .id("new-project-page")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .pt(px(56.))
-                .pb(px(theme::SPACE_20))
-                .px(px(theme::SPACE_28))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(body)
-                .scrolled(&shell.scroll("new-project-page")),
-        )
-        .child(
-            div()
-                .flex_none()
-                .px(px(theme::SPACE_28))
-                .py(px(theme::SPACE_16))
-                .border_t_1()
-                .border_color(theme::rule())
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(720.))
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .gap(px(theme::SPACE_8))
-                        .child(if busy {
-                            HERO.idle("new-project-cancel", "Cancel", STOP_FIRST).into_any_element()
-                        } else {
-                            HERO.button("new-project-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))).into_any_element()
-                        })
-                        .child(create),
-                ),
-        )
+        .items_center()
+        // Right under the form, not at the window's far edge.
+        .child(body.child(buttons))
+        .scrolled(&shell.scroll("new-project-page"));
+    div().flex_1().min_h_0().flex().flex_col().child(page)
 }
 
 #[cfg(test)]

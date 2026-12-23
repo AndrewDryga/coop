@@ -1018,6 +1018,7 @@ impl Shell {
                 return;
             }
             "first" => check.runtime = Runtime::Missing,
+            "no-git" => (plan.ready, plan.git_repository) = (false, false),
             "stopped" => check.runtime = Runtime::Stopped,
             // Apple Container is selected, and too old for coop.
             "apple-update" => (check.runtime, check.runtime_name) = (Runtime::Missing, "container".into()),
@@ -1182,7 +1183,7 @@ impl Shell {
             ];
             let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
-            s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
+            s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect" | "no-git");
             // The setup commit failed: Git could not sign it.
             if stage == "commit-failed" {
                 s.commit_error = Some("error: gpg failed to sign the data\nfatal: failed to write commit object".into());
@@ -1206,9 +1207,10 @@ impl Shell {
             if stage == "check-failed" {
                 (s.check, s.check_error) = (None, Some("The container runtime did not answer within 20 seconds.".into()));
             }
-            if stage == "building" {
+            if matches!(stage, "building" | "no-git") {
+                // Apple Container names no steps before its build starts.
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
-                s.base = Some(Console::canned("Build the client image", &lines));
+                s.base = Some(Console::canned("Build the client image", if stage == "no-git" { &[] } else { &lines }));
                 s.base_started = true;
                 s.base_at = std::time::Instant::now().checked_sub(Duration::from_secs(190));
             }
@@ -2477,7 +2479,7 @@ impl Shell {
         if self.new_project.as_ref().is_some_and(|f| f.cloning.is_some()) {
             return self.say("A clone is running. Stop it first.", cx);
         }
-        let hint = if clone { "Optional. The repository’s own name if left empty" } else { "Name, such as my-app" };
+        let hint = if clone { "Optional" } else { "my-app" };
         let name = cx.new(|cx| crate::input::TextInput::new(hint, cx).bare());
         let idea = cx.new(|cx| crate::input::TextInput::new("Optional. It becomes the project’s first task.", cx).area().tall().bare());
         let url = clone.then(|| cx.new(|cx| crate::input::TextInput::new("https://host/team/app.git or git@host:team/app.git", cx).bare()));

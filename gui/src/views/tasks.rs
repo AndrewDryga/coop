@@ -4229,10 +4229,13 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .map(|d| if let Some(draft) = shell.discard_asking.then(|| shell.draft_cards(cx).into_iter().find(|d| d.open)).flatten() {
                     d.child(discard_draft_card(shell, &draft, None, cx).flex_1())
                 } else {
-                    d.child(
-                        button("create-discard", "Discard draft", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_discard_create(cx))),
-                    )
+                    // Nothing written yet is no draft: the form closes with its ×.
+                    d.when(shell.task_draft(cx).has_content(), |d| {
+                        d.child(
+                            button("create-discard", "Discard draft", false)
+                                .on_click(cx.listener(|this, _, _, cx| this.ask_discard_create(cx))),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(create_button(shell, queue.is_some(), titled, cx))
                 }),
@@ -4257,7 +4260,7 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
         // A section label that opens, as `section_label`: its word in SEMIBOLD, what it holds in the line's weight.
         .child(div().font_weight(FontWeight::SEMIBOLD).child("Details"))
-        .when(!open && written == 0, |d| d.child(div().child("an agent writes them")))
+        .when(!open && written == 0, |d| d.child(div().child("written by the agent")))
         .when(!open && written > 0, |d| d.child(num(format!("{written} written"))))
         .on_click(cx.listener(|this, _, _, cx| {
             this.create_details = !this.create_details;
