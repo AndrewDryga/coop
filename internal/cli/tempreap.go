@@ -100,6 +100,8 @@ func (a *app) startTempReap() {
 func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	ctx, cancel := context.WithTimeout(context.Background(), tempReapTimeout)
 	defer cancel()
+	// Asked first: on Apple's container tool the pass ends at the mounts below, and stamps nothing.
+	_, _ = box.ReapAppleTags(ctx, rt, time.Now())
 	ambient := rt
 	if _, exists, err := config.ExistingRunfiles(cfg); err == nil && exists {
 		if pinned, err := rt.FreezeCompose(ctx); err == nil {

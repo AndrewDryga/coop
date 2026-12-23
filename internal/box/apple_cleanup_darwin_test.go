@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -136,4 +137,48 @@ echo '[{"id":"%s"}]'
 		t.Fatal(err)
 	}
 	check(tag)
+}
+
+// A killed launch's tags go a day after the sweep first saw them. A tag seen for the first time may
+// belong to a launch in progress, and any other image is not the sweep's.
+func TestReapAppleTagsRemovesOnlyOldLaunchTags(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old, fresh := "coop-apple-run:"+strings.Repeat("a", 32), "coop-apple-init:"+strings.Repeat("b", 32)
+	others := []string{"coop-vminit:" + strings.Repeat("c", 32), "coop-apple-run:mine", "team/coop-apple-run:" + strings.Repeat("d", 32), "node:26"}
+	dir := t.TempDir()
+	rt := appleCleanupFixture(t, fmt.Sprintf(`case "$1 $2" in
+ 'image list')
+  printf '['; sep=
+  while read -r tag; do printf '%%s{"configuration":{"name":"docker.io/library/%%s"},"id":"%s"}' "$sep" "$tag"; sep=,; done < %[2]s/tags
+  echo ']' ;;
+ 'image rm') echo "$3" >> %[2]s/removed; grep -vxF "$3" %[2]s/tags > %[2]s/next; mv %[2]s/next %[2]s/tags ;;
+ *) exit 2 ;;
+esac
+`, strings.Repeat("a", 64), dir))
+	list := func(tags ...string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "tags"), []byte(strings.Join(tags, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func(at time.Time, want int) {
+		t.Helper()
+		if got, err := ReapAppleTags(t.Context(), rt, at); err != nil || got != want {
+			t.Fatalf("the sweep removed %d tags, %v; want %d", got, err, want)
+		}
+	}
+	start := time.Now()
+	list(append(others, old)...)
+	sweep(start, 0)
+	sweep(start.Add(appleTagKept-time.Minute), 0)
+	list(append(others, old, fresh)...)
+	sweep(start.Add(appleTagKept), 1)
+	removed, err := os.ReadFile(filepath.Join(dir, "removed"))
+	if err != nil || string(removed) != old+"\n" {
+		t.Fatalf("removed %q, %v; want only %s", removed, err, old)
+	}
+	sweep(start.Add(2*appleTagKept), 1)
+	if left, _ := os.ReadFile(filepath.Join(dir, "tags")); string(left) != strings.Join(others, "\n")+"\n" {
+		t.Fatalf("left %q, want every other image", left)
+	}
 }
