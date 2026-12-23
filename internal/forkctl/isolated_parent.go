@@ -254,42 +254,7 @@ func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int
 	if err != nil {
 		return isolatedParent{}, err
 	}
-	flags, err := forkspace.ObserveGit(context.Background(), canonical, "ls-files", "-v", "-z")
-	if err != nil {
-		return isolatedParent{}, err
-	}
-	// `ls-files -v` tags a plain entry H, an unmerged one M, a skip-worktree one S, and writes the tag
-	// of an assume-unchanged one in lower case.
-	var flagged *parentDirtyError
-	for _, record := range bytes.Split(flags, []byte{0}) {
-		if len(record) == 0 || len(record) >= 3 && record[0] == 'H' && record[1] == ' ' {
-			continue
-		}
-		if flagged == nil {
-			flagged = &parentDirtyError{dir: canonical, nested: depth > 0}
-		}
-		if len(record) < 3 {
-			continue
-		}
-		path := string(record[2:])
-		switch tag := record[0]; {
-		case tag == 'M':
-			if !slices.Contains(flagged.conflicts, path) {
-				flagged.conflicts = append(flagged.conflicts, path)
-			}
-		case tag == 'S' || tag == 's':
-			flagged.skipped = append(flagged.skipped, path)
-			if tag == 's' {
-				flagged.assumed = append(flagged.assumed, path)
-			}
-		case tag >= 'a' && tag <= 'z':
-			flagged.assumed = append(flagged.assumed, path)
-		}
-	}
-	if flagged != nil {
-		return isolatedParent{}, flagged
-	}
-	index, err := forkspace.ObserveGit(context.Background(), canonical, "ls-files", "--stage", "-z")
+	index, err := isolatedIndex(canonical, depth > 0)
 	if err != nil {
 		return isolatedParent{}, err
 	}
@@ -337,12 +302,63 @@ func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int
 	if err != nil || endTarget != target {
 		return isolatedParent{}, errors.Join(errors.New("parent target changed while capturing isolated land"), err)
 	}
-	endIndex, err := forkspace.ObserveGit(context.Background(), canonical, "ls-files", "--stage", "-z")
+	endIndex, err := isolatedIndex(canonical, depth > 0)
 	if err != nil || !bytes.Equal(index, endIndex) {
 		return isolatedParent{}, errors.Join(errors.New("parent index changed while capturing isolated land"), err)
 	}
 	sum := sha256.Sum256(index)
 	return isolatedParent{canonical, metadata, target, head, tree, fmt.Sprintf("%x", sum), fmt.Sprintf("%x", content.Sum(nil))}, nil
+}
+
+// Read flags and staged objects together, both before and after checking the
+// working files. A change to skip-worktree or assume-unchanged alone leaves
+// the staged object IDs unchanged. Retain the original --stage byte format
+// for comparisons with commits and existing publication journals.
+func isolatedIndex(repo string, nested bool) ([]byte, error) {
+	tagged, err := forkspace.ObserveGit(context.Background(), repo, "ls-files", "-v", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var flagged *parentDirtyError
+	index := tagged[:0]
+	for len(tagged) > 0 {
+		record, rest, ok := bytes.Cut(tagged, []byte{0})
+		if !ok || len(record) < 3 || record[1] != ' ' {
+			return nil, errors.New("invalid tagged Git index entry")
+		}
+		tagged = rest
+		if record[0] == 'H' {
+			index = append(index, record[2:]...)
+			index = append(index, 0)
+			continue
+		}
+		if flagged == nil {
+			flagged = &parentDirtyError{dir: repo, nested: nested}
+		}
+		// Only the first tab separates the stage from the path.
+		_, name, ok := bytes.Cut(record, []byte{'\t'})
+		if !ok || len(name) == 0 {
+			return nil, errors.New("missing path in tagged Git index entry")
+		}
+		path := string(name)
+		switch tag := record[0]; {
+		case tag == 'M':
+			if !slices.Contains(flagged.conflicts, path) {
+				flagged.conflicts = append(flagged.conflicts, path)
+			}
+		case tag == 'S' || tag == 's':
+			flagged.skipped = append(flagged.skipped, path)
+			if tag == 's' {
+				flagged.assumed = append(flagged.assumed, path)
+			}
+		case tag >= 'a' && tag <= 'z':
+			flagged.assumed = append(flagged.assumed, path)
+		}
+	}
+	if flagged != nil {
+		return nil, flagged
+	}
+	return index, nil
 }
 
 func verifyIsolatedTracked(repo string, root *os.Root, entry isolatedTreeEntry, depth int, remaining *int, contentState hash.Hash) error {

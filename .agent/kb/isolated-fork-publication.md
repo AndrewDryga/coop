@@ -3,7 +3,7 @@ name: isolated-fork-publication
 description: optional independent execution, exact private review, semantic parent preconditions and durable forward-only publication
 subsystem: forkspace
 sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 `--isolated` is opt-in; ordinary shared-write behavior stays trusted collaboration. Host-private
@@ -88,7 +88,12 @@ text, since the dispatcher draws only the block.
 Custom tools run at the captured base comparison while COOP_FORK_PATH points to a separate exact
 published tree, preserving HEAD...COOP_REVIEW_REF without handing over the model workspace.
 
+Before and after comparing tracked bytes, read flags and stage entries together with
+`git ls-files -v --stage -z`. Hash the stage bytes without the tag so old journals still
+match. A change to skip-worktree alone leaves the staged object ID unchanged.
+
 ## Changelog
+- 2026-12-23 — Recheck index flags on both sides of the parent read. Kept the journal digest stable.
 - 2026-11-27 — the launch scan (`checkIsolatedControlSource`, internal/box/isolated_launch.go) got
   the same second look as `ValidateIndependentGit` below. A box that starts on an isolated fork
   while another box commits there met a two-name object, or an entry Git had removed since it was

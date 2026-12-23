@@ -217,3 +217,46 @@ func TestIsolatedMergeOverUncommittedChangesExitsThree(t *testing.T) {
 		t.Fatalf("the merge exits %d (%v), want %d", code, err, ExitCheckoutChanged)
 	}
 }
+
+func TestIsolatedIndexBindsFlagsWithoutChangingTheJournal(t *testing.T) {
+	repo := initRepo(t)
+	const name = "name\twith space"
+	writeTaskFile(t, filepath.Join(repo, name), "unchanged\n")
+	git(t, repo, "add", "--", name)
+	git(t, repo, "commit", "-qm", "add file")
+	stage := func() string {
+		t.Helper()
+		out, err := forkspace.ObserveGit(t.Context(), repo, "ls-files", "--stage", "-z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := stage()
+	index, err := isolatedIndex(repo, false)
+	if err != nil || string(index) != before {
+		t.Fatalf("journal index changed: %q %v", index, err)
+	}
+	for _, flag := range []string{"skip-worktree", "assume-unchanged"} {
+		git(t, repo, "update-index", "--"+flag, "--", name)
+		if stage() != before {
+			t.Fatal("the staged content changed")
+		}
+		_, err := isolatedIndex(repo, false)
+		var dirty *parentDirtyError
+		if !errors.As(err, &dirty) {
+			t.Fatalf("flag %s: %v", flag, err)
+		}
+		paths := dirty.skipped
+		if flag == "assume-unchanged" {
+			paths = dirty.assumed
+		}
+		if len(paths) != 1 || paths[0] != name {
+			t.Fatalf("%s paths = %q", flag, paths)
+		}
+		git(t, repo, "update-index", "--no-"+flag, "--", name)
+	}
+	if index, err := isolatedIndex(repo, false); err != nil || string(index) != before {
+		t.Fatalf("cleared flags: %q %v", index, err)
+	}
+}
