@@ -49,6 +49,10 @@ type approveReviewJSON struct {
 	// then because the project file chose the server, and the offer of the one key the SSH agent holds
 	// now. coop approve --digest <digest> --host-keys reads the keys. The digest covers these hosts.
 	SSHAfterYes []approveSSHAfterYesJSON `json:"ssh_after_yes,omitempty"`
+	// HostFiles is the changes boxes propose to files that run on this computer, such as Claude
+	// Code's settings and hooks. It is a review of its own: no part of Pending, NeedsTerminal or
+	// Digest, and answered by its own digest (host_files_approve.go).
+	HostFiles *approveHostFilesJSON `json:"host_files,omitempty"`
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: a path JSON
 	// cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
@@ -513,6 +517,11 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 			doc.ServicesMissingFiles = netMissingServiceFiles(box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		}
 	}
+	hostFiles, err := box.ReviewHostFiles(repo)
+	if err != nil {
+		return 1, err
+	}
+	doc.HostFiles = hostFilesDocument(hostFiles)
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return 1, err

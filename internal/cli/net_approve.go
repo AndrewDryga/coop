@@ -22,13 +22,14 @@ import (
 )
 
 const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes " +
-	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...]]"
+	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...] | " +
+	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no]"
 
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (
 	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
-		"--trust-host-keys", "--trust-changed-key", "--use-agent-key"}
-	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key"}
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no"}
+	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag}
 )
 
 // cmdApprove is the ONE verb that turns a repository's request into host
@@ -40,8 +41,8 @@ var (
 // A review that reads box.ssh host keys after the yes takes one more: --digest
 // <digest> --host-keys reads them, and --yes saves them by their own digest.
 func (a *app) cmdApprove(args []string) (int, error) {
-	var caseExposure, asJSON, yes, hostKeys bool
-	var digest, hostKeysDigest *string
+	var caseExposure, asJSON, yes, no, hostKeys bool
+	var digest, hostKeysDigest, hostFilesDigest *string
 	var ssh approveSSHFlags
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -50,10 +51,13 @@ func (a *app) cmdApprove(args []string) (int, error) {
 				return 2, ui.MissingOptionValue(name, "coop approve", approveUsage)
 			}
 			switch name {
-			case "--digest", "--host-keys-digest":
+			case "--digest", "--host-keys-digest", hostFilesDigestFlag:
 				target := &digest
-				if name == "--host-keys-digest" {
+				switch name {
+				case "--host-keys-digest":
 					target = &hostKeysDigest
+				case hostFilesDigestFlag:
+					target = &hostFilesDigest
 				}
 				if *target != nil {
 					return 2, ui.RepeatedOption(name, "coop approve")
@@ -79,6 +83,8 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			flag = &asJSON
 		case "--yes":
 			flag = &yes
+		case "--no":
+			flag = &no
 		case "--host-keys":
 			flag = &hostKeys
 		case "--trust-host-keys":
@@ -93,6 +99,23 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	}
 	answered := hostKeysDigest != nil || ssh.trust || len(ssh.trustChanged) != 0 || len(ssh.useAgentKey) != 0
 	switch {
+	case hostFilesDigest != nil:
+		// The host files review is answered on its own, by its own digest.
+		for i, given := range []bool{asJSON, digest != nil, hostKeys, caseExposure} {
+			if given {
+				return 2, ui.ConflictingOptions(hostFilesDigestFlag, []string{"--json", "--digest", "--host-keys", "--case-exposure"}[i], "coop approve")
+			}
+		}
+		switch {
+		case answered:
+			return 2, ui.ConflictingOptions(hostFilesDigestFlag, approveAnswerFlag(hostKeysDigest, ssh), "coop approve")
+		case yes && no:
+			return 2, ui.ConflictingOptions("--yes", "--no", "coop approve")
+		case !yes && !no:
+			return 2, ui.OptionNeedsAnother(hostFilesDigestFlag, "--yes", "coop approve")
+		}
+	case no:
+		return 2, ui.OptionNeedsAnother("--no", hostFilesDigestFlag, "coop approve")
 	case asJSON && yes:
 		return 2, ui.ConflictingOptions("--json", "--yes", "coop approve")
 	case asJSON && digest != nil:
@@ -113,7 +136,7 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	if hostKeysDigest != nil {
 		ssh.hostKeysDigest = *hostKeysDigest
 	}
-	if !asJSON && !yes && !hostKeys && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
+	if !asJSON && !yes && !no && !hostKeys && (!ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr)) {
 		return a.approveWithoutTerminal(caseExposure)
 	}
 	repo, err := netApprovalProject(a.cfg.RepoOverride)
@@ -127,6 +150,9 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	defer stopSignals()
 	if hostKeys {
 		return a.approveHostKeys(ctx, repo, caseExposure, *digest)
+	}
+	if hostFilesDigest != nil {
+		return answerHostFiles(ctx, repo, *hostFilesDigest, yes)
 	}
 	if yes {
 		return a.approveWithDigest(ctx, repo, caseExposure, *digest, ssh)
@@ -162,11 +188,12 @@ func approveAnswerFlag(hostKeysDigest *string, ssh approveSSHFlags) string {
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
 	usesCode, usesErr := approveUses(ctx, os.Stderr, repo, confirm)
 	mcpCode, mcpErr := approveProjectMCP(os.Stderr, repo, a.cfg, confirm)
+	filesCode, filesErr := approveHostFiles(ctx, os.Stderr, repo, confirm)
 	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
 	if err != nil || code != 0 {
-		return code, errors.Join(err, usesErr, mcpErr)
+		return code, errors.Join(err, usesErr, mcpErr, filesErr)
 	}
-	return max(usesCode, mcpCode), errors.Join(usesErr, mcpErr)
+	return max(usesCode, mcpCode, filesCode), errors.Join(usesErr, mcpErr, filesErr)
 }
 
 func (a *app) approveProjectAccess(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
@@ -256,6 +283,12 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 		return 1, err
 	}
 	if needed || len(pending) != 0 || len(dependencies.pending()) != 0 {
+		return 1, refused
+	}
+	// A proposed host file a yes could apply is a question too.
+	if hostFiles, err := box.ReviewHostFiles(repo); err != nil {
+		return 1, err
+	} else if len(hostFiles.Applicable()) != 0 {
 		return 1, refused
 	}
 	if dependencies.usesErr != nil {

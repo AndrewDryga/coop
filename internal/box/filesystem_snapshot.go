@@ -53,29 +53,60 @@ func protectedPathsOf(policy fsfilter.Policy) []string {
 	return sortedKeys(wanted)
 }
 
+// protectionDigestVersion names what digest covers. A change of it makes every kept service start
+// again once, with the rules of the co:op that reuses it.
+const protectionDigestVersion = 2
+
 func (s *filesystemSnapshot) digest() (string, error) {
 	type object struct {
 		Path     string
 		Dev, Ino uint64
 		Mode     fs.FileMode
 	}
-	// Git metadata is left out. The digest decides whether a kept service still has this launch's
-	// protection, and Git on the host replaces .git/config on every saved setting (a new branch's
-	// upstream, a remote) and adds a folder for every worktree; a database would restart each time.
-	// The service's own rules still cover those paths, which are denied by path, not by identity.
+	// The digest decides whether a kept service still has this launch's protection. The paths the
+	// host runs things from, Git's own folder and Claude Code's settings and hooks, count by their
+	// names and rules and not by which file is behind a name: Git replaces .git/config on every
+	// saved setting and an editor replaces settings.json on every save, and a database must not
+	// restart each time. The service's rules deny those paths by name. A new name, such as a
+	// script the settings name for the first time, is a rule a kept service lacks, so it restarts.
+	//
+	// What lies in a frozen folder is covered by the folder's rule and left out, so a new hook
+	// file changes nothing.
 	policy := s.policy
+	var host, frozen []fsfilter.Entry
+	policy.Entries = slices.DeleteFunc(slices.Clone(policy.Entries), func(entry fsfilter.Entry) bool {
+		if !gitMetadataEntry(entry) && (entry.Flags&fsfilter.Secret != 0 || !s.hostFiles[s.objects[entry.Path].id]) {
+			return false
+		}
+		host = append(host, entry)
+		if entry.Flags&fsfilter.Frozen != 0 {
+			frozen = append(frozen, entry)
+		}
+		return true
+	})
+	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool {
+		return slices.ContainsFunc(frozen, func(folder fsfilter.Entry) bool { return strings.HasPrefix(entry.Path, folder.Path+"/") })
+	})
+	// A name that is reserved and one that exists under the same rule are one rule to a service.
+	host = append(host, policy.Reserved...)
+	// Agents and editors add and remove linked worktrees all day, and each has its own names under
+	// .git/worktrees. A database must not restart for every one, so those names are left out: a
+	// kept service has no rule for the commondir of a worktree made after it was admitted.
+	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool { return strings.HasPrefix(entry.Path, ".git/worktrees/") })
+	slices.SortStableFunc(host, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	policy.Reserved = nil
-	policy.Entries = slices.DeleteFunc(slices.Clone(policy.Entries), gitMetadataEntry)
 	var objects []object
 	for _, name := range protectedPathsOf(policy) {
 		value := s.objects[name]
 		objects = append(objects, object{name, value.id.dev, value.id.ino, value.mode})
 	}
 	data, err := json.Marshal(struct {
+		Version int
 		Root    string
 		Policy  fsfilter.Policy
 		Objects []object
-	}{s.root, policy, objects})
+		Host    []fsfilter.Entry
+	}{protectionDigestVersion, s.root, policy, objects, host})
 	if err != nil {
 		return "", err
 	}
@@ -96,6 +127,14 @@ type filesystemSnapshot struct {
 	objects   map[string]filesystemObject
 	protected map[fileIdentity]uint32
 	origins   rememberedHidden
+	// hostFiles are the objects Claude Code protection labelled (claudeHostFiles), under any name,
+	// claudePaths the names it labelled them by, and claudeUnread the settings commands it could
+	// not read. claude is set when that protection applies to
+	// this root at all, so also when every protected path is absent.
+	hostFiles    map[fileIdentity]bool
+	claudePaths  []string
+	claudeUnread []string
+	claude       bool
 }
 
 // Count a hidden directory once, as the mount backend does, while including
@@ -167,7 +206,13 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 			s.policy.Entries = append(s.policy.Entries, fsfilter.Entry{Path: rel, Flags: f})
 		}
 	}
-	_, s.policy.Reserved = gitMetadata(inventory)
+	_, s.policy.Reserved = hostMetadata(root, inventory, profile)
+	claude := claudeHostFiles(root, inventory, profile)
+	s.hostFiles, s.claude, s.claudeUnread = map[fileIdentity]bool{}, claude.applies, claude.unread
+	for rel := range claude.flags {
+		s.hostFiles[s.objects[rel].id] = true
+	}
+	s.claudePaths = slices.Sorted(maps.Keys(claude.flags))
 	slices.SortFunc(s.policy.Entries, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	slices.Sort(s.policy.Grants)
 	if _, err := s.policy.Compile(1); err != nil {
@@ -182,7 +227,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
-	gitFlags, _ := gitMetadata(inventory)
+	gitFlags, _ := hostMetadata(root, inventory, profile)
 	for _, rel := range inventory.paths {
 		object := inventory.objects[rel]
 		id := object.id
@@ -390,8 +435,9 @@ func (s *filesystemSnapshot) revalidate() error {
 			return errors.New("protected filesystem paths changed during admission; retry the launch")
 		}
 	}
-	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve.
-	if _, reserved := gitMetadata(inventory); !slices.Equal(reserved, s.policy.Reserved) {
+	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve, and
+	// so does a .claude folder made or removed since.
+	if _, reserved := hostMetadata(s.root, inventory, s.policy.Profile); !slices.Equal(reserved, s.policy.Reserved) {
 		return errors.New("protected filesystem paths changed during admission; retry the launch")
 	}
 	// Another admission can remember a newly classified inode while this walk

@@ -3093,6 +3093,71 @@ pub fn run_task(w: &mut World, project: &str, id: &str, target: &str) {
 /// What `coop approve --json` would print for a project's waiting request, or for its offer to
 /// add the rules its services lack.
 pub fn approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
+    let mut doc = access_approval_json(w, project);
+    // The files a box proposes are a review of their own beside whatever else waits.
+    if !w.project(project)?.host_files.is_empty() {
+        let doc = doc.get_or_insert_with(|| serde_json::json!({"version": 2, "project": project, "pending": false}));
+        doc["host_files"] = host_files_json();
+    }
+    doc
+}
+
+/// What `coop approve --json` lists under `host_files`: a changed settings file, a new hook, and
+/// a change coop refuses because it cannot show it whole.
+pub fn host_files_json() -> serde_json::Value {
+    use serde_json::json;
+    let origin = "claude box 9bd0430a27d4f3e9, task add-a-format-hook, started 2026-12-22 10:04";
+    json!({"digest": "4012aa576aa1ef14708bf02743294c1af73bf2aabeada64267820c6b4751718b", "changes": [
+        {"path": ".claude/hooks/format.sh", "path_display": ".claude/hooks/format.sh", "operation": "create",
+         "trigger": "Claude Code runs it when a hook in this project's settings names it.",
+         "box": "9bd0430a27d4f3e9", "origin": origin, "box_running": true,
+         "candidate_sha256": "a17fcf0a2f50e2d495e4f90ce263410edc183add6c62699a2facbccf60410f74", "mode": "0755",
+         "diff": [{"kind": "add", "text": "#!/bin/sh"}, {"kind": "add", "text": "exec npx --no-install prettier --write \"$CLAUDE_PROJECT_DIR/src\""}]},
+        {"path": ".claude/hooks/icons.bin", "path_display": ".claude/hooks/icons.bin", "operation": "create",
+         "trigger": "Claude Code runs it when a hook in this project's settings names it.",
+         "box": "9bd0430a27d4f3e9", "origin": origin, "box_running": true,
+         "candidate_sha256": "45eb54f6f9cb3bd0beb2ef0e0b5c5691c8ead2a8ed67717f9b95342b29797f1f", "mode": "0755",
+         "refused": "the file is not text, so its change cannot be shown",
+         "candidate_folder": "~/.local/state/coop/host-files/5f0c/boxes/9bd0430a27d4f3e9/files"},
+        {"path": ".claude/settings.json", "path_display": ".claude/settings.json", "operation": "modify",
+         "trigger": "Claude Code runs its hooks when a session starts or uses a tool in this project.",
+         "box": "9bd0430a27d4f3e9", "origin": origin, "box_running": true,
+         "base_sha256": "78397c0e5c767371c9c3eae5bf69007fe051d515df6267302285cb24460ca477",
+         "candidate_sha256": "a97505fea589f2f2d3019a57004e6c9cc92e683de378250d1f733eb564fcc1c4", "base_mode": "0644", "mode": "0644",
+         "names": ["tools/lint.sh"],
+         "diff": [
+            {"kind": "context", "text": "{"},
+            {"kind": "context", "text": "  \"hooks\": {"},
+            {"kind": "remove", "text": "    \"PostToolUse\": []"},
+            {"kind": "add", "text": "    \"PostToolUse\": [{\"matcher\": \"Edit|Write\", \"hooks\": ["},
+            {"kind": "add", "text": "      {\"type\": \"command\", \"command\": \".claude/hooks/format.sh\"},"},
+            {"kind": "add", "text": "      {\"type\": \"command\", \"command\": \"bash tools/lint.sh\"}"},
+            {"kind": "add", "text": "    ]}]"},
+            {"kind": "context", "text": "  },"},
+            {"kind": "gap"},
+            {"kind": "context", "text": "  \"permissions\": {\"allow\": [\"Bash(make check:*)\"]}"},
+            {"kind": "context", "text": "}"},
+         ]},
+    ]})
+}
+
+/// A box proposes changes to the files Claude Code runs on this computer: they wait in Needs you
+/// and on the Network page, and open in the approval panel.
+pub fn host_files(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    p.host_files = vec![".claude/hooks/format.sh".into(), ".claude/hooks/icons.bin".into(), ".claude/settings.json".into()];
+    approval_needs(w);
+}
+
+/// The person answered the proposed files: none waits any more.
+pub fn host_files_answered(w: &mut World, project: &str) {
+    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+    p.host_files.clear();
+    approval_needs(w);
+}
+
+/// The access part of the review: the network request, the dependencies and the MCP servers.
+fn access_approval_json(w: &World, project: &str) -> Option<serde_json::Value> {
     let mut doc = network_approval_json(w, project);
     let unapproved = &w.project(project)?.unapproved;
     if unapproved.is_empty() || doc.as_ref().is_some_and(|d| d.get("service_rules").is_some()) {
@@ -3380,7 +3445,9 @@ fn approval_needs(w: &mut World) {
     let names: Vec<&str> = w.projects.iter().map(|p| p.name.as_str()).collect();
     let mut needs: Vec<Need> = w.needs.drain(..).filter(|n| !(n.kind == NeedKind::Approval && names.contains(&n.project.as_str()))).collect();
     for p in &w.projects {
-        let Some((ask, network)) = p.network_ask() else { continue };
+        let asked = p.network_ask();
+        needs.extend(p.host_files_need(asked.as_ref().map(|(ask, _)| ask.headline.as_str())));
+        let Some((ask, network)) = asked else { continue };
         let attention = p.policy.as_ref().filter(|_| network).map(|pol| pol.attention.as_str()).unwrap_or_default();
         let (title, detail) = if !attention.is_empty() {
             attention.split_once(". ").unwrap_or((attention, &ask.reason))
@@ -3511,6 +3578,21 @@ fn approval_needs_follow_each_projects_waiting_request() {
     assert_eq!(approvals(&w), waiting(&w));
     let ledger = w.needs.iter().find(|n| n.kind == NeedKind::Approval && n.project == "ledger").unwrap();
     assert_eq!((ledger.title.as_str(), ledger.detail.as_str()), ("New runs need your approval", "Network rules changed since your last approval."));
+    // Files a box proposes to change get a row of their own beside the project's other review,
+    // and the only row where nothing else waits. Their answer takes that row away alone.
+    let file_rows = |w: &World, project: &str| w.needs.iter().filter(|n| n.kind == NeedKind::Approval && n.project == project).map(|n| n.title.clone()).collect::<Vec<_>>();
+    host_files(&mut w, "ledger");
+    assert_eq!(file_rows(&w, "ledger"), [crate::model::HOST_FILES_WAIT, "New runs need your approval"]);
+    assert!(approval_json(&w, "ledger").is_some_and(|d| d["pending"] == true && d["host_files"]["changes"].as_array().map(Vec::len) == Some(3)));
+    host_files_answered(&mut w, "ledger");
+    assert_eq!(file_rows(&w, "ledger"), ["New runs need your approval"]);
+    assert!(approval_json(&w, "ledger").is_some_and(|d| d.get("host_files").is_none()));
+    let quiet = w.projects.iter().find(|p| p.network_ask().is_none()).unwrap().name.clone();
+    host_files(&mut w, &quiet);
+    assert_eq!(file_rows(&w, &quiet), [crate::model::HOST_FILES_WAIT]);
+    assert!(approval_json(&w, &quiet).is_some_and(|d| d["pending"] == false && d.get("digest").is_none() && d["host_files"]["digest"].is_string()));
+    host_files_answered(&mut w, &quiet);
+    assert_eq!(approvals(&w), waiting(&w));
     // A project with nothing waiting gets its row once its MCP servers and dependencies wait.
     let calm = w.projects.iter().find(|p| p.network_ask().is_none()).unwrap().name.clone();
     unapproved(&mut w, &calm);

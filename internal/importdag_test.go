@@ -45,7 +45,7 @@ var allowedEdges = map[string][]string{
 	"agent":                 {"config", "egress", "mcp", "prose", "safefile"},
 	"applevm":               {"fsimage", "runtime"},
 	"applevm/init":          nil,
-	"box":                   {"agent", "applevm", "config", "consult", "egress", "forkspace", "fsfilter", "fsidentity", "fsimage", "gatewayimage", "mcp", "networkgateway", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "randid", "runtime", "safefile", "scaffold", "secretname", "secretscan", "shadowpath", "sshagent", "systemdbus", "taskchannel", "ui", "workerproto"},
+	"box":                   {"agent", "applevm", "config", "consult", "egress", "forkspace", "fsfilter", "fsidentity", "fsimage", "gatewayimage", "hostsurface", "mcp", "networkgateway", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "randid", "runtime", "safefile", "scaffold", "secretname", "secretscan", "shadowpath", "sshagent", "systemdbus", "taskchannel", "ui", "workerproto"},
 	"box/supervisor":        nil,
 	"cli":                   {"acpctl", "acpproxy", "agent", "box", "config", "contextc", "egress", "eval", "fleet", "forkctl", "forkspace", "gitdiff", "hostsurface", "ladder", "loop", "loopcfg", "mcp", "networkreport", "networkstate", "networkview", "preset", "processidentity", "project", "prose", "randid", "runtime", "scaffold", "secretscan", "session", "sessionsvc", "sshagent", "taskmcp", "tasks", "ui", "workerconnector", "workerproto"},
 	"fleet":                 {"agent", "workerproto"},

@@ -176,6 +176,8 @@ Not restored:
 
 The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box's next start.
+A kept service is not started again when you add a linked worktree, so it has no rule for that
+worktree's `commondir` until it is next replaced.
 
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
@@ -205,6 +207,154 @@ What co:op's Git commands do depends on where the repository keeps its Git data:
 
 co:op runs these checks before each of its Git commands, so an agent that is still running can
 change a pointer between two commands.
+
+## Files Claude Code runs on the host
+
+Claude Code runs the hooks a project's own settings name, with no question, when you open a session
+in the checkout on the host. Under [eBPF protection](secrets.md#how-hiding-works), in a checkout
+that is not a fork, the box reads these files and cannot change them:
+
+| Path | In the box |
+|---|---|
+| `.claude/settings.json` and `.claude/settings.local.json` | read-only, and cannot be created |
+| `.claude/hooks/`, with everything in it | read-only; nothing is added, removed or renamed. It cannot be created |
+| each script in the project that a command in those two settings files names | read-only, and cannot be created when it does not exist |
+| `.mcp.json` in the project's top folder | read-only, and cannot be created |
+| each program or script in the project that a server in `.mcp.json` runs | read-only, and cannot be created when it does not exist |
+| the `.claude` folder itself | cannot be renamed or replaced. When it does not exist the box can make it, as a folder only, and remove it while it is empty |
+
+The rest of `.claude` stays writable: `.claude/worktrees`, `.claude/skills`, `.claude/agents` and
+`.claude/commands`. A write to a protected file fails with `Permission denied`.
+
+A script that a hook names is read-only wherever it is in the project: with
+`"command": "bash tools/check.sh"` in the settings, the box cannot edit `tools/check.sh`. The files
+beside it stay writable.
+
+co:op finds the scripts when the box starts. It reads the `command` of each hook, and
+`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` and `otelHeadersHelper`. In `.mcp.json` it
+reads each server's `command` with its `args` as one command. In each command it
+reads every part between `&&`, `||`, `;`, `|` and line breaks, and takes the paths in the project
+that the part runs:
+
+| Command | Read-only script |
+|---|---|
+| `.claude/hooks/gate.sh`, `./tools/check.sh --fast`, `"$CLAUDE_PROJECT_DIR"/tools/check.sh` | the first word |
+| `bash tools/check.sh`, `python3 -u tools/check.py`, `bash -c 'tools/check.sh'` | the script after an interpreter and its options |
+| `node --require ./a.js tools/b.js` | `a.js` and `tools/b.js` |
+| `cd tools && ./check.sh` | `tools/check.sh` |
+| `CI=1 exec ./tools/check.sh`, `env A=b ./tools/check.sh`, `source tools/env.sh` | the script after the variables and the wrapper word |
+| `npx tsx tools/check.ts`, `uv run tools/check.py` | the script a runner starts |
+
+When a protected name is a link to a file or folder in the project, the link and what it leads to
+are both read-only. A script that does not exist yet cannot be made by the box. When its folder is
+missing too, the box can make the folders and not the script.
+
+A command co:op cannot read to the end, such as one with `eval`, `xargs`, a variable in a path, a
+tool run through `npx` or more than 4096 characters, protects the scripts read so far. The launch prints the command:
+
+```text
+Claude settings command not read, its scripts stay writable: eval "$HOOK"
+```
+
+### Changing one of these files from a box
+
+Each box has a folder at `/coop/host-files/` with a copy of every protected file at the same path,
+such as `/coop/host-files/.claude/settings.json`. The agent changes the copy, adds a new hook under
+`/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. Nothing changes in the
+checkout until you answer the review, in the desktop app or with `coop approve` on the host. In a
+terminal it reads:
+
+```text
+Files that run on this computer
+  modify  .claude/settings.json
+    runs      Claude Code runs its hooks when a session starts or uses a tool in this project.
+    from      claude box 9bd0430a27d4f3e9, started 2026-12-22 10:04
+    sha256    13841f3b5f2f -> a97505fea589
+    mode      0644
+      - {}
+      + {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"make check"}]}]}}
+
+Apply these file changes to this project? [y/N]
+```
+
+The review is in the desktop app and in `coop approve`. The app lists the changes in its approval
+panel under "Files that run on this computer", with their own two buttons. This question is separate
+from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
+the proposal changes.
+
+A task that must change one of these files, such as a hook script, goes the same way: the agent
+writes the new version under `/coop/host-files/` and says so in its report. A commit made in the
+box cannot include the file, so in `coop loop` the task's commit comes without that change. Apply
+the change in the app or with `coop approve`, then commit the file on the host.
+
+The review shows every line that changes, with three unchanged lines around each place. co:op lists
+a change with the reason and leaves it out of the yes when it cannot show it whole or cannot apply
+it:
+
+| Row | When |
+|---|---|
+| `refused` | the proposed file is a link, is not a regular file, is larger than 1 MiB, is not text, has more than 1000 lines or a changed line longer than 4096 bytes, is a file hidden from boxes, or holds a character a line cannot show as it is, such as one that reverses the direction of the text or draws as nothing |
+| `conflict` | the file changed in the checkout after the box started, two proposals hold different versions of it (also under names that differ only in upper and lower case), or `.claude` is a link on the host, which co:op does not write through |
+
+The other files of the review are still applied. A refused or conflicting change is shown once, with
+the folder that holds the proposal. Files in the folder that are not protected are ignored.
+
+A yes applies all of its files or none. co:op first saves the current version of each file in its
+own state. When a write fails part-way, it puts back each file it had written and prints the state
+of every path: `restored` for a file put back and `unchanged` for one it had not written. If putting
+a file back fails too, the `not restored` row names the file and the saved previous version.
+
+A copy the box has not changed follows the file in the checkout: when you edit
+`.claude/settings.json` on the host while a box runs, the box's copy is replaced the next time
+`coop approve` or a launch reads the proposals.
+
+To discard a proposal, answer no. A running box keeps its copy, and the agent can propose again.
+When the box has ended, co:op moves the proposal to a `kept` folder in its own state, prints the
+path, and removes it 30 days later:
+
+```text
+Files not applied.
+  kept  /Users/you/.local/state/coop/host-files/5f0c.../kept/9bd0430a27d4f3e9-20261222T101502/files
+```
+
+A `names` row lists a script that the proposed settings or `.mcp.json` run and that the running
+boxes can still write. Read that script before you say yes; boxes started after the yes cannot
+write it. A `not read` row is a command in the proposed file that co:op could not read to the end.
+
+In a terminal each long line of a change is cut at the terminal's width, and every piece starts
+with the line's own `+` or `-`. A character a line cannot show as it is, in a file already in the
+checkout, is printed as its code, such as `\u202E`.
+
+### What this does not cover
+
+- A fork's checkout. Read a fork's changes to these files in its diff before you merge it.
+- Mount protection. There the box can write all of these paths.
+- Files a protected script runs in turn. `tools/check.sh` is read-only when a hook names it; a
+  `Makefile` that it calls is ordinary source the box can change, like every file you build or run.
+  The same one level holds for `.mcp.json`: the program or script a server runs is read-only, and
+  what that script runs is not.
+- A command that runs a tool by name through `npx`, `bunx` or `pnpx`, or a package script through
+  `bun run` or `uv run`. The tool comes from a folder in the project that the box can write, such
+  as `node_modules/.bin`, so co:op cannot name the file. It lists the command as not read.
+- A box that was already running when you applied a change. It keeps the rules it started with
+  until it restarts, so it can still write a script the applied settings name for the first time.
+  The review's `names` row says which script.
+- A command co:op cannot read to the end, a program on `PATH` and a path outside the project. A
+  settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
+  files are protected all the same.
+- A `.claude` folder below the project's top folder, and Claude Code's settings in your home folder,
+  which a box never sees.
+- A link that leads out of the project: the link is read-only and its target is outside the box.
+  When `.claude` itself is a link, each proposed change is listed as a conflict that says so, and
+  you copy the change from the proposal folder by hand.
+- A kept service started before the settings named a new script. co:op starts it again at the
+  next launch.
+
+In the box, Git cannot rewrite a protected file that is tracked. `git checkout <branch>` across a
+commit that changes `.claude/settings.json` prints `unable to unlink old '.claude/settings.json':
+Permission denied`, switches the branch and leaves the file as it was, so `git status` shows it as
+modified. `git checkout -f <first branch>` prints the same error and leaves a clean tree. Make such
+a switch, merge or rebase on the host.
 
 ## Toolchain: .tool-versions
 

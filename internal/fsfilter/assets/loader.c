@@ -31,6 +31,7 @@
 #define ROOT 8
 #define GRANTED 16
 #define FROZEN 32
+#define FOLDER 64
 struct path_key { uint64_t a, b; uint32_t root, reserved; };
 struct object_key { uint64_t ino; uint32_t dev, reserved; };
 struct label { uint32_t flags, root; };
@@ -195,7 +196,7 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
     for (uint32_t i = 0; i < header[1]; i++) {
         struct path_key key; uint32_t flags;
         if (read_exact(in, &key, sizeof(key)) || read_exact(in, &flags, sizeof(flags))) return -1;
-        if (!flags || flags & ~(SECRET|READONLY|CUSTODY|FROZEN) || !key.root || key.root > header[0] || key.reserved) { errno = EINVAL; return -1; }
+        if (!flags || flags & ~(SECRET|READONLY|CUSTODY|FROZEN|FOLDER) || !key.root || key.root > header[0] || key.reserved) { errno = EINVAL; return -1; }
         if (bpf_map_update_elem(paths, &key, &flags, BPF_NOEXIST)) return -1;
     }
     for (uint32_t i = 0; i < header[2]; i++) {

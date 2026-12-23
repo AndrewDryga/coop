@@ -971,7 +971,7 @@ const TASK_STEPS: &[&str] = &[
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
-    "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing",
+    "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
     "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
@@ -2713,6 +2713,17 @@ fn main() {
                             ("approval-mcp", project) => {
                                 shell.demo.update(|w| demo::unapproved(w, project));
                                 shell.open_approval(project, cx);
+                            }
+                            // "host-files=<project>": a box proposes changes to the files Claude Code
+                            // runs on this computer; they wait in Needs you and on the Network page.
+                            ("host-files", project) => shell.demo.update(|w| demo::host_files(w, project)),
+                            // "approval-host-files=<project>[+<y>]": the same, open in the panel,
+                            // scrolled down by <y> points.
+                            ("approval-host-files", at) => {
+                                let (project, y) = at.split_once('+').unwrap_or((at, "0"));
+                                shell.demo.update(|w| demo::host_files(w, project));
+                                shell.open_approval(project, cx);
+                                shell.scroll("approval-body").handle.set_offset(gpui::point(gpui::px(0.), gpui::px(-y.parse::<f32>().unwrap_or(0.))));
                             }
                             // "approval-fork=<project>:<fork>": a fork's own request, as its
                             // refused box's Review access button opens it.

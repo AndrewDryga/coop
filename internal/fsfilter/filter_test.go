@@ -104,7 +104,7 @@ func TestSetattrPassesBlindOnlyWhenItGrantsNothing(t *testing.T) {
 // no target string to read.
 func TestSymlinkPassesBlindOnlyToASecretTarget(t *testing.T) {
 	source := guardSource(t)
-	if hook := guardHooks(t)["inode_symlink"]; !strings.Contains(hook, "return access((void *)ctx[1], WRITE | (secret_target((void *)ctx[2]) ? BLIND : 0), policy);") {
+	if hook := guardHooks(t)["inode_symlink"]; !strings.Contains(hook, "return access((void *)ctx[1], WRITE | NOTDIR | (secret_target((void *)ctx[2]) ? BLIND : 0), policy);") {
 		t.Errorf("inode_symlink passes BLIND without asking where the link points:%s", hook)
 	}
 	for function, checks := range map[string][]string{
@@ -158,5 +158,43 @@ func TestGuardWalkExemptsNoFolderName(t *testing.T) {
 	walk := source[start:end]
 	if sets := regexp.MustCompile(`c->named\s*=`).FindAllString(walk, -1); len(sets) != 1 || !strings.Contains(walk, "if (!i && !directory) c->named = named;") {
 		t.Fatalf("walk_step sets named from something other than the leaf's own name:\n%s", walk)
+	}
+}
+
+// A reserved folder such as .claude may be made with mkdir and nothing else: a link there, or a
+// prepared folder renamed onto the name, would put the box's own files under the reserved names the
+// host reads. So every hook that makes something other than a folder says so, and the folder rule
+// refuses those and every move.
+func TestReservedFolderIsMadeOnlyByMkdir(t *testing.T) {
+	source := guardSource(t)
+	if !strings.Contains(source, "if (leaf && (flags & FOLDER)) {\n        if (operation & EMPTY) flags &= ~CUSTODY;\n        else if (operation & (NOTDIR|MOVE)) return 1;\n    }") {
+		t.Error("restricted lacks the reserved folder rule")
+	}
+	hooks := guardHooks(t)
+	for _, name := range []string{"inode_create", "inode_symlink", "inode_mknod"} {
+		if !strings.Contains(hooks[name], "NOTDIR") {
+			t.Errorf("%s does not say it makes something other than a folder:%s", name, hooks[name])
+		}
+	}
+	if strings.Contains(hooks["inode_mkdir"], "NOTDIR") {
+		t.Errorf("inode_mkdir is refused under a reserved folder name:%s", hooks["inode_mkdir"])
+	}
+	for _, name := range []string{"inode_rename", "inode_link", "inode_rmdir", "inode_unlink"} {
+		if !strings.Contains(hooks[name], "MOVE") {
+			t.Errorf("%s does not ask to move:%s", name, hooks[name])
+		}
+	}
+	// Only removing a folder, which the kernel does when it is empty, is let through.
+	for name, hook := range hooks {
+		if strings.Contains(hook, "EMPTY") != (name == "inode_rmdir") {
+			t.Errorf("%s and the empty folder exception:%s", name, hook)
+		}
+	}
+	loader, err := os.ReadFile(filepath.Join("assets", "loader.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(loader), "flags & ~(SECRET|READONLY|CUSTODY|FROZEN|FOLDER) || !key.root") {
+		t.Error("the loader refuses a path row with the folder rule")
 	}
 }

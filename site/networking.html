@@ -1500,6 +1500,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>the project&#39;s <code>mcp:</code> servers a yes approves, when they changed since your last approval: <code>servers</code>, each with its <code>name</code>, <code>command</code>, <code>args</code>, <code>env</code>, <code>command_<wbr/>line</code> and <code>env_<wbr/>display</code> as the terminal prints them, and <code>skipped</code> (<code>shared</code> or <code>agent</code>) when one of your own servers has the name and runs instead; <code>replaces_<wbr/>agent_<wbr/>servers</code> when you have no shared MCP servers, so these replace each agent&#39;s own in the project&#39;s boxes</td>
 </tr>
 <tr>
+<td><code>host_<wbr/>files</code></td>
+<td>the changes boxes propose to the <a href="box.html#files-claude-code-runs-on-the-host">files Claude Code runs on the host</a>, a review of its own: it is no part of <code>pending</code>, <code>needs_<wbr/>terminal</code> or <code>digest</code>. <code>digest</code> names the changes a yes applies. <code>changes</code> lists each one: its <code>path</code> and <code>path_<wbr/>display</code>, <code>operation</code> (<code>create</code>, <code>modify</code>, <code>delete</code> or <code>mode</code>), <code>trigger</code> (what runs the file and when), the proposing <code>box</code>, its <code>origin</code> as the terminal prints it and <code>box_<wbr/>running</code>, <code>base_<wbr/>sha256</code> and <code>base_<wbr/>mode</code> of the version the box started from, <code>candidate_<wbr/>sha256</code> and <code>mode</code> of the proposed one, and <code>diff</code>, the whole change as rows with a <code>kind</code> (<code>context</code>, <code>remove</code>, <code>add</code>, <code>gap</code> for lines left out between two places, or <code>note</code>) and the line&#39;s <code>text</code>, escaped for display with its tabs kept: a character a line cannot show as it is reads as its code, such as <code>\u202E</code>. <code>path_<wbr/>display</code>, <code>origin</code>, <code>names</code>, <code>unread</code>, <code>refused</code> and <code>conflict</code> are escaped the same way, so a program draws them as they are. <code>names</code> lists each script the proposed settings or <code>.mcp.json</code> run that running boxes can still write, and <code>unread</code> each command in them that co:op could not read to the end. <code>refused</code> is why co:op does not apply a change and <code>conflict</code> why it cannot apply it to the file as it is now; such a change has no <code>diff</code>, has <code>candidate_<wbr/>folder</code> (where the proposal is on this computer) and is left out of a yes. <code>applied</code> is set when the checkout already holds the proposal. The field is absent when no box proposes a change</td>
+</tr>
+<tr>
 <td><code>uses_<wbr/>problem</code></td>
 <td>why the project&#39;s <code>uses:</code> dependencies could not be read, such as a dependency with no checkout on this computer. It isn&#39;t an approval: <code>coop up</code> refuses until it&#39;s fixed, and a yes saves the rest of the review and repeats it as a warning</td>
 </tr>
@@ -1513,7 +1517,7 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </tr>
 <tr>
 <td><code>needs_<wbr/>terminal</code></td>
-<td>why only <code>coop approve</code> in a terminal can answer this review, a path that is not valid UTF-8; <code>--yes</code> refuses it</td>
+<td>why only <code>coop approve</code> in a terminal can answer this review: a path that is not valid UTF-8. <code>--yes</code> refuses it</td>
 </tr>
 <tr>
 <td><code>services_<wbr/>need_<wbr/>rules</code></td>
@@ -1538,6 +1542,15 @@ nothing is pending any more, or the project&#39;s request, the saved approval, t
 dependencies or the MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
 part of the review. A terminal asks about each part on its own. Run <code>coop approve --json</code> again to see the new
 review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
+<p><code>host_files</code> is answered on its own, with its own digest:
+<code>coop approve --host-files-digest &lt;digest&gt; --yes</code> writes the changes that have no <code>refused</code> and no
+<code>conflict</code>, and <code>--no</code> declines them. Either does nothing and exits <code>1</code> when the proposals or the
+files in the checkout are no longer the versions the digest names. A yes applies all of its files
+or none: when a write fails part-way, the files already written are put back, the command exits <code>1</code>
+and prints a <code>restored</code>, <code>unchanged</code> or <code>not restored</code> row for each path. A yes or a no to the rest of the
+review never writes a file, and the files never hold up the rest. After a no, the same changes are
+not listed again; a box that has ended has its proposal moved aside, and the command prints the
+folder in a <code>kept</code> row.</p>
 <p>For the service rules offer, the second command writes the rules in <code>add</code> to <code>.agent/project.yaml</code>
 and approves them, as a yes in a terminal does. If anything else in <code>.agent/project.yaml</code> changed by
 then, it saves no approval and names what changed; the added rules stay in the file for the next

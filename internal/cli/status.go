@@ -65,6 +65,9 @@ type statusJSON struct {
 	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
 	// servers, which runs start without until then.
 	Unapproved []string `json:"unapproved,omitempty"`
+	// HostFiles is each file that runs on this computer and that a box proposes to change, waiting
+	// for coop approve.
+	HostFiles []string `json:"host_files,omitempty"`
 	// AutoServices is true when coop up can start a uses: dependency.
 	AutoServices        bool     `json:"auto_services,omitempty"`
 	AutoServiceProjects []string `json:"auto_service_projects,omitempty"`
@@ -799,6 +802,12 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 		problem("approvals", reviews.err)
 	} else {
 		doc.Unapproved = reviews.pending()
+		// The paths only: coop approve reads and shows the changes.
+		if paths, err := box.PendingHostFilePaths(repo); err != nil {
+			problem("host files", err)
+		} else {
+			doc.HostFiles = paths
+		}
 		doc.AutoServices = reviews.autoServices
 		doc.AutoServiceProjects = reviews.autoServiceProjects
 		if reviews.usesErr != nil {

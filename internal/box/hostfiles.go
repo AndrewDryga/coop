@@ -1,0 +1,1557 @@
+package box
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// A box cannot write the files Claude Code on the host runs (hostfiles_policy.go). It proposes a
+// change instead: each box gets a folder of its own at HostFilesPath, seeded with a copy of every
+// protected file at its project-relative path. The agent edits, adds or removes files there, and a
+// person applies the difference with coop approve.
+//
+// Everything is under co:op's state, per project, outside the checkout:
+//
+//	lock                    held for every read-and-write below, never while a person is asked
+//	dismissed.json          the changes a person said no to, or was shown and cannot apply
+//	boxes/<id>/files/       the folder mounted in the box
+//	boxes/<id>/manifest.json  the version of each file the box started from; no box reaches it
+//	boxes/<id>/live         locked while the box runs
+//	kept/<id>-<time>/       a box that ended with a proposal nobody applied; removed after 30 days
+
+// HostFilesPath is where a box finds its proposal folder.
+const HostFilesPath = "/coop/host-files"
+
+const (
+	maxHostFileCount     = 512  // entries read in one box's folder
+	maxHostFileDepth     = 16   // folders deep
+	maxHostFileDiffLines = 1000 // lines a side; a change with more is not shown, so not applied
+	maxHostFileLineBytes = 4096
+	maxDismissedChanges  = 512
+	hostFilesVersion     = 1
+	hostFilesKeptFor     = 30 * 24 * time.Hour
+	hostFileDiffContext  = 3
+)
+
+// hostFilesProject is repo as proposals are filed under it: its real path, so a launch and a
+// review that spell the project differently meet in one folder.
+func hostFilesProject(repo string) string {
+	if real, err := filepath.EvalSymlinks(repo); err == nil {
+		return real
+	}
+	return filepath.Clean(repo)
+}
+
+// hostFilesRoot is the folder that holds every project's proposals, or "" when co:op has no state
+// folder, in which case no box has one either.
+func hostFilesRoot() string {
+	state, err := config.StateHome()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(state, "coop", "host-files")
+}
+
+// hostFilesHome is the folder that holds every box's proposals for repo.
+func hostFilesHome(repo string) (string, error) {
+	state, err := config.StateHome()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(repo))
+	return filepath.Join(state, "coop", "host-files", hex.EncodeToString(sum[:])), nil
+}
+
+// hostFileBase is the version of one file a box started from, and the size and time of the copy
+// the box was given, by which an untouched copy is known without reading it.
+type hostFileBase struct {
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+	Mode    uint32 `json:"mode"`
+	Size    int64  `json:"size"`
+	ModTime int64  `json:"mod_time"`
+}
+
+// hostFilesManifest is what the host recorded when it seeded a box's folder. A candidate is judged
+// against it, never against what the box says.
+type hostFilesManifest struct {
+	Version int    `json:"version"`
+	Project string `json:"project"`
+	// RootIno is the project folder itself. Another checkout made later at the same path is
+	// another project, and a proposal made for the earlier one is not shown for it. The device
+	// is left out: a reboot renumbers it.
+	RootIno uint64    `json:"root_ino"`
+	Box     string    `json:"box"`
+	Agent   string    `json:"agent,omitempty"`
+	Task    string    `json:"task,omitempty"`
+	Started time.Time `json:"started"`
+	// Files are the seeded copies. Protected adds the paths outside .claude that were protected at
+	// the launch, such as a script a hook names. Hidden are the protected paths the box may not
+	// read: it gets no copy, and a change it proposes for one is refused.
+	Files     []hostFileBase `json:"files"`
+	Protected []string       `json:"protected,omitempty"`
+	Hidden    []string       `json:"hidden,omitempty"`
+}
+
+func (m hostFilesManifest) base(rel string) (hostFileBase, bool) {
+	for _, file := range m.Files {
+		if file.Path == rel {
+			return file, true
+		}
+	}
+	return hostFileBase{}, false
+}
+
+func (m *hostFilesManifest) setBase(base hostFileBase) {
+	m.dropBase(base.Path)
+	m.Files = append(m.Files, base)
+	slices.SortFunc(m.Files, func(a, b hostFileBase) int { return strings.Compare(a.Path, b.Path) })
+}
+
+func (m *hostFilesManifest) dropBase(rel string) {
+	m.Files = slices.DeleteFunc(m.Files, func(file hostFileBase) bool { return file.Path == rel })
+}
+
+func projectIdentity(repo string) (ino uint64, err error) {
+	var stat unix.Stat_t
+	if err := unix.Lstat(repo, &stat); err != nil {
+		return 0, err
+	}
+	return uint64(stat.Ino), nil
+}
+
+// hostFilesBox is one running box's proposal folder.
+type hostFilesBox struct {
+	repo, home, id string
+	live           *os.File
+}
+
+// Source is the host folder mounted at HostFilesPath.
+func (b *hostFilesBox) Source() string { return filepath.Join(b.home, "boxes", b.id, "files") }
+
+// prepareHostFiles seeds a new proposal folder for a box of repo from the files a launch protected.
+// It returns nil when the launch protected none, as in a fork.
+func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnapshot, agent, task string) (*hostFilesBox, error) {
+	if snapshot == nil || !snapshot.claude {
+		return nil, nil
+	}
+	repo = hostFilesProject(repo)
+	home, err := hostFilesHome(repo)
+	if err != nil {
+		return nil, err
+	}
+	box := &hostFilesBox{repo: repo, home: home, id: randid.Hex(8)}
+	err = withHostFilesLock(ctx, home, func() error {
+		sweepHostFiles(repo, home)
+		dir := filepath.Join(home, "boxes", box.id)
+		files := filepath.Join(dir, "files")
+		if err := os.MkdirAll(files, 0700); err != nil {
+			return err
+		}
+		// Held before anything else is written, so a launch killed from here on leaves a folder
+		// the next sweep can tell from a running box's.
+		if box.live, err = os.OpenFile(filepath.Join(dir, "live"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0600); err != nil {
+			return err
+		}
+		if err := unix.Flock(int(box.live.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			return err
+		}
+		root, err := safefile.OpenRoot(repo)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		manifest := hostFilesManifest{Version: hostFilesVersion, Project: repo, Box: box.id, Agent: agent, Task: task, Started: time.Now().UTC().Truncate(time.Second), Files: []hostFileBase{}}
+		if manifest.RootIno, err = projectIdentity(repo); err != nil {
+			return err
+		}
+		secret := map[string]bool{}
+		for _, entry := range snapshot.policy.Entries {
+			secret[entry.Path] = entry.Flags&fsfilter.Secret != 0
+		}
+		filesRoot, err := safefile.OpenRoot(files)
+		if err != nil {
+			return err
+		}
+		defer filesRoot.Close()
+		for _, rel := range snapshot.claudePaths {
+			if !snapshot.objects[rel].mode.IsRegular() {
+				continue
+			}
+			// A file the box may not read is not copied into a folder it can read.
+			if secret[rel] {
+				manifest.Hidden = append(manifest.Hidden, rel)
+				continue
+			}
+			if _, claude := hostsurface.ClaudeHostFile(rel); !claude {
+				manifest.Protected = append(manifest.Protected, rel)
+			}
+			state := readHostFile(root, rel)
+			if !state.exists || state.problem != "" || len(manifest.Files) >= maxHostFileCount {
+				continue // protected all the same; a proposal for it is judged against the host's file
+			}
+			base, err := seedHostFile(filesRoot, rel, state)
+			if err != nil {
+				return err
+			}
+			manifest.Files = append(manifest.Files, base)
+		}
+		return writeHostFilesManifest(dir, manifest)
+	})
+	if err != nil {
+		box.close()
+		return nil, fmt.Errorf("prepare the box's folder for host file proposals: %w", err)
+	}
+	return box, nil
+}
+
+// seedHostFile writes the host's version of rel into a box's folder and returns its record.
+func seedHostFile(files *os.File, rel string, state hostFileState) (hostFileBase, error) {
+	// A whole second, so the time reads back the same from every filesystem.
+	stamp := time.Now().Truncate(time.Second)
+	if err := replaceFileAt(files, files, rel, state.data, state.mode, &stamp, nil); err != nil {
+		return hostFileBase{}, err
+	}
+	return hostFileBase{Path: rel, SHA256: state.sha256, Mode: uint32(state.mode), Size: int64(len(state.data)), ModTime: stamp.UnixNano()}, nil
+}
+
+// close ends the box's hold on its folder and removes the folder when it proposes nothing. A folder
+// with a proposal stays for coop approve.
+func (b *hostFilesBox) close() {
+	if b == nil {
+		return
+	}
+	_ = withHostFilesLock(context.Background(), b.home, func() error {
+		if b.live != nil {
+			_ = b.live.Close()
+			b.live = nil
+		}
+		removeIdleHostFileBox(b.repo, b.home, b.id)
+		return nil
+	})
+}
+
+func removeIdleHostFileBox(repo, home, id string) {
+	root, err := safefile.OpenRoot(repo)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if scan, err := scanHostFileBox(root, home, id, hostFilesJudged); err == nil && len(scan.changes) == 0 {
+		_ = os.RemoveAll(filepath.Join(home, "boxes", id))
+	}
+}
+
+// hostFileBoxRunning reports whether the box that owns a folder still holds it.
+func hostFileBoxRunning(home, id string) bool {
+	live, err := os.OpenFile(filepath.Join(home, "boxes", id, "live"), os.O_RDWR|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer live.Close()
+	if unix.Flock(int(live.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return true
+	}
+	_ = unix.Flock(int(live.Fd()), unix.LOCK_UN)
+	return false
+}
+
+// sweepHostFiles removes, at a launch, what nobody will ask about: the folder of a box that is
+// gone and proposed nothing, one whose launch was killed before its record was written, and a kept
+// proposal older than hostFilesKeptFor. The caller holds the project's lock.
+func sweepHostFiles(repo, home string) {
+	for _, id := range hostFileBoxIDs(home) {
+		if hostFileBoxRunning(home, id) {
+			continue
+		}
+		dir := filepath.Join(home, "boxes", id)
+		body, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			_ = os.RemoveAll(dir) // a launch killed before it wrote its record
+			continue
+		}
+		var written struct {
+			Version int `json:"version"`
+		}
+		if json.Unmarshal(body, &written) == nil && written.Version > hostFilesVersion {
+			continue // a newer co:op's folder, for that co:op to read
+		}
+		if _, err := readHostFilesManifest(repo, home, id); err != nil {
+			// Made for another checkout that was at this path, or damaged: never shown for this
+			// project, and kept for a while in case the person looks for it.
+			if os.MkdirAll(filepath.Join(home, "kept"), 0700) == nil {
+				_ = os.Rename(dir, filepath.Join(home, "kept", id+"-"+time.Now().UTC().Format("20060102T150405")))
+			}
+			continue
+		}
+		removeIdleHostFileBox(repo, home, id)
+	}
+	kept, _ := os.ReadDir(filepath.Join(home, "kept"))
+	for _, entry := range kept {
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > hostFilesKeptFor {
+			_ = os.RemoveAll(filepath.Join(home, "kept", entry.Name()))
+		}
+	}
+}
+
+func hostFileBoxIDs(home string) []string {
+	entries, err := os.ReadDir(filepath.Join(home, "boxes"))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			ids = append(ids, entry.Name())
+		}
+	}
+	return ids // ReadDir sorts
+}
+
+func writeHostFilesManifest(dir string, manifest hostFilesManifest) error {
+	body, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomicMode(filepath.Join(dir, "manifest.json"), append(body, '\n'), 0600)
+}
+
+// errHostFilesNotThisProject is a box folder to pass over: its record is missing, damaged, written
+// by a newer co:op, or made for another checkout that was at this path.
+var errHostFilesNotThisProject = errors.New("no record of this project's proposals")
+
+func readHostFilesManifest(repo, home, id string) (hostFilesManifest, error) {
+	var manifest hostFilesManifest
+	body, err := os.ReadFile(filepath.Join(home, "boxes", id, "manifest.json"))
+	if err != nil {
+		return manifest, errHostFilesNotThisProject
+	}
+	ino, err := projectIdentity(repo)
+	if err != nil || json.Unmarshal(body, &manifest) != nil || manifest.Version != hostFilesVersion || manifest.Project != repo ||
+		manifest.Box != id || manifest.RootIno != ino {
+		return manifest, errHostFilesNotThisProject
+	}
+	return manifest, nil
+}
+
+// withHostFilesLock runs apply while holding the project's proposal lock. Nothing that waits on a
+// person runs under it.
+func withHostFilesLock(ctx context.Context, home string, apply func() error) error {
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(home, "lock"), os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := flockWait(ctx, lock, unix.LOCK_EX); err != nil {
+		return fmt.Errorf("another co:op holds this project's host file proposals: %w", err)
+	}
+	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+	return apply()
+}
+
+// hostFileState is one file as it is on disk now, read without following a link.
+type hostFileState struct {
+	exists  bool
+	data    []byte
+	sha256  string
+	mode    fs.FileMode
+	problem string // why it cannot be read as a small regular file
+	link    string // the first part of its path that is a link, when that is the problem
+}
+
+// hostLinkConflict says why a change below a link is not applied: a link can lead out of the
+// project, so co:op writes a file only where none is in the way.
+func hostLinkConflict(link string) string {
+	return link + " is a link on this computer and co:op does not write through a link, so copy this change from the proposal by hand"
+}
+
+// linkInPath is the first part of rel below root that is a link, or "".
+func linkInPath(root *os.File, rel string) string {
+	parts := strings.Split(path.Clean(rel), "/")
+	for i := range parts {
+		var stat unix.Stat_t
+		at := path.Join(parts[:i+1]...)
+		if unix.Fstatat(int(root.Fd()), at, &stat, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return ""
+		}
+		if stat.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return at
+		}
+	}
+	return ""
+}
+
+func readHostFile(root *os.File, rel string) hostFileState {
+	file, err := safefile.OpenRegular(root, filepath.FromSlash(rel))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return hostFileState{}
+	case errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EMLINK):
+		return hostFileState{exists: true, problem: "is a link or has a link in its path", link: linkInPath(root, rel)}
+	case err != nil:
+		return hostFileState{exists: true, problem: "is not a regular file"}
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return hostFileState{exists: true, problem: "is not a regular file"}
+	}
+	if info.Size() > maxHostFileBytes {
+		return hostFileState{exists: true, problem: fmt.Sprintf("is larger than %d bytes", maxHostFileBytes)}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxHostFileBytes+1))
+	if err != nil || len(data) > maxHostFileBytes {
+		return hostFileState{exists: true, problem: "could not be read"}
+	}
+	sum := sha256.Sum256(data)
+	return hostFileState{exists: true, data: data, sha256: hex.EncodeToString(sum[:]), mode: info.Mode().Perm()}
+}
+
+// HostFileDiffRow is one row of a change as a person reads it.
+type HostFileDiffRow struct {
+	// Kind is context (a line both versions hold), remove, add, gap (lines both hold, left out) or
+	// note (a fact about the change that is no line of the file).
+	Kind string `json:"kind"`
+	// Text is the line without its line break, exactly as in the file.
+	Text string `json:"text,omitempty"`
+}
+
+// HostFileChange is one file a box proposes to change on the host.
+type HostFileChange struct {
+	Path string
+	// Operation is create, modify, delete or mode (the bytes are the same and the permissions differ).
+	Operation string
+	// Trigger says what runs the file on the host, and when.
+	Trigger string
+	// Box is the proposing box's id, Origin that box as a person reads it, and Running whether it
+	// is still there to change the proposal.
+	Box, Origin string
+	Running     bool
+	// The host's version the box started from and the proposed one. An absent side has no hash.
+	BaseSHA256, CandidateSHA256 string
+	BaseMode, Mode              fs.FileMode
+	// Diff is the whole change. A change that cannot be shown whole is Refused.
+	Diff []HostFileDiffRow
+	// Names are the project files the proposed settings run that this box's launch did not
+	// protect, and Unread the commands in them that co:op could not read to the end.
+	Names, Unread []string
+	// Refused is why co:op will not apply the candidate, and Conflict why it cannot apply it to
+	// the file as it is now. Either leaves the other changes of the review as they are.
+	Refused, Conflict string
+	// Applied is set when the host's file already equals the candidate, as after an interrupted
+	// approval; approving again only records it.
+	Applied bool
+}
+
+// Applicable reports whether a yes applies the change.
+func (c HostFileChange) Applicable() bool { return c.Refused == "" && c.Conflict == "" }
+
+// key names exactly this change in this state. A person's no to it, or having been shown that it
+// cannot be applied, is remembered by it; anything that differs is a new change to show. Whether
+// co:op refuses a change follows from the two versions, which the key holds, so the reason is left
+// out and the list of waiting paths needs no diff to know an answered change.
+func (c HostFileChange) key() string {
+	body, _ := json.Marshal([]any{c.Box, c.Path, c.Operation, c.BaseSHA256, c.CandidateSHA256, uint32(c.BaseMode), uint32(c.Mode), c.Conflict})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// hostFilesDetail is how much of each change a reader of the proposals needs.
+type hostFilesDetail int
+
+const (
+	// hostFilesNamed is the paths that wait: no change is compared line by line.
+	hostFilesNamed hostFilesDetail = iota
+	// hostFilesJudged also knows which changes can be shown whole, and so applied.
+	hostFilesJudged
+	// hostFilesShown also holds the rows a person reads.
+	hostFilesShown
+)
+
+// HostFilesReview is the host file changes the boxes of a project propose and a person has not
+// answered.
+type HostFilesReview struct {
+	Repo    string
+	Changes []HostFileChange
+}
+
+// ReviewHostFiles reads the pending host file changes for repo. Before it does, a copy a box has
+// not touched is brought up to the host's version of the file, so that a box started long ago does
+// not propose from a version the person has since changed.
+func ReviewHostFiles(repo string) (HostFilesReview, error) {
+	repo = hostFilesProject(repo)
+	home, err := hostFilesHome(repo)
+	if err != nil {
+		return HostFilesReview{Repo: repo}, err
+	}
+	if len(hostFileBoxIDs(home)) == 0 {
+		return HostFilesReview{Repo: repo}, nil
+	}
+	var review HostFilesReview
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = withHostFilesLock(ctx, home, func() error {
+		refreshHostFileCopies(repo, home)
+		var err error
+		review, err = reviewHostFiles(repo, home, hostFilesShown)
+		return err
+	})
+	return review, err
+}
+
+// PendingHostFilePaths lists the files with a change waiting for an answer. It reads only the
+// copies whose size or time changed, shows no change and writes nothing.
+func PendingHostFilePaths(repo string) ([]string, error) {
+	repo = hostFilesProject(repo)
+	home, err := hostFilesHome(repo)
+	if err != nil || len(hostFileBoxIDs(home)) == 0 {
+		return nil, err
+	}
+	review, err := reviewHostFiles(repo, home, hostFilesNamed)
+	var paths []string
+	for _, change := range review.Changes {
+		if !slices.Contains(paths, change.Path) {
+			paths = append(paths, change.Path)
+		}
+	}
+	return paths, err
+}
+
+// reviewHostFiles gathers every box's changes, drops the answered ones and marks the paths two
+// boxes disagree on.
+func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview, error) {
+	review := HostFilesReview{Repo: repo}
+	root, err := safefile.OpenRoot(repo)
+	if err != nil {
+		return review, err
+	}
+	defer root.Close()
+	dismissed := readDismissedHostFiles(home)
+	for _, id := range hostFileBoxIDs(home) {
+		scan, err := scanHostFileBox(root, home, id, detail)
+		if errors.Is(err, errHostFilesNotThisProject) || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return review, err
+		}
+		for _, change := range scan.changes {
+			if !slices.Contains(dismissed, change.key()) {
+				review.Changes = append(review.Changes, change)
+			}
+		}
+	}
+	// A new or changed file goes into the project through a folder of co:op's own in .claude.
+	if link := linkInPath(root, hostsurface.ClaudeDir); link != "" {
+		for i, change := range review.Changes {
+			if change.Applicable() && change.Operation != "delete" && change.Operation != "mode" {
+				review.Changes[i].Conflict, review.Changes[i].Diff = hostLinkConflict(link), nil
+			}
+		}
+	}
+	markCompetingHostFiles(review.Changes)
+	review.Changes = slices.DeleteFunc(review.Changes, func(change HostFileChange) bool { return slices.Contains(dismissed, change.key()) })
+	slices.SortStableFunc(review.Changes, func(a, b HostFileChange) int {
+		return strings.Compare(a.Path, b.Path)
+	})
+	return review, nil
+}
+
+// sameHostFile reports whether two project paths are one file on a disk that ignores case:
+// .Claude/hooks/x.sh and .claude/hooks/x.sh are one file on a Mac.
+func sameHostFile(a, b string) bool { return hostsurface.Key(a) == hostsurface.Key(b) }
+
+// markCompetingHostFiles marks the proposals of different versions of one file, which cannot both
+// be applied, whether two boxes spell the file or one box holds it under two spellings.
+func markCompetingHostFiles(changes []HostFileChange) {
+	proposed := slices.Clone(changes)
+	for i, change := range proposed {
+		if !change.Applicable() {
+			continue
+		}
+		for k, other := range proposed {
+			if k == i || !other.Applicable() || !sameHostFile(other.Path, change.Path) ||
+				other.Operation == change.Operation && other.CandidateSHA256 == change.CandidateSHA256 && other.Mode == change.Mode {
+				continue
+			}
+			changes[i].Diff = nil
+			if other.Box != change.Box {
+				changes[i].Conflict = "another box proposes a different change to it"
+			} else {
+				changes[i].Conflict = "the box proposes another version of it as " + other.Path + ", a name that differs only in how it is spelled"
+			}
+			break
+		}
+	}
+}
+
+// refreshHostFileCopies brings each copy a box has not touched up to the host's version: the file
+// changed on the host after the box started, and the box's next edit should start from it. A file
+// the host no longer has is taken from the folder. The caller holds the project's lock.
+func refreshHostFileCopies(repo, home string) {
+	root, err := safefile.OpenRoot(repo)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, id := range hostFileBoxIDs(home) {
+		manifest, err := readHostFilesManifest(repo, home, id)
+		if err != nil {
+			continue
+		}
+		dir := filepath.Join(home, "boxes", id)
+		files, err := safefile.OpenRoot(filepath.Join(dir, "files"))
+		if err != nil {
+			continue
+		}
+		changed := false
+		for _, base := range slices.Clone(manifest.Files) {
+			if !hostFileCopyUntouched(files, base) {
+				continue
+			}
+			host := readHostFile(root, base.Path)
+			switch {
+			case host.problem != "" || host.exists && host.sha256 == base.SHA256 && uint32(host.mode) == base.Mode:
+			case !host.exists:
+				if parent, name, err := openParentAt(files, base.Path, false); err == nil {
+					if unix.Unlinkat(int(parent.Fd()), name, 0) == nil {
+						manifest.dropBase(base.Path)
+						changed = true
+					}
+					_ = parent.Close()
+				}
+			default:
+				if fresh, err := seedHostFile(files, base.Path, host); err == nil {
+					manifest.setBase(fresh)
+					changed = true
+				}
+			}
+		}
+		_ = files.Close()
+		if changed {
+			_ = writeHostFilesManifest(dir, manifest)
+		}
+	}
+}
+
+// hostFileCopyUntouched reports whether a box's copy still has the size, time and permissions it
+// was seeded with. A box that changes a copy and then restores all three hides its own change.
+func hostFileCopyUntouched(files *os.File, base hostFileBase) bool {
+	parent, name, err := openParentAt(files, base.Path, false)
+	if err != nil {
+		return false
+	}
+	defer parent.Close()
+	var stat unix.Stat_t
+	if unix.Fstatat(int(parent.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return false
+	}
+	return stat.Mode&unix.S_IFMT == unix.S_IFREG && stat.Size == base.Size && uint32(stat.Mode&0777) == base.Mode && stat.Mtim.Nano() == base.ModTime
+}
+
+type hostFileScan struct {
+	manifest hostFilesManifest
+	running  bool
+	changes  []HostFileChange
+}
+
+// scanHostFileBox compares one box's folder with its manifest. Only paths co:op protects count;
+// anything else the box keeps there is ignored. With full it also reads what a person is shown:
+// the changed lines and what proposed settings run.
+func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (hostFileScan, error) {
+	repo := root.Name()
+	scan := hostFileScan{running: hostFileBoxRunning(home, id)}
+	manifest, err := readHostFilesManifest(repo, home, id)
+	if err != nil {
+		return scan, err
+	}
+	scan.manifest = manifest
+	origin := "box " + id
+	if manifest.Agent != "" {
+		origin = manifest.Agent + " " + origin
+	}
+	if manifest.Task != "" {
+		origin += ", task " + manifest.Task
+	}
+	origin += ", started " + manifest.Started.Local().Format("2006-01-02 15:04")
+	targets := currentHookTargets(repo, root)
+	trigger := func(rel string) (string, bool) {
+		if text, ok := hostsurface.ClaudeHostFile(rel); ok {
+			return text, true
+		}
+		if _, seeded := manifest.base(rel); seeded || slices.Contains(manifest.Protected, rel) || slices.Contains(manifest.Hidden, rel) || slices.Contains(targets, rel) {
+			return hostsurface.HookTargetTrigger, true
+		}
+		return "", false
+	}
+	files, err := safefile.OpenRoot(filepath.Join(home, "boxes", id, "files"))
+	if err != nil {
+		return scan, err
+	}
+	defer files.Close()
+	change := func(rel string) HostFileChange {
+		text, _ := trigger(rel)
+		c := HostFileChange{Path: rel, Trigger: text, Box: id, Origin: origin, Running: scan.running}
+		if base, seeded := manifest.base(rel); seeded {
+			c.BaseSHA256, c.BaseMode = base.SHA256, fs.FileMode(base.Mode)
+		}
+		return c
+	}
+	seen := map[string]bool{}
+	budget := maxHostFileCount
+	over := false
+	var walk func(dir *os.File, rel string, depth int)
+	walk = func(dir *os.File, rel string, depth int) {
+		// One more than is left to read, so a folder with too many entries is known without
+		// reading all of them.
+		entries, _ := dir.ReadDir(budget + 1)
+		if len(entries) > budget {
+			over = true
+			return
+		}
+		budget -= len(entries)
+		slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+		for _, entry := range entries {
+			name := path.Join(rel, entry.Name())
+			if entry.IsDir() {
+				if depth >= maxHostFileDepth {
+					continue
+				}
+				child, err := safefile.OpenDir(dir, entry.Name())
+				if err != nil {
+					continue // replaced while it was read; a link is never entered
+				}
+				walk(child, name, depth+1)
+				_ = child.Close()
+				if over {
+					return
+				}
+				continue
+			}
+			if _, counts := trigger(name); !counts {
+				continue
+			}
+			seen[name] = true
+			base, seeded := manifest.base(name)
+			if seeded && hostFileCopyUntouched(files, base) {
+				continue
+			}
+			candidate := readHostFile(files, name)
+			if !candidate.exists {
+				delete(seen, name) // removed while the folder was read
+				continue
+			}
+			c := change(name)
+			switch {
+			case !seeded:
+				c.Operation = "create"
+			case candidate.problem != "" || candidate.sha256 != base.SHA256:
+				c.Operation = "modify"
+			case candidate.mode != fs.FileMode(base.Mode):
+				c.Operation = "mode"
+			default:
+				continue // touched and put back as it was
+			}
+			c.CandidateSHA256, c.Mode = candidate.sha256, candidate.mode
+			switch {
+			case !utf8.ValidString(name):
+				c.Refused = "its name is not valid UTF-8"
+			case slices.Contains(manifest.Hidden, name):
+				c.Refused = "the file is hidden from boxes, so a change to it is not shown or applied"
+			case candidate.problem != "":
+				c.Refused = "the proposed file " + candidate.problem
+			default:
+				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
+				if commands, holds := hostsurface.ClaudeFileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
+					c.Unread, c.Names = commands.Unread, unprotectedTargets(repo, commands.Targets, manifest)
+				}
+			}
+			scan.changes = append(scan.changes, c)
+		}
+	}
+	walk(files, "", 0)
+	if over {
+		// What was read is incomplete, so nothing in the folder is taken as a proposal: a seeded
+		// file not reached would read as removed.
+		refused := change(".")
+		refused.Operation, refused.Trigger = "modify", ""
+		refused.Refused = fmt.Sprintf("the box's folder holds more than %d files, so none of it was read", maxHostFileCount)
+		scan.changes = []HostFileChange{refused}
+		return scan, nil
+	}
+	for _, base := range manifest.Files {
+		if seen[base.Path] {
+			continue
+		}
+		// Present under another type, such as a folder, is a removal of the file too.
+		c := change(base.Path)
+		c.Operation = "delete"
+		judgeHostFile(&c, readHostFile(root, base.Path), hostFileState{}, detail)
+		scan.changes = append(scan.changes, c)
+	}
+	return scan, nil
+}
+
+// currentHookTargets is the files the host's settings name now, so a script a newly approved hook
+// calls can be proposed before a box restarts.
+func currentHookTargets(repo string, root *os.File) []string {
+	var targets []string
+	files := []string{hostsurface.ClaudeMCPFile}
+	for _, name := range hostsurface.ClaudeSettingsFiles {
+		files = append(files, hostsurface.ClaudeDir+"/"+name)
+	}
+	for _, name := range files {
+		commands, _ := hostsurface.ClaudeFileCommands(name, readHostFile(root, name).data)
+		for _, target := range commands.Targets {
+			if rel, ok := projectRelative(repo, target); ok {
+				targets = append(targets, rel)
+			}
+		}
+	}
+	return targets
+}
+
+// judgeHostFile compares the host's file with the version the box started from and the one it
+// proposes. Above hostFilesNamed it also decides whether the change can be shown whole, and with
+// hostFilesShown it fills in the change as a person reads it.
+func judgeHostFile(change *HostFileChange, host, candidate hostFileState, detail hostFilesDetail) {
+	matches := func(sum string, mode fs.FileMode) bool {
+		if sum == "" {
+			return !host.exists
+		}
+		return host.exists && host.problem == "" && host.sha256 == sum && host.mode == mode
+	}
+	switch {
+	case host.link != "":
+		// co:op writes a file only where no link leads: a link can point out of the project.
+		change.Conflict = hostLinkConflict(host.link)
+	case host.problem != "":
+		change.Conflict = "the file on this computer " + host.problem
+	case matches(change.BaseSHA256, change.BaseMode):
+	case matches(change.CandidateSHA256, change.Mode):
+		change.Applied = true
+	case change.BaseSHA256 == "":
+		change.Conflict = "a file with this name was made on this computer after the box started"
+	case !host.exists:
+		change.Conflict = "the file was removed on this computer after the box started"
+	default:
+		change.Conflict = "the file changed on this computer after the box started"
+	}
+	if change.Conflict != "" || change.Operation == "delete" || detail == hostFilesNamed {
+		return
+	}
+	// The person is shown the change against the file as it is now, which is the version the box
+	// started from; when the file already holds the proposal there is nothing left to show.
+	before := host.data
+	if change.Applied {
+		before = candidate.data
+	}
+	rows, refused := hostFileDiff(before, candidate.data, change)
+	if refused != "" {
+		change.Refused, change.Applied = refused, false
+		return
+	}
+	if detail == hostFilesShown {
+		change.Diff = rows
+	}
+}
+
+// unprotectedTargets is the project files proposed settings run that this box does not protect: a
+// running box can still write them until it restarts. A file in the hooks folder is always protected.
+func unprotectedTargets(repo string, targets []string, manifest hostFilesManifest) []string {
+	var names []string
+	for _, target := range targets {
+		rel, ok := projectRelative(repo, target)
+		if !ok {
+			continue
+		}
+		if _, hook := hostsurface.ClaudeHostFile(rel); hook || slices.Contains(manifest.Protected, rel) || slices.Contains(manifest.Hidden, rel) {
+			continue
+		}
+		if _, seeded := manifest.base(rel); !seeded {
+			names = append(names, rel)
+		}
+	}
+	return names
+}
+
+// hostFileDiff is the whole change from before to after: every removed and added line, with a few
+// lines around them. A yes applies the file, so a change that cannot be shown whole and exactly is
+// refused, with the reason: bytes that are no text, too many lines, a line too long.
+func hostFileDiff(before, after []byte, change *HostFileChange) (rows []HostFileDiffRow, refused string) {
+	mode := func() {
+		if change.BaseSHA256 != "" && change.Mode != change.BaseMode {
+			rows = append(rows, HostFileDiffRow{Kind: "note", Text: fmt.Sprintf("mode %04o -> %04o", change.BaseMode, change.Mode)})
+		}
+	}
+	if change.Operation == "mode" {
+		mode()
+		return rows, ""
+	}
+	if bytes.IndexByte(after, 0) >= 0 || !utf8.Valid(after) || bytes.IndexByte(before, 0) >= 0 || !utf8.Valid(before) {
+		return nil, "the file is not text, so its change cannot be shown"
+	}
+	if line, r, found := hiddenCharacter(after); found {
+		return nil, fmt.Sprintf("line %d of the proposed file holds the hidden character U+%04X, so the file cannot be shown as it is", line, r)
+	}
+	lines := func(data []byte) []string {
+		if len(data) == 0 {
+			return nil
+		}
+		return strings.SplitAfter(strings.TrimSuffix(string(data), "\n"), "\n")
+	}
+	// A line is compared with its line break, so a file that gains or loses its last one shows.
+	a, b := lines(before), lines(after)
+	if len(before) > 0 && before[len(before)-1] == '\n' {
+		a[len(a)-1] += "\n"
+	}
+	if len(after) > 0 && after[len(after)-1] == '\n' {
+		b[len(b)-1] += "\n"
+	}
+	if len(a) > maxHostFileDiffLines || len(b) > maxHostFileDiffLines {
+		return nil, fmt.Sprintf("the file has more than %d lines, so its change cannot be shown whole", maxHostFileDiffLines)
+	}
+	all, _, _ := ui.LineDiff(a, b)
+	keep := make([]bool, len(all))
+	for i, line := range all {
+		if !strings.HasPrefix(line, "  ") {
+			for k := max(0, i-hostFileDiffContext); k <= min(len(all)-1, i+hostFileDiffContext); k++ {
+				keep[k] = true
+			}
+		}
+	}
+	kinds := map[string]string{"  ": "context", "- ": "remove", "+ ": "add"}
+	for i, line := range all {
+		if !keep[i] {
+			if i == 0 || keep[i-1] {
+				rows = append(rows, HostFileDiffRow{Kind: "gap"})
+			}
+			continue
+		}
+		kind, text := kinds[line[:2]], line[2:]
+		if len(text) > maxHostFileLineBytes && kind != "context" {
+			return nil, fmt.Sprintf("a changed line is longer than %d bytes, so the change cannot be shown whole", maxHostFileLineBytes)
+		}
+		if len(text) > maxHostFileLineBytes {
+			text = strings.ToValidUTF8(text[:maxHostFileLineBytes], "")
+		}
+		ended := strings.HasSuffix(text, "\n")
+		rows = append(rows, HostFileDiffRow{Kind: kind, Text: strings.TrimSuffix(text, "\n")})
+		if !ended && kind != "context" {
+			rows = append(rows, HostFileDiffRow{Kind: "note", Text: "no line break at the end of the file"})
+		}
+	}
+	mode()
+	return rows, ""
+}
+
+// hiddenCharacter finds the first character of a text that a line cannot show as it is: one that
+// changes the direction of the text around it, draws as nothing or acts on a terminal, which is
+// what ui.SafeInline writes as a code. A line break, a tab and the carriage return before a line
+// break are part of ordinary text.
+func hiddenCharacter(text []byte) (line int, found rune, ok bool) {
+	for i, row := range strings.Split(string(text), "\n") {
+		row = strings.ReplaceAll(strings.TrimSuffix(row, "\r"), "\t", " ")
+		shown := ui.SafeInline(row)
+		if shown == row {
+			continue
+		}
+		at := 0
+		for at < len(row) && at < len(shown) && row[at] == shown[at] {
+			at++
+		}
+		// The two differ where a code begins, which is at the start of a character.
+		for at > 0 && (at >= len(row) || !utf8.RuneStart(row[at])) {
+			at--
+		}
+		found, _ = utf8.DecodeRuneInString(row[at:])
+		return i + 1, found, true
+	}
+	return 0, 0, false
+}
+
+// Digest names exactly the changes a yes applies: each with its path, operation, proposing box and
+// both versions. A candidate that changes, a host file that changes and a new proposal all give
+// another digest; a change that cannot be applied is not part of it.
+func (r HostFilesReview) Digest() string {
+	keys := []string{}
+	for _, change := range r.Applicable() {
+		keys = append(keys, change.key())
+	}
+	body, _ := json.Marshal(struct {
+		Repo    string   `json:"repo"`
+		Changes []string `json:"changes"`
+	}{r.Repo, keys})
+	sum := sha256.Sum256(append([]byte("coop-host-files-v2\x00"), body...))
+	return hex.EncodeToString(sum[:])
+}
+
+// Pending is whether a person has changes to look at.
+func (r HostFilesReview) Pending() bool { return len(r.Changes) != 0 }
+
+// Applicable are the changes a yes applies.
+func (r HostFilesReview) Applicable() []HostFileChange {
+	return slices.DeleteFunc(slices.Clone(r.Changes), func(c HostFileChange) bool { return !c.Applicable() })
+}
+
+// CandidateFolder is where box id keeps its proposed files on this computer.
+func (r HostFilesReview) CandidateFolder(id string) string {
+	home, _ := hostFilesHome(r.Repo)
+	return filepath.Join(home, "boxes", id, "files")
+}
+
+// HostFilesResult is what answering a review did.
+type HostFilesResult struct {
+	// Published are the project files written, and Kept the folders that now hold the proposals of
+	// boxes that have ended and that nobody applied.
+	Published, Kept []string
+	// When a file could not be written as reviewed, none of the group stays: Restored are the
+	// files written before it and put back to the version they had, Unchanged the ones never
+	// written, and NotRestored the ones that could not be put back.
+	Restored, Unchanged []string
+	NotRestored         []HostFileNotRestored
+}
+
+// HostFileNotRestored is a project file a failed publication changed and could not put back.
+type HostFileNotRestored struct {
+	Path string
+	// Previous is the file that holds the version it had, or "" when it did not exist before.
+	Previous string
+	Reason   string
+}
+
+// previousHostFile is where a publication keeps the version the i-th file had before it.
+func previousHostFile(stage string, i int) string {
+	return filepath.Join(stage, fmt.Sprintf("previous-%d", i))
+}
+
+// restoreHostFile puts a project file back to the version it had before a publication: its bytes
+// and mode through the staging folder, or gone when it did not exist.
+func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous hostFileState) error {
+	if !previous.exists {
+		dir, name, err := openParentAt(root, rel, false)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return err
+		}
+		return nil
+	}
+	stage, err := staging.open()
+	if err != nil {
+		return err
+	}
+	return replaceFileAt(root, stage, rel, previous.data, previous.mode, nil, nil)
+}
+
+// ErrHostFilesChanged is a review that is no longer what the person saw.
+var ErrHostFilesChanged = errors.New("the proposed host files changed after the review")
+
+// ErrHostFilesConflict is a file that could not be written as reviewed.
+var ErrHostFilesConflict = errors.New("a proposed host file could not be applied as reviewed")
+
+func readDismissedHostFiles(home string) []string {
+	var record struct {
+		Dismissed []string `json:"dismissed"`
+	}
+	if body, err := os.ReadFile(filepath.Join(home, "dismissed.json")); err == nil {
+		_ = json.Unmarshal(body, &record)
+	}
+	return record.Dismissed
+}
+
+// dismissHostFiles remembers that the person has answered, or has been shown, these changes.
+func dismissHostFiles(home string, changes []HostFileChange) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	dismissed := readDismissedHostFiles(home)
+	for _, change := range changes {
+		if key := change.key(); !slices.Contains(dismissed, key) {
+			dismissed = append(dismissed, key)
+		}
+	}
+	if len(dismissed) > maxDismissedChanges {
+		dismissed = dismissed[len(dismissed)-maxDismissedChanges:]
+	}
+	body, err := json.Marshal(struct {
+		Dismissed []string `json:"dismissed"`
+	}{dismissed})
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomicMode(filepath.Join(home, "dismissed.json"), append(body, '\n'), 0600)
+}
+
+// keepEndedHostFiles moves the folder of each box that has ended and whose every change was
+// answered or shown out of the review, into kept/, where the proposal stays for the person to read. It
+// returns the folders. The caller holds the project's lock.
+func keepEndedHostFiles(repo, home string) []string {
+	root, err := safefile.OpenRoot(repo)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	dismissed := readDismissedHostFiles(home)
+	var kept []string
+	for _, id := range hostFileBoxIDs(home) {
+		scan, err := scanHostFileBox(root, home, id, hostFilesJudged)
+		if err != nil || scan.running {
+			continue
+		}
+		// A change nobody answered or was shown keeps the folder in the review, applicable or not.
+		open := slices.ContainsFunc(scan.changes, func(c HostFileChange) bool { return !slices.Contains(dismissed, c.key()) })
+		if open {
+			continue
+		}
+		from := filepath.Join(home, "boxes", id)
+		if len(scan.changes) == 0 {
+			_ = os.RemoveAll(from)
+			continue
+		}
+		to := filepath.Join(home, "kept", id+"-"+time.Now().UTC().Format("20060102T150405"))
+		if os.MkdirAll(filepath.Dir(to), 0700) != nil || os.Rename(from, to) != nil {
+			continue
+		}
+		now := time.Now()
+		_ = os.Chtimes(to, now, now)
+		kept = append(kept, filepath.Join(to, "files"))
+	}
+	return kept
+}
+
+// shown is the changes of current that this review showed. The digest covers only what a yes
+// applies, so a change that cannot be applied may have appeared since the person read the review:
+// it is not answered with it, and stays for the next one.
+func (r HostFilesReview) shown(current HostFilesReview) []HostFileChange {
+	var keys []string
+	for _, change := range r.Changes {
+		keys = append(keys, change.key())
+	}
+	return slices.DeleteFunc(slices.Clone(current.Changes), func(change HostFileChange) bool { return !slices.Contains(keys, change.key()) })
+}
+
+// Dismiss remembers that a person said no to exactly these changes, or was shown the ones that
+// cannot be applied. A running box keeps its proposal; one that has ended has it moved to kept/.
+func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
+	var result HostFilesResult
+	home, err := hostFilesHome(r.Repo)
+	if err != nil {
+		return result, err
+	}
+	err = withHostFilesLock(ctx, home, func() error {
+		current, err := reviewHostFiles(r.Repo, home, hostFilesJudged)
+		if err != nil {
+			return err
+		}
+		if current.Digest() != r.Digest() {
+			return ErrHostFilesChanged
+		}
+		if err := dismissHostFiles(home, r.shown(current)); err != nil {
+			return err
+		}
+		result.Kept = keepEndedHostFiles(r.Repo, home)
+		return nil
+	})
+	return result, err
+}
+
+// hostFilePublishStep is a test-only point in a publication: "staged" before a file is renamed
+// into place, "renamed" after, "restoring" before a file is put back, "recorded" after its record
+// is written; dir is the open folder that holds name, and nil for the last two. Production leaves
+// it nil.
+var hostFilePublishStep func(step string, dir *os.File, name string) error
+
+func publishStep(step string, dir *os.File, name string) error {
+	if hostFilePublishStep == nil {
+		return nil
+	}
+	return hostFilePublishStep(step, dir, name)
+}
+
+// Publish applies the changes of the review that can be applied. Under the project's lock it reads
+// the proposals again and requires them to be the ones reviewed; copies each candidate to a folder
+// no box reaches and checks the copy's hash; requires each host file to still be the version its
+// box started from (or already the candidate, after an interrupted run); and only then writes. A
+// change that cannot be applied stays out and stops no other.
+func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
+	var result HostFilesResult
+	home, err := hostFilesHome(r.Repo)
+	if err != nil {
+		return result, err
+	}
+	err = withHostFilesLock(ctx, home, func() error {
+		current, err := reviewHostFiles(r.Repo, home, hostFilesJudged)
+		if err != nil {
+			return err
+		}
+		if current.Digest() != r.Digest() {
+			return ErrHostFilesChanged
+		}
+		stage, err := os.MkdirTemp(home, "review-")
+		if err != nil {
+			return err
+		}
+		// The folder also holds the version each file had before; it stays when one could not be put back.
+		defer func() {
+			if len(result.NotRestored) == 0 {
+				_ = os.RemoveAll(stage)
+			}
+		}()
+		changes := current.Applicable()
+		staged := make([][]byte, len(changes))
+		for i, change := range changes {
+			if change.Operation == "delete" {
+				continue
+			}
+			files, err := safefile.OpenRoot(current.CandidateFolder(change.Box))
+			if err != nil {
+				return err
+			}
+			candidate := readHostFile(files, change.Path)
+			_ = files.Close()
+			copyPath := filepath.Join(stage, fmt.Sprintf("%d", i))
+			if candidate.problem != "" || !candidate.exists {
+				return fmt.Errorf("%w: %s", ErrHostFilesChanged, change.Path)
+			}
+			if err := os.WriteFile(copyPath, candidate.data, 0600); err != nil {
+				return err
+			}
+			// The copy is what gets written: hash it, not the box's file, which may change again.
+			copied, err := os.ReadFile(copyPath)
+			if err != nil {
+				return err
+			}
+			sum := sha256.Sum256(copied)
+			if hex.EncodeToString(sum[:]) != change.CandidateSHA256 || candidate.mode != change.Mode {
+				return fmt.Errorf("%w: %s", ErrHostFilesChanged, change.Path)
+			}
+			staged[i] = copied
+		}
+		root, err := safefile.OpenRoot(r.Repo)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		// Each file as it is now: the version to compare with the one its box started from, and
+		// the one to put back should a later write of this group fail.
+		done := make([]bool, len(changes))
+		previous := make([]hostFileState, len(changes))
+		for i, change := range changes {
+			previous[i] = readHostFile(root, change.Path)
+			check := change
+			check.Conflict, check.Applied, check.Operation = "", false, "delete" // compare only
+			judgeHostFile(&check, previous[i], hostFileState{}, hostFilesJudged)
+			if check.Conflict != "" {
+				return fmt.Errorf("%w: %s: %s", ErrHostFilesChanged, change.Path, check.Conflict)
+			}
+			done[i] = check.Applied
+			if previous[i].exists && !done[i] {
+				if err := os.WriteFile(previousHostFile(stage, i), previous[i].data, 0600); err != nil {
+					return err
+				}
+			}
+		}
+		staging := &hostFileStaging{root: root}
+		defer staging.close()
+		// All of the files or none: a file that fails to go in as reviewed takes the ones written
+		// before it back to the version they had.
+		var written []int
+		for i, change := range changes {
+			// Two boxes that proposed the same version of a file are one write.
+			if done[i] || slices.ContainsFunc(written, func(k int) bool { return sameHostFile(changes[k].Path, change.Path) }) {
+				continue
+			}
+			if err := writeHostFile(root, staging, change, staged[i]); err != nil {
+				// The failed write may have changed its own file: one that got a second name
+				// after the rename was removed.
+				if now := readHostFile(root, change.Path); now.exists != previous[i].exists || now.sha256 != previous[i].sha256 || now.mode != previous[i].mode {
+					written = append(written, i)
+				}
+				for k, other := range changes {
+					touched := slices.ContainsFunc(written, func(w int) bool { return sameHostFile(changes[w].Path, other.Path) })
+					if !done[k] && !touched && !slices.Contains(result.Unchanged, other.Path) {
+						result.Unchanged = append(result.Unchanged, other.Path)
+					}
+				}
+				for _, k := range slices.Backward(written) {
+					rel := changes[k].Path
+					restore := publishStep("restoring", nil, rel)
+					if restore == nil {
+						restore = restoreHostFile(root, staging, rel, previous[k])
+					}
+					if restore != nil {
+						left := HostFileNotRestored{Path: rel, Reason: restore.Error()}
+						if previous[k].exists {
+							left.Previous = previousHostFile(stage, k)
+						}
+						result.NotRestored = append(result.NotRestored, left)
+						continue
+					}
+					result.Restored = append(result.Restored, rel)
+				}
+				slices.Sort(result.Restored)
+				return fmt.Errorf("%w: %s: %w", ErrHostFilesConflict, change.Path, err)
+			}
+			written = append(written, i)
+		}
+		for _, k := range written {
+			result.Published = append(result.Published, changes[k].Path)
+		}
+		// The files are in place. What follows is co:op's own record of it; should it stop, the
+		// next review finds each file already holding its proposal and only records it.
+		for _, change := range changes {
+			if err := recordPublishedHostFile(r.Repo, home, change); err != nil {
+				return err
+			}
+			if err := publishStep("recorded", nil, change.Path); err != nil {
+				return err
+			}
+		}
+		// What cannot be applied was shown with this review and is not shown again as it is.
+		if err := dismissHostFiles(home, slices.DeleteFunc(r.shown(current), HostFileChange.Applicable)); err != nil {
+			return err
+		}
+		result.Kept = keepEndedHostFiles(r.Repo, home)
+		return nil
+	})
+	return result, err
+}
+
+// recordPublishedHostFile makes the published version the one its box started from.
+func recordPublishedHostFile(repo, home string, change HostFileChange) error {
+	manifest, err := readHostFilesManifest(repo, home, change.Box)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, "boxes", change.Box)
+	manifest.dropBase(change.Path)
+	if change.Operation != "delete" {
+		base := hostFileBase{Path: change.Path, SHA256: change.CandidateSHA256, Mode: uint32(change.Mode)}
+		// The copy's size and time as they are now: a later edit by the box changes one of them.
+		if info, err := os.Lstat(filepath.Join(dir, "files", filepath.FromSlash(change.Path))); err == nil {
+			base.Size, base.ModTime = info.Size(), info.ModTime().UnixNano()
+		}
+		manifest.setBase(base)
+	}
+	return writeHostFilesManifest(dir, manifest)
+}
+
+// hostFileStaging is the folder in the project where an approved file is written before it is
+// renamed into place: .claude/.coop-publish, which every box's rules keep it from writing, creating
+// or linking from. A file written beside its target would be in a folder the box can write, where
+// the box could link it under another name, or put its own file under the temporary name, before
+// the rename. The folder is made for one publication and removed after it.
+type hostFileStaging struct {
+	root       *os.File
+	dir        *os.File
+	madeClaude bool
+}
+
+func (s *hostFileStaging) open() (*os.File, error) {
+	if s.dir != nil {
+		return s.dir, nil
+	}
+	claude, err := safefile.OpenDir(s.root, hostsurface.ClaudeDir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err = unix.Mkdirat(int(s.root.Fd()), hostsurface.ClaudeDir, 0755); err == nil {
+			s.madeClaude = true
+			claude, err = safefile.OpenDir(s.root, hostsurface.ClaudeDir)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open %s without following a link: %w", hostsurface.ClaudeDir, err)
+	}
+	defer claude.Close()
+	// Left by a publication that was killed: nothing in it is in use.
+	if old, err := safefile.OpenDir(claude, hostFilesStaging); err == nil {
+		names, _ := old.Readdirnames(-1)
+		for _, name := range names {
+			_ = unix.Unlinkat(int(old.Fd()), name, 0)
+		}
+		_ = old.Close()
+	} else if err := unix.Mkdirat(int(claude.Fd()), hostFilesStaging, 0700); err != nil {
+		return nil, err
+	}
+	s.dir, err = safefile.OpenDir(claude, hostFilesStaging)
+	return s.dir, err
+}
+
+func (s *hostFileStaging) close() {
+	if s.dir == nil {
+		return
+	}
+	_ = s.dir.Close()
+	if claude, err := safefile.OpenDir(s.root, hostsurface.ClaudeDir); err == nil {
+		_ = unix.Unlinkat(int(claude.Fd()), hostFilesStaging, unix.AT_REMOVEDIR)
+		_ = claude.Close()
+	}
+	if s.madeClaude {
+		_ = unix.Unlinkat(int(s.root.Fd()), hostsurface.ClaudeDir, unix.AT_REMOVEDIR) // only when still empty
+	}
+}
+
+// writeHostFile applies one change below root without following a link in any part of the path.
+func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte) error {
+	switch change.Operation {
+	case "delete":
+		dir, name, err := openParentAt(root, change.Path, false)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		return unix.Unlinkat(int(dir.Fd()), name, 0)
+	case "mode":
+		file, err := safefile.OpenRegular(root, filepath.FromSlash(change.Path))
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		return file.Chmod(change.Mode)
+	}
+	stage, err := staging.open()
+	if err != nil {
+		return err
+	}
+	return replaceFileAt(root, stage, change.Path, data, change.Mode, nil, publishStep)
+}
+
+var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
+
+// replaceFileAt writes data to a temporary file in stage and renames it to rel below root, making
+// rel's folders when they are missing. stage and rel are on one filesystem. The temporary file's
+// descriptor stays open across the rename: before it and after it the file must have one name, and
+// after it that name must be rel, or the file is removed and the write fails. modTime, when given,
+// is the time the file gets.
+func replaceFileAt(root, stage *os.File, rel string, data []byte, mode fs.FileMode, modTime *time.Time, step func(step string, dir *os.File, name string) error) error {
+	dir, name, err := openParentAt(root, rel, true)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	temporary := "." + name + ".coop-" + randid.Hex(6)
+	fd, err := unix.Openat(int(stage.Fd()), temporary, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), temporary)
+	defer file.Close()
+	oneName := func() error {
+		var stat unix.Stat_t
+		if err := unix.Fstat(fd, &stat); err != nil {
+			return err
+		}
+		if stat.Nlink != 1 {
+			return errHostFileAliased
+		}
+		return nil
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Chmod(mode.Perm())
+	}
+	if err == nil && modTime != nil {
+		err = unix.Futimes(fd, []unix.Timeval{unix.NsecToTimeval(modTime.UnixNano()), unix.NsecToTimeval(modTime.UnixNano())})
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if err == nil && step != nil {
+		err = step("staged", stage, temporary)
+	}
+	if err == nil {
+		err = oneName()
+	}
+	if err != nil {
+		_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		return err
+	}
+	if err := unix.Renameat(int(stage.Fd()), temporary, int(dir.Fd()), name); err != nil {
+		_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		return err
+	}
+	if step != nil {
+		err = step("renamed", dir, name)
+	}
+	if err == nil {
+		err = oneName()
+	}
+	var written, named unix.Stat_t
+	if err == nil {
+		err = unix.Fstat(fd, &written)
+	}
+	if err == nil {
+		err = unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	if err == nil && (written.Dev != named.Dev || written.Ino != named.Ino) {
+		err = errHostFileAliased
+	}
+	if err != nil {
+		// A file with another name, or another file under this one, is not what was reviewed.
+		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+	}
+	return err
+}
+
+// openParentAt opens the folder that holds rel, each part without following a link, and returns
+// rel's last name. With create it makes the folders that are missing.
+func openParentAt(root *os.File, rel string, create bool) (*os.File, string, error) {
+	parts := strings.Split(path.Clean(rel), "/")
+	if !filepath.IsLocal(filepath.FromSlash(rel)) || len(parts) == 0 {
+		return nil, "", fmt.Errorf("%q is not a path in the project", rel)
+	}
+	dir, err := safefile.CloneDir(root)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, part := range parts[:len(parts)-1] {
+		if create {
+			if err := unix.Mkdirat(int(dir.Fd()), part, 0755); err != nil && !errors.Is(err, unix.EEXIST) {
+				_ = dir.Close()
+				return nil, "", err
+			}
+		}
+		next, err := safefile.OpenDir(dir, part)
+		_ = dir.Close()
+		if err != nil {
+			return nil, "", err
+		}
+		dir = next
+	}
+	return dir, parts[len(parts)-1], nil
+}
+
+// hostFilesNote tells the agents in a box which files they cannot write and how to change them.
+const hostFilesNote = `
+# Files that run on the owner's computer
+Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain, so these files are read-only in this box: a write is refused with "Permission denied".
+To change one, write the changed version under ` + HostFilesPath + `/ at the same path (` + HostFilesPath + `/.claude/settings.json; a current copy of each file is already there), and say in your report which files you proposed: the owner reviews the change in co:op and applies it. Put a new hook script in ` + HostFilesPath + `/.claude/hooks/. A commit made in this box cannot include these files.
+`

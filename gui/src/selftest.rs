@@ -2180,6 +2180,50 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.scope = Default::default();
     });
 
+    // Files a box proposes to change on this computer: their own row in Needs you, their own
+    // section in the panel and their own two buttons, answered by the files' digest alone.
+    let files_wait = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.needs.iter().any(|n| n.kind == model::NeedKind::Approval && n.project == "ledger" && n.title == model::HOST_FILES_WAIT)
+            })
+            .unwrap_or(false)
+    };
+    let files_shown = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| shell.approve.as_ref().map(|s| s.review()).and_then(|r| r.host_files.map(|f| (r.question.is_none(), f.changes.len(), f.applicable, f.after))))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let files_args = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.approve.as_ref().map(|s| s.host_files_args()).unwrap_or_default()).unwrap_or_default();
+    let digest = demo::host_files_json()["digest"].as_str().unwrap_or_default().to_string();
+    for (button, word, said) in [("host-files-no", "--no", "Files not applied."), ("host-files-yes", "--yes", "Files applied: 2")] {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.demo.update(|w| demo::host_files(w, "ledger"));
+            shell.open_approval("ledger", cx);
+        });
+        cx.background_executor().timer(Duration::from_millis(200)).await;
+        let (row, opened) = (files_wait(cx), files_shown(cx));
+        check(&format!("proposed files wait in Needs you and open alone in the panel ({word})"), row && (opened.0, opened.1, opened.2) == (true, 3, 2));
+        // The buttons sit under every change: scrolled to, then pressed where they are drawn.
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let _ = window.update(cx, |shell, _, cx| {
+            let body = shell.scroll("approval-body").handle.clone();
+            body.set_offset(point(px(0.), -body.max_offset().y));
+            cx.notify();
+        });
+        let pressed = press_drawn(cx, button).await;
+        cx.background_executor().timer(Duration::from_millis(300)).await;
+        let (after, args) = (files_shown(cx), files_args(cx));
+        check(
+            &format!("the files' own button answers with the files' digest and nothing else ({word})"),
+            pressed && args == ["approve", "--host-files-digest", digest.as_str(), word] && after.3 == [said] && after.1 == 0 && !files_wait(cx),
+        );
+        let _ = window.update(cx, |shell, _, cx| shell.close_approval(cx));
+    }
+
     // Services with no rules: coop's offer to add them is answered in the panel, not a terminal.
     let _ = window.update(cx, |shell, _, cx| {
         shell.demo.update(|w| demo::services_need_rules(w, "orbit-web"));

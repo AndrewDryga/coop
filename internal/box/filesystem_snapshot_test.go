@@ -163,7 +163,8 @@ func TestFilesystemSnapshotProtectsGitMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Host Git replaces config when it saves a setting and adds a folder per worktree. Neither is a
-	// reason to restart a kept service, so neither changes the digest; a new secret still does.
+	// reason to restart a kept service, so neither changes the digest. A new submodule is rare and
+	// its Git folder holds settings and hooks of its own, so it does, like a new secret.
 	digest := func() string {
 		t.Helper()
 		next, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
@@ -197,8 +198,22 @@ func TestFilesystemSnapshotProtectsGitMetadata(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "late.pem"), []byte("secret"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if digest() == before {
+	secret := digest()
+	if secret == before {
 		t.Error("a new secret kept the service protection digest")
+	}
+	for _, dir := range []string{"objects", "refs"} {
+		if err := os.MkdirAll(filepath.Join(repo, ".git/modules/extra", dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"HEAD", "config"} {
+		if err := os.WriteFile(filepath.Join(repo, ".git/modules/extra", name), []byte("x\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if digest() == secret {
+		t.Error("a new submodule's Git folder, with settings of its own, kept the service protection digest")
 	}
 }
 
@@ -217,8 +232,12 @@ func TestFilesystemSnapshotProtectsGitFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.policy.Reserved) != 0 {
-		t.Errorf("reserved = %v", s.policy.Reserved)
+	// Nothing is reserved behind the file: the Git folder is elsewhere. (Claude Code's paths are
+	// reserved in any project, see TestFilesystemSnapshotReservesAbsentClaudePaths.)
+	for _, e := range s.policy.Reserved {
+		if strings.HasPrefix(e.Path, ".git") {
+			t.Errorf("reserved %v", e)
+		}
 	}
 	for _, e := range s.policy.Entries {
 		if e.Path == ".git" && e.Flags == fsfilter.ReadOnly {

@@ -32,6 +32,8 @@ var deviceComparisons = map[string]string{
 		"the other mounts of home's filesystem: never stored, so no reboot comes between them",
 	"x.Dev == y.Dev": "forkspace's sameDisk asks whether two live folders share a filesystem before a hard link joins " +
 		"them: both are stat'ed at once, nothing is stored, and it decides nothing about identity",
+	"written.Dev != named.Dev": "replaceFileAt asks whether the name it just renamed a file to is the file its open " +
+		"descriptor holds: both are stat'ed one after the other and nothing is stored",
 	"rootID.dev != privateID.dev": "filesystemVolumeProfile asks whether co:op's private folder is on a live root's " +
 		"volume before measuring its lookup equivalences there: both are stat'ed at once and nothing is stored",
 }

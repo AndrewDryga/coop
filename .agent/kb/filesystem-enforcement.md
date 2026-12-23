@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitenv.go, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
 updated: 2026-12-23
 ---
 
@@ -180,9 +180,13 @@ get wrong:
 - **The host is not governed.** co:op appends to `info/exclude` and the owner's `git config`
   replaces `config` by rename. The path rule covers the new inode; the object label stays on the
   old one.
-- **Git metadata is left out of `digest()`.** The digest decides whether a kept service is
-  replaced. Host Git replaces `config` whenever it saves a setting and adds a folder per worktree,
-  so with those identities in it a database restarted after `git push -u` on the host.
+- **Git metadata counts in `digest()` by path and flags, not by file identity** (version 2,
+  2026-12-23). The digest decides whether a kept service is replaced. Host Git replaces `config`
+  whenever it saves a setting, so with that identity in it a database restarted after
+  `git push -u` on the host. Names under `.git/worktrees/` are left out of the digest, so `git worktree add`
+  on the host restarts nothing. The cost: a kept service has no rule for the `commondir` of a
+  worktree made after it was admitted. A new submodule Git folder (`.git/modules/*`) does count:
+  it is rare and has a `config` and hooks of its own.
 - **On their own the rules break only commands that save a setting** (`git config`, `git remote
   add`, `git branch -u`, `git submodule init`, `git sparse-checkout set`; `push -u` succeeds and
   prints an error; Git 2.39 exits 1 on `checkout -b x origin/y` when it cannot save the upstream,
@@ -350,6 +354,142 @@ Tests: gitsettings_test.go (the list, the save, the bounded read, dead boxes, th
 a fake Git that counts how often it is started, and the launcher with the real Git across two
 launches), live `TestFilesystemGitSettingsRuntime` (testdata/filesystem_git_settings.py, two boxes
 on one repository), and the live test above, which shows the real Git is still denied.
+
+## Claude host files are read-only in the box (2026-12-22)
+
+Claude Code on the host runs the hooks a project's `.claude/settings.json` and
+`.claude/settings.local.json` name as soon as a session opens in the checkout, and starts the
+servers in `.mcp.json`. A box that wrote a hook there, or edited a script an existing hook calls,
+ran code on the owner's Mac (confirmed live 2026-12-22). `claudeHostFiles` (hostfiles_policy.go)
+adds to the snapshot, for a checkout that is not a fork (`forkspace.ResolveProjectBinding` has no
+identity):
+
+- the two settings files and the top folder's `.mcp.json`: `ReadOnly`, or reserved when absent.
+  Nothing in co:op writes a project `.mcp.json` (`MCPInBox` is the box home's);
+- `.claude/hooks`: `Frozen` with every descendant, or reserved when absent;
+- `.claude/.coop-publish`, the publication's staging folder: `Frozen`, or reserved when absent;
+- each path a settings command names (`hostsurface.ReadClaudeCommands`): `ReadOnly`, or reserved
+  when absent. With an absent parent, the missing folders are reserved as `Folder` and the script
+  below them as `ReadOnly`;
+- `.claude` itself: `Custody` as an ancestor when it exists; when absent, a reserved `Folder`.
+
+`.claude` is not frozen as a whole: `.claude/worktrees` holds full checkouts and `.claude/skills`
+is a link to `.agent/skills` in this repository.
+
+**Names and links** (`hostFileTree`). Each name is looked up through `fsfilter.NormalizeName`, so
+`.Claude/Settings.json` on a Mac disk is the protected file. `resolve` follows a link one name at a
+time, only to a place inside the project, at most `maxHostLinkHops` (8) links: each link passed is
+`ReadOnly`, and the final target gets the rule the name would (a hooks folder target is `Frozen`
+with its subtree; a link inside the hooks folder also protects its target). A link that leaves the
+project, leads nowhere or loops protects the link alone. A `.claude` that is a link gets no
+staging folder, so a proposal below it cannot be published (it is a conflict).
+
+**The command parser** (hostsurface/claude.go) reads `command`, `apiKeyHelper`, `awsAuthRefresh`,
+`awsCredentialExport` and `otelHeadersHelper`. `splitCommands` cuts a line at `&&`, `||`, `;`, `|`
+and line breaks; each simple command drops `VAR=value` words and wrapper words (`.`, `source`,
+`exec`, `command`, `time`, `nohup`, `env`), follows `cd <literal dir>`, and takes the first word,
+the script after an interpreter and its value options, a module an option loads (`node -r`), the
+script of a runner (`npx tsx x.ts`, `uv run x.py`) and the text of `sh -c '…'` up to three deep.
+A command it cannot read to the end (`eval`, `xargs`, `find -exec`, `sudo`, a variable or `$(…)`
+in a path, a here-document, an unclosed quote, over 4096 bytes, past 64 targets) keeps what was
+read and goes to `Unread` (16 rows): the launch prints each as a note, and the review shows them
+as `unread` on proposed settings. One level only: what a protected script runs is not read.
+
+**`Folder` (64), `NOTDIR` (16) and `EMPTY` (32)**. Path rules are hashed by name from the root, so
+a reserved `.claude/settings.json` holds under a `.claude` the box makes later. A reserved
+`Folder` path can be made only by `mkdir`: `inode_create`, `inode_symlink` and `inode_mknod` pass
+`NOTDIR`, and `restricted()` refuses `NOTDIR` and `MOVE` on a `Folder` leaf. `inode_rmdir` alone
+passes `EMPTY`, which lifts both that rule and the folder's `Custody`: the kernel removes only an
+empty folder, and the name is then absent as at the launch. `Compile` accepts a reserved entry
+whose flags are exactly `Folder`; encoding does not pin a reserved ancestor and refuses a present
+folder below a reserved one.
+
+**Service digest** (`digest()`, `protectionDigestVersion` 2). Git metadata entries and these
+entries count by path and flags in `Host`, not by file identity: a save of `.git/config` or
+`settings.json` replaces the file and restarts nothing, and a name a kept service has no rule for
+restarts it. Entries below a `Frozen` folder are left out, so a new hook file changes nothing.
+Names under `.git/worktrees/` are left out too (see the Git metadata section for the cost). All of
+it is in `revalidate`.
+
+**The way to change them** (hostfiles.go). `prepareHostFiles` gives each box a folder under
+`<state>/coop/host-files/<sha256 of the real project path>/`:
+
+```
+lock                    held for a review, an answer or a launch's sweep; never across a prompt
+dismissed.json          keys of the changes a person declined or was shown and cannot apply (512)
+boxes/<id>/files/       mounted writable at /coop/host-files, seeded with each protected file
+boxes/<id>/manifest.json  host-only: project path and its inode, each base's sha256, mode, size, mtime
+boxes/<id>/live         flock held while the box runs
+kept/<id>-<time>/       an ended box's proposal after a no or a conflict; removed after 30 days
+review-*/               candidate copies and each target's previous version during one publication
+```
+
+`live` is locked before anything is seeded, so a launch killed half-way leaves a folder with no
+manifest and no holder, which the next launch's sweep removes. A manifest of a newer version is
+skipped, never fatal. A `Secret`-flagged path is never seeded (`Hidden` in the manifest) and a
+proposal for it is `Refused`. `validateAuthorityMounts` treats the whole `host-files` root as
+private, and `protectRunPrivateState` allows this box's `files/` as one exact source.
+
+`ReviewHostFiles` first re-seeds each copy the box has not touched (same size and mtime as
+recorded, or the base's hash) from the host's current file, then compares each folder with its
+manifest. It reads at most 512 entries a folder; past that the folder is one `Refused` row and no
+seeded file reads as deleted. A manifest whose project identity is not this checkout's is not
+shown. Each change is judged alone:
+
+- `Refused`: a link, a special file, over 1 MiB, not text, over 1000 lines a side, a changed line
+  over 4096 bytes, a hidden path. `hostFileDiff` returns the whole change (three lines of
+  context, `gap` rows between places) or a refusal; a change is never applied with part of it
+  unseen.
+- `Conflict`: the host file is neither the base nor the candidate, or another box proposes a
+  different version of the path.
+
+`key()` hashes one change (box, path, operation, both versions, modes, conflict); the refusal
+reason is not in it, so the status scan, which builds no diff (`hostFilesNamed`), gets the same
+keys as the review (`hostFilesShown`). `Digest()` covers
+the keys of the applicable changes only. `Dismiss` and `Publish` run under `lock`, re-read, and
+require the same digest. `Publish` copies each candidate to `review-*` and hashes the copy,
+re-checks each host file, then `replaceFileAt` writes a temporary file in `.claude/.coop-publish`
+(no box can write there), requires one name before the rename, renames it into place, and requires
+one name and the target's dev/ino to be the descriptor's after; else the
+publication fails (`errHostFileAliased`). A publication is all or nothing: before the first write
+it saves each target's bytes and mode as `review-*/previous-<i>`; on any failed write it puts back
+every file already written through the same staged rename (a file that did not exist is removed),
+records no manifest, and returns `Restored`, `Unchanged` and `NotRestored` (with the saved file's
+path; only then is `review-*` kept). Manifests are recorded after every write succeeded. When
+`.claude` is a link on the host, every create or modify is a `Conflict` that says so, because the
+staging folder cannot be made below a link. The staging folder is removed after. Changes that cannot
+be applied are dismissed with the publication. `keepEndedHostFiles` moves an ended box's folder
+with nothing left to ask into `kept/`.
+
+`coop approve --json` carries them as the optional object `host_files` (`digest`, `changes`),
+outside `pending`, `needs_terminal` and the main digest; `--host-files-digest <d> --yes|--no`
+answers it. The terminal asks its own question, and the desktop app draws the section "Files that
+run on this computer" in its approval panel with its own two buttons (`gui/src/approve.rs`
+`answer_host_files`, `gui/src/views/network.rs` `host_files_section`); Needs you gets a row from
+`host_files` in `coop status --json`. `coop status --json` lists the paths through
+`PendingHostFilePaths`, which stats and skips untouched copies and builds no diff. With nothing
+proposed the document and digest are byte for byte what they were
+(`TestApproveReviewWithoutHostFilesIsUnchanged`).
+
+Traps:
+
+- `os.link(src, existing)` returns `EEXIST` before the LSM hook, so it proves nothing about the rule.
+- In the box, `git checkout` across a commit that changes a protected tracked file prints
+  `unable to unlink old`, exits 0, moves HEAD and leaves the file; `git checkout -f` back exits 1
+  with the same line and leaves a clean tree.
+- A path rule's ancestor has `Custody` as well as its own flags: a reserved `Folder` that holds
+  reserved paths is refused `rmdir` by `Custody` unless `EMPTY` lifts it.
+- A descriptor's `Name()` after `openat` is not a path; the publish test seam passes the open folder.
+- When a write fails in the middle of a publication, the files already written stay written and
+  recorded; the review then shows the rest.
+- Not covered: forks, mount protection, nested `.claude` folders, files a protected script runs in
+  turn, and a script first named by an approved settings change until the next box start (the
+  review lists it under `names`). The Apple backend shares the code and has no live test.
+
+Proof: `TestFilesystemClaudeHostFilesRuntime` (live, both a present and an absent `.claude`),
+`TestFilesystemSnapshot*Claude*` and `TestClaudeHostFilesCountInTheServiceDigestByName`,
+`TestReadClaudeCommands`, `TestHostFiles*` in box, `TestApprove*HostFiles*` in cli,
+`TestReservedFolderIsMadeOnlyByMkdir`.
 
 ## Trusted-host snapshot contract
 
@@ -664,6 +804,29 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — Fourth pass, after the security review: `.mcp.json` server commands are read like
+  hook commands (`ReadClaudeMCPCommands`, chosen by `ClaudeFileCommands`), so their scripts are
+  protected and a proposed list gets `names`/`unread`; `npx`, `bunx`, `pnpx`, and a package script
+  through `bun run`/`uv run` are always unread (the tool comes from a box-writable folder);
+  `projectRelative` follows a project path spelled through a link; a proposed file with a
+  character `ui.SafeInline` would escape is `Refused` (`hiddenCharacter`; box may not import
+  safetext), and every display string in `host_files` is escaped by coop with tabs kept
+  (`hostFileLineShown`) and again by the app (`drawn` in gui/src/approve.rs); the terminal review
+  hard-wraps box-chosen rows with their mark or label on every piece; competing proposals and the
+  one-write rule compare `hostsurface.Key` (`markCompetingHostFiles`, `sameHostFile`); `Dismiss`
+  and `Publish` dismiss only the keys the review showed (`shown`), and an ended box's folder stays
+  until every change of it was shown; the app holds Apply after an access answer swapped in other
+  files (`files_moved`).
+- 2026-12-23 — Third pass: names under `.git/worktrees/` left the service digest; a publication
+  is all or nothing with saved previous versions; a linked `.claude` is a plain-worded conflict;
+  the status scan builds no diff; the desktop panel answers `host_files`.
+- 2026-12-23 — Claude host files, second pass: `.mcp.json`, links followed inside the project,
+  absent scripts reserved, the whole-command parser with `Unread`, `EMPTY` for `rmdir`, the
+  staging folder for publication, digest version 2 by path and flags (Git metadata too), per-change
+  keys, `kept/`, and `host_files` as its own object answered by `--host-files-digest`.
+- 2026-12-22 — Claude host files are read-only in the box and change through `/coop/host-files`
+  and `coop approve`: the `Folder` flag and `NOTDIR` operation, `claudeHostFiles`, the proposal
+  folders and `host_files` in the review. Forks and mount protection are not covered.
 - 2026-12-23 — recorded that the guard becomes the workload and leaves no process in the box
   (`TestFilesystemGuardLeavesNoProcessRuntime`).
 - 2026-12-22 — Private Git folder: each box gets its own common Git folder and a `git` launcher,

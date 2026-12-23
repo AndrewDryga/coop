@@ -1582,6 +1582,126 @@ fn review_part(part: &crate::approve::Part) -> Div {
         )
 }
 
+/// One file a box proposes to change on this computer: its path, what happens to it, then what
+/// runs it, who proposes it and every changed line.
+fn host_file_change(change: &crate::approve::FileChange) -> Div {
+    let (plus, minus) = (change.rows.iter().filter(|r| r.mark == '+').count(), change.rows.iter().filter(|r| r.mark == '-').count());
+    let what = match change.operation.as_str() {
+        "create" => "new file",
+        "modify" => "changed",
+        "delete" => "removed",
+        "mode" => "permissions",
+        other => other,
+    };
+    div()
+        .mt(px(theme::SPACE_16))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(crate::pieces::mono(change.path.clone()).min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).truncate())
+                .child(div().flex_none().type_sm().text_color(theme::muted()).child(what.to_string()))
+                .when(change.left_out, |d| d.child(div().flex_none().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::danger()).child("not applied")))
+                .child(div().flex_1())
+                .children(change_count("+", plus, theme::success()))
+                .children(change_count("−", minus, theme::danger())),
+        )
+        .child(
+            panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(change.rows.iter().map(review_row)),
+        )
+}
+
+/// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
+/// a review of its own under the access review, with its own two buttons. They answer with the
+/// files' own digest, so approving access applies no file and applying files approves no access.
+fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    fn press(yes: bool, cx: &mut Context<Shell>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this: &mut Shell, e: &gpui::ClickEvent, _, cx| {
+            // The second click of a double-click would answer the review read after this one.
+            if e.click_count() == 1 {
+                this.answer_host_files(yes, cx);
+            }
+        })
+    }
+    let apply = match files.applicable {
+        1 => "Apply 1 file".to_string(),
+        n => format!("Apply {n} files"),
+    };
+    let buttons = (!files.changes.is_empty()).then(|| {
+        let decline = match files.busy {
+            Some(true) => ButtonSize::LARGE.idle("host-files-no", "Decline files", "co:op is applying the files"),
+            Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
+            None => ButtonSize::LARGE.button("host-files-no", "Decline files", false)
+                .tipped("Applies none of these changes and does not ask about them again. The proposal itself is kept.")
+                .on_click(press(false, cx)),
+        };
+        let yes = match files.busy {
+            // The changes were swapped in under the button: the person says they read them first.
+            None if files.moved => ButtonSize::LARGE
+                .button("host-files-yes", "I read the new changes", false)
+                .tipped("Shows the Apply button for the changes listed now.")
+                .on_click(cx.listener(|this: &mut Shell, _, _, cx| {
+                    if let Some(session) = &this.approve {
+                        session.read_host_files_again();
+                    }
+                    cx.notify();
+                })),
+            Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Applying…"),
+            Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
+            None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", "Apply files", "co:op cannot apply any of these changes. Each one says why"),
+            None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
+                .tipped("Writes exactly the changes shown into the project. Network access is answered apart.")
+                .on_click(press(true, cx)),
+        };
+        div()
+            .mt(px(theme::SPACE_16))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
+            .child(div().flex_1())
+            .child(crate::controls::placed(decline, "host-files-no"))
+            .child(crate::controls::placed(yes, "host-files-yes"))
+    });
+    let result = files.after.first().map(|first| match files.ok {
+        Some(false) => notice(Tone::Fail, "Nothing was applied", files.after.join("\n")).mt(px(theme::SPACE_12)),
+        _ => div()
+            .mt(px(theme::SPACE_12))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_4))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(icon(Glyph::Ticked, theme::ICON_MD, theme::success()))
+                    .child(div().type_md().text_color(theme::success()).child(first.clone())),
+            )
+            .children(files.after.iter().skip(1).map(|line| crate::pieces::mono(line.clone()).pl(px(theme::ICON_MD + theme::SPACE_8)).text_color(theme::muted()))),
+    });
+    div()
+        .id("host-files")
+        .mt(px(theme::SPACE_24))
+        .pt(px(theme::SPACE_16))
+        .border_t_1()
+        .border_color(theme::rule())
+        .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(crate::approve::HOST_FILES_TITLE))
+        .when(!files.changes.is_empty(), |d| {
+            d.child(
+                div()
+                    .mt(px(theme::SPACE_4))
+                    .type_md()
+                    .text_color(theme::muted())
+                    .child("A box proposes these changes. Nothing changes in the project until you apply them."),
+            )
+        })
+        .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
+        .children(files.changes.iter().map(host_file_change))
+        .children(result)
+        .children(buttons)
+}
+
 /// A review beside the page: its status and project, a close button, its headline, then its body
 /// and the foot that answers it.
 pub(super) fn review_frame(
@@ -1798,8 +1918,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     }
     let preview = review.settings_preview();
+    // Files a box proposes to change on this computer wait, and nothing else does.
+    let files_wait = review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty()) && review.settled && preview.is_none() && review.done.is_none();
     let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
+    } else if files_wait {
+        "Review proposed file changes".into()
     } else if review.files_only {
         "Review file access".into()
     } else if shell.approval_files && review.settled {
@@ -1823,6 +1947,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         Some(false) if declined => ("Declined", theme::muted()),
         Some(false) => ("Not approved", theme::danger()),
         _ if preview.is_some() => ("Preview", theme::cyan()),
+        _ if files_wait => ("Needs approval", theme::attention()),
         _ if review.settled || review.working.is_some() => ("Project", theme::muted()),
         _ if !review.loaded && pending.is_some_and(|p| p.refused) => ("Cannot start", theme::danger()),
         _ if !review.loaded => ("Reading settings", theme::muted()),
@@ -1843,7 +1968,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
-        .children(current.iter().map(review_part))
+        .children(current.iter().filter(|_| !files_wait).map(review_part))
+        .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(files, cx)))
         .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
@@ -2847,6 +2973,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// The answer to the files a box proposes to change on this computer: apart from the access
+    /// review beside them, which keeps waiting for its own answer.
+    pub fn answer_host_files(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.approve {
+            session.answer_host_files(yes);
+        }
+        self.watch_approval(cx); // a simulated answer is settled at once
+        cx.notify();
+    }
+
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         // A start that waited for this approval starts nothing.
         self.start_after_access = None;
@@ -2887,6 +3023,13 @@ impl Shell {
         if session.take_settings_saved() && self.mode == Mode::Live {
             self.live.poke.store(true, Ordering::Relaxed);
         }
+        // The proposed host files were answered: their row in Needs you goes with coop's next read.
+        if session.take_host_files_answered() {
+            match self.mode {
+                Mode::Demo => self.demo.update(|w| demo::host_files_answered(w, &project)),
+                Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
+            }
+        }
         let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
         let answer = self.start_after_access.as_ref().map(|(after, _, _)| after.on_answer(&project, fork.as_deref(), session.done(), session.declined()));
         if answer == Some(crate::start::AccessAnswer::Drop) {
@@ -2924,7 +3067,7 @@ impl Shell {
                 Mode::Live => {
                     // The sidebar's waiting count clears with the result, not at coop's next read.
                     if self.approval_fork.is_none() {
-                        self.shared().update(|w| w.needs.retain(|n| !(n.kind == NeedKind::Approval && n.project == project)));
+                        self.shared().update(|w| w.needs.retain(|n| !(n.kind == NeedKind::Approval && n.project == project) || n.title == crate::model::HOST_FILES_WAIT));
                     }
                     self.live.poke.store(true, Ordering::Relaxed)
                 }

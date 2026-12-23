@@ -50,6 +50,7 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
 #define ROOT 8
 #define GRANTED 16
 #define FROZEN 32
+#define FOLDER 64
 #define WRITE 1
 #define MOVE 2
 #define STAT 4
@@ -57,6 +58,10 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
  * truncate, a metadata change that grants no access, a create or a remove. Only these reach a file
  * named like a secret that the launch did not capture (see access). */
 #define BLIND 8
+/* The operation makes something other than a folder under a new name: a file, a link or a device. */
+#define NOTDIR 16
+/* The operation removes a folder, which the kernel does only when the folder is empty. */
+#define EMPTY 32
 /* struct iattr's ia_valid bits, from include/linux/fs.h. */
 #define ATTR_MODE 1
 #define ATTR_UID 2
@@ -147,6 +152,15 @@ INLINE int denied(struct dentry *d, int operation, int reason) {
 INLINE int restricted(u32 flags, int operation, int leaf) {
     if (leaf && operation == STAT) return 0;
     if ((flags & FROZEN) && (operation & (WRITE|MOVE))) return 1;
+    /* A folder that did not exist at the launch and holds reserved paths, such as .claude. The box
+     * may make it with mkdir. A link there, or a prepared folder renamed onto the name, would bring
+     * its own files under the reserved names, which the host then reads. Removing it while it is
+     * empty brings nothing: the name is absent again, as at the launch. The folder is also an
+     * ancestor of the reserved paths, which alone would keep it from being removed. */
+    if (leaf && (flags & FOLDER)) {
+        if (operation & EMPTY) flags &= ~CUSTODY;
+        else if (operation & (NOTDIR|MOVE)) return 1;
+    }
     return (flags & SECRET) || (leaf && (((flags & READONLY) && operation) || ((flags & CUSTODY) && (operation & MOVE))));
 }
 
@@ -498,13 +512,13 @@ INLINE int grants_nothing(struct dentry *d, struct iattr *attr) {
 }
 HOOK(inode_setattr, 3) { struct dentry *d = (void *)ctx[1]; return access(d, WRITE | (grants_nothing(d, (void *)ctx[2]) ? BLIND : 0), policy); }
 HOOK(inode_unlink, 2) { return access((void *)ctx[1], MOVE|BLIND, policy); }
-HOOK(inode_rmdir, 2) { return access((void *)ctx[1], MOVE|BLIND, policy); }
+HOOK(inode_rmdir, 2) { return access((void *)ctx[1], MOVE|BLIND|EMPTY, policy); }
 HOOK(inode_link, 3) { return access((void *)ctx[0], MOVE, policy) && access((void *)ctx[2], MOVE, policy); }
 /* A rename never gives a file a name like a secret: a mapping the box made before the rename would
  * keep reading what the host writes in place under the new name, and no hook runs on a page fault.
  * A folder's own name is never checked, so folders keep their rules. */
 HOOK(inode_rename, 4) { return access((void *)ctx[1], MOVE, policy) && access((void *)ctx[3], MOVE, policy); }
-HOOK(inode_create, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+HOOK(inode_create, 3) { return access((void *)ctx[1], WRITE|BLIND|NOTDIR, policy); }
 HOOK(inode_mkdir, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
 /* A symlink's target is read into s->name, and its last name, the one a write through the link
  * creates or opens, is moved to the front. */
@@ -551,8 +565,8 @@ NOINLINE int secret_target(const char *target) {
  * a secret must point at a name like one in its folder or a folder above it. The link's folder moves
  * only inside the project, where such a name is never readable, and no folder above the project is
  * mounted in the box. Following the link and readlink keep the read rule. */
-HOOK(inode_symlink, 3) { return access((void *)ctx[1], WRITE | (secret_target((void *)ctx[2]) ? BLIND : 0), policy); }
-HOOK(inode_mknod, 4) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+HOOK(inode_symlink, 3) { return access((void *)ctx[1], WRITE | NOTDIR | (secret_target((void *)ctx[2]) ? BLIND : 0), policy); }
+HOOK(inode_mknod, 4) { return access((void *)ctx[1], WRITE|BLIND|NOTDIR, policy); }
 HOOK(inode_follow_link, 3) { return access((void *)ctx[0], 0, policy); }
 HOOK(inode_readlink, 1) { return access((void *)ctx[0], 0, policy); }
 /* Tools stat every name readdir lists, and readdir already shows the name. A hidden file's size

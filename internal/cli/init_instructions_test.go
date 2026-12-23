@@ -673,7 +673,7 @@ func TestLineDiffMarksOnlyTheChangedLines(t *testing.T) {
 		{"a", "b", "- a|+ b", 1, 1},
 		{"a b a", "a a", "  a|- b|  a", 1, 0},
 	} {
-		got, removed, added := lineDiff(strings.Fields(tc.was), strings.Fields(tc.now))
+		got, removed, added := ui.LineDiff(strings.Fields(tc.was), strings.Fields(tc.now))
 		if strings.Join(got, "|") != tc.want || removed != tc.removed || added != tc.added {
 			t.Errorf("lineDiff(%q, %q) = %q, %d removed, %d added; want %q, %d, %d", tc.was, tc.now, strings.Join(got, "|"), removed, added, tc.want, tc.removed, tc.added)
 		}

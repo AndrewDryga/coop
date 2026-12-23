@@ -1,0 +1,108 @@
+{
+  "version": 2,
+  "project": "/src/project",
+  "pending": true,
+  "why": "The request changed.",
+  "approved": {
+    "mode": "none",
+    "rules": []
+  },
+  "approve": {
+    "mode": "filtered",
+    "rules": [
+      {
+        "to": {
+          "domain": "docs.example.com"
+        },
+        "protocol": "tls",
+        "ports": [
+          443
+        ]
+      }
+    ],
+    "services": {
+      "db": "sha256:1"
+    },
+    "secrets": {
+      "TOKEN": [
+        "GET api.example.com/v1"
+      ]
+    },
+    "optional_secrets": [
+      "TOKEN"
+    ],
+    "ssh": [
+      {
+        "host": "git.example.com",
+        "port": 22,
+        "use_key": "",
+        "host_keys": null
+      }
+    ]
+  },
+  "file_access": [
+    "config/.ENV"
+  ],
+  "file_access_display": [
+    "config/.ENV"
+  ],
+  "uses": [
+    {
+      "name": "api",
+      "repo": "github.com/acme/api",
+      "location": "/src/api",
+      "location_display": "/src/api",
+      "start": "never",
+      "in_loops": "shared",
+      "ports": [
+        {
+          "host_port": 41000,
+          "port": 5173
+        }
+      ]
+    }
+  ],
+  "mcp": {
+    "servers": [
+      {
+        "name": "docs",
+        "command": "docs-mcp",
+        "args": [
+          "--stdio"
+        ],
+        "env": {
+          "A": "b"
+        },
+        "command_line": "docs-mcp --stdio",
+        "env_display": [
+          "A=b"
+        ]
+      }
+    ],
+    "replaces_agent_servers": true
+  },
+  "ssh_after_yes": [
+    {
+      "host": "git.example.com",
+      "port": 22,
+      "use_key": "SHA256:x",
+      "use_key_display": "SHA256:x",
+      "read_host_keys": true
+    }
+  ],
+  "service_rules": {
+    "add": [
+      {
+        "service": "db",
+        "ports": [
+          5432
+        ]
+      }
+    ],
+    "services": {
+      "db": "sha256:1"
+    },
+    "turn_off": "COOP_SERVICES=0"
+  },
+  "digest": "e195b2de3343d7c22770c85f3ac00eaf255116867519571674806bbf8273192d"
+}

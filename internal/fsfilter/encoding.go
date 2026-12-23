@@ -38,9 +38,23 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 			plan[entry.Path] |= entry.Flags
 			ancestors(entry.Path)
 		}
-		// A reserved path has no object. Its folders exist and are pinned like any other ancestor.
+		// A reserved path has no object. Its folders exist and are pinned like any other ancestor,
+		// except a reserved folder, which is absent too: every name between it and the path must
+		// then be reserved as well, or the loader would be asked to pin a folder that is not there.
+		absent := map[string]bool{}
 		for _, entry := range policy.Reserved {
-			ancestors(entry.Path)
+			absent[entry.Path] = true
+		}
+		for _, entry := range policy.Reserved {
+			present := false
+			for p := path.Dir(entry.Path); p != "."; p = path.Dir(p) {
+				if !absent[p] {
+					present = true
+					plan[p] |= Custody
+				} else if present {
+					return fmt.Errorf("reserved filesystem path %q has a folder below a reserved one that is not reserved", entry.Path)
+				}
+			}
 		}
 		for _, entry := range policy.Reserved {
 			if _, exists := plan[entry.Path]; exists {

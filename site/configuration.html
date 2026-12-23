@@ -1131,7 +1131,9 @@ dashboard: one read instead of one per command. It has <code>queues</code> and <
 <code>coop fork ls --json</code>, without Compose service URLs), <code>runs</code>, <code>branch</code>, <code>network</code> (the <code>coop net --json</code> document),
 <code>unapproved</code> (what else <code>coop approve</code> reviews and you haven&#39;t approved: <code>uses</code> for the project&#39;s
 dependencies, which <code>coop up</code> won&#39;t start until then, and <code>mcp</code> for its MCP servers, which runs
-start without until then), <code>checks</code>
+start without until then), <code>host_files</code> (the path of each
+<a href="box.html#files-claude-code-runs-on-the-host">file Claude Code runs on the host</a> that a box proposes to
+change and <code>coop approve</code> has no answer for yet), <code>checks</code>
 (<code>configured</code>, and <code>list</code>: the <code>name</code> and <code>command</code> of each check a merge runs, in run order) and
 <code>accounts</code> (the <code>coop credentials --json</code> document). A part that could not be read is left out and
 named in <code>problems</code>. Account usage is not in it, because reading it takes seconds. The document

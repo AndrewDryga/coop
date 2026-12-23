@@ -1831,6 +1831,201 @@ func TestFilesystemGuardLeavesNoProcessRuntime(t *testing.T) {
 	t.Log(output.String())
 }
 
+// Claude Code on the host runs what a project's settings, hooks folder and hook scripts contain. A
+// real box is refused every way to change them, keeps the rest of .claude, and gets its change to
+// the host only through the proposal folder and coop approve.
+func TestFilesystemClaudeHostFilesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	script, err := os.ReadFile("testdata/filesystem_claude_host_files.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The only command any hook in this fixture holds is "true".
+	settings := `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+	{"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-gate.sh"},
+	{"type": "command", "command": "bash tools/check.sh"},
+	{"type": "command", "command": "cd tools && ./missing.sh"},
+	{"type": "command", "command": "sh new/deep/gate.sh"}
+]}]}}
+`
+	run := func(t *testing.T, repo string, args ...string) string {
+		t.Helper()
+		var output bytes.Buffer
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: append([]string{"python3", "-c", string(script)}, args...)})
+		if err != nil || code != 0 {
+			t.Fatalf("Claude host file workflows: %d %v\n%s", code, err, output.String())
+		}
+		t.Log(output.String())
+		return output.String()
+	}
+	state := func(t *testing.T, repo string, names ...string) map[string]string {
+		t.Helper()
+		state := map[string]string{}
+		for _, name := range names {
+			info, err := os.Lstat(filepath.Join(repo, name))
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				state[name] = "absent"
+			case err != nil:
+				t.Fatal(err)
+			case info.IsDir():
+				entries, err := os.ReadDir(filepath.Join(repo, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, entry := range entries {
+					state[name] += entry.Name() + " " + entry.Type().String() + "\n"
+				}
+			default:
+				data, err := os.ReadFile(filepath.Join(repo, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				state[name] = info.Mode().String() + "\n" + string(data)
+			}
+		}
+		return state
+	}
+	t.Run("present", func(t *testing.T) {
+		repo, git := gitrepo.New(t)
+		repo, err := filepath.EvalSymlinks(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{
+			".claude/settings.json": settings, ".claude/hooks/commit-gate.sh": "true\n", ".claude/hooks/lib/common.sh": "true\n",
+			".claude/skills/existing/SKILL.md": "a skill\n", "tools/check.sh": "true\n", "scripts/real.sh": "true\n", "tools/mcp-serve.sh": "true\n",
+			".mcp.json": `{"mcpServers": {"docs": {"command": "bash", "args": ["tools/mcp-serve.sh"]}, "late": {"command": "./tools/mcp-late.sh"}}}` + "\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// A hook that is a link to a script elsewhere in the project.
+		if err := os.Symlink("../../scripts/real.sh", filepath.Join(repo, ".claude/hooks/linked.sh")); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "-A")
+		git("commit", "-qm", "fixtures")
+		// A branch whose checkout would rewrite the tracked settings file.
+		git("switch", "-qc", "settings-change")
+		if err := os.WriteFile(filepath.Join(repo, ".claude/settings.json"), []byte("{}\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		git("commit", "-qam", "settings change")
+		git("switch", "-q", "main")
+		// A hook and a named script that already have a second name in the project, as an earlier box
+		// may have left one: the box must not write them through it.
+		for alias, target := range map[string]string{"gate-alias": ".claude/hooks/commit-gate.sh", "check-alias": "tools/check.sh"} {
+			if err := os.Link(filepath.Join(repo, target), filepath.Join(repo, alias)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		protected := []string{".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/hooks/commit-gate.sh", ".claude/hooks/lib", ".claude/hooks/lib/common.sh", "tools/check.sh", "gate-alias", "check-alias",
+			".mcp.json", "scripts/real.sh", "tools/missing.sh", "new", ".claude/.coop-publish", "tools/mcp-serve.sh", "tools/mcp-late.sh"}
+		before := state(t, repo, protected...)
+		output := run(t, repo)
+		if after := state(t, repo, protected...); !maps.Equal(before, after) {
+			t.Fatalf("the box changed Claude host files:\nbefore %q\nafter  %q", before, after)
+		}
+		for _, line := range []string{"Claude host files are read-only", "Worktrees and skills stay writable", "Proposal written"} {
+			if !strings.Contains(output, line) {
+				t.Fatalf("the box did not reach %q", line)
+			}
+		}
+		for name, want := range map[string]string{".claude/worktrees/x/file": "box work\n", ".claude/skills/new/SKILL.md": "box skill\n", ".claude/skills/existing/SKILL.md": "a skill\nedited in the box\n"} {
+			if data, err := os.ReadFile(filepath.Join(repo, name)); err != nil || string(data) != want {
+				t.Errorf("%s = %q, %v", name, data, err)
+			}
+		}
+		// The proposal reaches the host's review, the real command shows it, and its yes applies
+		// exactly it: the settings and the new hook, not the stray file beside them.
+		coop := filepath.Join(t.TempDir(), "coop")
+		if out, err := exec.Command("go", "build", "-o", coop, "../..").CombinedOutput(); err != nil {
+			t.Fatalf("build coop: %v\n%s", err, out)
+		}
+		approve := func(args ...string) (string, error) {
+			command := exec.Command(coop, append([]string{"approve"}, args...)...)
+			command.Dir = repo
+			out, err := command.CombinedOutput()
+			return string(out), err
+		}
+		out, err := approve("--json")
+		if err != nil {
+			t.Fatalf("coop approve --json: %v\n%s", err, out)
+		}
+		var review struct {
+			Pending   bool `json:"pending"`
+			HostFiles struct {
+				Digest  string
+				Changes []struct {
+					Path, Operation, Mode string
+					BoxRunning            bool   `json:"box_running"`
+					CandidateSHA256       string `json:"candidate_sha256"`
+					Diff                  []struct{ Kind, Text string }
+				}
+			} `json:"host_files"`
+		}
+		if err := json.Unmarshal([]byte(out), &review); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		t.Log(out)
+		changes := review.HostFiles.Changes
+		if review.Pending || len(changes) != 2 || changes[0].Path != ".claude/hooks/new-hook.sh" || changes[0].Operation != "create" || changes[0].BoxRunning ||
+			changes[1].Path != ".claude/settings.json" || changes[1].Operation != "modify" || len(changes[1].Diff) == 0 {
+			t.Fatalf("review = %+v", review)
+		}
+		// Another digest applies nothing; neither does the digest of the access review's yes.
+		for _, args := range [][]string{{"--host-files-digest", strings.Repeat("0", 64), "--yes"}, {"--digest", review.HostFiles.Digest, "--yes"}} {
+			if out, err := approve(args...); err == nil {
+				t.Fatalf("coop approve %v applied the files:\n%s", args, out)
+			}
+			if after := state(t, repo, protected...); !maps.Equal(before, after) {
+				t.Fatalf("coop approve %v changed Claude host files", args)
+			}
+		}
+		if out, err := approve("--host-files-digest", review.HostFiles.Digest, "--yes"); err != nil || !strings.Contains(out, "Files applied: 2") {
+			t.Fatalf("coop approve --host-files-digest --yes: %v\n%s", err, out)
+		}
+		after := state(t, repo, append(protected, ".claude/hooks/new-hook.sh", "notes.txt")...)
+		planted := "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"true\"}]}]}}\n"
+		if !strings.HasSuffix(after[".claude/settings.json"], "\n"+planted) || !strings.HasSuffix(after[".claude/hooks/new-hook.sh"], "\ntrue\n") || after["notes.txt"] != "absent" {
+			t.Fatalf("published state = %q", after)
+		}
+		if info, err := os.Stat(filepath.Join(repo, ".claude/hooks/new-hook.sh")); err != nil || info.Mode().Perm() != 0755 {
+			t.Errorf("new hook mode = %v, %v", info, err)
+		}
+		for name, was := range before {
+			if name != ".claude/settings.json" && name != ".claude/hooks" && after[name] != was {
+				t.Errorf("%s changed: %q", name, after[name])
+			}
+		}
+		if out, err := approve("--json"); err != nil || strings.Contains(out, "host_files") {
+			t.Fatalf("a published proposal is still pending: %v\n%s", err, out)
+		}
+	})
+	t.Run("absent", func(t *testing.T) {
+		repo, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output := run(t, repo, "absent"); !strings.Contains(output, "An absent .claude takes only a folder") {
+			t.Fatal("the box did not finish")
+		}
+		after := state(t, repo, ".claude", ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", "prepared")
+		if want := map[string]string{".claude": "skills d---------\nworktrees d---------\n", ".claude/settings.json": "absent", ".claude/settings.local.json": "absent", ".claude/hooks": "absent", "prepared": "absent"}; !maps.Equal(after, want) {
+			t.Fatalf("state = %q", after)
+		}
+	})
+}
+
 // deniedAfterOwnerDeath runs a denial probe in a box whose protection lost its owner. The probe
 // proves EACCES, or the box cannot start it at all: on native Linux the image's layers share the
 // protected disk, and a dead owner denies that whole disk, the image's own python3 included.

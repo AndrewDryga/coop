@@ -1868,6 +1868,8 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
        coop approve [--case-exposure] --digest &lt;digest&gt; --yes
            [--use-agent-key &lt;host:port&gt;]... [--host-keys-digest &lt;digest&gt;
            [--trust-host-keys] [--trust-changed-key &lt;host:port&gt;]...]
+       coop approve --host-files-digest &lt;digest&gt; --yes
+       coop approve --host-files-digest &lt;digest&gt; --no
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -1889,13 +1891,21 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   instead. Changed servers are asked about again; until then boxes start
   without them. A new fork starts with the approvals this checkout has.
 
+  For files Claude Code runs on this computer (.claude/settings.json,
+  .claude/settings.local.json, .claude/hooks/, the scripts they name and
+  .mcp.json), it lists each change a box proposes under /coop/host-files/:
+  the file, what runs it, the box, both versions and every changed line.
+  It asks one question for them, apart from every other. A yes writes
+  those files. A change it cannot show whole, or cannot apply to the file
+  as it is now, is listed with the reason and left out.
+
 OPTIONS
-  --case-exposure    additionally review file exposure with mount protection
-  --json             print the review and its digest as JSON; saves nothing
-  --digest &lt;digest&gt;  with --yes, save the review only if it has this digest
-  --yes              answer yes without a terminal; needs --digest
-  --host-keys        with --digest, print the box.ssh host keys the review
-                     reads after the yes as JSON; saves nothing
+  --case-exposure     additionally review file exposure with mount protection
+  --json              print the review and its digest as JSON; saves nothing
+  --digest &lt;digest&gt;   with --yes, save the review only if it has this digest
+  --yes               answer yes without a terminal; needs --digest
+  --host-keys         with --digest, print the box.ssh host keys the review
+                      reads after the yes as JSON; saves nothing
 
   Use --case-exposure only when a launch refuses hidden files that stay
   readable under another letter case. Approval applies to those paths and
@@ -1925,6 +1935,12 @@ SSH ANSWERS
                                    ~/.ssh/known_hosts
   --use-agent-key &lt;host:port&gt;      with --yes, use the one key your SSH
                                    agent holds now
+
+HOST FILES ANSWERS
+  --host-files-digest &lt;digest&gt;  with --yes or --no, answer the review&#39;s
+                                host_files only if they have this digest
+  --yes                         write the files a yes applies
+  --no                          decline them
 
 See current access: coop net</code></pre></div></section><section class="doc-section reference-section" id="coop-net-control-network-access-and-see-what-happened"><h2>coop net: control network access and see what happened</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net: control network access and see what happened code example" tabindex="0"><code>Usage: coop net [&lt;command&gt;]
 

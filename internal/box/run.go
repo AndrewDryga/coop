@@ -246,6 +246,8 @@ type RunSpec struct {
 	// projectMCPNames are the snapshot's servers that came from the project's mcp:, for an editor
 	// session to let its own server of the same name win.
 	projectMCPNames []string
+	// hostFilesDir is this box's folder for host file proposals, mounted writable at HostFilesPath.
+	hostFilesDir string
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
 	gateSlotFile string
 	// gitSettingsDir is this box's private Git folder on the host, mounted writable at
@@ -1411,6 +1413,40 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		secretCount = ShadowCount(mounts)
 		mountProtected = true
 	}
+	// A box that cannot write the files Claude Code runs on the host gets a folder to propose
+	// changes in. Mount protection leaves those files writable, so it needs none.
+	var repoSnapshots []*filesystemSnapshot
+	if spec.filesystem != nil {
+		repoSnapshots = spec.filesystem.snapshots
+	} else if appleGuard != nil {
+		repoSnapshots = appleGuard.snapshots
+	}
+	for _, snapshot := range repoSnapshots {
+		if snapshot.root != spec.Repo || spec.RepoReadOnly {
+			continue
+		}
+		task := ""
+		if spec.ActivityTask != nil {
+			task = spec.ActivityTask.ID
+		}
+		proposals, err := prepareHostFiles(nativeCtx, spec.Repo, snapshot, runPrimary(spec), task)
+		if err != nil {
+			return -1, err
+		}
+		if !spec.Quiet {
+			// A command co:op could not read may run a project file that is then not protected.
+			for _, command := range snapshot.claudeUnread {
+				ui.Note("Claude settings command not read, its scripts stay writable: %s", ui.SafeInline(command))
+			}
+		}
+		if proposals != nil {
+			defer proposals.close()
+			spec.hostFilesDir = proposals.Source()
+			if filtered != nil {
+				filtered.authoritySpec.hostFilesDir = spec.hostFilesDir
+			}
+		}
+	}
 	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
 	// agents' note (hiddenTrackedNote); it never stops a launch that protection already admitted.
 	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
@@ -1557,6 +1593,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	boxNotes += missingSecretsNote(spec.missingSecrets)
 	boxNotes += hiddenTrackedNote(hiddenTracked, mountProtected, hiddenTrackedErr)
+	if spec.hostFilesDir != "" {
+		boxNotes += hostFilesNote
+	}
 
 	// A single empty read-only file shadows every secret file; a single empty read-only
 	// dir shadows every secret directory (an RO bind, not --tmpfs, so ordering cannot re-expose it).
@@ -4434,6 +4473,9 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	args = append(args, RenderMounts(mounts, decoy, decoyDir)...)
 	if spec.gateSlotFile != "" {
 		args = append(args, "-v", spec.gateSlotFile+":"+GateSlotPath+":ro")
+	}
+	if spec.hostFilesDir != "" {
+		args = append(args, "--mount", networkMount("bind", spec.hostFilesDir, HostFilesPath, false))
 	}
 	if spec.gateTmpfs != "" {
 		args = append(args, "--tmpfs", spec.gateTmpfs)

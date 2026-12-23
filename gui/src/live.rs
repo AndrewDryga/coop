@@ -1155,7 +1155,9 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                 fork: None,
             });
         }
-        if let Some((ask, network)) = p.project.network_ask() {
+        let asked = p.project.network_ask();
+        needs.extend(p.project.host_files_need(asked.as_ref().map(|(ask, _)| ask.headline.as_str())));
+        if let Some((ask, network)) = asked {
             let attention = p.project.policy.as_ref().filter(|_| network).map(|pol| pol.attention.as_str()).unwrap_or_default();
             let (title, detail) = if !attention.is_empty() {
                 attention.split_once(". ").unwrap_or((attention, &ask.reason))
@@ -5673,6 +5675,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
     let box_build = box_build_from(&v);
     let unapproved: Vec<String> = list(&v, "unapproved").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    let host_files: Vec<String> = list(&v, "host_files").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
     let secrets = secrets_from(&v);
     let branch = v.get("branch").filter(|b| !b.is_null()).map(|b| Branch {
         name: text(b, "name"),
@@ -5746,6 +5749,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
         p.project.serve_ports = serve_ports;
         if !approvals_failed {
             p.project.unapproved = unapproved;
+            p.project.host_files = host_files;
             p.project.auto_services = auto_services;
             p.project.auto_service_projects = auto_service_projects;
         }

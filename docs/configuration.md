@@ -526,7 +526,9 @@ dashboard: one read instead of one per command. It has `queues` and `tasks` (as 
 `coop fork ls --json`, without Compose service URLs), `runs`, `branch`, `network` (the `coop net --json` document),
 `unapproved` (what else `coop approve` reviews and you haven't approved: `uses` for the project's
 dependencies, which `coop up` won't start until then, and `mcp` for its MCP servers, which runs
-start without until then), `checks`
+start without until then), `host_files` (the path of each
+[file Claude Code runs on the host](box.md#files-claude-code-runs-on-the-host) that a box proposes to
+change and `coop approve` has no answer for yet), `checks`
 (`configured`, and `list`: the `name` and `command` of each check a merge runs, in run order) and
 `accounts` (the `coop credentials --json` document). A part that could not be read is left out and
 named in `problems`. Account usage is not in it, because reading it takes seconds. The document

@@ -1227,6 +1227,9 @@ pub struct Project {
     /// What else `coop approve` reviews and you have not approved (`unapproved` in `coop status
     /// --json`): "uses", the project's dependencies, and "mcp", its MCP servers.
     pub unapproved: Vec<String>,
+    /// The files that run on this computer and that a box proposes to change (`host_files` in
+    /// `coop status --json`), such as Claude Code's settings and hooks: they wait for an answer.
+    pub host_files: Vec<String>,
     /// What the project's `box.secrets` lists and what agents asked for; None when it lists none.
     pub secrets: Option<Secrets>,
     /// Set while no box with restricted network access starts until the project's box is built.
@@ -1311,6 +1314,9 @@ pub struct Run {
     /// Its network figures are still being read.
     pub loading: bool,
 }
+
+/// Needs you's row when files a box proposes to change on this computer wait for an answer.
+pub const HOST_FILES_WAIT: &str = "Files that run on this computer wait for review";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum NeedKind {
@@ -5483,10 +5489,10 @@ impl Project {
         name.starts_with("origin/").then_some(sha)
     }
 
-    /// A review waits for `coop approve`: the access a project file asks for, or its MCP servers or
-    /// dependencies.
+    /// A review waits for `coop approve`: the access a project file asks for, its MCP servers or
+    /// dependencies, or the files a box proposes to change on this computer.
     pub fn waits_for_approval(&self) -> bool {
-        self.policy.as_ref().is_some_and(|p| p.pending.is_some()) || !self.unapproved.is_empty()
+        self.policy.as_ref().is_some_and(|p| p.pending.is_some()) || !self.unapproved.is_empty() || !self.host_files.is_empty()
     }
 
     /// The sidebar and Network header count the same requests without
@@ -5524,7 +5530,8 @@ impl Project {
         }
     }
 
-    /// What waits when only the MCP servers or dependencies do: a headline and what it holds up.
+    /// What waits when only the MCP servers or dependencies do, or only the files a box proposes
+    /// to change on this computer: a headline and what it holds up.
     pub fn unapproved_words(&self) -> Option<(String, String)> {
         let (uses, mcp) = (self.unapproved.iter().any(|n| n == "uses"), self.unapproved.iter().any(|n| n == "mcp"));
         Some(match (uses, mcp) {
@@ -5538,7 +5545,34 @@ impl Project {
             (false, true) => {
                 ("MCP servers are not approved".into(), "Runs start without them until you approve them".into())
             }
-            (false, false) => return None,
+            (false, false) => return self.host_files_words().map(|detail| (HOST_FILES_WAIT.into(), detail)),
+        })
+    }
+
+    /// What Needs you says under `HOST_FILES_WAIT`: which files a box proposes to change.
+    fn host_files_words(&self) -> Option<String> {
+        Some(match self.host_files.as_slice() {
+            [] => return None,
+            [one] => format!("A box proposes a change to {one}. Nothing changes until you answer"),
+            many => format!("A box proposes changes to {} files. Nothing changes until you answer", many.len()),
+        })
+    }
+
+    /// Needs you's own row for the files a box proposes to change on this computer. `asked` is
+    /// the headline of the project's approval row, when it has one: the files get their row
+    /// beside another review's, and no second row when that row is already theirs.
+    pub fn host_files_need(&self, asked: Option<&str>) -> Option<Need> {
+        let detail = self.host_files_words().filter(|_| asked != Some(HOST_FILES_WAIT))?;
+        Some(Need {
+            kind: NeedKind::Approval,
+            title: HOST_FILES_WAIT.into(),
+            project: self.name.clone(),
+            detail,
+            since: None,
+            action: "Review",
+            argv: vec!["coop".into(), "approve".into()],
+            task: None,
+            fork: None,
         })
     }
 
@@ -7716,6 +7750,21 @@ mod network_ask_tests {
         let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
         assert_eq!(ask, Some(("MCP servers are not approved".into(), false)));
         assert!(p.waits_on_network());
+        // Files a box proposes to change on this computer wait in the same place, and hold no run.
+        let mut files = Project { host_files: vec![".claude/settings.json".into()], ..Default::default() };
+        assert!(files.waits_for_approval() && files.waits_on_network() && !files.start_waits_for_access(None));
+        let (pending, network) = files.network_ask().expect("proposed host files wait");
+        assert_eq!(
+            (pending.headline.as_str(), pending.reason.as_str(), network),
+            (HOST_FILES_WAIT, "Files that run on this computer wait for review. A box proposes a change to .claude/settings.json. Nothing changes until you answer", false)
+        );
+        assert!(files.host_files_need(Some(HOST_FILES_WAIT)).is_none(), "the approval row is already the files' row");
+        files.host_files.push(".claude/hooks/format.sh".into());
+        // Beside another review the files keep a row of their own.
+        let own = files.host_files_need(Some("MCP servers are not approved")).expect("a row of their own");
+        assert_eq!((own.title.as_str(), own.detail.as_str(), own.action), (HOST_FILES_WAIT, "A box proposes changes to 2 files. Nothing changes until you answer", "Review"));
+        assert!(Project::default().host_files_need(None).is_none());
+        assert!(files.network_ask().is_some_and(|(pending, _)| pending.reason.ends_with("A box proposes changes to 2 files. Nothing changes until you answer")));
         p.policy = Some(Policy { pending: Some(Pending::default()), ..Default::default() });
         assert!(p.network_ask().is_some_and(|(_, network)| network) && p.waits_on_network());
     }

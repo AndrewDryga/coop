@@ -190,7 +190,7 @@ func (s *launchSections) secrets(hidden, tracked int) {
 // it never needs the line.
 func (s *launchSections) mountProtection() {
 	if s.on {
-		ui.Note("  Secrets saved after the box starts stay readable to it, and the box can change this checkout's Git settings and hooks. `coop doctor` explains why this launch uses mount protection.")
+		ui.Note("  Secrets saved after the box starts stay readable to it, and the box can change this checkout's Git and Claude Code settings and hooks. `coop doctor` explains why this launch uses mount protection.")
 	}
 }
 

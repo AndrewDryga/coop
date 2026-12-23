@@ -4,7 +4,7 @@ description: the desktop app answers every approval in its own panel from coop's
 scope: architecture
 sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go]
 check: make desktop-test
-updated: 2026-12-19
+updated: 2026-12-23
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -51,6 +51,10 @@ Leave empty history quiet. Show progress in the selected session while waiting
 for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-23 — Files a box proposes to change on the host (`host_files` in `coop approve --json`)
+  are a section of the panel with their own Apply and Decline, answered with
+  `--host-files-digest`; the access review's yes never carries that digest (unit tests in
+  `gui/src/approve.rs`, a self-test step, and their own Needs you row).
 - 2026-12-19 — The owner moved the line under Filtered, Open and Offline into each control's hover
   text ("drop this text for all 3 options and move it into hover help text"); the rule no longer
   asks for a visible line beside the control.

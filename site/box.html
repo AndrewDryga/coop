@@ -111,6 +111,9 @@
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
+<li><a href="#files-claude-code-runs-on-the-host">Files Claude Code runs on the host</a></li>
+<li class="reference-subsection"><a href="#changing-one-of-these-files-from-a-box">Changing one of these files from a box</a></li>
+<li class="reference-subsection"><a href="#what-this-does-not-cover">What this does not cover</a></li>
 <li><a href="#toolchain-tool-versions">Toolchain: .tool-versions</a></li>
 <li><a href="#your-own-image-agentdockerfile">Your own image: .agent/Dockerfile</a></li>
 <li class="reference-subsection"><a href="#check-the-tools-in-the-box">Check the tools in the box</a></li>
@@ -306,7 +309,9 @@ reads the repository with a Git library, sees only your <code>.git/config</code>
 <li>A project whose <code>.git</code> is a file gets no private copy.</li>
 </ul>
 <p>The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
-box runs is covered from that box&#39;s next start.</p>
+box runs is covered from that box&#39;s next start.
+A kept service is not started again when you add a linked worktree, so it has no rule for that
+worktree&#39;s <code>commondir</code> until it is next replaced.</p>
 <p>These cases are not covered, and plain Git on the host can still run what the box wrote:</p>
 <ul>
 <li>Under mount protection the box can write all of these paths. A box that starts under it says so.</li>
@@ -354,6 +359,191 @@ enter it, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name
 </table></div></div>
 <p>co:op runs these checks before each of its Git commands, so an agent that is still running can
 change a pointer between two commands.</p>
+</section><section class="doc-section reference-section" id="files-claude-code-runs-on-the-host"><h2>Files Claude Code runs on the host</h2>
+<p>Claude Code runs the hooks a project&#39;s own settings name, with no question, when you open a session
+in the checkout on the host. Under <a href="secrets.html#how-hiding-works">eBPF protection</a>, in a checkout
+that is not a fork, the box reads these files and cannot change them:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files Claude Code runs on the host table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Path</th>
+<th scope="col">In the box</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.claude/settings.json</code> and <code>.claude/settings.local.json</code></td>
+<td>read-only, and cannot be created</td>
+</tr>
+<tr>
+<td><code>.claude/hooks/</code>, with everything in it</td>
+<td>read-only; nothing is added, removed or renamed. It cannot be created</td>
+</tr>
+<tr>
+<td>each script in the project that a command in those two settings files names</td>
+<td>read-only, and cannot be created when it does not exist</td>
+</tr>
+<tr>
+<td><code>.mcp.json</code> in the project&#39;s top folder</td>
+<td>read-only, and cannot be created</td>
+</tr>
+<tr>
+<td>each program or script in the project that a server in <code>.mcp.json</code> runs</td>
+<td>read-only, and cannot be created when it does not exist</td>
+</tr>
+<tr>
+<td>the <code>.claude</code> folder itself</td>
+<td>cannot be renamed or replaced. When it does not exist the box can make it, as a folder only, and remove it while it is empty</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The rest of <code>.claude</code> stays writable: <code>.claude/worktrees</code>, <code>.claude/skills</code>, <code>.claude/agents</code> and
+<code>.claude/commands</code>. A write to a protected file fails with <code>Permission denied</code>.</p>
+<p>A script that a hook names is read-only wherever it is in the project: with
+<code>&#34;command&#34;: &#34;bash tools/check.sh&#34;</code> in the settings, the box cannot edit <code>tools/check.sh</code>. The files
+beside it stay writable.</p>
+<p>co:op finds the scripts when the box starts. It reads the <code>command</code> of each hook, and
+<code>apiKeyHelper</code>, <code>awsAuthRefresh</code>, <code>awsCredentialExport</code> and <code>otelHeadersHelper</code>. In <code>.mcp.json</code> it
+reads each server&#39;s <code>command</code> with its <code>args</code> as one command. In each command it
+reads every part between <code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code> and line breaks, and takes the paths in the project
+that the part runs:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files Claude Code runs on the host table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">Read-only script</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.claude/hooks/gate.sh</code>, <code>./tools/check.sh --fast</code>, <code>&#34;$CLAUDE_<wbr/>PROJECT_<wbr/>DIR&#34;/tools/check.sh</code></td>
+<td>the first word</td>
+</tr>
+<tr>
+<td><code>bash tools/check.sh</code>, <code>python3 -u tools/check.py</code>, <code>bash -c &#39;tools/check.sh&#39;</code></td>
+<td>the script after an interpreter and its options</td>
+</tr>
+<tr>
+<td><code>node --require ./a.js tools/b.js</code></td>
+<td><code>a.js</code> and <code>tools/b.js</code></td>
+</tr>
+<tr>
+<td><code>cd tools &amp;&amp; ./check.sh</code></td>
+<td><code>tools/check.sh</code></td>
+</tr>
+<tr>
+<td><code>CI=1 exec ./tools/check.sh</code>, <code>env A=b ./tools/check.sh</code>, <code>source tools/env.sh</code></td>
+<td>the script after the variables and the wrapper word</td>
+</tr>
+<tr>
+<td><code>npx tsx tools/check.ts</code>, <code>uv run tools/check.py</code></td>
+<td>the script a runner starts</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>When a protected name is a link to a file or folder in the project, the link and what it leads to
+are both read-only. A script that does not exist yet cannot be made by the box. When its folder is
+missing too, the box can make the folders and not the script.</p>
+<p>A command co:op cannot read to the end, such as one with <code>eval</code>, <code>xargs</code>, a variable in a path, a
+tool run through <code>npx</code> or more than 4096 characters, protects the scripts read so far. The launch prints the command:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Files Claude Code runs on the host code example" tabindex="0"><code class="language-text">Claude settings command not read, its scripts stay writable: eval &#34;$HOOK&#34;
+</code></pre></div>
+<h3 id="changing-one-of-these-files-from-a-box">Changing one of these files from a box</h3>
+<p>Each box has a folder at <code>/coop/host-files/</code> with a copy of every protected file at the same path,
+such as <code>/coop/host-files/.claude/settings.json</code>. The agent changes the copy, adds a new hook under
+<code>/coop/host-files/.claude/hooks/</code>, or removes a copy to remove the file. Nothing changes in the
+checkout until you answer the review, in the desktop app or with <code>coop approve</code> on the host. In a
+terminal it reads:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Changing one of these files from a box code example" tabindex="0"><code class="language-text">Files that run on this computer
+  modify  .claude/settings.json
+    runs      Claude Code runs its hooks when a session starts or uses a tool in this project.
+    from      claude box 9bd0430a27d4f3e9, started 2026-12-22 10:04
+    sha256    13841f3b5f2f -&gt; a97505fea589
+    mode      0644
+      - {}
+      + {&#34;hooks&#34;:{&#34;Stop&#34;:[{&#34;hooks&#34;:[{&#34;type&#34;:&#34;command&#34;,&#34;command&#34;:&#34;make check&#34;}]}]}}
+
+Apply these file changes to this project? [y/N]
+</code></pre></div>
+<p>The review is in the desktop app and in <code>coop approve</code>. The app lists the changes in its approval
+panel under &#34;Files that run on this computer&#34;, with their own two buttons. This question is separate
+from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
+the proposal changes.</p>
+<p>A task that must change one of these files, such as a hook script, goes the same way: the agent
+writes the new version under <code>/coop/host-files/</code> and says so in its report. A commit made in the
+box cannot include the file, so in <code>coop loop</code> the task&#39;s commit comes without that change. Apply
+the change in the app or with <code>coop approve</code>, then commit the file on the host.</p>
+<p>The review shows every line that changes, with three unchanged lines around each place. co:op lists
+a change with the reason and leaves it out of the yes when it cannot show it whole or cannot apply
+it:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Changing one of these files from a box table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Row</th>
+<th scope="col">When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>refused</code></td>
+<td>the proposed file is a link, is not a regular file, is larger than 1 MiB, is not text, has more than 1000 lines or a changed line longer than 4096 bytes, is a file hidden from boxes, or holds a character a line cannot show as it is, such as one that reverses the direction of the text or draws as nothing</td>
+</tr>
+<tr>
+<td><code>conflict</code></td>
+<td>the file changed in the checkout after the box started, two proposals hold different versions of it (also under names that differ only in upper and lower case), or <code>.claude</code> is a link on the host, which co:op does not write through</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The other files of the review are still applied. A refused or conflicting change is shown once, with
+the folder that holds the proposal. Files in the folder that are not protected are ignored.</p>
+<p>A yes applies all of its files or none. co:op first saves the current version of each file in its
+own state. When a write fails part-way, it puts back each file it had written and prints the state
+of every path: <code>restored</code> for a file put back and <code>unchanged</code> for one it had not written. If putting
+a file back fails too, the <code>not restored</code> row names the file and the saved previous version.</p>
+<p>A copy the box has not changed follows the file in the checkout: when you edit
+<code>.claude/settings.json</code> on the host while a box runs, the box&#39;s copy is replaced the next time
+<code>coop approve</code> or a launch reads the proposals.</p>
+<p>To discard a proposal, answer no. A running box keeps its copy, and the agent can propose again.
+When the box has ended, co:op moves the proposal to a <code>kept</code> folder in its own state, prints the
+path, and removes it 30 days later:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Changing one of these files from a box code example" tabindex="0"><code class="language-text">Files not applied.
+  kept  /Users/you/.local/state/coop/host-files/5f0c.../kept/9bd0430a27d4f3e9-20261222T101502/files
+</code></pre></div>
+<p>A <code>names</code> row lists a script that the proposed settings or <code>.mcp.json</code> run and that the running
+boxes can still write. Read that script before you say yes; boxes started after the yes cannot
+write it. A <code>not read</code> row is a command in the proposed file that co:op could not read to the end.</p>
+<p>In a terminal each long line of a change is cut at the terminal&#39;s width, and every piece starts
+with the line&#39;s own <code>+</code> or <code>-</code>. A character a line cannot show as it is, in a file already in the
+checkout, is printed as its code, such as <code>\u202E</code>.</p>
+<h3 id="what-this-does-not-cover">What this does not cover</h3>
+<ul>
+<li>A fork&#39;s checkout. Read a fork&#39;s changes to these files in its diff before you merge it.</li>
+<li>Mount protection. There the box can write all of these paths.</li>
+<li>Files a protected script runs in turn. <code>tools/check.sh</code> is read-only when a hook names it; a
+<code>Makefile</code> that it calls is ordinary source the box can change, like every file you build or run.
+The same one level holds for <code>.mcp.json</code>: the program or script a server runs is read-only, and
+what that script runs is not.</li>
+<li>A command that runs a tool by name through <code>npx</code>, <code>bunx</code> or <code>pnpx</code>, or a package script through
+<code>bun run</code> or <code>uv run</code>. The tool comes from a folder in the project that the box can write, such
+as <code>node_modules/.bin</code>, so co:op cannot name the file. It lists the command as not read.</li>
+<li>A box that was already running when you applied a change. It keeps the rules it started with
+until it restarts, so it can still write a script the applied settings name for the first time.
+The review&#39;s <code>names</code> row says which script.</li>
+<li>A command co:op cannot read to the end, a program on <code>PATH</code> and a path outside the project. A
+settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
+files are protected all the same.</li>
+<li>A <code>.claude</code> folder below the project&#39;s top folder, and Claude Code&#39;s settings in your home folder,
+which a box never sees.</li>
+<li>A link that leads out of the project: the link is read-only and its target is outside the box.
+When <code>.claude</code> itself is a link, each proposed change is listed as a conflict that says so, and
+you copy the change from the proposal folder by hand.</li>
+<li>A kept service started before the settings named a new script. co:op starts it again at the
+next launch.</li>
+</ul>
+<p>In the box, Git cannot rewrite a protected file that is tracked. <code>git checkout &lt;branch&gt;</code> across a
+commit that changes <code>.claude/settings.json</code> prints <code>unable to unlink old &#39;.claude/settings.json&#39;: Permission denied</code>, switches the branch and leaves the file as it was, so <code>git status</code> shows it as
+modified. <code>git checkout -f &lt;first branch&gt;</code> prints the same error and leaves a clean tree. Make such
+a switch, merge or rebase on the host.</p>
 </section><section class="doc-section reference-section" id="toolchain-tool-versions"><h2>Toolchain: .tool-versions</h2>
 <p>The default box has no Go, Terraform, Elixir or Rust, so an agent can&#39;t build or test a project
 that needs one of them. Pin the versions in an asdf <code>.tool-versions</code> file, then build them into

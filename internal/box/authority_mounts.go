@@ -106,6 +106,10 @@ func protectRunPrivateState(cfg *config.Config, spec RunSpec, allow authorityMou
 	if spec.gitSettingsDir != "" {
 		allow.sources[spec.gitSettingsDir] = true
 	}
+	// This box's own proposal folder, and nothing else in the folder that holds every box's.
+	if spec.hostFilesDir != "" {
+		allow.sources[spec.hostFilesDir] = true
+	}
 	return allow, nil
 }
 
@@ -307,6 +311,11 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 		return err
 	}
 	allow.privateRoots = appendUniqueAuthorityPath(allow.privateRoots, evalRoot)
+	// Every box's host file proposals and the host's record of them stay out of every box and
+	// service; a box's own proposal folder is the one exact source its launch allows.
+	if root := hostFilesRoot(); root != "" {
+		allow.privateRoots = appendUniqueAuthorityPath(allow.privateRoots, root)
+	}
 	if err := allowEvalMountSources(spec, evalRoot, &allow); err != nil {
 		return err
 	}

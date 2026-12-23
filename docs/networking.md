@@ -1238,10 +1238,11 @@ coop approve --digest <digest> --yes    # save that review
 | `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
 | `uses` | the project's `uses:` dependencies a yes approves, when they changed since your last approval: each with its `name`, `repo`, `location` (its checkout, or with `remote` the dev server `coop uses set` named; absent when an optional one isn't on this computer), `location_display`, `start`, `in_loops` and the `ports` the box may reach, each as `host_port` and the producer's `port` |
 | `mcp` | the project's `mcp:` servers a yes approves, when they changed since your last approval: `servers`, each with its `name`, `command`, `args`, `env`, `command_line` and `env_display` as the terminal prints them, and `skipped` (`shared` or `agent`) when one of your own servers has the name and runs instead; `replaces_agent_servers` when you have no shared MCP servers, so these replace each agent's own in the project's boxes |
+| `host_files` | the changes boxes propose to the [files Claude Code runs on the host](box.md#files-claude-code-runs-on-the-host), a review of its own: it is no part of `pending`, `needs_terminal` or `digest`. `digest` names the changes a yes applies. `changes` lists each one: its `path` and `path_display`, `operation` (`create`, `modify`, `delete` or `mode`), `trigger` (what runs the file and when), the proposing `box`, its `origin` as the terminal prints it and `box_running`, `base_sha256` and `base_mode` of the version the box started from, `candidate_sha256` and `mode` of the proposed one, and `diff`, the whole change as rows with a `kind` (`context`, `remove`, `add`, `gap` for lines left out between two places, or `note`) and the line's `text`, escaped for display with its tabs kept: a character a line cannot show as it is reads as its code, such as `\u202E`. `path_display`, `origin`, `names`, `unread`, `refused` and `conflict` are escaped the same way, so a program draws them as they are. `names` lists each script the proposed settings or `.mcp.json` run that running boxes can still write, and `unread` each command in them that co:op could not read to the end. `refused` is why co:op does not apply a change and `conflict` why it cannot apply it to the file as it is now; such a change has no `diff`, has `candidate_folder` (where the proposal is on this computer) and is left out of a yes. `applied` is set when the checkout already holds the proposal. The field is absent when no box proposes a change |
 | `uses_problem` | why the project's `uses:` dependencies could not be read, such as a dependency with no checkout on this computer. It isn't an approval: `coop up` refuses until it's fixed, and a yes saves the rest of the review and repeats it as a warning |
 | `ssh_not_approved` | each `box.ssh` host a yes leaves out, and why |
 | `ssh_after_yes` | each `box.ssh` host with questions after the yes: its `host`, `port`, `user`, `key` and `host_key` as written in `box.ssh`, `changed` when it's new or asks for something else, the client key it uses as `use_key` and `use_key_display`, and `key_note` when the approval keeps a key your SSH agent no longer holds. `read_host_keys` is set when co:op reads its server's host keys after the yes. `agent_key` and `agent_key_display` are the one key your SSH agent holds now, offered in place of `use_key` |
-| `needs_terminal` | why only `coop approve` in a terminal can answer this review, a path that is not valid UTF-8; `--yes` refuses it |
+| `needs_terminal` | why only `coop approve` in a terminal can answer this review: a path that is not valid UTF-8. `--yes` refuses it |
 | `services_need_rules` | with no access review pending, why a filtered box can't start because its services have no rules |
 | `service_rules` | the rules co:op offers to add for those services: `add`, each service a yes writes a rule for with its TCP `ports`; `services`, the digest of each Compose service definition those rules pin; `paste`, each service co:op adds no rule for, such as one whose port it can't tell, with the `rule` to add by hand; `turn_off`, how to start without the services instead. When `add` isn't empty, the offer is the review: `pending` is `true` and the document has a `digest` |
 | `services_missing_files` | the files the approved services need and the host does not have, each with its `service` and its `path` in the repository; a filtered start is refused until they exist |
@@ -1252,6 +1253,16 @@ nothing is pending any more, or the project's request, the saved approval, the f
 dependencies or the MCP servers changed since, it saves nothing and exits `1`. One yes saves every
 part of the review. A terminal asks about each part on its own. Run `coop approve --json` again to see the new
 review. Pass `--case-exposure` to both commands or to neither.
+
+`host_files` is answered on its own, with its own digest:
+`coop approve --host-files-digest <digest> --yes` writes the changes that have no `refused` and no
+`conflict`, and `--no` declines them. Either does nothing and exits `1` when the proposals or the
+files in the checkout are no longer the versions the digest names. A yes applies all of its files
+or none: when a write fails part-way, the files already written are put back, the command exits `1`
+and prints a `restored`, `unchanged` or `not restored` row for each path. A yes or a no to the rest of the
+review never writes a file, and the files never hold up the rest. After a no, the same changes are
+not listed again; a box that has ended has its proposal moved aside, and the command prints the
+folder in a `kept` row.
 
 For the service rules offer, the second command writes the rules in `add` to `.agent/project.yaml`
 and approves them, as a yes in a terminal does. If anything else in `.agent/project.yaml` changed by

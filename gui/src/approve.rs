@@ -21,6 +21,11 @@
 //! Whether that review waits is coop's answer to the same command (`probe_files`), asked after a
 //! launch failed: never a guess from what a launch printed, which an agent or a dev server writes too.
 //!
+//! The changes boxes propose to the files Claude Code runs on this computer (`host_files`) are a
+//! review of their own inside the same document, with their own digest. The panel draws them as
+//! their own section and answers them with `coop approve --host-files-digest <digest> --yes` or
+//! `--no`, apart from the access review: neither answer carries the other's digest.
+//!
 //! A review coop can answer only at a terminal (`needs_terminal`: a path JSON cannot carry) goes to
 //! `coop approve` in the window's console.
 
@@ -76,6 +81,18 @@ struct State {
     reading: bool,
     /// The host keys the simulated data reads after the yes.
     simulated_keys: Option<Value>,
+    /// The answer to the proposed host files that coop is applying now.
+    files_answer: Option<bool>,
+    /// What coop said after the last answer to them, and whether it did what was asked.
+    files_after: Vec<String>,
+    files_ok: Option<bool>,
+    /// An answer to them finished since the window last asked.
+    files_answered: bool,
+    /// The arguments of the last answer to them, for the self-test.
+    files_args: Vec<String>,
+    /// The proposed files changed under the person while another answer was saved: Apply waits
+    /// until they say they read the new ones.
+    files_moved: bool,
 }
 
 /// A box.ssh question a terminal asks after the yes.
@@ -107,9 +124,50 @@ pub struct Part {
     pub rows: Vec<Row>,
 }
 
+/// One change a box proposes to a file that runs on this computer.
+#[derive(Clone, Default)]
+pub struct FileChange {
+    /// The path as coop prints it for a person, and create, modify, delete or mode.
+    pub path: String,
+    pub operation: String,
+    /// coop refuses it or cannot apply it: shown with the reason, and no part of the answer.
+    pub left_out: bool,
+    pub rows: Vec<Row>,
+}
+
+impl State {
+    /// A review read again replaces the one drawn. When the proposed host files in it are not the
+    /// ones the person was looking at, a yes to them waits for a new look.
+    fn take_review(&mut self, doc: Value) {
+        let was = self.doc.as_ref().map(host_files_digest).unwrap_or_default();
+        if !was.is_empty() && !host_files_changes(&doc).is_empty() && host_files_digest(&doc) != was {
+            self.files_moved = true;
+        }
+        self.doc = Some(doc);
+    }
+}
+
+/// The proposed changes to files that run on this computer, answered apart from the access.
+#[derive(Clone, Default)]
+pub struct HostFiles {
+    pub changes: Vec<FileChange>,
+    /// How many of them a yes writes.
+    pub applicable: usize,
+    /// The answer coop is applying now.
+    pub busy: Option<bool>,
+    /// What coop said after the last answer, and whether it did what was asked.
+    pub after: Vec<String>,
+    pub ok: Option<bool>,
+    /// The changes are not the ones drawn before the last answer to the access review, so a yes
+    /// waits until the person says they read them.
+    pub moved: bool,
+}
+
 /// What the panel draws.
 #[derive(Clone, Default)]
 pub struct Review {
+    /// The files boxes propose to change, while any wait or an answer to them is shown.
+    pub host_files: Option<HostFiles>,
     pub settings: Option<Settings>,
     pub settled: bool,
     pub loaded: bool,
@@ -208,7 +266,7 @@ impl Session {
                 Err(_) => {} // An older CLI can still answer the original approval.
             }
             match read {
-                Ok(doc) => state.doc = Some(doc),
+                Ok(doc) => state.take_review(doc),
                 Err(why) => {
                     state.failed = Some(why);
                     if state.settings.is_none() {
@@ -405,7 +463,7 @@ impl Session {
                                 state.earlier.push(after.swap_remove(0));
                             }
                             state.earlier.extend(done);
-                            state.doc = Some(doc);
+                            state.take_review(doc);
                             state.settings = settings;
                             state.said_yes = false;
                             state.ssh.clear();
@@ -449,10 +507,105 @@ impl Session {
         self.lock().declined
     }
 
+    /// The person's answer to the proposed host files: apply the ones coop can apply, or decline
+    /// them. It is saved by the files' own digest, apart from the access review, and the review is
+    /// read again after it.
+    pub fn answer_host_files(self: &Arc<Session>, yes: bool) {
+        let args = {
+            let mut state = self.lock();
+            let Some(doc) = state.doc.as_ref() else { return };
+            let Some(args) = host_files_args(doc, yes) else { return };
+            let applied = host_files_changes(doc).iter().filter(|c| !c.left_out).count();
+            // A yes is to the changes the person read, never to ones swapped in under the button.
+            if state.files_answer.is_some() || (yes && (applied == 0 || state.files_moved)) {
+                return;
+            }
+            state.files_moved = false;
+            state.files_args = args.clone();
+            state.files_after.clear();
+            state.files_ok = None;
+            if self.dir.is_empty() {
+                state.files_after = vec![if yes { format!("Files applied: {applied}") } else { FILES_DECLINED.into() }];
+                state.files_ok = Some(true);
+                state.files_answered = true;
+                if let Some(doc) = state.doc.as_mut().and_then(Value::as_object_mut) {
+                    doc.remove("host_files");
+                }
+                return;
+            }
+            state.files_answer = Some(yes);
+            args
+        };
+        let shared = self.clone();
+        std::thread::spawn(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = shared.coop(&args);
+            // What still waits, read before the panel changes: the section then shows the result
+            // and the new review in one step.
+            let next = shared.read_review().ok();
+            let mut state = shared.lock();
+            let was = state.doc.as_ref().map(host_files_digest).unwrap_or_default();
+            let moved = next.as_ref().is_some_and(|doc| host_files_digest(doc) != was);
+            state.files_answer = None;
+            state.files_answered = true;
+            (state.files_after, state.files_ok) = match out {
+                Ok((true, stdout, stderr)) => {
+                    let said = said_lines(&format!("{stdout}\n{stderr}"));
+                    (if said.is_empty() { vec![if yes { "Files applied".into() } else { FILES_DECLINED.into() }] } else { said }, Some(true))
+                }
+                // coop answers only the review it showed: another digest means the files changed.
+                Ok((false, _, _)) if moved => (vec![FILES_CHANGED.into()], Some(false)),
+                Ok((false, stdout, stderr)) => (
+                    vec![crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "co:op applied nothing.".into())],
+                    Some(false),
+                ),
+                Err(err) => (vec![format!("Could not run coop: {err}")], Some(false)),
+            };
+            // Only this section is replaced: the access review beside it keeps the digest shown.
+            if let Some(next) = next {
+                let files = next.get("host_files").filter(|f| f.is_object()).cloned();
+                match state.doc.as_mut().and_then(Value::as_object_mut) {
+                    Some(doc) => match files {
+                        Some(files) => drop(doc.insert("host_files".into(), files)),
+                        None => drop(doc.remove("host_files")),
+                    },
+                    None => state.doc = Some(next),
+                }
+            }
+        });
+    }
+
+    /// The person read the proposed files that replaced the ones they had read: Apply works again.
+    pub fn read_host_files_again(&self) {
+        self.lock().files_moved = false;
+    }
+
+    /// An answer to the proposed host files finished since the last call.
+    pub fn take_host_files_answered(&self) -> bool {
+        std::mem::take(&mut self.lock().files_answered)
+    }
+
+    /// The arguments of the last answer to the proposed host files, for the self-test.
+    pub fn host_files_args(&self) -> Vec<String> {
+        self.lock().files_args.clone()
+    }
+
     pub fn review(&self) -> Review {
         let state = self.lock();
         let mut review =
             Review { done: state.done, after: state.after.clone(), earlier: state.earlier.clone(), yes: "Approve", ..Default::default() };
+        // A review of its own: shown whatever the access review beside it is doing.
+        let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
+        if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {
+            review.host_files = Some(HostFiles {
+                applicable: changes.iter().filter(|c| !c.left_out).count(),
+                changes,
+                busy: state.files_answer,
+                after: state.files_after.clone(),
+                ok: state.files_ok,
+                moved: state.files_moved,
+            });
+        }
         review.loaded = state.doc.is_some() || state.failed.is_some();
         review.files_only = self.files && state.doc.as_ref().is_some_and(|doc| asked(doc) == [FILES_QUESTION]);
         // Keep the clicked preview in place through both writes.
@@ -561,6 +714,113 @@ pub const PROJECT_FILE: &str = ".agent/project.yaml";
 
 fn digest(doc: &Value) -> String {
     doc.get("digest").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The section's title, and what the panel says after a decline and after coop refused an answer
+/// because the proposals changed.
+pub const HOST_FILES_TITLE: &str = "Files that run on this computer";
+const FILES_DECLINED: &str = "Files not applied.";
+/// Shown over the proposed files when they are not the ones drawn before the access review was answered.
+pub const FILES_MOVED: &str = "The proposed files changed while co:op saved your answer. Read them again before you apply them.";
+const FILES_CHANGED: &str = "The proposed files changed after you read them, so nothing was applied. This is the new review.";
+
+/// The digest of the proposed host files, which names what a yes to them applies; empty when the
+/// review has none.
+fn host_files_digest(doc: &Value) -> String {
+    doc.get("host_files").map(digest).unwrap_or_default()
+}
+
+/// `coop approve --host-files-digest <digest> --yes` or `--no`: the answer to the proposed host
+/// files and to nothing else. None when the review proposes none.
+fn host_files_args(doc: &Value, yes: bool) -> Option<Vec<String>> {
+    let digest = host_files_digest(doc);
+    (!digest.is_empty()).then(|| ["approve", "--host-files-digest", &digest, if yes { "--yes" } else { "--no" }].map(String::from).to_vec())
+}
+
+/// Each proposed change as the panel draws it: what runs the file, who proposes it, why coop
+/// leaves it out when it does, and every changed line with the marks the other parts use.
+fn host_files_changes(doc: &Value) -> Vec<FileChange> {
+    let Some(files) = doc.get("host_files").filter(|f| f.is_object()) else { return Vec::new() };
+    list(files, "changes")
+        .iter()
+        .map(|c| {
+            let row = |mark: char, depth: usize, text: String| Row { mark, depth, text };
+            // coop escapes every string it gives for display; `drawn` holds that for any coop.
+            let text = |v: &Value, k: &str| drawn(&text(v, k));
+            let strings = |k: &str| list(c, k).iter().filter_map(Value::as_str).map(drawn).collect::<Vec<_>>();
+            let (refused, conflict) = (text(c, "refused"), text(c, "conflict"));
+            let mut rows = Vec::new();
+            let trigger = text(c, "trigger");
+            if !trigger.is_empty() {
+                rows.push(row(' ', 0, trigger));
+            }
+            rows.push(row(' ', 1, format!("from {}", text(c, "origin"))));
+            if !refused.is_empty() {
+                rows.push(row('!', 0, format!("Not applied: {refused}.")));
+            }
+            if !conflict.is_empty() {
+                rows.push(row('!', 0, format!("Cannot be applied: {conflict}.")));
+            }
+            let folder = text(c, "candidate_folder");
+            if !folder.is_empty() {
+                rows.push(row(' ', 1, format!("proposal in {folder}")));
+            }
+            if c.get("applied").and_then(Value::as_bool).unwrap_or(false) {
+                rows.push(row(' ', 0, "The project already holds this version.".into()));
+            }
+            for name in strings("names") {
+                rows.push(row('!', 0, format!("These settings also run {name}, which running boxes can still write.")));
+            }
+            for command in strings("unread") {
+                rows.push(row('!', 0, format!("co:op could not read this command to its end: {command}")));
+            }
+            if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
+                rows.push(row(' ', 0, "The file is removed from the project.".into()));
+            }
+            for line in list(c, "diff") {
+                let said = text(&line, "text");
+                rows.push(match text(&line, "kind").as_str() {
+                    "add" => row('+', 0, said),
+                    "remove" => row('-', 0, said),
+                    "gap" => row('$', 0, "⋯".into()),
+                    "note" => row(' ', 1, said),
+                    // '$': a line both versions hold, in the fixed font whatever it ends with.
+                    _ => row('$', 0, said),
+                });
+            }
+            FileChange { path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), rows }
+        })
+        .collect()
+}
+
+/// A string of the host files review as the panel draws it. coop gives each one escaped for
+/// display, with the characters a line cannot show written as their codes (`\u202E`) and tabs
+/// kept. The same is done here, so that text which runs the other way or draws as nothing never
+/// reaches the panel from a coop that did not escape it: a line must read as the bytes a yes
+/// writes. A tab has no width in the panel's font and is drawn as four spaces.
+fn drawn(text: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c,
+                '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}'
+                | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
+    };
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\t' => out.push_str("    "),
+            c if hidden(c) && (c as u32) > 0xFFFF => out.push_str(&format!("\\U{:08X}", c as u32)),
+            c if hidden(c) => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// coop's lines after an answer, without their marks.
+fn said_lines(text: &str) -> Vec<String> {
+    text.lines().map(|l| crate::model::plain_line(l).trim().trim_start_matches(['✓', '✗']).trim().to_string()).filter(|l| !l.is_empty()).collect()
 }
 
 /// A box.ssh host as `host:port`, as coop names it in its answers.
@@ -1921,6 +2181,274 @@ esac
         let need = files_need("p", 2);
         assert_eq!(need.argv, ["coop", "approve", "--case-exposure"]);
         assert!(need.detail.starts_with("2 hidden files "));
+    }
+
+
+    /// A review with no `host_files` has no such section, and no answer to give for one.
+    #[test]
+    fn a_review_without_host_files_has_no_section() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "d1", "approve": {"mode": "filtered", "rules": []}});
+        let session = Session::simulated("p", Some(doc.clone()));
+        assert!(session.review().host_files.is_none());
+        assert_eq!(host_files_args(&doc, true), None);
+        session.answer_host_files(true);
+        assert!(session.host_files_args().is_empty() && !session.take_host_files_answered() && session.review().host_files.is_none());
+        // A null field, as an older document could carry, is no section either.
+        let mut null = doc;
+        null["host_files"] = Value::Null;
+        assert!(Session::simulated("p", Some(null)).review().host_files.is_none());
+    }
+
+    /// Each proposed change is drawn with what runs it, who proposes it and every changed line; a
+    /// change coop refuses says why and is no part of the count a yes applies.
+    #[test]
+    fn proposed_host_files_are_shown_change_by_change() {
+        let doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
+        let files = Session::simulated("p", Some(doc)).review().host_files.expect("the section");
+        assert_eq!((files.changes.len(), files.applicable, files.busy, files.ok), (3, 2, None, None));
+        let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.depth, r.text.clone())).collect::<Vec<_>>();
+        let (hook, refused, settings) = (&files.changes[0], &files.changes[1], &files.changes[2]);
+        assert_eq!((hook.path.as_str(), hook.operation.as_str(), hook.left_out), (".claude/hooks/format.sh", "create", false));
+        assert_eq!(shown(hook), [
+            (' ', 0, "Claude Code runs it when a hook in this project's settings names it.".to_string()),
+            (' ', 1, "from claude box 9bd0430a27d4f3e9, task add-a-format-hook, started 2026-12-22 10:04".to_string()),
+            ('+', 0, "#!/bin/sh".to_string()),
+            ('+', 0, "exec npx --no-install prettier --write \"$CLAUDE_PROJECT_DIR/src\"".to_string()),
+        ]);
+        assert!(refused.left_out && refused.rows.iter().all(|r| r.mark != '+' && r.mark != '-'));
+        assert_eq!(shown(refused)[2..], [
+            ('!', 0, "Not applied: the file is not text, so its change cannot be shown.".to_string()),
+            (' ', 1, "proposal in ~/.local/state/coop/host-files/5f0c/boxes/9bd0430a27d4f3e9/files".to_string()),
+        ]);
+        let rows = shown(settings);
+        assert_eq!(rows[2], ('!', 0, "These settings also run tools/lint.sh, which running boxes can still write.".to_string()));
+        // Lines both versions hold keep the fixed font whatever they end with; a gap is marked.
+        assert_eq!(rows[3], ('$', 0, "{".to_string()));
+        assert_eq!(rows[5], ('-', 0, "    \"PostToolUse\": []".to_string()));
+        assert!(rows.contains(&('$', 0, "⋯".to_string())));
+        assert_eq!(rows.iter().filter(|r| r.0 == '+').count(), 4);
+        // A conflict, an unread command, a removed file and a note each have their row.
+        let doc = json!({"pending": false, "host_files": {"digest": "f1", "changes": [
+            {"path_display": "tools/check.sh", "operation": "modify", "origin": "box 1", "conflict": "the file changed on this computer after the box started"},
+            {"path_display": ".claude/hooks/old.sh", "operation": "delete", "origin": "box 1"},
+            {"path_display": ".claude/settings.json", "operation": "modify", "origin": "box 1", "unread": ["eval \"$HOOK\""],
+             "diff": [{"kind": "add", "text": "\tx"}, {"kind": "note", "text": "no line break at the end of the file"}]},
+        ]}});
+        let files = Session::simulated("p", Some(doc)).review().host_files.unwrap();
+        assert_eq!(files.applicable, 2);
+        assert_eq!(shown(&files.changes[0])[1], ('!', 0, "Cannot be applied: the file changed on this computer after the box started.".to_string()));
+        assert_eq!(shown(&files.changes[1])[1], (' ', 0, "The file is removed from the project.".to_string()));
+        assert_eq!(shown(&files.changes[2])[1..], [
+            ('!', 0, "co:op could not read this command to its end: eval \"$HOOK\"".to_string()),
+            ('+', 0, "    x".to_string()),
+            (' ', 1, "no line break at the end of the file".to_string()),
+        ]);
+    }
+
+    /// The two reviews are answered apart: the access review's yes never carries the files'
+    /// digest, and the files' answer never carries the access review's.
+    #[test]
+    fn host_files_and_access_are_answered_by_their_own_digests() {
+        let (mut doc, keys) = ssh_review();
+        doc["host_files"] = json!({"digest": "f1", "changes": [{"path_display": ".mcp.json", "operation": "create", "origin": "box 1",
+            "diff": [{"kind": "add", "text": "{}"}]}]});
+        assert_eq!(host_files_args(&doc, true).unwrap(), ["approve", "--host-files-digest", "f1", "--yes"]);
+        assert_eq!(host_files_args(&doc, false).unwrap(), ["approve", "--host-files-digest", "f1", "--no"]);
+        let every = [(Ssh::Trust, String::new(), true), (Ssh::Changed("b.example.com:22".into()), String::new(), true), (Ssh::AgentKey("a.example.com:22".into()), String::new(), true)];
+        for args in [save_args(&doc, None, &[]), save_args(&doc, Some(&keys), &every)] {
+            assert!(!args.iter().any(|a| a == "f1" || a.contains("host-files") || a == "--no"), "{args:?}");
+            assert_eq!(args[..4], ["approve", "--digest", "d1", "--yes"]);
+        }
+        // A simulated yes to the files leaves the access question where it was, and the reverse.
+        let session = Session::simulated("p", Some(doc.clone()));
+        let question = session.review().question;
+        assert!(question.is_some());
+        session.answer_host_files(true);
+        let after = session.review();
+        assert_eq!((after.question, after.done), (question, None));
+        let files = after.host_files.expect("the result stays in the section");
+        assert_eq!((files.changes.len(), files.after.as_slice(), files.ok), (0, ["Files applied: 1".to_string()].as_slice(), Some(true)));
+        assert_eq!(session.host_files_args(), ["approve", "--host-files-digest", "f1", "--yes"]);
+        assert!(session.take_host_files_answered() && !session.take_host_files_answered());
+        let session = Session::simulated("p", Some(doc));
+        session.answer(false);
+        assert_eq!(session.review().host_files.map(|f| f.changes.len()), Some(1), "declining access declined the files");
+        session.answer_host_files(false);
+        assert_eq!(session.review().host_files.unwrap().after, ["Files not applied.".to_string()]);
+        assert_eq!(session.host_files_args(), ["approve", "--host-files-digest", "f1", "--no"]);
+    }
+
+    /// A fake coop with proposed host files and nothing else waiting. It logs every call, applies
+    /// digest f1 only, and after that review changed prints one with digest f2.
+    fn fake_files_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let review = |digest: &str, body: &str| {
+            json!({"version": 2, "project": "/p", "pending": false, "host_files": {"digest": digest, "changes": [
+                {"path": ".mcp.json", "path_display": ".mcp.json", "operation": "create", "origin": "box 1", "diff": [{"kind": "add", "text": body}]}]}})
+            .to_string()
+        };
+        std::fs::write(dir.join("f1.json"), review("f1", "{}")).unwrap();
+        std::fs::write(dir.join("f2.json"), review("f2", "{\"mcpServers\": {}}")).unwrap();
+        let script = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+case "$*" in
+  "approve --json") if [ -f "$d/answered" ]; then echo '{"version": 2, "project": "/p", "pending": false}'; elif [ -f "$d/changed" ]; then cat "$d/f2.json"; else cat "$d/f1.json"; fi ;;
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "approve --host-files-digest f1 --yes") if [ -f "$d/changed" ]; then echo "✗ The proposed files have another digest, so nothing was applied" >&2; exit 1; fi
+     touch "$d/answered"; printf '✓ Files applied: 1\n  .mcp.json\n' >&2 ;;
+  "approve --host-files-digest f2 --no") touch "$d/answered"; printf 'Files not applied.\n' >&2 ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#;
+        let program = dir.join("coop");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    /// Apply runs coop with the files' digest as an argument list, shows coop's words and reads the
+    /// review again; a review with nothing but host files is one the panel answers.
+    #[test]
+    fn applying_host_files_runs_their_own_command_and_reads_the_review_again() {
+        let (dir, program) = fake_files_coop("files-yes");
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        let waiting = wait_for(&session, |r| r.host_files.is_some());
+        assert!(waiting.settled && waiting.question.is_none() && waiting.needs_terminal.is_none());
+        session.answer_host_files(true);
+        let done = wait_for(&session, |r| r.host_files.as_ref().is_some_and(|f| f.ok.is_some()));
+        let files = done.host_files.unwrap();
+        assert_eq!((files.changes.len(), files.busy, files.ok), (0, None, Some(true)));
+        assert_eq!(files.after, ["Files applied: 1", ".mcp.json"]);
+        assert!(session.take_host_files_answered());
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let calls: Vec<&str> = calls.lines().filter(|l| !l.starts_with("net ")).collect();
+        assert_eq!(calls, ["approve --json", "approve --host-files-digest f1 --yes", "approve --json"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// coop refuses an answer to files that changed since they were read. The panel says so, shows
+    /// the new review, and the next answer carries the new digest.
+    #[test]
+    fn a_refused_host_files_answer_shows_the_changed_review() {
+        let (dir, program) = fake_files_coop("files-changed");
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.host_files.is_some());
+        std::fs::write(dir.join("changed"), "").unwrap();
+        session.answer_host_files(true);
+        let refused = wait_for(&session, |r| r.host_files.as_ref().is_some_and(|f| f.ok.is_some())).host_files.unwrap();
+        assert_eq!((refused.ok, refused.after.as_slice(), refused.changes.len()), (Some(false), [FILES_CHANGED.to_string()].as_slice(), 1));
+        assert!(refused.changes[0].rows.iter().any(|r| r.mark == '+' && r.text == "{\"mcpServers\": {}}"), "the new review is shown");
+        session.answer_host_files(false);
+        let declined = wait_for(&session, |r| r.host_files.as_ref().is_some_and(|f| f.ok == Some(true))).host_files.unwrap();
+        assert_eq!((declined.changes.len(), declined.after.as_slice()), (0, ["Files not applied.".to_string()].as_slice()));
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert!(calls.contains("approve --host-files-digest f1 --yes\n") && calls.contains("approve --host-files-digest f2 --no\n"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+
+    /// coop gives every string of the host files review escaped for display, and the panel draws
+    /// it as given: a code stays a code. A string from a coop that escaped nothing is escaped
+    /// here, so text that runs the other way or draws as nothing never reaches a row.
+    #[test]
+    fn host_file_rows_show_hidden_characters_as_their_codes() {
+        let doc = json!({"pending": false, "host_files": {"digest": "f1", "changes": [
+            {"path": ".claude/hooks/a\u{200B}b.sh", "path_display": ".claude/hooks/a\\u200Bb.sh", "operation": "modify", "origin": "box 1",
+             "trigger": "Claude Code runs it.",
+             "diff": [{"kind": "remove", "text": "\ttrue \\u202E# x"}, {"kind": "add", "text": "\tcafé 漢字 ❤\u{FE0F}"}, {"kind": "context", "text": "done\\u000D"}]},
+            // What a coop that escaped nothing would send.
+            {"path_display": "x\u{202E}.sh", "operation": "create", "origin": "box\u{1B}[2J", "trigger": "runs\u{2066}",
+             "refused": "no\u{200F}", "conflict": "link\u{202E}", "candidate_folder": "/state\u{FEFF}",
+             "names": ["tools/\u{2067}x.sh"], "unread": ["eval\u{200B} $X"],
+             "diff": [{"kind": "add", "text": "true \u{202E}# \u{E0041}\u{7}"}, {"kind": "note", "text": "mode\u{2028}"}]},
+        ]}});
+        let files = Session::simulated("p", Some(doc)).review().host_files.unwrap();
+        let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.text.clone())).collect::<Vec<_>>();
+        assert_eq!(files.changes[0].path, ".claude/hooks/a\\u200Bb.sh");
+        assert_eq!(shown(&files.changes[0])[2..], [('-', "    true \\u202E# x".to_string()), ('+', "    café 漢字 ❤\u{FE0F}".to_string()), ('$', "done\\u000D".to_string())]);
+        let raw = &files.changes[1];
+        assert_eq!(raw.path, "x\\u202E.sh");
+        assert_eq!(
+            shown(raw),
+            [
+                (' ', "runs\\u2066".to_string()),
+                (' ', "from box\\u001B[2J".to_string()),
+                ('!', "Not applied: no\\u200F.".to_string()),
+                ('!', "Cannot be applied: link\\u202E.".to_string()),
+                (' ', "proposal in /state\\uFEFF".to_string()),
+                ('!', "These settings also run tools/\\u2067x.sh, which running boxes can still write.".to_string()),
+                ('!', "co:op could not read this command to its end: eval\\u200B $X".to_string()),
+                ('+', "true \\u202E# \\U000E0041\\u0007".to_string()),
+                (' ', "mode\\u2028".to_string()),
+            ]
+        );
+        for change in &files.changes {
+            let text: String = change.rows.iter().map(|r| r.text.as_str()).chain([change.path.as_str()]).collect();
+            assert!(!text.chars().any(|c| c.is_control() || ('\u{200B}'..='\u{200F}').contains(&c) || ('\u{2028}'..='\u{202E}').contains(&c) || ('\u{2060}'..='\u{206F}').contains(&c)), "{text:?}");
+        }
+    }
+
+    /// A fake coop whose access review and proposed files both wait. Its yes to the access review
+    /// is saved while a box changes its proposal: the next review, read after it, has other files.
+    fn fake_moving_coop(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coop-gui-approve-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Two access reviews in a row, as when a yes leaves another part of the project waiting.
+        let review = |access: &str, host: &str, digest: &str, body: &str| {
+            json!({"version": 2, "project": "/p", "pending": true, "digest": access,
+                "approve": {"mode": "filtered", "rules": [{"rule": format!("tls://{host}:443")}]}, "approved": {"mode": "filtered", "rules": []},
+                "host_files": {"digest": digest, "changes": [
+                    {"path": ".mcp.json", "path_display": ".mcp.json", "operation": "create", "origin": "box 1", "diff": [{"kind": "add", "text": body}]}]}})
+            .to_string()
+        };
+        std::fs::write(dir.join("before.json"), review("d1", "a.example.com", "f1", "{}")).unwrap();
+        std::fs::write(dir.join("after.json"), review("d2", "b.example.com", "f2", "{\"mcpServers\": {\"x\": {\"command\": \"./x.sh\"}}}")).unwrap();
+        let script = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+case "$*" in
+  "approve --json") if [ -f "$d/saved" ]; then cat "$d/after.json"; else cat "$d/before.json"; fi ;;
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "approve --digest d1 --yes") touch "$d/saved"; printf '✓ Approved.\n' >&2 ;;
+  "approve --host-files-digest f2 --yes") printf '✓ Files applied: 1\n' >&2 ;;
+  *) echo "unexpected: $*" >&2; exit 2 ;;
+esac
+"#;
+        let program = dir.join("coop");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, program)
+    }
+
+    /// The review read after a yes to the access holds other proposed files than the ones drawn.
+    /// They are not applied by a press meant for the old ones: the section says they changed, and
+    /// Apply does nothing until the person says they read them.
+    #[test]
+    fn proposed_files_swapped_in_by_an_access_answer_wait_for_a_new_look() {
+        let (dir, program) = fake_moving_coop("files-moved");
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        let first = wait_for(&session, |r| r.host_files.is_some() && r.question.is_some());
+        assert!(!first.host_files.unwrap().moved);
+        session.answer(true);
+        let after = wait_for(&session, |r| r.host_files.as_ref().is_some_and(|f| f.changes.iter().any(|c| c.rows.iter().any(|r| r.text.contains("mcpServers")))));
+        let files = after.host_files.unwrap();
+        assert!(files.moved && files.applicable == 1, "the swapped files are open to a yes");
+        // The press that was on its way to the old Apply button applies nothing.
+        session.answer_host_files(true);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(session.host_files_args().is_empty() && !std::fs::read_to_string(dir.join("calls")).unwrap().contains("--host-files-digest"));
+        session.read_host_files_again();
+        assert!(!session.review().host_files.unwrap().moved);
+        session.answer_host_files(true);
+        wait_for(&session, |r| r.host_files.as_ref().is_some_and(|f| f.ok == Some(true)));
+        assert_eq!(session.host_files_args(), ["approve", "--host-files-digest", "f2", "--yes"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
 }

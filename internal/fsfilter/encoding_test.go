@@ -245,3 +245,54 @@ func TestKernelPolicyReservesPathsWithoutPinningThem(t *testing.T) {
 		}
 	}
 }
+
+// A reserved folder is absent, so nothing under it is pinned: the loader would fail to open it. Its
+// name gets the folder rule on top of the custody every ancestor has, and each name between it and a
+// reserved path has to be reserved too.
+func TestKernelPolicyReservesAnAbsentFolder(t *testing.T) {
+	policy := Policy{
+		Entries:  []Entry{{"src/hook.sh", ReadOnly}},
+		Reserved: []Entry{{".claude", Folder}, {".claude/hooks", Frozen}, {".claude/settings.json", ReadOnly}},
+	}
+	compiled, err := policy.Compile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(names ...string) PathKey {
+		k := PathKey{A: nameSeedA, B: nameSeedB, Root: 1}
+		for _, name := range names {
+			k = appendName(k, NameFingerprint(name, Profile{}))
+		}
+		return k
+	}
+	if got := compiled[key(".claude")]; got != Folder|Custody {
+		t.Errorf(".claude = %d, want the folder rule and custody", got)
+	}
+	if got := compiled[key(".claude", "hooks")]; got != Frozen {
+		t.Errorf(".claude/hooks = %d, want frozen", got)
+	}
+	var out bytes.Buffer
+	if err := WriteKernelPolicies(&out, []Policy{policy}, testUnicodeData(t)); err != nil {
+		t.Fatal(err)
+	}
+	var counts [5]uint32
+	if err := binary.Read(bytes.NewReader(out.Bytes()[8:]), binary.LittleEndian, &counts); err != nil {
+		t.Fatal(err)
+	}
+	if counts[3] != 2 {
+		t.Fatalf("pins = %d, want src and src/hook.sh only", counts[3])
+	}
+	if bytes.Contains(out.Bytes(), []byte(".claude")) {
+		t.Error("the absent folder is in the pin plan")
+	}
+	for _, bad := range []Policy{
+		{Entries: []Entry{{".claude", Folder}}},
+		{Reserved: []Entry{{".claude", Folder | ReadOnly}}},
+		{Reserved: []Entry{{".claude", Folder}, {".claude/hooks/pre", ReadOnly}}},
+		{Entries: []Entry{{".claude/skills", ReadOnly}}, Reserved: []Entry{{".claude", Folder}}},
+	} {
+		if err := WriteKernelPolicies(io.Discard, []Policy{bad}, testUnicodeData(t)); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
