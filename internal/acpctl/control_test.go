@@ -889,6 +889,60 @@ func TestACPControlInjectedSettingFailureIsVisible(t *testing.T) {
 
 // Claude offers fast mode only for a model that has it. Its refusal on another model is optional:
 // no "could not apply" notice, while a refused model still gets one.
+// A server's model that refuses the target's effort keeps its own level, and the session says which.
+func TestACPControlRefusedServerEffortNamesTheLevelInUse(t *testing.T) {
+	agents.SetServerAccounts(func(account string) string {
+		if account == "openrouter" {
+			return "openrouter"
+		}
+		return ""
+	})
+	t.Cleanup(func() { agents.SetServerAccounts(nil) })
+	c := New(&config.Config{ConfigDir: t.TempDir()}, "codex", "", "", t.TempDir(), Selection{}, nil, nil, testHost())
+	c.target = agents.Target{Provider: "codex", Model: "deepseek-flash", Effort: "xhigh", Accounts: []string{"openrouter"}}
+	var effort []byte
+	for _, msg := range c.sessionReady("s1") {
+		if strings.Contains(string(msg), `"configId":"reasoning_effort"`) {
+			effort = msg
+		}
+	}
+	if effort == nil || !c.optionalSetting(effort) {
+		t.Fatalf("a server target's effort is not an optional setting: %s", effort)
+	}
+	var said bytes.Buffer
+	old := stderr
+	stderr = &said
+	t.Cleanup(func() { stderr = old })
+	refused := []byte(`{"jsonrpc":"2.0","id":"x","error":{"code":-32602,"message":"Invalid params"}}`)
+
+	// Before the adapter's list is seen, the notice names no level it cannot know.
+	if notice := string(c.injectedResponse(effort, refused)); !strings.Contains(notice, "does not take reasoning effort xhigh") || !strings.Contains(notice, "the model's own level") {
+		t.Errorf("notice without the adapter's list: %s", notice)
+	}
+	options := json.RawMessage(`[{"id":"reasoning_effort","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]`)
+	if out := c.retargetSettings(options); string(out) != string(options) {
+		t.Errorf("an unlisted level changed the options: %s", out)
+	}
+	said.Reset()
+	notice := string(c.injectedResponse(effort, refused))
+	want := "deepseek-flash does not take reasoning effort xhigh. The session runs at medium. It takes low, medium, high."
+	if !strings.Contains(notice, want) || !strings.Contains(notice, `"sessionId":"s1"`) {
+		t.Errorf("notice = %s", notice)
+	}
+	if said.String() != "coop: "+want+"\n" {
+		t.Errorf("stderr = %q", said.String())
+	}
+	// A level the model lists is set with no word.
+	c.target.Effort = "high"
+	for _, msg := range c.sessionReady("s1") {
+		if strings.Contains(string(msg), `"configId":"reasoning_effort"`) {
+			if got := c.injectedResponse(msg, []byte(`{"jsonrpc":"2.0","id":"x","result":{}}`)); got != nil {
+				t.Errorf("an accepted level produced a notice: %s", got)
+			}
+		}
+	}
+}
+
 func TestACPControlRefusedClaudeFastModeIsOptional(t *testing.T) {
 	c := New(&config.Config{ConfigDir: t.TempDir()}, "claude", "", "", t.TempDir(), Selection{}, nil, nil, testHost())
 	c.target = agents.Target{Provider: "claude", Model: "sonnet", Fast: true}

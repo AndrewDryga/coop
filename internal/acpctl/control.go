@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -137,6 +138,7 @@ type Control struct {
 	reported     map[string]bool          // editor sessionId -> its start message went out
 	replays      map[string]*threadReplay // editor sessionId -> the reopen in flight
 	notices      []string                 // queued Notify texts, shown with the next session update
+	unlisted     map[string]unlistedLevel // configId -> what the adapter offers where it lacks the target's value
 
 	// Best-effort conversation carry across a session re-create (a provider switch, or a lost
 	// transcript): coop retains a budgeted plain-text history per session — it already sees both
@@ -2657,8 +2659,11 @@ func (c *Control) retargetSettings(options json.RawMessage) json.RawMessage {
 				Current string   `json:"currentValue"`
 				Options []Option `json:"options"`
 			}
-			if json.Unmarshal(item, &head) != nil || head.ID != setting.ConfigID || head.Current == setting.Value ||
-				!optionHasValue(head.Options, setting.Value) {
+			if json.Unmarshal(item, &head) != nil || head.ID != setting.ConfigID || head.Current == setting.Value {
+				continue
+			}
+			if !optionHasValue(head.Options, setting.Value) {
+				c.noteUnlisted(setting.ConfigID, setting.Value, head.Current, head.Options)
 				continue
 			}
 			list[i] = withField(item, "currentValue", setting.Value)
@@ -2673,6 +2678,49 @@ func (c *Control) retargetSettings(options json.RawMessage) json.RawMessage {
 		return options
 	}
 	return out
+}
+
+// unlistedLevel is what the adapter offered for an option when the target's value was not in its list.
+type unlistedLevel struct {
+	asked, current string
+	offered        []string
+}
+
+// stderr takes the one line a refused level prints; a test reads it.
+var stderr io.Writer = os.Stderr
+
+func (c *Control) noteUnlisted(id, asked, current string, options []Option) {
+	level := unlistedLevel{asked: asked, current: current}
+	for _, o := range options {
+		level.offered = append(level.offered, o.Value)
+	}
+	c.mu.Lock()
+	if c.unlisted == nil {
+		c.unlisted = map[string]unlistedLevel{}
+	}
+	c.unlisted[id] = level
+	c.mu.Unlock()
+}
+
+// unlistedEffortText says which reasoning effort the session runs at after the model refused the
+// target's, and the levels the model takes, as far as the adapter listed them.
+func (c *Control) unlistedEffortText(asked string) string {
+	c.mu.Lock()
+	level, known := c.unlisted["reasoning_effort"]
+	model := c.target.Model
+	c.mu.Unlock()
+	who := "This model"
+	if model != "" {
+		who = model
+	}
+	if !known || level.asked != asked || level.current == "" {
+		return fmt.Sprintf("%s does not take reasoning effort %s. The session runs at the model's own level.", who, asked)
+	}
+	text := fmt.Sprintf("%s does not take reasoning effort %s. The session runs at %s.", who, asked, level.current)
+	if len(level.offered) > 0 {
+		text += " It takes " + strings.Join(level.offered, ", ") + "."
+	}
+	return text
 }
 
 // rewriteErrorMessage replaces the message of a JSON-RPC error line, preserving its id + code (so the
@@ -2842,8 +2890,18 @@ func (c *Control) injectedResponse(request, response []byte) []byte {
 	if json.Unmarshal(request, &req) != nil || json.Unmarshal(response, &reply) != nil {
 		return nil
 	}
-	if req.Params.SessionID == "" || len(reply.Error) == 0 || string(reply.Error) == "null" || c.optionalSetting(request) {
+	if req.Params.SessionID == "" || len(reply.Error) == 0 || string(reply.Error) == "null" {
 		return nil
+	}
+	if c.optionalSetting(request) {
+		// A level the model does not take is left at the model's own. Say so once, here and on
+		// stderr: the target named a level, and the session runs at another.
+		if req.Params.ConfigID != "reasoning_effort" {
+			return nil
+		}
+		text := c.unlistedEffortText(req.Params.Value)
+		fmt.Fprintln(stderr, "coop: "+text)
+		return acpproxy.SessionMessageLine(req.Params.SessionID, text)
 	}
 	var rpcError struct {
 		Message string `json:"message"`
