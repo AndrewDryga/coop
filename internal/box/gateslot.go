@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
 )
 
@@ -75,7 +75,7 @@ const gateTmpfsOptions = "rw,exec,nosuid,nodev"
 // only for the files in it, so the size is a cap, not a reservation.
 func gateTmpfs(memory string) string {
 	size := int64(4 << 30)
-	if limit, ok := memoryBytes(memory); ok && limit > 0 {
+	if limit, ok := boxlimit.MemoryBytes(memory); ok && limit > 0 {
 		size = max(limit/4, 512<<20)
 	}
 	unit, shift := "m", 20
@@ -83,29 +83,6 @@ func gateTmpfs(memory string) string {
 		unit, shift = "g", 30
 	}
 	return GateTmpPath + ":" + gateTmpfsOptions + ",size=" + strconv.FormatInt(size>>shift, 10) + unit
-}
-
-// memoryForm is what COOP_MEMORY and box.memory accept: Docker's --memory forms.
-var memoryForm = regexp.MustCompile(`(?i)^(\d+(?:\.\d*)?|\.\d+) ?(?:([kmgtp])(?:i?b)?|b)?$`)
-
-// memoryBytes reads a --memory value as Docker does: k, m, g, t and p are powers of 1024, with or
-// without the b or ib after them. It reports false for a value it cannot read or hold.
-func memoryBytes(memory string) (int64, bool) {
-	m := memoryForm.FindStringSubmatch(strings.TrimSpace(memory))
-	if m == nil {
-		return 0, false
-	}
-	n, err := strconv.ParseFloat(m[1], 64)
-	if err != nil {
-		return 0, false
-	}
-	if m[2] != "" {
-		n *= float64(int64(1) << (10 * (1 + strings.Index("kmgtp", strings.ToLower(m[2])))))
-	}
-	if n >= 1<<62 {
-		return 0, false
-	}
-	return int64(n), true
 }
 
 // IsGateTmpfs reports whether value is the --tmpfs value a box with that memory limit gets, size

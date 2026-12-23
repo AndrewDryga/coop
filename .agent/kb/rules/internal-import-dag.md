@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-23 — Added the boxlimit leaf for config, project and box. Both settings sources now use the same CPU range and the memory parser used by the runtimes and gate scratch sizing.
 - 2026-12-23 — +2 edges: `loop → hostsurface` and `loop → gitdiff`. The loop lists the files its commits changed that run on the host, with hostsurface's one table (`Configured.Runs`) over a `gitdiff.NameStatus` reading of the range. Both are leaves below loop (hostsurface imports only gitdiff), so no cycle.
 - 2026-12-22 — Added `box → hostsurface`: the box protects and takes proposals for the files Claude Code runs on the host, and hostsurface is the one place that says which paths those are (`ClaudeHostFile`, `ReadClaudeCommands`). hostsurface imports only gitdiff, so no cycle.
 - 2026-12-18 — +1 package and +9 edges: the `prose` leaf (`Start`, the one first-letter upper-caser that leaves the name co:op lower case) imports nothing; agent, cli, config, loop, networkstate, project, scaffold, secretscan and tasks import it where they turn an error or clause into a sentence, so an error that starts with co:op is not shown as "Co:op" (task 2026-12-18-write-co-op-instead-of-coop-in-the-coop-cli-s-ow).

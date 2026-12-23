@@ -11,12 +11,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/prose"
 )
 
@@ -1373,20 +1373,10 @@ func parsePids(value string) (string, error) {
 	return strconv.Itoa(n), nil
 }
 
-// The two caps Coop hands docker run unchanged, in the forms Docker reads them: --memory takes a
-// size, a number with an optional unit (b, k, m, g, t or p, any case, the last five optionally
-// followed by b or ib), and --cpus a decimal number with at most nine decimal places. Docker reads
-// 0 as no limit for both. Checked here because Docker refuses anything else only once the box is
-// being created. internal/project checks project.yaml's box.memory and box.cpus with its own copy.
-var (
-	memorySize = regexp.MustCompile(`(?i)^(\d+(\.\d*)?|\.\d+) ?([kmgtp](i?b)?|b)?$`)
-	cpuCount   = regexp.MustCompile(`^(\d+(\.\d{0,9})?|\.\d{1,9})$`)
-)
-
 // parseMemory reads COOP_MEMORY; empty means no limit.
 func parseMemory(value string) (string, error) {
 	value = strings.TrimSpace(value)
-	if value != "" && !memorySize.MatchString(value) {
+	if _, ok := boxlimit.MemoryBytes(value); value != "" && !ok {
 		return "", advice("Use a size such as 512m or 4g.")
 	}
 	return value, nil
@@ -1395,7 +1385,7 @@ func parseMemory(value string) (string, error) {
 // parseCPUs reads COOP_CPUS; empty means no limit.
 func parseCPUs(value string) (string, error) {
 	value = strings.TrimSpace(value)
-	if value != "" && !cpuCount.MatchString(value) {
+	if value != "" && !boxlimit.ValidCPUs(value) {
 		return "", advice("Use a number of CPUs such as 0.5 or 2.")
 	}
 	return value, nil

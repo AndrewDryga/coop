@@ -33,7 +33,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,6 +41,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/yamltext"
@@ -52,14 +52,6 @@ const File = ".agent/project.yaml"
 
 // Bound hostile repository input before YAML allocation or decoding.
 const maxProjectBytes = 1 << 20
-
-// box.memory and box.cpus reach docker run as they are, and Docker refuses any other form only once
-// the box is being created. These are the forms internal/config accepts for COOP_MEMORY and
-// COOP_CPUS, which this package cannot import (internal/importdag_test.go): keep the two in step.
-var (
-	memorySize = regexp.MustCompile(`(?i)^(\d+(\.\d*)?|\.\d+) ?([kmgtp](i?b)?|b)?$`)
-	cpuCount   = regexp.MustCompile(`^(\d+(\.\d{0,9})?|\.\d{1,9})$`)
-)
 
 // Default box-input paths when project.yaml doesn't set box.dockerfile / box.compose. Both live
 // under .agent/ (coop's committed home) — the Dockerfile alongside the sidecar compose file.
@@ -526,10 +518,10 @@ func Parse(data []byte) (*Project, error) {
 		}
 	}
 	p.Box.Memory, p.Box.CPUs = strings.TrimSpace(p.Box.Memory), strings.TrimSpace(p.Box.CPUs)
-	if p.Box.Memory != "" && !memorySize.MatchString(p.Box.Memory) {
+	if _, ok := boxlimit.MemoryBytes(p.Box.Memory); p.Box.Memory != "" && !ok {
 		return nil, fmt.Errorf("%s: box.memory %q — use a size such as 512m or 4g", File, p.Box.Memory)
 	}
-	if p.Box.CPUs != "" && !cpuCount.MatchString(p.Box.CPUs) {
+	if p.Box.CPUs != "" && !boxlimit.ValidCPUs(p.Box.CPUs) {
 		return nil, fmt.Errorf("%s: box.cpus %q — use a number of CPUs such as 0.5 or 2", File, p.Box.CPUs)
 	}
 	if err := normalizePrivate(p.Box.Private); err != nil {

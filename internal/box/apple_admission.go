@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/applevm"
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -99,7 +100,7 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	}
 	var memory, cpu string
 	if cfg.Memory != "" {
-		n, ok := memoryBytes(cfg.Memory)
+		n, ok := boxlimit.MemoryBytes(cfg.Memory)
 		if !ok || n <= 0 {
 			return nil, errors.New("invalid Apple memory limit")
 		}
@@ -230,7 +231,7 @@ func (a *appleAdmission) run(ctx context.Context, run func(context.Context) (int
 func appleVMResources(memory, cpus string) []string {
 	var args []string
 	if memory != "" {
-		if n, ok := memoryBytes(memory); ok && n < 256<<20 {
+		if n, ok := boxlimit.MemoryBytes(memory); ok && n < 256<<20 {
 			memory = "256M"
 		}
 		args = append(args, "--memory", memory)

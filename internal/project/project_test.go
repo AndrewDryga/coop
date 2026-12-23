@@ -264,8 +264,8 @@ func TestLoadBoxCapsTakeDockersForms(t *testing.T) {
 		values []string
 		use    string
 	}{
-		"memory": {[]string{"lots", "-1g", "4gg", "4ki", "1.2.3g"}, "use a size such as 512m or 4g"},
-		"cpus":   {[]string{"many", "-1", "1/2", "0.0000000001"}, "use a number of CPUs such as 0.5 or 2"},
+		"memory": {[]string{"lots", "-1g", "4gg", "4ki", "1.2.3g", ".1b", "9999p"}, "use a size such as 512m or 4g"},
+		"cpus":   {[]string{"many", "-1", "1/2", "0.0000000001", "9223372036.854775808"}, "use a number of CPUs such as 0.5 or 2"},
 	} {
 		for _, value := range tc.values {
 			_, err := Load(writeProject(t, "box:\n  "+key+": "+strconv.Quote(value)+"\n"))
