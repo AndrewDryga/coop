@@ -3,15 +3,13 @@
 use super::Task;
 use crate::model::shot_views;
 use anyhow::{Result, ensure};
-use image::{ImageFormat, ImageReader, Pixel, Rgba, RgbaImage, imageops};
+use crate::picture::{MAX_FILE, PUBLISHED_PIXELS};
+use image::{ImageReader, Pixel, Rgba, RgbaImage, imageops};
 use rustix::fs::{Mode, OFlags, open, openat};
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
-
-const MAX_FILE: u64 = 16 << 20;
-const MAX_PIXELS: u64 = 16_000_000;
 
 pub struct Picture {
     pub label: &'static str,
@@ -69,11 +67,9 @@ fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaI
     let mut bytes = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_FILE, "Screenshot too large");
-    let format = image::guess_format(&bytes)?;
-    ensure!(matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Gif), "Unsupported image");
+    // The check every picture the app decodes goes through, at the size a published one may have.
+    let (format, w, h) = crate::picture::measure(bytes.len() as u64, Cursor::new(&bytes), PUBLISHED_PIXELS)?;
     let reader = || ImageReader::with_format(Cursor::new(&bytes), format);
-    let (w, h) = reader().into_dimensions()?;
-    ensure!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS, "Screenshot too large");
     *decoded += u64::from(w) * u64::from(h);
     ensure!(*decoded <= 256_000_000, "Screenshot has too many pixels");
     let mut pixels = reader().decode()?.into_rgba8();

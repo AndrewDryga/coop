@@ -288,7 +288,85 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
 #[derive(Default)]
 pub struct Cache {
     ready: Mutex<Option<(String, SystemTime, SystemTime)>>,
+    /// Every conversation snapshot this window wrote, as it left it.
+    wrote: Mutex<Wrote>,
     pub reading_log: Mutex<()>,
+}
+
+/// A snapshot file as the app left it. The project folder is the box's to write, and a box can
+/// put a file's date back after changing it, so the date alone does not prove the file is still
+/// the app's: its length, its inode and the time its inode last changed are kept too. Any write,
+/// and putting the date back, moves that last time, and nothing a box can call sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// None for what is not a plain file: a missing one, a folder, a link.
+    fn of(path: &std::path::Path) -> Option<Stamp> {
+        path.symlink_metadata().ok().filter(|m| m.is_file()).map(|meta| Stamp::from(&meta))
+    }
+
+    fn from(meta: &std::fs::Metadata) -> Stamp {
+        use std::os::unix::fs::MetadataExt;
+        Stamp { modified: meta.modified().ok(), len: meta.len(), inode: meta.ino(), changed: (meta.ctime(), meta.ctime_nsec()) }
+    }
+}
+
+/// The snapshots written, by their file: each one's stamp and the SHA-256 of its text. Kept for
+/// the life of the window only: after a restart each snapshot is written once more, since
+/// nothing on disk says it is still the app's own.
+pub type Wrote = std::collections::HashMap<std::path::PathBuf, (Stamp, [u8; 32])>;
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes).into()
+}
+
+/// Whether a snapshot is still the file the app wrote. One whose stamp is the recorded one is,
+/// without being read. One with the recorded date and length whose inode time moved is read: a
+/// tool that syncs or indexes the folder moves that time and leaves the text alone, and a
+/// snapshot written again for that alone would be written on every look.
+fn still_written(wrote: &mut Wrote, path: &std::path::Path) -> bool {
+    let (Some((stamp, text)), Some(now)) = (wrote.get(path).copied(), Stamp::of(path)) else { return false };
+    if now == stamp {
+        return true;
+    }
+    if now.modified != stamp.modified || now.len != stamp.len || !holds(path, stamp.len, &text) {
+        return false;
+    }
+    wrote.insert(path.to_path_buf(), (now, text));
+    true
+}
+
+/// Whether the file holds exactly the text with this digest. Never read through a link put
+/// there since it was looked at, and never more than `len` bytes and one.
+fn holds(path: &std::path::Path, len: u64, text: &[u8; 32]) -> bool {
+    use rustix::fs::{Mode, OFlags};
+    use std::io::Read;
+    let Ok(file) = rustix::fs::open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK, Mode::empty()) else { return false };
+    let mut bytes = Vec::new();
+    std::fs::File::from(file).take(len + 1).read_to_end(&mut bytes).is_ok() && digest(&bytes) == *text
+}
+
+/// Records a file the app found to hold `text` without writing it. Its stamp is taken before
+/// it is read, so a change made after the reading moves the stamp and shows at the next look.
+fn record(wrote: &mut Wrote, path: &std::path::Path, text: &str) {
+    let sum = digest(text.as_bytes());
+    match Stamp::of(path).filter(|stamp| stamp.len == text.len() as u64 && holds(path, stamp.len, &sum)) {
+        Some(stamp) => wrote.insert(path.to_path_buf(), (stamp, sum)),
+        None => wrote.remove(path),
+    };
+}
+
+/// Whether every file the app wrote under `folder` is still as it left it.
+fn untouched(wrote: &mut Wrote, folder: &std::path::Path) -> bool {
+    let files: Vec<std::path::PathBuf> = wrote.keys().filter(|path| path.starts_with(folder)).cloned().collect();
+    files.iter().all(|path| still_written(wrote, path))
 }
 
 fn changed(path: &std::path::Path) -> Option<SystemTime> {
@@ -341,12 +419,16 @@ impl Cache {
                 && source.elapsed().is_ok_and(|age| age > SETTLED)
                 && folder.join("conversations").symlink_metadata().is_ok_and(|m| m.is_dir())
         });
+        let mut wrote = self.wrote.lock().unwrap_or_else(|e| e.into_inner());
+        // No conversation was saved since, but a box may have changed a snapshot or their list,
+        // and put its date back.
+        let unchanged = unchanged && wrote.contains_key(&manifest) && untouched(&mut wrote, &folder);
         if unchanged {
             if crate::files::folder(dir, &folder).is_ok() {
                 replace_changed(&folder.join("status.md"), &status);
             }
         } else {
-            write(dir, &status, &saved, &format!("{hash:016x}-"));
+            write(dir, &status, &saved, &format!("{hash:016x}-"), &mut wrote);
             *saved_state = stamp.zip(changed(&manifest)).map(|(src, dst)| (dir.to_string(), src, dst));
         }
         if !background {
@@ -373,8 +455,9 @@ fn replace_changed(path: &std::path::Path, text: &str) {
 /// Writes the state and the conversations. `saved` is where the window keeps its
 /// conversations, and `prefix` what this project's files there start with. A snapshot is dated
 /// as its conversation's file, so one whose conversation has not changed for `SETTLED` is not
-/// read again.
-pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
+/// read again, as long as the file is still the one recorded in `wrote`: a snapshot the app has
+/// no record of, or one that changed in any way since, is written again.
+pub fn write(dir: &str, status: &str, saved: &str, prefix: &str, wrote: &mut Wrote) {
     let folder = std::path::Path::new(dir).join(FOLDER);
     let Ok(talks) = crate::files::folder(dir, &folder.join("conversations")) else { return };
     replace_changed(&folder.join("status.md"), status);
@@ -394,7 +477,8 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
             let name = format!("{about}.md");
             // Its date is taken before it is read, so a save that lands meanwhile is read next time.
             let at = modified(&file.path());
-            if at.is_some_and(|at| at < settled) && modified(&talks.join(&name)) == at {
+            let snapshot = talks.join(&name);
+            if at.is_some_and(|at| at < settled) && modified(&snapshot) == at && still_written(wrote, &snapshot) {
                 written.push(name);
                 continue;
             }
@@ -405,10 +489,16 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
             else {
                 continue;
             };
-            if crate::files::replace_dated(&talks.join(&name), &tail(&text, 200_000), at).is_ok() {
+            let text = tail(&text, 200_000);
+            // The stamp is read from the file as it was written, not from whatever is at its
+            // path a moment later.
+            if let Ok(meta) = crate::files::replace_kept(&snapshot, &text, at) {
+                wrote.insert(snapshot, (Stamp::from(&meta), digest(text.as_bytes())));
                 written.push(name);
             }
         }
+        // A conversation that is gone has no snapshot to watch.
+        wrote.retain(|path, _| path.parent() != Some(talks.as_path()) || path.file_name().is_some_and(|n| written.iter().any(|w| n == w.as_str())));
         // Only retire snapshots this writer produced. Leave other files alone.
         let old: Vec<String> = std::fs::read(&manifest).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         for name in old {
@@ -419,6 +509,7 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str) {
         written.sort();
         if let Ok(list) = serde_json::to_string(&written) {
             replace_changed(&manifest, &list);
+            record(wrote, &manifest, &list);
         }
     }
 }
@@ -793,23 +884,94 @@ mod tests {
         std::fs::write(&source, said("first")).unwrap();
         date(&source, old);
         let (d, s) = (dir.to_string_lossy().to_string(), saved.to_string_lossy().to_string());
-        write(&d, "state", &s, "abc-");
+        let mut wrote = Wrote::new();
+        write(&d, "state", &s, "abc-", &mut wrote);
         let md = dir.join(FOLDER).join("conversations/t1.md");
+        let talks = dir.join(FOLDER).join("conversations");
         let status = dir.join(FOLDER).join("status.md");
         date(&status, old);
-        write(&d, "state", &s, "abc-");
+        let first = Stamp::of(&md).unwrap();
+        assert_eq!(wrote.get(&md).map(|w| w.0), Some(first));
+        write(&d, "state", &s, "abc-", &mut wrote);
         assert_eq!(changed(&status), Some(old));
         assert!(std::fs::read_to_string(&md).unwrap().contains("first"));
-        // A snapshot whose conversation kept an old date is left as it is.
+        // A snapshot whose conversation kept an old date is left as it is: the same file, not
+        // one written again with the same words.
+        assert_eq!(Stamp::of(&md), Some(first));
+        assert!(untouched(&mut wrote, &talks));
+        // A box changes the snapshot and puts its date back. The date and even the length say
+        // nothing changed, and the snapshot is written again from the conversation.
+        let text = std::fs::read_to_string(&md).unwrap();
+        let forged = text.replace("first", "FIRST");
+        assert_eq!(forged.len(), text.len());
+        std::fs::write(&md, &forged).unwrap();
+        date(&md, old);
+        assert_eq!((changed(&md), std::fs::metadata(&md).unwrap().len()), (first.modified, first.len));
+        assert!(!untouched(&mut wrote, &talks));
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text);
+        assert!(untouched(&mut wrote, &talks));
+        // Only the inode's time moved, as when a sync tool tags the file: it is read, found to
+        // hold the app's words, and left alone from then on.
+        std::fs::set_permissions(&md, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
+        let tagged = Stamp::of(&md).unwrap();
+        assert_ne!(tagged, wrote[&md].0);
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!((Stamp::of(&md), wrote[&md].0), (Some(tagged), tagged));
+        // So is one of another length, one replaced by another file, and one that is gone.
         std::fs::write(&md, "kept").unwrap();
         date(&md, old);
-        write(&d, "state", &s, "abc-");
-        assert_eq!(std::fs::read_to_string(&md).unwrap(), "kept");
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text);
+        std::fs::write(talks.join("swap"), &text).unwrap();
+        date(&talks.join("swap"), old);
+        std::fs::rename(talks.join("swap"), &md).unwrap();
+        // Another file with the app's own words is as good as the app's.
+        assert!(untouched(&mut wrote, &talks));
+        std::fs::write(talks.join("swap"), &forged).unwrap();
+        date(&talks.join("swap"), old);
+        std::fs::rename(talks.join("swap"), &md).unwrap();
+        assert!(!untouched(&mut wrote, &talks));
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text);
+        assert!(untouched(&mut wrote, &talks));
+        std::fs::remove_file(&md).unwrap();
+        assert!(!untouched(&mut wrote, &talks));
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text);
+        // A link put in its place is not followed: the snapshot is a plain file again.
+        let outside = root.join("outside.md");
+        std::fs::write(&outside, "outside").unwrap();
+        std::fs::remove_file(&md).unwrap();
+        std::os::unix::fs::symlink(&outside, &md).unwrap();
+        assert!(!untouched(&mut wrote, &talks));
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert!(md.symlink_metadata().unwrap().is_file());
+        assert_eq!((std::fs::read_to_string(&md).unwrap(), std::fs::read_to_string(&outside).unwrap()), (text.clone(), "outside".to_string()));
+        // The list of snapshots is watched the same way: changed at its length with its date put
+        // back, it is written again, and the look that skips the writing sees the change.
+        let (folder, list) = (dir.join(FOLDER), dir.join(FOLDER).join("conversations.json"));
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), r#"["t1.md"]"#);
+        assert!(wrote.contains_key(&list) && untouched(&mut wrote, &folder));
+        let listed = changed(&list);
+        std::fs::write(&list, r#"["zz.md"]"#).unwrap();
+        date(&list, listed.unwrap());
+        assert_eq!(changed(&list), listed);
+        assert!(!untouched(&mut wrote, &folder));
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), r#"["t1.md"]"#);
+        assert!(untouched(&mut wrote, &folder));
+        // A window that starts has no record: a snapshot left from before is written once more.
+        std::fs::write(&md, &forged).unwrap();
+        date(&md, old);
+        write(&d, "state", &s, "abc-", &mut Wrote::new());
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text);
+        write(&d, "state", &s, "abc-", &mut wrote);
         assert!(std::fs::read_to_string(dir.join(FOLDER).join("conversations.json")).unwrap().contains("t1.md"));
         // A conversation saved again is read again.
         std::fs::write(&source, said("second")).unwrap();
         date(&source, old + std::time::Duration::from_secs(5));
-        write(&d, "state", &s, "abc-");
+        write(&d, "state", &s, "abc-", &mut wrote);
         assert!(std::fs::read_to_string(&md).unwrap().contains("second"));
         // A save that kept the date, as a coarse clock gives two saves in one tick, is read again
         // while it is recent.
@@ -818,8 +980,12 @@ mod tests {
         date(&source, now);
         std::fs::write(&md, "kept").unwrap();
         date(&md, now);
-        write(&d, "state", &s, "abc-");
+        write(&d, "state", &s, "abc-", &mut wrote);
         assert!(std::fs::read_to_string(&md).unwrap().contains("third"));
+        // A conversation that is gone takes its snapshot and its record with it.
+        std::fs::remove_file(&source).unwrap();
+        write(&d, "state", &s, "abc-", &mut wrote);
+        assert!(!md.exists() && wrote.keys().eq([&list]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

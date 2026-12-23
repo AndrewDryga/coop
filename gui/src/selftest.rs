@@ -923,6 +923,206 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
     }
     let _ = std::fs::remove_dir_all(redrawn.parent().and_then(|p| p.parent()).unwrap_or(&redrawn));
+    // A picture the window must not decode: a real PNG made 17 MiB long, which a decoder that
+    // was handed it would read whole. The viewer says why in its place and decodes nothing, and
+    // the good picture opened after it is drawn.
+    {
+        let folder = std::env::temp_dir().join(format!("coop-gui-bounds-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&folder);
+        let (long, good) = (folder.join("long.png"), folder.join("good.png"));
+        let _ = image::RgbaImage::new(24, 12).save(&good);
+        let mut bytes = std::fs::read(&good).unwrap_or_default();
+        bytes.resize(17 << 20, 0);
+        let _ = std::fs::write(&long, &bytes);
+        let decoded = |cx: &mut gpui::AsyncApp, file: &std::path::Path| {
+            let source = gpui::Resource::Path(file.to_path_buf().into());
+            cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                cx.fetch_asset::<gpui::ImgResourceLoader>(&source).and_then(Result::ok).map(|image| image.size(0))
+            })
+            .ok()
+            .flatten()
+            .map(|size| (i32::from(size.width), i32::from(size.height)))
+        };
+        // Whether GPUI was handed the file to decode. Asking for a picture starts its decoding, so
+        // this only looks, which GPUI allows in a build with its test support.
+        #[cfg(feature = "shots")]
+        let handed = |cx: &mut gpui::AsyncApp, file: &std::path::Path| {
+            let source = gpui::Resource::Path(file.to_path_buf().into());
+            cx.update(|cx| cx.has_asset::<gpui::ImgResourceLoader>(&source))
+        };
+        #[cfg(not(feature = "shots"))]
+        let handed = |_: &mut gpui::AsyncApp, _: &std::path::Path| false;
+        let open = long.to_string_lossy().into_owned();
+        let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec![open], 0, cx));
+        let mut read = false;
+        for _ in 0..6 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            read |= handed(cx, &long);
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+        }
+        let why = crate::picture::check(&long).err().map(|why| why.reason());
+        check("a picture file over 16 MiB is not decoded by the viewer, which says it is too large", !read && why == Some("Picture too large to show"));
+        // The same file opened as one the person chose is handed over: their pictures have no limit.
+        let open = long.to_string_lossy().into_owned();
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_lightbox(cx);
+            shell.open_own_pictures(vec![open], 0, cx)
+        });
+        let mut own = false;
+        for _ in 0..6 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            own |= handed(cx, &long);
+        }
+        check("a picture the person chose is shown whatever its size", own || cfg!(not(feature = "shots")));
+        let open = good.to_string_lossy().into_owned();
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_lightbox(cx);
+            shell.open_lightbox(vec![open], 0, cx)
+        });
+        let mut shown = false;
+        for _ in 0..6 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+            shown |= handed(cx, &good);
+        }
+        let drawn = draw_until(any, cx, "the good picture is decoded", |cx| decoded(cx, &good) == Some((24, 12))).await;
+        check("a good picture opened after a refused one is drawn", drawn && (shown || cfg!(not(feature = "shots"))));
+        let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    // An agent's offers. Their words come from the agent and from task titles a box wrote: a
+    // character that hides or reorders text shows as its code, in the label and in the reason.
+    {
+        // The simulation is put back as it was after these checks: later ones read it.
+        let before = window.update(cx, |shell, _, _| shell.shared().world.lock().unwrap().projects.clone()).unwrap_or_default();
+        let named = window
+            .update(cx, |shell, _, _| {
+                let mut named = None;
+                shell.shared().update(|w| {
+                    let Some(p) = w.projects.iter_mut().find(|p| p.tasks.iter().any(|t| t.state == model::TaskState::Todo)) else { return };
+                    let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Todo) else { return };
+                    t.title = "Fix \u{202e}gnp.exe\u{200b} now".into();
+                    named = Some((p.path.clone(), t.id.clone()));
+                });
+                named
+            })
+            .ok()
+            .flatten();
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        let looks = window
+            .update(cx, |shell, _, _| {
+                let Some((dir, id)) = &named else { return Vec::new() };
+                [("run", id.clone()), ("task", "Rename \u{202e}txt.exe\u{2066} and \u{feff}go".to_string()), ("review", "no\u{200d}fork\u{202e}".to_string()), ("merge", "plain-name".to_string())]
+                    .into_iter()
+                    .map(|(kind, about)| {
+                        let look = shell.offer_look(usize::MAX, dir, kind, &about, false);
+                        format!("{}|{}", look.shown, look.why_not.unwrap_or_default())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        println!("     offer words: {looks:?}");
+        check(
+            "an offer's label and reason show hidden characters as their codes",
+            looks.len() == 4
+                && looks.iter().all(|l| !l.chars().any(model::hidden_char))
+                && looks[0].starts_with("\"Fix <U+202E>gnp.exe<U+200B> now\"|")
+                && looks[1] == "Rename <U+202E>txt.exe<U+2066> and <U+FEFF>go|"
+                && looks[2].starts_with("no<U+200D>fork<U+202E>|") && looks[2].contains("has no fork named no<U+200D>fork<U+202E>.")
+                && looks[3].starts_with("plain-name|"),
+        );
+        let _ = window.update(cx, |shell, _, _| shell.shared().update(|w| w.projects = before));
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    }
+    // A `decide` button answers the question it was drawn for. Once the task asks another, the
+    // old button sends nothing and says so; a button drawn for the new question answers it.
+    {
+        // The simulation is put back as it was after these checks: later ones count its decisions.
+        let before = window
+            .update(cx, |shell, _, _| {
+                let w = shell.shared().world.lock().unwrap();
+                (w.projects.clone(), w.needs.clone())
+            })
+            .unwrap_or_default();
+        let (old, new) = ((usize::MAX, 7, 0), (usize::MAX, 8, 0));
+        let asks = |w: &mut model::World, question: &str| {
+            let p = w.projects.iter_mut().find(|p| p.tasks.iter().any(|t| t.state == model::TaskState::Blocked))?;
+            let t = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Blocked)?;
+            t.more.decision = Some(std::sync::Arc::new(model::OpenDecision { question: question.into(), ..Default::default() }));
+            Some((p.path.clone(), p.name.clone(), t.id.clone()))
+        };
+        let blocked = |cx: &mut gpui::AsyncApp, project: &str, id: &str| {
+            window
+                .update(cx, |shell, _, _| shell.shared().world.lock().unwrap().project(project).and_then(|p| p.find_task(id)).is_some_and(|t| t.state == model::TaskState::Blocked))
+                .unwrap_or(false)
+        };
+        let named = window
+            .update(cx, |shell, _, _| {
+                let mut named = None;
+                shell.shared().update(|w| named = asks(w, "Keep the old export columns?"));
+                named
+            })
+            .ok()
+            .flatten();
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        if let Some((dir, project, id)) = named {
+            use crate::ui::Decide;
+            let about = format!("{id} Yes");
+            let later = (usize::MAX, 9, 0);
+            // The frame that draws the button in the agent's newest message binds it to the
+            // question open then. Then the task asks its next question. No frame is drawn in
+            // between: one would forget what is kept for a conversation the window does not hold.
+            let (first, pressed) = window
+                .update(cx, |shell, _, cx| {
+                    let look = shell.offer_look(old.0, &dir, "decide", &about, false);
+                    let first = look.why_not.is_none() && look.question.as_ref().is_some_and(|q| q.contains("Keep the old export columns?") && shell.decide_bind(old, q, true) == Decide::Current);
+                    shell.shared().update(|w| _ = asks(w, "Delete the customers table?"));
+                    let shared = shell.shared().clone();
+                    shell.note_offers(&shared.world.lock().unwrap());
+                    shell.toast = None;
+                    shell.take_offer(old, &dir, "decide", &about, cx);
+                    let now = shell.offer_look(old.0, &dir, "decide", &about, false).question.unwrap_or_default();
+                    let stale = shell.decide_bind(old, &now, true) == Decide::Earlier && shell.decide_bind(old, &now, false) == Decide::Earlier;
+                    (first, stale && !shell.offers_taken.contains(&old) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier question")))
+                })
+                .unwrap_or_default();
+            check("a decide button drawn for an earlier question answers nothing and says so", first && pressed && blocked(cx, &project, &id));
+            // A button first seen in a message that is not the newest, as after a restart, and one
+            // no frame has drawn: neither answers.
+            let old_message = window
+                .update(cx, |shell, _, cx| {
+                    let now = shell.offer_look(later.0, &dir, "decide", &about, false).question.unwrap_or_default();
+                    shell.toast = None;
+                    shell.take_offer(later, &dir, "decide", &about, cx);
+                    let undrawn = !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"));
+                    let seen = shell.decide_bind(later, &now, false) == Decide::Old && shell.decide_bind(later, &now, true) == Decide::Old;
+                    shell.toast = None;
+                    shell.take_offer(later, &dir, "decide", &about, cx);
+                    undrawn && seen && !shell.offers_taken.contains(&later) && shell.toast.as_ref().is_some_and(|t| t.text.contains("earlier message"))
+                })
+                .unwrap_or(false);
+            check("a decide button in a message that was not the newest when first seen answers nothing", old_message && blocked(cx, &project, &id));
+            let _ = window.update(cx, |shell, _, cx| {
+                shell.toast = None;
+                let look = shell.offer_look(new.0, &dir, "decide", &about, false);
+                if look.question.as_ref().is_some_and(|q| shell.decide_bind(new, q, true) == Decide::Current) {
+                    shell.take_offer(new, &dir, "decide", &about, cx);
+                }
+            });
+            let answered = window.update(cx, |shell, _, _| shell.offers_taken.contains(&new)).unwrap_or(false) && !blocked(cx, &project, &id);
+            check("a decide button drawn for the open question answers it", answered);
+            let _ = window.update(cx, |shell, _, _| shell.toast = None);
+        } else {
+            check("the simulated queue has a blocked task to answer", false);
+        }
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.shared().update(|w| (w.projects, w.needs) = before);
+            shell.offers_taken.retain(|key| *key != old && *key != new);
+            shell.decide_for.borrow_mut().retain(|key, _| key.0 != usize::MAX);
+            shell.refresh_for_test(cx);
+        });
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    }
     let shown = sizes == [Some((40, 30)), Some((60, 20))];
     check("a screenshot drawn again, also before the viewer first saw it, shows its new picture", shown);
     if !shown {
@@ -6854,7 +7054,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         );
         let _ = std::fs::write(saved.join("abc-project.json"), r#"{"items":[{"kind":"you","text":"own"}]}"#);
         let dir = folder.to_string_lossy().to_string();
-        brief::write(&dir, &state, &saved.to_string_lossy(), "abc-");
+        brief::write(&dir, &state, &saved.to_string_lossy(), "abc-", &mut brief::Wrote::new());
         let read = |f: &str| std::fs::read_to_string(folder.join(brief::FOLDER).join(f)).unwrap_or_default();
         // A fork's copy in the project: none, then current, then behind, read from the files.
         let (ours, theirs) = (folder.join("p/.git/refs/heads/review"), folder.join("f/.git/refs/heads"));

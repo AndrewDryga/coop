@@ -16,6 +16,9 @@ use crate::ui::*;
 /// The open viewer.
 pub struct Lightbox {
     pub shots: Vec<String>,
+    /// The person chose these pictures themselves, so they are shown at any size. Pictures a box
+    /// wrote or an agent named are held to `picture::check`.
+    pub own: bool,
     /// The picture shown, and in a comparison the left one.
     pub at: usize,
     /// The right picture of a comparison.
@@ -114,6 +117,7 @@ impl Lightbox {
     pub fn new(shots: Vec<String>, at: usize) -> Self {
         Lightbox {
             about: None,
+            own: false,
             task: None,
             noting: false,
             keyed: false,
@@ -159,7 +163,7 @@ impl Lightbox {
     fn size(&self, shot: &str) -> (f32, f32) {
         let known = self.sizes.borrow().get(shot).copied();
         let read = known.unwrap_or_else(|| {
-            let read = image::image_dimensions(shot).ok();
+            let read = if self.own { image::image_dimensions(shot).ok() } else { crate::picture::check(std::path::Path::new(shot)).ok() };
             self.sizes.borrow_mut().insert(shot.to_string(), read);
             read
         });
@@ -467,7 +471,19 @@ fn change_at(regions: &[(u32, u32, u32, u32)], (px, py): (f32, f32), slack: f32)
 }
 
 pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
-    let open = |p: &str| image::open(p).map(|i| i.to_rgba8()).map_err(|e| format!("{}: {e}", p.rsplit('/').next().unwrap_or(p)));
+    compare_as(a, b, false)
+}
+
+/// `compare`; `own` for pictures the person chose (`Lightbox::own`).
+pub fn compare_as(a: &str, b: &str, own: bool) -> Result<Marks, String> {
+    // Each is measured before it is decoded, unless the person chose the pictures: a box wrote these files.
+    let open = |p: &str| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        if !own {
+            crate::picture::check(std::path::Path::new(p)).map_err(|why| format!("{name}: {why}"))?;
+        }
+        image::open(p).map(|i| i.to_rgba8()).map_err(|e| format!("{name}: {e}"))
+    };
     let (ia, ib) = (open(a)?, open(b)?);
     let diff = crate::shot_diff::compare(&ia, &ib)?;
     use std::hash::{Hash, Hasher};
@@ -583,15 +599,20 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
         .and_then(|r| r.ok());
     let pink = theme::diff_mark();
 
-    let picture = |path: &String| {
-        let (iw, ih) = view.size(path);
-        gpui::img(PathBuf::from(path.as_str()))
-            .absolute()
-            .left(px(origin.0))
-            .top(px(origin.1))
-            .w(px(iw * scale))
-            .h(px(ih * scale))
-            .object_fit(gpui::ObjectFit::Fill)
+    // A picture the app does not decode shows the mark and the reason where it would be.
+    let picture = |path: &String| match if view.own { Ok((0, 0)) } else { crate::picture::check(std::path::Path::new(path.as_str())) } {
+        Ok(_) => {
+            let (iw, ih) = view.size(path);
+            gpui::img(PathBuf::from(path.as_str()))
+                .absolute()
+                .left(px(origin.0))
+                .top(px(origin.1))
+                .w(px(iw * scale))
+                .h(px(ih * scale))
+                .object_fit(gpui::ObjectFit::Fill)
+                .into_any_element()
+        }
+        Err(why) => div().absolute().left_0().top_0().w(px(pw)).h(px(ph)).child(super::tasks::picture_refused(why)).into_any_element(),
     };
     // What marks the changes on a picture: everything else dimmed, and a box around each. The
     // one the view went to is drawn heavier; it and the one under the pointer carry their

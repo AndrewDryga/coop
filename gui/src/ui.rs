@@ -1578,6 +1578,9 @@ pub struct Shell {
     pub asks: HashMap<(usize, usize, usize), Vec<bool>>,
     /// The offers of an agent the person has pressed.
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
+    /// The question each `decide` offer was first drawn for, or nothing for one first drawn in a
+    /// message the person has answered since: see `decide_bind`.
+    pub decide_for: RefCell<HashMap<(usize, usize, usize), Option<String>>>,
     /// The follow-up tasks offered in place of reopens coop refused, by the reopen offer.
     pub followups: HashMap<(usize, usize, usize), FollowUp>,
     /// Where each pressed Reopen offer stands while it runs, or why it did not go through.
@@ -2286,6 +2289,7 @@ impl Shell {
             at_work: RefCell::new(Vec::new()),
             asks: HashMap::new(),
             offers_taken: std::collections::HashSet::new(),
+            decide_for: RefCell::new(HashMap::new()),
             followups: HashMap::new(),
             reopening: HashMap::new(),
             checks_asked: HashSet::new(),
@@ -7330,6 +7334,7 @@ impl Shell {
         forget_unheld(&live, &mut self.talk_rows.borrow_mut(), |k| *k, None);
         forget_unheld(&live, &mut self.talk_heights.borrow_mut(), |k| k.0, None);
         self.steps_open.borrow_mut().retain(|k| live.contains(&k.0));
+        forget_unheld(&live, &mut self.decide_for.borrow_mut(), |k| k.0, None);
     }
 
     /// Each frame: the open task is read again when its agent said or did something, since the
@@ -9154,7 +9159,11 @@ impl Shell {
                     crate::input::TextInput::new("", cx).prose()
                 }
             });
-            cx.subscribe(&field, move |this, _, link: &crate::input::OpenLink, cx| this.open_link(&link.0, cx)).detach();
+            // Only a person's own message (`usize::MAX`) names pictures outside the project.
+            cx.subscribe(&field, move |this, _, link: &crate::input::OpenLink, cx| {
+                if key.2 == usize::MAX { this.open_said_link(&link.0, cx) } else { this.open_written_link(&link.0, cx) }
+            })
+            .detach();
             cx.subscribe(&field, move |this, field, hover: &crate::input::HoverLink, cx| {
                 this.hover_link(&field, hover.0.clone(), cx)
             })
@@ -9321,13 +9330,15 @@ impl Shell {
     /// made off the window's thread, or what the file is and where.
     /// Only a picture inside a project or fork folder gets a thumbnail: an agent's text can name
     /// any path, and making one reads the file.
+    /// A web or mail link's preview shows the whole address it opens: its label is the agent's
+    /// words and may name another place.
     fn hover_link(
         &mut self,
         field: &gpui::Entity<crate::input::TextInput>,
         hover: Option<(String, gpui::Point<Pixels>, Pixels)>,
         cx: &mut Context<Self>,
     ) {
-        match hover.filter(|(target, _, _)| target.starts_with("file:") || target.starts_with("gone:")) {
+        match hover.filter(|(target, _, _)| target.starts_with("file:") || target.starts_with("gone:") || crate::markdown::web_address(target).is_some()) {
             Some((target, at, top)) => {
                 let picture = link_file(&target).filter(|p| is_image(p) && self.in_a_checkout(p)).map(|p| Artifact::read(&p));
                 let modified = picture.as_ref().and_then(|p| p.modified);
@@ -9370,6 +9381,9 @@ impl Shell {
     /// window's foot. It takes no press: the link stays the thing to click.
     fn link_preview(&self, window: &Window) -> Option<gpui::AnyElement> {
         let LinkHover { target, at, top, thumb: near, modified, .. } = self.link_hover.as_ref()?;
+        if let Some(address) = crate::markdown::web_address(target) {
+            return Some(web_link_preview(&address, *at, *top, window));
+        }
         let (path, gone) = match target.strip_prefix("gone:") {
             Some(path) => (path.to_string(), true),
             None => (link_file(target)?, false),
@@ -9432,20 +9446,75 @@ impl Shell {
         Some(gpui::deferred(placed.child(card)).with_priority(3).into_any_element())
     }
 
+    /// The folders the app works in: every listed project's, and every conversation's.
+    fn link_roots(&self) -> Vec<String> {
+        let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
+        roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
+        roots
+    }
+
     /// Whether a file a link names is still inside a folder the app works in, once every
     /// symbolic link on the way is followed: a listed project's folder or a conversation's.
     fn link_stays_inside(&self, path: &str) -> bool {
-        let file = std::path::Path::new(path);
-        let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
-        roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
-        link_inside_a_root(file, &roots)
+        link_inside_a_root(std::path::Path::new(path), &self.link_roots())
     }
 
     /// Whether a path written inside a project or an agent's folder leads out of it now.
     fn link_left_its_root(&self, path: &str) -> bool {
-        let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
-        roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
-        link_left_its_root(std::path::Path::new(path), &roots)
+        link_left_its_root(std::path::Path::new(path), &self.link_roots())
+    }
+
+    /// Whether the window may draw a picture an agent's text names: inside a folder the app works
+    /// in, as `link_stays_inside`, and one `picture::check` passes. The simulation's pictures are
+    /// the app's own, so only their size is checked.
+    ///
+    /// A frame calls this while it holds the projects' lock, so the folders come from what the
+    /// frame noted of them (`note_offers`): the same folders as `link_roots`, without the lock.
+    /// Whether the path stays in those folders is asked of the disk at most once a second.
+    pub(crate) fn agent_picture(&self, path: &str) -> Result<crate::picture::Measured, crate::picture::Refused> {
+        let file = std::path::Path::new(path);
+        if self.mode != Mode::Live {
+            return crate::picture::measured(file);
+        }
+        crate::picture::check_in(file, || {
+            let mut roots: Vec<String> = self.offer_facts.borrow().paths.keys().cloned().collect();
+            roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
+            roots
+        })
+    }
+
+    /// Opens pictures the person chose themselves: ones attached to a message being written, or
+    /// named in a message of their own. The viewer shows them at any size, as it always did; the
+    /// limits of `picture::check` are for what a box wrote.
+    pub(crate) fn open_own_pictures(&mut self, shots: Vec<String>, at: usize, cx: &mut Context<Self>) {
+        self.open_lightbox(shots, at, cx);
+        if let Some(view) = self.lightbox.as_mut() {
+            view.own = true;
+        }
+    }
+
+    /// Opens a link in a message of the person's own. A picture there is one they chose.
+    fn open_said_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        match link_file(target).filter(|path| is_image(path)) {
+            Some(path) if self.mode == Mode::Live && self.link_left_its_root(&path) => self.open_link(target, cx),
+            Some(path) => {
+                self.link_hover = None;
+                self.open_own_pictures(vec![path], 0, cx)
+            }
+            None => self.open_link(target, cx),
+        }
+    }
+
+    /// Opens a link in text a box wrote: an agent's message, a step's detail or a task's file.
+    /// A picture there opens only from a folder the app works in. One the person attached to a
+    /// message of their own may be anywhere, and opens through `open_link`.
+    fn open_written_link(&mut self, target: &str, cx: &mut Context<Self>) {
+        if let Some(path) = link_file(target).filter(|path| self.mode == Mode::Live && is_image(path) && !self.link_stays_inside(path)) {
+            self.link_hover = None;
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            return self.warn(format!("{name} is outside the project folder, so it was not opened."), cx);
+        }
+        self.open_link(target, cx)
     }
 
     /// A web address in a command's output: the browser opens it. Nothing else a command prints
@@ -9457,7 +9526,16 @@ impl Shell {
         if self.mode == Mode::Demo {
             return self.say("Simulated data. On this Mac this opens the address in the browser.", cx);
         }
-        cx.open_url(target);
+        self.open_address(target, cx);
+    }
+
+    /// Opens a web or mail address in the form the window shows for it (`markdown::web_address`),
+    /// so the browser cannot read another host out of it than the one that was shown.
+    fn open_address(&mut self, target: &str, cx: &mut Context<Self>) {
+        match crate::markdown::web_address(target) {
+            Some(address) => cx.open_url(address.as_str()),
+            None => self.warn("This address could not be read, so it was not opened.", cx),
+        }
     }
 
     pub fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {
@@ -9509,7 +9587,7 @@ impl Shell {
             return self.open_file(dir, name, line, cx);
         }
         if target.starts_with("https://") || target.starts_with("http://") || target.starts_with("mailto:") {
-            return cx.open_url(target);
+            return self.open_address(target, cx);
         }
         let Some((kind, (first, second))) = target.split_once(':').and_then(|(kind, rest)| Some((kind, rest.split_once('\t')?))) else {
             return;
@@ -10708,7 +10786,8 @@ impl Shell {
         view.diff = Some(views::lightbox::Diff { a: a.clone(), b: b.clone(), result: None });
         cx.spawn(async move |this, cx| {
             let (a2, b2) = (a.clone(), b.clone());
-            let result = cx.background_executor().spawn(async move { views::lightbox::compare(&a2, &b2) }).await;
+            let own = this.update(cx, |this, _| this.lightbox.as_ref().is_some_and(|v| v.own)).unwrap_or(false);
+            let result = cx.background_executor().spawn(async move { views::lightbox::compare_as(&a2, &b2, own) }).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(diff) = this.lightbox.as_mut().and_then(|v| v.diff.as_mut()).filter(|d| d.a == a && d.b == b) {
                     diff.result = Some(result);
@@ -14340,7 +14419,8 @@ pub fn thumb_or_picture(
 ) -> Option<std::path::PathBuf> {
     match thumbs.get(path).filter(|t| t.0 == modified).map(|t| &t.1) {
         Some(Thumb::Made(thumb)) => Some(thumb.clone()),
-        Some(Thumb::Failed) => Some(std::path::PathBuf::from(path)),
+        // Quick Look made nothing, so the window decodes the file itself: only one it may.
+        Some(Thumb::Failed) => Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok()),
         _ => None,
     }
 }
@@ -14458,6 +14538,46 @@ pub(crate) fn read_docs(path: &str) -> TaskDocs {
 }
 
 // ---- shared pieces ----
+
+/// What the preview of a web or mail link says: the host it opens, what a press does, and the
+/// whole address as the browser gets it. Hidden characters show as their codes.
+pub(crate) fn web_link_facts(address: &url::Url) -> (String, &'static str, String) {
+    let whole = crate::model::shown_line(address.as_str()).into_owned();
+    match address.host_str() {
+        Some(host) => (host.trim_end_matches('.').to_lowercase(), "Web address · opens in the browser", whole),
+        // `mailto:?to=…` names nobody before its question mark.
+        None => {
+            let who = crate::model::shown_line(address.path()).into_owned();
+            (if who.is_empty() { "Mail".to_string() } else { who }, "Mail address · opens in the mail app", whole)
+        }
+    }
+}
+
+/// The preview of the web or mail link the pointer rests on, placed as a file link's.
+fn web_link_preview(address: &url::Url, at: gpui::Point<Pixels>, top: Pixels, window: &Window) -> gpui::AnyElement {
+    const WIDTH: f32 = 340.;
+    /// The address wraps to this many lines. A longer one ends in "…": its host is the first line of the card.
+    const LINES: usize = 8;
+    let (host, kind, whole) = web_link_facts(address);
+    let card = tip_frame()
+        .w(px(WIDTH))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_2))
+        .child(div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(host))
+        .child(div().type_sm().text_color(theme::body()).child(kind))
+        .child(div().mt(px(theme::SPACE_4)).font_family(MONO).type_xs().text_color(theme::muted()).clamped(LINES, whole.clone()));
+    let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
+    let x = f32::from(at.x).min(vw - WIDTH - 12.).max(8.);
+    // About 44 letters fit a line.
+    let room = 64. + theme::LINE_XS * (whole.chars().count().div_ceil(44).clamp(1, LINES) as f32);
+    let placed = if f32::from(at.y) + 4. + room < vh {
+        div().absolute().left(px(x)).top(at.y + px(4.))
+    } else {
+        div().absolute().left(px(x)).bottom(px(vh - f32::from(top) + 4.))
+    };
+    gpui::deferred(placed.child(card)).with_priority(3).into_any_element()
+}
 
 /// The file a `file:<path>:<line>` link names.
 fn link_file(target: &str) -> Option<String> {
@@ -14779,6 +14899,19 @@ impl ProjectFacts {
         self.tagged.get(id).copied().unwrap_or(0)
     }
 
+    /// Which question a blocked task waits on: its number and its words. None for a task that
+    /// is not blocked, and for one that is not here.
+    pub(crate) fn question(&self, id: &str) -> Option<String> {
+        let task = self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id).filter(|t| t.state == TaskState::Blocked)?;
+        Some(match task.more.decision.as_deref() {
+            Some(d) => match d.current(None) {
+                Some(q) => format!("{}\t{}", q.number, q.question),
+                None => format!("{}\t{}", d.number.unwrap_or(1), d.question),
+            },
+            None => String::new(),
+        })
+    }
+
     pub(crate) fn task(&self, id: &str) -> Option<(&str, bool, bool)> {
         let task = self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)?;
         let working = task.worker.is_some() || task.fork.as_ref().is_some_and(|f| self.forks.get(f) == Some(&true));
@@ -14797,6 +14930,47 @@ pub struct OfferLook {
     pub now: Option<(String, OfferPress, &'static str)>,
     /// A Reopen coop is known to refuse: the press files a follow-up task with the feedback.
     pub followup: bool,
+    /// For `decide`: which question the task it names waits on now, when it waits on one.
+    pub question: Option<String>,
+}
+
+/// Whether a `decide` offer may answer its task's open question: see `Shell::decide_bind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decide {
+    Current,
+    /// It was drawn for a question the task asked before the open one.
+    Earlier,
+    /// It was first seen in a message that was not the conversation's newest, so which question
+    /// it was written for is not known.
+    Old,
+}
+
+impl Decide {
+    /// Why the button does nothing, for its tooltip and for the toast of a press.
+    pub fn why_not(self) -> Option<&'static str> {
+        match self {
+            Decide::Current => None,
+            Decide::Earlier => Some("This answer was offered for an earlier question of the task, so it was not sent."),
+            Decide::Old => Some("This answer was offered in an earlier message, before the task's open question could be checked. Ask the agent again."),
+        }
+    }
+}
+
+impl OfferLook {
+    /// The look with its words safe to draw: every character that draws as nothing or reorders
+    /// the text around it (`hidden_char`), and every control character, shows as its code.
+    pub(crate) fn shown(mut self) -> OfferLook {
+        let safe = |text: &mut String| {
+            if let Some((marked, _)) = crate::model::marked_line(text) {
+                *text = marked;
+            }
+        };
+        safe(&mut self.shown);
+        self.other.iter_mut().for_each(safe);
+        self.why_not.iter_mut().for_each(safe);
+        self.now.iter_mut().for_each(|now| safe(&mut now.0));
+        self
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -16611,5 +16785,55 @@ mod kept_tests {
         forget_kept("api");
         assert!(kept_conflicts().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod drawn_words_tests {
+    use super::*;
+
+    #[test]
+    fn a_web_link_s_preview_names_the_host_and_the_whole_address() {
+        let facts = |target: &str| web_link_facts(&crate::markdown::web_address(target).unwrap());
+        let (host, kind, whole) = facts("https://GitHub.com.account-check.example/login?next=%2Fsettings#top");
+        assert_eq!((host.as_str(), kind), ("github.com.account-check.example", "Web address · opens in the browser"));
+        assert_eq!(whole, "https://github.com.account-check.example/login?next=%2Fsettings#top");
+        // A name in other letters shows in the ASCII form the browser asks for.
+        let (host, _, whole) = facts("https://\u{430}pple.com/id");
+        assert_eq!((host.as_str(), whole.as_str()), ("xn--pple-43d.com", "https://xn--pple-43d.com/id"));
+        // The sign-in part and a backslash cannot pass for the host.
+        assert_eq!(facts("https://good.example@evil.example/").0, "evil.example");
+        assert_eq!(facts("https://good.example\\@evil.example/").0, "good.example");
+        // Nothing that hides or reorders text reaches the card: the address is written out escaped.
+        let (host, _, whole) = facts("https://example.com/\u{202e}gnp.exe?a=\u{200b}b#\u{2066}c d");
+        assert_eq!(host, "example.com");
+        assert!(whole.is_ascii() && !whole.contains(' ') && whole.contains("%E2%80%AE"), "{whole}");
+        // A mail link that names nobody before its question mark still has a title.
+        assert_eq!(facts("mailto:?to=a@example.com&subject=Hi").0, "Mail");
+        assert_eq!(facts("mailto:a@example.com").0, "a@example.com");
+        let (who, kind, whole) = facts("mailto:pay\u{202e}@example.com");
+        assert_eq!(kind, "Mail address · opens in the mail app");
+        assert!(!who.chars().chain(whole.chars()).any(crate::model::hidden_char), "{who} {whole}");
+    }
+
+    #[test]
+    fn an_offer_s_words_show_hidden_characters_as_codes() {
+        let look = OfferLook {
+            shown: "\"Fix \u{202e}gnp.exe\u{200b}\"".into(),
+            other: Some("atlas\u{200d}api".into()),
+            why_not: Some("atlas has no fork named x\u{2066}y\u{feff}.".into()),
+            now: Some(("\u{201c}Fix \u{202e}it\u{201d} is being worked on".into(), OfferPress::None, "Opens the task.")),
+            followup: false,
+            question: None,
+        }
+        .shown();
+        assert_eq!(look.shown, "\"Fix <U+202E>gnp.exe<U+200B>\"");
+        assert_eq!(look.other.as_deref(), Some("atlas<U+200D>api"));
+        assert_eq!(look.why_not.as_deref(), Some("atlas has no fork named x<U+2066>y<U+FEFF>."));
+        assert_eq!(look.now.as_ref().map(|n| n.0.as_str()), Some("\u{201c}Fix <U+202E>it\u{201d} is being worked on"));
+        // Plain words, other scripts and an emoji with its joiner are left as they are.
+        let plain = "Fix “naïve” 日本語 👩‍💻 ❤️ now";
+        let look = OfferLook { shown: plain.into(), other: None, why_not: None, now: None, followup: false, question: None }.shown();
+        assert_eq!(look.shown, plain);
     }
 }

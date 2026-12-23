@@ -3624,7 +3624,8 @@ fn dictated(title: &'static str, slot: u8, shell: &Shell, cx: &mut Context<Shell
     div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(title)).child(field)
 }
 
-/// A small picture of a file, square, that opens the full one.
+/// A small picture of a file, square, that opens the full one. For a picture the person chose:
+/// it is shown at any size, without the limits a box's pictures are held to (`picture::check`).
 fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
     action(id)
         .size(px(side))
@@ -4030,7 +4031,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .relative()
                                     .child(thumb(SharedString::from(format!("attached-{i}")), path, 84.).on_click(cx.listener(
                                         move |this, _, _, cx| {
-                                            this.open_lightbox(all.clone(), i, cx);
+                                            this.open_own_pictures(all.clone(), i, cx);
                                         },
                                     )))
                                     .child(
@@ -4404,7 +4405,11 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, ext)| ext.to_uppercase()).unwrap_or_default();
                     let size = file.size.map(|b| fmt_bytes(b as f64)).unwrap_or_default();
                     let thumb = if is_image(path) {
-                        if small { Some(std::path::PathBuf::from(path)) } else { shell.tile_picture(path, file.modified) }
+                        if small {
+                            Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok())
+                        } else {
+                            shell.tile_picture(path, file.modified)
+                        }
                     } else {
                         // One made for the file as it was read, not before it changed.
                         let made = shell.thumbs.get(path).filter(|t| t.0 == file.modified).and_then(|t| t.1.made().cloned());
@@ -4511,9 +4516,28 @@ pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, he
         .when_some(source, |d, file| d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Contain)))
 }
 
+/// The most lines of a task's title a `task` button shows.
+const TITLE_LINES: usize = 4;
+
 /// What a screenshot tile shows in place of its picture.
 fn tile_mark() -> Div {
     div().size_full().flex().items_center().justify_center().child(icon(Glyph::Picture, theme::ICON_MD, theme::muted()))
+}
+
+/// `tile_mark` for a picture the app does not decode, with the reason under the mark. It covers
+/// the plain mark a tile may already hold.
+pub(crate) fn picture_refused(why: crate::picture::Refused) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(theme::SPACE_6))
+        .px(px(theme::SPACE_8))
+        .bg(theme::inset())
+        .child(icon(Glyph::Picture, theme::ICON_MD, theme::muted()))
+        .child(div().type_xs().text_color(theme::muted()).text_center().child(why.reason()))
 }
 
 fn shot_caption(text: String) -> Div {
@@ -4605,11 +4629,15 @@ pub fn screenshots(
                 tiles.push(Artifact { path: path.into(), modified, size: None });
                 shell.tile_picture(path, modified)
             }
-            None => Some(std::path::PathBuf::from(path)),
+            None => Some(std::path::PathBuf::from(path)).filter(|file| crate::picture::check(file).is_ok()),
         };
         let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
         let what = what.map(String::from);
+        // A picture the app does not decode says why in its tile. One only waiting for its
+        // thumbnail shows the mark alone.
+        let refused = if source.is_none() { crate::picture::check(std::path::Path::new(path)).err() } else { None };
         screenshot_tile(id, source, if feed.is_some() { 170. } else { 128. })
+            .when_some(refused, |d, why| d.child(picture_refused(why).absolute().top_0().left_0()))
             .on_click(cx.listener(move |this, _, _, cx| match &of {
                 Some((project, id)) => {
                     // Up and Down in the viewer go on from this view.
@@ -5877,6 +5905,8 @@ fn rich_view(
     };
     let reader = |part: usize, rich: &Rich, cx: &mut Context<Shell>| reader_with(part, rich, Replies::Lines, cx);
     let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).type_read().font_features(theme::features_read()).text_color(theme::text());
+    // The pixels this message's pictures may still take: see `picture::MESSAGE_PIXELS`.
+    let mut pixels_left = crate::picture::MESSAGE_PIXELS;
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
         // Ids are told apart between messages too: two replies have the same parts.
@@ -6213,32 +6243,39 @@ fn rich_view(
                     })
             })),
             Block::Images(shots) => {
-                let files: Vec<String> = shots.iter().map(|s| s.1.clone()).collect();
+                // An agent wrote these paths. Each is shown only while it is inside a folder the
+                // app works in, links followed, and small enough to decode: the check a file link
+                // gets when it is clicked, made on every frame because a box can change the file.
+                // Together they stay under the message's budget: each is small on disk and large decoded.
+                let held: Vec<Option<crate::picture::Refused>> = shots
+                    .iter()
+                    .map(|s| crate::picture::within(&mut pixels_left, shell.agent_picture(&s.1)))
+                    .collect();
+                // The viewer gets the ones that are shown, and no other.
+                let files: Vec<String> = shots.iter().zip(&held).filter(|(_, why)| why.is_none()).map(|(s, _)| s.1.clone()).collect();
                 let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_12));
-                for (k, (caption, file)) in shots.iter().enumerate() {
+                for (k, ((caption, file), why)) in shots.iter().zip(&held).enumerate() {
                     let all = files.clone();
+                    let at = all.iter().position(|f| f == file).unwrap_or(0);
+                    let frame = div().w_full().h(px(112.)).rounded(px(theme::RADIUS_8)).overflow_hidden().border_1().border_color(theme::ring()).bg(theme::inset());
                     row = row.child(
-                        action(("reply-shot", uid + k))
+                        action_if(("reply-shot", uid + k), why.is_none())
                             .w(px(176.))
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_6))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let several = all.len() > 1;
-                                this.open_pictures(key.0, all.clone(), k, several, cx)
-                            }))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(px(112.))
-                                    .rounded(px(theme::RADIUS_8))
-                                    .overflow_hidden()
-                                    .border_1()
-                                    .border_color(theme::ring())
-                                    .bg(theme::inset())
+                            .when(why.is_none(), |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| {
+                                    let several = all.len() > 1;
+                                    this.open_pictures(key.0, all.clone(), at, several, cx)
+                                }))
+                            })
+                            .child(match why {
+                                None => frame
                                     .hover(|s| s.border_color(theme::border_hover()))
                                     .child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)),
-                            )
+                                Some(why) => frame.child(picture_refused(*why)),
+                            })
                             .when(!caption.is_empty(), |d| {
                                 d.child(div().type_sm().line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(caption.clone())) // tighter: a caption under a picture
                             }),
@@ -6268,6 +6305,11 @@ fn rich_view(
                     let taken = shell.offers_taken.contains(&offer_key);
                     // What it names, by its title, and why it cannot be pressed when that is not there.
                     let mut look = shell.offer_look(key.0, dir, kind, about, taken);
+                    // An answer offered for one question of a task does not answer its next one.
+                    if kind == "decide" && !taken && look.why_not.is_none() && let Some(question) = &look.question {
+                        let newest = shell.newest_from_agent(key.0, key.1);
+                        look.why_not = shell.decide_bind(offer_key, question, newest).why_not().map(String::from);
+                    }
                     // A reopen coop refused offers a follow-up task under it, and once that is filed
                     // the button opens it.
                     let followup = shell.followups.get(&offer_key);
@@ -6357,6 +6399,9 @@ fn rich_view(
                         "undo" => Glyph::Undo,
                         _ => Glyph::Right,
                     };
+                    // A task is filed with its whole title, so the whole title is what the button
+                    // shows: wrapped, and past a few lines cut with "…" and whole on hover.
+                    let titled = kind == "task";
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
                     let button = action_if(("offer", uid + k), live)
                         .max_w_full()
@@ -6399,7 +6444,7 @@ fn rich_view(
                             d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
-                        .child(div().min_w_0().clipped_when(!wraps, label));
+                        .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) });
                     // The thing it is about is at work: the button is its state, and opens or stops it.
                     let button = match look.now.clone() {
                         Some((words, press, tells)) => {
@@ -8356,6 +8401,12 @@ impl Shell {
     /// when what it names is not there, and what it has become when the thing it would start
     /// is at work. `thread` is the conversation it is in; `taken`, that it was pressed.
     pub fn offer_look(&self, thread: usize, dir: &str, kind: &str, about: &str, taken: bool) -> OfferLook {
+        self.offer_look_as_written(thread, dir, kind, about, taken).shown()
+    }
+
+    /// `offer_look` before its words are made safe to draw. An agent wrote the offer and a box
+    /// wrote the task titles and names it is matched to, so nothing here is drawn as it is.
+    fn offer_look_as_written(&self, thread: usize, dir: &str, kind: &str, about: &str, taken: bool) -> OfferLook {
         let facts = self.offer_facts.borrow();
         // The All Projects conversation has no project of its own, whatever task is open.
         let all = views::all_projects::is_workspace(dir);
@@ -8387,7 +8438,7 @@ impl Shell {
                     _ => about.to_string(),
                 };
                 let why_not = refused.or_else(|| named.is_none().then(|| format!("There is no project named {shown}.")));
-                return OfferLook { shown, other: None, why_not, now: None, followup: false };
+                return OfferLook { shown, other: None, why_not, now: None, followup: false, question: None };
             }
         }
         // As `offer_about`: `<project>/<name>`, or a project alone.
@@ -8407,7 +8458,7 @@ impl Shell {
                 Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
                 _ => None,
             };
-            return OfferLook { shown: about.to_string(), other: None, why_not, now: None, followup: false };
+            return OfferLook { shown: about.to_string(), other: None, why_not, now: None, followup: false, question: None };
         }
         let wide = |text: String| if project == own { text } else { format!("{project}: {text}") };
         let of = |text: &str| {
@@ -8421,6 +8472,7 @@ impl Shell {
         let looping = known.is_some_and(|k| k.looping);
         let mut now = None;
         let mut followup = false;
+        let mut question = None;
         let (shown, why_not) = match kind {
             "answer" => {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
@@ -8440,6 +8492,7 @@ impl Shell {
                     why_not: Some(format!("There is no project named {name}.")),
                     now: None,
                     followup: false,
+                    question: None,
                 };
             }
             "queue" => {
@@ -8497,6 +8550,7 @@ impl Shell {
             }
             "decide" => {
                 let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
+                question = known.and_then(|k| k.question(id));
                 match known.and_then(|k| k.task(id)) {
                     Some((title, true, _)) => (format!("{}: {}", wide(format!("\"{title}\"")), answer.trim()), None),
                     Some((title, false, _)) => {
@@ -8607,7 +8661,45 @@ impl Shell {
             }
             _ => (about.to_string(), None),
         };
-        OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup }
+        OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup, question }
+    }
+
+    /// Binds a `decide` offer to the question it answers, the first time a frame draws it, and
+    /// says whether it may answer `question`, the task's open one now (`OfferLook::question`).
+    /// The button's words name only the task, so one left in an old message must not answer a
+    /// question the task asked later.
+    ///
+    /// An offer is bound only while the person has said nothing after its message (`newest`):
+    /// it is then part of the agent's latest answer, and a question open now is the one it was
+    /// written for. The agent may have written more in the same answer. One first seen further
+    /// back, as an older message of a conversation read back after a restart is, was written for
+    /// a question nobody can name now, and answers nothing.
+    pub fn decide_bind(&self, key: (usize, usize, usize), question: &str, newest: bool) -> Decide {
+        let mut bound = self.decide_for.borrow_mut();
+        match bound.entry(key).or_insert_with(|| newest.then(|| question.to_string())) {
+            Some(drawn_for) if drawn_for == question => Decide::Current,
+            Some(_) => Decide::Earlier,
+            None => Decide::Old,
+        }
+    }
+
+    /// `decide_bind` for a press: it binds nothing, and an offer no frame has bound is `Old`.
+    fn decide_bound(&self, key: (usize, usize, usize), question: &str) -> Decide {
+        match self.decide_for.borrow().get(&key) {
+            Some(Some(drawn_for)) if drawn_for == question => Decide::Current,
+            Some(Some(_)) => Decide::Earlier,
+            _ => Decide::Old,
+        }
+    }
+
+    /// Whether message `at` belongs to the agent's latest answer in the conversation with this
+    /// key: the person has said nothing after it.
+    pub fn newest_from_agent(&self, thread: usize, at: usize) -> bool {
+        let mut threads = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values());
+        threads.find(|t| t.key() == thread).is_some_and(|t| {
+            let items = t.items();
+            at < items.len() && !items[at + 1..].iter().any(|i| matches!(i, crate::acp::Item::You(_)))
+        })
     }
 
     /// The offer's conversation's project has a fork of exactly this name. A preview offer that
@@ -8644,8 +8736,16 @@ impl Shell {
         // The All Projects conversation has no project of its own: each offer there names one.
         let project = if views::all_projects::is_workspace(dir) { Some(String::new()) } else { self.project_at(dir) };
         let Some(project) = project else { return };
-        if self.offers_taken.contains(&key) || self.offer_look(key.0, dir, kind, about, false).why_not.is_some() {
+        if self.offers_taken.contains(&key) {
             return;
+        }
+        let look = self.offer_look(key.0, dir, kind, about, false);
+        if look.why_not.is_some() {
+            return;
+        }
+        // The task may have asked its next question since the button was drawn.
+        if kind == "decide" && let Some(why) = look.question.as_ref().and_then(|q| self.decide_bound(key, q).why_not()) {
+            return self.warn(why, cx);
         }
         if kind == "approve" {
             // The agent hears of the approval without a message from the person.

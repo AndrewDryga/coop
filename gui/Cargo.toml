@@ -34,6 +34,8 @@ sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 notify = "9.0.1"
 async-channel = "2"
+# A web link in an agent's text is read the way a browser reads it, so the host shown is the host opened.
+url = "2"
 
 # One profile for everything: fast enough to animate at the display's refresh
 # rate, small enough for a nearly full disk.

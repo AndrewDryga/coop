@@ -27,6 +27,7 @@ mod model;
 mod net_rule;
 mod onboard;
 mod panels;
+mod picture;
 mod pieces;
 mod probes;
 mod queue;
@@ -3349,7 +3350,11 @@ fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
         Some(Some(Ok(m))) => late.push(m.mask.to_string_lossy().into_owned()),
         _ => {}
     }
-    late.retain(|p| cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(std::path::Path::new(p).into())).is_none());
+    // A picture the viewer does not decode never loads: its place says why, and the shot shows that.
+    late.retain(|p| {
+        let path = std::path::Path::new(p);
+        (view.own || picture::check(path).is_ok()) && cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.into())).is_none()
+    });
     late
 }
 

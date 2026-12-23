@@ -1012,8 +1012,10 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                 }
                 if let Some((label, target, len)) = link_at(rest) {
                     settle!();
-                    let to = if opens_safely(target) { Some(target.to_string()) } else { file_target(target, label, base) };
+                    let web = opens_safely(target);
+                    let to = if web { Some(target.to_string()) } else { file_target(target, label, base) };
                     match to {
+                        Some(to) if link.is_none() && web => web_link(label, &to, flags, out, base, true),
                         Some(to) if link.is_none() => inline(label, flags | LINK, Some(&to), out, base),
                         _ => inline(label, flags, link, out, base),
                     }
@@ -1037,7 +1039,7 @@ fn inline(src: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                     let inner = &rest[1..end];
                     if opens_safely(inner) && link.is_none() {
                         settle!();
-                        out.push(inner, flags | LINK, Some(inner));
+                        web_link(inner, inner, flags, out, base, false);
                         i += end + 1;
                         continue;
                     }
@@ -1103,10 +1105,131 @@ fn link_at(rest: &str) -> Option<(&str, &str, usize)> {
     (!target.is_empty() && close > 1).then(|| (&rest[1..close], target, close + 2 + end + 1))
 }
 
-/// Only web and mail addresses open from a click: nothing that names a local program or file.
+/// Only web and mail addresses open from a click: nothing that names a local program or file,
+/// and nothing a browser's own rules cannot read.
 fn opens_safely(target: &str) -> bool {
     (target.starts_with("https://") || target.starts_with("http://") || target.starts_with("mailto:"))
         && !target.contains(char::is_whitespace)
+        && web_address(target).is_some()
+}
+
+/// A web or mail address as a browser reads it: its host in ASCII (`xn--…` for a name written in
+/// other letters), no backslash or sign-in part left to be read two ways. The window shows this
+/// form and opens this form, so the address a person reads is the one that opens.
+pub fn web_address(target: &str) -> Option<url::Url> {
+    let url = url::Url::parse(target).ok()?;
+    match url.scheme() {
+        "http" | "https" => url.host_str().is_some().then_some(url),
+        "mailto" => Some(url),
+        _ => None,
+    }
+}
+
+/// The host a web address opens, in lowercase ASCII. None for a mail address.
+pub fn web_host(target: &str) -> Option<String> {
+    web_address(target)?.host_str().map(|host| host.trim_end_matches('.').to_lowercase())
+}
+
+/// A character that draws as nothing or reorders the text around it, or a control character.
+fn unseen(c: char) -> bool {
+    crate::model::hidden_char(c) || c.is_control()
+}
+
+/// Endings of file names that are no ending of a host name: a label such as `Next.js` or
+/// `config.yaml` names a file or a product, never a site.
+const NOT_HOSTS: &[&str] = &[
+    "js", "jsx", "tsx", "mjs", "cjs", "json", "yaml", "yml", "toml", "txt", "cpp", "hpp", "cc", "java", "swift", "css", "scss", "html", "htm",
+    "lock", "rb", "php", "png", "jpg", "jpeg", "gif", "svg", "webp", "pdf", "zip", "gz", "tar", "log", "xml", "csv", "sql", "exe", "dll",
+    "bin", "ini", "cfg", "conf", "env", "mdx", "vue", "lua", "ex", "exs", "erl", "hs", "tf", "proto", "patch", "diff", "bak", "tmp", "wasm",
+    "jar", "bat", "plist", "xcodeproj", "gradle", "ipynb", "cast", "mod", "sum",
+];
+
+/// Endings of file names that host names end in too (`.rs` is Serbia's, `.md` Moldova's). A
+/// label with one of them is taken for the file only when the link opens a file of that name.
+const FILE_OR_HOST: &[&str] = &["rs", "md", "py", "sh", "ts", "go", "kt", "pl", "cs", "ml", "so", "st", "ps", "pm", "mk"];
+
+/// The host names a link's label shows, in lowercase and as written (a name in other letters
+/// stays in them), each with the word it was read from. A name is a run of letters, digits, `-`
+/// and `.`, wherever it sits: `Login:github.com`, `github.com|docs` and `github.com›login` name
+/// github.com as `github.com login` does. The full stops of other scripts (U+3002, U+FF0E,
+/// U+FF61, U+2024) read as dots, as a browser reads them in a host.
+///
+/// A run counts when it follows `://`, or when it reads as a host: two or more parts, the last
+/// one letters only (or `xn--…`), or four numbers of an address. Not counted: what follows a `/`
+/// in the same word (a path), a version (`v1.2`), a call (`foo.bar()`), and a name that ends as
+/// only files do (`Next.js`).
+fn label_hosts(label: &str) -> Vec<(String, String)> {
+    let label: String = label.chars().map(|c| if matches!(c, '\u{3002}' | '\u{ff0e}' | '\u{ff61}' | '\u{2024}') { '.' } else { c }).collect();
+    let of_name = |c: char| c.is_alphanumeric() || c == '-' || c == '.';
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < label.len() {
+        let Some(c) = label[at..].chars().next() else { break };
+        if !of_name(c) {
+            at += c.len_utf8();
+            continue;
+        }
+        let end = label[at..].find(|c: char| !of_name(c)).map_or(label.len(), |n| at + n);
+        let (before, after) = (&label[..at], &label[end..]);
+        let word = label[at..end].trim_matches('.');
+        let host = word.to_lowercase();
+        at = end;
+        if before.ends_with("://") {
+            found.push((host, word.to_string()));
+            continue;
+        }
+        // A path, a query or a fragment of the address before it in the same word.
+        let glued = |mark: char| before.strip_suffix(mark).is_some_and(|b| b.chars().next_back().is_some_and(|c| !c.is_whitespace()));
+        if ['/', '?', '#', '=', '&'].into_iter().any(glued) || after.starts_with('(') {
+            continue;
+        }
+        let parts: Vec<&str> = host.split('.').collect();
+        let named = parts.len() >= 2 && parts.iter().all(|p| !p.is_empty());
+        let ending = parts.last().copied().unwrap_or("");
+        let name = ending.starts_with("xn--") || (ending.chars().count() >= 2 && ending.chars().all(char::is_alphabetic) && !NOT_HOSTS.contains(&ending));
+        let number = parts.len() == 4 && parts.iter().all(|p| p.parse::<u8>().is_ok());
+        if named && (name || number) {
+            found.push((host, word.to_string()));
+        }
+    }
+    found
+}
+
+/// The host to print after a web link's label, when the label would mislead: it shows a host
+/// that is not the one the link opens, or holds a character that hides or reorders text. A label
+/// in plain words gets none. `label` is the label as drawn.
+///
+/// A shown host agrees with the link when the link opens it, its `www.`, or a part of it
+/// (`example.com docs` for docs.example.com). A file's name agrees when the link opens a file of
+/// that name (`main.rs` for …/src/main.rs).
+fn host_note(label: &str, hidden: bool, target: &str) -> Option<String> {
+    let host = web_host(target)?;
+    let address = web_address(target)?;
+    let file = address.path_segments().and_then(|mut parts| parts.next_back()).unwrap_or("").to_lowercase();
+    let agrees = |(shown, word): &(String, String)| {
+        let shown = shown.strip_prefix("www.").unwrap_or(shown);
+        let opened = host.strip_prefix("www.").unwrap_or(&host);
+        let part_of = opened == shown || opened.strip_suffix(shown).is_some_and(|sub| sub.ends_with('.'));
+        let ending = shown.rsplit('.').next().unwrap_or("");
+        part_of || (FILE_OR_HOST.contains(&ending) && !file.is_empty() && word.to_lowercase() == file)
+    };
+    (hidden || !label_hosts(label).iter().all(agrees)).then_some(host)
+}
+
+/// Writes a web link: its label, with every hidden character as its code, then the host it
+/// opens when the label would mislead about it, muted and not part of the link.
+fn web_link(label: &str, target: &str, flags: u16, out: &mut Rich, base: Option<&Path>, marked: bool) {
+    let hidden = label.chars().any(unseen);
+    let shown = crate::model::shown_line(label);
+    let from = out.text.len();
+    if marked {
+        inline(&shown, flags | LINK, Some(target), out, base);
+    } else {
+        out.push(&shown, flags | LINK, Some(target));
+    }
+    if let Some(host) = host_note(&out.text[from..], hidden, target) {
+        out.push(&format!(" ({host})"), (flags & !LINK) | DIM, None);
+    }
 }
 
 /// Plain writing, word by word: a web address or a project file's path becomes a link.
@@ -1124,7 +1247,11 @@ fn words(text: &str, flags: u16, link: Option<&str>, out: &mut Rich, base: Optio
                 let at = word.find(core).unwrap_or(0);
                 plain.push_str(&word[..at]);
                 out.push(&std::mem::take(&mut plain), flags, None);
-                out.push(core, flags | LINK, Some(&target));
+                if target == core {
+                    web_link(core, &target, flags, out, base, false);
+                } else {
+                    out.push(core, flags | LINK, Some(&target));
+                }
                 plain.push_str(&piece[at + core.len()..]);
             }
             _ => plain.push_str(piece),
@@ -1613,5 +1740,150 @@ mod link_tests {
         assert!(targets("In docs/out/ see secret.txt, or docs/out/secret.txt.").is_empty());
         assert!(FOLDERS.with_borrow(Vec::is_empty));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The one line of text a message draws, and the targets of its links.
+    fn drawn(text: &str) -> (String, Vec<String>) {
+        match &parse(text, None)[..] {
+            [Block::Text(r)] => (r.text.clone(), r.links.iter().map(|l| l.1.clone()).collect()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_label_that_names_another_host_shows_the_real_one() {
+        // The label is an address or a host name, and the link opens another.
+        assert_eq!(drawn("[https://github.com/login](https://evil.example/login)").0, "https://github.com/login (evil.example)");
+        assert_eq!(drawn("Sign in at [github.com](https://evil.example/a?b#c) now.").0, "Sign in at github.com (evil.example) now.");
+        assert_eq!(drawn("[**docs.github.com/en**](http://203.0.113.7:8080/)").0, "docs.github.com/en (203.0.113.7)");
+        assert_eq!(drawn("[open 10.0.0.1](https://evil.example)").0, "open 10.0.0.1 (evil.example)");
+        assert_eq!(drawn("[good.example.](https://good.example.evil.example/)").0, "good.example. (good.example.evil.example)");
+        // The part before the `@` is a sign-in name, not the host; a backslash ends the host as a slash does.
+        assert_eq!(drawn("[good.example](https://good.example@evil.example/)").0, "good.example (evil.example)");
+        assert_eq!(drawn("[evil.example](https://good.example\\@evil.example/)").0, "evil.example (good.example)");
+        // The note is muted and is not part of the link.
+        let blocks = parse("[github.com](https://evil.example)", None);
+        let [Block::Text(r)] = &blocks[..] else { panic!("{blocks:?}") };
+        assert_eq!(r.links, vec![(0..10, "https://evil.example".to_string())]);
+        assert_eq!(r.spans, vec![(0..10, LINK), (10..25, DIM)]);
+        // The same host, as written or with `www.`, any case, a port or a path: nothing is added.
+        for same in [
+            "[github.com](https://github.com/a/b)",
+            "[GitHub.com](https://github.com)",
+            "[https://github.com/a](https://github.com/b)",
+            "[www.github.com](https://github.com)",
+            "[github.com](https://www.github.com)",
+            "[github.com:8443/x](https://github.com:8443/x)",
+            "[http://localhost:3000](http://localhost:3000/)",
+            "[http://[::1]:8080/](http://[::1]:8080/)",
+            "<https://example.com/a>",
+            "See https://example.com/x. Done",
+        ] {
+            let (text, links) = drawn(same);
+            assert!(!text.contains(" (") && links.len() == 1, "{same}: {text}");
+        }
+        // Plain words are left as they are, whatever they open.
+        for plain in ["[the docs](https://evil.example)", "[Read more…](https://evil.example/x)", "[v1.2.3 notes, e.g. this](https://evil.example)", "[mail us](mailto:a@evil.example)"] {
+            let (text, links) = drawn(plain);
+            assert!(!text.contains('(') && links.len() == 1, "{plain}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_found_wherever_it_sits_in_a_label() {
+        // No space sets the host apart: a colon, a bar, an arrow, a bracket.
+        assert_eq!(drawn("[Login:github.com](https://evil.example)").0, "Login:github.com (evil.example)");
+        assert_eq!(drawn("[github.com|docs](https://evil.example)").0, "github.com|docs (evil.example)");
+        assert_eq!(drawn("[github.com\u{203a}login](https://evil.example)").0, "github.com\u{203a}login (evil.example)");
+        assert_eq!(drawn("[\u{2192}github.com\u{2190}](https://evil.example)").0, "\u{2192}github.com\u{2190} (evil.example)");
+        assert_eq!(drawn("[Sign in (github.com)](https://evil.example)").0, "Sign in (github.com) (evil.example)");
+        assert_eq!(drawn("[user@github.com](https://evil.example)").0, "user@github.com (evil.example)");
+        // The full stops of other scripts read as dots, as a browser reads them in a host.
+        for dot in ['\u{3002}', '\u{ff0e}', '\u{ff61}', '\u{2024}'] {
+            let label = format!("github{dot}com");
+            assert_eq!(drawn(&format!("[{label}](https://evil.example)")).0, format!("{label} (evil.example)"));
+            assert_eq!(drawn(&format!("[{label}](https://github.com/x)")).0, label);
+        }
+        // An address without a dot counts after its `://`.
+        assert_eq!(drawn("[http://localhost:3000](https://evil.example)").0, "http://localhost:3000 (evil.example)");
+        assert_eq!(label_hosts("see https://a.example/b.example?c=d.example#e.example"), [("a.example".to_string(), "a.example".to_string())]);
+    }
+
+    #[test]
+    fn an_ordinary_label_gets_no_host() {
+        for plain in [
+            // A file's name, on a link that opens that file.
+            "[main.rs](https://github.com/o/r/blob/main/src/main.rs)",
+            "[README.md](https://github.com/o/r/blob/main/README.md)",
+            "[`setup.py`](https://github.com/o/r/blob/main/setup.py#L10)",
+            "[build.sh](https://example.com/raw/build.sh?ref=main)",
+            // A name that ends as only files do, a version, a call.
+            "[Next.js](https://nextjs.org)",
+            "[package.json](https://github.com/o/r)",
+            "[v1.2](https://example.com/releases)",
+            "[1.2.3](https://example.com/releases)",
+            "[foo.bar()](https://docs.example.com/foo)",
+            "[Node.js 22 docs](https://nodejs.org/docs)",
+            // The link opens a part of the site the label names.
+            "[example.com docs](https://docs.example.com)",
+            "[github.com](https://gist.github.com/x)",
+            "[www.example.com](https://api.example.com)",
+            // A path after the host is not another host.
+            "[github.com/o/r/README.md](https://github.com/o/r/README.md)",
+            "[https://example.com/a.b/c.de?x=y.zz](https://example.com/a.b/c.de?x=y.zz)",
+        ] {
+            let (text, links) = drawn(plain);
+            assert!(!text.contains(" (") && links.len() == 1, "{plain}: {text}");
+        }
+        // A file's name on a link that opens no such file may be a host: the real one shows.
+        assert_eq!(drawn("[main.rs](https://evil.example/)").0, "main.rs (evil.example)");
+        assert_eq!(drawn("[README.md](https://evil.example/other.md)").0, "README.md (evil.example)");
+        // The site the label names is not a part of the one that opens.
+        assert_eq!(drawn("[docs.example.com](https://example.com)").0, "docs.example.com (example.com)");
+        assert_eq!(drawn("[example.com](https://example.com.evil.example)").0, "example.com (example.com.evil.example)");
+        assert_eq!(drawn("[example.com](https://notexample.com)").0, "example.com (notexample.com)");
+        // Only the same name as the opened file passes, not any path that holds it.
+        assert_eq!(drawn("[paypal.me](https://evil.example/paypal.me)").0, "paypal.me (evil.example)");
+    }
+
+    #[test]
+    fn a_host_in_other_letters_shows_in_ascii() {
+        // Cyrillic "а" in "аpple.com": the label reads as apple.com, and the host that opens is not.
+        assert_eq!(drawn("[\u{430}pple.com](https://\u{430}pple.com/id)").0, "\u{430}pple.com (xn--pple-43d.com)");
+        assert_eq!(drawn("[apple.com](https://\u{430}pple.com/id)").0, "apple.com (xn--pple-43d.com)");
+        assert_eq!(drawn("Go to https://\u{430}pple.com/id now").0, "Go to https://\u{430}pple.com/id (xn--pple-43d.com) now");
+        assert_eq!(drawn("<https://\u{430}pple.com>").0, "https://\u{430}pple.com (xn--pple-43d.com)");
+        // Written in ASCII already, the label is what opens.
+        assert_eq!(drawn("[xn--pple-43d.com](https://xn--pple-43d.com/)").0, "xn--pple-43d.com");
+        assert_eq!(drawn("[apple.com](https://xn--pple-43d.com/)").0, "apple.com (xn--pple-43d.com)");
+        // A host with an escaped letter is the host the browser decodes.
+        assert_eq!(web_host("https://ex%61mple.com/").as_deref(), Some("example.com"));
+        assert_eq!(web_host("https://EXAMPLE.com./a").as_deref(), Some("example.com"));
+        assert_eq!(web_host("https://m\u{fc}nchen.de").as_deref(), Some("xn--mnchen-3ya.de"));
+        assert_eq!(web_host("mailto:a@example.com"), None);
+    }
+
+    #[test]
+    fn a_hidden_character_in_a_label_shows_as_its_code() {
+        // U+202E turns what follows around: "\u{202e}moc.elpmaxe.live" would read as "evil.example.com".
+        let (text, links) = drawn("[good.example/\u{202e}moc.live](https://evil.example/)");
+        assert_eq!(text, "good.example/<U+202E>moc.live (evil.example)");
+        assert_eq!(links, ["https://evil.example/"]);
+        // In plain words too the code shows, with the host: the label cannot be read as written.
+        assert_eq!(drawn("[the\u{200b} docs](https://example.com)").0, "the<U+200B> docs (example.com)");
+        assert_eq!(drawn("[\u{202e}moc.elpmaxe](https://example.com)").0, "<U+202E>moc.elpmaxe (example.com)");
+        assert!(!drawn("[a\u{202e}b](https://example.com) and https://example.com/\u{200f}x").0.chars().any(crate::model::hidden_char));
+    }
+
+    #[test]
+    fn only_an_address_a_browser_reads_one_way_is_a_link() {
+        assert!(drawn("[x](https://)").1.is_empty());
+        assert!(drawn("[x](javascript:alert(1))").1.is_empty());
+        assert!(drawn("[x](file:///etc/passwd)").1.is_empty());
+        assert!(drawn("[x](HTTPS://example.com)").1.is_empty());
+        // What opens is the address as the browser reads it.
+        assert_eq!(web_address("https://good.example\\@evil.example/").unwrap().as_str(), "https://good.example/@evil.example/");
+        assert_eq!(web_address("https://user:pw@\u{430}pple.com/a b").unwrap().host_str(), Some("xn--pple-43d.com"));
+        assert!(web_address("ftp://example.com").is_none() && web_address("https://").is_none());
     }
 }

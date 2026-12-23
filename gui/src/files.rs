@@ -86,6 +86,12 @@ pub fn replace(path: &Path, text: &str) -> io::Result<()> {
 
 /// `replace`, with the new file dated `modified` when that is given.
 pub fn replace_dated(path: &Path, text: &str, modified: Option<std::time::SystemTime>) -> io::Result<()> {
+    replace_kept(path, text, modified).map(drop)
+}
+
+/// `replace_dated`, returning the new file's metadata read from the handle it was written
+/// through: the file this call made, whatever has been put at `path` since.
+pub fn replace_kept(path: &Path, text: &str, modified: Option<std::time::SystemTime>) -> io::Result<fs::Metadata> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_file_name(format!(".coop-gui-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
@@ -97,7 +103,7 @@ pub fn replace_dated(path: &Path, text: &str, modified: Option<std::time::System
     if result.is_err() {
         let _ = fs::remove_file(tmp);
     }
-    result
+    result.and_then(|_| file.metadata())
 }
 
 pub fn attach_task_files(root: &str, path: Option<&str>, files: &[PathBuf]) -> io::Result<()> {

@@ -988,7 +988,7 @@ pub(crate) mod tests {
         "agent_side", "editor", "checks_tab",
         // Paths and file names.
         "conflict_card", "conflict_files_list", "file_row", "fork_commits", "fork_unread", "heading", "new_project", "page",
-        "link_preview", "also_starts", "fork_ask", "build_card",
+        "link_preview", "web_link_preview", "also_starts", "fork_ask", "build_card",
         // Hashes, branch names, task and queue ids, container names.
         "note_row", "branch_menu", "branch_delete_ask", "branch_info", "branch_label", "worktree_title", "preview_heading", "card",
         "detail", "row",
