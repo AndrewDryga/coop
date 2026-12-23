@@ -106,9 +106,10 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
-<li><a href="#v1800">v18.0.0</a></li>
+<li><a href="#v1900">v19.0.0</a></li>
 <li class="reference-subsection"><a href="#a-saved-secret-belongs-to-projects">A saved secret belongs to projects</a></li>
 <li class="reference-subsection"><a href="#records-from-older-versions-are-not-read">Records from older versions are not read</a></li>
+<li><a href="#v1800">v18.0.0</a></li>
 <li class="reference-subsection"><a href="#name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</a></li>
 <li class="reference-subsection"><a href="#handle-two-more-refusals-with-exit-code-3">Handle two more refusals with exit code 3</a></li>
 <li><a href="#v1700-checks-and-a-blocked-tasks-questions-are-lists-in-coop-fork-review---json-and-coop-status---json">v17.0.0: checks and a blocked task&#39;s questions are lists in coop fork review --json and coop status --json</a></li>
@@ -119,7 +120,7 @@
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>Older upgrade notes are in
 <a href="https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md" target="_blank" rel="nofollow noopener">the v16.2.2 copy of this file</a>.</p>
-</section><section class="doc-section reference-section" id="v1800"><h2>v18.0.0</h2>
+</section><section class="doc-section reference-section" id="v1900"><h2>v19.0.0</h2>
 <h3 id="a-saved-secret-belongs-to-projects">A saved secret belongs to projects</h3>
 <p>Before, one saved value of a secret served every project that listed its name. Now a value
 belongs to the projects it was given to, and <code>~/.config/coop/secrets.json</code> has a new form. This
@@ -152,6 +153,7 @@ use the data and 4 when it can&#39;t. It no longer exits 3.
 The check also exits 4 for a worker event stream with no create origin, which only an older
 build wrote. The new worker reports that stream as an error on every poll and still
 runs new commands, so let the old build finish that session before the swap.</p>
+</section><section class="doc-section reference-section" id="v1800"><h2>v18.0.0</h2>
 <h3 id="name-the-recommended-option-when-blocking-a-task">Name the recommended option when blocking a task</h3>
 <p>Update scripts that call <code>coop tasks block</code> and clients of the <code>tasks_block</code> tool.
 co:op labels options in order starting with A. Begin each recommendation with the

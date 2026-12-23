@@ -3,7 +3,7 @@
 Older upgrade notes are in
 [the v16.2.2 copy of this file](https://github.com/AndrewDryga/coop/blob/v16.2.2/MIGRATING.md).
 
-## v18.0.0
+## v19.0.0
 
 ### A saved secret belongs to projects
 
@@ -40,6 +40,8 @@ use the data and 4 when it can't. It no longer exits 3.
 The check also exits 4 for a worker event stream with no create origin, which only an older
 build wrote. The new worker reports that stream as an error on every poll and still
 runs new commands, so let the old build finish that session before the swap.
+
+## v18.0.0
 
 ### Name the recommended option when blocking a task
 
