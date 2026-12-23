@@ -237,8 +237,10 @@ and replace <reason> with an explanation:
   folder weren't checked, and `--include-ignored` fails.
 - The command also lists changed files that can run commands on your machine, such as commit
   hooks, editor or agent settings, Compose files and the Makefile. With `--include-ignored` it
-  also lists such files that Git ignores, like `.claude/settings.local.json`. Read them before you
-  run anything. This list never changes the exit code.
+  also lists visible Git-ignored files like `.claude/settings.local.json` and checks build and
+  install commands in staged and working files. A changed npm script appears even if the working
+  copy has since changed back. A dependency version bump alone stays quiet. Read these changes
+  before running your tools. This list never changes the exit code.
 
 After a change to the `Makefile`, for example, the scan ends with:
 

@@ -92,7 +92,10 @@ The consumers:
   including the Dockerfile and compose files HEAD's project.yaml names (`forkctl.ProjectInputs`,
   the reader fork review and merge use; never the working tree's copy, which is listed itself),
   under `Review files that run commands`, AFTER its verdict; it never changes the exit code, which
-  stays the secret scan's. `--include-ignored` adds the Git-ignored files the box can see
+  stays the secret scan's. The default uses `Findings` to keep the configured-file list compact.
+  `--include-ignored` uses `Runs` with the effective hook folder. Compare the index and the
+  working copy separately against HEAD, using the scan size limit. A working file restored
+  after staging cannot hide an install script. The scan adds the Git-ignored files the box can see
   (`boxWritableIgnored`: the full walk less commit candidates and shadowed files), which `git
   status` never reports, such as `.claude/settings.local.json`. A file whose bytes (or link
   target) are exactly what this co:op's init writes at that path (`scaffold.Stock`: templates, the hook and gate for every language choice,
@@ -103,6 +106,9 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+
+- 2026-12-23 — Full local scans also explain build and install changes. Default scans retain
+  their previous list and neither list affects the secret scan result.
 
 - 2026-12-23 — The closing summary lists uncommitted edits separately. The per-task list still reads commits alone.
 - 2026-12-23: `told` got the startup files of cargo, rustup, CMake, npm, yarn, pnpm, bun, deno,
