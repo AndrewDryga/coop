@@ -10,6 +10,10 @@ fn limit_row(l: &Limit) -> Div {
     let (color, word) = limit_look(used);
     let detail = l.detail();
     let pace = l.pace();
+    // Money left, as a server's credit is told ("$28.51 left of $75.00"): the amount is the figure,
+    // and what it is out of goes under it.
+    let money = l.money().map(|(left, of)| (format!("{left} left"), format!("of {of}")));
+    let detail = money.as_ref().map_or(detail, |m| m.1.clone());
     div()
         .flex()
         .flex_col()
@@ -22,6 +26,7 @@ fn limit_row(l: &Limit) -> Div {
                 .child(div().flex_1().min_w_0().text_color(theme::body()).clipped(l.label.clone()))
                 .child(
                     num(match used {
+                        _ if money.is_some() => money.as_ref().map(|m| m.0.clone()).unwrap_or_default(),
                         Some(u) => format!("{u:.0}% used"),
                         // An amount left says more than "unknown": it is on the line below.
                         None if !detail.is_empty() => String::new(),
@@ -130,7 +135,9 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, models: Optio
                 .flex_col()
                 .gap(px(theme::SPACE_16))
                 .children(a.limits.iter().enumerate().map(|(i, l)| limit_row(l).id(("limit", i))))
-                .when(a.server.is_some() && a.ok, |d| {
+                // What coop's own history says a server cost. With the server's own figures above
+                // and nothing priced here, a bare "$0" would only contradict them.
+                .when(a.server.is_some() && a.ok && (spent.is_some() || a.limits.is_empty()), |d| {
                     d.child(
                         div()
                             .flex()

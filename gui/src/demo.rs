@@ -974,7 +974,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                     estimate: Some("≈$48/30d".into()),
                     ..Default::default()
                 },
-                Account { name: "openrouter".into(), ok: true, refreshed: Some(SystemTime::now() - Duration::from_secs(40 * 60)), server: Some("openrouter".into()), ..Default::default() },
+                Account { name: "openrouter".into(), ok: true, refreshed: Some(SystemTime::now() - Duration::from_secs(40 * 60)), server: Some("openrouter".into()), limits: vec![Limit { label: "Credit".into(), used: Some(62.), note: "$28.51 left of $75.00".into(), resets: None }, Limit { label: "Key limit, monthly".into(), used: Some(31.), note: "$6.94 left of $10.00".into(), resets: None }], ..Default::default() },
             ],
             subtotal: Some("≈$951/30d".into()),
         },
@@ -1320,6 +1320,10 @@ impl Sim {
             for p in &mut w.providers {
                 for a in &mut p.accounts {
                     for l in &mut a.limits {
+                        // A balance in money keeps the amount its note says.
+                        if l.money().is_some() {
+                            continue;
+                        }
                         if let Some(u) = &mut l.used {
                             *u = (*u + rng.range(0.0, 0.035)).min(100.0);
                         }

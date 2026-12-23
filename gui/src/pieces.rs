@@ -1656,14 +1656,18 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             let left: Vec<_> = a
                                 .limits
                                 .iter()
-                                .filter_map(|l| l.used.filter(|_| l.resets.is_none_or(|at| at > now)).map(|used| (l.label.clone(), used)))
+                                .filter_map(|l| {
+                                    // A limit told in money says the amount left, not a share.
+                                    let says = l.money().map(|(left, _)| format!("{left} left"));
+                                    l.used.filter(|_| l.resets.is_none_or(|at| at > now)).map(|used| (l.label.clone(), used, says))
+                                })
                                 .take(3)
                                 .collect();
                             let row = if left.is_empty() {
                                 row
                             } else {
                                 row.h_auto().py(px(theme::SPACE_6)).flex_wrap().child(
-                                    div().w_full().pt(px(theme::SPACE_4)).flex().flex_col().gap(px(theme::SPACE_4)).children(left.into_iter().map(|(label, used)| {
+                                    div().w_full().pt(px(theme::SPACE_4)).flex().flex_col().gap(px(theme::SPACE_4)).children(left.into_iter().map(|(label, used, says)| {
                                         let (color, _) = limit_look(Some(used));
                                         div()
                                             .flex()
@@ -1673,7 +1677,15 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                             .text_color(theme::muted())
                                             .child(div().w(px(76.)).flex_none().clipped(label))
                                             .child(meter(used / 100.0, color).flex_1())
-                                            .child(div().w(px(52.)).flex_none().flex().justify_end().font_features(tnum()).child(format!("{:.0}% left", (100.0 - used).clamp(0.0, 100.0))))
+                                            .child(
+                                                div()
+                                                    .min_w(px(52.))
+                                                    .flex_none()
+                                                    .flex()
+                                                    .justify_end()
+                                                    .font_features(tnum())
+                                                    .child(says.unwrap_or_else(|| format!("{:.0}% left", (100.0 - used).clamp(0.0, 100.0)))),
+                                            )
                                     })),
                                 )
                             };

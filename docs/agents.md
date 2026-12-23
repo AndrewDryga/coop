@@ -222,6 +222,10 @@ The key is typed at a prompt and saved with the server on your computer. The box
 no access to your computer: a broker outside the box sends only the server's Responses request
 (`POST /v1/responses`, or `POST /api/v1/responses` for OpenRouter), only for the server's models,
 and adds the key itself. A request for another model or another path is refused.
+
+`coop usage` shows what an OpenRouter account has left: the account's credit, and the key's own
+limit when it has one. co:op reads both from OpenRouter on your computer with the saved key. A key
+the account's owner did not make is refused the account's credit and shows only its own limit.
 Other ports and plain HTTP to another computer aren't supported.
 
 A server is never used unless a target names it: no agent's runs switch to it, and a run on it

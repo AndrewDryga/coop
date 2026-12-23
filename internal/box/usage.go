@@ -70,6 +70,13 @@ func AccountQuota(ctx context.Context, cfg *config.Config, provider, account str
 	if need := ProfileSignIn(cfg, provider, account, time.Now()); need != agents.SignedIn {
 		return agents.UsageQuota{}, &agents.SignInError{Need: need, Target: login}
 	}
+	// An OpenRouter account has no provider plan: its limits are the credit it has left there.
+	if quota, ok, err := accountServerCredit(ctx, cfg, ag, account); ok {
+		if errors.Is(err, agents.ErrUsageSignIn) {
+			err = &agents.SignInError{Need: agents.SignInAgain, Target: login, Err: err}
+		}
+		return quota, err
+	}
 	input, err := UsageQuotaAuthority(cfg, provider, account)
 	if err != nil {
 		return agents.UsageQuota{}, errors.New("this credential's sign-in could not be checked")

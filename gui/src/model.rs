@@ -1846,6 +1846,11 @@ pub struct Limit {
 }
 
 impl Limit {
+    /// The amount left and what it is out of, for a limit told in money ("$28.51 left of $75.00").
+    pub fn money(&self) -> Option<(&str, &str)> {
+        self.note.split_once(" left of ").filter(|(left, of)| left.trim_start_matches('-').starts_with('$') && of.starts_with('$'))
+    }
+
     pub fn detail(&self) -> String {
         let Some(at) = self.resets else { return self.note.clone() };
         let reset = match at.duration_since(SystemTime::now()) {
