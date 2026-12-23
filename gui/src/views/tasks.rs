@@ -9162,7 +9162,7 @@ impl Shell {
                 let Some((id, answer)) = name.split_once(' ') else { return false };
                 if self.mode == Mode::Demo {
                     self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
-                    self.say("Answered. The task is back in Todo.", cx);
+                    self.say("Answered: back in Todo", cx);
                 } else if let Some(dir) = self.project_path(&project) {
                     self.run_quiet(dir, task_answer_command(id, answer.trim()), "Answer recorded.".into(), cx);
                 }
@@ -9200,9 +9200,9 @@ impl Shell {
                 };
                 if let Some(thread) = self.project_threads.get(&project).filter(|_| own) {
                     thread.close();
-                    self.say("Stopped this agent. Your next message starts it again.", cx);
+                    self.say("Agent stopped", cx);
                 } else if let Some(dir) = self.project_path(&project) {
-                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), name], "The box is stopped.".into(), cx);
+                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), name], "Box stopped".into(), cx);
                 }
             }
             _ => return false,
@@ -9357,10 +9357,10 @@ impl Shell {
             // A task that asks several things stays open until the last one is answered.
             if left > 0 {
                 self.refresh_open_docs(cx);
-                return self.say(format!("Answered. {left} more to answer in this task."), cx);
+                return self.say(format!("Answered: {left} more to answer"), cx);
             }
             self.next_decision(&(project, id), cx);
-            return self.say("Answered. The task is back in Todo.", cx);
+            return self.say("Answered: back in Todo", cx);
         }
         let Some(dir) = self.project_path(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         let active = {
@@ -10313,7 +10313,7 @@ impl Shell {
     pub fn end_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(t) = self.open_thread() {
             t.close();
-            self.say("The agent is stopped. Your next message starts it again.", cx);
+            self.say("Agent stopped", cx);
         }
     }
 

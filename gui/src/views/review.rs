@@ -3241,7 +3241,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                                 if let Some(t) = &rest {
                                     t.close();
                                 }
-                                this.say("The agent is stopped. Your next message starts it again.", cx);
+                                this.say("Agent stopped", cx);
                             })),
                     )
                 })

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: a short notice no longer covers the message box of a side panel.** It shows beside an open task or approval panel, over the page. One-line notices end without a period, "Agent stopped" and "Box stopped" replace two-sentence ones, and a running command shows "Working…", not its command line.
 - **Desktop: the secret card in chat is as wide as the other cards and does not warn while you type.** A value shorter than 8 characters showed a red line under the field from the first key. The Save button now says why it is off, and the field keeps one placeholder.
 - **A run that Apple's container runtime cannot guard no longer crashes.** Writing a commit message in the desktop app, and the loop's repair of a review's format, crashed coop with a nil pointer on a Mac that uses Apple's container runtime. They now end with an error that says the run cannot use restricted networking there. The commit message draft still does not work with that runtime.
 - **Desktop: an agent's question has a Send button and less to read.** The question card is no longer yellow, shows the text field only when you ask to write another answer, and sends the chosen options with one button. An answered card lists only what you chose. A blocked task's decision is a plain card, and "Use recommendation" is gone where an option is already marked Recommended.

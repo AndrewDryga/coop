@@ -328,7 +328,7 @@ impl Shell {
             return self.say("Simulated: the preview is stopped", cx);
         }
         if console.is_some() {
-            return self.say("Stopped the preview.", cx);
+            return self.say("Preview stopped", cx);
         }
         self.stop_box(project, None, ids, false, cx);
     }

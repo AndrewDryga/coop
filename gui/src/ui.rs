@@ -3712,7 +3712,7 @@ impl Shell {
                 if let Some(thread) = self.fork_threads.get(&(project.to_string(), name)) {
                     thread.close();
                 }
-                self.say("The agent is stopped. Your next message starts it again.", cx)
+                self.say("Agent stopped", cx)
             }
             BoxStop::Talk(task) => {
                 let thread =
@@ -3720,7 +3720,7 @@ impl Shell {
                 if let Some(thread) = thread {
                     thread.close();
                 }
-                self.say("The agent is stopped. Your next message starts it again.", cx)
+                self.say("Agent stopped", cx)
             }
             BoxStop::Loop => {
                 if self.mode == Mode::Demo {
@@ -3889,7 +3889,13 @@ impl Shell {
     }
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let toast = Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None, output: String::new() };
+        // One short line reads as a label, so it ends without a period; two sentences keep theirs.
+        let text: SharedString = text.into();
+        let text = match text.strip_suffix('.') {
+            Some(one) if !one.contains(". ") && !one.ends_with('.') => SharedString::from(one.to_string()),
+            _ => text,
+        };
+        let toast = Toast { text, at: now(), failed: false, fix: None, open: None, report: None, output: String::new() };
         // A failure still on screen is not replaced by a success: the person has not read it
         // yet. The success waits and shows when the failure goes.
         if self.toast.as_ref().is_some_and(|t| t.failed && (self.toast_held || t.lasts().is_none_or(|secs| now() - t.at <= secs))) {
@@ -6495,7 +6501,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let shared = self.live.clone();
-        self.say(format!("Running  {}", shell_line(&argv)), cx);
+        self.say("Working…", cx);
         let closing = (argv.len() == 4 && argv[..3] == ["coop", "tasks", "done"]).then(|| argv[3].clone());
         let doing = crate::diagnostics::command(&argv);
         let at = dir.clone();
@@ -8722,7 +8728,7 @@ impl Shell {
                                         crate::pieces::agent_stop("agent-rest", "Stops this agent. Your next message starts it again.").on_click(
                                             cx.listener(move |this, _, _, cx| {
                                                 rest.close();
-                                                this.say("The agent is stopped. Your next message starts it again.", cx);
+                                                this.say("Agent stopped", cx);
                                             }),
                                         )
                                     });
@@ -13853,6 +13859,9 @@ impl Render for Shell {
                 let shown = if charts::still() { 1.0 } else { eased_open(age / OPEN_QUICK) };
                 let o = if charts::still() { 1.0 } else { shown * fade };
                 let toast_left = if bare { 0. } else { RAIL };
+                // Beside an open side panel, never over it: the panel's message box is at its foot.
+                let panel = (self.page == Page::Tasks && views::tasks::has_detail(self, w)) || (self.page.holds_panels() && views::network::has_side_panel(self, w));
+                let toast_right = if panel && !self.net_modal.get() && f32::from(window.viewport_size().width) - toast_left - PANEL_WIDTH >= 360. { PANEL_WIDTH } else { 0. };
                 let stays = toast.lasts().is_none();
                 // Never over a message box: above an open drawer or console, and under the
                 // drawer's header when it fills the window.
@@ -13865,7 +13874,7 @@ impl Render for Shell {
                     (false, false) => d.bottom(px(16. + dock)),
                 });
                 d.child(
-                    place.mb(px(-theme::SPACE_8 * (1. - shown))).left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
+                    place.mb(px(-theme::SPACE_8 * (1. - shown))).left(px(toast_left)).right(px(toast_right)).px(px(theme::SPACE_24)).flex().justify_center().child(
                         float_card()
                             .id("toast")
                             .track_focus(&self.toast_focus)

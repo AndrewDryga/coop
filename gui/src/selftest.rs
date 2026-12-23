@@ -9504,7 +9504,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let whole = |cx: &mut gpui::AsyncApp| {
         window
             .update(cx, |s, _, _| {
-                let said = [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.as_ref() == "Fetched the full history.");
+                let said = [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.as_ref() == "Fetched the full history");
                 said && s.setup.as_ref().and_then(|setup| setup.plan.as_ref()).is_some_and(|p| !p.history_unreadable)
             })
             .unwrap_or(false)
