@@ -1112,6 +1112,10 @@ reviewAgain:
 			// Coop-Recovery receipt); otherwise a landed Coop-Task commit (a crash after commit before
 			// the folder-move) gets the crash/reopen disambiguation line. Empty prefix → prompt unchanged.
 			iterHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			// Refs, stash entries and unfinished operations as this attempt finds them. A
+			// repository Git cannot read gets no list, and the attempt goes on.
+			gitBefore, _ := forkspace.CaptureGitFacts(repo)
+			noteGitChanges := sync.OnceFunc(func() { printTaskGitChanges(gitBefore.Changes()) })
 			// Keep the first leased attempt's CONTENT fingerprint through every automatic retry.
 			// An explicit controller restart is a new operator inspection boundary.
 			baselineKey := filepath.Join(assigned.Root, assigned.Item.ID)
@@ -1229,6 +1233,7 @@ reviewAgain:
 				// Nothing ran in the box, so its completion window has nothing to audit. The CLI
 				// prints the refusal itself, unless the launch already did.
 				noteTaskStop(assigned, "loop stopped before the agent started: "+attemptCause(attemptSubject(agent, custom), code, runErr))
+				noteGitChanges()
 				return 1, errors.Join(runErr, lease.Release(), windows.Close())
 			}
 			// A normal provider exit with its task still in progress is usually a missed or
@@ -1298,6 +1303,9 @@ reviewAgain:
 					}
 				}
 			}
+			// Once every box of the attempt has ended, and before any check that can stop the run,
+			// so an attempt that failed or was refused lists them too.
+			noteGitChanges()
 			// Stop metadata writes but keep the flock while validating and finalizing this exact task.
 			lease.Quiesce()
 			// Completion integrity is a hard boundary. Fresh work must bind inside this iteration's

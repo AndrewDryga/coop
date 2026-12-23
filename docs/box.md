@@ -205,6 +205,53 @@ These cases are not covered, and plain Git on the host can still run what the bo
 
 co:op's own Git commands are protected from all of them.
 
+### What changed in Git while a box ran
+
+A box shares the checkout's `.git`, so its commits and staged files reach you as it works. It can
+also move a tag, delete a branch, drop a stash or leave a rebase unfinished, and `git diff` shows
+none of that. When a box ends, co:op compares that state with what it recorded at the start and
+lists the differences. It removes and blocks nothing.
+
+```text
+Git state changed while this box ran
+  refs/heads/topic · gone, was 4f0c1d2, old commit exists
+    git update-ref refs/heads/topic 4f0c1d29a7e35b8c6d1f0a2b3c4d5e6f7a8b9c0d
+  refs/tags/v1.2.0 · moved from 91ab3c0 to 7de2f15, old commit exists
+    git update-ref refs/tags/v1.2.0 91ab3c0e5d4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+  stash@{0} · dropped, was c3d9e81, old commit exists
+    git stash store c3d9e81f2a4b6c8d0e1f3a5b7c9d1e3f5a7b9c1d
+  2 remote-tracking refs · gone or rewritten
+  libs/parser/.git · changed · was: gitdir: ../../.git/modules/libs/parser
+  rebase · git rebase --continue runs 2 exec lines · first: exec make install
+    git rebase --abort
+```
+
+A command that puts the earlier state back is on its own line under the row. Names and rebase
+lines in a row are text the box may have written, so only that line is a command.
+
+| Row | Listed when |
+| --- | --- |
+| a tag or another ref | It existed at the start and is gone or points elsewhere. |
+| a branch | It is gone, or its earlier tip is no longer in its history, as after an amend or a reset. New commits on a branch are not listed. |
+| `HEAD` | It was detached at the start and its commit is no longer in the history of what is checked out. |
+| `stash@{n}` | A stash entry from the start is gone. `n` is its number at the start. |
+| remote-tracking refs | Some are gone or rewritten, as after `git fetch --prune` or a force-push upstream. They are one count with no command: the next fetch sets them. |
+| `<path>/.git` | A submodule's `.git` was replaced or names another folder. |
+| `.git/modules/<name>` | A Git folder is new there. |
+| `rebase`, `am`, `merge`, `cherry-pick`, `revert` | The operation is unfinished and was not there at the start, or its state changed. A rebase whose list holds `exec` lines says how many `git rebase --continue` would run, shows the first and has `git rebase --abort` under it. |
+
+A ref that is new is not listed. Remote-tracking refs that only moved forward, as a fetch moves
+them, are a count in a list that has other ref rows, and no list by themselves. After 20 rows of a
+kind the rest are a count. The owner of the change can be the box, another session or you: the
+list says what changed in that time, and not who changed it.
+
+`coop run`, `coop shell`, an agent session and `coop acp` print the list on stderr when the box
+ends. `coop loop` prints it [after each task attempt](loop.md#git-state-a-task-changed). A
+box that cannot write the checkout has no list, and neither has a project whose `.git` is not a
+folder. Submodule paths are compared when the project has a `.gitmodules` file or a `.git/modules`
+folder at the start. Git gets 3 seconds for the reads at the start and 3 at the end. When it
+takes longer there is no list, and the box starts and ends as usual.
+
 For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use [`coop fork <name> <target> --isolated`](forks.md#isolated-write-forks).
 

@@ -115,6 +115,7 @@
 <li class="reference-subsection"><a href="#when-a-task-needs-your-decision">When a task needs your decision</a></li>
 <li class="reference-subsection"><a href="#tasks-that-wait">Tasks that wait</a></li>
 <li class="reference-subsection"><a href="#files-that-run-on-your-computer">Files that run on your computer</a></li>
+<li class="reference-subsection"><a href="#git-state-a-task-changed">Git state a task changed</a></li>
 <li><a href="#exit-codes">Exit codes</a></li>
 <li class="reference-subsection"><a href="#task-locks-and-claims">Task locks and claims</a></li>
 <li class="reference-subsection"><a href="#completion-records">Completion records</a></li>
@@ -474,6 +475,19 @@ completion line with what runs it:</p>
 <p>A run that reaches its final review lists the files of all its commits once more under <code>Runs on this computer</code> in its closing summary. A task or a run that changed no such file prints no list.
 The list covers commits only, not uncommitted files.
 <a href="forks.html#files-that-run-on-your-computer">Files that run on your computer</a> has the whole table.</p>
+<h3 id="git-state-a-task-changed">Git state a task changed</h3>
+<p>After each task attempt the loop lists refs that are gone or rewritten, dropped stash entries,
+changed submodule <code>.git</code> files and an unfinished rebase or merge that the attempt left. A command
+that puts the earlier state back is on the line under its row. New commits on a branch are not
+listed.</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Git state a task changed code example" tabindex="0"><code class="language-text">  Git state changed while this box ran
+    refs/tags/v1.2.0 · moved from 91ab3c0 to 7de2f15, old commit exists
+      git update-ref refs/tags/v1.2.0 91ab3c0e5d4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+</code></pre></div>
+<p>An attempt that changed none of these prints nothing, and one that failed or stopped the run
+prints its list too. The loop&#39;s other boxes, such as a review or a rebase, print their own list
+when they end.
+<a href="box.html#what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</a> explains each row.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">

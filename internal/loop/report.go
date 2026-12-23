@@ -11,6 +11,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/gitdiff"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
@@ -650,6 +651,13 @@ const runsReadLimit = 5 << 20
 // this computer, each with what runs it. No rows, no lines.
 func printTaskRuns(runs []hostsurface.Finding) {
 	noteRuns("  ", runs)
+}
+
+// printTaskGitChanges lists, under a task's attempt, the refs, stash entries, submodule pointers
+// and unfinished Git operations that changed while its box ran. The box shares the project's Git
+// folder, and none of these show in the commits the lists above read.
+func printTaskGitChanges(changes []forkspace.GitChange) {
+	box.NoteGitChanges("  ", changes)
 }
 
 // printRunsOnHost is that list for the whole run, as a section of the closing summary.

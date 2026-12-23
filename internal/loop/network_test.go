@@ -267,6 +267,11 @@ func TestEveryLoopLaunchCarriesTheRunsCapture(t *testing.T) {
 		if spec.OnNetworkReport == nil {
 			t.Errorf("launch %d cannot report what it was refused", i)
 		}
+		// The loop lists changed Git state for the work attempt it compares across. No other box
+		// has a list from the loop, so each prints its own.
+		if work := i == 0; spec.GitChangesByCaller != work {
+			t.Errorf("launch %d: GitChangesByCaller = %v, want %v", i, spec.GitChangesByCaller, work)
+		}
 	}
 }
 

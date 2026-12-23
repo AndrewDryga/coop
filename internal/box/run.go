@@ -205,6 +205,9 @@ type RunSpec struct {
 	Stdout               io.Writer // capture output (doctor); nil means inherit os.Stdout
 	Stderr               io.Writer // capture/discard the container's stderr; nil means inherit os.Stderr
 	ExtraArgs            []string  // extra runtime args for this run (e.g. doctor's probe mount)
+	// GitChangesByCaller leaves the list of Git state that changed while the box ran to a caller
+	// that compares a longer span and prints it in its own report (the loop, under its task).
+	GitChangesByCaller bool `json:"-"`
 	// SessionOutputRoot is the one host-owned writable subtree a read-only remote session mounts
 	// beside its checkout. It is never request data; mount validation exact-allows this
 	// source while protecting the rest of the session daemon's state.
@@ -1025,6 +1028,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if settings != nil {
 			defer settings.close()
 			spec.gitSettingsDir = settings.dir
+		}
+		// The same box can move refs and leave a rebase behind in the project's .git, which stays
+		// writable so commits are shared live. Recorded here and compared once the box is gone; a
+		// repository Git cannot read gets no report, and the launch goes on.
+		if !spec.GitChangesByCaller && !(spec.Batch && spec.Quiet) {
+			if before, _ := forkspace.CaptureGitFacts(spec.Repo); before != nil {
+				defer func() { NoteGitChanges("", before.Changes()) }()
+			}
 		}
 	}
 	companionMounts, companionEnvironment, err := companionRepositoryMounts(

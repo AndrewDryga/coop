@@ -331,6 +331,24 @@ this computer` in its closing summary. A task or a run that changed no such file
 The list covers commits only, not uncommitted files.
 [Files that run on your computer](forks.md#files-that-run-on-your-computer) has the whole table.
 
+### Git state a task changed
+
+After each task attempt the loop lists refs that are gone or rewritten, dropped stash entries,
+changed submodule `.git` files and an unfinished rebase or merge that the attempt left. A command
+that puts the earlier state back is on the line under its row. New commits on a branch are not
+listed.
+
+```text
+  Git state changed while this box ran
+    refs/tags/v1.2.0 · moved from 91ab3c0 to 7de2f15, old commit exists
+      git update-ref refs/tags/v1.2.0 91ab3c0e5d4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
+```
+
+An attempt that changed none of these prints nothing, and one that failed or stopped the run
+prints its list too. The loop's other boxes, such as a review or a rebase, print their own list
+when they end.
+[What changed in Git while a box ran](box.md#what-changed-in-git-while-a-box-ran) explains each row.
+
 ## Exit codes
 
 A cron job or CI can act on the loop's exit code without parsing its output:

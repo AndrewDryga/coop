@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
+sources: [internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go]
 updated: 2026-12-23
 ---
 
@@ -206,6 +206,31 @@ get wrong:
   removing a worktree it made in a task's `tmp/`.
 - Index extensions, `objects/info/alternates`, `HEAD`, refs, `MERGE_*`, `shallow` and
   `sequencer/todo` run nothing (reviewed 2026-12-22).
+- **What stays writable is reported, not protected** (2026-12-23). Refs, the stash, submodule
+  `.git` files and rebase state must stay writable for live commits and staging.
+  `forkspace.CaptureGitFacts` records them before a box starts and `GitFacts.Changes` lists what
+  differs after it ended (internal/forkspace/gitfacts.go): `box.Run` beside `prepareGitSettings`
+  with the same condition, the loop around each work attempt (`RunSpec.GitChangesByCaller`, set
+  only on work-mode boxes, keeps `box.Run` from printing a second list; review, rebase and
+  preflight boxes print their own). Facts that are easy to get wrong: **a FIFO at
+  `.git/refs/heads/x` or `.git/logs/refs/stash` holds `for-each-ref` and `log -g` forever**, so
+  every Git call of a capture or a comparison shares one 3 s context (`gitFactsLimit`) and a
+  stopped comparison prints nothing, since a killed command answers like one that found nothing;
+  the command is printed on its own line and `·` and Unicode spaces are escaped in box-written
+  fields, or a ref or exec line could forge the command field; a branch that moved forward is
+  never listed (its restore command would discard commits); remote-tracking refs are only
+  counted; an unreadable or empty stash log while `refs/stash` exists is skipped (`git log -g`
+  exits 0 with no output for a log that is a folder); refs are read with one
+  `for-each-ref` through the trusted view, and `%(HEAD)` marks the checked-out branch, so no
+  `symbolic-ref` call is needed; a symbolic ref (`origin/HEAD`) is compared by the ref it names,
+  or every fetch would list it; `refs/stash` is compared by its reflog entries, because a new
+  stash moves it; the restore command quotes a ref name a shell would read (`refs/tags/$(id)` is
+  a valid name); files in `.git` are read through `os.Root` with `O_NONBLOCK` and a size limit,
+  since the box can make any of them a link or a FIFO; the index is listed for gitlinks only when
+  `.gitmodules` or `.git/modules` exists, to save a Git process per launch. Measured on this
+  repository (3,000 files, 93 refs): 12 ms at start and 13 ms at end, and about 30 ms each with
+  500 refs and a stash. Tests: `TestGitFacts*`, `TestRunListsGitStateChangedWhileTheBoxRan`,
+  `TestTaskAttemptListsGitStateItsBoxChanged`.
 
 Tests: `TestFilesystemSnapshotProtectsGitMetadata`, `TestFilesystemSnapshotProtectsGitFile`,
 `TestKernelPolicyReservesPathsWithoutPinningThem`, and live `TestFilesystemGitMetadataRuntime`
@@ -1060,6 +1085,10 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — a box's end lists the Git state that changed while it ran and that is left
+  writable: refs gone or moved, dropped stash entries, changed submodule `.git` files, new Git
+  folders under `.git/modules`, and an unfinished operation with its `exec` line count
+  (internal/forkspace/gitfacts.go). It blocks nothing.
 - 2026-12-23 — Codex `http_headers_helper` and `js_repl_node_path` are read for scripts; an
   unparsable `config.toml` prints one note; a package runner's tool by name prints none unless a
   word of the command is a file of the project. Verified and written down, not protected:

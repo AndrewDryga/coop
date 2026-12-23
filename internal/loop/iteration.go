@@ -331,7 +331,10 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 	}
 	code, err = c.runBox(box.RunSpec{
 		Image: img, Repo: repo, Cmd: cmd, Agent: agent, Batch: true, LoopPresentation: !recovery.reuseServices, Quiet: recovery.reuseServices, ForkName: forkName, ForkOwner: c.forkOwner, ForkGeneration: c.forkGeneration, ConsultLead: lead, Peers: attemptPeers, Preset: attemptPreset, RunID: c.runID, AssignedTask: stampedTask, TaskTools: taskTools, FormatCorrection: recovery.formatCorrection, ReuseServices: recovery.reuseServices,
-		ForkWorker: c.forkWorker, ActivityRepo: c.activityRepo, ActivityKind: c.activityKind,
+		// The loop compares across a task's whole work attempt, corrections included, and lists
+		// the changes under the task. Every other box of a run prints its own list.
+		GitChangesByCaller: windowMode == completionWindowWork,
+		ForkWorker:         c.forkWorker, ActivityRepo: c.activityRepo, ActivityKind: c.activityKind,
 		ActivityTask: c.iterationActivityTask(assignedTask), ActivitySource: c.runID, ActivityStage: iterationStage(windowMode),
 		AgentCommand:         agentCommand,
 		SuperviseDescendants: true,
