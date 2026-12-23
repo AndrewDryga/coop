@@ -32,6 +32,11 @@ type nativeTransportFixture struct {
 
 func newNativeTransportFixture(t *testing.T, handler http.Handler, configure ...func(*NativeBrokerOrigin)) *nativeTransportFixture {
 	t.Helper()
+	return newNativeTransportWithFallback(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ordinary") }), handler, configure...)
+}
+
+func newNativeTransportWithFallback(t *testing.T, fallback, handler http.Handler, configure ...func(*NativeBrokerOrigin)) *nativeTransportFixture {
+	t.Helper()
 	f := &nativeTransportFixture{}
 	f.upstream = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.forwarded.Add(1)
@@ -70,7 +75,7 @@ func newNativeTransportFixture(t *testing.T, handler http.Handler, configure ...
 			return NativeAccessSnapshot{}, f.loadErr
 		}
 		return f.snapshot, nil
-	}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ordinary") }))
+	}, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}

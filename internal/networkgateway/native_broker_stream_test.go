@@ -69,7 +69,9 @@ func TestNativeBrokerStreamsSurviveRotationAndCloseOnInvalidation(t *testing.T) 
 		for _, ending := range endings {
 			t.Run(kind+"/"+ending.name, func(t *testing.T) {
 				continueSSE, upstreamClosed := make(chan struct{}), make(chan struct{})
-				f := newNativeTransportFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ordinary := newNativeOrdinaryProxy(t.Context(), &Guard{policy: testPolicy(t), events: NewGuardEvents(nil)})
+				t.Cleanup(ordinary.close)
+				f := newNativeTransportWithFallback(t, ordinary, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/http":
 						_, _ = io.WriteString(w, r.Header.Get("Authorization"))
@@ -182,6 +184,26 @@ func TestNativeBrokerStreamsSurviveRotationAndCloseOnInvalidation(t *testing.T) 
 				if got, err := read(); err != nil || got != "live" {
 					t.Fatalf("initial %s: %q %v", kind, got, err)
 				}
+				// A live provider stream grants no general network access.
+				// The ordinary filtered proxy still decides other destinations.
+				before := f.forwarded.Load()
+				connect := func(host string) int {
+					t.Helper()
+					c := guardClient(t, strings.TrimPrefix(f.proxy.URL, "http://"))
+					defer c.Close()
+					if _, err := fmt.Fprintf(c, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", host, host); err != nil {
+						t.Fatal(err)
+					}
+					r, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Body.Close()
+					return r.StatusCode
+				}
+				if code := connect("unlisted.test"); code != http.StatusForbidden || f.forwarded.Load() != before {
+					t.Fatalf("filtered CONNECT while %s active: status %d, upstream requests %d", kind, code, f.forwarded.Load()-before)
+				}
 				f.change(func(s *NativeAccessSnapshot) { s.Revision++; s.Credential = "private-access-two" })
 				response, body := nativeResponse(t, f.client, f.request(t, "/http"))
 				if response.StatusCode != http.StatusOK || body != "Bearer private-access-two" {
@@ -224,14 +246,10 @@ func TestNativeBrokerStreamsSurviveRotationAndCloseOnInvalidation(t *testing.T) 
 					_ = conn.Close()
 					t.Fatal("revoked epoch resumed native service")
 				}
-				ordinary, err := (&http.Client{Timeout: wait.Deadline}).Get(f.proxy.URL + "/ordinary")
-				if err != nil {
-					t.Fatal(err)
-				}
-				ordinaryBody, err := io.ReadAll(ordinary.Body)
-				_ = ordinary.Body.Close()
-				if err != nil || ordinary.StatusCode != http.StatusOK || string(ordinaryBody) != "ordinary" {
-					t.Fatal("native invalidation disabled ordinary fallback")
+				// The provider lease is gone. The ordinary proxy still admits
+				// CONNECT to an approved destination.
+				if code := connect("api.example.com"); code != http.StatusOK {
+					t.Fatalf("native invalidation disabled approved network access: %d", code)
 				}
 			})
 		}
