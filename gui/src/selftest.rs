@@ -4473,10 +4473,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // Copy the command puts exactly the push that sets it on the clipboard.
     let copied = match &offered {
         Some((remote, branch)) => {
-            let _ = window.update(cx, |s, _, cx| s.copy_upstream_command(remote, branch, cx));
             let want = format!("git push -u origin refs/heads/{branch}:refs/heads/{branch}");
-            let got = cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text());
-            remote == "origin" && got.as_deref() == Some(want.as_str())
+            // The Mac has one clipboard: another run of these tests can clear it between the copy
+            // and the read, so a lost copy is made again.
+            let held = cx.update(|cx| cx.read_from_clipboard());
+            let copied = (0..5).any(|_| {
+                let _ = window.update(cx, |s, _, cx| s.copy_upstream_command(remote, branch, cx));
+                cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text()).as_deref() == Some(want.as_str())
+            });
+            if let Some(held) = held {
+                cx.update(|cx| cx.write_to_clipboard(held));
+            }
+            remote == "origin" && copied
         }
         None => false,
     };
@@ -4947,6 +4955,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a new need's row has an unread dot that opening the row clears, and the need stays",
         unread_first > 0 && dot.is_some_and(|b| b.size.width <= px(10.)) && after < unread_first && still == needs,
     );
+    if after >= unread_first || still != needs {
+        println!("      unread {unread_first} of {needs}, then {after} of {still}; dot {dot:?}");
+    }
     let _ = window.update(cx, |shell, _, cx| {
         shell.unread_after = None;
         shell.go(Page::Overview, cx);
@@ -8640,6 +8651,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         cx.background_executor().timer(Duration::from_millis(800)).await;
         send(cx, vec![]);
         passed = jobs_open(cx);
+        // The page can draw the mark elsewhere meanwhile, so it is looked for again.
+        let mark = drawn_at(any, cx, "github checks mark").await.unwrap_or(mark);
         move_to(cx, mark);
         rested = draw_until(any, cx, "the jobs card after a rest on the mark", |cx| jobs_open(cx)).await;
         if let Some(job) = drawn_at(any, cx, "github job").await.filter(|_| rested) {
@@ -8855,6 +8868,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             println!("      {name}: at {at:?} stays {stays:?} card {card}");
         }
         ok
+    };
+    // The columns move one place back as the hour turns, so a try that crossed it is made again.
+    let hour = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 3600);
+    let bars = |cx: &mut gpui::AsyncApp, name: &'static str| {
+        let began = hour();
+        bars(cx, name) || (hour() != began && bars(cx, name))
     };
     let activity_bars = bars(cx, "activity-bars");
     snap(cx, "activity-bars-key");

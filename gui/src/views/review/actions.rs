@@ -341,7 +341,11 @@ impl Shell {
 
     fn hover_checks_card(&mut self, inside: bool, cx: &mut Context<Self>) {
         self.actions.hover.1 = inside;
-        if !inside {
+        if inside {
+            // The pointer is off the mark now. A mark the page drew elsewhere meanwhile never
+            // says so itself, and the card would then stay open for good.
+            self.actions.hover.0 = false;
+        } else {
             self.leave_checks(cx);
         }
     }
@@ -362,6 +366,8 @@ impl Shell {
     /// Opens the card a rest on the mark asks for, with what is already loaded when it is fresh.
     fn rest_on_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.run_menu = Some(MENU);
+        // A card that closed under the pointer never said the pointer left it.
+        self.actions.hover.1 = false;
         cx.notify();
         if let Some(panel) = self.actions.panel.as_mut().filter(|p| p.target == target && p.reusable()) {
             panel.position = position;

@@ -915,13 +915,13 @@ pub fn focused_tip(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<
 }
 
 /// The bar Left (`by` -1) or Right (1) goes to among `filled`, in order, from the one at `at`.
-/// With none chosen, or one that is no longer filled, Left starts at the last and Right at the
-/// first. The ends stay where they are.
+/// With none chosen Left starts at the last and Right at the first. From one that is no longer
+/// filled, as when the hour turns, it goes to the nearest that way. The ends stay where they are.
 pub fn bar_step(filled: &[usize], at: Option<usize>, by: isize) -> Option<usize> {
     match at.and_then(|at| filled.iter().position(|ix| *ix == at)) {
         Some(ix) => filled.get((ix as isize + by).clamp(0, filled.len() as isize - 1) as usize).copied(),
-        None if by < 0 => filled.last().copied(),
-        None => filled.first().copied(),
+        None if by < 0 => filled.iter().rev().find(|ix| at.is_none_or(|at| **ix < at)).or(filled.first()).copied(),
+        None => filled.iter().find(|ix| at.is_none_or(|at| **ix > at)).or(filled.last()).copied(),
     }
 }
 
@@ -2423,7 +2423,11 @@ mod bar_step_tests {
         assert_eq!(bar_step(&filled, Some(5), 1), Some(9));
         // The ends stay, a bar that emptied starts again, and no bars give none.
         assert_eq!(bar_step(&filled, Some(9), 1), Some(9));
-        assert_eq!(bar_step(&filled, Some(4), 1), Some(2));
+        assert_eq!(bar_step(&filled, Some(4), 1), Some(5));
+        assert_eq!(bar_step(&filled, Some(4), -1), Some(2));
+        // The newest bar moved one place back as the hour turned.
+        assert_eq!(bar_step(&filled, Some(10), 1), Some(9));
+        assert_eq!(bar_step(&filled, Some(1), -1), Some(2));
         assert_eq!(bar_step(&[], None, 1), None);
     }
 }
