@@ -433,7 +433,7 @@ func TestProviderScriptedLoopProcess(t *testing.T) {
 		}
 		target := "codex:loop-model/high@work"
 		between := "codex:between-model/high@work"
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, nil, nil, 3)
 		loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 		loopProcessGit(t, suite, "commit", "-qm", "fixture loop review config")
 		attempts := []loopProcessAttempt{

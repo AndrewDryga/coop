@@ -428,6 +428,9 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
+		if recordedShellSnapshots(mount) {
+			continue
+		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
 		if mount.Target == "<container>"+box.GitSettingsPath && !mount.ReadOnly && strings.HasPrefix(mount.Source, "<root>/home/.local/state/coop/git-settings/") {
 			continue
@@ -451,6 +454,11 @@ func processCacheVolume(name string) string {
 		return name
 	}
 	return fmt.Sprintf("%s-%d-%d", name, os.Getuid(), os.Getgid())
+}
+
+func recordedShellSnapshots(m processMount) bool {
+	return m.Target == "<container>/home/node/.codex/shell_snapshots" && !m.ReadOnly &&
+		recordedGeneratedMountPath(m.Source) && strings.HasPrefix(filepath.Base(m.Source), "coop-shell-codex-")
 }
 
 func recordedGeneratedMountPath(path string) bool {

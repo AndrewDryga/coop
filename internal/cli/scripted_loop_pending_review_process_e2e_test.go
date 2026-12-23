@@ -28,7 +28,7 @@ func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
@@ -52,7 +52,7 @@ func TestProviderScriptedLoopPendingReviewResumeProcess(t *testing.T) {
 	freshID := "fresh-after-pending-review"
 	seedLoopProcessTask(t, suite.layout.Repo, freshID)
 	currentSignoff := loopRecoveryTarget("claude", "current-signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{currentSignoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{currentSignoff}, nil, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{
@@ -106,7 +106,7 @@ func TestProviderScriptedLoopPendingReviewOnlySettlesAndStops(t *testing.T) {
 	seedLoopProcessTask(t, suite.layout.Repo, queuedID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
@@ -192,7 +192,7 @@ func TestProviderScriptedLoopPendingReviewSurvivesCtrlCAndSigning(t *testing.T) 
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	base := loopProcessGit(t, suite, "rev-parse", "HEAD")
 	suite.reset(t, loopRecoveryScenario(taskID, []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete-gated"}}))
 	process, err := procharness.Start(terminalLoopCommand(t, loopReviewCommand(suite, work)))
@@ -247,7 +247,7 @@ func TestProviderScriptedLoopPendingReviewSurvivesCtrlCAndSigning(t *testing.T) 
 	}
 
 	// Today's loop.yaml adds a final check; the resumed review keeps the settings it started with.
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{loopRecoveryTarget("claude", "verify-model", "work")}, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{loopRecoveryTarget("claude", "verify-model", "work")}, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{Target: signoff, Stage: "signoff", Result: "pass"}}},
@@ -279,7 +279,7 @@ func TestProviderScriptedLoopPendingReviewRejectsAForgedSubjectCommit(t *testing
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	// Both attempts use one provider; the subject's empty decision commit leaves the fixture's change
 	// file to the forger.
 	attempts := []loopProcessAttempt{
@@ -327,7 +327,7 @@ func TestProviderScriptedLoopPendingReviewRejectsAForgerThatFailsFirst(t *testin
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	attempts := []loopProcessAttempt{
 		{TaskID: subjectID, Target: work, Stage: "work", Result: "decision-complete"},
 		{TaskID: taskID, Target: work, Stage: "work", Result: "forged-archive-binding-ordinary"},
@@ -372,7 +372,7 @@ func TestProviderScriptedLoopPendingReviewTakesAHostCompletionFromBeforeTheRun(t
 		}
 		loopProcessGit(t, suite, "add", "host.txt")
 		loopProcessGit(t, suite, "commit", "-q", "-m", "outside agent work", "-m", "Coop-Task: "+hostID)
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		return hostID
 	}
 	hostDone := func(t *testing.T, hostID string) {
@@ -478,7 +478,7 @@ func TestProviderScriptedLoopPendingReviewReviewsAChangedAcceptedCommitAgain(t *
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 	attempts := []loopProcessAttempt{
 		{Target: work, Stage: "work", Result: "complete"},
 		{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -537,7 +537,7 @@ func TestProviderScriptedLoopPendingVerificationSurvivesProcessDeath(t *testing.
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{
@@ -591,7 +591,7 @@ func TestProviderScriptedLoopPendingSignoffResumesTheStartedRound(t *testing.T) 
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{
@@ -659,7 +659,7 @@ func TestProviderScriptedLoopExplicitPendingReviewImport(t *testing.T) {
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{
@@ -714,7 +714,7 @@ func TestProviderScriptedLoopPendingReviewParkedAtTheCapLeavesTheQueueRunning(t 
 	seedLoopProcessTask(t, suite.layout.Repo, queuedID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 1)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 1)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: parkedID, Attempts: []loopProcessAttempt{{TaskID: parkedID, Target: work, Stage: "work", Result: "complete"}}},
@@ -822,7 +822,7 @@ func TestProviderScriptedLoopPendingReviewSettlesAfterALaterTaskClosedWithSevera
 	seedLoopProcessTask(t, suite.layout.Repo, earlierID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: earlierID, Attempts: []loopProcessAttempt{{TaskID: earlierID, Target: work, Stage: "work", Result: "complete"}}},
@@ -929,7 +929,7 @@ func TestProviderScriptedLoopPendingReviewDropsASubjectThatLeftTheArchive(t *tes
 	seedLoopProcessTask(t, suite.layout.Repo, leftID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	// The kept task needs no source change, so only the leaving task writes the fixture's file, and
 	// its bound commit stays HEAD for the informed resume below.
 	suite.reset(t, loopProcessScenario{
@@ -1006,7 +1006,7 @@ func TestProviderScriptedLoopPendingReviewKeepsItsResultWhenATaskIsMovedOutside(
 	seedLoopProcessTask(t, suite.layout.Repo, movedID)
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{{TaskID: taskID, Target: work, Stage: "work", Result: "complete"}}},

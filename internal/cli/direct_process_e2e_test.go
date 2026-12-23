@@ -309,6 +309,37 @@ func newDirectProcessSuite(t *testing.T) *directProcessSuite {
 	return &directProcessSuite{layout: layout, coopBin: coopBin, env: env, scenarioPath: scenarioPath, providers: providers, allCredKeys: allCredKeys, repoHead: strings.TrimSpace(string(headOut))}
 }
 
+// Approve only the account pins the fixture just selected, through the same review
+// and digest as desktop. A process scenario must never silently grant other access.
+func (s *directProcessSuite) approveFixtureAccounts(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), wait.Deadline)
+	defer cancel()
+	approve := func(args ...string) string {
+		t.Helper()
+		res := procharness.Run(ctx, procharness.Command{
+			Path: s.coopBin, Args: append([]string{"approve"}, args...), Dir: s.layout.Repo, Env: s.env,
+			MaxOutput: 1 << 20, KillGrace: 500 * time.Millisecond,
+		})
+		if res.Err != nil || res.ExitCode != 0 {
+			t.Fatalf("review fixture accounts: %v (exit %d) %s %s", res.Err, res.ExitCode, res.Stdout, res.Stderr)
+		}
+		return res.Stdout
+	}
+	var review approveReviewJSON
+	if err := json.Unmarshal([]byte(approve("--json")), &review); err != nil {
+		t.Fatal(err)
+	}
+	if review.Accounts == nil {
+		return
+	}
+	if review.Approve != nil || review.PrivateFolders != nil || review.MCP != nil || review.ServiceRules != nil ||
+		len(review.Uses) > 0 || len(review.FileAccess) > 0 {
+		t.Fatal("project account fixture has unrelated pending approvals")
+	}
+	approve("--yes", "--digest", review.Digest, "--use-accounts")
+}
+
 func (s *directProcessSuite) run(t *testing.T, args []string, scenario any) (procharness.Result, []*processTrace) {
 	t.Helper()
 	return s.runWith(t, args, scenario, false)

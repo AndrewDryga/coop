@@ -1547,6 +1547,8 @@ func (codexAgent) BoxEnv(homeInBox string) []string {
 	return []string{"CODEX_SQLITE_HOME=" + homeInBox + "/.codex-state"}
 }
 
+func (codexAgent) ShellSnapshotDir() string { return "shell_snapshots" }
+
 func (codexAgent) HomeFallbacks() []HomeFallback { return nil }
 
 // Provider-specific decoding stays here; capture and safe append share transport mechanics.

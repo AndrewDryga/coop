@@ -66,6 +66,30 @@ func PrepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 	}, refresh)
 }
 
+// A nested bind must cover the intended folder in the provider home. Never follow
+// a redirect or replace user data to make room for it.
+func checkSnapshotFolder(cfg *config.Config, name, leaf string) error {
+	if !filepath.IsLocal(leaf) || leaf == "." || filepath.Base(leaf) != leaf {
+		return fmt.Errorf("invalid shell snapshot folder for %s", name)
+	}
+	home, err := cfg.NativeHome(name)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(home, leaf)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect shell snapshots for %s: %w", name, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s needs a directory for shell snapshots. Move the file or link at %s aside and retry", name, dir)
+	}
+	return nil
+}
+
 // setAsideUnpublishedHome moves a home whose setup never published to a unique name beside it. A
 // home that anything used (its auth custody, or an imports folder this build never writes) is refused
 // instead, and left as it is.

@@ -116,7 +116,7 @@ func TestProviderScriptedLoopCompletionRepair(t *testing.T) {
 				}
 			case "parks and continues":
 				seedLoopProcessTask(t, suite.layout.Repo, nextID)
-				writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{target}, nil, 1)
+				writeLoopReviewConfig(t, suite, nil, []string{target}, nil, 1)
 				loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 				loopProcessGit(t, suite, "commit", "-m", "fixture review configuration")
 				maxTasks = "2"

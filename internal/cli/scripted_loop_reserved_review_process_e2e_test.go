@@ -47,7 +47,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 			if tc.betweenReopen {
 				betweenTargets = []string{between}
 			}
-			writeLoopReviewConfig(t, suite.layout.Repo, betweenTargets, []string{signoff}, []string{verify}, 3)
+			writeLoopReviewConfig(t, suite, betweenTargets, []string{signoff}, []string{verify}, 3)
 			attempts := []loopProcessAttempt{
 				{TaskID: taskID, Target: work, Stage: "work", Result: "complete"},
 				{TaskID: taskID, Target: signoff, Stage: "signoff", Result: "reopen"},
@@ -118,7 +118,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 		filesBefore := leaseScriptedReservedTask(t, suite, reservedID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		suite.reset(t, loopProcessScenario{
 			Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 			Loop: loopProcessPlan{TaskID: reservedID},
@@ -149,7 +149,7 @@ func TestProviderScriptedLoopReservedReviewProcess(t *testing.T) {
 
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{TaskID: taskID, Target: work, Stage: "work", Result: "complete"},
 			{TaskID: taskID, Target: signoff, Stage: "signoff", Result: "authentication"},

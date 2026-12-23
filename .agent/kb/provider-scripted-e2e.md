@@ -3,7 +3,7 @@ name: provider-scripted-e2e
 description: Drive the external co:op CLI through strict runtime/provider fixtures without ambient state
 subsystem: testing
 sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_interleave_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 `make provider-scripted-e2e` builds fresh co:op and fixture executables inside a disposable root,
@@ -14,6 +14,14 @@ proves marked-default and explicit
 account selection, configured and inline model/effort precedence, exact adapter argv/env, forwarded
 arguments, credential stripping, output passthrough, fail-fast validation, nonzero exit propagation,
 and ready-synchronized cancellation (`internal/cli/direct_process_e2e_test.go`).
+
+The loop configuration, review parts and recovery preset writers call
+`approveFixtureAccounts` after writing their named account selections. That helper
+previews the disposable project's review through `coop approve --json`, refuses a
+combined grant and passes the reviewed digest with `--use-accounts`. Keep the
+generic scenario reset free of approvals so refusal cases remain testable.
+The fixture also checks for one empty, writable, run-owned shell snapshot folder
+per Codex home, including peer launches.
 
 **An interactive launch runs on a terminal.** co:op refuses an agent's interactive session (`coop
 <agent>`, a preset, `coop fork <name> <agent>`) when its input is not a terminal, so those runs use
@@ -195,6 +203,8 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 `internal/cli/scripted_process_e2e_test.go`).
 
 ## Changelog
+
+- 2026-12-23 — checked per-launch Codex shell snapshots and explicit project account approval.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which names its own conversations: like Codex, its
   ID is recorded after the run (`antigravityAgent.PresetSessionID` is false).
 - 2026-11-30 — interactive launches run on a pseudo-terminal (`suite.session`) since co:op refuses

@@ -55,6 +55,7 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 	}
 	target := filepath.Join(cfg.HomeInBox, agents.HomeDir(name))
 	roles := filepath.Join(home, strings.TrimPrefix(support.HomeDir, agents.HomeDir(name)+"/"))
+	var lastSnapshots string
 	for _, marker := range []string{"firstlaunch", "nextlaunch"} {
 		write(cfg.Instructions(), "Instruction "+marker)
 		write(cfg.MCPFile, fmt.Sprintf(`{"mcpServers":{"%s":{"command":"true"}}}`, marker))
@@ -106,6 +107,27 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 			roleDir == "" || !strings.Contains(string(args), roleDir+":"+cfg.HomeInBox+"/"+support.HomeDir+":ro") {
 			t.Fatalf("%s: expected selected home and read-only role folder", marker)
 		}
+		var snapshots string
+		for _, arg := range strings.Fields(string(args)) {
+			if dir, found := strings.CutSuffix(arg, ":"+target+"/shell_snapshots"); found {
+				if snapshots != "" || !strings.HasPrefix(filepath.Base(dir), "coop-shell-codex-") {
+					t.Fatalf("unexpected snapshot mount %q", arg)
+				}
+				snapshots = dir
+			}
+		}
+		if (snapshots != "") != (name == "codex") {
+			t.Fatalf("incorrect snapshot selection for %s: %q", name, snapshots)
+		}
+		if snapshots != "" {
+			if snapshots == lastSnapshots {
+				t.Fatal("reused previous launch's shell snapshots")
+			}
+			if _, err := os.Lstat(snapshots); !os.IsNotExist(err) {
+				t.Fatalf("snapshot folder remains after launch: %v", err)
+			}
+			lastSnapshots = snapshots
+		}
 		mcpTarget := cfg.MCPInBox
 		if native, ok := ag.(agents.NativeMCPFiler); ok {
 			mcpTarget = filepath.Join(target, native.NativeMCPFile())
@@ -140,5 +162,31 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 	}
 	if session, err := os.ReadFile(filepath.Join(home, "session-fixture")); err != nil || string(session) != "keep history" {
 		t.Errorf("existing session data lost: %v", err)
+	}
+}
+
+func TestSnapshotFolderRequiresADirectory(t *testing.T) {
+	for _, link := range []bool{true, false} {
+		t.Run(fmt.Sprintf("link=%t", link), func(t *testing.T) {
+			home := t.TempDir()
+			cfg := (&config.Config{}).WithNativeHomes(map[string]string{"codex": home})
+			dir := filepath.Join(home, "shell_snapshots")
+			file := dir
+			if link {
+				file = filepath.Join(t.TempDir(), "other")
+				if err := os.Symlink(file, dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(file, []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := checkSnapshotFolder(cfg, "codex", "shell_snapshots"); err == nil || !strings.Contains(err.Error(), dir) {
+				t.Fatalf("expected recovery instructions, got %v", err)
+			}
+			if data, err := os.ReadFile(dir); err != nil || string(data) != "saved" {
+				t.Fatalf("original data changed: %v", err)
+			}
+		})
 	}
 }

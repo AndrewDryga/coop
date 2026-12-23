@@ -485,7 +485,7 @@ func TestProviderScriptedForkLoopMergeProcess(t *testing.T) {
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	model, effort, account := "fork-loop-model", "high", "work"
 	target := forkProcessTarget(provider, model, effort, account)
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{target}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{target}, nil, 3)
 	loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 	loopProcessGit(t, suite, "commit", "-qm", "fixture loop review config")
 	attempts := []loopProcessAttempt{
@@ -597,7 +597,7 @@ func TestProviderScriptedForkLoopReworksFailedCandidateHandoffBeforeMerge(t *tes
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	model, effort, account := "candidate-rework-model", "high", "work"
 	target := forkProcessTarget(provider, model, effort, account)
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{target}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{target}, nil, 3)
 	loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 	loopProcessGit(t, suite, "commit", "-qm", "fixture loop review config")
 	attempts := []loopProcessAttempt{
@@ -676,7 +676,7 @@ func TestProviderScriptedForkCandidateReviewResumesExactFrozenRound(t *testing.T
 	seedLoopProcessTask(t, suite.layout.Repo, taskID)
 	model, effort, account := "candidate-review-model", "high", "work"
 	target := forkProcessTarget(provider, model, effort, account)
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{target}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{target}, nil, 3)
 	loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 	loopProcessGit(t, suite, "commit", "-qm", "fixture loop review config")
 	firstAttempts := []loopProcessAttempt{

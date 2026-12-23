@@ -756,9 +756,13 @@ on the host. Under the same protection, the box reads these files and cannot cha
 </tr>
 </tbody>
 </table></div></div>
-<p>The rest of <code>.codex</code> stays writable: <code>.codex/skills</code>, also when it is a link to <code>.agent/skills</code>,
-<code>.codex/agents</code> and every other file. Codex in the box keeps its own settings in the box&#39;s home
-folder, not in the checkout, so it works as before.</p>
+<p>The other project files stay writable, including <code>.codex/agents</code> and <code>.codex/skills</code> (even when
+it links to <code>.agent/skills</code>).</p>
+<p>In the box&#39;s home, Codex gets a fresh, writable <code>~/.codex/shell_snapshots</code> folder each time
+a box starts. It can save and reuse shell state while that box runs. Reopening a conversation
+in a new box keeps the conversation and starts with fresh shell state. co:op leaves snapshots
+from earlier versions on disk and hides them from the new box. If a file or symbolic link
+occupies that folder&#39;s place, co:op asks you to move it aside before starting Codex.</p>
 <p><code>.codex/rules/</code> holds the <code>*.rules</code> files that let Codex run a command without asking you.
 <code>.codex/hooks/</code> is where a project keeps its hook scripts. Codex runs a file from it only when a
 hook names the file.</p>

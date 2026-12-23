@@ -466,9 +466,14 @@ on the host. Under the same protection, the box reads these files and cannot cha
 | each script in the project that a hook, an MCP server or `notify` in those two files names | read-only, and cannot be created when it does not exist |
 | the `.codex` folder itself | cannot be renamed or replaced. When it does not exist the box can make it, as a folder only |
 
-The rest of `.codex` stays writable: `.codex/skills`, also when it is a link to `.agent/skills`,
-`.codex/agents` and every other file. Codex in the box keeps its own settings in the box's home
-folder, not in the checkout, so it works as before.
+The other project files stay writable, including `.codex/agents` and `.codex/skills` (even when
+it links to `.agent/skills`).
+
+In the box's home, Codex gets a fresh, writable `~/.codex/shell_snapshots` folder each time
+a box starts. It can save and reuse shell state while that box runs. Reopening a conversation
+in a new box keeps the conversation and starts with fresh shell state. co:op leaves snapshots
+from earlier versions on disk and hides them from the new box. If a file or symbolic link
+occupies that folder's place, co:op asks you to move it aside before starting Codex.
 
 `.codex/rules/` holds the `*.rules` files that let Codex run a command without asking you.
 `.codex/hooks/` is where a project keeps its hook scripts. Codex runs a file from it only when a

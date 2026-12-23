@@ -29,7 +29,7 @@ func TestProviderScriptedReviewHandoffTelemetry(t *testing.T) {
 				if stage == "verify" {
 					verify = []string{reviewer}
 				}
-				writeLoopReviewConfig(t, suite.layout.Repo, between, []string{reviewer}, verify, 3)
+				writeLoopReviewConfig(t, suite, between, []string{reviewer}, verify, 3)
 				loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 				loopProcessGit(t, suite, "commit", "-q", "-m", "fixture: configure review telemetry")
 				attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete"}}

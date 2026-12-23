@@ -49,7 +49,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("codex", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen-codex-footer"},
@@ -81,7 +81,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "background-drained-review"},
@@ -125,7 +125,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -164,7 +164,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -199,7 +199,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -245,7 +245,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "pass-codex-split-footer-echo"},
@@ -279,7 +279,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "malformed-review"},
@@ -345,7 +345,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "malformed-review"},
@@ -378,7 +378,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "pass"},
@@ -444,7 +444,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		configPath := filepath.Join(suite.layout.Repo, ".agent", "loop.yaml")
 		startupConfig, err := os.ReadFile(configPath)
 		if err != nil {
@@ -515,7 +515,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "complete-extra"},
@@ -553,7 +553,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTaskIn(t, suite.layout.Repo, stateBlocked, hostID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		// Round 1 PASSES its subject and reopens nothing — without the forced round, this is
 		// exactly where the loop would exit past the foreign completion. Round 2 must run with
 		// the host completion as its ONLY subject (the fixture rejects a prompt that omits it,
@@ -599,7 +599,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		// The foreign completion lands during the FINAL verify window. The loop must return to
 		// signoff, review that exact task, and then verify again before it may exit.
 		attempts := []loopProcessAttempt{
@@ -638,7 +638,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -679,7 +679,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		limited := loopRecoveryTarget("codex", "limited-review", "work")
 		fallback := loopRecoveryTarget("antigravity", "fallback-review", "work")
 		signoff := loopRecoveryTarget("grok", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{limited, fallback}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{limited, fallback}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: limited, Stage: "between", Result: "rate-limit"},
@@ -709,7 +709,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen"},
@@ -766,7 +766,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		t.Cleanup(restore)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		next := filepath.Join(suite.layout.Repo, tasksRoot, stateTodo, nextID)
 
 		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete-unlisted-range"}}
@@ -828,7 +828,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTaskIn(t, suite.layout.Repo, stateBlocked, descendantID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, nil, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen-gated"},
@@ -895,7 +895,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		blockAttempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen-gated"},
@@ -1021,7 +1021,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		}
 
 		work := loopRecoveryTarget("claude", "work-model", "personal")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, nil, nil, 3)
 		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "verify-only-after-block"}}
 		suite.reset(t, loopRecoveryScenario(taskID, attempts))
 		result := runLoopReview(t, suite, work, scriptedLoopBudget(t, suite))
@@ -1067,7 +1067,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTaskIn(t, suite.layout.Repo, stateBlocked, descendantID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, nil, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen-gated"},
@@ -1123,7 +1123,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen"},
@@ -1180,7 +1180,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen-injection"},
@@ -1203,7 +1203,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		configPath := filepath.Join(suite.layout.Repo, ".agent", "loop.yaml")
 		config, err := os.ReadFile(configPath)
 		if err != nil {
@@ -1251,7 +1251,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, nil, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: between, Stage: "between", Result: "reopen"},
@@ -1332,7 +1332,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("codex", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "reopen"},
@@ -1370,7 +1370,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -1403,7 +1403,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
 		verify := loopRecoveryTarget("grok", "verify-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, []string{verify}, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, []string{verify}, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "pass"},
@@ -1437,7 +1437,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "reopen-authentication"},
@@ -1469,7 +1469,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		dead := loopRecoveryTarget("codex", "signoff-model", "personal")
 		healthy := loopRecoveryTarget("codex", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{dead, healthy}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{dead, healthy}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: dead, Stage: "signoff", Result: "authentication"},
@@ -1501,7 +1501,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, nil, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete-gated"},
 			{Target: between, Stage: "between", Result: "reopen-wait"},
@@ -1544,7 +1544,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		signoff := loopRecoveryTarget("codex", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete"}}
 		for range 6 {
 			attempts = append(attempts, loopProcessAttempt{Target: signoff, Stage: "signoff", Result: "output-limit"})
@@ -1570,7 +1570,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete-gated"},
 			{Target: between, Stage: "between", Result: "pass"},
@@ -1611,7 +1611,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		seedLoopProcessTask(t, suite.layout.Repo, nextID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
 		attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete-gated"}}
 		suite.reset(t, loopRecoveryScenario(taskID, attempts))
 		process, err := procharness.Start(loopReviewCommand(suite, work))
@@ -1654,7 +1654,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("claude", "work-model", "personal")
 		between := loopRecoveryTarget("codex", "between-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{between}, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{between}, []string{loopRecoveryTarget("antigravity", "must-not-run", "work")}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete-gated"},
 			{Target: between, Stage: "between", Result: "rate-limit"},
@@ -1710,8 +1710,9 @@ func awaitLoopTraceEventCount(t *testing.T, path, source, event string, want int
 	t.Fatalf("timed out after %s waiting for %d %s/%s trace events", wait.Deadline, want, source, event)
 }
 
-func writeLoopReviewConfig(t *testing.T, repo string, between, signoff, verify []string, rounds int) {
+func writeLoopReviewConfig(t *testing.T, suite *directProcessSuite, between, signoff, verify []string, rounds int) {
 	t.Helper()
+	repo := suite.layout.Repo
 	var body strings.Builder
 	body.WriteString("preflight:\n  enabled: false\n")
 	if len(between) > 0 {
@@ -1740,6 +1741,7 @@ func writeLoopReviewConfig(t *testing.T, repo string, between, signoff, verify [
 	if err := os.WriteFile(filepath.Join(repo, ".agent", "loop.yaml"), []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	suite.approveFixtureAccounts(t)
 }
 
 func runLoopReview(t *testing.T, suite *directProcessSuite, target string, timeout time.Duration) procharness.Result {
@@ -1987,6 +1989,8 @@ func assertLoopReviewMounts(t *testing.T, layout procharness.Layout, provider, a
 			if mount.ReadOnly || (mount.Source != processCacheVolume("coop-cache-<project>")) {
 				t.Errorf("invalid review named mount %#v", mount)
 			}
+		case recordedShellSnapshots(mount):
+			continue
 		case !mount.ReadOnly:
 			t.Errorf("unexpected writable review mount %#v", mount)
 		case !recordedGeneratedMountPath(mount.Source):

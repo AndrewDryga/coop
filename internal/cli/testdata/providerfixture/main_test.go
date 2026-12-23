@@ -148,8 +148,12 @@ func TestNativeHomeMountKeepsRepositoryIdentityBehindReviewDecoy(t *testing.T) {
 		return home
 	}
 	home, foreign := homeFor(repo), homeFor(other)
+	snapshots := filepath.Join(root, "xdg", "state", "coop", "runfiles", "coop-run-test", "coop-shell-codex-test")
+	if err := os.MkdirAll(snapshots, 0700); err != nil {
+		t.Fatal(err)
+	}
 	args := func(source, access, native string) []string {
-		return []string{"run", "-v", source + ":" + repo + access, "-v", native + ":/home/node/.codex", "-w", repo, "fixture-image", "codex", "exec"}
+		return []string{"run", "-v", source + ":" + repo + access, "-v", native + ":/home/node/.codex", "-v", snapshots + ":/home/node/.codex/shell_snapshots", "-w", repo, "fixture-image", "codex", "exec"}
 	}
 	for _, source := range []string{repo, decoy} {
 		if _, err := parseRuntime(root, "fixture-image", args(source, ":ro", home), "codex"); err != nil {

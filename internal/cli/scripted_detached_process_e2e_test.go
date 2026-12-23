@@ -218,7 +218,7 @@ func TestProviderScriptedDetachedPresetLifecycle(t *testing.T) {
 		}
 		attempts = append(attempts, loopProcessAttempt{Target: target, Stage: "work", Result: result})
 	}
-	writeLoopRecoveryPreset(t, suite.layout.Repo, "rotation-all", targets)
+	writeLoopRecoveryPreset(t, suite, "rotation-all", targets)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: suite.providers[0], ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: taskID, Attempts: attempts},

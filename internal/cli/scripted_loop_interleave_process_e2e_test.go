@@ -40,7 +40,7 @@ func TestProviderScriptedLoopInterleavedQueueStaysMovable(t *testing.T) {
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	during := loopRecoveryTarget("antigravity", "during-model", "work")
 	crash := loopRecoveryTarget("codex", "crash-model", "work")
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+	writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 	in := func(state, id string) bool { return pathExists(filepath.Join(suite.layout.Repo, tasksRoot, state, id)) }
 	commitsFor := func(id string) (n int) {
 		for _, line := range strings.Split(loopProcessGit(t, suite, "log", "--format=%(trailers:key=Coop-Task,valueonly)"), "\n") {

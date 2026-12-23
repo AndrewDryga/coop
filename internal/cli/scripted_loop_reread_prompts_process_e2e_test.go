@@ -27,7 +27,7 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingReviewWhosePromptsDoNotFit
 	last := ids[len(ids)-1]
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 125<<10, "", 0, 3)
+	writeReviewPartsConfig(t, suite, signoff, 125<<10, "", 0, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -55,7 +55,7 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingReviewWhosePromptsDoNotFit
 	tooLong(failed.Stdout + failed.Stderr)
 
 	// A shorter signoff.prompt in .agent/loop.yaml: the pending review keeps the stored one.
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, reviewPartsSignoffPad, "", 0, 3)
+	writeReviewPartsConfig(t, suite, signoff, reviewPartsSignoffPad, "", 0, 3)
 	again := runReviewParts(t, suite, loopReviewCommand(suite, work))
 	if again.Err != nil || again.ExitCode != 1 {
 		t.Fatalf("resumed review = exit %d err %v\nstdout:\n%s\nstderr:\n%s", again.ExitCode, again.Err, again.Stdout, again.Stderr)
@@ -101,7 +101,7 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingVerificationWhosePromptDoe
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, 125<<10, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, 125<<10, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -130,14 +130,14 @@ func TestProviderScriptedLoopRereadPromptsRunsAPendingVerificationWhosePromptDoe
 	unverified("verification on a prompt too long", runReviewParts(t, suite, reviewPartsCommand(suite, work, ids)))
 
 	// verify.prompt is required: none in loop.yaml leaves the stored one, and the work unverified.
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, "", 0, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, "", 0, 3)
 	reread := loopReviewCommand(suite, work)
 	reread.Args = append(reread.Args, rereadPromptsOption)
 	unverified("verification with no verify.prompt to reread", runReviewParts(t, suite, terminalLoopCommand(t, reread)))
 
 	// The first part passes on loop.yaml's prompt and the second fails: the tasks left pending keep
 	// the stored prompt.
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, reviewPartsVerifyPad, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, reviewPartsVerifyPad, 3)
 	note := "The final verification uses verify.prompt from .agent/loop.yaml"
 	stopped := runReviewParts(t, suite, terminalLoopCommand(t, reread))
 	if output := stopped.Stdout + stopped.Stderr; stopped.Err != nil || stopped.ExitCode != 1 || !strings.Contains(output, note) ||

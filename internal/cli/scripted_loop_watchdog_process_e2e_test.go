@@ -167,7 +167,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 			loopRecoveryTarget("claude", "silent-model", "work"),
 			loopRecoveryTarget("codex", "rescue-model", "work"),
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "watchdog-start", targets)
+		writeLoopRecoveryPreset(t, suite, "watchdog-start", targets)
 		attempts := []loopProcessAttempt{
 			{Target: targets[0], Stage: "work", Result: "wait"},
 			{Target: targets[1], Stage: "work", Result: "complete"},
@@ -211,7 +211,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 				loopRecoveryTarget(silent.quiet, "silent-model", "work"),
 				loopRecoveryTarget(silent.rescue, "rescue-model", "work"),
 			}
-			writeLoopRecoveryPreset(t, suite.layout.Repo, "watchdog-start-"+silent.quiet, targets)
+			writeLoopRecoveryPreset(t, suite, "watchdog-start-"+silent.quiet, targets)
 			attempts := []loopProcessAttempt{
 				{Target: targets[0], Stage: "work", Result: "wait"},
 				{Target: targets[1], Stage: "work", Result: "complete"},
@@ -247,7 +247,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 			loopRecoveryTarget("claude", "held-setup-model", "work"),
 			loopRecoveryTarget("codex", "rescue-model", "work"),
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "watchdog-setup", targets)
+		writeLoopRecoveryPreset(t, suite, "watchdog-setup", targets)
 		attempts := []loopProcessAttempt{
 			{Target: targets[0], Stage: "work", Result: "wait"},
 			{Target: targets[1], Stage: "work", Result: "complete"},
@@ -708,7 +708,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("codex", "work-model", "work")
 		signoff := loopRecoveryTarget("antigravity", "signoff-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		attempts := []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: signoff, Stage: "signoff", Result: "wait"},
@@ -767,7 +767,7 @@ func TestProviderScriptedLoopWatchdogProcess(t *testing.T) {
 				seedLoopProcessTask(t, suite.layout.Repo, taskID)
 				work := loopRecoveryTarget("codex", "work-model", "work")
 				signoff := loopRecoveryTarget("antigravity", "aggregate-model", "work")
-				writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+				writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 				attempts := []loopProcessAttempt{{Target: work, Stage: "work", Result: "complete"}}
 				for _, result := range tc.results {
 					attempts = append(attempts, loopProcessAttempt{Target: signoff, Stage: "signoff", Result: result})

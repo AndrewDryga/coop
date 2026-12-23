@@ -46,7 +46,7 @@ func TestProviderScriptedLoopFinalReviewRunsInParts(t *testing.T) {
 	first, last := ids[0], ids[len(ids)-1]
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, reviewPartsSignoffPad, "", 0, 3)
+	writeReviewPartsConfig(t, suite, signoff, reviewPartsSignoffPad, "", 0, 3)
 	attempts := []loopProcessAttempt{
 		{TaskID: last, Target: signoff, Stage: "signoff", Result: "reopen-outside-part"},
 		{TaskID: first, Target: signoff, Stage: "signoff", Result: "reopen-parts"},
@@ -109,7 +109,7 @@ func TestProviderScriptedLoopFinalReviewStoppedBetweenPartsFinishesTheRound(t *t
 			first, last := ids[0], ids[len(ids)-1]
 			work := loopRecoveryTarget("claude", "work-model", "work")
 			signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-			writeReviewPartsConfig(t, suite.layout.Repo, signoff, reviewPartsSignoffPad, "", 0, 3)
+			writeReviewPartsConfig(t, suite, signoff, reviewPartsSignoffPad, "", 0, 3)
 			attempts := []loopProcessAttempt{{TaskID: first, Target: signoff, Stage: "signoff", Result: "reopen-parts-gated"}}
 			if stop == "kill" {
 				attempts = []loopProcessAttempt{
@@ -200,7 +200,7 @@ func TestProviderScriptedLoopFinalReviewInPartsCountsOneRound(t *testing.T) {
 	first, last := ids[0], ids[len(ids)-1]
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, reviewPartsSignoffPad, "", 0, 1)
+	writeReviewPartsConfig(t, suite, signoff, reviewPartsSignoffPad, "", 0, 1)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: first, Attempts: []loopProcessAttempt{
@@ -241,7 +241,7 @@ func TestProviderScriptedLoopFinalReviewPartFailureKeepsEarlierParts(t *testing.
 	first, last := ids[0], ids[len(ids)-1]
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, reviewPartsSignoffPad, "", 0, 3)
+	writeReviewPartsConfig(t, suite, signoff, reviewPartsSignoffPad, "", 0, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: first, Attempts: []loopProcessAttempt{
@@ -292,7 +292,7 @@ func TestProviderScriptedLoopFinalVerificationRunsInParts(t *testing.T) {
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, reviewPartsVerifyPad, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, reviewPartsVerifyPad, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -351,7 +351,7 @@ func TestProviderScriptedLoopFinalVerificationPartFailureKeepsTheRoundCount(t *t
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, reviewPartsVerifyPad, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, reviewPartsVerifyPad, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -409,7 +409,7 @@ func TestProviderScriptedLoopFinalVerificationPartFailureLeavesTheWorkUnverified
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, reviewPartsVerifyPad, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, reviewPartsVerifyPad, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -456,7 +456,7 @@ func TestProviderScriptedLoopFinalVerificationReturnsAChangedTaskBeforeLaterPart
 	work := loopRecoveryTarget("claude", "work-model", "work")
 	signoff := loopRecoveryTarget("claude", "signoff-model", "work")
 	verify := loopRecoveryTarget("claude", "verify-model", "work")
-	writeReviewPartsConfig(t, suite.layout.Repo, signoff, 0, verify, reviewPartsVerifyPad, 3)
+	writeReviewPartsConfig(t, suite, signoff, 0, verify, reviewPartsVerifyPad, 3)
 	suite.reset(t, loopProcessScenario{
 		Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 		Loop: loopProcessPlan{TaskID: last, Attempts: []loopProcessAttempt{
@@ -596,8 +596,9 @@ func seedReviewPartsCohort(t *testing.T, suite *directProcessSuite) []string {
 
 // writeReviewPartsConfig writes loop.yaml with project prompts of about pad bytes. Each names every
 // task of the range through {loop.tasks}, so each part's prompt names the fixture's task.
-func writeReviewPartsConfig(t *testing.T, repo, signoff string, signoffPad int, verify string, verifyPad, rounds int) {
+func writeReviewPartsConfig(t *testing.T, suite *directProcessSuite, signoff string, signoffPad int, verify string, verifyPad, rounds int) {
 	t.Helper()
+	repo := suite.layout.Repo
 	prompt := func(marker string, pad int) string {
 		var b strings.Builder
 		b.WriteString("    " + marker + " {loop.tasks}\n")
@@ -619,6 +620,7 @@ func writeReviewPartsConfig(t *testing.T, repo, signoff string, signoffPad int, 
 	if err := os.WriteFile(filepath.Join(repo, ".agent", "loop.yaml"), []byte(body.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	suite.approveFixtureAccounts(t)
 }
 
 // reviewPartLog is one review prompt the fixture answered: its stage, whether it was a review or a

@@ -808,6 +808,7 @@ func validateCachePrivateMount(m mount, dir string) error {
 
 func validateMountPolicy(root string, run runCommand, providerHomes []string) error {
 	repoMounts := 0
+	var codexHomes, snapshots int
 	for _, m := range run.Mounts {
 		if m.Named {
 			// coop's own task channel is the one named volume that is READ-ONLY by design: the
@@ -838,11 +839,25 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			continue
 		}
 		if provider, ok := credentialMountProvider(m.Target); ok && credentialSourceMatches(root, provider, m.Source, run) {
+			if provider == "codex" {
+				codexHomes++
+			}
 			if !slices.Contains(providerHomes, provider) {
 				return fmt.Errorf("credential mount for %q is outside scenario provider_homes", provider)
 			}
 			if m.ReadOnly {
 				return fmt.Errorf("credential mount %q:%q must be writable", m.Source, m.Target)
+			}
+			continue
+		}
+		if m.Target == "/home/node/.codex/shell_snapshots" {
+			snapshots++
+			name, err := generatedFixtureArtifactName(root, m.Source)
+			if err != nil || !strings.HasPrefix(name, "coop-shell-codex-") || m.ReadOnly || !slices.Contains(providerHomes, "codex") {
+				return fmt.Errorf("unexpected shell snapshot mount %q:%q", m.Source, m.Target)
+			}
+			if entries, err := os.ReadDir(m.Source); err != nil || len(entries) != 0 {
+				return fmt.Errorf("shell snapshot folder did not start empty: %v", err)
 			}
 			continue
 		}
@@ -912,6 +927,9 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		if err := validateGeneratedReadOnlyMount(root, run, m, providerHomes); err != nil {
 			return err
 		}
+	}
+	if snapshots != codexHomes || snapshots > 1 {
+		return fmt.Errorf("run has %d Codex homes and %d snapshot folders, want one snapshot folder per mounted home", codexHomes, snapshots)
 	}
 	if repoMounts != 1 {
 		return fmt.Errorf("run has %d repo mounts, want one", repoMounts)

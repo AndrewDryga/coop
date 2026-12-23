@@ -43,7 +43,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 					seedLoopProcessTask(t, suite.layout.Repo, taskID)
 					sourceTarget := loopRecoveryTarget(source, "rotation-"+source, "work")
 					destinationTarget := loopRecoveryTarget(destination, "rotation-"+destination, "work")
-					writeLoopRecoveryPreset(t, suite.layout.Repo, "rotation", []string{sourceTarget, destinationTarget})
+					writeLoopRecoveryPreset(t, suite, "rotation", []string{sourceTarget, destinationTarget})
 					attempts := []loopProcessAttempt{
 						{Target: sourceTarget, Stage: "work", Result: "rate-limit"},
 						{Target: destinationTarget, Stage: "work", Result: "complete"},
@@ -84,7 +84,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 			loopRecoveryTarget("claude", "claude-fable-5", "work"),
 			loopRecoveryTarget("codex", "gpt-5.6-sol", "personal"),
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "claude-credit-limit", targets)
+		writeLoopRecoveryPreset(t, suite, "claude-credit-limit", targets)
 		attempts := []loopProcessAttempt{
 			{Target: targets[0], Stage: "work", Result: "claude-credit-limit"},
 			{Target: targets[1], Stage: "work", Result: "claude-credit-limit"},
@@ -149,7 +149,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		dead := loopRecoveryTarget("claude", "auth-model", "personal")
 		healthy := loopRecoveryTarget("claude", "auth-model", "work")
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "auth-rotation", []string{dead, healthy})
+		writeLoopRecoveryPreset(t, suite, "auth-rotation", []string{dead, healthy})
 		attempts := []loopProcessAttempt{
 			{Target: dead, Stage: "work", Result: "authentication"},
 			{Target: healthy, Stage: "work", Result: "complete"},
@@ -208,7 +208,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 				taskID := "ordinary-" + resultKind
 				seedLoopProcessTask(t, suite.layout.Repo, taskID)
 				target := loopRecoveryTarget("codex", "ordinary-model", "work")
-				writeLoopRecoveryPreset(t, suite.layout.Repo, "ordinary", []string{target, loopRecoveryTarget("claude", "must-not-run", "work")})
+				writeLoopRecoveryPreset(t, suite, "ordinary", []string{target, loopRecoveryTarget("claude", "must-not-run", "work")})
 				attempts := []loopProcessAttempt{{Target: target, Stage: "work", Result: resultKind}}
 				suite.reset(t, loopRecoveryScenario(taskID, attempts))
 				process := startLoopRecovery(t, suite, "ordinary")
@@ -282,7 +282,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 			loopRecoveryTarget("claude", "same-model", "work"),
 			loopRecoveryTarget("claude", "other-model", "personal"),
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "cooling", targets)
+		writeLoopRecoveryPreset(t, suite, "cooling", targets)
 		attempts := []loopProcessAttempt{
 			{Target: targets[0], Stage: "work", Result: "rate-limit"},
 			{Target: targets[1], Stage: "work", Result: "rate-limit"},
@@ -311,7 +311,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 			targets = append(targets, target)
 			attempts = append(attempts, loopProcessAttempt{Target: target, Stage: "work", Result: "rate-limit"})
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "all-limited", targets)
+		writeLoopRecoveryPreset(t, suite, "all-limited", targets)
 		suite.reset(t, loopRecoveryScenario(taskID, attempts))
 		process := startLoopRecovery(t, suite, "all-limited")
 		defer process.Cleanup()
@@ -345,7 +345,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 			loopRecoveryTarget("claude", "limited-fable", "work"),
 			loopRecoveryTarget("codex", "limited-sol", "personal"),
 		}
-		writeLoopRecoveryPreset(t, suite.layout.Repo, "all-limited-resume", targets)
+		writeLoopRecoveryPreset(t, suite, "all-limited-resume", targets)
 		// Only the last target gets the short reset. Had the first one been short, a slow host
 		// could let it expire before the third limit, and the loop would rightly rotate back to it
 		// without waiting. Hour-long earlier cooldowns cannot expire, so the third limit always
@@ -498,7 +498,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		work := loopRecoveryTarget("codex", "removed-work-model", "work")
 		review := loopRecoveryTarget("antigravity", "removed-review-model", "work")
-		writeLoopReviewConfig(t, suite.layout.Repo, []string{review}, nil, nil, 3)
+		writeLoopReviewConfig(t, suite, []string{review}, nil, nil, 3)
 		scenario := loopRecoveryScenario(taskID, []loopProcessAttempt{
 			{Target: work, Stage: "work", Result: "complete"},
 			{Target: review, Stage: "between", Result: "reopen-wait"},
@@ -688,8 +688,9 @@ func loopRecoveryTarget(provider, model, account string) string {
 	return target + "@" + account
 }
 
-func writeLoopRecoveryPreset(t *testing.T, repo, name string, targets []string) {
+func writeLoopRecoveryPreset(t *testing.T, suite *directProcessSuite, name string, targets []string) {
 	t.Helper()
+	repo := suite.layout.Repo
 	dir := filepath.Join(repo, ".agent", "presets", name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -698,6 +699,7 @@ func writeLoopRecoveryPreset(t *testing.T, repo, name string, targets []string) 
 	if err := os.WriteFile(filepath.Join(dir, "preset.yaml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	suite.approveFixtureAccounts(t)
 }
 
 func runLoopRecovery(t *testing.T, suite *directProcessSuite, target string) procharness.Result {
@@ -989,7 +991,7 @@ func TestProviderScriptedLoopRotatesAccountsBeforeProviders(t *testing.T) {
 				loopRecoveryTarget(provider, "accounts-"+provider, "work"),
 				loopRecoveryTarget(rescue, "accounts-"+rescue, "work"),
 			}
-			writeLoopRecoveryPreset(t, suite.layout.Repo, "accounts-"+provider, targets)
+			writeLoopRecoveryPreset(t, suite, "accounts-"+provider, targets)
 			attempts := []loopProcessAttempt{
 				{Target: targets[0], Stage: "work", Result: "rate-limit"},
 				{Target: targets[1], Stage: "work", Result: "rate-limit"},

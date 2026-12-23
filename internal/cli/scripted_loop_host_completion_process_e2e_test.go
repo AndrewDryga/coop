@@ -25,7 +25,7 @@ func TestProviderScriptedLoopAcceptsConcurrentHostCompletion(t *testing.T) {
 		hostID := taskID + "-host"
 		seedLoopProcessTask(t, suite.layout.Repo, taskID)
 		seedLoopProcessTaskIn(t, suite.layout.Repo, stateBlocked, hostID)
-		writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+		writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 		suite.reset(t, loopProcessScenario{
 			Version: 6, Provider: "claude", ProviderHomes: agents.Names(),
 			Loop: loopProcessPlan{TaskID: taskID, Attempts: []loopProcessAttempt{

@@ -41,7 +41,7 @@ func TestProviderScriptedLoopKeepsCompletionAfterForeignMove(t *testing.T) {
 
 			work := loopRecoveryTarget("claude", "work-model", "work")
 			signoff := loopRecoveryTarget("claude", "signoff-model", "work")
-			writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{signoff}, nil, 3)
+			writeLoopReviewConfig(t, suite, nil, []string{signoff}, nil, 3)
 			attempts := []loopProcessAttempt{
 				{Target: work, Stage: "work", Result: "complete-gated"},
 			}

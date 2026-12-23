@@ -1996,6 +1996,28 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		tmpDirs = append(tmpDirs, homeDirs...)
 	}
 
+	// Shell snapshots are generated code. Keep the same history and credentials, but
+	// start every client (including peers and format correction) with a clean folder.
+	if !spec.Login {
+		for _, name := range configAgents {
+			client, _ := agents.Get(name)
+			snapshotter, ok := client.(agents.ShellSnapshotter)
+			if !ok {
+				continue
+			}
+			leaf := snapshotter.ShellSnapshotDir()
+			if err := checkSnapshotFolder(cfg, name, leaf); err != nil {
+				return -1, err
+			}
+			dir, err := composedCopyDir(spec.Repo, artifacts.parent, "coop-shell-"+name+"-", privateRoots...)
+			if err != nil {
+				return -1, fmt.Errorf("prepare shell snapshots for %s: %w", name, err)
+			}
+			tmpDirs = append(tmpDirs, dir)
+			synthMounts = append(synthMounts, extraMount{dir, path.Join(cfg.HomeInBox, agents.HomeDir(name), leaf)})
+		}
+	}
+
 	// Git environment: a curated ~/.gitconfig (your identity + signing off, since the
 	// box holds no key) and your global gitignore, mounted into every box run. Without
 	// it the agent would commit with no author and ignore none of your global patterns.
@@ -4620,8 +4642,8 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 		for _, m := range writables {
 			args = append(args, "--mount", networkMount("bind", m.Host, m.Box, false))
 		}
-		// Synthesized skills: mounted READ-WRITE (a copy, so the host stays clean) so a CLI that
-		// installs system skills into its skills dir isn't broken by a :ro mount.
+		// These launch-local mounts stay writable so clients can install system skills,
+		// generate shell snapshots and update their own copies of workflow files.
 		for _, m := range synthMounts {
 			args = append(args, "-v", m.host+":"+m.box)
 		}

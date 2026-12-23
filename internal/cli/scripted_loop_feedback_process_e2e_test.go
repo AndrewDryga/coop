@@ -24,7 +24,7 @@ func TestProviderScriptedLoopFeedbackReopen(t *testing.T) {
 	id := "feedback-task"
 	seedLoopProcessTask(t, suite.layout.Repo, id)
 	target := "claude:loop-model@work"
-	writeLoopReviewConfig(t, suite.layout.Repo, nil, []string{target}, nil, 1)
+	writeLoopReviewConfig(t, suite, nil, []string{target}, nil, 1)
 	loopProcessGit(t, suite, "add", ".agent/loop.yaml")
 	loopProcessGit(t, suite, "commit", "-m", "fixture review configuration")
 	runLoop := func(attempts []loopProcessAttempt) procharness.Result {
