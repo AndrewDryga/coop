@@ -956,7 +956,7 @@ const TASK_STEPS: &[&str] = &[
     "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "accounts-scroll", "days", "done", "stacked", "down", "pan",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "uncommitted", "console", "discard",
-    "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
+    "merge", "said-files", "dock", "start", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
@@ -1903,6 +1903,8 @@ fn main() {
                                 }
                             }
                             // The drawer with a project's conversation.
+                            // "start=<project>": the card of that project's Start, open.
+                            ("start", project) => shell.queue_with = Some(project.to_string()),
                             ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);
                                 if let Some(t) = shell.project_threads.get("atlas-api") {

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- Desktop: the Todo column's Start names the agent it runs in its tooltip, and an arrow beside it opens the agent, model and effort pickers for the project's queue. It starts from the choice made in the task pickers.
 - `coop usage` shows what an OpenRouter account has left: the account's credit and the key's own limit, read from OpenRouter on this computer with the saved key. The desktop app shows both on the account's card and beside the account in the agent menu.
 - Desktop: when an agent's open question is out of view in a conversation, the Up or Down arrow over the message box turns amber and a press goes to the question's own line. It covers an ask card nobody answered, a line of the agent's last answer that ends in a question mark, and a command co:op asks you to run.
 - Desktop: a paused queue says why once, in a header band of its own, and the conversation no longer repeats the failure in a second box above it.

@@ -3659,10 +3659,6 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
     let start = || ButtonSize::SMALL.icon(icon(Glyph::Start, theme::ICON_SM, theme::body()));
     let stop = || ButtonSize::SMALL.icon(icon(Glyph::Pause, theme::ICON_SM, theme::working()));
     let name = project.to_string();
-    // Start spends money, so it is guarded as a button that cannot be taken back.
-    if todo && matches!(queue_run(shell, w, project), QueueRun::Idle) {
-        crate::controls::guard_mark(&shell.column_focus);
-    }
     let it = match queue_run(shell, w, project) {
         QueueRun::Stoppable => stop()
             .button("queue-stop", stop_label, false)
@@ -3674,10 +3670,45 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             "Started outside the app, so the app cannot stop it. It stops when the window that started it closes.",
         ),
         QueueRun::Unknown if todo => start().idle("queue-run", "Start", format!("Checking whether agents already work on {project}.")),
-        QueueRun::Idle if todo => start()
-            .button("queue-run", "Start", false)
-            .tipped(format!("Agents work the Todo tasks of {project} one after another."))
-            .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))),
+        QueueRun::Idle if todo => {
+            // Start says who runs, and its arrow opens the pickers that change it.
+            let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
+            let open = shell.queue_with.as_deref() == Some(project);
+            let (who, with) = (shell.queue_spec(&dir), name.clone());
+            // Start spends money, so it is guarded as a button that cannot be taken back.
+            crate::controls::guard_mark(&shell.column_focus);
+            let face = start()
+                .button("queue-run", "Start", false)
+                .tipped(format!("{who} works the Todo tasks of {project} one after another."))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx)));
+            let arrow = ButtonSize::SMALL
+                .arrow("queue-with", false, open)
+                .when(!open, |d| d.tipped(format!("Choose the agent that works the Todo tasks. Now: {who}.")))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_queue_with(&with, cx)));
+            let card = open.then(|| {
+                gpui::deferred(
+                    crate::pieces::float_card()
+                        .id("menu-queue-with")
+                        .absolute()
+                        .occlude()
+                        .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_queue_with(cx)))
+                        .top(relative(1.))
+                        .left_0()
+                        .mt(px(theme::SPACE_6))
+                        .p(px(theme::SPACE_12))
+                        .font_family(theme::SANS)
+                        .type_base()
+                        .font_weight(FontWeight::NORMAL)
+                        .child(div().type_sm().text_color(theme::muted()).pb(px(theme::SPACE_6)).child("Works the Todo tasks"))
+                        .child(crate::pieces::run_pickers(shell, w, 5, dir, cx)),
+                )
+                .with_priority(1)
+            });
+            shell.column_button.set(true);
+            let face = probe(face.track_focus(&shell.column_focus), || "queue start");
+            return div().relative().flex().flex_none().child(crate::controls::split_button(face, arrow)).children(card);
+        }
         _ => return div(),
     };
     // The arrows reach this button from the top card of its column.

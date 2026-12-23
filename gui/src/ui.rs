@@ -1628,6 +1628,9 @@ pub struct Shell {
     pub auto_review_open: bool,
     /// When that card was last closed by a press outside it, so the same press on its button does not open it again.
     pub auto_review_shut: f64,
+    /// The project whose Start shows its agent pickers, and when that card last shut.
+    pub queue_with: Option<String>,
+    pub queue_with_shut: f64,
     /// Each scrolling area's place, by name, and where its scrollbar was grabbed.
     pub(crate) scrolls: RefCell<HashMap<String, Scroll>>,
     /// Where the last review of each thing went: a task's id, or "the fork's agent".
@@ -2233,6 +2236,8 @@ impl Shell {
             review_ask,
             auto_review_open: false,
             auto_review_shut: 0.0,
+            queue_with: None,
+            queue_with_shut: 0.0,
             picker_at: Cell::new(0),
             note_replying: None,
             note_drafts: Vec::new(),
@@ -3123,7 +3128,7 @@ impl Shell {
     fn trap_now(&self) -> Option<(Trap, gpui::FocusHandle)> {
         let trap = if self.run_menu.is_some() {
             Trap::Menu
-        } else if self.auto_review_open || self.sheet.is_some() {
+        } else if self.auto_review_open || self.queue_with.is_some() || self.sheet.is_some() {
             Trap::Card
         } else if self.net_modal.get() {
             Trap::Panel
@@ -3257,7 +3262,7 @@ impl Shell {
     /// Whether a menu, a sheet, a card, the viewer or a covering panel has the keyboard: the
     /// panels then have none of it.
     pub(crate) fn top_layer(&self) -> bool {
-        self.run_menu.is_some() || self.auto_review_open || self.sheet.is_some() || self.net_modal.get() || self.lightbox.is_some() || self.confirm_was_open != (false, false, false, false, false, false, false, false)
+        self.run_menu.is_some() || self.auto_review_open || self.queue_with.is_some() || self.sheet.is_some() || self.net_modal.get() || self.lightbox.is_some() || self.confirm_was_open != (false, false, false, false, false, false, false, false)
     }
 
     /// The panel that has the keyboard: the one the focused control is in, else the one it was
@@ -3396,7 +3401,7 @@ impl Shell {
         };
         let trap = if self.run_menu.is_some() {
             Some(Trap::Menu)
-        } else if self.auto_review_open || self.sheet.is_some() {
+        } else if self.auto_review_open || self.queue_with.is_some() || self.sheet.is_some() {
             Some(Trap::Card)
         } else if self.net_modal.get() {
             Some(Trap::Panel)
@@ -3427,7 +3432,7 @@ impl Shell {
         }
         match trap {
             Trap::Menu => self.run_menu = None,
-            Trap::Card => self.auto_review_open = false,
+            Trap::Card => (self.auto_review_open, self.queue_with) = (false, None),
             Trap::Panel => return,
         }
         self.menu_return = None;
@@ -3452,6 +3457,7 @@ impl Shell {
         self.undo_ask = None;
         self.run_menu = None;
         self.auto_review_open = false;
+        self.queue_with = None;
         self.selecting = None;
         self.delete_armed = None;
     }
@@ -7555,7 +7561,8 @@ impl Shell {
     /// Starts the project's loop in the background on its whole queue: it takes the tasks one
     /// by one, including ones added while it runs, until none is left.
     pub fn run_queue(&mut self, project: &str, cx: &mut Context<Self>) {
-        self.use_picks_of(0, project);
+        self.queue_with = None;
+        self.use_picks_of(5, project);
         let target = self.run_spec();
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated: {target} started on {project}’s queue"), cx);
@@ -11955,6 +11962,8 @@ impl Shell {
             cx.notify();
         } else if self.discard_asking || self.draft_asking.is_some() {
             self.keep_draft(cx)
+        } else if self.queue_with.take().is_some() {
+            cx.notify();
         } else if self.auto_review_open {
             self.auto_review_open = false;
             cx.notify();
@@ -12009,6 +12018,10 @@ impl Shell {
         // The automatic review's card gives way to any menu that is not one of its own pickers.
         if !matches!(menu, "agent" | "model" | "options") || self.picker_at.get() != 4 {
             self.auto_review_open = false;
+        }
+        // So does the card of the Todo column's Start.
+        if !matches!(menu, "agent" | "model" | "options") || self.picker_at.get() != 5 {
+            self.queue_with = None;
         }
         let just_shut = self.run_menu_shut.0 == menu && now() - self.run_menu_shut.1 < 0.3;
         self.run_menu = if self.run_menu == Some(menu) || just_shut { None } else { Some(menu) };
@@ -12093,7 +12106,7 @@ impl Shell {
                     (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone(), self.run_speed)),
                 );
             }
-            let picked = self.picks.get(&key).filter(|_| !self.pick_forced).cloned();
+            let picked = self.saved_pick(&key);
             let (target, (account, model, effort, speed)) = picked.unwrap_or_else(|| self.pick_default.clone());
             (self.run_target, self.run_account, self.run_model, self.run_effort, self.run_speed) = (target, account, model, effort, speed);
             self.pick_scope = key.clone();
@@ -12179,7 +12192,7 @@ impl Shell {
         let pick = if self.pick_scope == key {
             (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone(), self.run_speed))
         } else {
-            self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
+            self.saved_pick(&key).unwrap_or_else(|| self.pick_default.clone())
         };
         // Shown as it will start: `use_picks` makes the same change when this place is used.
         let (agent, choices) = match self.usable_agent(&pick.0, dir) {
@@ -12205,6 +12218,39 @@ impl Shell {
             self.auto_review_shut = now();
             cx.notify();
         }
+    }
+
+    /// A press landed outside the card of the Todo column's Start: it closes, unless the press
+    /// was in one of its own picker menus, which open outside its frame.
+    pub fn shut_queue_with(&mut self, cx: &mut Context<Self>) {
+        let recent = now() - self.run_menu_shut.1 < 0.1;
+        let own_menu = self.picker_at.get() == 5 && (self.run_menu.is_some() || recent);
+        if self.queue_with.is_some() && !own_menu {
+            self.queue_with = None;
+            self.queue_with_shut = now();
+            cx.notify();
+        }
+    }
+
+    /// Opens or closes the card that chooses who works a project's Todo tasks.
+    pub fn toggle_queue_with(&mut self, project: &str, cx: &mut Context<Self>) {
+        let open = self.queue_with.as_deref() == Some(project);
+        self.run_menu = None;
+        self.queue_with = (!open && now() - self.queue_with_shut > 0.3).then(|| project.to_string());
+        cx.notify();
+    }
+
+    /// The target Start runs a project's Todo tasks with, as coop takes it.
+    pub fn queue_spec(&self, dir: &str) -> String {
+        let (target, (account, model, effort, _)) = self.pick_of(5, dir);
+        self.target_spec(dir, &target, model.as_deref(), effort.as_deref(), account.as_deref())
+    }
+
+    /// A place's saved picks. The Todo column's Start begins from the task pickers' choice.
+    fn saved_pick(&self, key: &str) -> Option<(String, RunChoices)> {
+        let own = self.picks.get(key);
+        let tasks = || key.strip_prefix("5\t").and_then(|dir| self.picks.get(&format!("0\t{dir}")));
+        own.or_else(tasks).filter(|_| !self.pick_forced).cloned()
     }
 
     /// What the run bar's choices come to, as one target for coop. A preset is its name alone.
@@ -13317,7 +13363,7 @@ impl Render for Shell {
             self.screens_visit.get_mut().clear();
         }
         // A menu or card closed while focus was inside it: focus goes back to what opened it.
-        if self.run_menu.is_none() && !self.auto_review_open && self.sheet.is_none()
+        if self.run_menu.is_none() && !self.auto_review_open && self.queue_with.is_none() && self.sheet.is_none()
             && let Some(back) = self.menu_return.take()
         {
             let lost = window.focused(cx).is_none_or(|at| {
