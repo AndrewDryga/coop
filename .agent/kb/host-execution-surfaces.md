@@ -2,8 +2,8 @@
 name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
-sources: [internal/hostsurface/hostsurface.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
-updated: 2026-12-18
+sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
+updated: 2026-12-23
 ---
 
 Shared-write boxes can plant metadata that native host tools execute even before a merge,
@@ -31,7 +31,24 @@ fork review brief, where a clause like "runs on your machine on `git commit`" re
 somebody else's sentence. Change the wording here and every consumer follows; the TIER
 (`automatic`), not the wording, is what decides whether a merge blocks.
 
-`package.json` is deliberately NOT a path surface: `PolicyScan` keeps the content check that flags
+A third group is only TOLD, never a blocker and not in `Classify` at all: `Configured.Runs` (runs.go)
+adds a `package.json` whose "scripts" differ (`ScriptsDiffer`; a dependency bump or a lock file is
+never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, a Dockerfile or Compose file
+in any folder, and every file under `Configured.HooksFolder`. Agents edit these in ordinary work,
+so a row that made a merge wait would be forced through by habit. `TestRunsAddsNoMergeBlocker`
+holds that line: a new row that should block goes in `classify`, one that should only be told goes
+in `told`.
+
+Every row also has a `When`: the short fixed name of what runs the file ("Git hook", "make", "npm
+scripts", "CI workflow"). `Finding.Row` prints `path — When` under `hostsurface.RunsHeading`.
+`Runs` reads a `package.json` only through the caller's `Content` reader (`Between` builds one
+from two revisions and `forkspace.BlobAt`); with a nil reader it is never listed, and one that
+cannot be read is listed. `forkspace.HooksFolder` is the effective `core.hooksPath` as a folder in
+the repository: the repository's own config first, read as a copy of its bytes with no include
+followed, then the person's global config. hostsurface cannot read it itself (it imports only
+gitdiff), so each caller fills `Configured.HooksFolder`.
+
+`package.json` is deliberately NOT a path surface in `Classify`: `PolicyScan` keeps the content check that flags
 only a NEW lifecycle script (`postinstall` etc.), so a version bump does not block a merge.
 A deletion (`D` status) never counts — removing a hook cannot run anything.
 
@@ -46,7 +63,16 @@ is the authority; ordinary task CI edits need no separate human review. Local fo
 keep using `Classify` unchanged.
 
 The consumers:
-- `coop fork review` prints all findings; `coop fork merge` blocks on the automatic ones.
+- `coop fork review` prints all findings, the told-only ones included (`forkRuns`), and its JSON
+  carries each with `when`; `coop fork merge` blocks on the automatic ones and lists every finding
+  as a `path — When` row between its header and its question (`noteRuns`). The batch merge
+  (`--all`) and an isolated fork's publication print no rows.
+- `coop loop` prints the rows for one task's commits under its completion line (`printTaskRuns`)
+  and for the run's whole range in the closing summary (`printRunsOnHost`). Both read a commit
+  range the loop already has with one `git diff --name-status`; neither lists the working tree,
+  which holds about 127,000 paths in this repository. The closing summary is reached only by a
+  run that gets to its final verdict, and no test drives `Run` that far: the per-task rows are the
+  ones a run-level test covers (`TestLoopWarnsAboutBulkInACompletedTask`).
 - `coop secrets find` reports the working tree's changed surfaces (staged, unstaged, untracked),
   including the Dockerfile and compose files HEAD's project.yaml names (`forkctl.ProjectInputs`,
   the reader fork review and merge use; never the working tree's copy, which is listed itself),
@@ -62,6 +88,15 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+- 2026-12-23: every row got a `When` name; `Runs` adds the told-only files (package.json scripts,
+  build.rs, setup.py, lefthook, opencode.json, any Dockerfile or Compose file, the
+  `core.hooksPath` folder); fork merge and the loop print `path — When` rows, and the review JSON
+  carries `when`. `Classify`, `PolicyScan`, `PublicationBlocker` and the isolated scan return what
+  they did. `coop secrets find` keeps `Findings`, the `Classify` list alone:
+  `TestCheckSecretsListsTheConfiguredBoxInputs` pins that a Dockerfile project.yaml does not name
+  is not listed there, so the told-only files are not added to it. `coop status --json` and `coop fork ls
+  --json` list no changed files and got no field: a diff per fork on each read is the cost
+  [[status-watch-read-cost]] describes.
 - 2026-11-29 — the command is `coop secrets find` now; `coop check-secrets` is gone (task
   2026-11-29-rename-coop-check-secrets-to-coop-secrets-find).
 - 2026-11-19: check-secrets --include-ignored also classifies the Git-ignored files the box

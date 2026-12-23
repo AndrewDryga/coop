@@ -124,6 +124,7 @@
 <li><a href="#review">Review</a></li>
 <li class="reference-subsection"><a href="#request-changes">Request changes</a></li>
 <li><a href="#land-it">Land it</a></li>
+<li class="reference-subsection"><a href="#files-that-run-on-your-computer">Files that run on your computer</a></li>
 <li class="reference-subsection"><a href="#run-your-checks-before-a-merge">Run your checks before a merge</a></li>
 <li class="reference-subsection"><a href="#what-stops-a-merge">What stops a merge</a></li>
 <li class="reference-subsection"><a href="#how-a-merge-completes-a-forks-tasks">How a merge completes a fork&#39;s tasks</a></li>
@@ -600,6 +601,8 @@ task&#39;s <code>log.md</code>, under the task&#39;s title. A task with no notes
 record is unchanged since a round before that rebase are marked with the earliest such round, as
 in <code>written for round 1, before the rebase</code>: they do not describe how the conflict was resolved.</li>
 <li>what the merge policy flags, from the same scan that <code>coop fork merge</code> runs</li>
+<li>the changed files that run on your computer, each with a sentence that says when. See
+<a href="#files-that-run-on-your-computer">Files that run on your computer</a>.</li>
 <li>the changed files: config and instructions first, then code ordered by the number of changed
 lines, then tests and docs</li>
 <li>whether your <code>gate:</code> checks will run when you merge</li>
@@ -764,6 +767,79 @@ although the box created them unsigned. Afterwards, run <code>git push</code> yo
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Land it code example" tabindex="0"><code class="language-bash">coop fork merge api
 git push
 </code></pre></div>
+<h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>
+<p>Some files run a command on your computer the next time you do something routine. Before it asks,
+<code>coop fork merge</code> lists the ones the fork&#39;s commits add or change, each with what runs it:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Files that run on your computer code example" tabindex="0"><code class="language-text">Merge fork api into main
+  2 commits · +88 −6
+
+Runs on this computer
+  .github/workflows/ci.yml — CI workflow
+  Makefile — make
+  package.json — npm scripts
+  web/build.rs — cargo build
+
+Merge these commits? [Y/n]
+</code></pre></div>
+<p>A fork with no such file has no list. <code>coop fork review</code> names the same files in its summary, and
+<code>coop fork review --json</code> carries them in <code>attention.review</code>.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files that run on your computer table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Listed as</th>
+<th scope="col">Files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Git hook</code></td>
+<td>files in <code>.githooks/</code>, <code>.husky/</code> and the folder your <code>core.hooksPath</code> names, <code>.pre-commit-config.yaml</code>, <code>lefthook.yml</code></td>
+</tr>
+<tr>
+<td><code>Git filter</code>, <code>Git submodule</code></td>
+<td><code>.gitattributes</code>, <code>.gitmodules</code></td>
+</tr>
+<tr>
+<td><code>direnv</code></td>
+<td><code>.envrc</code></td>
+</tr>
+<tr>
+<td><code>make</code>, <code>just</code>, <code>task</code></td>
+<td><code>Makefile</code>, <code>justfile</code>, <code>Taskfile.yml</code></td>
+</tr>
+<tr>
+<td><code>npm scripts</code></td>
+<td><code>package.json</code>, only when its <code>scripts</code> changed. A changed dependency is not listed, and neither is a lock file.</td>
+</tr>
+<tr>
+<td><code>cargo build</code>, <code>pip install</code></td>
+<td><code>build.rs</code>, <code>setup.py</code></td>
+</tr>
+<tr>
+<td><code>editor task</code></td>
+<td><code>.vscode/tasks.json</code>, <code>.vscode/launch.json</code>, <code>.vscode/settings.json</code>, <code>.zed/tasks.json</code>, <code>.zed/settings.json</code>, <code>.idea/*.xml</code></td>
+</tr>
+<tr>
+<td><code>agent session</code>, <code>agent skill</code>, <code>MCP server</code></td>
+<td>files in <code>.claude/</code>, <code>.codex/</code>, <code>.gemini/</code>, <code>.grok/</code> and <code>.agents/</code>, <code>opencode.json</code>, skills in <code>.agent/skills/</code>, <code>.mcp.json</code> and <code>mcp.json</code></td>
+</tr>
+<tr>
+<td><code>image build</code>, <code>docker compose</code></td>
+<td>a <code>Dockerfile</code>, a Compose file, and the ones <code>.agent/project.yaml</code> names</td>
+</tr>
+<tr>
+<td><code>co:op settings</code></td>
+<td><code>.agent/project.yaml</code>, <code>.agent/loop.yaml</code></td>
+</tr>
+<tr>
+<td><code>CI workflow</code></td>
+<td>files in <code>.github/workflows/</code>, which run on the CI runners when you push</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>A file counts in any folder, so <code>services/api/Makefile</code> is listed too. A deleted file is not
+listed. The list does not stop a merge: <a href="#what-stops-a-merge">What stops a merge</a> says which of
+these files do.</p>
 <h3 id="run-your-checks-before-a-merge">Run your checks before a merge</h3>
 <p>To run your checks before every merge, set <code>gate:</code> in
 <a href="configuration.html#project-settings-agentprojectyaml"><code>.agent/project.yaml</code></a>:</p>

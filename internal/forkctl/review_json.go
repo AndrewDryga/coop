@@ -148,9 +148,12 @@ type reviewJSONAttention struct {
 	Review []reviewJSONFinding `json:"review,omitempty"`
 }
 
+// reviewJSONFinding is one changed file that runs on this computer. Reason is a sentence saying
+// when; When is the short fixed name of what runs it ("Git hook", "make", "npm scripts").
 type reviewJSONFinding struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	When   string `json:"when"`
 }
 
 // reviewJSONChecks is the project's checks for this review. State is one of not_run (--gate was
@@ -278,7 +281,7 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	}
 	doc.Attention.MergeBlocked = b.blocked
 	for _, f := range b.review {
-		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason})
+		doc.Attention.Review = append(doc.Attention.Review, reviewJSONFinding{Path: f.path, Reason: f.reason, When: f.when})
 	}
 	if out.diffRepo != "" {
 		diff, err := forkspace.GitOutput(out.diffRepo, reviewDiffArgs(forkDiffRange(out.diffRepo, out.ref))...)

@@ -11,7 +11,11 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/gitdiff"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -607,6 +611,62 @@ func printRunSummary(completed []taskLine, cost runCost, h *loopHealth) {
 	}
 	printUsage(cost)
 	printFlagged(completed, h)
+}
+
+// runsOnHost is the files the commits from base to head changed that run on this computer:
+// hostsurface's table, the Dockerfile and compose files project.yaml names, and the folder
+// core.hooksPath names here. It reads one commit range the loop already knows, and no working
+// tree. A range Git cannot read gives no rows.
+func runsOnHost(repo, base, head string) []hostsurface.Finding {
+	if base == "" || head == "" || base == head {
+		return nil
+	}
+	out, err := forkspace.GitOutput(repo, "diff", "--name-status", "-z", base+".."+head)
+	if err != nil {
+		return nil
+	}
+	changes, err := gitdiff.NameStatus(out)
+	if err != nil {
+		return nil
+	}
+	surfaces := hostsurface.Configured{HooksFolder: forkspace.HooksFolder(repo)}
+	if p, _ := project.Load(repo); p != nil { // nil when invalid: such a file names no box inputs
+		surfaces.Dockerfiles = append(surfaces.Dockerfiles, p.Box.Dockerfile)
+		surfaces.Composes = append(surfaces.Composes, p.Box.Compose)
+	}
+	if review, err := project.LoadReview(repo); err == nil {
+		surfaces.Composes = append(surfaces.Composes, review.Compose)
+	}
+	return surfaces.Runs(changes, hostsurface.Between(base, head, func(rev, path string) ([]byte, bool) {
+		return forkspace.BlobAt(repo, rev, path, runsReadLimit)
+	}))
+}
+
+// runsReadLimit is the largest package.json runsOnHost compares; a larger one is listed unread.
+const runsReadLimit = 5 << 20
+
+// printTaskRuns lists, under a task's completion line, the files its commits changed that run on
+// this computer, each with what runs it. No rows, no lines.
+func printTaskRuns(runs []hostsurface.Finding) {
+	noteRuns("  ", runs)
+}
+
+// printRunsOnHost is that list for the whole run, as a section of the closing summary.
+func printRunsOnHost(runs []hostsurface.Finding) {
+	if len(runs) > 0 {
+		ui.Note("")
+	}
+	noteRuns("", runs)
+}
+
+func noteRuns(indent string, runs []hostsurface.Finding) {
+	if len(runs) == 0 {
+		return
+	}
+	ui.Note("%s%s", indent, hostsurface.RunsHeading)
+	for _, run := range runs {
+		ui.Note("%s  %s", indent, run.Row(ui.SafeInline))
+	}
 }
 
 // printRoleHealth says what happened to each configured preset role without making an optional,

@@ -313,6 +313,24 @@ too. `coop fork merge` keeps it if the checklist in the project's file is the on
 If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
 the project's file the same as in the fork's copy, then merge again.
 
+### Files that run on your computer
+
+When a task's commit adds or changes a file that runs a command on your computer, such as a Git
+hook, a `Makefile` or the `scripts` of a `package.json`, the loop lists it under the task's
+completion line with what runs it:
+
+```text
+✓ Task completed: Add the release check · 2/2 subtasks
+  Runs on this computer
+    .githooks/pre-commit — Git hook
+    Makefile — make
+```
+
+A run that reaches its final review lists the files of all its commits once more under `Runs on
+this computer` in its closing summary. A task or a run that changed no such file prints no list.
+The list covers commits only, not uncommitted files.
+[Files that run on your computer](forks.md#files-that-run-on-your-computer) has the whole table.
+
 ## Exit codes
 
 A cron job or CI can act on the loop's exit code without parsing its output:

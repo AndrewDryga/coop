@@ -66,6 +66,34 @@ func ProjectInputs(p *project.Project, review project.Review) hostsurface.Config
 	return c
 }
 
+// forkRuns is the fork's changed files that run on this computer once its commits are in repo, as
+// the review and the merge both list them: hostsurface's table, the Dockerfile and compose files
+// the parent's project.yaml names, and the folder core.hooksPath names here. A package.json is
+// compared with the copy the fork's changes start from.
+func forkRuns(repo, ref string, changes []gitdiff.Change) []hostsurface.Finding {
+	surfaces := configuredSurfaces(repo)
+	surfaces.HooksFolder = forkspace.HooksFolder(repo)
+	base := forkOwnBase(repo, ref)
+	if base == "" {
+		base = forkspace.GitOut(repo, "merge-base", "HEAD", ref)
+	}
+	return surfaces.Runs(changes, hostsurface.Between(base, ref, func(rev, path string) ([]byte, bool) {
+		return forkspace.BlobAt(repo, rev, path, policyReadLimit)
+	}))
+}
+
+// noteRuns prints the files of runs under their heading after a blank line, and nothing for none.
+func noteRuns(runs []hostsurface.Finding) {
+	if len(runs) == 0 {
+		return
+	}
+	ui.Note("")
+	ui.Note("%s", hostsurface.RunsHeading)
+	for _, run := range runs {
+		ui.Note("  %s", run.Row(ui.SafeInline))
+	}
+}
+
 // PolicyScan returns human-readable concerns about a fork's added/changed files:
 // secret-looking filenames, large blobs, and — by scanning each changed blob's
 // content — real tokens sitting in ordinary files (which a filename check can't see).
@@ -1300,6 +1328,10 @@ func (c *Control) ForkMerge(args []string) (int, error) {
 	ui.Note("  %s · +%d −%d", ui.Count(aheadN, "commit"), ins, del)
 	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
+	}
+	// A list Git cannot read prints no rows here: the merge's policy scan reports that failure.
+	if changes, err := readForkChanges(repo, ref); err == nil {
+		noteRuns(forkRuns(repo, ref, changes))
 	}
 	// One blank line ends the header: before the question, or, with --yes, before "Rebasing onto". A
 	// refusal before any rebase brings its own, so the header's would make two.

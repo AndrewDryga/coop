@@ -63,7 +63,7 @@ var allowedEdges = map[string][]string{
 	"forkspace":             {"config", "fsidentity", "processidentity", "randid", "safefile", "shadowpath"},
 	"consult":               {"agent"},
 	"ladder":                {"agent"},
-	"loop":                  {"agent", "box", "config", "contextc", "forkspace", "ladder", "loopcfg", "preset", "project", "prose", "randid", "runtime", "taskmcp", "tasks", "ui"},
+	"loop":                  {"agent", "box", "config", "contextc", "forkspace", "gitdiff", "hostsurface", "ladder", "loopcfg", "preset", "project", "prose", "randid", "runtime", "taskmcp", "tasks", "ui"},
 	"loopcfg":               {"agent", "safefile", "yamltext"},
 	"mcp":                   nil,
 	"networkgateway":        {"egress", "networkview", "randid", "safefile"},

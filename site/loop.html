@@ -114,6 +114,7 @@
 <li class="reference-subsection"><a href="#run-the-loop-in-the-background">Run the loop in the background</a></li>
 <li class="reference-subsection"><a href="#when-a-task-needs-your-decision">When a task needs your decision</a></li>
 <li class="reference-subsection"><a href="#tasks-that-wait">Tasks that wait</a></li>
+<li class="reference-subsection"><a href="#files-that-run-on-your-computer">Files that run on your computer</a></li>
 <li><a href="#exit-codes">Exit codes</a></li>
 <li class="reference-subsection"><a href="#task-locks-and-claims">Task locks and claims</a></li>
 <li class="reference-subsection"><a href="#completion-records">Completion records</a></li>
@@ -461,6 +462,18 @@ hands the task back. When the fork finishes the task, text you changed in the pr
 too. <code>coop fork merge</code> keeps it if the checklist in the project&#39;s file is the one the fork ticked.
 If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
 the project&#39;s file the same as in the fork&#39;s copy, then merge again.</p>
+<h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>
+<p>When a task&#39;s commit adds or changes a file that runs a command on your computer, such as a Git
+hook, a <code>Makefile</code> or the <code>scripts</code> of a <code>package.json</code>, the loop lists it under the task&#39;s
+completion line with what runs it:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Files that run on your computer code example" tabindex="0"><code class="language-text">✓ Task completed: Add the release check · 2/2 subtasks
+  Runs on this computer
+    .githooks/pre-commit — Git hook
+    Makefile — make
+</code></pre></div>
+<p>A run that reaches its final review lists the files of all its commits once more under <code>Runs on this computer</code> in its closing summary. A task or a run that changed no such file prints no list.
+The list covers commits only, not uncommitted files.
+<a href="forks.html#files-that-run-on-your-computer">Files that run on your computer</a> has the whole table.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Exit codes table"><table class="ref">

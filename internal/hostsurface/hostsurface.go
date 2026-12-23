@@ -28,6 +28,8 @@ import (
 type Finding struct {
 	Path   string
 	Reason string
+	// When is the short fixed name of what runs the file: "Git hook", "make", "CI workflow".
+	When string
 }
 
 // Key is the name a case-insensitive disk resolves a slash-separated path to: each segment in
@@ -57,7 +59,8 @@ func Key(p string) string {
 // status is the `git diff --name-status` code (A/M/R/C/T…); a deletion never counts — removing a
 // hook cannot run anything. It judges the path's Key, so every spelling of a surface counts.
 func Classify(status, relPath string) (reason string, automatic bool) {
-	return classify(status, relPath, true)
+	s := classify(status, relPath, true)
+	return s.reason, s.automatic
 }
 
 // PublicationBlocker names automatic local execution that a controller-authorized
@@ -65,72 +68,92 @@ func Classify(status, relPath string) (reason string, automatic bool) {
 // task, not the worker host. Classify keeps it visible for local fork review/merge.
 // Classification order matters: a local hook nested under workflows stays blocked.
 func PublicationBlocker(status, relPath string) string {
-	reason, automatic := classify(status, relPath, false)
-	if automatic {
-		return reason
+	if s := classify(status, relPath, false); s.automatic {
+		return s.reason
 	}
 	return ""
 }
 
-func classify(status, relPath string, includeCI bool) (reason string, automatic bool) {
+// surface is one row of the table: the sentence saying when the file runs, the short fixed name
+// of what runs it (Finding.When), and whether that happens without a deliberate command.
+type surface struct {
+	reason, when string
+	automatic    bool
+}
+
+func classify(status, relPath string, includeCI bool) surface {
 	if status != "" && status[0] == 'D' {
-		return "", false
+		return surface{}
 	}
 	p := Key(strings.ReplaceAll(relPath, "\\", "/"))
 	base := path.Base(p)
 	dir := path.Dir(p)
 	switch {
 	case base == ".envrc":
-		return "Runs when you enter the folder with direnv.", true
+		return surface{"Runs when you enter the folder with direnv.", "direnv", true}
 	case base == ".gitattributes":
-		return "Selects Git filters and diff drivers used by your Git commands.", true
+		return surface{"Selects Git filters and diff drivers used by your Git commands.", "Git filter", true}
 	case base == ".gitmodules":
-		return "Changes sources fetched by git submodule update.", true
+		return surface{"Changes sources fetched by git submodule update.", "Git submodule", true}
 	case base == ".pre-commit-config.yaml":
-		return "Runs on Git commits through pre-commit.", true
+		return surface{"Runs on Git commits through pre-commit.", whenGitHook, true}
 	case hasSegment(p, ".githooks") || hasSegment(p, ".husky") || hasSegment(p, ".git-hooks") || hasSegment(p, "githooks"):
-		return "Runs during Git operations.", true
+		return surface{hookReason, whenGitHook, true}
 	case base == "makefile" || base == "gnumakefile":
-		return "Runs when you use make.", false
-	case base == "justfile" || base == "taskfile.yml" || base == "taskfile.yaml":
-		return "Runs when you use just or task.", false
+		return surface{"Runs when you use make.", "make", false}
+	case base == "justfile":
+		return surface{justTaskReason, "just", false}
+	case base == "taskfile.yml" || base == "taskfile.yaml":
+		return surface{justTaskReason, "task", false}
 	case strings.HasSuffix(base, ".mcp.json") || base == "mcp.json":
-		return "Starts MCP server commands in your host agent session.", true
+		return surface{"Starts MCP server commands in your host agent session.", "MCP server", true}
 	case hasSegment(p, ".claude"):
 		if base == "settings.json" || base == "settings.local.json" || hasSegment(p, "hooks") {
-			return "Runs Claude Code hooks in your host session.", true
+			return surface{"Runs Claude Code hooks in your host session.", whenAgent, true}
 		}
-		return "Provides commands or skills to your host Claude session.", true
+		return surface{"Provides commands or skills to your host Claude session.", whenAgent, true}
 	case hasSegment(p, ".agents") || hasSegment(p, ".codex") || hasSegment(p, ".gemini") || hasSegment(p, ".grok"):
-		return "Provides agent configuration to your host sessions.", true
+		return surface{agentConfigReason, whenAgent, true}
 	case hasSegment(p, ".agent"):
 		switch {
 		case hasSegment(p, "skills"):
-			return "Runs when your host agent uses the skill.", true
+			return surface{"Runs when your host agent uses the skill.", "agent skill", true}
 		case base == "compose.yml" || base == "compose.yaml" || base == "docker-compose.yml":
-			return composeReason, true
+			return surface{composeReason, whenCompose, true}
 		case base == "dockerfile" || strings.HasPrefix(base, "dockerfile."):
-			return dockerfileReason, true
+			return surface{dockerfileReason, whenImage, true}
 		case base == "project.yaml" || base == "loop.yaml":
-			return "Changes co:op settings used on your machine.", true
+			return surface{"Changes co:op settings used on your machine.", "co:op settings", true}
 		}
 	case hasSegment(p, ".vscode") && (base == "tasks.json" || base == "launch.json" || base == "settings.json"):
-		return "Can run commands in your VS Code session.", true
+		return surface{"Can run commands in your VS Code session.", whenEditor, true}
 	case hasSegment(p, ".zed") && (base == "tasks.json" || base == "settings.json"):
-		return "Can run commands in your Zed session.", true
+		return surface{"Can run commands in your Zed session.", whenEditor, true}
 	case hasSegment(p, ".idea") && strings.HasSuffix(base, ".xml"):
-		return "Defines commands run by your IDE.", true
+		return surface{"Defines commands run by your IDE.", whenEditor, true}
 	case dir == ".github/workflows" || strings.HasPrefix(p, ".github/workflows/"):
 		if includeCI {
-			return "Runs on the project's CI runners.", true
+			return surface{"Runs on the project's CI runners.", "CI workflow", true}
 		}
 	}
-	return "", false
+	return surface{}
 }
 
 const (
-	composeReason    = "Starts containers on your runtime when services start."
-	dockerfileReason = "Runs build steps on your runtime when you build the box."
+	composeReason     = "Starts containers on your runtime when services start."
+	dockerfileReason  = "Runs build steps on your runtime when you build the box."
+	hookReason        = "Runs during Git operations."
+	justTaskReason    = "Runs when you use just or task."
+	agentConfigReason = "Provides agent configuration to your host sessions."
+)
+
+// The names of what runs a file that more than one row shares.
+const (
+	whenGitHook = "Git hook"
+	whenAgent   = "agent session"
+	whenEditor  = "editor task"
+	whenCompose = "docker compose"
+	whenImage   = "image build"
 )
 
 // Configured names the box inputs a project's own project.yaml points Coop at, anywhere in the
@@ -140,40 +163,56 @@ const (
 type Configured struct {
 	Dockerfiles []string
 	Composes    []string
+	// HooksFolder is the folder inside the repository that core.hooksPath names on this computer,
+	// "" for none. Runs lists its files; Classify does not read it, so it blocks no merge.
+	HooksFolder string
 }
 
 // Classify is the package Classify, with the configured paths automatic surfaces too.
 func (c Configured) Classify(status, relPath string) (reason string, automatic bool) {
-	reason, automatic = Classify(status, relPath)
-	if automatic || status != "" && status[0] == 'D' {
-		return reason, automatic
+	s := c.classify(status, relPath)
+	return s.reason, s.automatic
+}
+
+func (c Configured) classify(status, relPath string) surface {
+	s := classify(status, relPath, true)
+	if s.automatic || status != "" && status[0] == 'D' {
+		return s
 	}
 	key := Key(strings.ReplaceAll(relPath, "\\", "/"))
 	for _, configured := range []struct {
-		paths  []string
-		reason string
-	}{{c.Composes, composeReason}, {c.Dockerfiles, dockerfileReason}} {
+		paths []string
+		as    surface
+	}{{c.Composes, surface{composeReason, whenCompose, true}}, {c.Dockerfiles, surface{dockerfileReason, whenImage, true}}} {
 		for _, p := range configured.paths {
 			if p != "" && Key(path.Clean(strings.ReplaceAll(p, "\\", "/"))) == key {
-				return configured.reason, true
+				return configured.as
 			}
 		}
 	}
-	return reason, automatic
+	return s
 }
 
-// Findings classifies exact changed paths, with the configured paths. A rename's new path counts;
-// results are sorted by path and deduplicated. Display escaping belongs to the caller.
+// Findings classifies exact changed paths, with the configured paths: the files Classify names
+// and no other. A rename's new path counts; results are sorted by path and deduplicated. Display
+// escaping belongs to the caller. Runs is the longer list a change's summary shows.
 func (c Configured) Findings(changes []gitdiff.Change) []Finding {
+	return c.list(changes, func(change gitdiff.Change) surface { return c.classify(change.Status, change.Path) })
+}
+
+func (c Configured) list(changes []gitdiff.Change, classify func(gitdiff.Change) surface) []Finding {
 	seen := map[string]bool{}
 	var out []Finding
 	for _, change := range changes {
-		reason, _ := c.Classify(change.Status, change.Path)
-		if reason == "" || seen[change.Path] {
+		if seen[change.Path] {
+			continue
+		}
+		s := classify(change)
+		if s.reason == "" {
 			continue
 		}
 		seen[change.Path] = true
-		out = append(out, Finding{Path: change.Path, Reason: reason})
+		out = append(out, Finding{Path: change.Path, Reason: s.reason, When: s.when})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out

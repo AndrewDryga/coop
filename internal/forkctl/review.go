@@ -593,7 +593,8 @@ type forkBrief struct {
 
 type briefCommit struct{ id, short, subject string }
 
-type briefFinding struct{ path, reason string }
+// briefFinding is one changed file that runs on this computer: when, and the name of what runs it.
+type briefFinding struct{ path, reason, when string }
 
 func readForkBrief(repo, authority, into, commits, name, ref string, gate forkReviewGate) (forkBrief, error) {
 	b := forkBrief{name: name, into: into, gate: gate}
@@ -646,8 +647,8 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 			warns = append(warns, "co:op could not check these changes: "+scanErr.Error())
 		}
 		b.blocked = warns
-		for _, f := range configuredSurfaces(repo).Findings(changes) {
-			b.review = append(b.review, briefFinding{path: f.Path, reason: f.Reason})
+		for _, f := range forkRuns(repo, ref, changes) {
+			b.review = append(b.review, briefFinding{path: f.Path, reason: f.Reason, when: f.When})
 		}
 		b.sections = classifyChanged(changes, counts)
 	}

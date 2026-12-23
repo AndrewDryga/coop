@@ -1853,6 +1853,9 @@ reviewAgain:
 				completedLine := taskReportLine(assignedCompletion.Item, scopes[assignedCompletion.Root])
 				completedLines = rememberCompletion(completedLines, completedLine)
 				printTaskCompleted(completedLine)
+				if !noChangeAccepted {
+					printTaskRuns(runsOnHost(repo, iterHead, headAfter))
+				}
 				if tasks.WarnTaskBulk(assignedCompletion.Root, assignedCompletion.Item.Dir) {
 					ui.Note("") // what the run prints next is not part of the warning's advice
 				}
@@ -2706,6 +2709,7 @@ reviewAgain:
 		peers := ReadPeerRecords(repo, runid)
 		cost := costFromRecords(readStageRecords(repo, runid), peers)
 		printRunSummary(completedLines, cost, health)
+		printRunsOnHost(runsOnHost(repo, loopStartHead, forkspace.GitOut(repo, "rev-parse", "HEAD")))
 		printRoleHealth(c.preset, peers)
 		// Done folders accumulate until a human prunes them (agents never delete) — and a big
 		// 99_done/ taxes every future run: each iteration's box lists it, and it's the haystack a

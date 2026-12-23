@@ -500,6 +500,8 @@ The summary has:
   record is unchanged since a round before that rebase are marked with the earliest such round, as
   in `written for round 1, before the rebase`: they do not describe how the conflict was resolved.
 - what the merge policy flags, from the same scan that `coop fork merge` runs
+- the changed files that run on your computer, each with a sentence that says when. See
+  [Files that run on your computer](#files-that-run-on-your-computer).
 - the changed files: config and instructions first, then code ordered by the number of changed
   lines, then tests and docs
 - whether your `gate:` checks will run when you merge
@@ -665,6 +667,45 @@ although the box created them unsigned. Afterwards, run `git push` yourself:
 coop fork merge api
 git push
 ```
+
+### Files that run on your computer
+
+Some files run a command on your computer the next time you do something routine. Before it asks,
+`coop fork merge` lists the ones the fork's commits add or change, each with what runs it:
+
+```text
+Merge fork api into main
+  2 commits · +88 −6
+
+Runs on this computer
+  .github/workflows/ci.yml — CI workflow
+  Makefile — make
+  package.json — npm scripts
+  web/build.rs — cargo build
+
+Merge these commits? [Y/n]
+```
+
+A fork with no such file has no list. `coop fork review` names the same files in its summary, and
+`coop fork review --json` carries them in `attention.review`.
+
+| Listed as | Files |
+|---|---|
+| `Git hook` | files in `.githooks/`, `.husky/` and the folder your `core.hooksPath` names, `.pre-commit-config.yaml`, `lefthook.yml` |
+| `Git filter`, `Git submodule` | `.gitattributes`, `.gitmodules` |
+| `direnv` | `.envrc` |
+| `make`, `just`, `task` | `Makefile`, `justfile`, `Taskfile.yml` |
+| `npm scripts` | `package.json`, only when its `scripts` changed. A changed dependency is not listed, and neither is a lock file. |
+| `cargo build`, `pip install` | `build.rs`, `setup.py` |
+| `editor task` | `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.zed/tasks.json`, `.zed/settings.json`, `.idea/*.xml` |
+| `agent session`, `agent skill`, `MCP server` | files in `.claude/`, `.codex/`, `.gemini/`, `.grok/` and `.agents/`, `opencode.json`, skills in `.agent/skills/`, `.mcp.json` and `mcp.json` |
+| `image build`, `docker compose` | a `Dockerfile`, a Compose file, and the ones `.agent/project.yaml` names |
+| `co:op settings` | `.agent/project.yaml`, `.agent/loop.yaml` |
+| `CI workflow` | files in `.github/workflows/`, which run on the CI runners when you push |
+
+A file counts in any folder, so `services/api/Makefile` is listed too. A deleted file is not
+listed. The list does not stop a merge: [What stops a merge](#what-stops-a-merge) says which of
+these files do.
 
 ### Run your checks before a merge
 

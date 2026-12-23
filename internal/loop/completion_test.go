@@ -308,6 +308,7 @@ func TestLoopWarnsAboutBulkInACompletedTask(t *testing.T) {
 		size       int64    // a sparse apparent size past content, when set
 		want       []string // what follows "Task completed" must hold each; none means no warning
 		agent      string   // what the agent's result must hold
+		runs       string   // a second file the task commits, which runs on this computer
 	}{
 		{name: "program", file: "x\x1b[2Jy", content: elf, mode: 0o755,
 			want: []string{
@@ -319,6 +320,7 @@ func TestLoopWarnsAboutBulkInACompletedTask(t *testing.T) {
 			want:  []string{"⚠ The task folder holds 25.0 MB\n", "      Largest: artifacts/trace.jsonl (25.0 MB), ", advice},
 			agent: "\n\nThe task folder holds 25.0 MB.\nLargest: artifacts/trace.jsonl (25.0 MB), "},
 		{name: "evidence", file: "gate.log", content: "ok\n", mode: 0o644},
+		{name: "a file that runs on this computer", file: "gate.log", content: "ok\n", mode: 0o644, runs: "crates/core/build.rs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -351,6 +353,10 @@ func TestLoopWarnsAboutBulkInACompletedTask(t *testing.T) {
 				}
 				writeTaskFile(t, filepath.Join(repo, "answer.txt"), "implemented\n")
 				git("add", "answer.txt")
+				if tc.runs != "" {
+					writeTaskFile(t, filepath.Join(repo, tc.runs), "fn main() {}\n")
+					git("add", tc.runs)
+				}
 				git("commit", "-m", "Ship it\n\nCoop-Task: "+id)
 				client, server := net.Pipe()
 				ctx, cancel := context.WithCancel(context.Background())
@@ -416,6 +422,14 @@ func TestLoopWarnsAboutBulkInACompletedTask(t *testing.T) {
 			}
 			if strings.Contains(output, "\x1b[2J") || strings.Contains(reply, "\x1b[2J") {
 				t.Errorf("a raw control sequence reached the terminal or the agent:\n%q\n%q", output, reply)
+			}
+			// Under the completion line: what the task's commit changed that runs on this computer,
+			// and no such lines for a task that changed none.
+			if rows := "\n  Runs on this computer\n    " + tc.runs + " — cargo build\n"; tc.runs != "" && !strings.HasPrefix(after, " · 1/1 subtasks"+rows) {
+				t.Errorf("the completion lacks %q right under its line:\n%s", rows, output)
+			}
+			if tc.runs == "" && strings.Contains(output, "Runs on this computer") {
+				t.Errorf("a task that changed no such file lists some:\n%s", output)
 			}
 			info, err := os.Stat(filepath.Join(repo, tasksRoot, stateDone, id, "artifacts", tc.file))
 			if err != nil || info.Size() != max(tc.size, int64(len(tc.content))) {
