@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
+sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go]
 updated: 2026-12-23
 ---
 
@@ -199,8 +199,8 @@ get wrong:
   refuses a bind nested in the writable project, and binds alone do not hold, see above); a NEW
   repository nested in the project, which runs on host `git status` once the box adds a gitlink
   for it to the index (confirmed), and the `.git` file of an existing submodule's working folder;
-  a folder that config names (`core.hooksPath`, `include.path`) and the target of a metadata path
-  that is a link; a Git folder the host creates while the box runs; and rebase state with `exec`
+  the folder `core.hooksPath` names (left writable on purpose: see the section on files its settings include); a Git folder the host
+  creates while the box runs; and rebase state with `exec`
   steps, which runs only on `git rebase --continue`. Only Git folders under `.git` are marked: a
   nested repository elsewhere is the box's own scratch work, and marking one would stop the box
   removing a worktree it made in a task's `tmp/`.
@@ -354,6 +354,130 @@ Tests: gitsettings_test.go (the list, the save, the bounded read, dead boxes, th
 a fake Git that counts how often it is started, and the launcher with the real Git across two
 launches), live `TestFilesystemGitSettingsRuntime` (testdata/filesystem_git_settings.py, two boxes
 on one repository), and the live test above, which shows the real Git is still denied.
+
+## Files Git's settings include from the checkout are read-only in the box (2026-12-23)
+
+Host Git reads every key of a file `include.path` names, and takes filters and hidden files from
+`core.attributesFile` and `core.excludesFile`. With such a file inside the checkout (the usual
+`include.path = ../.gitconfig`) a box that could write it set `core.fsmonitor` or an alias and ran
+a command at the owner's next Git command, as with `.git/config`. `readGitTargets`
+(hostfiles_git.go) reads the names at each launch and `readHostFileRules` (hostfiles_policy.go)
+applies them with the closures the Claude rules use, for a checkout that is not a fork:
+
+- each `include.path` and `includeIf.<any>.path` target in the checkout: `ReadOnly` or reserved
+  (kind `settings`), `.git/extra.config` included; `core.attributesFile` and `core.excludesFile`
+  targets: the same (kind `attributes`);
+- a `.git/hooks`, `.git/info` or `.git/config` that is a link: what it leads to in the checkout is
+  `Frozen` with its subtree (kinds `hooks`, `info`) or `ReadOnly` (`settings`); a link inside
+  such a folder also protects its target (kind `hook`). The link keeps `gitMetadata`'s rule.
+
+**The folder `core.hooksPath` names is deliberately NOT protected** (owner's decision pending,
+2026-12-23). A full version froze it (`.githooks` from `coop init`; Husky's `.husky/_` plus the 28
+hook names in `.husky`, since `_/h` runs the file of the same name in the parent) and was measured
+in a live box with Git 2.47.3 before it was cut:
+
+| In the box, across a commit that changes a tracked hook | Exit | Result |
+|---|---|---|
+| `git checkout <branch>` | 0 | prints `unable to unlink old '.githooks/pre-commit': Permission denied`; HEAD and every other file move; the hook keeps its bytes and reads as modified, so `git commit -a` there would record the old hook |
+| `git stash` in that state | 1 | saves an entry, then `Could not reset index file` |
+| `git checkout -f <first branch>` | 1 | same line; the tree is clean after |
+| `git merge <branch>` | 2 | `Merge with strategy ort failed`; nothing changed, no `MERGE_HEAD` |
+| `git rebase <branch>` | 1 | `could not detach HEAD`; HEAD unmoved, the other branch's files written; `git reset --hard` restores |
+
+Husky's install failed too: husky 9.1.7 `index.js` (read from the npm tarball) runs
+`git config core.hooksPath`, then `rmSync('.husky/_/husky.sh', {force: true})`, `mkdirSync` and a
+write per hook with no `try`; the first unlink got `EACCES`, so the `prepare` script and with it
+`npm install` exit 1. `HUSKY=0` skips the install, and set for the whole box it would also turn
+the hooks off in `_/h`. Against that cost, the hooks usually call code the box can write anyway
+(`make check`, `npx lint-staged`). A version that keeps ordinary work needs a private copy of the
+generated folder mounted over it in the box, like the private Git folder, and an answer for
+tracked hooks. The full patch is kept outside the repository as
+`~/.cache/coop-gitro-probe/g7-full-with-hook-folders.patch` (base 0bf0d863a).
+
+Facts that are easy to get wrong:
+
+- **What is read.** `.git/config` and `.git/config.worktree` (whether or not
+  `extensions.worktreeConfig` is set; a linked `config.worktree` is followed like a linked
+  `config`) through `hostFileTree.resolve` and `readSmallFile` (no link in the path, at most
+  1 MiB), then each include that is in the checkout, at most `maxGitIncludeDepth` (4) deep and
+  `maxGitIncludeFiles` (16) files, every condition taken. A target past either bound is protected
+  and not read. Nothing outside the checkout is opened: no global, XDG or system config is read,
+  so a checkout file that `~/.gitconfig` includes (absolute or `~/`) is not protected. The
+  `config.worktree` of a linked worktree (`.git/worktrees/*`) is not walked either: Git reads it
+  from another working folder, and `gitMetadata` already keeps the box from writing it.
+- **An include path is walked as the disk walks it.** `gitPathInside` joins the value to the
+  folder of the including file's name without cleaning, and `resolve` no longer cleans either:
+  `..` pops the folder the names before it led to. With `link -> deep/dir`, `../link/a.cfg`
+  including `../evil.cfg` is `deep/evil.cfg`; a lexical clean protected `evil.cfg` instead. A
+  path that is outside by its name alone is skipped silently, one that leaves through a link is
+  a `gitUnread` row.
+- **A settings file is read once per name it is reached by** (`read` is keyed by naming path and
+  resolved file): a relative include starts from the folder of the name, so `one/s.cfg` and a
+  link `two/s.cfg` to it name `one/rel.cfg` and `two/rel.cfg`. Each reading counts toward the 16.
+- **What stands in an include's place stays there.** An include that names a folder, or whose
+  path has a regular file where it needs a folder (`resolved.blocked`), reads nothing today; the
+  folder or that file is `ReadOnly`, so the box cannot move it aside and put its own file under
+  the name. Such a name is not in the manifest's `git` and takes no proposal.
+- **A proposal is spelled as the host spells it** (`gitPathSpelledAsHost`). `gitPathNamed`
+  compares folded names; on a disk that tells `Tools` from `tools`, a proposal under
+  `Tools/Hooks` would publish as an ordinary new file. The part of the proposal's path that
+  stands for the named path must be that path, or a spelling the host's disk opens as the same
+  file (same device and inode); else it is `Refused` with the host's spelling. The static Claude
+  paths have no such check. Git itself lists each file (`listGitConfigBytes`: a copy in
+  the temp folder, `config --file F --no-includes`, no repository, no user or system config), so
+  no parser of ours decides what a key is.
+- **Git is started only for a file that holds one of three words** (`gitSettingsWords`:
+  `include`, `attributesfile`, `excludesfile`, any case). Git spells a key's name out in the
+  file, so a file without them names nothing: an ordinary repository starts no Git for this.
+  `claudeHostFiles` keeps its answer on the census (`filesystemInventory.hostRules`), which a
+  launch asks three times.
+- **Where a relative path starts.** `core.attributesFile` and `core.excludesFile` from the
+  checkout's top folder; an include from the folder of the file that names it, by that file's
+  name and not where a link leads (`../.gitconfig` in `.git/config` is `.gitconfig`). `~/x` is
+  expanded, and `~user` and `%(prefix)` are outside.
+- **Unreadable never fails the launch.** A config Git cannot list, a special file, a link out of
+  the checkout or a bound passed keeps what was read and adds a row to `gitUnread`; run.go prints
+  `Git settings not read, what they name stays writable: …`.
+- **The digest needs nothing new.** The paths are in `claudeRules.flags`, so `hostFiles` holds
+  their objects and `digest()` counts them by path and flags: a host save of the included file
+  or a file made under a reserved name restarts nothing, a branch switch that removes and
+  restores the included file restarts nothing, and a first include does
+  (`TestGitNamedFilesCountInTheServiceDigestByName`). One case does restart on every switch: an
+  include below a folder that only some branches have. Without the folder the rules hold a
+  reserved `Folder` for it, with it they hold none, and the difference is real: a service
+  admitted with the folder there could make the name a link once the host removed it. The same
+  holds for a Claude script below a missing folder. To end the restarts, give an existing
+  ancestor the same `Folder` path rule in the kernel table and count it in the digest in both
+  states; not built.
+- **Proposals are per project and per launch.** The manifest records the resolved paths with
+  their kinds in `git` (`hostGitPath`; optional, version unchanged). `gitPathKind` accepts a file
+  of that list or any file below a folder of it, so a new hook in a linked hooks target is a
+  `create`. Above `hostFilesNamed`, `scanHostFileBox` reads the host's settings again
+  (`currentGitPaths`, a `hostFileTree` with no inventory that asks the disk) once per box, and
+  only when such a path has a change: a path they no longer lead to is `Refused`
+  (`hostFileUnnamed`). The change is judged first, because `key()` holds the conflict and must be
+  the same for the status scan, which reads no settings. `Publish` reviews again under the lock,
+  so settings changed after the person read the review give another digest and nothing is written.
+- **Staging is still `.claude/.coop-publish`.** It is reserved `Frozen` in every checkout that is
+  not a fork, with or without a `.claude`, and on the checkout's filesystem. The publication makes
+  `.claude` for the rename and removes it again.
+- **A tracked included file has the checkout cost above** in the box: `git checkout` across a
+  commit that changes `.gitconfig` exits 0 with `unable to unlink old`, leaves it as modified, and
+  `git checkout -f` back restores the tree (measured in the live test).
+- Not covered: forks, mount protection, a submodule's own settings, anything the global, XDG or
+  system config names (relative, absolute or `~/`), a linked worktree's `config.worktree`, and a
+  file included after the box started.
+
+Proof: `TestReadGitTargets*`, `TestFilesystemSnapshotProtectsWhatGitSettingsName`,
+`TestFilesystemSnapshotWithGitSettingsThatCannotBeRead`,
+`TestReadGitTargetsWalksIncludePathsAsTheDiskDoes`,
+`TestFilesystemSnapshotKeepsWhatStandsInAnIncludesPlace`,
+`TestHostFilesRefuseAGitProposalUnderAnotherSpelling`,
+`TestGitNamedFilesCountInTheServiceDigestByName`, `TestHostFilesProposeGitSettingsAndLinkedHooks`,
+`TestHostFilesRefuseAGitPathTheSettingsNoLongerName`,
+`TestHostFilesPublishOfGitFilesIsAllOrNothing`, live `TestFilesystemGitHostFilesRuntime`
+(testdata/filesystem_git_host_files.py: an included tracked `.gitconfig`, and a `.git/hooks` linked
+to `tools/hooks`).
 
 ## Claude host files are read-only in the box (2026-12-22)
 
@@ -804,6 +928,16 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — Files Git's settings include from the checkout are protected like `.git/config`:
+  include targets, `core.attributesFile`, `core.excludesFile` and the targets of a linked
+  `.git/hooks`, `.git/info` or `.git/config` (hostfiles_git.go). They reuse the Claude rules'
+  closures, digest rule, proposal folder and review; the manifest gained `git`, and a review
+  refuses a path the host's settings no longer lead to. The `core.hooksPath` folder was built,
+  measured and left out: the section records what freezing it broke. Siblings looked for and
+  left: a submodule's own settings, and what the global config names. After review the same
+  day: `config.worktree` is walked, include paths are walked as the disk walks them, a file is
+  read once per name, what stands in an include's place is kept, and a proposal must be spelled
+  as the host spells the path.
 - 2026-12-23 — Fourth pass, after the security review: `.mcp.json` server commands are read like
   hook commands (`ReadClaudeMCPCommands`, chosen by `ClaudeFileCommands`), so their scripts are
   protected and a proposed list gets `names`/`unread`; `npx`, `bunx`, `pnpx`, and a package script

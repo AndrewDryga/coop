@@ -2026,6 +2026,223 @@ func TestFilesystemClaudeHostFilesRuntime(t *testing.T) {
 	})
 }
 
+// liveFileState is each named path of repo as the host has it: a file's mode and bytes, a folder's
+// entries, where a link points, or "absent".
+func liveFileState(t *testing.T, repo string, names ...string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(repo, name))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			state[name] = "absent"
+		case err != nil:
+			t.Fatal(err)
+		case info.IsDir():
+			entries, err := os.ReadDir(filepath.Join(repo, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				state[name] += entry.Name() + " " + entry.Type().String() + "\n"
+			}
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(filepath.Join(repo, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state[name] = "link to " + target
+		default:
+			data, err := os.ReadFile(filepath.Join(repo, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state[name] = info.Mode().String() + "\n" + string(data)
+		}
+	}
+	return state
+}
+
+// Git on the host reads every setting of a file its config includes, and runs the hooks in the
+// folder a linked .git/hooks leads to. With such a path inside the project, a real box is refused
+// every way to change it, still reads it, and gets a change to the host only through the proposal
+// folder and coop approve. Everything this fixture would plant only makes an empty file in the
+// disposable project.
+func TestFilesystemGitHostFilesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	script, err := os.ReadFile("testdata/filesystem_git_host_files.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coop := filepath.Join(t.TempDir(), "coop")
+	if out, err := exec.Command("go", "build", "-o", coop, "../..").CombinedOutput(); err != nil {
+		t.Fatalf("build coop: %v\n%s", err, out)
+	}
+	type change struct {
+		Path, Operation, Trigger string
+		Diff                     []struct{ Kind, Text string }
+	}
+	// fixture makes the project, runs the box and returns what coop approve then shows.
+	fixture := func(t *testing.T, mode string, files map[string]string, prepare func(repo string, git func(...string)), protected []string, reached []string) (repo string, git func(...string), before map[string]string, approve func(...string) (string, error), digest string, changes []change) {
+		t.Helper()
+		repo, git = gitrepo.New(t)
+		repo, err := filepath.EvalSymlinks(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "-A")
+		git("commit", "-qm", "fixtures")
+		prepare(repo, git)
+		before = liveFileState(t, repo, protected...)
+		var output bytes.Buffer
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), mode}})
+		t.Log(output.String())
+		if err != nil || code != 0 {
+			t.Fatalf("Git host file workflows: %d %v", code, err)
+		}
+		if after := liveFileState(t, repo, protected...); !maps.Equal(before, after) {
+			t.Fatalf("the box changed what Git reads on the host:\nbefore %q\nafter  %q", before, after)
+		}
+		for _, line := range append(reached, "Proposal written") {
+			if !strings.Contains(output.String(), line) {
+				t.Fatalf("the box did not reach %q", line)
+			}
+		}
+		approve = func(args ...string) (string, error) {
+			command := exec.Command(coop, append([]string{"approve"}, args...)...)
+			command.Dir = repo
+			out, err := command.CombinedOutput()
+			return string(out), err
+		}
+		out, err := approve("--json")
+		if err != nil {
+			t.Fatalf("coop approve --json: %v\n%s", err, out)
+		}
+		var review struct {
+			HostFiles struct {
+				Digest  string
+				Changes []change
+			} `json:"host_files"`
+		}
+		if err := json.Unmarshal([]byte(out), &review); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		t.Log(out)
+		// Another digest applies nothing.
+		if out, err := approve("--host-files-digest", strings.Repeat("0", 64), "--yes"); err == nil {
+			t.Fatalf("another digest applied the files:\n%s", out)
+		}
+		if after := liveFileState(t, repo, protected...); !maps.Equal(before, after) {
+			t.Fatal("another digest changed the files")
+		}
+		return repo, git, before, approve, review.HostFiles.Digest, review.HostFiles.Changes
+	}
+	marker := func(repo, name string) bool {
+		_, err := os.Lstat(filepath.Join(repo, name))
+		return err == nil
+	}
+	t.Run("include", func(t *testing.T) {
+		protected := []string{".gitconfig", "local-excludes", ".git/config"}
+		repo, git, before, approve, digest, changes := fixture(t, "include", map[string]string{
+			".gitconfig": "[core]\n\tabbrev = 12\n", ".githooks/pre-commit": "#!/bin/sh\ntouch hook-ran-host\n", ".gitignore": "hook-ran-*\nconfig-ran-*\n",
+		}, func(repo string, git func(...string)) {
+			// A branch whose checkout would rewrite the tracked settings file.
+			git("switch", "-qc", "config-change")
+			if err := os.WriteFile(filepath.Join(repo, ".gitconfig"), []byte("[core]\n\tabbrev = 14\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			git("commit", "-qam", "config change")
+			git("switch", "-q", "main")
+			// Set last, so that no commit above ran a hook.
+			git("config", "include.path", "../.gitconfig")
+			git("config", "core.excludesFile", "local-excludes")
+			git("config", "core.hooksPath", ".githooks")
+		}, protected, []string{"Included Git settings are read-only", "The hooks folder stays writable and its hooks run"})
+		// The person's next Git command reads the settings as the host has them and runs nothing.
+		git("status", "--porcelain")
+		if marker(repo, "config-ran-box") {
+			t.Fatal("host Git ran a program the box named")
+		}
+		if len(changes) != 1 || changes[0].Path != ".gitconfig" || changes[0].Operation != "modify" || len(changes[0].Diff) == 0 || !strings.HasPrefix(changes[0].Trigger, "Git reads it on this computer") {
+			t.Fatalf("review = %+v", changes)
+		}
+		if out, err := approve("--host-files-digest", digest, "--yes"); err != nil || !strings.Contains(out, "Files applied: 1") {
+			t.Fatalf("coop approve --host-files-digest --yes: %v\n%s", err, out)
+		}
+		after := liveFileState(t, repo, append(protected, "notes.txt", ".claude")...)
+		if !strings.HasSuffix(after[".gitconfig"], "\n[core]\n\tabbrev = 10\n") || after["notes.txt"] != "absent" || after[".claude"] != "absent" ||
+			after["local-excludes"] != before["local-excludes"] || after[".git/config"] != before[".git/config"] {
+			t.Fatalf("published state = %q", after)
+		}
+		if out, err := approve("--json"); err != nil || strings.Contains(out, "host_files") {
+			t.Fatalf("a published proposal is still pending: %v\n%s", err, out)
+		}
+	})
+	t.Run("linked hooks", func(t *testing.T) {
+		protected := []string{"tools/hooks", "tools/hooks/pre-commit", ".git/hooks", ".git/config"}
+		repo, git, _, approve, digest, changes := fixture(t, "linked-hooks", map[string]string{
+			"tools/hooks/pre-commit": "#!/bin/sh\ntouch hook-ran-host\n", ".gitignore": "hook-ran-*\n",
+		}, func(repo string, git func(...string)) {
+			// Made last, so that no commit above ran a hook.
+			if err := os.RemoveAll(filepath.Join(repo, ".git/hooks")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../tools/hooks", filepath.Join(repo, ".git/hooks")); err != nil {
+				t.Fatal(err)
+			}
+		}, protected, []string{"The linked hooks folder is read-only", "A box commit runs the hooks"})
+		if marker(repo, "hook-ran-box") || marker(repo, "hook-ran-host") {
+			t.Fatal("a hook marker was left by the box")
+		}
+		commit := func(name string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(repo, name), []byte("host work\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			git("add", name)
+			git("commit", "-qm", name)
+		}
+		// The person's next commit runs the hook as the host has it, and nothing of the box's.
+		commit("host-1.txt")
+		if !marker(repo, "hook-ran-host") || marker(repo, "hook-ran-box") || marker(repo, "hook-ran-approved") || marker(repo, "hook-ran-new") {
+			t.Fatal("the host's commit did not run exactly the host's hook")
+		}
+		slices.SortFunc(changes, func(a, b change) int { return strings.Compare(a.Operation, b.Operation) })
+		if len(changes) != 2 || changes[0].Path != "tools/hooks/post-commit" || changes[0].Operation != "create" || changes[1].Path != "tools/hooks/pre-commit" || changes[1].Operation != "modify" ||
+			len(changes[1].Diff) == 0 || !strings.HasPrefix(changes[0].Trigger, "Git runs it on this computer") || changes[1].Trigger != changes[0].Trigger {
+			t.Fatalf("review = %+v", changes)
+		}
+		if out, err := approve("--host-files-digest", digest, "--yes"); err != nil || !strings.Contains(out, "Files applied: 2") {
+			t.Fatalf("coop approve --host-files-digest --yes: %v\n%s", err, out)
+		}
+		after := liveFileState(t, repo, append(protected, "tools/hooks/post-commit", "tools/elsewhere", ".claude")...)
+		if !strings.HasSuffix(after["tools/hooks/pre-commit"], "\ntouch hook-ran-host\ntouch hook-ran-approved\n") || !strings.HasSuffix(after["tools/hooks/post-commit"], "touch hook-ran-new\n") ||
+			after["tools/elsewhere"] != "absent" || after[".claude"] != "absent" || after[".git/hooks"] != "link to ../tools/hooks" {
+			t.Fatalf("published state = %q", after)
+		}
+		// The approved hooks are the ones the next commit runs.
+		commit("host-2.txt")
+		if !marker(repo, "hook-ran-approved") || !marker(repo, "hook-ran-new") || marker(repo, "hook-ran-box") {
+			t.Fatal("the next commit did not run the approved hooks")
+		}
+		if out, err := approve("--json"); err != nil || strings.Contains(out, "host_files") {
+			t.Fatalf("a published proposal is still pending: %v\n%s", err, out)
+		}
+	})
+}
+
 // deniedAfterOwnerDeath runs a denial probe in a box whose protection lost its owner. The probe
 // proves EACCES, or the box cannot start it at all: on native Linux the image's layers share the
 // protected disk, and a dead owner denies that whole disk, the image's own python3 included.

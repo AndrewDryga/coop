@@ -47,10 +47,15 @@ type claudeRules struct {
 	reserved map[string]uint32
 	// unread are the commands in the settings that co:op could not read to the end.
 	unread []string
+	// git are the paths Git's settings on the host lead to inside the project, as protected, and
+	// gitUnread what of those settings co:op could not read (hostfiles_git.go).
+	git       []hostGitPath
+	gitUnread []string
 }
 
 // hostFileTree answers questions about the names in a project's inventory, in the disk's own
-// spelling: a Mac opens .Claude as .claude.
+// spelling: a Mac opens .Claude as .claude. Without an inventory it asks the disk for each name,
+// which is how a review looks at the project: it has no census, and needs none for a few paths.
 type hostFileTree struct {
 	root      string
 	inventory *filesystemInventory
@@ -60,6 +65,11 @@ type hostFileTree struct {
 
 // child is the path of dir's entry that the disk opens as name, and whether it exists.
 func (t *hostFileTree) child(dir, name string) (string, bool) {
+	if t.inventory == nil {
+		rel := path.Join(dir, name)
+		_, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(rel)))
+		return rel, err == nil
+	}
 	names, listed := t.children[dir]
 	if !listed {
 		names = map[string]string{}
@@ -82,6 +92,18 @@ func (t *hostFileTree) child(dir, name string) (string, bool) {
 	return path.Join(dir, name), false
 }
 
+// mode is the type of the path rel, which exists.
+func (t *hostFileTree) mode(rel string) os.FileMode {
+	if t.inventory != nil {
+		return t.inventory.objects[rel].mode
+	}
+	info, err := os.Lstat(filepath.Join(t.root, filepath.FromSlash(rel)))
+	if err != nil {
+		return os.ModeIrregular
+	}
+	return info.Mode()
+}
+
 // resolved is where a project path leads when the links in it are followed inside the project.
 type resolved struct {
 	// final is the path with no link in it. When missing is not empty, final is the last part
@@ -92,13 +114,17 @@ type resolved struct {
 	links []string
 	// ok is false when the path leaves the project or cannot be followed.
 	ok bool
+	// blocked is the regular file that stands where the path needs a folder, when that is why it
+	// cannot be followed.
+	blocked string
 }
 
-// resolve follows rel from the project's top folder, one name at a time. A link is followed only
-// to a place inside the project.
+// resolve follows rel from the project's top folder, one name at a time, as the disk does: ".."
+// is the folder above where the names before it led, which after a link is not the folder above
+// the link. A link is followed only to a place inside the project.
 func (t *hostFileTree) resolve(rel string) resolved {
 	result := resolved{final: "."}
-	pending := strings.Split(path.Clean(rel), "/")
+	pending := strings.Split(rel, "/")
 	for hops := 0; len(pending) > 0; {
 		name := pending[0]
 		pending = pending[1:]
@@ -118,7 +144,7 @@ func (t *hostFileTree) resolve(rel string) resolved {
 			result.ok = !slices.Contains(pending, "..")
 			return result
 		}
-		mode := t.inventory.objects[child].mode
+		mode := t.mode(child)
 		switch {
 		case mode&os.ModeSymlink != 0:
 			result.links = append(result.links, child)
@@ -136,11 +162,13 @@ func (t *hostFileTree) resolve(rel string) resolved {
 				}
 				result.final, target = ".", inside
 			}
-			pending = append(strings.Split(path.Clean(filepath.ToSlash(target)), "/"), pending...)
+			pending = append(strings.Split(filepath.ToSlash(target), "/"), pending...)
 		case mode.IsDir():
 			result.final = child
 		default:
-			if len(pending) > 0 {
+			// Names that add nothing may follow a file; anything else needs a folder here.
+			if slices.ContainsFunc(pending, func(name string) bool { return name != "" && name != "." }) {
+				result.blocked = child
 				return result
 			}
 			result.final = child
@@ -166,7 +194,20 @@ func (t *hostFileTree) subtree(dir string) []string {
 //
 // A protected name that is a link is read-only, and so is the file or folder it leads to when that
 // is inside the project.
+//
+// The same rules hold what Git's settings on the host lead to inside the project (hostfiles_git.go).
+// One census is asked more than once in a launch, and reading Git's settings can start Git, so the
+// answer is kept with the census.
 func claudeHostFiles(root string, inventory *filesystemInventory, profile fsfilter.Profile) claudeRules {
+	if inventory.hostRules == nil {
+		rules := readHostFileRules(root, inventory, profile)
+		inventory.hostRules = &rules
+	}
+	return *inventory.hostRules
+}
+
+// readHostFileRules reads the rules claudeHostFiles returns.
+func readHostFileRules(root string, inventory *filesystemInventory, profile fsfilter.Profile) claudeRules {
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}
 	}
@@ -257,6 +298,26 @@ func claudeHostFiles(root string, inventory *filesystemInventory, profile fsfilt
 		}
 		return rules
 	}
+
+	named := readGitTargets(t)
+	rules.gitUnread = named.unread
+	for _, target := range named.targets {
+		if gitFolderKind(target.Kind) {
+			folder(target.Path)
+			continue
+		}
+		file(target.Path)
+		// A name Git cannot read a file from today, because it is a folder or because a file
+		// stands where its path needs a folder: what is in the way stays where it is, or the box
+		// would move it aside and put a file of its own under the name.
+		switch at := t.resolve(target.Path); {
+		case at.blocked != "":
+			rules.flags[at.blocked] |= fsfilter.ReadOnly
+		case at.ok && len(at.missing) == 0 && at.final != "." && inventory.objects[at.final].mode.IsDir():
+			rules.flags[at.final] |= fsfilter.ReadOnly
+		}
+	}
+	rules.git = named.resolve(t)
 
 	commands(file(hostsurface.ClaudeMCPFile), hostsurface.ReadClaudeMCPCommands)
 	claude := t.resolve(hostsurface.ClaudeDir)

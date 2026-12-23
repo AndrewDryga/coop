@@ -2081,7 +2081,9 @@ Usage: coop approve [--case-exposure] [--json]
 
   For files Claude Code runs on this computer (.claude/settings.json,
   .claude/settings.local.json, .claude/hooks/, the scripts they name and
-  .mcp.json), it lists each change a box proposes under /coop/host-files/:
+  .mcp.json), and for the settings files in the checkout that Git's
+  settings include, it lists each change a box proposes under
+  /coop/host-files/:
   the file, what runs it, the box, both versions and every changed line.
   It asks one question for them, apart from every other. A yes writes
   those files. A change it cannot show whole, or cannot apply to the file

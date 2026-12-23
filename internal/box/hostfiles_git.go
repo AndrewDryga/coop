@@ -1,0 +1,323 @@
+package box
+
+import (
+	"bytes"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+)
+
+// Git on the host reads every setting of a file an include names, and takes filters and hidden
+// files from core.attributesFile and core.excludesFile. When such a path is inside the project
+// (../.gitconfig as an include) a box that could write it would set core.fsmonitor or an alias
+// and run a command as the person at their next Git command, exactly as with .git/config. The
+// same holds for what a .git/hooks, .git/info or .git/config that is a link leads to. So a launch
+// reads what the host's settings name, from the files as the host has them, and protects those
+// paths with the rules of hostfiles_policy.go; a change goes through the same proposal folder.
+//
+// Only .git/config and the files it includes inside the project are read. Nothing is run, and no
+// file outside the project is opened.
+//
+// The folder core.hooksPath names (.githooks from coop init, .husky/_ from Husky) is left
+// writable on purpose: see the card filesystem-enforcement.md for what freezing it cost.
+
+const (
+	// maxGitIncludeDepth is how many includes deep a settings file is read, and
+	// maxGitIncludeFiles how many settings files in all.
+	maxGitIncludeDepth = 4
+	maxGitIncludeFiles = 16
+	// maxGitHookLinks bounds the links looked at in one hooks folder.
+	maxGitHookLinks = 64
+)
+
+// hostGitPath is one path Git's settings name, and what Git does with it (hostsurface.Git*).
+type hostGitPath struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+// gitFolderKind reports whether a path of this kind is a folder protected with all it holds.
+func gitFolderKind(kind string) bool {
+	return kind == hostsurface.GitHooksFolder || kind == hostsurface.GitInfoFolder
+}
+
+// gitTargets is what Git's settings name inside a project, as they spell it: no link is followed.
+type gitTargets struct {
+	targets []hostGitPath
+	// unread says what of the settings could not be read; what that part names is not protected.
+	unread []string
+}
+
+// gitSettingsWords are the names of the settings read here. Git spells a setting's name out in
+// the file, so a file with none of these words names nothing, and Git is not started for it.
+var gitSettingsWords = [][]byte{[]byte("include"), []byte("attributesfile"), []byte("excludesfile")}
+
+// gitSettingsNamed lists the settings in data when it may hold one of gitSettingsWords.
+func gitSettingsNamed(data []byte) (gitConfigValues, error) {
+	lower := bytes.ToLower(data)
+	if !slices.ContainsFunc(gitSettingsWords, func(word []byte) bool { return bytes.Contains(lower, word) }) {
+		return nil, nil
+	}
+	return listGitConfigBytes("", data)
+}
+
+// gitPathInside is the project path a setting's value names, read from the folder base as Git
+// does, and whether it can be inside the project. A relative value is joined to base as it is
+// written: Git hands the joined path to the disk, where ".." after a link is the folder above
+// the link's target, so only hostFileTree.resolve can say where it leads.
+func gitPathInside(root, value, base string) (string, bool) {
+	switch {
+	case value == "":
+		return "", false
+	case strings.HasPrefix(value, "~/"):
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		value = filepath.Join(home, value[2:])
+	case strings.HasPrefix(value, "~"), strings.HasPrefix(value, "%(prefix)"):
+		return "", false // another person's home, or Git's own install folder
+	}
+	if filepath.IsAbs(value) {
+		return projectRelative(root, value)
+	}
+	return base + "/" + filepath.ToSlash(value), true
+}
+
+// readGitTargets reads what the host's Git settings name inside the project of t. A project whose
+// .git is not a real folder has none: its Git folder is somewhere a box does not reach.
+func readGitTargets(t *hostFileTree) gitTargets {
+	var out gitTargets
+	git, exists := t.child(".", ".git")
+	if !exists || !t.mode(git).IsDir() {
+		return out
+	}
+	add := func(rel, kind string) {
+		if target := (hostGitPath{rel, kind}); rel != "." && !slices.Contains(out.targets, target) {
+			out.targets = append(out.targets, target)
+		}
+	}
+	unread := func(row string) {
+		if !slices.Contains(out.unread, row) {
+			out.unread = append(out.unread, row)
+		}
+	}
+	// A metadata path that is a link is protected as the link (gitMetadata). Where it leads is
+	// what Git reads, so that is protected like the path itself.
+	for _, linked := range []hostGitPath{{"hooks", hostsurface.GitHooksFolder}, {"info", hostsurface.GitInfoFolder}, {"config", hostsurface.GitSettingsFile}, {"config.worktree", hostsurface.GitSettingsFile}} {
+		if rel, exists := t.child(git, linked.Path); exists && t.mode(rel)&os.ModeSymlink != 0 {
+			add(rel, linked.Kind)
+		}
+	}
+	type settingsFile struct {
+		path  string
+		depth int
+	}
+	// config.worktree counts once extensions.worktreeConfig is set, and Git then follows its
+	// includes too. It is read whether or not the extension is set: the file is the box's to
+	// neither make nor change, so reading it costs nothing and misses nothing.
+	queue := []settingsFile{{git + "/config", 0}, {git + "/config.worktree", 0}}
+	// A file is read once for each name it is reached by: a relative include in it starts from
+	// the folder of that name, so two names give two sets of targets.
+	read := map[string]bool{}
+	for len(queue) > 0 {
+		next := queue[0]
+		queue = queue[1:]
+		at := t.resolve(next.path)
+		shown := path.Clean(next.path)
+		switch {
+		case !at.ok && at.blocked == "" && !filepath.IsLocal(filepath.FromSlash(shown)):
+			continue // outside the project by its name alone: not the box's to write
+		case !at.ok:
+			unread(shown + " leads out of the project or cannot be followed")
+			continue
+		case len(at.missing) > 0:
+			continue // not there, so it sets nothing; the name is reserved
+		case !t.mode(at.final).IsRegular():
+			unread(shown + " is not a regular file")
+			continue
+		case read[next.path+"\x00"+at.final]:
+			continue
+		case len(read) >= maxGitIncludeFiles:
+			unread("more than 16 settings files are included; " + shown + " and the rest were not read")
+			queue = nil
+			continue
+		}
+		read[next.path+"\x00"+at.final] = true
+		data, err := readSmallFile(t.root, at.final)
+		if err != nil {
+			unread(shown + " could not be read")
+			continue
+		}
+		values, err := gitSettingsNamed(data)
+		if err != nil {
+			unread(shown + " is not a settings file Git can list")
+			continue
+		}
+		for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
+			for _, value := range values[key] {
+				if rel, inside := gitPathInside(t.root, value, "."); inside {
+					add(rel, hostsurface.GitAttributesFile)
+				}
+			}
+		}
+		// Every condition counts as met: which branch is checked out or where the folder is can
+		// change after the launch.
+		for _, key := range slices.Sorted(mapKeys(values)) {
+			if key != "include.path" && !(strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path")) {
+				continue
+			}
+			for _, value := range values[key] {
+				// Git reads a relative include from the folder of the file that names it: the
+				// name as written, up to its last part.
+				base := "."
+				if cut := strings.LastIndexByte(next.path, '/'); cut >= 0 {
+					base = next.path[:cut]
+				}
+				rel, inside := gitPathInside(t.root, value, base)
+				if !inside {
+					continue
+				}
+				add(rel, hostsurface.GitSettingsFile)
+				if next.depth >= maxGitIncludeDepth {
+					unread(path.Clean(rel) + " is included more than 4 files deep and was not read")
+					continue
+				}
+				queue = append(queue, settingsFile{rel, next.depth + 1})
+			}
+		}
+	}
+	return out
+}
+
+// names is the entries of the folder dir, at most maxGitHookLinks of them looked at by a caller.
+func (t *hostFileTree) names(dir string) []string {
+	if t.inventory == nil {
+		folder, err := os.Open(filepath.Join(t.root, filepath.FromSlash(dir)))
+		if err != nil {
+			return nil
+		}
+		defer folder.Close()
+		names, _ := folder.Readdirnames(maxHostFileCount)
+		for i, name := range names {
+			names[i] = path.Join(dir, name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	t.child(dir, ".") // lists the folder
+	names := make([]string, 0, len(t.children[dir]))
+	for _, rel := range t.children[dir] {
+		names = append(names, rel)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// resolve is the targets as a launch protects them: each where it leads inside the project, a
+// folder that is in fact a file as that file, and what a link in such a folder leads to as a file.
+// A target that leaves the project is left out.
+func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
+	var out []hostGitPath
+	add := func(rel, kind string) {
+		if target := (hostGitPath{rel, kind}); rel != "." && !slices.Contains(out, target) {
+			out = append(out, target)
+		}
+	}
+	fileKind := map[string]string{hostsurface.GitHooksFolder: hostsurface.GitHookFile, hostsurface.GitInfoFolder: hostsurface.GitAttributesFile}
+	for _, target := range g.targets {
+		at := t.resolve(target.Path)
+		if !at.ok {
+			continue
+		}
+		final := path.Join(append([]string{at.final}, at.missing...)...)
+		switch {
+		case !gitFolderKind(target.Kind):
+			// A name that is a folder today is protected as it stands and takes no proposal.
+			if len(at.missing) > 0 || !t.mode(final).IsDir() {
+				add(final, target.Kind)
+			}
+		case len(at.missing) > 0:
+			add(final, target.Kind)
+		case !t.mode(final).IsDir():
+			add(final, fileKind[target.Kind])
+		default:
+			add(final, target.Kind)
+			links := 0
+			for _, name := range t.names(final) {
+				if t.mode(name)&os.ModeSymlink == 0 {
+					continue
+				}
+				if links++; links > maxGitHookLinks {
+					break
+				}
+				if to := t.resolve(name); to.ok && len(to.missing) == 0 && t.mode(to.final).IsRegular() {
+					add(to.final, fileKind[target.Kind])
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b hostGitPath) int {
+		return strings.Compare(a.Path+"\x00"+a.Kind, b.Path+"\x00"+b.Kind)
+	})
+	return out
+}
+
+// gitPathKind is what Git does with the project path rel according to paths: the kind of the file
+// itself, or of the folder that holds it. Like every check of a protected name it compares the
+// spellings a Mac's disk opens as one file.
+func gitPathKind(paths []hostGitPath, rel string) (string, bool) {
+	named, ok := gitPathNamed(paths, rel)
+	return named.Kind, ok
+}
+
+// gitPathNamed is the entry of paths that gitPathKind judges rel by.
+func gitPathNamed(paths []hostGitPath, rel string) (hostGitPath, bool) {
+	key := hostsurface.Key(rel)
+	for _, named := range paths {
+		if !gitFolderKind(named.Kind) && hostsurface.Key(named.Path) == key {
+			return named, true
+		}
+	}
+	for _, named := range paths {
+		if gitFolderKind(named.Kind) && strings.HasPrefix(key, hostsurface.Key(named.Path)+"/") {
+			return named, true
+		}
+	}
+	return hostGitPath{}, false
+}
+
+// gitPathSpelledAsHost reports whether a proposal for rel, judged by named, is written under the
+// name the host has. gitPathNamed compares folded names, which on a Mac's disk are one file. On a
+// disk that tells Tools from tools a proposal under Tools/Hooks would be published as an
+// ordinary new file beside the folder Git runs. So the part of rel that stands for named is
+// named itself, or a second spelling the host's disk opens as the same file.
+func gitPathSpelledAsHost(root *os.File, named hostGitPath, rel string) bool {
+	parts := strings.Split(rel, "/")
+	count := strings.Count(named.Path, "/") + 1
+	if len(parts) < count {
+		return false
+	}
+	spelled := strings.Join(parts[:count], "/")
+	if spelled == named.Path {
+		return true
+	}
+	var host, proposed unix.Stat_t
+	return unix.Fstatat(int(root.Fd()), named.Path, &host, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		unix.Fstatat(int(root.Fd()), spelled, &proposed, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		host.Dev == proposed.Dev && host.Ino == proposed.Ino
+}
+
+// currentGitPaths is what the host's Git settings name in repo now, read from the disk. A review
+// asks it before a proposal for such a path is shown or applied: the settings may have changed
+// since the box that proposes started.
+func currentGitPaths(repo string) []hostGitPath {
+	t := &hostFileTree{root: repo, children: map[string]map[string]string{}}
+	return readGitTargets(t).resolve(t)
+}

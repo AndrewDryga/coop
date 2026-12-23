@@ -132,6 +132,8 @@ them:
 | `commondir` and `config.worktree` in the Git folder of each linked worktree under `.git/worktrees/` | the same |
 | the `.git` folder itself | cannot be renamed or replaced |
 | the `.git` file of a project that is a linked worktree or a submodule | read-only |
+| a file in the checkout that `include.path` or an `includeIf` names, `core.attributesFile` and `core.excludesFile` | read-only, and cannot be created |
+| the folder or file in the checkout that a linked `.git/hooks`, `.git/info` or `.git/config` leads to | the same as the path itself |
 
 Commits, merges, rebases, fetches, pushes, tags, stashes and `git worktree add` work as before,
 because none of them writes these paths.
@@ -185,12 +187,21 @@ These cases are not covered, and plain Git on the host can still run what the bo
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index
   as a submodule, `git status` on the host reads them. The same holds when the box rewrites the
   `.git` file in a submodule's working folder.
-- A folder that `.git/config` names, such as `core.hooksPath` or an `include.path`, and the target
-  of a `.git/hooks` or `.git/config` that is a link, stay writable when they are in the checkout.
+- The folder `core.hooksPath` names stays writable in a box when it is in the checkout: `.githooks`
+  from `coop init`, Husky's `.husky/_` and the hook files in `.husky`. Your next commit on the host
+  runs hooks a box may have changed, the same way your next `make` runs a `Makefile` it changed. A
+  tracked hook shows in `git diff`. Husky's `.husky/_` is ignored by Git and does not.
+- An included file or a link target in a fork's checkout, in a submodule's own settings, or named
+  after the box started. A box that was running when you added the include keeps the rules it
+  started with until it restarts.
+- What your own Git settings outside the checkout name. co:op reads no global, XDG or system Git
+  config, so a file in the checkout that `~/.gitconfig` includes, by an absolute path or one that
+  starts with `~/`, stays writable in a box. So does a relative path there.
+- The `config.worktree` of a linked worktree. Its own includes are not read.
 - An unfinished rebase the box leaves in `.git` can hold `exec` steps. `git status` says that a
   rebase is in progress; `git rebase --abort` runs none of it, `git rebase --continue` does.
 
-co:op's own Git commands are protected from all four.
+co:op's own Git commands are protected from all of them.
 
 For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use [`coop fork <name> <target> --isolated`](forks.md#isolated-write-forks).
@@ -207,6 +218,32 @@ What co:op's Git commands do depends on where the repository keeps its Git data:
 
 co:op runs these checks before each of its Git commands, so an agent that is still running can
 change a pointer between two commands.
+
+### Settings files in the checkout
+
+A settings file that `.git/config` includes from the checkout, such as `../.gitconfig`, can name
+any program Git runs, so the box cannot write it. The same holds for the files
+`core.attributesFile` and `core.excludesFile` name, and for the folder or file a `.git/hooks`,
+`.git/info` or `.git/config` that is a link leads to. These rules apply in a checkout that is not a
+fork.
+
+co:op reads the names when the box starts, from `.git/config`, `.git/config.worktree` and each file
+they include that is in the checkout, at most 4 includes deep and 16 files. Every `includeIf` counts. It protects
+only what those settings name: a `.gitconfig` that nothing includes stays ordinary source.
+
+Settings that co:op cannot read protect what it read before them. The launch prints the part:
+
+```text
+Git settings not read, what they name stays writable: tools/shared.config is not a settings file Git can list
+```
+
+Git in the box reads these files as before. An agent changes one through
+[the proposal folder](#changing-one-of-these-files-from-a-box), like a Claude Code file.
+
+When Git tracks such a file, the box can no longer check out, merge or rebase across a commit that
+changes it. Git cannot replace the file and says `unable to unlink old '.gitconfig': Permission
+denied`. `git checkout` still moves to the other branch, and the file then shows as modified.
+`git checkout -f <branch>` or `git reset --hard` puts the tree back.
 
 ## Files Claude Code runs on the host
 
@@ -260,7 +297,10 @@ Claude settings command not read, its scripts stay writable: eval "$HOOK"
 
 Each box has a folder at `/coop/host-files/` with a copy of every protected file at the same path,
 such as `/coop/host-files/.claude/settings.json`. The agent changes the copy, adds a new hook under
-`/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. Nothing changes in the
+`/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. The
+[Git settings files in the checkout](#settings-files-in-the-checkout) are there too. A change to
+one of those is refused when your Git settings no longer name the path, or when the agent spells
+the path in another way than the checkout does. Nothing changes in the
 checkout until you answer the review, in the desktop app or with `coop approve` on the host. In a
 terminal it reads:
 

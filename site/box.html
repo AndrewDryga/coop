@@ -111,6 +111,7 @@
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
+<li class="reference-subsection"><a href="#settings-files-in-the-checkout">Settings files in the checkout</a></li>
 <li><a href="#files-claude-code-runs-on-the-host">Files Claude Code runs on the host</a></li>
 <li class="reference-subsection"><a href="#changing-one-of-these-files-from-a-box">Changing one of these files from a box</a></li>
 <li class="reference-subsection"><a href="#what-this-does-not-cover">What this does not cover</a></li>
@@ -271,6 +272,14 @@ them:</p>
 <td>the <code>.git</code> file of a project that is a linked worktree or a submodule</td>
 <td>read-only</td>
 </tr>
+<tr>
+<td>a file in the checkout that <code>include.path</code> or an <code>includeIf</code> names, <code>core.attributesFile</code> and <code>core.excludesFile</code></td>
+<td>read-only, and cannot be created</td>
+</tr>
+<tr>
+<td>the folder or file in the checkout that a linked <code>.git/hooks</code>, <code>.git/info</code> or <code>.git/config</code> leads to</td>
+<td>the same as the path itself</td>
+</tr>
 </tbody>
 </table></div></div>
 <p>Commits, merges, rebases, fetches, pushes, tags, stashes and <code>git worktree add</code> work as before,
@@ -318,12 +327,21 @@ worktree&#39;s <code>commondir</code> until it is next replaced.</p>
 <li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
 as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
 <code>.git</code> file in a submodule&#39;s working folder.</li>
-<li>A folder that <code>.git/config</code> names, such as <code>core.hooksPath</code> or an <code>include.path</code>, and the target
-of a <code>.git/hooks</code> or <code>.git/config</code> that is a link, stay writable when they are in the checkout.</li>
+<li>The folder <code>core.hooksPath</code> names stays writable in a box when it is in the checkout: <code>.githooks</code>
+from <code>coop init</code>, Husky&#39;s <code>.husky/_</code> and the hook files in <code>.husky</code>. Your next commit on the host
+runs hooks a box may have changed, the same way your next <code>make</code> runs a <code>Makefile</code> it changed. A
+tracked hook shows in <code>git diff</code>. Husky&#39;s <code>.husky/_</code> is ignored by Git and does not.</li>
+<li>An included file or a link target in a fork&#39;s checkout, in a submodule&#39;s own settings, or named
+after the box started. A box that was running when you added the include keeps the rules it
+started with until it restarts.</li>
+<li>What your own Git settings outside the checkout name. co:op reads no global, XDG or system Git
+config, so a file in the checkout that <code>~/.gitconfig</code> includes, by an absolute path or one that
+starts with <code>~/</code>, stays writable in a box. So does a relative path there.</li>
+<li>The <code>config.worktree</code> of a linked worktree. Its own includes are not read.</li>
 <li>An unfinished rebase the box leaves in <code>.git</code> can hold <code>exec</code> steps. <code>git status</code> says that a
 rebase is in progress; <code>git rebase --abort</code> runs none of it, <code>git rebase --continue</code> does.</li>
 </ul>
-<p>co:op&#39;s own Git commands are protected from all four.</p>
+<p>co:op&#39;s own Git commands are protected from all of them.</p>
 <p>For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name&gt; &lt;target&gt; --isolated</code></a>.</p>
 <p>What co:op&#39;s Git commands do depends on where the repository keeps its Git data:</p>
@@ -359,6 +377,23 @@ enter it, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name
 </table></div></div>
 <p>co:op runs these checks before each of its Git commands, so an agent that is still running can
 change a pointer between two commands.</p>
+<h3 id="settings-files-in-the-checkout">Settings files in the checkout</h3>
+<p>A settings file that <code>.git/config</code> includes from the checkout, such as <code>../.gitconfig</code>, can name
+any program Git runs, so the box cannot write it. The same holds for the files
+<code>core.attributesFile</code> and <code>core.excludesFile</code> name, and for the folder or file a <code>.git/hooks</code>,
+<code>.git/info</code> or <code>.git/config</code> that is a link leads to. These rules apply in a checkout that is not a
+fork.</p>
+<p>co:op reads the names when the box starts, from <code>.git/config</code>, <code>.git/config.worktree</code> and each file
+they include that is in the checkout, at most 4 includes deep and 16 files. Every <code>includeIf</code> counts. It protects
+only what those settings name: a <code>.gitconfig</code> that nothing includes stays ordinary source.</p>
+<p>Settings that co:op cannot read protect what it read before them. The launch prints the part:</p>
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Settings files in the checkout code example" tabindex="0"><code class="language-text">Git settings not read, what they name stays writable: tools/shared.config is not a settings file Git can list
+</code></pre></div>
+<p>Git in the box reads these files as before. An agent changes one through
+<a href="#changing-one-of-these-files-from-a-box">the proposal folder</a>, like a Claude Code file.</p>
+<p>When Git tracks such a file, the box can no longer check out, merge or rebase across a commit that
+changes it. Git cannot replace the file and says <code>unable to unlink old &#39;.gitconfig&#39;: Permission denied</code>. <code>git checkout</code> still moves to the other branch, and the file then shows as modified.
+<code>git checkout -f &lt;branch&gt;</code> or <code>git reset --hard</code> puts the tree back.</p>
 </section><section class="doc-section reference-section" id="files-claude-code-runs-on-the-host"><h2>Files Claude Code runs on the host</h2>
 <p>Claude Code runs the hooks a project&#39;s own settings name, with no question, when you open a session
 in the checkout on the host. Under <a href="secrets.html#how-hiding-works">eBPF protection</a>, in a checkout
@@ -451,7 +486,10 @@ tool run through <code>npx</code> or more than 4096 characters, protects the scr
 <h3 id="changing-one-of-these-files-from-a-box">Changing one of these files from a box</h3>
 <p>Each box has a folder at <code>/coop/host-files/</code> with a copy of every protected file at the same path,
 such as <code>/coop/host-files/.claude/settings.json</code>. The agent changes the copy, adds a new hook under
-<code>/coop/host-files/.claude/hooks/</code>, or removes a copy to remove the file. Nothing changes in the
+<code>/coop/host-files/.claude/hooks/</code>, or removes a copy to remove the file. The
+<a href="#settings-files-in-the-checkout">Git settings files in the checkout</a> are there too. A change to
+one of those is refused when your Git settings no longer name the path, or when the agent spells
+the path in another way than the checkout does. Nothing changes in the
 checkout until you answer the review, in the desktop app or with <code>coop approve</code> on the host. In a
 terminal it reads:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Changing one of these files from a box code example" tabindex="0"><code class="language-text">Files that run on this computer

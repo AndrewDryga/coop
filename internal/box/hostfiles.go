@@ -114,6 +114,12 @@ type hostFilesManifest struct {
 	Files     []hostFileBase `json:"files"`
 	Protected []string       `json:"protected,omitempty"`
 	Hidden    []string       `json:"hidden,omitempty"`
+	// Git are the paths Git's settings on the host led to at the launch: a settings file an include
+	// names, an attributes file, the folder a linked .git/hooks leads to, for which the box may
+	// also propose a new file.
+	// Which paths those are is the project's own choice, so a review asks the host's settings
+	// again before it shows or applies a change to one.
+	Git []hostGitPath `json:"git,omitempty"`
 }
 
 func (m hostFilesManifest) base(rel string) (hostFileBase, bool) {
@@ -184,7 +190,7 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 			return err
 		}
 		defer root.Close()
-		manifest := hostFilesManifest{Version: hostFilesVersion, Project: repo, Box: box.id, Agent: agent, Task: task, Started: time.Now().UTC().Truncate(time.Second), Files: []hostFileBase{}}
+		manifest := hostFilesManifest{Version: hostFilesVersion, Project: repo, Box: box.id, Agent: agent, Task: task, Started: time.Now().UTC().Truncate(time.Second), Files: []hostFileBase{}, Git: snapshot.gitPaths}
 		if manifest.RootIno, err = projectIdentity(repo); err != nil {
 			return err
 		}
@@ -705,6 +711,9 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 		if text, ok := hostsurface.ClaudeHostFile(rel); ok {
 			return text, true
 		}
+		if kind, ok := gitPathKind(manifest.Git, rel); ok {
+			return hostsurface.GitTrigger(kind), true
+		}
 		if _, seeded := manifest.base(rel); seeded || slices.Contains(manifest.Protected, rel) || slices.Contains(manifest.Hidden, rel) || slices.Contains(targets, rel) {
 			return hostsurface.HookTargetTrigger, true
 		}
@@ -722,6 +731,32 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 			c.BaseSHA256, c.BaseMode = base.SHA256, fs.FileMode(base.Mode)
 		}
 		return c
+	}
+	// A path the box may propose for only because Git's settings led to it at the launch is
+	// refused once they no longer do: Git on the host does not read the file then, and a yes would
+	// write an ordinary project file. The settings are read once, and only when such a path has
+	// a change that a person is about to be shown or to apply. The change is judged like any
+	// other first: its key holds the conflict and must not depend on how much a reader asks for.
+	var gitNow []hostGitPath
+	gitRead := false
+	unnamed := func(c *HostFileChange) {
+		if _, claude := hostsurface.ClaudeHostFile(c.Path); claude || slices.Contains(targets, c.Path) || detail == hostFilesNamed || c.Refused != "" {
+			return
+		}
+		named, counts := gitPathNamed(manifest.Git, c.Path)
+		if !counts {
+			return
+		}
+		if !gitPathSpelledAsHost(root, named, c.Path) {
+			c.Refused, c.Applied, c.Diff = "the project spells it "+named.Path+", and under another spelling it would be an ordinary new file: propose it under that name", false, nil
+			return
+		}
+		if !gitRead {
+			gitNow, gitRead = currentGitPaths(repo), true
+		}
+		if _, named := gitPathKind(gitNow, c.Path); !named {
+			c.Refused, c.Applied, c.Diff = hostFileUnnamed, false, nil
+		}
 	}
 	seen := map[string]bool{}
 	budget := maxHostFileCount
@@ -788,6 +823,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 				c.Refused = "the proposed file " + candidate.problem
 			default:
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
+				unnamed(&c)
 				if commands, holds := hostsurface.ClaudeFileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
 					c.Unread, c.Names = commands.Unread, unprotectedTargets(repo, commands.Targets, manifest)
 				}
@@ -813,10 +849,15 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 		c := change(base.Path)
 		c.Operation = "delete"
 		judgeHostFile(&c, readHostFile(root, base.Path), hostFileState{}, detail)
+		unnamed(&c)
 		scan.changes = append(scan.changes, c)
 	}
 	return scan, nil
 }
+
+// hostFileUnnamed is why a change to a path Git's settings led to when its box started is not
+// applied once they lead to it no more.
+const hostFileUnnamed = "Git's settings on this computer no longer lead to it, so Git there does not read it: it is an ordinary project file now, which a new box changes in the project"
 
 // currentHookTargets is the files the host's settings name now, so a script a newly approved hook
 // calls can be proposed before a box restarts.
@@ -1550,8 +1591,22 @@ func openParentAt(root *os.File, rel string, create bool) (*os.File, string, err
 }
 
 // hostFilesNote tells the agents in a box which files they cannot write and how to change them.
-const hostFilesNote = `
+var hostFilesNote = hostFilesNoteFor(nil)
+
+// hostFilesNoteFor is the note for a box of a project where Git's settings on the host lead to
+// git: which files those are is the project's own choice, so the note names them.
+func hostFilesNoteFor(git []hostGitPath) string {
+	gitRuns := ""
+	if len(git) > 0 {
+		names := make([]string, 0, 3)
+		for _, named := range git[:min(len(git), 3)] {
+			names = append(names, named.Path)
+		}
+		gitRuns = ", and Git there reads " + strings.Join(names, ", ") + " because its settings name them"
+	}
+	return `
 # Files that run on the owner's computer
-Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain, so these files are read-only in this box: a write is refused with "Permission denied".
+Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain` + gitRuns + `, so these files are read-only in this box: a write is refused with "Permission denied".
 To change one, write the changed version under ` + HostFilesPath + `/ at the same path (` + HostFilesPath + `/.claude/settings.json; a current copy of each file is already there), and say in your report which files you proposed: the owner reviews the change in co:op and applies it. Put a new hook script in ` + HostFilesPath + `/.claude/hooks/. A commit made in this box cannot include these files.
 `
+}

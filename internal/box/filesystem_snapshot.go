@@ -64,7 +64,8 @@ func (s *filesystemSnapshot) digest() (string, error) {
 		Mode     fs.FileMode
 	}
 	// The digest decides whether a kept service still has this launch's protection. The paths the
-	// host runs things from, Git's own folder and Claude Code's settings and hooks, count by their
+	// host runs things from, Git's own folder, the files its settings include, and Claude Code's
+	// settings and hooks, count by their
 	// names and rules and not by which file is behind a name: Git replaces .git/config on every
 	// saved setting and an editor replaces settings.json on every save, and a database must not
 	// restart each time. The service's rules deny those paths by name. A new name, such as a
@@ -135,6 +136,10 @@ type filesystemSnapshot struct {
 	claudePaths  []string
 	claudeUnread []string
 	claude       bool
+	// gitPaths are the paths among them that Git's settings on the host name, with what Git does
+	// with each, and gitUnread what of those settings could not be read (hostfiles_git.go).
+	gitPaths  []hostGitPath
+	gitUnread []string
 }
 
 // Count a hidden directory once, as the mount backend does, while including
@@ -209,6 +214,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	_, s.policy.Reserved = hostMetadata(root, inventory, profile)
 	claude := claudeHostFiles(root, inventory, profile)
 	s.hostFiles, s.claude, s.claudeUnread = map[fileIdentity]bool{}, claude.applies, claude.unread
+	s.gitPaths, s.gitUnread = claude.git, claude.gitUnread
 	for rel := range claude.flags {
 		s.hostFiles[s.objects[rel].id] = true
 	}
@@ -588,8 +594,9 @@ var (
 // repository nested elsewhere in the project is left alone: host Git reads one only from inside it
 // or through an index entry, and a box makes and removes such repositories as scratch work.
 //
-// A path that is a link is protected as the link. What it points at is not followed, like the
-// folders that config itself names (core.hooksPath, include.path).
+// A path that is a link is protected as the link. What it points at, and the files that config
+// itself includes (include.path), are protected in hostfiles_git.go. The folder core.hooksPath
+// names is not.
 func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.Entry) {
 	root, exists := inventory.objects[".git"]
 	if !exists {

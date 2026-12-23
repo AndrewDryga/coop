@@ -246,8 +246,10 @@ type RunSpec struct {
 	// projectMCPNames are the snapshot's servers that came from the project's mcp:, for an editor
 	// session to let its own server of the same name win.
 	projectMCPNames []string
-	// hostFilesDir is this box's folder for host file proposals, mounted writable at HostFilesPath.
+	// hostFilesDir is this box's folder for host file proposals, mounted writable at HostFilesPath,
+	// and hostFilesGit the paths Git's settings on the host lead to, which the box's note lists.
 	hostFilesDir string
+	hostFilesGit []hostGitPath
 	// gateSlotFile is this run's generated coop-gate-slot helper, mounted at GateSlotPath.
 	gateSlotFile string
 	// gitSettingsDir is this box's private Git folder on the host, mounted writable at
@@ -1438,10 +1440,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			for _, command := range snapshot.claudeUnread {
 				ui.Note("Claude settings command not read, its scripts stay writable: %s", ui.SafeInline(command))
 			}
+			// The same for Git's settings: a file that a part co:op could not read includes.
+			for _, row := range snapshot.gitUnread {
+				ui.Note("Git settings not read, what they name stays writable: %s", ui.SafeInline(row))
+			}
 		}
 		if proposals != nil {
 			defer proposals.close()
-			spec.hostFilesDir = proposals.Source()
+			spec.hostFilesDir, spec.hostFilesGit = proposals.Source(), snapshot.gitPaths
 			if filtered != nil {
 				filtered.authoritySpec.hostFilesDir = spec.hostFilesDir
 			}
@@ -1594,7 +1600,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	boxNotes += missingSecretsNote(spec.missingSecrets)
 	boxNotes += hiddenTrackedNote(hiddenTracked, mountProtected, hiddenTrackedErr)
 	if spec.hostFilesDir != "" {
-		boxNotes += hostFilesNote
+		boxNotes += hostFilesNoteFor(spec.hostFilesGit)
 	}
 
 	// A single empty read-only file shadows every secret file; a single empty read-only

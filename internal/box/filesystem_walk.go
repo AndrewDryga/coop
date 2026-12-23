@@ -17,6 +17,8 @@ import (
 type filesystemInventory struct {
 	objects map[string]filesystemObject
 	paths   []string
+	// hostRules is claudeHostFiles' answer for this census, once asked.
+	hostRules *claudeRules
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {

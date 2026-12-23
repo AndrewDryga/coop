@@ -34,6 +34,8 @@ var deviceComparisons = map[string]string{
 		"them: both are stat'ed at once, nothing is stored, and it decides nothing about identity",
 	"written.Dev != named.Dev": "replaceFileAt asks whether the name it just renamed a file to is the file its open " +
 		"descriptor holds: both are stat'ed one after the other and nothing is stored",
+	"host.Dev == proposed.Dev": "gitPathSpelledAsHost asks whether two spellings of one name open the same file on the " +
+		"host's disk before a proposal is published: both are stat'ed one after the other and nothing is stored",
 	"rootID.dev != privateID.dev": "filesystemVolumeProfile asks whether co:op's private folder is on a live root's " +
 		"volume before measuring its lookup equivalences there: both are stat'ed at once and nothing is stored",
 }

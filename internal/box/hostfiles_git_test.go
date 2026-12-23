@@ -1,0 +1,623 @@
+package box
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+)
+
+// gitNamedIn reads what the host's Git settings name in repo, from a census as a launch does and
+// from the disk as a review does, which must agree.
+func gitNamedIn(t *testing.T, repo string) ([]string, []string) {
+	t.Helper()
+	inventory, err := filesystemObjects(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	census := &hostFileTree{root: repo, inventory: inventory, children: map[string]map[string]string{}}
+	named := readGitTargets(census)
+	rows := func(paths []hostGitPath) []string {
+		var out []string
+		for _, p := range paths {
+			out = append(out, p.Kind+" "+p.Path)
+		}
+		return out
+	}
+	got := rows(named.resolve(census))
+	if disk := rows(currentGitPaths(repo)); !slices.Equal(disk, got) {
+		t.Errorf("read from the disk = %q, from the census = %q", disk, got)
+	}
+	return got, named.unread
+}
+
+// The reader takes the attributes and excludes files and every include from the host's
+// .git/config and from the files it includes inside the project, and nothing that leads out of
+// the project. The folder core.hooksPath names is left alone, wherever the setting is.
+func TestReadGitTargets(t *testing.T) {
+	pinHome(t)
+	outside := t.TempDir()
+	for name, c := range map[string]struct {
+		config string
+		files  map[string]string
+		want   []string
+		unread string
+	}{
+		"no settings":       {config: "[core]\n\tbare = false\n"},
+		"hooks folder":      {config: "[core]\n\thooksPath = .githooks\n"},
+		"husky":             {config: "[core]\n\thooksPath = .husky/_\n"},
+		"attributes":        {config: "[core]\n\tattributesFile = tools/attributes\n\texcludesFile = tools/excludes\n", want: []string{"attributes tools/attributes", "attributes tools/excludes"}},
+		"any spelling":      {config: "[CORE]\n\tATTRIBUTESFILE = \"./tools/attributes\"\n", want: []string{"attributes tools/attributes"}},
+		"absolute inside":   {config: "[core]\n\tattributesFile = REPO/tools/attributes\n", want: []string{"attributes tools/attributes"}},
+		"absolute outside":  {config: "[core]\n\tattributesFile = " + outside + "/attributes\n"},
+		"relative outside":  {config: "[core]\n\tattributesFile = ../elsewhere\n"},
+		"home":              {config: "[core]\n\tattributesFile = ~/attributes\n"},
+		"top folder":        {config: "[core]\n\tattributesFile = .\n"},
+		"include":           {config: "[include]\n\tpath = ../.gitconfig\n", files: map[string]string{".gitconfig": "[core]\n\thooksPath = shared/hooks\n\texcludesFile = shared/excludes\n"}, want: []string{"settings .gitconfig", "attributes shared/excludes"}},
+		"include in .git":   {config: "[include]\n\tpath = extra.config\n", want: []string{"settings .git/extra.config"}},
+		"absolute include":  {config: "[include]\n\tpath = REPO/top.cfg\n", files: map[string]string{"top.cfg": "[include]\n\tpath = sub.cfg\n"}, want: []string{"settings top.cfg", "settings sub.cfg"}},
+		"include outside":   {config: "[include]\n\tpath = " + outside + "/config\n"},
+		"conditional":       {config: "[includeIf \"onbranch:never\"]\n\tpath = ../ci.config\n", files: map[string]string{"ci.config": "[core]\n\tattributesFile = ci\n"}, want: []string{"attributes ci", "settings ci.config"}},
+		"include from sub":  {config: "[include]\n\tpath = ../conf/a\n", files: map[string]string{"conf/a": "[include]\n\tpath = b\n", "conf/b": "[core]\n\tattributesFile = h\n"}, want: []string{"settings conf/a", "settings conf/b", "attributes h"}},
+		"include loop":      {config: "[include]\n\tpath = ../a\n", files: map[string]string{"a": "[include]\n\tpath = a\n[core]\n\tattributesFile = h\n"}, want: []string{"settings a", "attributes h"}},
+		"broken settings":   {config: "[core\n\tattributesFile = tools/attributes\n", unread: ".git/config is not a settings file Git can list"},
+		"broken include":    {config: "[core]\n\tattributesFile = tools/attributes\n[include]\n\tpath = ../bad\n", files: map[string]string{"bad": "[include\n"}, want: []string{"settings bad", "attributes tools/attributes"}, unread: "bad is not a settings file Git can list"},
+		"include is folder": {config: "[include]\n\tpath = ../src\n", unread: "src is not a regular file"},
+		"worktree settings": {config: "[core]\n", files: map[string]string{".git/config.worktree": "[include]\n\tpath = ../wt.cfg\n"}, want: []string{"settings wt.cfg"}},
+		"through a file":    {config: "[include]\n\tpath = ../src/app.js/x.cfg\n", unread: "src/app.js/x.cfg leads out of the project or cannot be followed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, err := filepath.EvalSymlinks(fixture(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			putHostFile(t, repo, ".git/config", strings.ReplaceAll(c.config, "REPO", repo), 0644)
+			for rel, body := range c.files {
+				putHostFile(t, repo, rel, body, 0644)
+			}
+			got, unread := gitNamedIn(t, repo)
+			slices.Sort(got)
+			slices.Sort(c.want)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("named %q, want %q", got, c.want)
+			}
+			if (c.unread == "") != (len(unread) == 0) || c.unread != "" && unread[0] != c.unread {
+				t.Errorf("unread = %q, want %q", unread, c.unread)
+			}
+		})
+	}
+}
+
+// Includes are followed four files deep and sixteen files in all. What lies past either bound is
+// said, and what was read before it still counts.
+func TestReadGitTargetsBoundsTheIncludes(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	putHostFile(t, repo, ".git/config", "[include]\n\tpath = ../c1\n", 0644)
+	for i := 1; i <= 6; i++ {
+		putHostFile(t, repo, fmt.Sprintf("c%d", i), fmt.Sprintf("[core]\n\tattributesFile = h%d\n[include]\n\tpath = c%d\n", i, i+1), 0644)
+	}
+	got, unread := gitNamedIn(t, repo)
+	// c1 to c4 are read; c5 is named by c4, so it is protected, and is not read.
+	for i, want := range map[string]bool{"attributes h4": true, "settings c5": true, "attributes h5": false, "settings c6": false} {
+		if slices.Contains(got, i) != want {
+			t.Errorf("%s named = %v, want %v (all: %q)", i, !want, want, got)
+		}
+	}
+	if len(unread) != 1 || unread[0] != "c5 is included more than 4 files deep and was not read" {
+		t.Errorf("unread = %q", unread)
+	}
+
+	wide := "[core]\n"
+	for i := range 20 {
+		wide += fmt.Sprintf("[include]\n\tpath = ../w%02d\n", i)
+		putHostFile(t, repo, fmt.Sprintf("w%02d", i), fmt.Sprintf("[core]\n\tattributesFile = wide%02d\n", i), 0644)
+	}
+	putHostFile(t, repo, ".git/config", wide, 0644)
+	got, unread = gitNamedIn(t, repo)
+	// The project's own file and fifteen included ones are read; all twenty are protected.
+	if !slices.Contains(got, "attributes wide14") || slices.Contains(got, "attributes wide15") || !slices.Contains(got, "settings w19") {
+		t.Errorf("named %q", got)
+	}
+	if len(unread) != 1 || !strings.HasPrefix(unread[0], "more than 16 settings files are included") {
+		t.Errorf("unread = %q", unread)
+	}
+}
+
+// A .git/hooks, .git/info or .git/config that is a link into the project: what it leads to is what
+// Git reads, so that is named too. A link that leaves the project names nothing.
+func TestReadGitTargetsFollowsLinkedMetadata(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	putHostFile(t, repo, "tools/hooks/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, "tools/info/attributes", "* text\n", 0644)
+	putHostFile(t, repo, "tools/git.config", "[core]\n\tattributesFile = tools/attrs\n", 0644)
+	putHostFile(t, repo, "tools/wt.config", "[core]\n\texcludesFile = tools/wt-excludes\n", 0644)
+	if err := os.Remove(filepath.Join(repo, ".git/config")); err != nil {
+		t.Fatal(err)
+	}
+	for name, to := range map[string]string{"hooks": "../tools/hooks", "info": "../tools/info", "config": "../tools/git.config", "config.worktree": "../tools/wt.config"} {
+		if err := os.Symlink(to, filepath.Join(repo, ".git", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, unread := gitNamedIn(t, repo)
+	slices.Sort(got)
+	if want := []string{"attributes tools/attrs", "attributes tools/wt-excludes", "hooks tools/hooks", "info tools/info", "settings tools/git.config", "settings tools/wt.config"}; !slices.Equal(got, want) || len(unread) != 0 {
+		t.Errorf("named %q (unread %q), want %q", got, unread, want)
+	}
+	_, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	for name, want := range map[string]uint32{
+		"tools/hooks": fsfilter.Frozen, "tools/hooks/pre-commit": fsfilter.Frozen, "tools/info": fsfilter.Frozen, "tools/info/attributes": fsfilter.Frozen,
+		"tools/git.config": fsfilter.ReadOnly, ".git/hooks": fsfilter.Frozen | fsfilter.ReadOnly, ".git/config": fsfilter.ReadOnly, "tools": 0,
+	} {
+		if entries[name] != want {
+			t.Errorf("%s = %d, want %d", name, entries[name], want)
+		}
+	}
+
+	if err := os.Remove(filepath.Join(repo, ".git/config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "config"), filepath.Join(repo, ".git/config")); err != nil {
+		t.Fatal(err)
+	}
+	got, unread = gitNamedIn(t, repo)
+	slices.Sort(got)
+	if want := []string{"attributes tools/wt-excludes", "hooks tools/hooks", "info tools/info", "settings tools/wt.config"}; !slices.Equal(got, want) || len(unread) != 1 || unread[0] != ".git/config leads out of the project or cannot be followed" {
+		t.Errorf("named %q (unread %q), want %q", got, unread, want)
+	}
+}
+
+// Git hands an include's path to the disk as it is written, so ".." after a folder that is a link
+// is the folder above the link's target. And a settings file reached by two names is read from
+// each: a relative include in it starts from the folder of the name.
+func TestReadGitTargetsWalksIncludePathsAsTheDiskDoes(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	putHostFile(t, repo, ".git/config", "[include]\n\tpath = ../link/a.cfg\n", 0644)
+	putHostFile(t, repo, "deep/dir/a.cfg", "[include]\n\tpath = ../evil.cfg\n", 0644)
+	if err := os.Symlink("deep/dir", filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	got, unread := gitNamedIn(t, repo)
+	slices.Sort(got)
+	if want := []string{"settings deep/dir/a.cfg", "settings deep/evil.cfg"}; !slices.Equal(got, want) || len(unread) != 0 {
+		t.Errorf("named %q (unread %q), want %q", got, unread, want)
+	}
+	_, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if entries["link"] != fsfilter.ReadOnly || entries["deep/dir/a.cfg"] != fsfilter.ReadOnly || reserved["deep/evil.cfg"] != fsfilter.ReadOnly || reserved["evil.cfg"] != 0 {
+		t.Errorf("entries %v, reserved %v", entries, reserved)
+	}
+
+	putHostFile(t, repo, ".git/config", "[include]\n\tpath = ../one/s.cfg\n\tpath = ../two/s.cfg\n", 0644)
+	putHostFile(t, repo, "one/s.cfg", "[include]\n\tpath = rel.cfg\n", 0644)
+	if err := os.Mkdir(filepath.Join(repo, "two"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../one/s.cfg", filepath.Join(repo, "two/s.cfg")); err != nil {
+		t.Fatal(err)
+	}
+	got, unread = gitNamedIn(t, repo)
+	slices.Sort(got)
+	if want := []string{"settings one/rel.cfg", "settings one/s.cfg", "settings two/rel.cfg"}; !slices.Equal(got, want) || len(unread) != 0 {
+		t.Errorf("named %q (unread %q), want %q", got, unread, want)
+	}
+}
+
+// An include that names a folder, or a path with a file where it needs a folder, reads nothing
+// today. What stands there cannot be moved aside by the box, which would then put a settings file
+// of its own under the name.
+func TestFilesystemSnapshotKeepsWhatStandsInAnIncludesPlace(t *testing.T) {
+	repo := gitHooksFixture(t, "[include]\n\tpath = ../conf\n\tpath = ../tools/list/x.cfg\n")
+	putHostFile(t, repo, "conf/inside.txt", "x\n", 0644)
+	putHostFile(t, repo, "tools/list", "x\n", 0644)
+	putHostFile(t, repo, "tools/other", "x\n", 0644)
+	s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	for name, want := range map[string]uint32{"conf": fsfilter.ReadOnly, "conf/inside.txt": 0, "tools/list": fsfilter.ReadOnly, "tools/other": 0, "tools": 0} {
+		if entries[name] != want {
+			t.Errorf("%s = %d, want %d", name, entries[name], want)
+		}
+	}
+	if len(s.gitPaths) != 0 {
+		t.Errorf("paths a box may propose for: %+v", s.gitPaths)
+	}
+	if err := s.revalidate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gitHooksFixture(t *testing.T, config string) string {
+	t.Helper()
+	pinHome(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, err := filepath.EvalSymlinks(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, ".git/config", config, 0644)
+	return repo
+}
+
+// A file an include names and the attributes file are read-only, and a named path that does not
+// exist yet cannot be made. The folder core.hooksPath names stays the box's to write, as coop init
+// and Husky make it, and so does everything in a project whose settings name nothing.
+func TestFilesystemSnapshotProtectsWhatGitSettingsName(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n\thooksPath = .githooks\n\tattributesFile = tools/attributes\n[include]\n\tpath = ../.gitconfig\n\tpath = ../absent/shared.config\n")
+	putHostFile(t, repo, ".githooks/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, ".husky/_/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, ".husky/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, ".gitconfig", "[core]\n\texcludesFile = tools/excludes\n\thooksPath = .husky/_\n", 0644)
+	putHostFile(t, repo, "tools/attributes", "* text\n", 0644)
+	putHostFile(t, repo, "tools/other", "x\n", 0644)
+	// An included file that already has a second name in the project is labelled through it too.
+	if err := os.Link(filepath.Join(repo, ".gitconfig"), filepath.Join(repo, "src/config-alias")); err != nil {
+		t.Fatal(err)
+	}
+	s, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	for name, want := range map[string]uint32{
+		".gitconfig": fsfilter.ReadOnly, "src/config-alias": fsfilter.ReadOnly, "tools/attributes": fsfilter.ReadOnly,
+		".githooks": 0, ".githooks/pre-commit": 0, ".husky": 0, ".husky/_": 0, ".husky/_/pre-commit": 0, ".husky/pre-commit": 0, "tools": 0, "tools/other": 0,
+	} {
+		if entries[name] != want {
+			t.Errorf("%s = %d, want %d", name, entries[name], want)
+		}
+	}
+	for name, want := range map[string]uint32{"tools/excludes": fsfilter.ReadOnly, "absent": fsfilter.Folder, "absent/shared.config": fsfilter.ReadOnly} {
+		if reserved[name] != want {
+			t.Errorf("reserved %s = %d, want %d", name, reserved[name], want)
+		}
+	}
+	for name := range reserved {
+		if strings.HasPrefix(name, ".husky/") || strings.HasPrefix(name, ".githooks") {
+			t.Errorf("%s is reserved", name)
+		}
+	}
+	if len(s.gitUnread) != 0 {
+		t.Errorf("unread: %q", s.gitUnread)
+	}
+	if err := s.revalidate(); err != nil {
+		t.Fatal(err)
+	}
+	want := []hostGitPath{
+		{".gitconfig", hostsurface.GitSettingsFile}, {"absent/shared.config", hostsurface.GitSettingsFile},
+		{"tools/attributes", hostsurface.GitAttributesFile}, {"tools/excludes", hostsurface.GitAttributesFile},
+	}
+	if !slices.Equal(s.gitPaths, want) {
+		t.Errorf("git paths = %+v, want %+v", s.gitPaths, want)
+	}
+
+	// The same files in a project whose settings name none of them are ordinary files.
+	putHostFile(t, repo, ".git/config", "[core]\n", 0644)
+	_, entries, reserved = snapshotFlags(t, repo, fsfilter.Profile{})
+	for _, name := range []string{".gitconfig", "tools/attributes"} {
+		if entries[name] != 0 {
+			t.Errorf("%s = %d in a project whose settings do not name it", name, entries[name])
+		}
+	}
+	if _, kept := reserved["tools/excludes"]; kept {
+		t.Error("tools/excludes is reserved in a project whose settings do not name it")
+	}
+}
+
+// Settings that cannot be read protect what was read and do not stop the launch.
+func TestFilesystemSnapshotWithGitSettingsThatCannotBeRead(t *testing.T) {
+	repo := gitHooksFixture(t, "[core\n\tattributesFile = tools/attributes\n")
+	putHostFile(t, repo, "tools/attributes", "* text\n", 0644)
+	s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if entries["tools/attributes"] != 0 || entries[".git/config"] != fsfilter.ReadOnly {
+		t.Errorf("with settings Git cannot list: tools/attributes = %d, .git/config = %d", entries["tools/attributes"], entries[".git/config"])
+	}
+	if len(s.gitUnread) != 1 || s.gitUnread[0] != ".git/config is not a settings file Git can list" {
+		t.Errorf("unread = %q", s.gitUnread)
+	}
+}
+
+// A kept service is not replaced when the person saves the included settings file or makes the
+// excludes file under its reserved name: its rules deny those paths by name. A file the settings
+// include for the first time is a rule it lacks.
+func TestGitNamedFilesCountInTheServiceDigestByName(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n\texcludesFile = tools/excludes\n[include]\n\tpath = ../.gitconfig\n")
+	putHostFile(t, repo, ".gitconfig", "[core]\n", 0644)
+	putHostFile(t, repo, "tools/other", "x\n", 0644)
+	digest := func() string {
+		t.Helper()
+		next, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := next.digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	save := func(name, body string) {
+		t.Helper()
+		putHostFile(t, repo, name+".next", body, 0644)
+		if err := os.Rename(filepath.Join(repo, name+".next"), filepath.Join(repo, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := digest()
+	save(".gitconfig", "[core]\n\tbare = false\n")
+	putHostFile(t, repo, "tools/excludes", "*.log\n", 0644)
+	if digest() != before {
+		t.Error("a host edit of an included settings file or a new excludes file changed the service protection digest")
+	}
+	// A branch switch on the host that removes the included file and brings it back.
+	if err := os.Remove(filepath.Join(repo, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	if digest() != before {
+		t.Error("an included file removed on the host changed the service protection digest")
+	}
+	putHostFile(t, repo, ".gitconfig", "[core]\n", 0644)
+	save(".git/config", "[core]\n\texcludesFile = tools/excludes\n[include]\n\tpath = ../.gitconfig\n\tpath = ../tools/other\n")
+	if digest() == before {
+		t.Error("a file the settings include for the first time kept the service protection digest")
+	}
+
+	// An include below a folder that only some branches have. Without the folder the box may
+	// make it as a folder only, a rule a service admitted while the folder was there does not
+	// have, so a switch between two such branches replaces a kept service each way.
+	save(".git/config", "[include]\n\tpath = ../conf/shared.cfg\n")
+	putHostFile(t, repo, "conf/shared.cfg", "[core]\n", 0644)
+	present := digest()
+	if err := os.RemoveAll(filepath.Join(repo, "conf")); err != nil {
+		t.Fatal(err)
+	}
+	absent := digest()
+	putHostFile(t, repo, "conf/shared.cfg", "[core]\n\tbare = false\n", 0644)
+	if digest() != present {
+		t.Error("the folder back with an edited file is not the rule set it was")
+	}
+	if absent == present {
+		t.Error("a kept service was reused without the rule that the missing folder is made only as a folder")
+	}
+}
+
+// linkedHooksFixture is a project whose .git/hooks is a link to tools/hooks, with one hook, and
+// whose settings include .gitconfig.
+func linkedHooksFixture(t *testing.T) string {
+	t.Helper()
+	repo := gitHooksFixture(t, "[include]\n\tpath = ../.gitconfig\n")
+	putHostFile(t, repo, ".gitconfig", "[core]\n", 0644)
+	putHostFile(t, repo, "tools/hooks/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, "tools/hooks/pre-push", "true\n", 0755)
+	if err := os.Symlink("../tools/hooks", filepath.Join(repo, ".git/hooks")); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func gitProposals(t *testing.T, repo string) *hostFilesBox {
+	t.Helper()
+	snapshot, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := prepareHostFiles(t.Context(), repo, snapshot, "claude", "")
+	if err != nil || box == nil {
+		t.Fatalf("prepareHostFiles = %v, %v", box, err)
+	}
+	t.Cleanup(box.close)
+	return box
+}
+
+// A box gets a copy of the included settings file and of each hook in the folder a linked
+// .git/hooks leads to, and the host records which paths its Git settings led to. The box proposes
+// a changed settings file, a changed hook and a new hook; a yes writes exactly those.
+func TestHostFilesProposeGitSettingsAndLinkedHooks(t *testing.T) {
+	repo := linkedHooksFixture(t)
+	putHostFile(t, repo, "src/app.js", "1\n", 0644)
+	box := gitProposals(t, repo)
+	for rel, want := range map[string]string{"tools/hooks/pre-commit": "true\n", ".gitconfig": "[core]\n"} {
+		if got := hostFileBody(t, filepath.Join(box.Source(), rel)); got != want {
+			t.Errorf("seeded %s = %q", rel, got)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(box.Source(), "tools/hooks/pre-commit")); err != nil || info.Mode().Perm() != 0755 {
+		t.Errorf("seeded hook mode = %v, %v", info, err)
+	}
+	if got := len(hostFileReview(t, repo).Changes); got != 0 {
+		t.Fatalf("an untouched folder proposes %d changes", got)
+	}
+	putHostFile(t, box.Source(), "tools/hooks/pre-commit", "true\ntrue\n", 0755)
+	putHostFile(t, box.Source(), "tools/hooks/commit-msg", "true\n", 0755)
+	putHostFile(t, box.Source(), ".gitconfig", "[core]\n\tbare = false\n", 0644)
+	// A file outside what the settings lead to is not a proposal, whatever the box puts there.
+	putHostFile(t, box.Source(), "src/app.js", "2\n", 0644)
+	putHostFile(t, box.Source(), ".githooks/pre-commit", "true\n", 0755)
+	review := hostFileReview(t, repo)
+	if got, want := hostFileOperations(review), []string{"modify .gitconfig", "create tools/hooks/commit-msg", "modify tools/hooks/pre-commit"}; !slices.Equal(got, want) {
+		t.Fatalf("review = %q, want %q", got, want)
+	}
+	for i, want := range []string{hostsurface.GitTrigger(hostsurface.GitSettingsFile), hostsurface.GitTrigger(hostsurface.GitHooksFolder), hostsurface.GitTrigger(hostsurface.GitHooksFolder)} {
+		if review.Changes[i].Trigger != want || want == "" {
+			t.Errorf("%s trigger = %q", review.Changes[i].Path, review.Changes[i].Trigger)
+		}
+	}
+	if paths, err := PendingHostFilePaths(repo); err != nil || !slices.Equal(paths, []string{".gitconfig", "tools/hooks/commit-msg", "tools/hooks/pre-commit"}) {
+		t.Errorf("pending paths = %q, %v", paths, err)
+	}
+	result, err := review.Publish(t.Context())
+	if err != nil || !slices.Equal(result.Published, []string{".gitconfig", "tools/hooks/commit-msg", "tools/hooks/pre-commit"}) {
+		t.Fatalf("published %+v, %v", result, err)
+	}
+	for rel, want := range map[string]string{"tools/hooks/pre-commit": "true\ntrue\n", "tools/hooks/commit-msg": "true\n", ".gitconfig": "[core]\n\tbare = false\n", "src/app.js": "1\n", ".githooks/pre-commit": "absent"} {
+		if got := hostFileBody(t, filepath.Join(repo, rel)); got != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(repo, "tools/hooks/commit-msg")); err != nil || info.Mode().Perm() != 0755 {
+		t.Errorf("new hook mode = %v, %v", info, err)
+	}
+	// The project had no .claude, and the folder the files were staged in is gone again.
+	if _, err := os.Lstat(filepath.Join(repo, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".claude after the publication: %v", err)
+	}
+	if got := len(hostFileReview(t, repo).Changes); got != 0 {
+		t.Errorf("%d changes left after the publication", got)
+	}
+}
+
+// The paths a box may propose for are the ones the host's Git settings lead to now, not only when
+// the box started. Once the settings no longer include the file, and .git/hooks is a real folder
+// again, a proposal is refused with the reason, shown or not, and a yes that was read before
+// writes nothing.
+func TestHostFilesRefuseAGitPathTheSettingsNoLongerName(t *testing.T) {
+	repo := linkedHooksFixture(t)
+	box := gitProposals(t, repo)
+	putHostFile(t, box.Source(), ".gitconfig", "[core]\n\tbare = false\n", 0644)
+	putHostFile(t, box.Source(), "tools/hooks/new", "true\n", 0755)
+	if err := os.Remove(filepath.Join(box.Source(), "tools/hooks/pre-push")); err != nil {
+		t.Fatal(err)
+	}
+	read := hostFileReview(t, repo)
+	if got, want := hostFileOperations(read), []string{"modify .gitconfig", "create tools/hooks/new", "delete tools/hooks/pre-push"}; !slices.Equal(got, want) {
+		t.Fatalf("review = %q, want %q", got, want)
+	}
+	named, err := PendingHostFilePaths(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	putHostFile(t, repo, ".git/config", "[core]\n", 0644)
+	if err := os.Remove(filepath.Join(repo, ".git/hooks")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, ".git/hooks"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := read.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("a review read before the settings changed was applied: %v", err)
+	}
+	now := hostFileReview(t, repo)
+	if got, want := hostFileOperations(now), []string{"modify .gitconfig refused", "create tools/hooks/new refused", "delete tools/hooks/pre-push refused"}; !slices.Equal(got, want) {
+		t.Fatalf("review = %q, want %q", got, want)
+	}
+	for _, change := range now.Changes {
+		if change.Refused != hostFileUnnamed || change.Diff != nil {
+			t.Errorf("%s: refused %q, diff %v", change.Path, change.Refused, change.Diff)
+		}
+	}
+	// The list of waiting paths reads no settings and names the same changes by the same keys.
+	if after, err := PendingHostFilePaths(repo); err != nil || !slices.Equal(after, named) {
+		t.Errorf("pending paths = %q, %v, want %q", after, err, named)
+	}
+	result, err := now.Publish(t.Context())
+	if err != nil || len(result.Published) != 0 {
+		t.Fatalf("published %+v, %v", result, err)
+	}
+	for rel, want := range map[string]string{".gitconfig": "[core]\n", "tools/hooks/pre-push": "true\n", "tools/hooks/new": "absent"} {
+		if got := hostFileBody(t, filepath.Join(repo, rel)); got != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	// Shown once with the reason, then not again.
+	if paths, err := PendingHostFilePaths(repo); err != nil || len(paths) != 0 {
+		t.Errorf("pending after the answer = %q, %v", paths, err)
+	}
+}
+
+// A publication of these files is all of the reviewed ones or none: when the second cannot go in
+// as reviewed, the one written before it is put back as it was.
+func TestHostFilesPublishOfGitFilesIsAllOrNothing(t *testing.T) {
+	repo := linkedHooksFixture(t)
+	box := gitProposals(t, repo)
+	putHostFile(t, box.Source(), ".gitconfig", "[core]\n\tbare = false\n", 0644)
+	putHostFile(t, box.Source(), "tools/hooks/commit-msg", "true\n", 0755)
+	putHostFile(t, box.Source(), "tools/hooks/pre-push", "true\ntrue\n", 0755)
+	alias := filepath.Join(repo, "alias")
+	hostFilePublishStep = func(at string, dir *os.File, name string) error {
+		if at != "renamed" || name != "pre-push" {
+			return nil
+		}
+		return unix.Linkat(int(dir.Fd()), name, unix.AT_FDCWD, alias, 0)
+	}
+	t.Cleanup(func() { hostFilePublishStep = nil })
+	result, err := hostFileReview(t, repo).Publish(t.Context())
+	if !errors.Is(err, ErrHostFilesConflict) || len(result.Published) != 0 || len(result.NotRestored) != 0 {
+		t.Fatalf("published %+v, %v", result, err)
+	}
+	if want := []string{".gitconfig", "tools/hooks/commit-msg", "tools/hooks/pre-push"}; !slices.Equal(result.Restored, want) {
+		t.Errorf("restored %q, want %q", result.Restored, want)
+	}
+	for rel, want := range map[string]string{".gitconfig": "[core]\n", "tools/hooks/pre-push": "true\n", "tools/hooks/commit-msg": "absent"} {
+		if got := hostFileBody(t, filepath.Join(repo, rel)); got != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".claude after the failed publication: %v", err)
+	}
+}
+
+// The agents in a box are told which files Git's settings lead to in this project. A project
+// with none gets the note it always had, and no project's note names a hooks folder.
+func TestHostFilesNoteNamesTheGitSettingsFiles(t *testing.T) {
+	note := hostFilesNoteFor([]hostGitPath{{".gitconfig", hostsurface.GitSettingsFile}, {"tools/attributes", hostsurface.GitAttributesFile}})
+	for _, want := range []string{"Git there reads .gitconfig, tools/attributes because its settings name them", HostFilesPath + "/.claude/settings.json"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note lacks %q:\n%s", want, note)
+		}
+	}
+	if strings.Contains(hostFilesNote, "Git") || hostFilesNoteFor(nil) != hostFilesNote {
+		t.Errorf("the note of a project whose Git settings name nothing:\n%s", hostFilesNote)
+	}
+}
+
+// A proposal counts by the folded name, which a Mac's disk opens as the same file. Where the host
+// has no such path under the proposal's spelling, a yes would write an ordinary new file beside
+// the one Git reads, so the proposal is refused with the host's spelling.
+func TestHostFilesRefuseAGitProposalUnderAnotherSpelling(t *testing.T) {
+	repo := gitHooksFixture(t, "[include]\n\tpath = ../conf/shared.cfg\n")
+	putHostFile(t, repo, "tools/hooks/pre-commit", "true\n", 0755)
+	if err := os.Symlink("../tools/hooks", filepath.Join(repo, ".git/hooks")); err != nil {
+		t.Fatal(err)
+	}
+	box := gitProposals(t, repo)
+	// The included file does not exist, so no disk opens Conf as conf.
+	putHostFile(t, box.Source(), "Conf/shared.cfg", "[core]\n", 0644)
+	putHostFile(t, box.Source(), "Tools/Hooks/commit-msg", "true\n", 0755)
+	_, err := os.Lstat(filepath.Join(repo, "Tools/Hooks"))
+	folds := err == nil
+	want := []string{"create Conf/shared.cfg refused", "create Tools/Hooks/commit-msg refused"}
+	if folds { // this disk opens Tools/Hooks as tools/hooks, in the box's folder and in the project
+		want[1] = "create tools/hooks/commit-msg"
+	}
+	review := hostFileReview(t, repo)
+	if got := hostFileOperations(review); !slices.Equal(got, want) {
+		t.Fatalf("review = %q, want %q", got, want)
+	}
+	if reason := review.Changes[0].Refused; !strings.Contains(reason, "the project spells it conf/shared.cfg") {
+		t.Errorf("refused: %q", reason)
+	}
+	result, err := review.Publish(t.Context())
+	if err != nil || len(result.Published) != len(review.Applicable()) {
+		t.Fatalf("published %+v, %v", result, err)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, "Conf")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Conf after the publication: %v", err)
+	}
+	if got := hostFileBody(t, filepath.Join(repo, "tools/hooks/commit-msg")); folds != (got == "true\n") {
+		t.Errorf("tools/hooks/commit-msg = %q on a disk that folds names: %v", got, folds)
+	}
+	// Under the host's spelling it is a proposal.
+	if err := os.RemoveAll(filepath.Join(box.Source(), "Conf")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, box.Source(), "conf/shared.cfg", "[core]\n", 0644)
+	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Contains(got, "create conf/shared.cfg") {
+		t.Errorf("review = %q", got)
+	}
+}
