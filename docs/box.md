@@ -179,7 +179,7 @@ box runs is covered from that box's next start.
 
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
-- Under mount protection the box can write all of these paths.
+- Under mount protection the box can write all of these paths. A box that starts under it says so.
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index
   as a submodule, `git status` on the host reads them. The same holds when the box rewrites the
   `.git` file in a submodule's working folder.

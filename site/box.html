@@ -309,7 +309,7 @@ reads the repository with a Git library, sees only your <code>.git/config</code>
 box runs is covered from that box&#39;s next start.</p>
 <p>These cases are not covered, and plain Git on the host can still run what the box wrote:</p>
 <ul>
-<li>Under mount protection the box can write all of these paths.</li>
+<li>Under mount protection the box can write all of these paths. A box that starts under it says so.</li>
 <li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
 as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
 <code>.git</code> file in a submodule&#39;s working folder.</li>

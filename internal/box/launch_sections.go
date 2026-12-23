@@ -185,11 +185,12 @@ func (s *launchSections) secrets(hidden, tracked int) {
 	ui.Pass("%s hidden from the box", ui.Count(hidden, "secret path"))
 }
 
-// mountProtection says that this launch hides only the secrets that exist now. Kernel protection also
-// hides one saved later, so a person who has it never needs the line.
+// mountProtection says that this launch hides only the secrets that exist now, and that the box can
+// write the Git settings and hooks host Git runs. Kernel protection covers both, so a person who has
+// it never needs the line.
 func (s *launchSections) mountProtection() {
 	if s.on {
-		ui.Note("  Secrets saved after the box starts stay readable to it. `coop doctor` explains why this launch uses mount protection.")
+		ui.Note("  Secrets saved after the box starts stay readable to it, and the box can change this checkout's Git settings and hooks. `coop doctor` explains why this launch uses mount protection.")
 	}
 }
 
