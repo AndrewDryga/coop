@@ -137,6 +137,38 @@ func MirrorInputs(repo, dst string) error {
 	return m.folder(".", 0, false)
 }
 
+// MirrorFile adds one more file of repo to a copy Mirror made: one that setup edits only for a
+// certain choice, such as a Compose file the project keeps in a folder of its own.
+func MirrorFile(repo, dst, rel string) error {
+	rel = path.Clean(filepath.ToSlash(rel))
+	if !filepath.IsLocal(filepath.FromSlash(rel)) || rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		return nil // setup refuses such a path itself
+	}
+	src, err := os.OpenRoot(repo)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", repo, err)
+	}
+	defer src.Close()
+	info, err := src.Lstat(rel)
+	if err != nil {
+		return nil // no such file: setup creates it
+	}
+	if _, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(rel))); err == nil {
+		return nil // copied already
+	}
+	m := &mirror{src: src, dst: dst}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return m.link(rel)
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := m.parents(rel); err != nil {
+		return err
+	}
+	return m.file(rel, info)
+}
+
 // folder copies one folder. whole is true inside a folder Coop owns, where everything is copied;
 // elsewhere only what the detectors read is.
 func (m *mirror) folder(rel string, depth int, whole bool) error {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -207,6 +209,71 @@ func TestInitPlanMatchesInit(t *testing.T) {
 			runInitJSON(t, a, append([]string{"--plan", "--json"}, f.args...), &again)
 			if len(again.Changes) != 0 || len(again.Effects) != 0 || !again.Initialized {
 				t.Errorf("a second plan still has work: %d changes, effects %+v, initialized %v", len(again.Changes), again.Effects, again.Initialized)
+			}
+		})
+	}
+}
+
+// A project already set up gains a service from a plan exactly as plain init gives it one, in
+// the Compose file it has, wherever that is.
+func TestInitPlanAddsAServiceToAProjectAlreadySetUp(t *testing.T) {
+	for _, compose := range []string{project.DefaultCompose, "deploy/local/services.yml"} {
+		t.Run(compose, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			hermeticGit(t)
+			f := planFixture{agent: "codex", files: map[string]string{"go.mod": "module x\n"}}
+			setUp := func() (*app, string) {
+				a, repo := f.build(t)
+				captureTerminal(t, func() {
+					if code, err := a.cmdInit([]string{"--agents", "codex", "--services", "postgres,redis"}); code != 0 || err != nil {
+						t.Fatalf("first init = (%d, %v)", code, err)
+					}
+				})
+				if compose != project.DefaultCompose {
+					file, moved := filepath.Join(repo, project.File), filepath.Join(repo, filepath.FromSlash(compose))
+					text, err := os.ReadFile(file)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := errors.Join(os.MkdirAll(filepath.Dir(moved), 0o755),
+						os.Rename(filepath.Join(repo, filepath.FromSlash(project.DefaultCompose)), moved),
+						os.WriteFile(file, []byte(strings.Replace(string(text), "\nbox:\n", "\nbox:\n  compose: "+compose+"\n", 1)), 0o644)); err != nil {
+						t.Fatal(err)
+					}
+					if p, err := project.Load(repo); err != nil || p.ComposeRel() != compose {
+						t.Fatalf("compose = %q, %v", p.ComposeRel(), err)
+					}
+				}
+				return a, repo
+			}
+			args := []string{"--agents", "codex", "--services", "mailpit"}
+			ref, refRepo := setUp()
+			captureTerminal(t, func() {
+				if code, err := ref.cmdInit(args); code != 0 || err != nil {
+					t.Fatalf("plain init = (%d, %v)", code, err)
+				}
+			})
+			a, repo := setUp()
+			var plan initPlanJSON
+			runInitJSON(t, a, append([]string{"--plan", "--json"}, args...), &plan)
+			var paths []string
+			for _, ch := range plan.Changes {
+				paths = append(paths, ch.Action+" "+ch.Path)
+			}
+			if want := []string{"change " + compose, "change " + project.File}; !slices.Equal(slices.Sorted(slices.Values(paths)), slices.Sorted(slices.Values(want))) {
+				t.Fatalf("planned %v, want %v", paths, want)
+			}
+			var applied initApplyJSON
+			if code := runInitJSON(t, a, append([]string{"--apply", plan.Digest, "--json"}, args...), &applied); code != 0 || !applied.Applied || len(applied.Differences) != 0 {
+				t.Fatalf("apply = exit %d, %+v", code, applied)
+			}
+			if diff := initTextChange(treeText(t, refRepo), treeText(t, repo)); diff != "" {
+				t.Errorf("applying the plan left a different project than init: %s", diff)
+			}
+			var again initPlanJSON
+			runInitJSON(t, a, append([]string{"--plan", "--json"}, args...), &again)
+			if len(again.Changes) != 0 {
+				t.Errorf("a second plan still has work: %+v", again.Changes)
 			}
 		})
 	}

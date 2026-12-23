@@ -71,13 +71,26 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 			return done, err
 		}
 	}
-	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, c.services...)
+	// Every write below keeps a file that is there, so a project already set up gets its new
+	// services as `coop init --services` adds them: by an edit of the files it has.
+	services, added := c.services, []string(nil)
+	if scaffold.Initialized(repo) {
+		services, added = nil, c.services
+	}
+	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, services...)
 	done.notices = notices
 	if err != nil {
 		return done, err
 	}
-	if err := scaffold.WriteCompose(repo, c.services); err != nil {
+	if err := scaffold.WriteCompose(repo, services); err != nil {
 		return done, err
+	}
+	if len(added) > 0 {
+		notices, err := addProjectServices(repo, added)
+		done.notices = append(done.notices, notices...)
+		if err != nil {
+			return done, err
+		}
 	}
 	// Monorepo: Init already wrote the root .agent/project.yaml with the members it found (never
 	// clobbering one); give each member its task queue and register any the file lacks.
@@ -112,6 +125,32 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 		}
 	}
 	return done, nil
+}
+
+// addProjectServices adds services and the network rules they need to a project already set up.
+// A rule project.yaml has no safe place for comes back as a notice with its text.
+func addProjectServices(repo string, services []string) ([]scaffold.Notice, error) {
+	p, err := project.Load(repo)
+	if err != nil {
+		return nil, err
+	}
+	added, err := scaffold.AddComposeServices(repo, p.ComposeRel(), services)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := scaffold.AddServiceRules(repo, slices.Concat(added.Added, added.Existing))
+	if err != nil || len(rules.Unplaced) == 0 {
+		return nil, err
+	}
+	var text strings.Builder
+	for _, rule := range rules.Unplaced {
+		text.WriteString("\n" + strings.TrimRight(netRuleYAML(serviceEgressRule(rule)), "\n"))
+	}
+	return []scaffold.Notice{{
+		Headline: countWord(len(rules.Unplaced), "network rule") + " still to add",
+		Reason:   project.File + " uses an egress_rules layout co:op could not update safely.",
+		Action:   "Add this under box.egress_rules, then run coop approve:" + text.String(),
+	}}, nil
 }
 
 // initPreview is the --plan, --apply and --check request.
@@ -826,6 +865,14 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 			return initFailed("Could not preview the changes", sentence(err.Error()), "Run coop init in a terminal to set this project up.")
 		}
 		return setupFailure(repo, err)
+	}
+	if len(c.services) > 0 {
+		// Setup edits the project's own Compose file, which may be in a folder the mirror leaves out.
+		if p, err := project.Load(repo); err == nil {
+			if err := scaffold.MirrorFile(repo, mirror, p.ComposeRel()); err != nil {
+				return setupFailure(repo, err)
+			}
+		}
 	}
 	// From the mirror as copied, before setup runs in it.
 	if setupFilesApply(repo) {
