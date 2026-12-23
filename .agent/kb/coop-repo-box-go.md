@@ -71,7 +71,9 @@ the folder on exit. A box's `/tmp` is on OrbStack's VM disk, where an fsync take
 it takes on the host, and Go's race tests sync many small files. A gate that already has a `TMPDIR`
 keeps it, and Go's folder with it. The exit trap does not run when dash is killed by a signal, and a
 trap on TERM would hold a helper-only SIGTERM until the gate ends, so a killed gate leaves its folder
-and each gate starts by removing `run.*` folders more than four hours old. A filtered launch accepts
+and the next gate checks `run.*` folders more than four hours old. Both helpers hold a lock on
+the run directory while it is in use. Cleanup takes that same lock without waiting, so even a
+long-running gate that never modifies its top directory keeps its files. A filtered launch accepts
 exactly that tmpfs: `validateMountsContext` recomputes it from the `--memory` in the same options.
 coop's own `make check-local` tests do the same through `tools/gateslot -tmp /tmp/coop-gate
 -tmp-min 2048` (`LOCAL_SLOT` in the Makefile, held to `box.GateTmpPath` by
@@ -94,6 +96,8 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — protect active gate scratch with a directory lock in both helpers.
 - 2026-12-23 — Tested shell and Go gate ordering across ordinary Docker volumes and read-only slot binds on OrbStack.
 
 - 2026-12-23 — Managed Apple gates now queue by launch across host processes. Keep both slots available to one idle project and serve a waiting sibling on release.

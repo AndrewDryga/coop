@@ -211,6 +211,17 @@ func TestGateKeepsItsTempFilesInTheMemoryFolder(t *testing.T) {
 	t.Setenv("TMPDIR", "")
 	t.Setenv("GOTMPDIR", "")
 
+	// The current gate may be compiling for hours without touching its top directory.
+	env, finish := gateTmpEnv(tmp, 0, time.Now())
+	if len(env) == 0 {
+		t.Fatal("no scratch directory")
+	}
+	active := strings.TrimPrefix(env[0], "TMPDIR=")
+	if err := os.Chtimes(active, old, old); err != nil {
+		finish()
+		t.Fatal(err)
+	}
+
 	tmpdir, gotmpdir, code := gateTemps(t, tmp, 0, 3)
 	if code != 3 {
 		t.Errorf("exit = %d, want the command's 3", code)
@@ -218,6 +229,10 @@ func TestGateKeepsItsTempFilesInTheMemoryFolder(t *testing.T) {
 	if filepath.Dir(tmpdir) != tmp || !strings.HasPrefix(filepath.Base(tmpdir), "run.") || gotmpdir != tmpdir {
 		t.Errorf("TMPDIR %q, GOTMPDIR %q; want one run. folder in %s for both", tmpdir, gotmpdir, tmp)
 	}
+	if _, err := os.Stat(active); err != nil {
+		t.Errorf("sibling removed active scratch: %v", err)
+	}
+	finish()
 	entries, err := os.ReadDir(tmp)
 	if err != nil {
 		t.Fatal(err)

@@ -356,11 +356,12 @@ program, such as an alias, <code>core.fsmonitor</code>, a filter or a remote&#39
 starts with <code>ext::</code> or <code>-</code> is not kept either. The kept settings are in
 <code>~/.local/state/coop/git-settings/</code>, outside the checkout, and Git on the host never reads them.
 co:op keeps at most 256 settings and 64 KiB per checkout. A box that would pass either limit keeps
-none of its own. When two boxes of one checkout change the same setting, the one that ends last
-wins.</p>
-<p>A kept setting is dropped when you change that setting yourself. If a box changed a remote&#39;s URL
-and you later change that URL on the host, the next box gets yours. To change a setting for the
-host, run the command on the host.</p>
+none of its own. When two boxes start with the same host value and change the same setting,
+the one that ends last wins.</p>
+<p>If you change a setting on the host while a box is running or after it ends, your change takes
+precedence. For example, if you change a remote&#39;s URL on the host, the next box gets your URL.
+The box can still save unrelated changes, such as an upstream branch. To change a setting for
+the host, run the command on the host.</p>
 <p><code>git rev-parse --git-common-dir</code> and <code>git worktree list</code> print the project&#39;s own paths in the box,
 as they do on the host.</p>
 <p>Not restored:</p>

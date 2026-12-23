@@ -1397,3 +1397,94 @@ func TestGitLauncherWithRealGit(t *testing.T) {
 		t.Fatalf("hooks in the next box = %q, %v, want the link to the project's", target, err)
 	}
 }
+
+func TestGitSettingsKeepConcurrentHostEdits(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		t.Run(fmt.Sprintf("crash=%t", crash), func(t *testing.T) {
+			repo, git := gitSettingsProject(t)
+			first := prepared(t, repo)
+			boxGitConfig(t, first, "remote.origin.url", "/box/first")
+			boxGitConfig(t, first, "branch.main.merge", "refs/heads/first")
+			first.close()
+			s := prepared(t, repo)
+			boxGitConfig(t, s, "remote.origin.url", "/box/second")
+			boxGitConfig(t, s, "branch.main.merge", "refs/heads/second")
+			boxGitConfig(t, s, "remote.sibling.url", "/box/sibling")
+			boxGitConfig(t, s, "branch.main.remote", "other")
+			git("config", "remote.origin.url", "/host/new")
+			git("config", "remote.sibling.url", "/host/sibling")
+			git("config", "--unset", "branch.main.remote")
+			if crash {
+				s.lock.Close()
+			} else {
+				s.close()
+			}
+			next := prepared(t, repo)
+			defer next.close()
+			got := boxConfigList(t, next)
+			for key, want := range map[string][]string{
+				"remote.origin.url":  {"/host/new"},
+				"remote.sibling.url": {"/host/sibling"},
+				"branch.main.remote": nil,
+				"branch.main.merge":  {"refs/heads/second"},
+			} {
+				if !slices.Equal(got[key], want) {
+					t.Errorf("%s = %q, want %q", key, got[key], want)
+				}
+			}
+		})
+	}
+}
+
+func TestOldBoxCannotReplaceANewerGitSettingAfterHostChange(t *testing.T) {
+	repo, git := gitSettingsProject(t)
+	old := prepared(t, repo)
+	boxGitConfig(t, old, "remote.origin.url", "/box/old")
+	git("config", "remote.origin.url", "/host/new")
+	newer := prepared(t, repo)
+	boxGitConfig(t, newer, "remote.origin.url", "/box/new")
+	newer.close()
+	old.close()
+	next := prepared(t, repo)
+	defer next.close()
+	if got := boxConfigList(t, next)["remote.origin.url"]; !slices.Equal(got, []string{"/box/new"}) {
+		t.Fatalf("a stale box replaced a current edit: %q", got)
+	}
+}
+
+func TestGitSettingsRecoveryWithOldOrIncompleteLaunchData(t *testing.T) {
+	for _, kind := range []string{"legacy", "truncated"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, git := gitSettingsProject(t)
+			seed := prepared(t, repo)
+			boxGitConfig(t, seed, "remote.origin.url", "/previous")
+			boxGitConfig(t, seed, "user.name", "Retained")
+			seed.close()
+
+			box := prepared(t, repo)
+			boxGitConfig(t, box, "remote.origin.url", "/changed")
+			boxGitConfig(t, box, "branch.main.merge", "refs/heads/other")
+			record := box.start.Initial
+			if kind == "truncated" {
+				record = []byte(`{"initial":`)
+			}
+			if err := os.WriteFile(box.dir+".initial", record, 0600); err != nil {
+				t.Fatal(err)
+			}
+			box.lock.Close()
+			git("config", "remote.origin.url", "/previous")
+			next := prepared(t, repo)
+			defer next.close()
+			got := boxConfigList(t, next)
+			wantMerge := "refs/heads/other"
+			if kind == "truncated" {
+				wantMerge = "refs/heads/main"
+			}
+			if !slices.Equal(got["remote.origin.url"], []string{"/previous"}) ||
+				!slices.Equal(got["user.name"], []string{"Retained"}) ||
+				!slices.Equal(got["branch.main.merge"], []string{wantMerge}) {
+				t.Fatalf("recovered settings = %q", got)
+			}
+		})
+	}
+}

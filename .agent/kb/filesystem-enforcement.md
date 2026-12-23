@@ -271,13 +271,14 @@ The folder and what is saved:
   config dies with the folder.
 - **Saved settings live on the host only**, in `saved.json` beside `boxes/`, never mounted. When a
   box ends, the host compares the config the box left with the one it was given
-  (`boxes/<id>.initial`, out of the box's reach). For each key in `savableGitKey` that the box
-  changed, it records the box's values when they differ from the project's config, and drops the
-  record when they match. No values records a removal. A box speaks only for keys it changed, so
-  two boxes at once both land, and the later one wins for a key both changed (`saved.lock`).
-- **Each saved key carries the project's values for it at save time** (`base`). At the next
-  launch a key whose project values are no longer those is dropped from the record and not
-  applied: a person changed the setting on the host since, and the host's wins.
+  (`boxes/<id>.initial`, out of the box's reach). The record pairs the starting config with
+  the original host values for keys changed by a saved setting. Recovery reads older plain
+  config records conservatively. A malformed JSON record contributes no settings.
+- **A host edit takes precedence.** Under `saved.lock`, compare each changed key with its
+  launch-time host values. Skip a key if the host changed it, including additions or removals.
+  Otherwise a value matching the host clears the override. A removal is an empty list.
+  Boxes starting from the same host value retain the last finisher's choice. On the next launch,
+  discard saved values whose recorded host values have changed since the last check.
 - **The record is bounded**: 256 keys and 64 KiB of keys, values and bases (`savedGitSettingsFit`).
   A box that would take it past either saves nothing and the record stays as it was; a record over
   the bounds on disk loads as empty. Without the bounds a box could write 50,000 keys and every
@@ -1148,6 +1149,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-23 — preserve concurrent Git settings on normal exit and interrupted launch recovery.
 
 - 2026-12-23 — Keep the folder rule for existing ancestors of host files across branch changes.
 

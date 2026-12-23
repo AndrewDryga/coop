@@ -82,7 +82,34 @@ type gitSettings struct {
 	id         string
 	dir        string // the folder the box mounts at GitSettingsPath
 	lock       *os.File
-	initial    []byte // the box's config as the launch wrote it
+	start      gitSettingsStart
+}
+
+// The box may start with earlier box settings overlaid on the host config.
+// Keep the host values of those keys alongside the exact config the box saw.
+// Both stay outside the mount so interrupted launches make the same comparison.
+type gitSettingsStart struct {
+	legacy  bool
+	Initial []byte          `json:"initial"`
+	Bases   gitConfigValues `json:"bases,omitempty"`
+}
+
+func readGitSettingsStart(path string) (gitSettingsStart, bool) {
+	// The config is base64 in JSON. The overrides come from the bounded saved record.
+	data, ok := readRegularFile(path, 3*maxGitConfig)
+	if !ok {
+		return gitSettingsStart{}, false
+	}
+	if !bytes.HasPrefix(data, []byte("{")) {
+		// Older launches saved just the config given to the box. Only carry a
+		// change forward if the host still agrees with that starting value.
+		return gitSettingsStart{Initial: data, legacy: true}, len(data) <= maxGitConfig
+	}
+	var start gitSettingsStart
+	if json.Unmarshal(data, &start) != nil || start.Initial == nil || len(start.Initial) > maxGitConfig || len(start.Bases) > maxSavedGitKeys {
+		return gitSettingsStart{}, false
+	}
+	return start, true
 }
 
 // gitSettingsRoot is the host folder that holds repo's saved Git settings and the private folders
@@ -180,16 +207,20 @@ func (s *gitSettings) build(hostConfig []byte, gitDir, boxGit string) error {
 	if err := anchorGitIncludes(config, hostConfig, boxGit); err != nil {
 		return err
 	}
-	if err := applySavedGitSettings(s.root, s.repo, config, hostConfig); err != nil {
+	if err := s.applySavedGitSettings(config, hostConfig); err != nil {
 		return err
 	}
 	initial, ok := readRegularFile(config, maxGitConfig)
 	if !ok {
 		return errors.New("the box's Git config could not be read back")
 	}
-	s.initial = initial
+	s.start.Initial = initial
+	data, err := json.Marshal(s.start)
+	if err != nil {
+		return err
+	}
 	// Kept beside the folder, out of the box's reach, for the launch that finds this one left over.
-	if err := os.WriteFile(filepath.Join(s.root, "boxes", s.id+".initial"), initial, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root, "boxes", s.id+".initial"), data, 0o600); err != nil {
 		return err
 	}
 	return linkGitSettings(common, gitDir, boxGit)
@@ -200,7 +231,7 @@ func (s *gitSettings) close() {
 	if s == nil {
 		return
 	}
-	harvestGitSettings(s.root, s.repo, s.dir, s.initial)
+	harvestGitSettings(s.root, s.repo, s.dir, s.start)
 	s.remove()
 }
 
@@ -273,8 +304,8 @@ func reapGitSettings(root, repo string, mounted func() ([]string, error)) {
 		if err == nil && info.Mode().IsRegular() && unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil {
 			if linked, err := os.Lstat(path); err == nil && os.SameFile(info, linked) && !inUse(id) {
 				dir := filepath.Join(root, "boxes", id)
-				if initial, ok := readRegularFile(dir+".initial", maxGitConfig); ok {
-					harvestGitSettings(root, repo, dir, initial)
+				if start, ok := readGitSettingsStart(dir + ".initial"); ok {
+					harvestGitSettings(root, repo, dir, start)
 				}
 				removeGitSettingsBox(root, id)
 			}
@@ -534,7 +565,8 @@ func loadSavedGitSettings(root string) map[string]savedGitSetting {
 // lists the result once. The new values are written in one go as text co:op quotes itself, and
 // that last listing must show exactly the values meant, or the box gets the project's config
 // with nothing applied.
-func applySavedGitSettings(root, repo, config string, hostConfig []byte) error {
+func (s *gitSettings) applySavedGitSettings(config string, hostConfig []byte) error {
+	root, repo := s.root, s.repo
 	saved := loadSavedGitSettings(root)
 	if len(saved) == 0 {
 		return nil
@@ -553,6 +585,7 @@ func applySavedGitSettings(root, repo, config string, hostConfig []byte) error {
 		return err
 	}
 	var stale []string
+	bases := gitConfigValues{}
 	var added strings.Builder
 	for _, key := range slices.Sorted(mapKeys(saved)) {
 		setting := saved[key]
@@ -563,6 +596,7 @@ func applySavedGitSettings(root, repo, config string, hostConfig []byte) error {
 			stale = append(stale, key)
 			continue
 		}
+		bases[key] = host[key]
 		if len(host[key]) > 0 {
 			if _, err := forkspace.ConfigFile(config, "--unset-all", key); err != nil {
 				return fmt.Errorf("git config --unset-all %s: %w", key, err)
@@ -590,13 +624,16 @@ func applySavedGitSettings(root, repo, config string, hostConfig []byte) error {
 	if got, err := listGitConfig(config); err != nil || !maps.EqualFunc(got, want, slices.Equal[[]string]) {
 		return os.WriteFile(config, plain, 0o644)
 	}
+	s.start.Bases = bases
 	if len(stale) > 0 {
-		_ = updateSavedGitSettings(root, repo, func(record map[string]savedGitSetting) {
+		_ = updateSavedGitSettings(root, repo, func(record map[string]savedGitSetting) bool {
+			before := len(record)
 			for _, key := range stale {
 				if slices.Equal(record[key].Base, saved[key].Base) {
 					delete(record, key)
 				}
 			}
+			return len(record) != before
 		})
 	}
 	return nil
@@ -620,11 +657,12 @@ func writeGitSetting(text *strings.Builder, key string, values []string) {
 
 // harvestGitSettings saves what a box changed. It compares the config the box left with the one
 // the launch gave it. For each savable key whose values the box changed, it records the box's
-// values when they differ from the project's config now, and drops the record when they match.
+// values only if the host still has its launch value. Returning to that value clears the record.
 // Keys the box did not change keep whatever another box saved. A config that is not a small
 // regular file, or that Git cannot read, saves nothing, and so does a box whose settings would
 // take the record over its bounds: the record then stays as it was.
-func harvestGitSettings(root, repo, dir string, initial []byte) {
+func harvestGitSettings(root, repo, dir string, start gitSettingsStart) {
+	initial := start.Initial
 	final, ok := readBoxGitConfig(dir)
 	if !ok || bytes.Equal(final, initial) {
 		return
@@ -651,29 +689,48 @@ func harvestGitSettings(root, repo, dir string, initial []byte) {
 	if len(changed) == 0 {
 		return
 	}
-	hostConfig, ok := readRegularFile(filepath.Join(repo, ".git", "config"), maxGitConfig)
-	if !ok {
-		return
-	}
-	host, err := listGitConfigBytes(root, hostConfig)
-	if err != nil {
-		return
-	}
-	_ = updateSavedGitSettings(root, repo, func(saved map[string]savedGitSetting) {
+	_ = updateSavedGitSettings(root, repo, func(saved map[string]savedGitSetting) bool {
+		hostConfig, ok := readRegularFile(filepath.Join(repo, ".git", "config"), maxGitConfig)
+		if !ok {
+			return false
+		}
+		host, err := listGitConfigBytes(root, hostConfig)
+		if err != nil {
+			return false
+		}
+		modified := false
 		for key, values := range changed {
+			base, overlaid := start.Bases[key]
+			if !overlaid {
+				base = given[key]
+			}
+			// Old records did not distinguish an overlay from the underlying
+			// host value. A known overlay is not evidence of the host's base.
+			if prior, ok := saved[key]; start.legacy && ok && slices.Equal(given[key], prior.Values) {
+				base = prior.Base
+			}
+			// A host edit wins even when an older box exits last.
+			if !slices.Equal(base, host[key]) {
+				continue
+			}
 			if slices.Equal(values, host[key]) {
+				if _, ok := saved[key]; !ok {
+					continue
+				}
 				delete(saved, key)
 			} else {
 				saved[key] = savedGitSetting{Values: append([]string{}, values...), Base: append([]string{}, host[key]...)}
 			}
+			modified = true
 		}
+		return modified
 	})
 }
 
 // updateSavedGitSettings changes the record under its lock, so two boxes that end at once both
-// land: the later one wins for a key both changed. A change that takes the record over its
+// land. The later one wins for a key both changed from the same host value. A change over the
 // bounds is not written.
-func updateSavedGitSettings(root, repo string, change func(map[string]savedGitSetting)) error {
+func updateSavedGitSettings(root, repo string, change func(map[string]savedGitSetting) bool) error {
 	lock, err := os.OpenFile(filepath.Join(root, "saved.lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
@@ -686,7 +743,9 @@ func updateSavedGitSettings(root, repo string, change func(map[string]savedGitSe
 	if saved == nil {
 		saved = map[string]savedGitSetting{}
 	}
-	change(saved)
+	if !change(saved) {
+		return nil
+	}
 	if !savedGitSettingsFit(saved) {
 		return errors.New("the saved Git settings would pass their bounds")
 	}

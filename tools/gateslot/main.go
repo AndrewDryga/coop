@@ -122,7 +122,7 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 // and a gate that fills it fails with "no space left on device" where it would pass on disk. Free
 // space decides, once as the gate starts, so a gate running beside it or one killed before its
 // cleanup sends this one to disk instead of into a full folder. Folders a killed gate left over four
-// hours ago are removed first.
+// hours ago are removed first, provided no gate holds their lock.
 func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 	nothing := func() {}
 	if tmp == "" || os.Getenv("TMPDIR") != "" {
@@ -134,7 +134,13 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 			continue
 		}
 		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > 4*time.Hour {
-			_ = os.RemoveAll(filepath.Join(tmp, entry.Name()))
+			dir := filepath.Join(tmp, entry.Name())
+			if lock := lockScratch(dir); lock != nil {
+				if locked, err := lock.Stat(); err == nil && os.SameFile(info, locked) && now.Sub(locked.ModTime()) > 4*time.Hour {
+					_ = os.RemoveAll(dir)
+				}
+				lock.Close()
+			}
 		}
 	}
 	var fs syscall.Statfs_t
@@ -145,11 +151,33 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 	if err != nil {
 		return nil, nothing
 	}
+	lock := lockScratch(run)
+	if lock == nil {
+		_ = os.Remove(run)
+		return nil, nothing
+	}
 	env := []string{"TMPDIR=" + run}
 	if os.Getenv("GOTMPDIR") == "" {
 		env = append(env, "GOTMPDIR="+run)
 	}
-	return env, func() { _ = os.RemoveAll(run) }
+	return env, func() {
+		_ = os.RemoveAll(run)
+		lock.Close()
+	}
+}
+
+// Both gate helpers lock the directory itself. An idle top level can belong
+// to a busy compiler, so age alone never establishes that a gate exited.
+func lockScratch(dir string) *os.File {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil
+	}
+	return f
 }
 
 // acquire returns the open file of the first free slot of n under dir, trying again every poll. It

@@ -45,6 +45,9 @@ red gates before proceeding. Continue into the next authorized step after green.
 and authority boundaries: a genuine blocker requiring human input still warrants a concise question;
 persistence never authorizes unrelated work, deployment, or destructive actions.
 
+A deferred final gate and an unavailable release reviewer do not block local implementation.
+Track the missing proof separately and continue work that can be checked independently.
+
 When the owner requires existing workflows to keep working, a prototype that breaks one
 fails acceptance. Try another design within the agreed scope and continue independent work.
 Do not ask the owner to choose which part of the requirement to give up.
@@ -62,6 +65,10 @@ and options using simple language and show recommended one". The final answer mu
 choices itself; a linked spec is supporting detail, not a substitute for an understandable question.
 
 ## Changelog
+
+- 2026-12-23 — the owner asked why work stopped with authorized fixes still open. Checked
+  AGENTS.md and both copies of work, spec and sweep. All seven support continuing after
+  checkpoints. Matching an external dependency to the affected work requires review.
 
 - 2026-12-23 — a Git prototype broke normal branch changes and the agent asked the owner
   to choose between two regressions. Checked AGENTS.md and both copies of work, spec and

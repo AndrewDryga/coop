@@ -1198,8 +1198,10 @@ that already has a <code>TMPDIR</code> keeps it. The agent and the rest of <code
 <li><code>/tmp/coop-gate</code> can hold a quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), but at least
 512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
 <code>no space left on device</code>, and its files count against the box&#39;s memory.</li>
-<li>The helper removes the folder when the gate ends. A killed gate leaves its folder, and the next
-gate removes folders more than four hours old.</li>
+<li>The helper removes the folder when the gate ends. The next gate cleans up abandoned folders
+older than four hours only if it can lock them. A long build keeps its folder for the entire run.
+Without <code>flock</code>, the shell helper still allocates private scratch and cleans it up on normal exit.
+A folder left by a killed command in that mode stays until the box exits.</li>
 </ul>
 <h3 id="stop-or-remove-a-fork">Stop or remove a fork</h3>
 <p>A stale or crashed worker shows as <code>cleanup needed</code> in <code>coop fork ls</code>, and as <code>cleanup</code> with

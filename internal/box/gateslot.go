@@ -113,7 +113,7 @@ func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) 
 // folder, which follows it, so a project that points its temp files at a bigger disk is left alone.
 // Where the box has no such folder, such as a runtime that mounts no memory folder, the gate keeps
 // the temp folder it had. A gate killed before it can clean up leaves its folder, so each gate starts
-// by removing the folders more than four hours old.
+// by removing unlocked folders more than four hours old.
 func GateSlotScript() string { return gateSlotScript }
 
 const gateSlotScript = `#!/bin/sh
@@ -130,20 +130,44 @@ const gateSlotScript = `#!/bin/sh
 [ "$#" -gt 0 ] || { echo "usage: coop-gate-slot [--] <command> [<args>...]" >&2; exit 2; }
 tmp=/tmp/coop-gate
 run=
+locked=
 if [ -z "${TMPDIR-}" ] && [ -d "$tmp" ] && [ -w "$tmp" ]; then
-	# A gate killed before it could clean up leaves its folder, so clear the ones that are hours old.
-	find "$tmp" -maxdepth 1 -type d -name 'run.*' -mmin +240 -exec rm -rf {} + 2>/dev/null
-	if run=$(mktemp -d "$tmp/run.XXXXXX" 2>/dev/null); then
-		# Only an exit runs this: a trap on TERM or INT would hold the signal until the gate ends.
+	if ! command -v flock >/dev/null 2>&1; then
+		# Never expose an unlocked, live folder to another gate's cleanup.
+		run=$(mktemp -d "$tmp/unlocked.XXXXXX" 2>/dev/null) || run=
+	else
+		# A long gate can go hours without touching its top directory. Match tools/gateslot:
+		# hold the directory lock until exit, and reclaim only unlocked leftovers.
+		find "$tmp" -maxdepth 1 -type d -name 'run.*' -mmin +240 -exec sh -c '
+			for old do
+				(flock -n 7 && rm -rf "$old") 7<"$old"
+			done
+		' sh {} + 2>/dev/null
+		if run=$(mktemp -d "$tmp/run.XXXXXX" 2>/dev/null); then
+			exec 7<"$run"
+			if flock -n 7; then
+				locked=1
+			else
+				exec 7<&-
+				rmdir "$run" 2>/dev/null
+				run=
+			fi
+		else
+			run=
+		fi
+	fi
+	if [ -n "$run" ]; then
+		# A trap on TERM or INT would hold the signal until the gate ends.
 		trap 'rm -rf "$run"' EXIT
 		export TMPDIR="$run" GOTMPDIR="${GOTMPDIR:-$run}"
-	else
-		run=
 	fi
 fi
 # With a folder to remove, the gate runs under this script, which removes it after. Without one the
 # gate takes this script's place.
-launch() { [ -n "$run" ] || exec "$@"; "$@"; exit $?; }
+run_gate() {
+	if [ -n "$locked" ]; then "$@" 7<&-; else "$@"; fi
+}
+launch() { [ -n "$run" ] || exec "$@"; run_gate "$@"; exit $?; }
 [ -z "${COOP_GATE_SLOT_HELD-}" ] || launch "$@"
 dir="$HOME/.cache/coop-gate/slots"
 if [ -d /coop/gate-slots ]; then dir=/coop/gate-slots; fi
@@ -203,7 +227,7 @@ while :; do
 			fi
 			[ -z "$told" ] || echo "Got a gate slot after $(($(date +%s) - start))s" >&2
 			export COOP_GATE_SLOT_HELD=1
-			"$@" 9<&-
+			run_gate "$@" 9<&-
 			exit $?
 		fi
 		exec 9<&-

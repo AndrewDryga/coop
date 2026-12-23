@@ -917,8 +917,10 @@ write and sync many small files:
 - `/tmp/coop-gate` can hold a quarter of the box's memory limit (`COOP_MEMORY`), but at least
   512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
   `no space left on device`, and its files count against the box's memory.
-- The helper removes the folder when the gate ends. A killed gate leaves its folder, and the next
-  gate removes folders more than four hours old.
+- The helper removes the folder when the gate ends. The next gate cleans up abandoned folders
+  older than four hours only if it can lock them. A long build keeps its folder for the entire run.
+  Without `flock`, the shell helper still allocates private scratch and cleans it up on normal exit.
+  A folder left by a killed command in that mode stays until the box exits.
 
 ### Stop or remove a fork
 

@@ -209,23 +209,33 @@ func TestGateSlotRunsAGateInsideAGateInItsSlot(t *testing.T) {
 // Without flock the slots cannot be taken, and the project's checks still run instead of failing.
 func TestGateSlotRunsTheGateWithoutASlotWhenFlockIsMissing(t *testing.T) {
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(strings.ReplaceAll(GateSlotScript(), IsolatedSlotsPath, filepath.Join(bin, "isolated-slots"))), 0o755); err != nil {
+	tmp := t.TempDir()
+	script := strings.NewReplacer(IsolatedSlotsPath, filepath.Join(bin, "isolated-slots"), GateTmpPath, tmp).Replace(GateSlotScript())
+	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(sh, filepath.Join(bin, "sh")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"sh", "mktemp", "rm"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	env := []string{"PATH=" + bin, "HOME=" + t.TempDir()}
-	gate := exec.Command(filepath.Join(bin, "coop-gate-slot"), "sh", "-c", "exit 4")
+	gate := exec.Command(filepath.Join(bin, "coop-gate-slot"), "sh", "-c", `[ -d "$TMPDIR" ] && [ "$GOTMPDIR" = "$TMPDIR" ] || exit 5; echo "$TMPDIR"; exit 4`)
 	gate.Env = env
 	out, err := gate.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 4 || !strings.Contains(string(out), "running the gate without one") {
 		t.Fatalf("gate without flock = %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), filepath.Join(tmp, "unlocked.")) {
+		t.Errorf("missing private scratch: %s", out)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Fatalf("scratch after gate = %v, %v", left, err)
 	}
 	usage := exec.Command(filepath.Join(bin, "coop-gate-slot"))
 	usage.Env = env
@@ -376,6 +386,11 @@ func envWithout(drop []string, set ...string) []string {
 // these tests.
 func gateTmpHelper(t *testing.T, tmp string) string {
 	t.Helper()
+	if _, err := exec.LookPath("flock"); err != nil {
+		bin, _ := gateSlotHost(t, t.TempDir())
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		t.Setenv("COOP_GATE_SLOT_FLOCK_HELPER", "1")
+	}
 	line := "tmp=" + GateTmpPath + "\n"
 	if !strings.Contains(GateSlotScript(), line) {
 		t.Fatalf("the script has no %q line to point at the test folder", line)
@@ -388,7 +403,7 @@ func gateTmpHelper(t *testing.T, tmp string) string {
 }
 
 // gateTmpCommand is a gate under that helper with the given temp variables, as a gate inside a
-// gate: COOP_GATE_SLOT_HELD makes it run at once, with no slot and no flock.
+// gate: COOP_GATE_SLOT_HELD makes it run at once, without taking another slot.
 func gateTmpCommand(helper string, vars []string, gate ...string) *exec.Cmd {
 	cmd := exec.Command(helper, append([]string{"--"}, gate...)...)
 	cmd.Env = envWithout([]string{"TMPDIR", "GOTMPDIR", "COOP_GATE_SLOT_HELD"}, append(vars, "COOP_GATE_SLOT_HELD=1")...)
@@ -438,10 +453,25 @@ func TestGateSlotGivesEachGateAFolderOfItsOwn(t *testing.T) {
 	if err := first.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if first.ProcessState == nil {
+			_ = os.WriteFile(done, nil, 0o644)
+			_ = first.Wait()
+		}
+	})
 	wait.For(t, "the first gate to start", func() bool { data, _ := os.ReadFile(a); return strings.HasSuffix(string(data), "\n") })
+	one, _ := os.ReadFile(a)
+	active := strings.TrimSpace(string(one))
+	old := time.Now().Add(-5 * time.Hour)
+	if err := os.Chtimes(active, old, old); err != nil {
+		t.Fatal(err)
+	}
 	second := gateTmpCommand(helper, nil, "sh", "-c", `echo "$TMPDIR" >"$1"`, "gate", b)
 	if out, err := second.CombinedOutput(); err != nil {
 		t.Fatalf("second gate: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(active); err != nil {
+		t.Errorf("sibling removed active scratch: %v", err)
 	}
 	if err := os.WriteFile(done, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -449,7 +479,6 @@ func TestGateSlotGivesEachGateAFolderOfItsOwn(t *testing.T) {
 	if err := first.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	one, _ := os.ReadFile(a)
 	two, _ := os.ReadFile(b)
 	if string(one) == "" || string(one) == string(two) {
 		t.Errorf("two gates at once shared a temp folder: %q and %q", one, two)
