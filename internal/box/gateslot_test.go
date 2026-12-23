@@ -139,7 +139,7 @@ func TestGateSlotHoldsAProjectGateUntilASlotIsFree(t *testing.T) {
 	}
 	defer errFile.Close()
 	gate := exec.Command(filepath.Join(bin, "coop-gate-slot"), "--", "sh", "-c",
-		`if [ -e /dev/fd/9 ]; then echo "the lock descriptor leaked"; fi; echo "ran $COOP_GATE_SLOT_HELD" >"$1"; exit 3`, "gate", mark)
+		`if [ -e /dev/fd/9 ] || [ -e /dev/fd/8 ]; then echo "the lock descriptor leaked"; fi; echo "ran $COOP_GATE_SLOT_HELD" >"$1"; exit 3`, "gate", mark)
 	gate.Env = env
 	var stdout bytes.Buffer
 	gate.Stdout, gate.Stderr = &stdout, errFile
@@ -152,6 +152,14 @@ func TestGateSlotHoldsAProjectGateUntilASlotIsFree(t *testing.T) {
 	})
 	if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the gate started before it held a slot: %v", err)
+	}
+	turn, err := os.Open(slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer turn.Close()
+	if err := syscall.Flock(int(turn.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("a new caller could pass a waiting gate: %v", err)
 	}
 	running[1].Close() // one of the running gates finishes
 	err = gate.Wait()

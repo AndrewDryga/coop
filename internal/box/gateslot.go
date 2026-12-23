@@ -154,12 +154,37 @@ fi
 start=$(date +%s) || exit 1
 # Same acquisition budget as tools/gateslot and the Apple helper.
 deadline=$((start + 5400))
+# Keep the next available slot for one waiter. Lock the directory itself,
+# shared even when mounted read-only. Release it before the command runs.
+exec 8<"$dir" || exit 1
+turn=
+retry=
 told=
 while :; do
 	now=$(date +%s) || exit 1
 	if [ "$now" -ge "$deadline" ]; then
 		echo "coop-gate-slot: no free slot after 90 minutes. The gate did not start. Check running gates and retry." >&2
 		exit 1
+	fi
+	if [ -z "$turn" ]; then
+		if flock -n 8; then
+			turn=1
+		elif [ "$?" -eq 1 ]; then
+			if [ -z "$retry" ]; then
+				retry=1
+				sleep 0.05 8<&-
+				continue
+			fi
+			if [ -z "$told" ]; then
+				echo "Waiting for another gate to finish: a gate is ahead of this one (slots in $dir)" >&2
+				told=1
+			fi
+			sleep 1 8<&-
+			continue
+		else
+			echo "coop-gate-slot: could not lock the gate slot folder $dir" >&2
+			exit 1
+		fi
 	fi
 	for slot in 0 1; do
 		file="$dir/slot-$slot"
@@ -170,6 +195,7 @@ while :; do
 		[ -e "$file" ] || : >>"$file" || exit 1
 		exec 9<"$file" || exit 1
 		if flock -n 9; then
+			exec 8<&-
 			now=$(date +%s) || exit 1
 			if [ "$now" -ge "$deadline" ]; then
 				echo "coop-gate-slot: slot granted too late. The gate did not start. Retry." >&2
@@ -186,6 +212,6 @@ while :; do
 		echo "Waiting for another gate to finish: 2 already running in this project (slots in $dir)" >&2
 		told=1
 	fi
-	sleep 1
+	sleep 1 8<&-
 done
 `

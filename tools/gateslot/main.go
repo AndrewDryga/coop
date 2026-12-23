@@ -166,7 +166,37 @@ func acquireUntil(dir string, n int, poll time.Duration, deadline time.Time, wai
 		}
 		flags |= os.O_CREATE
 	}
+	// An older waiter keeps the next free slot while repeat callers wait
+	// here. The directory needs no writable state, even on a read-only bind.
+	turn, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer turn.Close()
+	admitted, retried := false, false
 	for told := false; time.Now().Before(deadline); {
+		if !admitted {
+			err := syscall.Flock(int(turn.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				// Simultaneous launches may both fit. Give the first one
+				// a moment to take its slot before reporting a wait.
+				if !retried {
+					retried = true
+					time.Sleep(min(poll, 50*time.Millisecond, time.Until(deadline)))
+					continue
+				}
+				if !told {
+					told = true
+					waiting()
+				}
+				time.Sleep(min(poll, time.Until(deadline)))
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("wait for gate slots in %s: %w", dir, err)
+			}
+			admitted = true
+		}
 		for i := range n {
 			file, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("slot-%d", i)), flags, 0o644)
 			if err != nil {

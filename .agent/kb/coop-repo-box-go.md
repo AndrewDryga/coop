@@ -40,7 +40,10 @@ stale, so filtered launches here wait for `coop build --egress filtered`, which 
 `~/.cache/coop-gate/slots` for the whole gate. Since 2026-11-08 each project has its own cache
 volume, so the slots hold for a project and its ordinary forks. Isolated forks and checks
 share two separate slots per project through a read-only bind at `/coop/gate-slots`
-on Docker or host leases on Apple. A shared slot volume nested in `~/.cache` was rejected in review, because an image
+on Docker or host leases on Apple. On Docker, one helper locks the directory until
+either slot becomes available. It releases the directory before the command starts, so a
+second gate can still run concurrently. The two files still count gates from older clients,
+which can skip this admission step. The kernel releases locks after helper exit. A shared slot volume nested in `~/.cache` was rejected in review, because an image
 without the folder made Docker create it root-owned. Flock on a shared
 Docker volume is seen across containers (checked on OrbStack 2026-11-05); a host gate has its own
 `~/.cache`, so host gates and box gates count separately. Across Apple VMs neither guest flock nor
@@ -91,6 +94,7 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+- 2026-12-23 — Tested shell and Go gate ordering across ordinary Docker volumes and read-only slot binds on OrbStack.
 
 - 2026-12-23 — Managed Apple gates now queue by launch across host processes. Keep both slots available to one idle project and serve a waiting sibling on release.
 

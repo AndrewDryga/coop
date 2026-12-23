@@ -383,3 +383,53 @@ func TestAcquisitionDeadlineLeavesHoldersAlone(t *testing.T) {
 	}
 	got.Close()
 }
+
+// Put a new caller in the exact interval between a release and the older
+// waiter's next poll. It must leave the free slot to that waiter.
+func TestGateWaiterKeepsTheNextFreeSlot(t *testing.T) {
+	dir := t.TempDir()
+	holder, err := acquire(dir, 1, time.Millisecond, func() { t.Fatal("first gate waited") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	waiting, resume := make(chan struct{}), make(chan struct{})
+	admitted := make(chan error, 1)
+	go func() {
+		slot, err := acquireUntil(dir, 1, time.Millisecond, time.Now().Add(10*time.Second), func() {
+			close(waiting)
+			<-resume
+		})
+		if err == nil {
+			slot.Close()
+		}
+		admitted <- err
+	}()
+	select {
+	case <-waiting:
+	case err := <-admitted:
+		t.Fatalf("gate did not wait: %v", err)
+	case <-time.After(10 * time.Second):
+		close(resume)
+		t.Fatal("no waiting gate")
+	}
+	holder.Close()
+	notes := 0
+	late, err := acquireUntil(dir, 1, time.Millisecond, time.Now().Add(25*time.Millisecond), func() { notes++ })
+	close(resume)
+	if late != nil {
+		late.Close()
+		t.Fatal("new caller took the waiting gate's slot")
+	}
+	if err == nil || !strings.Contains(err.Error(), "no free slot") || notes != 1 {
+		t.Errorf("late caller: %v, %d notes", err, notes)
+	}
+	if err := <-admitted; err != nil {
+		t.Fatal(err)
+	}
+	next, err := acquire(dir, 1, time.Millisecond, func() { t.Fatal("turn survived a gate") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Close()
+}

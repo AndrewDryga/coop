@@ -899,7 +899,11 @@ coop-gate-slot make check
 - A gate started inside another gate runs in the outer gate's slot, so a `gate:` command that
   already starts with `coop-gate-slot` doesn't wait for a second slot.
 - On Docker and OrbStack, a project's boxes share the slots through the project's `~/.cache`
-  volume. Isolated forks share only two read-only lock files. With Apple Container, the Mac holds the locks.
+  volume. Isolated forks share only two read-only lock files. When both slots are busy,
+  the helper waiting on the slots folder gets the next opening before a new helper can
+  claim it. Cancelling that waiter releases its turn. This gives waiting helpers a chance
+  to run without guaranteeing an order among all boxes.
+- With Apple Container, the Mac holds the locks.
   The gate runs inside its VM. Closing the connection releases the slot, including when
   the gate helper or VM stops. This requires the managed image and caching enabled.
 
