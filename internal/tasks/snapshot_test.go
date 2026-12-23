@@ -211,6 +211,12 @@ func TestProjectSnapshotReadsAgainWhenATaskMovedDuringTheRead(t *testing.T) {
 		t.Fatalf("a task in two states: problems %v, want %q", snapshot.Problems, want)
 	}
 
+	// coop fork ls reads with no queues. Such a reading never read the loop's task, so it does not
+	// call it missing: coop status appends that reading's problems to its own.
+	if snapshot = ReadProjectSnapshot(repo, nil); len(snapshot.Problems) != 0 {
+		t.Fatalf("a reading with no queues: problems %v", snapshot.Problems)
+	}
+
 	before := taskTreeReads.Load()
 	if snapshot = ReadProjectSnapshot(repo, []string{root}); len(snapshot.Problems) != 0 || taskTreeReads.Load()-before != 1 {
 		t.Fatalf("a matching read: problems %v after %d reads, want none after one", snapshot.Problems, taskTreeReads.Load()-before)

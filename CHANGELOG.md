@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **A task a loop is working on is no longer reported as missing.** `coop status` and the desktop app showed "no task in the queue matches" for a task a running loop had claimed. The task was there; one of the two queue readings had not read the project's own queue.
 - **Desktop: an agent's approve action shows beside a secret the project file does not list.** It was hidden, and that secret's card has no way to the approval.
 - **Desktop: Show the screenshots opens them in view.** Pressed in an expanded conversation, they opened behind it; and an agent's pick of pictures no longer stays on screen after you choose another project.
 - **Desktop: a task a finished fork holds counts as "to merge", not as running,** in the agent panel.

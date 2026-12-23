@@ -529,6 +529,12 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 		if ref == nil {
 			continue
 		}
+		// A reading given no queues holds only the queues forks bring in: coop fork ls reads so. A
+		// loop's box works on a task of the project's own queue, which such a reading never read,
+		// so it cannot say that task is missing.
+		if observation.Record.Fork == nil && len(configured) == 0 {
+			continue
+		}
 		var candidates []int
 		if ref.QueueID != "" && ref.TaskID != "" {
 			candidates = taskIndexesByDurableKey[snapshotTaskKey(ref.QueueID, ref.TaskID, "", ref.ID)]
