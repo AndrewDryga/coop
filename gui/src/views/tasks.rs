@@ -770,8 +770,13 @@ fn sections(
                     .on_click(cx.listener(move |this, _, _, cx| this.step_need("task-body", forward, cx)))
             };
             if inside && !said_at.is_empty() && (before || need_up || !at_end) {
-                steps.push(step("talk-end", Glyph::Last, "The newest message", !at_end, cx));
-                steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", !at_end, cx) });
+                // At the end the pill is one arrow wide: Up is last, so it stays where it was.
+                if !at_end {
+                    steps.push(step("talk-end", Glyph::Last, "The newest message", true, cx));
+                }
+                if !at_end || need_down {
+                    steps.push(if need_down { asks("talk-next", Glyph::Down, true, cx) } else { step("talk-next", Glyph::Down, "Your next message", true, cx) });
+                }
                 steps.push(if need_up { asks("talk-prev", Glyph::Up, false, cx) } else { step("talk-prev", Glyph::Up, "Your previous message", before, cx) });
             }
             (!steps.is_empty())
@@ -1297,7 +1302,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             }
             parts.push((
                 "Activity",
-                activity(w, project, t, &docs.log, thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element(),
+                activity(w, project, t, &docs.log, !docs.decision.trim().is_empty(), thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element(),
             ));
             if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
                 let composer = if blocked { &shell.answer_input } else { &shell.thread_input };
@@ -5617,6 +5622,16 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .text_color(tone)
             .when(warns, |d| d.child(div().flex_none().child(icon(Glyph::Warning, theme::ICON_XS, theme::amber()))))
             .child(div().flex_1().min_w_0().truncate().child(says))
+            .when(paused.as_deref() == Some(crate::ui::OFFLINE), |d| {
+                let (crate::queue::To::Task(project, _) | crate::queue::To::Agent(project) | crate::queue::To::Fork(project, _)) = &to;
+                let project = project.clone();
+                d.child(
+                    crate::controls::link("queued-network")
+                        .type_sm()
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
+                        .child("Network settings"),
+                )
+            })
             .when(paused.is_some() && line.editing.is_none(), |d| {
                 d.child(
                     interactive(remove_button("queued-resume", theme::HEIGHT_INLINE))
@@ -7887,9 +7902,40 @@ fn moved(line: &str) -> Option<(&'static str, &str, Option<std::time::SystemTime
     Some((to, from, crate::model::parse_time(at.trim())))
 }
 
+/// The entries of log.md as the activity list shows them, with their moments. coop writes a move,
+/// its time and the question or answer as three lines; they are one step here. `decided` is true
+/// when the panel shows the decision itself, so its answer is not written out a second time.
+fn log_steps(log: &[String], decided: bool) -> Vec<(String, Option<std::time::SystemTime>, bool)> {
+    let mut steps: Vec<(String, Option<std::time::SystemTime>, bool)> = Vec::new();
+    for line in log {
+        let note = line.trim().trim_start_matches("- ");
+        if note.starts_with("Blocked at ") || note.starts_with("Unblocked at ") {
+            continue;
+        }
+        let said = [("Blocked: ", "Moved to Blocked", "Asked"), ("Unblocked: ", "Moved to Todo", "Answered")]
+            .into_iter()
+            .find_map(|(start, was, now)| note.strip_prefix(start).map(|text| (text, was, now)));
+        if let Some((text, was, now)) = said {
+            let text = if decided { now.to_string() } else { format!("{now}: {}", clean(text)) };
+            match steps.last_mut().filter(|last| last.2 && last.0 == was) {
+                Some(last) => *last = (text, last.1, true),
+                None => steps.push((text, None, true)),
+            }
+            continue;
+        }
+        match moved(line) {
+            // The first move is the filing, which has its own row above.
+            Some((_, "new", _)) => {}
+            Some((to, _, at)) => steps.push((format!("Moved to {to}"), at, true)),
+            None => steps.push((clean(note), None, false)),
+        }
+    }
+    steps
+}
+
 /// What happened to a task, oldest first: when it was filed, the newest entries its agents noted
 /// in log.md, the commit that closed it, and where it stands now.
-fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx: &mut Context<Shell>) -> Div {
+fn activity(w: &World, p: &Project, t: &Task, log: &[String], decided: bool, talking: bool, cx: &mut Context<Shell>) -> Div {
     // A row's time: the day it was filed, or a moment drawn as a relative time.
     enum When {
         Day(String),
@@ -7913,13 +7959,9 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         let text = format!("{} earlier {entries} in log.md", fmt_count(earlier as u64));
         rows.push((Glyph::File, theme::muted(), text, When::Never, Some(Opens::Log)));
     }
-    for line in newest {
-        match moved(line) {
-            // The first move is the filing, which has its own row above.
-            Some((_, "new", _)) => {}
-            Some((to, _, at)) => rows.push((Glyph::Note, theme::muted(), format!("Moved to {to}"), at.map_or(When::Never, When::At), None)),
-            None => rows.push((Glyph::Note, theme::body(), clean(line), When::Never, None)),
-        }
+    for (text, at, coop) in log_steps(newest, decided) {
+        let color = if coop { theme::muted() } else { theme::body() };
+        rows.push((Glyph::Note, color, text, at.map_or(When::Never, When::At), None));
     }
     if let Some(c) = proof(w, &p.name, t) {
         rows.push((Glyph::Commit, theme::muted(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
@@ -9215,9 +9257,8 @@ impl Shell {
                 let Some((id, answer)) = name.split_once(' ') else { return false };
                 if self.mode == Mode::Demo {
                     self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
-                    self.say("Answered: back in Todo", cx);
                 } else if let Some(dir) = self.project_path(&project) {
-                    self.run_quiet(dir, task_answer_command(id, answer.trim()), "Answer recorded.".into(), cx);
+                    self.run_quiet(dir, task_answer_command(id, answer.trim()), String::new(), cx);
                 }
             }
             "group" => {
@@ -9393,6 +9434,15 @@ impl Shell {
         cx.notify();
     }
 
+    /// The panel of a task that stays open shows its answer. Only when the panel has closed or
+    /// moved on to the next decision does a toast say that the answer was taken.
+    fn say_answered(&mut self, answered: &(String, String), cx: &mut Context<Self>) {
+        if self.page == Page::Tasks && self.task.as_ref() == Some(answered) {
+            return cx.notify();
+        }
+        self.say("Answered.", cx);
+    }
+
     /// Record the answer against the question the person actually saw.
     pub fn send_answer(&mut self, cx: &mut Context<Self>) {
         let answer = self.answer_text(cx);
@@ -9409,11 +9459,11 @@ impl Shell {
             self.question_pick = None;
             // A task that asks several things stays open until the last one is answered.
             if left > 0 {
-                self.refresh_open_docs(cx);
-                return self.say(format!("Answered: {left} more to answer"), cx);
+                return self.refresh_open_docs(cx);
             }
-            self.next_decision(&(project, id), cx);
-            return self.say("Answered: back in Todo", cx);
+            let answered = (project, id);
+            self.next_decision(&answered, cx);
+            return self.say_answered(&answered, cx);
         }
         let Some(dir) = self.project_path(&project) else { return self.warn(crate::ui::PROJECT_GONE, cx) };
         let active = {
@@ -9485,7 +9535,7 @@ impl Shell {
                                 }
                             }
                         }
-                        this.say("Answered.", cx);
+                        this.say_answered(&answered, cx);
                     }
                     Ok(out) => {
                         let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
@@ -11450,6 +11500,27 @@ mod own_box_tests {
         assert_eq!(super::moved("- Task entered todo from new at 2026-12-23T08:24:22Z").map(|m| m.1), Some("new"));
         assert!(super::moved("- Task entered review after the fix.").is_none());
         assert!(super::moved("- Read the code path.").is_none());
+    }
+
+    #[test]
+    fn a_question_and_its_answer_are_one_step_each() {
+        let log: Vec<String> = [
+            "- Task entered todo from new at 2026-12-23T08:24:22.772254Z",
+            "- Task entered blocked from todo at 2026-12-23T08:24:22.832937Z",
+            "- Blocked at 2026-12-23T08:24:22Z on question 1",
+            "- Blocked: Which fruit?",
+            "- Task entered todo from blocked at 2026-12-23T08:38:39.305535Z",
+            "- Unblocked at 2026-12-23T08:38:39Z",
+            "- Unblocked: B",
+            "- Read the code path.",
+        ]
+        .map(String::from)
+        .to_vec();
+        let words = |decided| super::log_steps(&log, decided).into_iter().map(|s| s.0).collect::<Vec<_>>();
+        assert_eq!(words(false), ["Asked: Which fruit?", "Answered: B", "Read the code path."]);
+        assert_eq!(words(true), ["Asked", "Answered", "Read the code path."]);
+        // Each keeps the moment of its move.
+        assert!(super::log_steps(&log, true)[..2].iter().all(|s| s.1.is_some()));
     }
 
     #[test]

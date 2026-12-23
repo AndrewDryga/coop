@@ -6522,7 +6522,10 @@ impl Shell {
             let _ = this.update(cx, |this, cx| match result {
                 Some(out) if out.status.success() => {
                     crate::diagnostics::note(&at, doing, began.elapsed().as_secs_f64(), "Finished");
-                    this.say(done, cx);
+                    // Empty when what was pressed already shows the result.
+                    if !done.is_empty() {
+                        this.say(done, cx);
+                    }
                     then(this, cx)
                 }
                 Some(out) => {
@@ -8013,7 +8016,8 @@ impl Shell {
         if typed.is_empty() {
             return editing;
         }
-        if !self.queues.waits(&to) && !thread.is_some_and(|t| t.busy()) {
+        let offline = self.offline(&to);
+        if !offline && !self.queues.waits(&to) && !thread.is_some_and(|t| t.busy()) {
             return false;
         }
         self.prune_tags(slot, cx);
@@ -8029,7 +8033,10 @@ impl Shell {
         if editing {
             self.finish_queue_edit(&to, Some(message), cx);
         } else {
-            self.queues.add(to, message);
+            self.queues.add(to.clone(), message);
+            if offline {
+                self.queues.pause(&to, OFFLINE);
+            }
             self.composer_parts(slot).1.clear();
             input.update(cx, |i, cx| i.set_text("", cx));
             cx.notify();
@@ -8038,6 +8045,16 @@ impl Shell {
             self.warn("The message is in this window. Its recovery copy could not be saved.", cx);
         }
         true
+    }
+
+    /// Whether the conversation's project has its networking off. Sent anyway, a message would
+    /// fail only after the agent had tried its provider for minutes. Read on a press, never while
+    /// a page is drawn: it reads the project list.
+    fn offline(&self, to: &crate::queue::To) -> bool {
+        use crate::queue::To;
+        let (To::Task(project, _) | To::Agent(project) | To::Fork(project, _)) = to;
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(project).and_then(|p| p.policy.as_ref()).is_some_and(|p| p.mode == "offline")
     }
 
     /// The agent of a queued message's conversation, as the queue needs to know it.
@@ -8096,6 +8113,10 @@ impl Shell {
     pub fn send_now(&mut self, to: crate::queue::To, ids: Vec<u64>, cx: &mut Context<Self>) {
         if self.send_now_why(&to).is_some() {
             return;
+        }
+        if self.offline(&to) {
+            self.queues.pause(&to, OFFLINE);
+            return cx.notify();
         }
         // Read on a press, not while the queue is drawn: it reads the project list.
         if let crate::queue::To::Fork(project, fork) = &to
@@ -8403,6 +8424,10 @@ impl Shell {
         self.clear_dispatched(cx);
         if self.queues.editing(&to).is_some() {
             return;
+        }
+        if self.offline(&to) {
+            self.queues.pause(&to, OFFLINE);
+            return cx.notify();
         }
         self.queues.resume(&to);
         if self.queue_seen(&to) != crate::queue::Seen::Busy
@@ -14653,6 +14678,9 @@ fn link_file(target: &str) -> Option<String> {
 
 /// Why a line of queued messages waits after the person pressed Stop.
 pub(crate) const STOPPED: &str = "You stopped the agent";
+/// Why a line waits in a project whose approved networking is off: its boxes reach nothing, not
+/// even the agent's provider or a server on this Mac.
+pub(crate) const OFFLINE: &str = "This project is offline, so its agent cannot answer";
 const NOT_RUNNING: &str = "The agent is not running";
 /// A returned message's line while it waits for its one automatic try.
 const RETRYING: &str = "The agent failed before it did anything. Sending it once more in a few seconds.";

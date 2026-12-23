@@ -981,7 +981,7 @@ const TASK_STEPS: &[&str] = &[
     "tag", "run-as", "search", "title", "context", "described", "details", "subtask", "typing", "create",
     "idea", "investigate", "create-menu", "hide", "discard-form", "discard-draft", "activity", "lightbox",
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
-    "fork-shots", "answer", "answer-sending", "answer-refused", "label",
+    "fork-shots", "answer", "answer-send", "same-question", "net-off", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
     "log", "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow", "all-agent", "all-say", "all-wait", "all-handoff", "all-wait2", "all-remember", "all-queue", "all-draft", "all-show", "voice",
 ];
@@ -3049,6 +3049,22 @@ fn main() {
                             ("zoom", by) => shell.lightbox_zoom(by.parse().unwrap_or(2.0), cx),
                             // "answer=<file>": the file's text goes into a blocked task's answer field.
                             ("answer", file) => shell.use_as_answer(&std::fs::read_to_string(file).unwrap_or_default(), window, cx),
+                            ("answer-send", _) if mode == Mode::Demo => shell.send_answer(cx),
+                            // "net-off=<project>": that project's approved networking is off.
+                            ("net-off", project) if mode == Mode::Demo => shell.shared().update(|w| {
+                                if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+                                    p.policy.get_or_insert_with(Default::default).mode = "offline".into();
+                                }
+                            }),
+                            // "same-question": the first two waiting tasks ask the same thing for the same reason.
+                            ("same-question", _) if mode == Mode::Demo => shell.shared().update(|w| {
+                                let Some(first) = w.needs.iter().find(|n| n.kind == model::NeedKind::Decision).cloned() else { return };
+                                for id in w.projects.iter().filter(|p| p.name == first.project).flat_map(|p| p.tasks.iter()).filter(|t| Some(&t.id) != first.task.as_ref()).map(|t| t.id.clone()).take(1).collect::<Vec<_>>() {
+                                    w.needs.push(model::Need { task: Some(id), ..first.clone() });
+                                }
+                                let titles: Vec<(String, String)> = w.projects.iter().flat_map(|p| p.tasks.iter().map(|t| (t.id.clone(), t.title.clone()))).collect();
+                                live::tell_apart(&mut w.needs, |n| titles.iter().find(|t| Some(&t.0) == n.task.as_ref()).map(|t| t.1.clone()));
+                            }),
                             // The open answer while coop takes it, held until the window closes.
                             ("answer-sending", _) => shell.sending = true,
                             // "answer-refused=<reason>": coop's refusal of the open answer, which stays.

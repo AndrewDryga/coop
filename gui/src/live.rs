@@ -1197,7 +1197,23 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
             });
         }
     }
+    tell_apart(&mut needs, |need| {
+        let id = need.task.as_deref()?;
+        parts.projects.iter().find(|p| p.project.name == need.project)?.project.find_task(id).map(|t| t.title.clone())
+    });
     needs
+}
+
+/// Two tasks can ask the same question for the same reason. Their rows then name their tasks,
+/// so the list never shows one row twice.
+pub fn tell_apart(needs: &mut [Need], task_title: impl Fn(&Need) -> Option<String>) {
+    let same = |a: &Need, b: &Need| a.kind == NeedKind::Decision && a.kind == b.kind && a.project == b.project && a.title == b.title && a.detail == b.detail;
+    let twins: Vec<usize> = (0..needs.len()).filter(|&i| needs.iter().enumerate().any(|(j, other)| i != j && same(&needs[i], other))).collect();
+    for i in twins {
+        if let Some(title) = task_title(&needs[i]).filter(|title| *title != needs[i].title) {
+            needs[i].detail = format!("Blocks: {title}");
+        }
+    }
 }
 
 impl Running {
@@ -9445,6 +9461,24 @@ mod tests {
         publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.runtime_down);
         assert_eq!(w.notes, ["Usage unavailable."]);
+    }
+
+    #[test]
+    fn equal_questions_of_two_tasks_name_their_tasks() {
+        let ask = |id: &str, detail: &str| Need {
+            kind: NeedKind::Decision,
+            title: "Which fruit?".into(),
+            project: "atlas".into(),
+            detail: detail.into(),
+            since: None,
+            action: "Answer",
+            argv: Vec::new(),
+            task: Some(id.into()),
+            fork: None,
+        };
+        let mut needs = vec![ask("one", "Pick a color"), ask("two", "Pick a color"), ask("three", "Pick a size")];
+        tell_apart(&mut needs, |n| n.task.clone());
+        assert_eq!(needs.iter().map(|n| n.detail.as_str()).collect::<Vec<_>>(), ["Blocks: one", "Blocks: two", "Pick a size"]);
     }
 
     #[test]

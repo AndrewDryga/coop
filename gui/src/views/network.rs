@@ -1189,7 +1189,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                     let (word, color, says) = match p.mode.as_str() {
                         "filtered" => ("Filtered", theme::success(), "Agents reach their provider and the sites this project approved."),
                         "open" => ("Open", theme::attention(), "Agents reach every site, including private networks."),
-                        "offline" => ("Offline", theme::muted(), "Agents reach no site but their provider."),
+                        "offline" => ("Offline", theme::muted(), "Agents reach nothing, not even their provider."),
                         _ => return None,
                     };
                     Some(div().id("net-mode").flex_none().child(chip(word, color)).tipped(says))
