@@ -4251,14 +4251,14 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .gap(px(theme::SPACE_6))
         .rounded(px(theme::RADIUS_6))
         .type_sm()
-        .text_color(theme::muted())
+        .text_color(theme::body())
         .hover(|s| s.text_color(theme::text()))
         .tipped(if open { "Hides Acceptance, Approach and subtasks." } else { "Acceptance, Approach and subtasks. An agent writes the ones you leave empty." })
         .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-        // A section label that opens, as `section_label`: its word in SEMIBOLD, what it holds in the line's weight.
+        // The label is brighter than its note, so the two do not read as one sentence.
         .child(div().font_weight(FontWeight::SEMIBOLD).child("Details"))
-        .when(!open && written == 0, |d| d.child(div().child("written by the agent")))
-        .when(!open && written > 0, |d| d.child(num(format!("{written} written"))))
+        .when(!open && written == 0, |d| d.child(div().text_color(theme::faint()).child("written by the agent")))
+        .when(!open && written > 0, |d| d.child(num(format!("{written} written")).text_color(theme::faint())))
         .on_click(cx.listener(|this, _, _, cx| {
             this.create_details = !this.create_details;
             cx.notify();
