@@ -470,7 +470,7 @@ impl TextInput {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .opacity(if near { 0.6 } else { 0.15 }) // opacity: a reply mark stays out of the way until the pointer is near
+                    .opacity(if near { 0.6 } else { 0.0 }) // opacity: a reply mark shows only while the pointer is near its line
                     .hover(|s| s.opacity(1.)) // opacity: full under the pointer
                     .tooltip(crate::pieces::tip("Reply to this paragraph"))
                     // keys: none, a mark shown beside a paragraph under the pointer

@@ -7853,6 +7853,22 @@ fn newest_log(log: &[String]) -> (usize, &[String]) {
     (earlier, &log[earlier..])
 }
 
+/// A line coop writes to log.md when a task changes state ("Task entered todo from blocked at
+/// <time>"): the state it entered in the board's words, the state it left, and the moment.
+fn moved(line: &str) -> Option<(&'static str, &str, Option<std::time::SystemTime>)> {
+    let rest = line.trim().trim_start_matches("- ").strip_prefix("Task entered ")?;
+    let (to, rest) = rest.split_once(" from ")?;
+    let (from, at) = rest.split_once(" at ")?;
+    let to = match to {
+        "todo" => "Todo",
+        "in_progress" => "In progress",
+        "blocked" => "Blocked",
+        "done" => "Done",
+        _ => return None,
+    };
+    Some((to, from, crate::model::parse_time(at.trim())))
+}
+
 /// What happened to a task, oldest first: when it was filed, the newest entries its agents noted
 /// in log.md, the commit that closed it, and where it stands now.
 fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx: &mut Context<Shell>) -> Div {
@@ -7880,7 +7896,12 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         rows.push((Glyph::File, theme::muted(), text, When::Never, Some(Opens::Log)));
     }
     for line in newest {
-        rows.push((Glyph::Note, theme::body(), clean(line), When::Never, None));
+        match moved(line) {
+            // The first move is the filing, which has its own row above.
+            Some((_, "new", _)) => {}
+            Some((to, _, at)) => rows.push((Glyph::Note, theme::muted(), format!("Moved to {to}"), at.map_or(When::Never, When::At), None)),
+            None => rows.push((Glyph::Note, theme::body(), clean(line), When::Never, None)),
+        }
     }
     if let Some(c) = proof(w, &p.name, t) {
         rows.push((Glyph::Commit, theme::muted(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
@@ -11387,6 +11408,16 @@ mod own_box_tests {
             session: Some("acp-1".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_state_change_in_the_log_reads_as_a_move() {
+        let (to, from, at) = super::moved("- Task entered todo from blocked at 2026-12-23T08:24:22.772254Z").unwrap();
+        assert_eq!((to, from, at.is_some()), ("Todo", "blocked", true));
+        assert_eq!(super::moved("Task entered in_progress from todo at 2026-12-23T08:24:22Z").map(|m| m.0), Some("In progress"));
+        assert_eq!(super::moved("- Task entered todo from new at 2026-12-23T08:24:22Z").map(|m| m.1), Some("new"));
+        assert!(super::moved("- Task entered review after the fix.").is_none());
+        assert!(super::moved("- Read the code path.").is_none());
     }
 
     #[test]

@@ -146,7 +146,7 @@ pub fn handoff_parts(about: &str) -> Option<(&str, &str)> {
 /// The message a confirmed handoff sends: where it comes from, the words the person picked out
 /// of the conversation when there are any, then the instructions.
 pub fn handoff_message(excerpt: &str, message: &str) -> String {
-    let from = "Handed over by the person from their All Projects conversation.";
+    let from = "Handed over from the All Projects conversation.";
     if excerpt.trim().is_empty() {
         format!("{from}\n\n{}", message.trim())
     } else {
@@ -537,11 +537,11 @@ mod tests {
     #[test]
     fn a_handoff_message_says_where_it_comes_from_and_quotes_only_what_was_picked() {
         let plain = handoff_message("", " Check the queue. ");
-        assert_eq!(plain, "Handed over by the person from their All Projects conversation.\n\nCheck the queue.");
+        assert_eq!(plain, "Handed over from the All Projects conversation.\n\nCheck the queue.");
         let quoted = handoff_message("ledger is blocked\non a decision", "Answer it.");
         assert_eq!(
             quoted,
-            "Handed over by the person from their All Projects conversation.\n\n> ledger is blocked\n> on a decision\n\nAnswer it."
+            "Handed over from the All Projects conversation.\n\n> ledger is blocked\n> on a decision\n\nAnswer it."
         );
     }
 

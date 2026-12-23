@@ -1852,7 +1852,7 @@ pub struct Shell {
 }
 
 /// What a project conversation's empty message box says.
-const AGENT_PLACEHOLDER: &str = "Ask about this project, or say what to file or change. @ names a file, / a command";
+const AGENT_PLACEHOLDER: &str = "Message the Super Agent. @ for a file, / for a command";
 
 impl Shell {
     pub fn new(live: Arc<Shared>, demo: Arc<Shared>, mode: Mode, page: Page, cx: &mut Context<Self>) -> Self {
@@ -2080,7 +2080,7 @@ impl Shell {
         cx.subscribe(&console_text, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| this.open_web_link(&link.0, cx)).detach();
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
-            cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task. @ names a file, / a command", cx).area().sends().bare().low().chips());
+            cx.new(|cx| crate::input::TextInput::new("Message an agent about this task. @ for a file, / for a command", cx).area().sends().bare().low().chips());
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_task_agent(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_thread(cx)).detach();
         cx.subscribe(&thread_input, |this: &mut Shell, _, pasted: &crate::input::Pasted, cx| this.attach_pasted(&pasted.0, 0, cx)).detach();
@@ -4030,7 +4030,7 @@ impl Shell {
         self.agent_files = files;
         self.all_picking = false;
         let placeholder = match self.agent_open.as_deref() {
-            Some(views::all_projects::KEY) => "Ask about all your projects, or what to do next. / names a command",
+            Some(views::all_projects::KEY) => "Message the Super Agent about all projects. / for a command",
             _ => AGENT_PLACEHOLDER,
         };
         self.agent_input.update(cx, |i, cx| {
@@ -9053,12 +9053,14 @@ impl Shell {
         let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project).collect();
         if !needs.is_empty() {
             col = col.child(title("Waiting for you"));
-            for (ix, n) in needs.iter().take(DRAWER_NEEDS).enumerate() {
+            // One row past the limit is shown, not folded: "+1 more" would take its line anyway.
+            let shown = if needs.len() == DRAWER_NEEDS + 1 { needs.len() } else { DRAWER_NEEDS };
+            for (ix, n) in needs.iter().take(shown).enumerate() {
                 // Its own range of ids: the Needs you page may be drawn behind the drawer.
                 col = col.child(need_row(self, w, 100_000 + ix, n, false, false, cx));
             }
         }
-        if needs.len() > DRAWER_NEEDS {
+        if needs.len() > DRAWER_NEEDS + 1 {
             let name = project.to_string();
             col = col.child(
                 action("agent-side-needs-more")
