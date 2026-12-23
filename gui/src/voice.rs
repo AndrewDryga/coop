@@ -210,6 +210,8 @@ pub struct Session {
     pub loud: bool,
     /// The words it has typed into the message so far: where they start and what they are.
     typed: Option<(usize, String)>,
+    /// The selection the first words replaced, put back when the dictation is cancelled.
+    replaced: String,
     since: Instant,
     ear: Ear,
 }
@@ -333,7 +335,7 @@ impl Shell {
         };
         self.voice_seq += 1;
         let id = self.voice_seq;
-        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), mic: String::new(), level: 0., loud: false, typed: None, since: Instant::now(), ear });
+        self.voice = Some(Session { id, slot, target, stage: Stage::Starting, partial: String::new(), mic: String::new(), level: 0., loud: false, typed: None, replaced: String::new(), since: Instant::now(), ear });
         // What it hears, in order. A session that ended hears nothing more: its id is gone.
         cx.spawn(async move |this, cx| {
             while let Ok(heard) = rx.recv().await {
@@ -374,12 +376,13 @@ impl Shell {
     /// Cancel: the session ends and the words it typed are taken out again.
     pub fn voice_cancel(&mut self, cx: &mut Context<Self>) {
         if let Some((start, was)) = self.voice.as_mut().and_then(|v| v.typed.take()) {
+            let replaced = self.voice.as_mut().map(|v| std::mem::take(&mut v.replaced)).unwrap_or_default();
             let field = self.voice.as_ref().and_then(|v| self.voice_target(v.slot).filter(|(_, target)| *target == v.target));
             if let Some((field, _)) = field {
                 field.update(cx, |field, cx| {
                     if field.text().get(start..start + was.len()) == Some(was.as_str()) {
                         field.select(start..start + was.len(), cx);
-                        field.insert("", cx);
+                        field.revise(&replaced, cx);
                     }
                 });
             }
@@ -405,6 +408,7 @@ impl Shell {
         if typed.is_none() && heard.trim().is_empty() {
             return true;
         }
+        let mut gone = String::new();
         let next = field.update(cx, |field, cx| {
             let start = match &typed {
                 Some((start, was)) => {
@@ -416,18 +420,22 @@ impl Shell {
                 }
                 None => {
                     // A selection is replaced by the first words, as typing would.
+                    gone = field.selected();
                     field.insert("", cx);
                     field.caret()
                 }
             };
             let before = field.text().get(..start).unwrap_or("").to_string();
-            field.insert(&spaced(&before, heard), cx);
+            field.revise(&spaced(&before, heard), cx);
             let all = field.text();
             Some((start, all.get(start..field.caret()).unwrap_or("").to_string()))
         });
         match next {
             Some(next) => {
                 if let Some(voice) = self.voice.as_mut() {
+                    if voice.typed.is_none() {
+                        voice.replaced = gone;
+                    }
                     voice.typed = Some(next);
                 }
                 true
@@ -682,6 +690,9 @@ impl OptionKey {
     /// `listening` that a dictation runs.
     pub fn read(&mut self, alt: bool, others: bool, listening: bool, now: f64) -> Ask {
         if alt && others {
+            // Option pressed while another modifier was down is a shortcut until Option is let go,
+            // also when the other one is let go first.
+            self.down.get_or_insert(now);
             return self.spoil();
         }
         if alt {
@@ -738,19 +749,22 @@ impl OptionKey {
 struct Said {
     ended: String,
     now: String,
+    /// The last report was empty: the recognizer may start over with any words next.
+    paused: bool,
 }
 
 impl Said {
     /// The whole transcript after the recognizer reports `text`. A report that is much shorter
-    /// than the last one, or shorter with another first word, is a new utterance: the last one
-    /// ended and is kept. A revision of the same utterance replaces it. An empty report changes
+    /// than the last one, or that starts with another word and is shorter or follows an empty
+    /// report, is a new utterance: the last one ended and is kept. A revision of the same utterance replaces it. An empty report changes
     /// nothing, so a pause never takes words away.
     fn hear(&mut self, text: &str) -> String {
         let text = text.trim();
         if !text.is_empty() {
             let (was, is) = (self.now.chars().count(), text.chars().count());
             let first = |s: &str| s.split_whitespace().next().unwrap_or_default().to_lowercase();
-            if is * 2 < was || (is < was && first(text) != first(&self.now)) {
+            let another = first(text) != first(&self.now);
+            if was > 0 && (is * 2 < was || (another && (is < was || self.paused))) {
                 if !self.ended.is_empty() {
                     self.ended.push(' ');
                 }
@@ -758,6 +772,7 @@ impl Said {
             }
             self.now = text.to_string();
         }
+        self.paused = text.is_empty();
         self.all()
     }
 
@@ -1409,6 +1424,14 @@ mod device_tests {
         assert_eq!(said.hear("then update the changelog"), "Fix the failing tests then update the changelog");
         assert_eq!(said.hear("and"), "Fix the failing tests then update the changelog and");
         assert_eq!(said.all(), "Fix the failing tests then update the changelog and");
+        // After a pause another word of the same length is a new utterance; the same words going
+        // on are not.
+        let mut said = super::Said::default();
+        said.hear("start");
+        said.hear("");
+        assert_eq!(said.hear("again"), "start again");
+        said.hear("");
+        assert_eq!(said.hear("again please"), "start again please");
     }
 
     #[test]
@@ -1470,6 +1493,12 @@ mod key_tests {
         assert_eq!(k.read(false, false, false, 0.1), Ask::Nothing);
         assert_eq!(k.read(true, false, false, 0.2), Ask::Nothing);
         assert_eq!(k.read(false, false, false, 0.3), Ask::Nothing);
+        // The other modifier let go first leaves the press a shortcut until Option is up.
+        let mut k = OptionKey::default();
+        assert_eq!(k.read(true, true, false, 0.0), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 0.1), Ask::Nothing);
+        assert_eq!(k.read(true, false, false, 0.6), Ask::Nothing);
+        assert_eq!(k.read(false, false, false, 0.7), Ask::Nothing);
         // A key during push-to-talk ends it.
         let mut k = OptionKey::default();
         k.read(true, false, false, 0.0);

@@ -702,7 +702,21 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                         }
                         all
                     }
-                    Block::Table { .. } | Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) | Block::Review(_) => {
+                    // A quoted table keeps its words: a row to a line, its cells apart.
+                    Block::Table { head, rows, .. } => {
+                        let mut all = Rich::default();
+                        for row in std::iter::once(head).chain(rows) {
+                            start_line(&mut all);
+                            for (n, cell) in row.iter().enumerate() {
+                                if n > 0 {
+                                    all.push("  ·  ", 0, None);
+                                }
+                                append(&mut all, cell);
+                            }
+                        }
+                        all
+                    }
+                    Block::Rule | Block::Images(_) | Block::Ask { .. } | Block::Actions(_) | Block::Review(_) => {
                         continue;
                     }
                 };
@@ -1387,6 +1401,8 @@ pub fn selftest() -> Vec<String> {
 
     let b = parse("# One\n## Two\ntext\n\n---\n\n> quoted\n> more\n", None);
     expect("headings", matches!(&b[..], [Block::Heading(1, _), Block::Heading(2, _), Block::Text(_), Block::Rule, Block::Quote(_)]));
+    let table = parse("> Item | Result\n> --- | ---\n> Check A | Passed\n> Check B | Pending", None);
+    expect("a quoted table keeps its rows", matches!(&table[..], [Block::Quote(r)] if r.text == "Item  ·  Result\nCheck A  ·  Passed\nCheck B  ·  Pending"));
     expect("quote joins", b.last().map(text).as_deref() == Some("quoted more"));
 
     let b = parse("- one\n- two\n  - nested\n\n1. First\n2. Second\n", None);

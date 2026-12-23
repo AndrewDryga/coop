@@ -2240,6 +2240,8 @@ impl Thread {
                             let peak = self.peak.load(Ordering::Relaxed);
                             if summarised(peak, used) {
                                 self.briefed.store(false, Ordering::Relaxed);
+                                // Saved too, so a conversation reopened before that message still repeats them.
+                                self.told.store(0, Ordering::Relaxed);
                                 self.resumed.store(true, Ordering::Relaxed);
                                 self.peak.store(used, Ordering::Relaxed);
                             } else if used > peak {

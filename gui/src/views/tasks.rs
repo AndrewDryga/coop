@@ -7811,7 +7811,7 @@ pub fn said(
             }));
             let said = format!("{}. {then}", why.trim_end().trim_end_matches('.'));
             if unsent && fix == FailureFix::Restart {
-                return out.child(notice(Tone::Warn, UNSENT_TITLE, "The agent may not have it. Start the agent again, then read its last reply before you send the message again.").items_center().child(press));
+                return out.child(notice(Tone::Warn, "The agent stopped before it answered", "It may have done part of the work. Start it again and check before you send the message again.").items_center().child(press));
             }
             out.child(notice(Tone::Fail, "The agent stopped", said).items_center().child(press))
         }

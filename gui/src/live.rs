@@ -333,7 +333,7 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<String
     // A rebase that stopped on a conflict is undone when `run` goes, so the checkout is never left
     // halfway: the branch's row on Review then offers the project's agent to resolve it.
     if run.unfinished() {
-        all.push_str(&format!("\n{REBASE_UNDONE}: the checkout is as it was before.\n"));
+        all.push_str(&format!("\n{REBASE_UNDONE}: the branch and the files are as they were. Changes you had staged may be unstaged.\n"));
     }
     let why = match status {
         Some(status) if status.success() => {

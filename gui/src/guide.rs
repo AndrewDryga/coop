@@ -31,6 +31,9 @@ impl Hold {
         if !control {
             *self = Self::default();
         } else if others {
+            // Control pressed while another modifier was down is a shortcut until Control is let
+            // go, also when the other one is let go first.
+            self.down.get_or_insert(now);
             self.close();
         } else {
             let since = *self.down.get_or_insert(now);
@@ -361,6 +364,7 @@ mod tests {
         h.held(true, true, 0.0);
         assert!(!h.held(true, true, 1.0) && !h.up());
         assert!(!h.held(true, false, 2.0) && !h.up());
+        assert!(!h.held(true, false, 2.5) && !h.up(), "nor later in the same hold");
         // The other modifier after the guide is up closes it.
         let mut h = Hold::default();
         h.held(true, false, 0.0);

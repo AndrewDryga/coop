@@ -77,7 +77,7 @@ impl Preview {
         // Before the hunk headers leave the rows: the function a header names is drawn too.
         let hidden = diff.rows.iter().any(|r| r.kind != crate::model::RowKind::Note && crate::model::has_hidden(&r.text));
         let digest =
-            if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
+            if failed || diff.rows.last().is_some_and(|r| r.kind == crate::model::RowKind::Note && r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
         let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
         // New and deleted files also support comments, even without selectable hunks.
         let revision = digest.unwrap_or_else(|| Sha256::digest(text.as_bytes()).into());
@@ -794,6 +794,9 @@ mod tests {
         assert_eq!(p.diff.rows[7].text, "Working tree");
         let truncated = Preview::new(&files.files[0], Ok(format!("{text}Preview truncated")));
         assert!(truncated.hunks.is_empty());
+        // A file's own last line may read the same as the notice: it is an added row, not the notice.
+        let literal = Preview::new(&files.files[0], Ok(format!("{text}@@ -30 +31,1 @@\n+Preview truncated\n")));
+        assert_eq!(literal.hunks.len(), 4);
         let malformed = Preview::new(&files.files[0], Ok(text.replace(" first\n", " first\n@@ -2 +2 @@\n")));
         assert!(malformed.hunks.is_empty());
     }

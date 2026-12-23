@@ -8357,6 +8357,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let before = draft(cx);
         let _ = window.update(cx, |s, _, cx| s.voice_start(1, cx));
         fake.hear(Heard::Ready);
+        // A selection the words replaced comes back too.
+        let _ = window.update(cx, |s, _, cx| s.agent_input.update(cx, |i, cx| i.select(0..3, cx)));
         fake.hear(Heard::Partial("never mind".into()));
         settle(cx, 60).await;
         let late = fake.tell.lock().unwrap().clone();

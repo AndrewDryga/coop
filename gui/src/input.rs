@@ -514,8 +514,20 @@ impl TextInput {
         if self.reader {
             return;
         }
+        self.put(text, false, cx);
+    }
+
+    /// Puts text in place of what is selected as part of the edit before it: one Undo takes both
+    /// back. For words that are revised as they are heard.
+    pub fn revise(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.reader {
+            self.put(text, true, cx);
+        }
+    }
+
+    fn put(&mut self, text: &str, continuing: bool, cx: &mut Context<Self>) {
         let text = self.insertion(text, cx);
-        self.record_edit(false);
+        self.record_edit(continuing);
         let range = self.edit_range(self.selected_range.clone());
         let content = format!("{}{}{}", &self.content[..range.start], text, &self.content[range.end..]);
         self.content = content.into();
@@ -2424,6 +2436,27 @@ mod tests {
                 assert_eq!(f.previous_boundary(i), boundaries.iter().copied().rfind(|&b| b < i).unwrap_or(0));
                 assert_eq!(f.next_boundary(i), boundaries.iter().copied().find(|&b| b > i).unwrap_or(text.len()));
             }
+        });
+    }
+
+    #[test]
+    fn revised_words_are_one_undo() {
+        let mut app = gpui::TestAppContext::single();
+        let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).area());
+        field.update(cx, |f, cx| {
+            f.set_text("keep ORIGINAL ending", cx);
+            f.select(5..13, cx);
+            let before = f.undone.len();
+            f.insert("", cx);
+            for n in 0..300 {
+                let word = format!("heard {n}");
+                let start = f.caret();
+                f.revise(&word, cx);
+                f.select(start..start + word.len(), cx);
+                f.revise("", cx);
+            }
+            assert_eq!(f.undone.len(), before + 1);
+            assert_eq!(f.undone.last().map(|u| u.0.to_string()), Some("keep ORIGINAL ending".into()));
         });
     }
 
