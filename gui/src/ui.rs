@@ -6047,7 +6047,7 @@ impl Shell {
                 .when(!menu, |d| d.tipped("Tabs of the other projects. They keep running."))
                 .when(at_work, |d| d.child(crate::charts::pulse(theme::working()).size(px(theme::ICON_XS)).flex_none()))
                 .font_features(tnum())
-                .child(format!("+{} in other projects", others.len()))
+                .child(if others.len() == 1 { "+1 tab in another project".to_string() } else { format!("+{} tabs in other projects", others.len()) })
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
                 .when(menu, |d| {
                     d.child(gpui::deferred(
@@ -12885,9 +12885,11 @@ impl Shell {
                             .font_weight(FontWeight::MEDIUM)
                             .clipped_as(shown, p.name.clone()),
                     )
-                    // What waits, by kind: an icon and a count for the first two kinds, the rest as one number.
+                    // What waits, by kind: an icon and a count each.
                     .when(needs > 0, |d| {
-                        let shown = if waits.len() > 3 { 2 } else { waits.len() };
+                        // Two figures at most, so the project's name keeps its width: with three kinds
+                        // or more, the first and the rest as one number.
+                        let shown = if waits.len() > 2 { 1 } else { waits.len() };
                         let rest: usize = waits[shown..].iter().map(|k| k.1).sum();
                         d.child(
                             div()
