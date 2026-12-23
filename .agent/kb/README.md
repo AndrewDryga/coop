@@ -70,6 +70,7 @@ card is still TRUE; only reading it against its `sources` does that.
 - [website](website.md) — site/ is static and partly generated: tools/gendocs owns index.html, orchestrator.html and the docs' terminal regions, which copy real CLI output; night-board, code-block, cache-bust and social-card traps
 - [shell-completion-current-word](shell-completion-current-word.md) — current-word replacement and the Bash 3.2 COMP_WORDS/IFS trap in generated completion
 - [restricted-networking](restricted-networking.md) — the layers between an `--egress filtered` flag and `docker run`, where authority lives (never a repo, never a box), the precedence ladder, and what a filtered run refuses
+- [box-trust](box-trust.md) — which grants carry over, which checks belong to the host and where a writable checkout still matters
 - [network-gateway](network-gateway.md) — the controller/guard pair that enforces a capture: nftables capture and grants, SNI and DNS admission, what observation measures versus counts, exact-owned cleanup
 - [project-secrets](project-secrets.md) — box.secrets: the owner's store locks a secret to hosts, the network approval records its request lines in every online mode, the box holds a stable decoy, and a secret broker in the native proxy chain swaps it in headers only on approved lines and scrubs responses
 - [network-consumers](network-consumers.md) — how the loop, direct runs and remote sessions consume ONE frozen capture per box (a filtered `coop acp` session replaces boxes after an approval), and which `coop net` verb reads which evidence

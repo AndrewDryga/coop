@@ -106,6 +106,7 @@
       <details class="docs-side" open>
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
+<li><a href="#what-the-box-protects">What the box protects</a></li>
 <li><a href="#the-projects-cache-volume">The project&#39;s cache volume</a></li>
 <li><a href="#private-folders-boxprivate">Private folders: box.private</a></li>
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
@@ -160,6 +161,40 @@ coop shell --egress offline   # no network
 sandbox</a>, <a href="https://coop.dryga.com/docs.html#secrets">hiding
 secrets</a> and <a href="https://coop.dryga.com/docs.html#toolchain">toolchain and
 services</a>.</p>
+</section><section class="doc-section reference-section" id="what-the-box-protects"><h2>What the box protects</h2>
+<p>A box keeps the agent out of most of your computer while letting it work on the files you
+share. In a writable checkout, your editor sees the agent&#39;s edits as soon as it saves them.
+Review <a href="#your-checkout-and-git">what your tools may run</a> before using them on those edits.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="What the box protects table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">What you share</th>
+<th scope="col">What that lets the agent do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A <a href="agents.html#where-agent-settings-live">provider folder</a></td>
+<td>Resume a session and change settings that a later session may load. Editor sessions for the repository keep that folder when you switch accounts.</td>
+</tr>
+<tr>
+<td>A task queue</td>
+<td>Read task text. A loop worker&#39;s task tools change progress on its assigned task while the assignment is active. The working folder also contains editable task files. Use <a href="loop.html#when-a-task-needs-your-decision"><code>coop tasks unblock</code></a> to record your answer outside the checkout.</td>
+</tr>
+<tr>
+<td><a href="networking.html#network-modes">Network access</a></td>
+<td>Send data to destinations the mode allows. With open access the agent can choose the destination.</td>
+</tr>
+<tr>
+<td>An <a href="secrets.html#api-secrets">API secret</a></td>
+<td>Make the requests you approved. The box sees a stand-in and co:op supplies the token for matching requests. An approved write can change real data. Check the method and path in <code>coop approve</code>.</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>co:op trusts your computer, the runtime and programs running as you. A program with your file
+access can change your settings outside the box. On Docker, <a href="https://docs.docker.com/learn/content/what-is-a-container/" target="_blank" rel="nofollow noopener">containers share a Linux
+kernel</a>. A flaw in that kernel can
+affect other boxes on the same system.</p>
 </section><section class="doc-section reference-section" id="the-projects-cache-volume"><h2>The project&#39;s cache volume</h2>
 <p>Each project has its own <code>~/.cache</code> volume, which keeps downloads between runs, so one project&#39;s
 box cannot change the modules another project&#39;s box uses. An ordinary fork shares its project&#39;s cache.
@@ -236,9 +271,15 @@ coop fork docs claude -d               # tasks in the background
 <code>coop secrets add</code> keeps your app&#39;s API tokens outside the box. See <a href="secrets.html">secrets</a> for all
 three and how hiding works.</p>
 </section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
-<p>A normal writable run shares your checkout with the agent. The agent can change files that run
-code later, when you use your tools on the host: a <code>Makefile</code>, a <code>package.json</code> script, an editor
-setting. Those show in <code>git diff</code>, so read a box&#39;s changes before you build or run them.</p>
+<p>Before a build, install or editor restart, check for changes to files such as <code>Makefile</code>,
+<code>package.json</code> scripts and editor settings. <a href="https://git-scm.com/docs/git-diff" target="_blank" rel="nofollow noopener"><code>git diff</code></a>
+shows unstaged edits to tracked files. Use <code>git diff --cached</code> for staged edits and
+<a href="https://git-scm.com/docs/git-status" target="_blank" rel="nofollow noopener"><code>git status</code></a> to find new files. Git normally leaves
+ignored files out of that list.</p>
+<p><code>coop secrets find --include-ignored</code> also checks build and startup files in the ignored
+paths it scans. The <a href="loop.html#files-that-run-on-your-computer">loop&#39;s closing summary</a>
+lists changes since launch, including individually ignored files. It skips whole ignored
+folders. These lists help you review changes. They cannot stop an editor from loading a file.</p>
 <p>Git&#39;s own settings do not show in a diff, and Git runs the commands they name: <code>core.fsmonitor</code>,
 <code>core.pager</code>, an alias, a filter or a merge driver in <code>.git/config</code>, and every file in <code>.git/hooks</code>.
 Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box reads these paths and cannot change
@@ -338,7 +379,7 @@ as a submodule, <code>git status</code> on the host reads them. The same holds w
 <code>.git</code> file in a submodule&#39;s working folder.</li>
 <li>Hooks that Git tracks stay writable in a box: <code>.githooks</code> from <code>coop init</code>, and the hook files
 in <code>.husky</code>. Your next commit on the host runs hooks a box may have changed, the same way your
-next <code>make</code> runs a <code>Makefile</code> it changed, and the change shows in <code>git diff</code>. See
+next <code>make</code> runs a <code>Makefile</code> it changed. See
 <a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a> for the hooks Git does not track.</li>
 <li>An included file or a link target in a fork&#39;s checkout, in a submodule&#39;s own settings, or named
 after the box started. A box that was running when you added the include keeps the rules it
@@ -487,7 +528,7 @@ depends on whether Git tracks the folder:</p>
 <tbody>
 <tr>
 <td>Git tracks a file there now or in local history, such as <code>.githooks</code> from <code>coop init</code></td>
-<td>ordinary source: the box edits it and the change shows in <code>git diff</code></td>
+<td>ordinary source the box can edit</td>
 </tr>
 <tr>
 <td>The folder is absent from the index and local history, such as Husky&#39;s <code>.husky/_<wbr/></code></td>

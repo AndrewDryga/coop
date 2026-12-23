@@ -16,6 +16,24 @@ sandbox](https://coop.dryga.com/docs.html#sandbox), [hiding
 secrets](https://coop.dryga.com/docs.html#secrets) and [toolchain and
 services](https://coop.dryga.com/docs.html#toolchain).
 
+## What the box protects
+
+A box keeps the agent out of most of your computer while letting it work on the files you
+share. In a writable checkout, your editor sees the agent's edits as soon as it saves them.
+Review [what your tools may run](#your-checkout-and-git) before using them on those edits.
+
+| What you share | What that lets the agent do |
+|---|---|
+| A [provider folder](agents.md#where-agent-settings-live) | Resume a session and change settings that a later session may load. Editor sessions for the repository keep that folder when you switch accounts. |
+| A task queue | Read task text. A loop worker's task tools change progress on its assigned task while the assignment is active. The working folder also contains editable task files. Use [`coop tasks unblock`](loop.md#when-a-task-needs-your-decision) to record your answer outside the checkout. |
+| [Network access](networking.md#network-modes) | Send data to destinations the mode allows. With open access the agent can choose the destination. |
+| An [API secret](secrets.md#api-secrets) | Make the requests you approved. The box sees a stand-in and co:op supplies the token for matching requests. An approved write can change real data. Check the method and path in `coop approve`. |
+
+co:op trusts your computer, the runtime and programs running as you. A program with your file
+access can change your settings outside the box. On Docker, [containers share a Linux
+kernel](https://docs.docker.com/learn/content/what-is-a-container/). A flaw in that kernel can
+affect other boxes on the same system.
+
 ## The project's cache volume
 
 Each project has its own `~/.cache` volume, which keeps downloads between runs, so one project's
@@ -117,9 +135,16 @@ three and how hiding works.
 
 ## Your checkout and Git
 
-A normal writable run shares your checkout with the agent. The agent can change files that run
-code later, when you use your tools on the host: a `Makefile`, a `package.json` script, an editor
-setting. Those show in `git diff`, so read a box's changes before you build or run them.
+Before a build, install or editor restart, check for changes to files such as `Makefile`,
+`package.json` scripts and editor settings. [`git diff`](https://git-scm.com/docs/git-diff)
+shows unstaged edits to tracked files. Use `git diff --cached` for staged edits and
+[`git status`](https://git-scm.com/docs/git-status) to find new files. Git normally leaves
+ignored files out of that list.
+
+`coop secrets find --include-ignored` also checks build and startup files in the ignored
+paths it scans. The [loop's closing summary](loop.md#files-that-run-on-your-computer)
+lists changes since launch, including individually ignored files. It skips whole ignored
+folders. These lists help you review changes. They cannot stop an editor from loading a file.
 
 Git's own settings do not show in a diff, and Git runs the commands they name: `core.fsmonitor`,
 `core.pager`, an alias, a filter or a merge driver in `.git/config`, and every file in `.git/hooks`.
@@ -194,7 +219,7 @@ These cases are not covered, and plain Git on the host can still run what the bo
   `.git` file in a submodule's working folder.
 - Hooks that Git tracks stay writable in a box: `.githooks` from `coop init`, and the hook files
   in `.husky`. Your next commit on the host runs hooks a box may have changed, the same way your
-  next `make` runs a `Makefile` it changed, and the change shows in `git diff`. See
+  next `make` runs a `Makefile` it changed. See
   [Git hooks in the checkout](#git-hooks-in-the-checkout) for the hooks Git does not track.
 - An included file or a link target in a fork's checkout, in a submodule's own settings, or named
   after the box started. A box that was running when you added the include keeps the rules it
@@ -304,7 +329,7 @@ depends on whether Git tracks the folder:
 
 | Hooks folder | In the box |
 |---|---|
-| Git tracks a file there now or in local history, such as `.githooks` from `coop init` | ordinary source: the box edits it and the change shows in `git diff` |
+| Git tracks a file there now or in local history, such as `.githooks` from `coop init` | ordinary source the box can edit |
 | The folder is absent from the index and local history, such as Husky's `.husky/_` | the box gets its own copy; your folder does not change |
 
 Husky writes `.husky/_` again on every `npm install` and tells Git to ignore it, so a change there
