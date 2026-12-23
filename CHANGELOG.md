@@ -4,6 +4,23 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: cancelling dictation gives back the text it replaced.** Dictating over selected text and cancelling deleted the selection. One dictation is now also one Undo, a phrase as long as the one before a pause no longer replaces it, and a shortcut with Option or Control no longer starts dictation or the key guide when the other key is let go first.
+- **Desktop: a quoted table shows in chat.** A Markdown table inside a quote disappeared; its rows now show as lines of the quote.
+- **Desktop: Stage and Discard stay on a file whose last line is "Preview truncated".** The app took that line for its own notice and removed the buttons.
+- **Desktop: an agent that stops mid-answer no longer reads as the app closing.** An undone update from the remote also says that staged changes may be unstaged, and a conversation reopened after the agent summarized it gets the project instructions again.
+- **Desktop: a damaged screenshot says so.** The viewer and the tiles say "Picture could not be read" instead of showing an empty box, and a picture that cannot be read is not marked seen.
+- **Desktop: a quieter screenshot viewer.** Comparing two pictures of different sizes shows both sizes, and arrows, counters and Differences appear only when they have something to do.
+- **Desktop: a plainer Uncommitted changes page.** Hunk arrows show only when there is another hunk, an added file always reads New, and hints and notices are shorter.
+- **Desktop: shorter Settings, shortcuts, setup and project forms.** One line per setting, short shortcut names, a refused clone address in one line under its field, and buttons right under the form. The setup page offers each step once.
+- **Desktop: a lighter Review page.** A finding whose file changed after it was found says so and is no longer counted. The button for your own note reads Comment, a clean fork shows no Uncommitted changes button, and an unpublished branch says so once.
+- **Desktop: Overview and Network say each thing once.** A running row counts its subtasks once, box builds of three or more projects are one row, the Network panel leaves out zeros, Blocked activity names plain sites, and the Project board hides projects with no open task.
+- **The message box has fewer icons.** Stop moved into the context ring’s card, and only the arrows that lead somewhere show. A slash command the agent answers with nothing gets a quiet line such as “Goal cleared”, and codex’s plan mode shows beside the pickers. An empty All projects chat offers questions to start with.
+- **Plain words where commands and paths showed.** A running command reads “Running a command”, a log drawer is named for what it follows, and a comment on a picture is one tag in the message. Diff headers no longer repeat a line of the file.
+- **Desktop: an offline project says at once that its agent cannot answer.** The message waits in the queue with a link to Network settings, instead of failing after minutes.
+- **Desktop: an answer is confirmed once.** No toast repeats what the panel shows, the activity list has one step for a question and one for its answer, and two tasks that ask the same question name their task.
+- **`coop init --plan` and `--apply` add a service to a project already set up.** They reported success and changed nothing.
+- **The loop's closing summary counts every reopening.** Tasks the review between tasks sent back were left out.
+- **Desktop: an update that is undone keeps what you had staged.** A file staged and then edited again lost its staged version.
 - **A waiting check reports when both slots stay busy for 90 minutes.** Checks already running keep their own timeouts. Isolated forks and their checks share two slots per project.
 - **Isolated forks keep separate caches.** Reopening a fork reuses its downloads. Recreating it starts a fresh cache. Reviewing and merging the same candidate tree reuse a separate cache for checks.
 - **The desktop project agent reads live, read-only summaries under both kinds of protection.** The window can refresh the project summary and conversation copies between messages while the box keeps using the rest of its scratch directory.
