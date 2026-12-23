@@ -347,6 +347,8 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 		Stderr:          stderrW,
 		Ctx:             boxCtx,
 		OnRuntimeLaunch: armWatchdog,
+		// A format-correction box mounts no project, so only the box that does the work counts.
+		OnFilesystemReport: c.workBoxReport(windowMode, recovery),
 	})
 	if watchdog != nil {
 		watchdog.stop() // nothing may fire once the box run returned
@@ -539,6 +541,14 @@ func (c *Control) agentLoopCmd(agent, prompt string) []string {
 		return ag.Headless(c.cfg, prompt)
 	}
 	return append([]string{agent}, prompt)
+}
+
+// workBoxReport is where a work box's filesystem report goes; any other box sends none.
+func (c *Control) workBoxReport(mode completionWindowMode, recovery iterationRecovery) func(box.FilesystemReport) {
+	if mode != completionWindowWork || recovery.formatCorrection || c.workGuard == nil {
+		return nil
+	}
+	return c.workGuard.note
 }
 
 // iterationStage is what a loop's box does, in the word coop status uses: it makes the change, or

@@ -798,7 +798,7 @@ func placeReviewBlocks(prompt string, blocks []reviewContext) string {
 // loopcfg.Load requires it when between.enabled), then the same fixed context footer with the
 // queue paths and reopen mechanics. It reviews the just-completed task and may reopen it — the
 // loop reworks it first.
-func loopBetweenPrompt(repo string, queues []string, setPrompt string, finished, gateHits []string) string {
+func loopBetweenPrompt(repo string, queues []string, setPrompt string, finished, gateHits, uncommitted []string) string {
 	var b strings.Builder
 	if len(finished) > 0 {
 		b.WriteString("The task(s) the last iteration just completed — the ONLY subject of this audit:\n")
@@ -808,8 +808,14 @@ func loopBetweenPrompt(repo string, queues []string, setPrompt string, finished,
 		b.WriteString("\n")
 	}
 	if len(gateHits) > 0 {
-		b.WriteString("PROTECTED CHANGE: this iteration edited gate-defining file(s) — " + strings.Join(gateHits, ", ") +
+		b.WriteString("PROTECTED CHANGE: Review these gate-defining files — " + strings.Join(gateHits, ", ") +
 			". Before anything else, verify the change did NOT weaken the checker (remove/relax an assertion, disable a hook, loosen the gate) to make the task pass; reopen it if it did.\n\n")
+	}
+	if len(uncommitted) > 0 {
+		// The author is not known: another session in this checkout may have made the edit. So the
+		// reviewer judges the content, which is what the next task's checks will run.
+		b.WriteString("NOT COMMITTED: " + strings.Join(uncommitted, ", ") +
+			" changed on disk during the work and no commit holds the change. The checks that run next read the working tree, so judge these files as they are on disk: the difference from HEAD is in the working tree diff below, and each file can be compared with `git show HEAD:<path>`. An earlier attempt or another session may own the edit. Preserve outside edits. If a change weakens the checker, reopen the task and identify the file and reason. Never commit or undo someone else’s work.\n\n")
 	}
 	b.WriteString(strings.TrimSpace(setPrompt))
 	b.WriteString("\n\n")

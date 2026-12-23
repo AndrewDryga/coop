@@ -974,6 +974,17 @@ repo-relative paths under <code>gate_sources:</code> in <code>.agent/project.yam
 </code></pre></div>
 <p>The loop uses the list it read at startup, so a task can&#39;t avoid the review by editing the list.
 Restart the loop to apply a change to it.</p>
+<p>The review also covers a gate file that the work changed and did not commit, because the next
+task&#39;s checks read the file on disk. Before each work attempt the loop records what these files
+hold, and after it compares them. A file that differs from its record and from the last commit is
+printed as <code>Changed during a work attempt, not committed: &lt;file&gt;</code> and reviewed when the task
+completes, with its difference from the last commit. A file that was already changed when the
+attempt started is not counted, and neither is a file put back as it was. Under kernel filesystem
+protection a box cannot write <code>.claude/settings.json</code>, <code>.claude/settings.local.json</code> or
+<code>.claude/hooks/</code> in the project&#39;s own checkout, so a change to those is not counted either.</p>
+<p>The loop cannot tell which session changed a file. If you or another agent edit a gate file while
+a work attempt runs and leave it uncommitted, that edit is reviewed with the task. Git&#39;s ignore
+rules apply: an ignored file is compared only when <code>gate_sources:</code> names it.</p>
 <p>If Git can&#39;t tell co:op which files a task changed, the loop stops, because the task may have
 changed the gate. Run the command the loop prints to review that task before other work. The
 final review also stops if co:op can&#39;t read the run&#39;s changes.</p>

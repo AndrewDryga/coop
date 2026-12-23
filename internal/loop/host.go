@@ -123,6 +123,10 @@ type Control struct {
 	usage   *forkspace.RunUsage
 	usageMu sync.Mutex
 
+	// workGuard hears each work box's filesystem report, so the loop knows which files that box
+	// could not write (gate_uncommitted.go). nil outside Run.
+	workGuard *hostFileGuard
+
 	// loopNote is what coop tasks watch reads about this run beside its leases: a stop, a limit wait.
 	loopNote *tasks.LoopNote
 

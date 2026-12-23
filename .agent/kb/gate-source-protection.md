@@ -2,7 +2,7 @@
 name: gate-source-protection
 description: Built-in gate files plus a frozen project-owned exact-path list decide which loop changes require protected review; a change list Git cannot read stops the run
 subsystem: loop
-sources: [internal/project/project.go, internal/tasks/audit.go, internal/loop/loop.go, internal/loop/changes.go, internal/forkctl/checks.go, internal/scaffold/projectfile.go]
+sources: [internal/project/project.go, internal/tasks/audit.go, internal/tasks/gate_uncommitted.go, internal/loop/gate_uncommitted.go, internal/loop/loop.go, internal/loop/changes.go, internal/forkctl/checks.go, internal/scaffold/projectfile.go]
 updated: 2026-12-23
 ---
 
@@ -35,10 +35,40 @@ the host; co:op's own reads go through the trusted view and `forkspace` fsck.
 and final verification reports the run unverified. Display-only reads (the diffstat, the review
 packet's patch) stay best-effort.
 
-The audit reads the commit range only. A gate file a work box leaves changed with no commit is not
-audited, and a review box reads `.agent/project.yaml` as it is at its launch (`box.Run`), so a work
-box's edit to `box.env` reaches the box that reviews it. Both are open owner decisions (2026-12-23):
-a working-tree compare raised false alarms in a checkout several sessions edit during a loop.
+The commit range does not hold a gate file a work box left changed with no commit, and the next
+task's checks read the working tree. `tasks.UncommittedGate` covers that (owner decision
+2026-12-23, option C: narrow, no new stop, no settings freeze). `Begin` runs right before the work
+box and records a digest of every gate-defining file; `End` runs right after it and charges a file
+whose digest differs from that record and whose bytes are not what HEAD holds. The record is the
+yardstick, not HEAD, because several sessions edit one checkout: an edit already there at `Begin`
+is never charged. Charged files join `auditGateFiles`, so they get the existing protected audit
+with its existing outcomes (pass, reopen, or the stop when the reviewer cannot run), and the
+prompt gets a `NOT COMMITTED` note and the working-tree diff (`uncommittedGateBlock`). A charged
+file stays owed across attempts and tasks until an audit passes with nothing reopened or blocked
+(`Passed`), the file returns to its recorded digest, or a commit holds it. So a failed attempt's
+edit is audited when the task closes, and a blocked task's edit with the next task that completes.
+
+Traps:
+- The loop cannot tell the box's edit from another session's edit to the same file during the
+  attempt. Both are charged. The audit judges content, as it would for a commit of that content.
+- The files are listed with `git ls-files --cached --others --exclude-standard` and filtered by
+  `ProtectedGateFiles`, the filter the commit range uses. Ignore rules apply (that is what keeps
+  `Begin` and `End` near 30 ms each in a clean worktree of this repository, 21 files watched;
+  without them the listing took 1.3 to 2 s in the main checkout), so an ignored gate file is
+  watched only when `gate_sources` names it. Nested repositories are not entered.
+- Digests come from the bytes on disk, so skip-worktree and assume-unchanged hide nothing. A link
+  is compared as a link. A file over 8 MiB is compared by size and modification time.
+- Nothing here returns an error that stops the run. An unreadable file has a fixed digest; a
+  listing Git cannot give prints one row, and `End` then compares the files `Begin` saw.
+- `hostFileGuard` (internal/loop) skips the paths `hostsurface.HostFile` names (the Claude Code
+  and Codex settings, hooks and rules at the project's root) only when every work box of the
+  attempt reported kernel protection (`FilesystemReport.Backend == "bpf"`) and the checkout is not
+  a fork: those are the conditions under which `box.claudeHostFiles` makes them read-only. No
+  report counts as unprotected. Scripts that the settings name, and files Git's host settings
+  lead to, are read-only too but are not skipped: the loop does not know that list.
+- A review box still reads `.agent/project.yaml` as it is at its launch (`box.Run`), so a work
+  box's edit to `box.env` reaches the box that reviews it. That edit is now named to the reviewer.
+  Freezing the settings was rejected: a task that raises `box.memory` must be reviewed with it.
 
 `coop fork merge` reads `gate:` from the parent's working tree (`forkctl.gateFor`). The merge
 refuses a checkout with uncommitted changes, but skip-worktree and assume-unchanged hide an edit
@@ -48,6 +78,9 @@ commands and not check names, and says nothing when HEAD does not track the file
 fork's merge refuses files with those flags, so it never calls it.
 
 ## Changelog
+- 2026-12-23 — the loop audits gate files a work attempt left changed with no commit
+  (`UncommittedGate`, `TestUncommittedGateChargesOnlyWhatAnAttemptLeftChanged`,
+  `TestWorkThatLeavesAGateFileChangedWithoutACommitIsAudited`); the settings freeze stays unbuilt.
 - 2026-12-23 — `.agent/presets/` is a built-in guard; a merge says when its commands are not the
   committed ones (`TestProtectedGateChanges`, `TestForkMergeSaysWhenItsChecksAreNotTheCommittedOnes`);
   recorded the two open gaps.

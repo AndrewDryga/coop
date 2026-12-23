@@ -294,8 +294,12 @@ func reviewHeader(text string, target string) {
 
 // printProtectedReview names the gate-defining files a completed task changed and what the review
 // is for. It is mandatory, so it is never described as optional.
-func printProtectedReview(target string, files []string) {
-	printReviewBanner("Reviewing project checks", target, reviewField{label: "Files", values: files})
+func printProtectedReview(target string, files, uncommitted []string) {
+	fields := []reviewField{{label: "Files", values: files}}
+	if len(uncommitted) > 0 {
+		fields = append(fields, reviewField{label: "Not committed", values: uncommitted})
+	}
+	printReviewBanner("Reviewing project checks", target, fields...)
 	ui.Note("Checking that these changes did not weaken the checks.")
 }
 

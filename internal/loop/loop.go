@@ -291,6 +291,14 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// A task may edit project.yaml, but it cannot narrow its own protected review. Legitimate
 	// gate_sources changes take effect on the next loop start, like loop.yaml changes do.
 	gateSources := slices.Clone(startupProject.GateSources)
+	// The range audit reads commits, and a work box can leave a gate file changed with none. This
+	// finds those files, and the protected audit below reads them with the committed ones.
+	workGuard := &hostFileGuard{}
+	if _, fork, bindErr := forkspace.ResolveProjectBinding(repo); bindErr == nil && fork != nil {
+		workGuard.inFork = true
+	}
+	c.workGuard = workGuard
+	uncommittedGate := tasks.NewUncommittedGate(repo, gateSources, workGuard.boxCannotWrite)
 	// .agent/loop.yaml is the committed loop config (prompts, per-step models, settings). A bad file
 	// fails the run here, before any box work. Absent → an empty config (all built-in defaults).
 	// The snapshot pins this ONE read for the whole run — announced here so every log names the
@@ -1224,6 +1232,12 @@ reviewAgain:
 					return 1, errors.Join(err, lease.Release())
 				}
 			}
+			// Taken as late as it can be, and read again as soon as the box is gone: every edit
+			// another session makes to a gate file between the two is charged to this attempt.
+			workGuard.reset()
+			if err := uncommittedGate.Begin(); err != nil {
+				ui.Note("Check files not compared with their state before this attempt: %s", ui.SafeInline(err.Error()))
+			}
 			code, _, res, classification, windows, runErr := c.runIterationWithMode(iterCtx, repo, img, agent, forkName, cmd, streaming, agentCommand, hosts, completionWindowWork, []string{assigned.Item.ID}, nil, false, sink, peers, active, assigned.Item.ID, taskTools, recovery)
 			c.reuseServices = false
 			if runErr == nil && serviceFingerprint != "" {
@@ -1302,6 +1316,14 @@ reviewAgain:
 						}
 					}
 				}
+			}
+			// A resumed worker can still edit gate files during terminal correction.
+			leftUncommitted, uncommittedErr := uncommittedGate.End()
+			if uncommittedErr != nil {
+				ui.Note("Check files made during this attempt not listed: %s", ui.SafeInline(uncommittedErr.Error()))
+			}
+			for _, path := range leftUncommitted {
+				ui.Note("Changed during a work attempt, not committed: %s", ui.SafeInline(path))
 			}
 			// Once every box of the attempt has ended, and before any check that can stop the run,
 			// so an attempt that failed or was refused lists them too.
@@ -1923,7 +1945,11 @@ reviewAgain:
 						return 1, ui.Reported(fmt.Errorf("list the files task %s changed: %w", assignedCompletion.Item.ID, unlisted))
 					}
 					stepChanges := runChanges.forTasks(finishedIDs)
-					auditGateFiles := tasks.ProtectedGateFiles(append(stepChanges.gateFiles(), gateHits...), gateSources)
+					// A gate file left changed with no commit gets what a committed change gets: the
+					// same audit, with the same outcomes. The loop cannot tell this box's edit from
+					// another session's to the same file during the attempt, and a commit of that
+					// content would be audited whoever made it, so the content decides, not the author.
+					auditGateFiles := tasks.ProtectedGateFiles(slices.Concat(stepChanges.gateFiles(), gateHits, leftUncommitted), gateSources)
 					setPrompt, auditAvailable := betweenAuditSetPrompt(betweenEnabled, lc.Between.Prompt, auditGateFiles)
 					protectedAudit := len(auditGateFiles) > 0
 					runAudit := shouldRunBetweenAudit(action == actContinue, auditAvailable, protectedAudit)
@@ -1939,14 +1965,15 @@ reviewAgain:
 						pendingReview = betweenCohort
 						c.markLog("")
 						if protectedAudit {
-							printProtectedReview(activeRotations.between.Active().String(), auditGateFiles)
+							printProtectedReview(activeRotations.between.Active().String(), auditGateFiles, leftUncommitted)
 						} else {
 							reviewHeader("Reviewing task: "+assignedCompletion.Item.Title, activeRotations.between.Active().String())
 						}
 						projectPolicy, _ := project.Load(repo)
 						prompt, promptErr := seedReviewPrompt(
-							loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, stepChanges, health, nil), finishedDirs, auditGateFiles),
+							loopBetweenPrompt(repo, queues, substituteLoopVars(setPrompt, stepChanges, health, nil), finishedDirs, auditGateFiles, leftUncommitted),
 							reviewContext{text: stepChanges.reviewBlock(health, nil)},
+							uncommittedGateBlock(repo, leftUncommitted),
 							reviewContext{text: reviewPacket(repo, projectPolicy, finishedDirs, stepChanges), standIn: reviewPacketStandIn},
 						)
 						// An ordinary configured audit warns and continues. A protected audit is mandatory:
@@ -2007,6 +2034,11 @@ reviewAgain:
 							return 1, ui.Reported(fmt.Errorf("protected-change audit for %s: %w", strings.Join(finishedIDs, ", "), verdictErr))
 						}
 						if rerr == nil && !interrupted {
+							// A reopened or blocked task keeps what it owes: its next completion is
+							// audited on the same files, as its commits are.
+							if len(reopenedIDs) == 0 && len(btRun.blocked) == 0 {
+								uncommittedGate.Passed()
+							}
 							audits.capture(finishedIDs, append(slices.Clone(reopenedIDs), btRun.blocked...), protectedAudit, btRun.output)
 							audits.drop(append(slices.Clone(reopenedIDs), btRun.blocked...))
 						}

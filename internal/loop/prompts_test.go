@@ -471,7 +471,7 @@ func TestLoopReviewPromptAppend(t *testing.T) {
 // from a file), then the fixed footer.
 func TestLoopBetweenPrompt(t *testing.T) {
 	finished := []string{"2026-07-11-fix-timer — /repo/.agent/tasks/99_done/2026-07-11-fix-timer"}
-	p := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "\nAudit the task named above.\n", finished, nil)
+	p := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "\nAudit the task named above.\n", finished, nil, nil)
 	if !strings.HasPrefix(p, "The task(s) the last iteration just completed") || !strings.Contains(p, "2026-07-11-fix-timer — ") {
 		t.Errorf("the header must name the finished task:\n%s", p)
 	}
@@ -488,11 +488,15 @@ func TestLoopBetweenPrompt(t *testing.T) {
 		t.Errorf("the between prompt must render the actual subject id:\n%s", p)
 	}
 	// A gate-defining change adds a PROTECTED CHANGE note naming the file.
-	if pg := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "Audit.", finished, []string{"Makefile"}); !strings.Contains(pg, "PROTECTED CHANGE") || !strings.Contains(pg, "Makefile") {
+	if pg := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "Audit.", finished, []string{"Makefile"}, nil); !strings.Contains(pg, "PROTECTED CHANGE") || !strings.Contains(pg, "Makefile") || strings.Contains(pg, "NOT COMMITTED") {
 		t.Errorf("a gate-file change should add the protected-change note:\n%s", pg)
 	}
+	// A gate file changed with no commit is named apart, after the protected-change note.
+	if pu := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "Audit.", finished, []string{"Makefile"}, []string{"Makefile"}); !strings.Contains(pu, "NOT COMMITTED: Makefile changed on disk") || !strings.Contains(pu, "Preserve outside edits") || strings.Index(pu, "NOT COMMITTED") < strings.Index(pu, "PROTECTED CHANGE") {
+		t.Errorf("an uncommitted gate file should be named after the protected-change note:\n%s", pu)
+	}
 	// No identified task (defensive) → no header, prompt leads.
-	if p := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "Audit.", nil, nil); !strings.HasPrefix(p, "Audit.") {
+	if p := loopBetweenPrompt("/repo", []string{".agent/tasks"}, "Audit.", nil, nil, nil); !strings.HasPrefix(p, "Audit.") {
 		t.Errorf("without finished tasks the prompt should lead:\n%s", p)
 	}
 }

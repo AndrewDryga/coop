@@ -728,6 +728,19 @@ gate_sources: [run, tools/internal/devtool/gates.go]
 The loop uses the list it read at startup, so a task can't avoid the review by editing the list.
 Restart the loop to apply a change to it.
 
+The review also covers a gate file that the work changed and did not commit, because the next
+task's checks read the file on disk. Before each work attempt the loop records what these files
+hold, and after it compares them. A file that differs from its record and from the last commit is
+printed as `Changed during a work attempt, not committed: <file>` and reviewed when the task
+completes, with its difference from the last commit. A file that was already changed when the
+attempt started is not counted, and neither is a file put back as it was. Under kernel filesystem
+protection a box cannot write `.claude/settings.json`, `.claude/settings.local.json` or
+`.claude/hooks/` in the project's own checkout, so a change to those is not counted either.
+
+The loop cannot tell which session changed a file. If you or another agent edit a gate file while
+a work attempt runs and leave it uncommitted, that edit is reviewed with the task. Git's ignore
+rules apply: an ignored file is compared only when `gate_sources:` names it.
+
 If Git can't tell co:op which files a task changed, the loop stops, because the task may have
 changed the gate. Run the command the loop prints to review that task before other work. The
 final review also stops if co:op can't read the run's changes.
