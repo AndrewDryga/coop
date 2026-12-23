@@ -872,6 +872,10 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		return 1, err
 	}
 	loopStartHead := prevHead // for the end-of-run signing sweep (catches any straggler cycle)
+	var localRuns localRunFiles
+	if len(custom) == 0 {
+		localRuns = readLocalRunFiles(repo, loopSurfaces(repo))
+	}
 	var reviewPlan tasks.PendingReviewPlan
 	if len(pendingReview.Subjects) > 0 {
 		reviewPlan = pendingReview.Plan
@@ -2754,6 +2758,7 @@ reviewAgain:
 		cost := costFromRecords(readStageRecords(repo, runid), peers)
 		printRunSummary(completedLines, cost, health)
 		printRunsOnHost(runsOnHost(repo, loopStartHead, forkspace.GitOut(repo, "rev-parse", "HEAD")))
+		localRuns.report(repo)
 		printRoleHealth(c.preset, peers)
 		// Done folders accumulate until a human prunes them (agents never delete) — and a big
 		// 99_done/ taxes every future run: each iteration's box lists it, and it's the haystack a

@@ -327,8 +327,12 @@ completion line with what runs it:
 ```
 
 A run that reaches its final review lists the files of all its commits once more under `Runs on
-this computer` in its closing summary. A task or a run that changed no such file prints no list.
-The list covers commits only, not uncommitted files.
+this computer` in its closing summary. Under **Uncommitted files that run on this computer**,
+it lists edits left in the working folder or staged for commit since the loop started. That can
+include a change you made in another window. Earlier edits left alone stay quiet. The list
+includes files Git ignores individually, like a local settings file, and skips whole ignored
+folders like dependency trees. If the comparison hits a limit or a file cannot be read, the
+summary says so. Neither list changes what passes review.
 [Files that run on your computer](forks.md#files-that-run-on-your-computer) has the whole table.
 
 ### Git state a task changed

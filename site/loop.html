@@ -472,8 +472,12 @@ completion line with what runs it:</p>
     .githooks/pre-commit — Git hook
     Makefile — make
 </code></pre></div>
-<p>A run that reaches its final review lists the files of all its commits once more under <code>Runs on this computer</code> in its closing summary. A task or a run that changed no such file prints no list.
-The list covers commits only, not uncommitted files.
+<p>A run that reaches its final review lists the files of all its commits once more under <code>Runs on this computer</code> in its closing summary. Under <strong>Uncommitted files that run on this computer</strong>,
+it lists edits left in the working folder or staged for commit since the loop started. That can
+include a change you made in another window. Earlier edits left alone stay quiet. The list
+includes files Git ignores individually, like a local settings file, and skips whole ignored
+folders like dependency trees. If the comparison hits a limit or a file cannot be read, the
+summary says so. Neither list changes what passes review.
 <a href="forks.html#files-that-run-on-your-computer">Files that run on your computer</a> has the whole table.</p>
 <h3 id="git-state-a-task-changed">Git state a task changed</h3>
 <p>After each task attempt the loop lists refs that are gone or rewritten, dropped stash entries,

@@ -1,6 +1,8 @@
 package loop
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -77,5 +79,99 @@ func TestRunSummaryListsFilesThatRunOnThisComputer(t *testing.T) {
 	}
 	if got := runsOnHost(repo, "", head()); got != nil {
 		t.Errorf("runsOnHost with no start = %+v, want nil", got)
+	}
+}
+
+func TestLocalRunFilesListOnlyOutstandingEdits(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	put := func(name, body string) { writeTaskFile(t, filepath.Join(repo, name), body) }
+	const pkg = `{"name":"app","scripts":{"test":"jest"},"dependencies":{"dep":"1"}}`
+	put("package.json", pkg)
+	put("web/package.json", pkg)
+	put("stage/package.json", pkg)
+	put("Makefile", "old\n")
+	put(".gitignore", "ignored/\n.envrc\n")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	put("Makefile", "earlier\n")
+	put("ui/package.json", pkg)
+	put("untracked/build.rs", "earlier\n")
+	if err := os.Symlink("Makefile", filepath.Join(repo, "justfile")); err != nil {
+		t.Fatal(err)
+	}
+	start := readLocalRunFiles(repo, loopSurfaces(repo))
+	report := func() string { return captureStderr(t, func() { start.report(repo) }) }
+	if got := report(); got != "" {
+		t.Fatalf("unchanged earlier work: %q", got)
+	}
+
+	put("package.json", strings.Replace(pkg, "jest", "node test", 1))
+	put("web/package.json", strings.Replace(pkg, `"1"`, `"2"`, 1))
+	put("ui/package.json", strings.Replace(pkg, `"1"`, `"2"`, 1))
+	put("dist/package.json", `{"dependencies":{"dep":"3"}}`)
+	put("ignored/build.rs", "ignored directory\n")
+	put("services/Makefile", "new\n")
+	put("src/main.go", "package main\n")
+	// The staged script differs even after an editor puts the old bytes back.
+	put("stage/package.json", strings.Replace(pkg, "jest", "node more", 1))
+	git("add", "stage/package.json")
+	put("stage/package.json", pkg)
+	git("add", "services/Makefile")
+	put(".envrc", "ignored file\n")
+	if got, want := report(), "\nUncommitted files that run on this computer\n  .envrc — direnv\n  package.json — npm scripts\n  services/Makefile — make\n  stage/package.json — npm scripts\n"; got != want {
+		t.Fatalf("report = %q, want %q", got, want)
+	}
+	git("add", "package.json", "stage/package.json")
+	git("commit", "-qm", "work")
+	put("Makefile", "changed again\n")
+	put(".envrc", "")
+	if got := report(); !strings.Contains(got, "Makefile — make") || strings.Contains(got, "package.json") || strings.Contains(got, "services/") {
+		t.Fatalf("after commit: %q", got)
+	}
+}
+
+func TestLocalRunFilesBoundTheReport(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	writeTaskFile(t, filepath.Join(repo, "README"), "hello")
+	git("add", "-A")
+	git("commit", "-qm", "base")
+	start := readLocalRunFiles(repo, loopSurfaces(repo))
+	for i := range localFilesLimit + 1 {
+		writeTaskFile(t, filepath.Join(repo, fmt.Sprint(i), "Makefile"), "check:\n")
+	}
+	got := captureStderr(t, func() { start.report(repo) })
+	if strings.Count(got, " — make") != localFilesLimit || !strings.Contains(got, "may be incomplete") {
+		t.Fatalf("unexpected report: %q", got)
+	}
+}
+
+func TestLocalRunFilesCompareHookModeAndLinkText(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	const hook = ".githooks/pre-commit"
+	writeTaskFile(t, filepath.Join(repo, hook), "original\n")
+	git("add", hook)
+	git("update-index", "--chmod=-x", hook)
+	git("commit", "-qm", "base")
+	writeTaskFile(t, filepath.Join(repo, hook), "earlier staged edit\n")
+	git("add", hook)
+	git("update-index", "--chmod=-x", hook)
+	link := filepath.Join(repo, "go.mod")
+	if err := os.Symlink("one", link); err != nil {
+		t.Fatal(err)
+	}
+	start := readLocalRunFiles(repo, loopSurfaces(repo))
+	if got := captureStderr(t, func() { start.report(repo) }); got != "" {
+		t.Fatalf("untouched: %q", got)
+	}
+	git("update-index", "--chmod=+x", hook)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("two", link); err != nil {
+		t.Fatal(err)
+	}
+	got := captureStderr(t, func() { start.report(repo) })
+	if !strings.Contains(got, "go.mod — go toolchain") || !strings.Contains(got, hook+" — Git hook") {
+		t.Fatalf("report: %q", got)
 	}
 }

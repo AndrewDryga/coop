@@ -634,6 +634,12 @@ func runsOnHost(repo, base, head string) []hostsurface.Finding {
 	if err != nil {
 		return nil
 	}
+	return loopSurfaces(repo).Runs(changes, hostsurface.Between(base, head, func(rev, path string) ([]byte, bool) {
+		return forkspace.BlobAt(repo, rev, path, runsReadLimit)
+	}))
+}
+
+func loopSurfaces(repo string) hostsurface.Configured {
 	surfaces := hostsurface.Configured{HooksFolder: forkspace.HooksFolder(repo)}
 	if p, _ := project.Load(repo); p != nil { // nil when invalid: such a file names no box inputs
 		surfaces.Dockerfiles = append(surfaces.Dockerfiles, p.Box.Dockerfile)
@@ -642,9 +648,7 @@ func runsOnHost(repo, base, head string) []hostsurface.Finding {
 	if review, err := project.LoadReview(repo); err == nil {
 		surfaces.Composes = append(surfaces.Composes, review.Compose)
 	}
-	return surfaces.Runs(changes, hostsurface.Between(base, head, func(rev, path string) ([]byte, bool) {
-		return forkspace.BlobAt(repo, rev, path, runsReadLimit)
-	}))
+	return surfaces
 }
 
 // runsReadLimit is the largest file runsOnHost compares, as it does a package.json; a larger one

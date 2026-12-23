@@ -2,7 +2,7 @@
 name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
-sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
+sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/loop/local_runs.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
 updated: 2026-12-23
 ---
 
@@ -80,8 +80,12 @@ The consumers:
   (`--all`) and an isolated fork's publication print no rows.
 - `coop loop` prints the rows for one task's commits under its completion line (`printTaskRuns`)
   and for the run's whole range in the closing summary (`printRunsOnHost`). Both read a commit
-  range the loop already has with one `git diff --name-status`; neither lists the working tree,
-  which holds about 127,000 paths in this repository. The closing summary is reached only by a
+  range the loop already has with one `git diff --name-status`. The closing report separately
+  compares two bounded status snapshots, once per run. Git's porcelain v2 names the staged
+  and HEAD blobs even when they differ from the working file. Only content-dependent rows
+  need a batch blob reader. Ignored directories stay folded. Reaching a bound or losing a read
+  adds an incomplete notice. This report never changes the protected gate audit.
+  The closing summary is reached only by a
   run that gets to its final verdict, and no test drives `Run` that far: the per-task rows are the
   ones a run-level test covers (`TestLoopWarnsAboutBulkInACompletedTask`).
 - `coop secrets find` reports the working tree's changed surfaces (staged, unstaged, untracked),
@@ -99,6 +103,8 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+
+- 2026-12-23 — The closing summary lists uncommitted edits separately. The per-task list still reads commits alone.
 - 2026-12-23: `told` got the startup files of cargo, rustup, CMake, npm, yarn, pnpm, bun, deno,
   pytest, pip (pyproject build backend), tox, nox, R, Homebrew, mise, asdf, nix and the Go
   toolchain lines, each checked against the tool's documentation; the card lists what was left out
