@@ -4484,7 +4484,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     d.child(block(
                         "Artifacts",
                         Some(shell.fork_files.len().to_string()),
-                        super::tasks::artifacts(shell, &shell.fork_files, cx).pt(px(0.)),
+                        super::tasks::artifacts(shell, &f.path, &shell.fork_files, cx).pt(px(0.)),
                     ))
                 })
                 .when(!r.notes.is_empty(), |d| d.child(block("Agent notes", None, agent_notes(&r.notes, false)))))

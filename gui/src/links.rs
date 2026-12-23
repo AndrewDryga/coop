@@ -15,6 +15,51 @@ pub fn resolved(path: &Path, roots: &[String]) -> Option<PathBuf> {
     (inside && std::fs::metadata(&real).is_ok_and(|m| m.is_file())).then_some(real)
 }
 
+/// A tile can outlive a task move or a regenerated report. Only open the
+/// regular file the tile described, still in its original checkout. Like
+/// read_files, skip links. Keep filesystem checks off the render path.
+pub fn artifact(root: &str, shown: &crate::model::Artifact) -> Option<String> {
+    let path = Path::new(&shown.path);
+    if root.is_empty() {
+        return None;
+    }
+    let checkout = std::fs::canonicalize(root).ok()?;
+    // The task list and the project can use different spellings of
+    // the same checkout (for example /var and /private/var on macOS).
+    let relative = path.strip_prefix(root).ok().or_else(|| {
+        let base = path.ancestors().find(|dir| dir.canonicalize().is_ok_and(|real| real == checkout))?;
+        path.strip_prefix(base).ok()
+    })?;
+    if !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let expected = checkout.join(relative);
+    if std::fs::canonicalize(path).ok()? != expected {
+        return None;
+    }
+    let file = expected.symlink_metadata().ok()?;
+    if !file.is_file() || shown.size != Some(file.len()) || shown.modified != file.modified().ok() {
+        return None;
+    }
+    expected.into_os_string().into_string().ok()
+}
+
+/// Only current pictures enter the viewer. Removing an earlier tile must
+/// never make a click open a different picture.
+pub fn gallery(root: &str, pictures: &[crate::model::Artifact], clicked: &str) -> Option<(Vec<String>, usize)> {
+    let mut selected = None;
+    let mut paths = Vec::new();
+    for picture in pictures {
+        if let Some(real) = artifact(root, picture) {
+            if picture.path == clicked {
+                selected = Some(paths.len());
+            }
+            paths.push(real);
+        }
+    }
+    Some((paths, selected?))
+}
+
 /// Whether a file's own name says it is a web page.
 pub fn is_page(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
@@ -56,6 +101,56 @@ pub fn browser() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_artifact_click_checks_the_displayed_file_again() {
+        let root = std::env::temp_dir().join(format!("coop-report-{}", std::process::id()));
+        let dir = root.join("artifacts");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.pdf");
+        let checkout = root.to_str().unwrap();
+        let read = || crate::model::read_files(&dir).remove(0);
+        std::fs::write(&path, "first report").unwrap();
+        let tile = read();
+        let real = path.canonicalize().unwrap();
+        assert_eq!(artifact(checkout, &tile).as_deref(), real.to_str());
+        assert_eq!(artifact("", &tile), None);
+        assert_eq!(artifact(root.join("other").to_str().unwrap(), &tile), None);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(artifact(checkout, &tile), None);
+        std::fs::write(&path, "the new report").unwrap();
+        assert_eq!(artifact(checkout, &tile), None);
+        let fresh = read();
+        assert_eq!(artifact(checkout, &fresh).as_deref(), real.to_str());
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&dir, &alias).unwrap();
+        assert_eq!(artifact(alias.to_str().unwrap(), &fresh).as_deref(), real.to_str());
+        let moved = dir.join("previous.pdf");
+        std::fs::rename(&path, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &path).unwrap();
+        assert_eq!(artifact(checkout, &fresh), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_gallery_skips_stale_pictures_and_keeps_the_choice() {
+        let dir = std::env::temp_dir().join(format!("coop-gallery-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let items = ["a.png", "b.png", "c.png"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, name).unwrap();
+            crate::model::Artifact::read(path.to_string_lossy())
+        });
+        let open = |i: usize| gallery(dir.to_str().unwrap(), &items, &items[i].path);
+        assert_eq!(open(2).unwrap().1, 2);
+        std::fs::remove_file(dir.join("a.png")).unwrap();
+        assert!(open(0).is_none());
+        let (paths, at) = open(2).unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(at, 1);
+        assert_eq!(Path::new(&paths[at]), dir.join("c.png").canonicalize().unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_page_link_opens_the_file_it_leads_to_and_only_a_page_goes_to_the_browser() {

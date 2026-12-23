@@ -1279,7 +1279,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 parts.push(("Screenshots", shots.into_any_element()));
             }
             if !docs.files.is_empty() {
-                parts.push(("Artifacts", artifacts(shell, &docs.files, cx).into_any_element()));
+                parts.push(("Artifacts", artifacts(shell, &project.path, &docs.files, cx).into_any_element()));
             }
             if !decision_text.trim().is_empty() && t.state != TaskState::Blocked {
                 let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
@@ -4380,9 +4380,11 @@ fn request_tiles(shell: &Shell, files: Vec<Artifact>, cx: &mut Context<Shell>) {
 /// A task's other files, two to a row: each as Quick Look draws it, or as its kind when Quick Look
 /// has no picture of it. A click opens a picture in the viewer and any other file in a Quick
 /// Look window; the small button shows the file in the Finder. Nothing here runs a file.
-pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> Div {
+pub fn artifacts(shell: &Shell, checkout: &str, files: &[Artifact], cx: &mut Context<Shell>) -> Div {
+    let checkout = Rc::<str>::from(checkout);
+    const CHANGED: &str = "This file changed or moved. Reopen the list to see the latest files.";
     // One list for every picture's click, not a copy each.
-    let pictures: Rc<Vec<String>> = Rc::new(files.iter().map(|f| &f.path).filter(|f| is_image(f)).cloned().collect());
+    let pictures: Rc<Vec<Artifact>> = Rc::new(files.iter().filter(|f| is_image(&f.path)).cloned().collect());
     let small = pictures.len() <= INLINE_PICTURES;
     let documents = || files.iter().filter(|f| !small || !is_image(&f.path));
     if documents().any(|f| wants_thumb(&shell.thumbs, f)) {
@@ -4421,7 +4423,10 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         }
                         made.map(gpui::ImageSource::from)
                     };
-                    let (open, show) = (path.clone(), path.clone());
+                    let open = file.clone();
+                    let show = file.clone();
+                    let at_open = Rc::clone(&checkout);
+                    let at_reveal = Rc::clone(&checkout);
                     let set = Rc::clone(&pictures);
                     div()
                         .flex_1()
@@ -4438,9 +4443,17 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                 .border_color(theme::ring())
                                 .bg(theme::inset())
                                 .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
-                                .on_click(cx.listener(move |this, _, _, cx| match set.iter().position(|p| *p == open) {
-                                    Some(i) => this.open_lightbox(set.to_vec(), i, cx),
-                                    None => this.quick_look(&open, cx),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if is_image(&open.path) {
+                                        match crate::links::gallery(&at_open, &set, &open.path) {
+                                            Some((paths, i)) => this.open_lightbox(paths, i, cx),
+                                            None => this.warn(CHANGED, cx),
+                                        }
+                                    } else if let Some(path) = crate::links::artifact(&at_open, &open) {
+                                        this.quick_look(&path, cx);
+                                    } else {
+                                        this.warn(CHANGED, cx);
+                                    }
                                 }))
                                 .map(|d| match thumb {
                                     Some(picture) => d.child(gpui::img(picture).size_full().object_fit(gpui::ObjectFit::Cover)),
@@ -4478,7 +4491,10 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                         .tipped("Shows the file in Finder")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.reveal(&show, cx);
+                                            match crate::links::artifact(&at_reveal, &show) {
+                                                Some(path) => this.reveal(&path, cx),
+                                                None => this.warn(CHANGED, cx),
+                                            }
                                         }))
                                         .child(icon(Glyph::OpenOutside, theme::ICON_SM, theme::body())),
                                 ),
