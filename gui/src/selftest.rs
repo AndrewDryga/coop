@@ -3702,6 +3702,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.open_fork("dispatch", "leases", cx);
     });
     send(cx, Vec::new());
+    // A fork coop lists as ready was checked at its head: the row's "Ready to merge" and the
+    // Checks tab then agree.
+    check(
+        "a fork that finished is ready at the commit its checks ran on",
+        window
+            .update(cx, |s, _, _| {
+                let head = s.review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default();
+                let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                w.project("dispatch").and_then(|p| p.forks.iter().find(|f| f.name == "leases")).is_some_and(|f| {
+                    f.standing() == "Ready to merge" && !head.is_empty() && f.last_checks.as_ref().is_some_and(|l| l.passed && l.commit == head)
+                })
+            })
+            .unwrap_or(false),
+    );
     press_drawn(cx, "merge-more arrow").await;
     check("the fork menu opens beside Run checks", window.update(cx, |s, _, _| s.run_menu == Some("merge-more")).unwrap_or(false));
     // The menu lists every fork action, whether it can run now or not; Discard follows the divider.

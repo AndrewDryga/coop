@@ -2530,6 +2530,7 @@ pub fn stop_run(w: &mut World, project: &str, name: &str) {
 // the work in that fork until Merge, just as a stopped run leaves its work.
 pub(super) fn finish_fork(w: &mut World, project: &str, name: &str, wall: SystemTime) {
     stop_run(w, project, &format!("fork {name}"));
+    let answered = w.rounds.iter().filter(|r| r.landed && r.project == project && r.fork == name).count();
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let Some(f) = p.forks.iter_mut().find(|f| f.name == name) else { return };
     for a in f.tasks.iter_mut().filter(|a| a.state == TaskState::InProgress) {
@@ -2553,6 +2554,24 @@ pub(super) fn finish_fork(w: &mut World, project: &str, name: &str, wall: System
     f.uncommitted = false;
     f.state = "ready".into();
     f.updated_at = Some(SystemTime::now());
+    // coop lists a fork as ready only at the commit its review checked, so the kept check run moves
+    // to the new head and passes: an older one would read "Checks out of date" beside "Ready to merge".
+    let head = match answered {
+        0 => fork_sha(name, fork_commits(f).len().saturating_sub(1), false),
+        n => fork_sha(name, n - 1, true),
+    };
+    if let Some(last) = &mut f.last_checks {
+        last.commit = head;
+        last.kind = "review".into();
+        last.at = Some(wall);
+        last.passed = true;
+        last.conflict = false;
+        last.conflict_files.clear();
+        for c in &mut last.list {
+            c.state = StepState::Passed;
+            c.exit = Some(0);
+        }
+    }
     if let Some(mut need) = f.review_need(project) {
         need.since = Some(wall);
         if f.requested_changes == "answered" {
