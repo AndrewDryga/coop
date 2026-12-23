@@ -1491,6 +1491,23 @@ impl Thread {
         }
     }
 
+    /// Sends one of coop's own commands, such as /build, to a session that waits for its box.
+    /// coop answers these at once while it holds the person's message, so a busy conversation
+    /// sends it beside the message that waits; an idle one sends it as a message.
+    pub fn send_command(self: &Arc<Self>, text: String) -> bool {
+        if !self.busy() {
+            self.send(text);
+            return true;
+        }
+        let session = locked(&self.session).clone();
+        if session.is_empty() {
+            return false;
+        }
+        // Its own id: the answer to it must not end the turn of the message that waits.
+        let id = self.ids.fetch_add(1, Ordering::Relaxed);
+        self.write(json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}}))
+    }
+
     /// Says `text` to the agent. A conversation whose agent is not running starts it first.
     pub fn send(self: &Arc<Self>, text: String) {
         self.send_as(text.clone(), Item::You(text))

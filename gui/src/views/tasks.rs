@@ -6671,8 +6671,10 @@ fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newe
                     div().flex().child(
                         button(("build-review", ix), "Review the files", true)
                             .tipped("Saves the build files as they are now and shows where to read them. Nothing is built yet.")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                agent.send("/build".into());
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !agent.send_command("/build".into()) {
+                                    this.warn("The session is still starting. Press it again in a moment.", cx);
+                                }
                                 cx.notify();
                             })),
                     ),
@@ -6698,8 +6700,10 @@ fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newe
                         .child(
                             button(("build-run", ix), "Build these files", true)
                                 .tipped("Builds the saved files. Works for 10 minutes; edits made since are not part of it.")
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    agent.send(build.clone());
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !agent.send_command(build.clone()) {
+                                        this.warn("The session is still starting. Press it again in a moment.", cx);
+                                    }
                                     cx.notify();
                                 })),
                         ),
