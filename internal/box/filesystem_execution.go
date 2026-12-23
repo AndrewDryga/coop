@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -20,25 +22,83 @@ func filesystemControlOverlap(target string) bool {
 	return target == "/" || target == fsfilter.ControlPath || strings.HasPrefix(target, fsfilter.ControlPath+"/")
 }
 
-func filesystemImageSupported(image runtime.DockerImageExecution) error {
-	if err := filesystemImageVolumesSupported(image); err != nil {
-		return err
+// An image's healthcheck is a command the image owns: Docker's --health-cmd is CMD-SHELL, and even
+// /bin/sh belongs to the image, so Docker would run it outside the guard (after a VM reboot, before
+// the guard ran at all). Nothing in co:op reads an agent box's health, so its box starts without
+// the healthcheck and keeps kernel protection. The box image is built from a file the box can
+// write: falling back to mount protection here let a box choose the weaker backend for every later
+// box of its project. Services keep their healthchecks, run through the guard (filesystem_services.go).
+func filesystemImageHealthcheck(image runtime.DockerImageExecution) bool {
+	return image.Healthcheck != nil && len(image.Healthcheck.Test) > 0 && image.Healthcheck.Test[0] != "NONE"
+}
+
+// filesystemControlVolume is the image volume that would cover the guard's control path, or "".
+func filesystemControlVolume(image runtime.DockerImageExecution) string {
+	found := ""
+	for target := range image.Volumes {
+		if filesystemControlOverlap(target) && (found == "" || target < found) {
+			found = target
+		}
 	}
-	// Docker's --health-cmd is CMD-SHELL, and even /bin/sh belongs to the image.
-	// It could execute image code before the guard following a VM reboot.
-	if image.Healthcheck != nil && len(image.Healthcheck.Test) > 0 && image.Healthcheck.Test[0] != "NONE" {
-		return errors.New("image healthcheck requires the existing filesystem backend")
+	return found
+}
+
+func filesystemImageVolumesSupported(image runtime.DockerImageExecution) error {
+	if filesystemControlVolume(image) != "" {
+		return errors.New("image volume overlaps filesystem guard control")
 	}
 	return nil
 }
 
-func filesystemImageVolumesSupported(image runtime.DockerImageExecution) error {
-	for target := range image.Volumes {
-		if filesystemControlOverlap(target) {
-			return errors.New("image volume overlaps filesystem guard control")
+// A box image with a volume over the guard's control path cannot run under kernel protection, and
+// no ordinary image declares one. The launch is refused rather than moved to mount protection, for
+// the same reason a healthcheck no longer moves it: the box can write the image's Dockerfile.
+func filesystemControlVolumeError(repo, target string) error {
+	// COOP_IMAGE, or a project with no Dockerfile, runs an image co:op did not build from that file.
+	source := "its Dockerfile"
+	if rel := project.DockerfilePath(repo); repo != "" {
+		if info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(rel))); err == nil && info.Mode().IsRegular() {
+			source = rel
 		}
 	}
-	return nil
+	return fmt.Errorf("the box image declares a volume at %s, which covers %s where co:op's file protection runs: remove that VOLUME from %s, then run 'coop build'", target, fsfilter.ControlPath, source)
+}
+
+// filesystemWorkloadOptions checks an agent box's image and runtime options against the guard, and
+// adds --no-healthcheck when the image defines a healthcheck.
+func filesystemWorkloadOptions(image runtime.DockerImageExecution, options []string) ([]string, error) {
+	if err := filesystemImageVolumesSupported(image); err != nil {
+		return nil, err
+	}
+	for i := 0; i < len(options); i++ {
+		switch options[i] {
+		case "--entrypoint", "--cgroup-parent", "--privileged", "--cap-add", "--pid", "--userns", "--cgroupns":
+			return nil, fmt.Errorf("runtime option %s conflicts with filesystem protection", options[i])
+		case "-v", "--mount":
+			kind := options[i]
+			i++
+			if i >= len(options) {
+				return nil, errors.New("incomplete filesystem mount")
+			}
+			mount := options[i]
+			if kind == "--mount" {
+				var err error
+				mount, err = bindMountShorthand(mount)
+				if err != nil {
+					return nil, err
+				}
+			}
+			parts := strings.SplitN(mount, ":", 3)
+			if len(parts) < 2 || filesystemControlOverlap(parts[1]) {
+				return nil, errors.New("workload mount overlaps filesystem guard control")
+			}
+		}
+	}
+	options = slices.Clone(options)
+	if filesystemImageHealthcheck(image) {
+		options = append(options, "--no-healthcheck")
+	}
+	return options, nil
 }
 
 // FilesystemReport describes backend selection, not an isolation check result.
@@ -177,9 +237,8 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 		reason = "The box image is not on this Docker yet, so this launch uses mount-based filesystem protection"
 		return nil, nil
 	}
-	if err := filesystemImageSupported(*execution); err != nil {
-		reason = err.Error()
-		return nil, nil
+	if target := filesystemControlVolume(*execution); target != "" {
+		return nil, filesystemControlVolumeError(spec.Repo, target)
 	}
 	var roots []string
 	for _, m := range mounts {
@@ -212,31 +271,9 @@ func (a *filesystemAdmission) guarded(ctx context.Context, image string, command
 			return nil, nil, err
 		}
 	}
-	if err := filesystemImageSupported(execution); err != nil {
+	options, err = filesystemWorkloadOptions(execution, options)
+	if err != nil {
 		return nil, nil, err
-	}
-	for i := 0; i < len(options); i++ {
-		switch options[i] {
-		case "--entrypoint", "--cgroup-parent", "--privileged", "--cap-add", "--pid", "--userns", "--cgroupns":
-			return nil, nil, fmt.Errorf("runtime option %s conflicts with filesystem protection", options[i])
-		case "-v", "--mount":
-			kind := options[i]
-			i++
-			if i >= len(options) {
-				return nil, nil, errors.New("incomplete filesystem mount")
-			}
-			mount := options[i]
-			if kind == "--mount" {
-				mount, err = bindMountShorthand(mount)
-				if err != nil {
-					return nil, nil, err
-				}
-			}
-			parts := strings.SplitN(mount, ":", 3)
-			if len(parts) < 2 || filesystemControlOverlap(parts[1]) {
-				return nil, nil, errors.New("workload mount overlaps filesystem guard control")
-			}
-		}
 	}
 	if len(command) == 0 {
 		command = execution.Cmd
@@ -246,7 +283,6 @@ func (a *filesystemAdmission) guarded(ctx context.Context, image string, command
 	if err != nil {
 		return nil, nil, err
 	}
-	options = slices.Clone(options)
 	options = append(options, "--cgroup-parent", a.record.cgroupParent(), "--entrypoint", fsfilter.ControlPath+"/guard", "--mount", networkMount("bind", dir, fsfilter.ControlPath, true))
 	return options, []string{"guard", fsfilter.ControlPath + "/manifest.json"}, nil
 }

@@ -324,7 +324,9 @@ A kept service is not started again when you add a linked worktree, so it has no
 worktree&#39;s <code>commondir</code> until it is next replaced.</p>
 <p>These cases are not covered, and plain Git on the host can still run what the box wrote:</p>
 <ul>
-<li>Under mount protection the box can write all of these paths. A box that starts under it says so.</li>
+<li>Under mount protection the box can write all of these paths. A box that starts under it says so.
+<a href="secrets.html#how-hiding-works">How hiding works</a> lists what selects it. A <code>HEALTHCHECK</code> in the
+project&#39;s Dockerfile, which a box can write, is not on that list.</li>
 <li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
 as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
 <code>.git</code> file in a submodule&#39;s working folder.</li>

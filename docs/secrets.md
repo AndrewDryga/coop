@@ -554,6 +554,12 @@ protection when all of these hold, and mount protection otherwise:
   to. Recent kernels such as Fedora 44's do, and older ones such as RHEL 10's 6.12 don't. If the
   module is off, add `bpf` to the `lsm=` boot parameter.
 
+What a box image's Dockerfile says does not change the choice. If the image has a `HEALTHCHECK`,
+co:op starts the agent's box under eBPF protection with the healthcheck off, because Docker would run that command
+outside the protection. A service keeps its healthcheck. A box image that declares a `VOLUME` at
+`/` or `/.coop-fs`, the folder the protection runs from, does not start: remove that line and run
+`coop build`.
+
 `coop doctor` reports why a project gets mount protection, and tries to read test secrets in a
 real box. A launch doesn't test the protection, so run `coop doctor` after you update Docker or
 OrbStack. co:op builds the eBPF helper inside Docker, so you don't install any packages on the

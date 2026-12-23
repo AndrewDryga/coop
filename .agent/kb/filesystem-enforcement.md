@@ -807,9 +807,11 @@ existing owner-death denial. No replacement custody is transferred to the host o
 An exact task reference to each inode owner and the controller detects their deaths. Pinned links survive it and deny
 all access on admitted share devices until retirement. The unprivileged workload gets no BPF
 capability or cgroup control. Its fixed read-only guard checks the VM boot identity before
-executing the image entrypoint/command; service healthchecks use the same guard. Ordinary image
-healthchecks currently use the fallback backend because Docker's CLI health command invokes an
-image-owned shell before the guard. Compose command/healthcheck extraction undoes `$$` once;
+executing the image entrypoint/command; service healthchecks use the same guard. An agent box whose
+image defines a healthcheck starts with `--no-healthcheck` and keeps kernel protection: Docker's
+health command would invoke an image-owned shell outside the guard, nothing reads a box's health,
+and the box can write the Dockerfile that adds one (it used to select the fallback backend). An
+image volume over the control path refuses the agent launch. Compose command/healthcheck extraction undoes `$$` once;
 image defaults remain literal.
 
 One release-owned controller stays warm per immutable helper image and Docker daemon. Its frozen
@@ -972,6 +974,19 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-23 — a box image's HEALTHCHECK no longer selects mount protection. The box writes
+  `.agent/Dockerfile`, so the old fallback let a box pick the weaker backend for every later box of
+  its project and then write `.git/config`, hooks and the agent settings. `filesystemWorkloadOptions`
+  adds `--no-healthcheck` to the agent box (both launch paths go through `guarded`), and `verify`
+  already refuses a box whose healthcheck is still set. Nothing reads an agent box's health (grep of
+  box, runtime, cli, loop: only services and the network controller's own snapshot). An image VOLUME
+  over the control path is refused in `selectFilesystemAdmission` with the path and the Dockerfile,
+  never reported as a fallback. Services are unchanged: their healthcheck runs through the guard.
+  The other fallback reasons were read for a box-written cause and none was found: `COOP_RUN_ARGS`
+  and `COOP_NO_NEW_PRIVILEGES` come from the environment and `coop.conf`, which `CheckCoopFolders`
+  keeps outside any project, and the rest describe the host, the daemon or the kind of launch. Pinned by `TestFilesystemSelectionKeepsHealthcheckImagesAndRefusesControlVolumes`,
+  `TestFilesystemAgentImageHealthcheckKeepsKernelProtection` and the live
+  `TestFilesystemHealthcheckImageRuntime` (six mutations, two of them live).
 - 2026-12-23 — live tests leaked warm controllers: a test with its own state root
   (`t.Setenv(ServiceStateRootEnv, t.TempDir())`) removed the folder with the controller still warm,
   so the container and `/sys/fs/bpf/coop-fs-controller-<id>` stayed with no record (3 per run of

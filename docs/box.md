@@ -184,6 +184,8 @@ worktree's `commondir` until it is next replaced.
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
 - Under mount protection the box can write all of these paths. A box that starts under it says so.
+  [How hiding works](secrets.md#how-hiding-works) lists what selects it. A `HEALTHCHECK` in the
+  project's Dockerfile, which a box can write, is not on that list.
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index
   as a submodule, `git status` on the host reads them. The same holds when the box rewrites the
   `.git` file in a submodule's working folder.

@@ -404,6 +404,73 @@ print('guarded box works')`}})
 	t.Log(output.String())
 }
 
+// A box can write its project's Dockerfile. A HEALTHCHECK line there used to move every later box of
+// the project to mount protection, where the box can write .git/config and the other files host
+// tools run. The image here is the client image plus that one line: its box still gets kernel
+// protection, with the healthcheck off (verify refuses a box whose healthcheck is still set), and
+// still cannot write a protected file.
+func TestFilesystemHealthcheckImageRuntime(t *testing.T) {
+	image := os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires an installed client image and local Docker")
+	}
+	liveServiceState(t)
+	repo, _ := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(repo, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nothing is pulled: the only layer is the local client image, and the tag is this test's own.
+	tag := fmt.Sprintf("coop-healthcheck-test:%d-%d", os.Getpid(), time.Now().UnixNano())
+	build := exec.Command("docker", "build", "--pull=false", "--quiet", "--tag", tag, "-")
+	build.Stdin = strings.NewReader("FROM " + image + "\nHEALTHCHECK --interval=1s CMD touch /tmp/health-ran\n")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the healthcheck image: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		if out, err := exec.Command("docker", "image", "rm", tag).CombinedOutput(); err != nil {
+			t.Errorf("remove %s: %v\n%s", tag, err, out)
+		}
+	})
+	if out, err := exec.Command("docker", "image", "inspect", "--format", "{{json .Config.Healthcheck.Test}}", tag).CombinedOutput(); err != nil || !bytes.Contains(out, []byte("touch /tmp/health-ran")) {
+		t.Fatalf("the built image has no healthcheck: %v\n%s", err, out)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	var output bytes.Buffer
+	var report FilesystemReport
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	// Three seconds is three healthcheck intervals: time for Docker to run it, were it still set.
+	code, err := Run(cfg, runtime.Runtime{Name: "docker"}, RunSpec{Ctx: ctx, Repo: repo, Image: tag, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", `import errno,os,time
+open('edited','w').write('works')
+for p in ['.git/config','.git/hooks/pre-commit']:
+ try: open(p,'a').write('[core]\n\tfsmonitor = /workspace/payload.sh\n')
+ except OSError as e: assert e.errno in (errno.EACCES,errno.EROFS,errno.EPERM),(p,e)
+ else: raise AssertionError(p+' written')
+time.sleep(3)
+assert not os.path.exists('/tmp/health-ran'),'the image healthcheck ran'
+print('healthcheck image guarded')`}})
+	if report.Backend != "bpf" {
+		t.Fatalf("launch used %q protection: %s\n%s", report.Backend, report.Reason, output.String())
+	}
+	if code != 0 || err != nil {
+		t.Fatalf("run code %d: %v\n%s", code, err, output.String())
+	}
+	if !bytes.Contains(output.Bytes(), []byte("healthcheck image guarded")) {
+		t.Fatalf("no workload proof: %s", output.String())
+	}
+	if after, err := os.ReadFile(filepath.Join(repo, ".git", "config")); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("the project's Git config changed: %v\n%s", err, after)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".git", "hooks", "pre-commit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the box made a hook: %v", err)
+	}
+}
+
 // A secret made on the host after the box started is denied by name at open time, which mount
 // covers laid once at start cannot do; a protected folder cannot be renamed away either. Linux QA
 // found such files readable on native Linux, where only mount protection was used. The box can
