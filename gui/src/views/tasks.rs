@@ -8988,7 +8988,16 @@ impl Shell {
             }
             "stop-box" if self.mode == Mode::Demo => self.say(format!("Simulated: stopped box {name}"), cx),
             "stop-box" => {
-                if let Some(dir) = self.project_path(&project) {
+                // coop starts a new box for a conversation whose box died. Stopping the project
+                // conversation's own box therefore ends the conversation's agent, so nothing comes back.
+                let own = {
+                    let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                    own_agent_box(&w.boxes, &project, &name)
+                };
+                if let Some(thread) = self.project_threads.get(&project).filter(|_| own) {
+                    thread.close();
+                    self.say("Stopped this agent. Your next message starts it again.", cx);
+                } else if let Some(dir) = self.project_path(&project) {
                     self.run_quiet(dir, vec!["coop".into(), "stop".into(), name], "The box is stopped.".into(), cx);
                 }
             }
@@ -11128,5 +11137,53 @@ mod table_tests {
         // Together the ten columns need more than a side panel, so that table scrolls sideways.
         assert!(floors.iter().sum::<f32>() > super::PANEL_WIDTH);
         assert_eq!(column_floors(&[], &[]).len(), 1);
+    }
+}
+
+/// Whether the box `id` names (in full or by its first characters) is the one the project's own
+/// conversation runs in: not a fork's, not a spare one kept ready.
+pub(crate) fn own_agent_box(boxes: &[crate::model::BoxStat], project: &str, id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty()
+        && boxes.iter().any(|b| {
+            b.group == project
+                && b.role == "in use"
+                && b.session_fork.is_empty()
+                && crate::ui::is_super_agent_label(&b.session_label)
+                && b.exec.as_deref().is_some_and(|e| e.starts_with(id))
+        })
+}
+
+#[cfg(test)]
+mod own_box_tests {
+    use super::own_agent_box;
+    use crate::model::BoxStat;
+
+    fn a_box(group: &str, role: &str, label: &str, fork: &str, exec: &str) -> BoxStat {
+        BoxStat {
+            group: group.into(),
+            role: role.into(),
+            session_label: label.into(),
+            session_fork: fork.into(),
+            exec: Some(exec.into()),
+            session: Some("acp-1".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_the_project_conversations_own_box_counts() {
+        let boxes = vec![
+            a_box("tally", "in use", "Super Agent", "", "cf86d316aa"),
+            a_box("tally", "standby", "Super Agent", "", "aa11bb22cc"),
+            a_box("tally", "fork smoke", "Super Agent", "smoke", "bb22cc33dd"),
+            a_box("tally", "in use", "Task: fix it", "", "cc33dd44ee"),
+            a_box("other", "in use", "Super Agent", "", "dd44ee55ff"),
+        ];
+        assert!(own_agent_box(&boxes, "tally", "cf86d316"));
+        assert!(own_agent_box(&boxes, "tally", "cf86d316aa"));
+        for id in ["aa11", "bb22", "cc33", "dd44", "", "zz"] {
+            assert!(!own_agent_box(&boxes, "tally", id), "{id}");
+        }
     }
 }
