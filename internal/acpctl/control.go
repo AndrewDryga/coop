@@ -392,6 +392,9 @@ func (c *Control) presetRotation() *ladder.Rotation {
 	if err != nil {
 		return nil
 	}
+	if c.host.CheckPresetAccounts != nil && c.host.CheckPresetAccounts(c.cfg, c.repo, p) != nil {
+		return nil
+	}
 	rungs := slices.Clone(p.LeadTargets)
 	// The whole ladder, cross-provider rungs included: the respawn env carries a full target,
 	// so a rung on another provider swaps the lead (the proxy re-creates the session there and

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 
 // presetSkip is a preset the editor's selector leaves out because it does not load.
 type presetSkip struct {
-	name string
-	err  error
+	accounts bool
+	name     string
+	err      error
 }
 
 // editorServePorts lists the .agent/project.yaml serve ports an editor session's boxes publish, for
@@ -121,6 +123,21 @@ func editorStartProblems(cfg *config.Config, skipped []presetSkip, now time.Time
 		problems = append(problems, signInProblems(cfg, provider, now)...)
 	}
 	for _, s := range skipped {
+		if s.accounts {
+			problem := acpctl.Problem{Title: `The "` + s.name + `" preset is missing from the toolbar.`, Detail: "The approved accounts could not be read."}
+			var approval *box.ProjectAccountRequired
+			var login *agents.SignInError
+			switch {
+			case errors.As(s.err, &approval):
+				problem.Detail = "This project selects " + approval.Pin.Provider + "@" + approval.Pin.Account + "."
+				problem.Command, problem.Purpose = "coop approve", "on the host, then reopen the editor session"
+			case errors.As(s.err, &login):
+				problem.Detail = "This preset needs a signed-in account."
+				problem.Command, problem.Purpose = agents.LoginCommand(login.Target), "on the host, then reopen the editor session"
+			}
+			problems = append(problems, problem)
+			continue
+		}
 		// The listing shows why each preset failed; naming one would not do (`coop presets init`
 		// creates a preset).
 		problems = append(problems, acpctl.Problem{Title: `The "` + s.name + `" preset is missing from the toolbar.`,

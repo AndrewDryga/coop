@@ -21,6 +21,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -568,9 +569,17 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo)...) {
 		stamp(path)
 	}
-	for _, path := range append(box.NetworkApprovalFiles(repo), box.UsesApprovalFile(repo), box.PrivateFolderApprovalFile(repo)) {
-		stamp(path)
+	stampApprovals := func(dir string) {
+		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir), box.PrivateFolderApprovalFile(dir), box.ProjectAccountApprovalFile(dir)) {
+			stamp(path)
+		}
+		stamp(filepath.Join(dir, ".agent", "loop.yaml"))
+		stamp(filepath.Join(dir, preset.Dir))
+		for _, name := range preset.List(dir, "") {
+			stamp(filepath.Join(dir, preset.Dir, name, "preset.yaml"))
+		}
 	}
+	stampApprovals(repo)
 	names, _ := forkspace.Names(repo)
 	for _, name := range names {
 		dir := forkspace.Workspace(repo, name)
@@ -579,9 +588,7 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 			continue
 		}
 		stamp(filepath.Join(dir, ".agent", "project.yaml"))
-		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir), box.PrivateFolderApprovalFile(dir)) {
-			stamp(path)
-		}
+		stampApprovals(dir)
 	}
 	if gitDir != "" {
 		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads"} {
@@ -892,6 +899,8 @@ func (a *app) statusForkApprovals(repo string) map[string]statusForkApproval {
 			pending[dir] = statusForkApproval{Reason: "MCP server access"}
 		} else if deps.uses != nil {
 			pending[dir] = statusForkApproval{Reason: "Project dependencies"}
+		} else if deps.accounts != nil {
+			pending[dir] = statusForkApproval{Reason: "Project account selection", RunsOnApproval: true}
 		} else if deps.folders != nil {
 			pending[dir] = statusForkApproval{Reason: "Private folder access", RunsOnApproval: true}
 		} else if err == nil {

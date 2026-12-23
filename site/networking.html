@@ -1502,6 +1502,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as <code>\u200B</code>; show these</td>
 </tr>
 <tr>
+<td><code>project_<wbr/>accounts</code></td>
+<td>account selections to review in <code>requests</code>, each with a <code>source</code> (preset or loop stage), <code>provider</code> and <code>account</code>. The <code>scope</code> binds this set to the previous approval</td>
+</tr>
+<tr>
 <td><code>private_<wbr/>folders</code></td>
 <td>the folders currently covered (<code>previous</code>), the new list (<code>requested</code>), the computer’s folders that become visible (<code>share</code>) and the lines to show (<code>display</code>)</td>
 </tr>
@@ -1553,9 +1557,12 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </table></div></div>
 <p><code>coop approve --digest &lt;digest&gt; --yes</code> saves the review only if its digest is still <code>&lt;digest&gt;</code>. If
 nothing is pending any more, or the project&#39;s request, the saved approval, the file access, the
-dependencies, private folders or MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
+dependencies, project accounts, private folders or MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
 part of the review. A terminal asks about each part on its own. Run <code>coop approve --json</code> again to see the new
 review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
+<p>When <code>project_accounts</code> is present, show each source and its <code>provider@account</code>. Include
+<code>--use-accounts</code> with <code>--digest &lt;digest&gt; --yes</code> only after the person approves those selections.
+Leaving it out keeps the whole review pending.</p>
 <p>When <code>private_folders</code> is present, show its <code>display</code> lines and explain that boxes can read and
 write the shared folders on this computer. Include <code>--share-folders</code> with <code>--digest &lt;digest&gt; --yes</code>.
 Without it, co:op leaves the whole review pending so older apps cannot approve a change they

@@ -369,8 +369,9 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		return 1, fmt.Errorf("aggregated loop cannot safely distinguish non-archived task id(s) present in multiple queues: %s — rename the duplicates or select one queue with --tasks", strings.Join(duplicates, ", "))
 	}
 	resumingCohort := len(pendingReview.Subjects) > 0
+	var restored restoredReviewers
 	if resumingCohort {
-		applyStoredReviewPlan(lc, pendingReview.Plan)
+		restored = applyStoredReviewPlan(lc, pendingReview.Plan)
 	}
 	activeMCPDisabled := currentMCPDisabled
 	if resumingCohort {
@@ -491,7 +492,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	// pasted onto the work provider). An unset stage falls back: between → signoff → the work loop.
 	// A stage with no account to run fails like the work rotation in cmdLoop: -1 lets the error set
 	// the exit code, 1 here, since neither a missing login nor an unreadable folder is rejected input.
-	activeRotations, err := c.resolveReviewRotations(repo, lc, agent, rot)
+	activeRotations, err := c.resolveReviewRotations(repo, lc, agent, rot, restored)
 	if err != nil {
 		return -1, err
 	}
@@ -500,7 +501,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 	if resumingCohort {
 		currentConfig := *lc
 		currentConfig.Signoff, currentConfig.Verify = currentSignoff, currentVerify
-		currentRotations, err = c.resolveReviewRotations(repo, &currentConfig, agent, rot)
+		currentRotations, err = c.resolveReviewRotations(repo, &currentConfig, agent, rot, restoredReviewers{})
 		if err != nil {
 			return -1, fmt.Errorf("current %w", err)
 		}

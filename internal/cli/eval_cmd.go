@@ -314,6 +314,7 @@ func (a *app) executeEvalRun(ctx context.Context, plan *eval.Plan, frozen []eval
 	}
 	// Stage every preset configuration once, so each trial materializes identical bytes into its own
 	// workspace (a fixture repository has no .agent/presets of its own).
+	presetAccounts := make(map[string][]box.ProjectAccount)
 	for _, c := range plan.Configs {
 		if err := ctx.Err(); err != nil {
 			return 1, err
@@ -325,6 +326,9 @@ func (a *app) executeEvalRun(ctx context.Context, plan *eval.Plan, frozen []eval
 		if perr != nil {
 			return 1, perr
 		}
+		// Carry only the checked selection. Staged files can never grant
+		// themselves access to another account in a fresh trial.
+		presetAccounts[c.Label] = box.ProjectAccounts(a.cfg, "preset "+c.Label, loaded.LeadTargets)
 		if _, err := eval.StagePreset(ctx, loaded.Dir, filepath.Join(plan.Suite.Dir, "presets"), c.Label); err != nil {
 			return 1, err
 		}
@@ -359,7 +363,7 @@ func (a *app) executeEvalRun(ctx context.Context, plan *eval.Plan, frozen []eval
 			presets[c.Label] = filepath.Join(inputs, "presets", c.Label)
 		}
 	}
-	runner := &trialRunner{app: a, suite: plan.Suite, workRoot: workRoot, image: image, presets: presets, profiles: captures, runBox: a.evalRunBox}
+	runner := &trialRunner{app: a, suite: plan.Suite, workRoot: workRoot, image: image, presets: presets, presetAccounts: presetAccounts, profiles: captures, runBox: a.evalRunBox}
 	for _, c := range plan.Suite.Cases {
 		if r := c.Runtime; r != nil {
 			printEvalText("Runtime: ", fmt.Sprintf("%s — %s, %s, %s", c.ID, eval.ProfileProtocol, r.ImageID, r.Platform))

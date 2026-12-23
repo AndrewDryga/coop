@@ -67,12 +67,20 @@ func (c *Control) networkPresetAllowed(name string) bool {
 }
 
 func (c *Control) validateNetworkPreset(name string) error {
-	if c.networkAccounts == nil || name == "" {
+	if name == "" || c.networkAccounts == nil && c.host.CheckPresetAccounts == nil {
 		return nil
 	}
 	p, err := preset.Load(c.repo, c.cfg.GlobalPresetsDir(), name)
 	if err != nil {
 		return err
+	}
+	if c.host.CheckPresetAccounts != nil {
+		if err := c.host.CheckPresetAccounts(c.cfg, c.repo, p); err != nil {
+			return err
+		}
+	}
+	if c.networkAccounts == nil {
+		return nil
 	}
 	for _, rung := range p.LeadTargets {
 		leads, expandErr := c.host.ExpandLadder(c.cfg, p.Lead().Provider, []agents.Target{rung})

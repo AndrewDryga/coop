@@ -261,6 +261,7 @@ func TestDetachedForkLoopResumesOnItsSavedTarget(t *testing.T) {
 func presetFork(t *testing.T, a *app, repo, name string, extra ...string) {
 	t.Helper()
 	writePresetFile(t, repo, "frontier", "lead:\n  agent: [claude:haiku@personal]\nroles:\n  critic:\n    mode: consult\n    agent: claude\n")
+	approveTestProjectAccounts(t, a.cfg, repo)
 	if out, code, err := runFork(t, a, append([]string{name, "frontier"}, extra...)...); code != 0 || err != nil {
 		t.Fatalf("coop fork %s frontier = (%d, %v)\n%s", name, code, err, out)
 	}
@@ -343,6 +344,7 @@ func TestForkLoopResumeRunsThePresetItWasMadeWith(t *testing.T) {
 	commitForkNetworkPreflightFixture(t, repo)
 	a, _ := savedTargetApp(t, repo)
 	writePresetFile(t, repo, "frontier", "lead:\n  agent: [claude:haiku@personal]\nroles:\n  critic:\n    mode: consult\n    agent: claude\n")
+	approveTestProjectAccounts(t, a.cfg, repo)
 	var ran, targets, presets []string
 	park := parkingForkPass(t, &ran)
 	a.forkLoopRun = func(spec loop.RunSpec) (int, error) {
@@ -383,6 +385,7 @@ func TestDetachedForkLoopResumesWithItsSavedPreset(t *testing.T) {
 	a := forkNetworkPreflightApp(t, repo)
 	signInCred(t, a.cfg, "claude", "personal")
 	writePresetFile(t, repo, "frontier", "lead:\n  agent: [claude:haiku@personal]\nroles:\n  critic:\n    mode: consult\n    agent: claude\n")
+	approveTestProjectAccounts(t, a.cfg, repo)
 	name := "kept"
 	t.Setenv(detachedChildEnv, "1") // its worker finds no task, so it ends by itself
 	t.Cleanup(func() {

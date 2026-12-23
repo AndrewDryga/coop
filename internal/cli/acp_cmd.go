@@ -43,8 +43,10 @@ import (
 func (a *app) acpPresetNames(repo string) (names []string, skipped []presetSkip) {
 	globalDir := a.cfg.GlobalPresetsDir()
 	for _, name := range preset.List(repo, globalDir) {
-		if _, err := preset.Load(repo, globalDir, name); err != nil {
+		if p, err := preset.Load(repo, globalDir, name); err != nil {
 			skipped = append(skipped, presetSkip{name: name, err: err})
+		} else if err := checkPresetAccounts(a.cfg, repo, p); err != nil {
+			skipped = append(skipped, presetSkip{name: name, err: err, accounts: true})
 		} else {
 			names = append(names, name)
 		}
@@ -57,9 +59,10 @@ func (a *app) acpPresetNames(repo string) (names []string, skipped []presetSkip)
 // reused by this package's own tests so they construct a control with real behavior.
 func acpHost() acpctl.Host {
 	return acpctl.Host{
-		ExpandLadder:     expandLadder,
-		AccountsFor:      accountsFor,
-		WriteModelsCache: writeModelsCacheFrom,
+		CheckPresetAccounts: checkPresetAccounts,
+		ExpandLadder:        expandLadder,
+		AccountsFor:         accountsFor,
+		WriteModelsCache:    writeModelsCacheFrom,
 	}
 }
 
@@ -1324,6 +1327,9 @@ func (a *app) acpFilteredSpawnScope(lead agents.Target, presetName string) ([]ag
 	}
 	p, err := preset.Load(repo, a.cfg.GlobalPresetsDir(), presetName)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkPresetAccounts(a.cfg, repo, p); err != nil {
 		return nil, nil, err
 	}
 	targets = append(targets, a.acpPresetNetworkTargets(p)...)

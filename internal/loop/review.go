@@ -54,6 +54,16 @@ func (c *Control) reviewLadder(repo string, rungs []string) ([]agents.Target, er
 	return targets, nil
 }
 
+// Check the exact resolved rungs both at preflight and at rotation construction.
+// A project can select a global preset even when the person did not name it.
+func (c *Control) approvedReviewLadder(repo, stage string, rungs []string) ([]agents.Target, error) {
+	targets, err := c.reviewLadder(repo, rungs)
+	if err != nil {
+		return nil, err
+	}
+	return box.ApprovedProjectLadder(c.cfg, repo, "loop "+stage, targets)
+}
+
 // CheckReviewLadders is checkReviewLadders for `coop loop`, which asks before it prepares an image.
 func CheckReviewLadders(cfg *config.Config, repo string, lc *loopcfg.Config) error {
 	return (&Control{cfg: cfg}).checkReviewLadders(repo, lc)
@@ -66,7 +76,7 @@ func (c *Control) checkReviewLadders(repo string, lc *loopcfg.Config) error {
 		name  string
 		rungs []string
 	}{{"signoff", lc.Signoff.Agent}, {"between", lc.Between.Agent}, {"verify", lc.Verify.Agent}} {
-		if _, err := c.reviewLadder(repo, stage.rungs); err != nil {
+		if _, err := c.approvedReviewLadder(repo, stage.name, stage.rungs); err != nil {
 			return fmt.Errorf("%s: %s.agent: %w", loopcfg.File, stage.name, err)
 		}
 	}
@@ -77,8 +87,16 @@ func (c *Control) checkReviewLadders(repo string, lc *loopcfg.Config) error {
 // configured provider/model/effort/account and rotates its OWN fallback rungs on a rate limit —
 // exactly like the work loop. An empty ladder falls back to def: between → signoff → the work
 // rotation, so an unconfigured stage still reviews on the work target.
-func (c *Control) reviewRotation(repo string, rungs []string, workAgent string, def *ladder.Rotation) (*ladder.Rotation, error) {
-	targets, err := c.reviewLadder(repo, rungs)
+func (c *Control) reviewRotation(repo, stage string, rungs []string, workAgent string, def *ladder.Rotation, restored bool) (*ladder.Rotation, error) {
+	var targets []agents.Target
+	var err error
+	if restored {
+		// The host saved the concrete members of a rotation, including Auto
+		// and accounts named on the command line. None is a new project pin.
+		targets, err = c.reviewLadder(repo, rungs)
+	} else {
+		targets, err = c.approvedReviewLadder(repo, stage, rungs)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -94,16 +112,20 @@ type reviewRotations struct {
 	signoff, between, verify *ladder.Rotation
 }
 
-func (c *Control) resolveReviewRotations(repo string, lc *loopcfg.Config, workAgent string, work *ladder.Rotation) (reviewRotations, error) {
-	signoff, err := c.reviewRotation(repo, lc.Signoff.Agent, workAgent, work)
+type restoredReviewers struct {
+	signoff, verify bool
+}
+
+func (c *Control) resolveReviewRotations(repo string, lc *loopcfg.Config, workAgent string, work *ladder.Rotation, restored restoredReviewers) (reviewRotations, error) {
+	signoff, err := c.reviewRotation(repo, "signoff", lc.Signoff.Agent, workAgent, work, restored.signoff)
 	if err != nil {
 		return reviewRotations{}, fmt.Errorf("signoff agent: %w", err)
 	}
-	between, err := c.reviewRotation(repo, lc.Between.Agent, workAgent, signoff)
+	between, err := c.reviewRotation(repo, "between", lc.Between.Agent, workAgent, signoff, false)
 	if err != nil {
 		return reviewRotations{}, fmt.Errorf("between agent: %w", err)
 	}
-	verify, err := c.reviewRotation(repo, lc.Verify.Agent, workAgent, signoff)
+	verify, err := c.reviewRotation(repo, "verify", lc.Verify.Agent, workAgent, signoff, restored.verify)
 	if err != nil {
 		return reviewRotations{}, fmt.Errorf("verify agent: %w", err)
 	}

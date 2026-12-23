@@ -43,9 +43,10 @@ type trialRunner struct {
 	workRoot string // per-run scratch root; each trial gets its own subdirectory
 	// presets maps a preset configuration's label to its staged copy, captured once per run so every
 	// trial materializes the same bytes.
-	presets  map[string]string
-	runBox   boxRunner
-	profiles evalProfileCaptures
+	presets        map[string]string
+	presetAccounts map[string][]box.ProjectAccount
+	runBox         boxRunner
+	profiles       evalProfileCaptures
 	// measureSize is injected by tests so the trial contract does not depend on an optional host
 	// binary. Production uses eval.MeasureSize and still reports an honest measurement gap.
 	measureSize func(context.Context, string, ...string) (eval.SizeMetrics, error)

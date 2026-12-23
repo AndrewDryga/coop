@@ -121,6 +121,7 @@
 <li class="reference-subsection"><a href="#what-the-box-receives">What the box receives</a></li>
 <li class="reference-subsection"><a href="#first-run">First run</a></li>
 <li><a href="#several-accounts-and-failover">Several accounts and failover</a></li>
+<li class="reference-subsection"><a href="#accounts-selected-by-a-project">Accounts selected by a project</a></li>
 <li class="reference-subsection"><a href="#failover">Failover</a></li>
 <li class="reference-subsection"><a href="#choose-the-default-account">Choose the default account</a></li>
 <li><a href="#picking-models">Picking models</a></li>
@@ -569,6 +570,17 @@ Grok
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Several accounts and failover code example" tabindex="0"><code class="language-bash">coop usage               # every account
 coop usage codex@work    # one account, with its history and prices
 </code></pre></div>
+<h3 id="accounts-selected-by-a-project">Accounts selected by a project</h3>
+<p>When a project preset or loop stage names an account other than your default, run
+<code>coop approve</code> or open the project access panel. You can see which setting wants to
+use which account, such as <code>loop signoff</code> and <code>codex@work</code>. Declining leaves your
+other presets and direct launches available. Reopen an editor session after approval
+to refresh its preset menu.</p>
+<p>Approval follows that setting, provider and account name in this checkout. Editing a
+model or temporarily removing and restoring the same selection keeps the approval.
+Approving a new set replaces the old one. A new fork takes an independent copy.
+Choosing an account yourself, using a global preset directly and automatic failover
+need no extra approval.</p>
 <h3 id="failover">Failover</h3>
 <p>When a loop, including a fork&#39;s loop, reaches a rate or usage limit, it switches to the next
 target and waits only when every target is at its limit. An <a href="integrations.html">editor session</a>

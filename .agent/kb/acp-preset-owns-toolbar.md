@@ -2,13 +2,19 @@
 name: acp-preset-owns-toolbar
 description: Active ACP presets own the whole lead target and refuse stale Provider/Account editor replays; the box's own wire messages are the only truth the controller may cache
 subsystem: acp
-sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go, internal/agent/antigravity.go]
-updated: 2026-12-18
+sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go, internal/agent/antigravity.go, internal/box/project_accounts.go, internal/cli/project_accounts_approve.go]
+updated: 2026-12-23
 ---
 
 ACP selection is tagged: `Preset != ""` means Provider and Account are empty. A preset's ladder
 owns provider, model, effort, and account fan-out, including cross-provider rungs; no plain
 Provider/Account override is applied in `presetRotation` or `spawnTarget`.
+
+The host checks project-selected accounts when loading a preset, including a toolbar switch,
+retry or resume. A rotating ladder drops absent, unapproved accounts before expansion. Keep
+an empty named rung out of the result because an empty account list would mean Auto. Only
+the first account matters to a single terminal run. Stored review rotation members already
+include explicit command-line choices and Auto. Preserve their origin on resume.
 
 The stale editor replay trap has two orders. If an editor replays Provider=codex and then
 Preset=frontier, entering the preset clears the plain state and the first frontier rung wins. If
@@ -62,6 +68,7 @@ provider or message type is safe only when it is plumbed through one of those �
 "routed through" the resync path is a design read, not a grep), so review is what catches a violation.
 
 ## Changelog
+- 2026-12-23 — Documented the account check shared with loop stages and terminal launches.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which also takes its model by `session/set_model`
   (`antigravityAgent.ACPSessionSettings`).
 - 2026-11-28 — verified Auto-to-current-account pinning against selector, spawn and recovery paths;

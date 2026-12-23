@@ -28,6 +28,7 @@ func TestACPSameProviderPeerUsesSelectedAccount(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "preset.yaml"), []byte("lead:\n  agent: [claude:opus@personal]\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
+				approveTestProjectAccounts(t, cfg, cfg.RepoOverride)
 			}
 			called := false
 			a := &app{cfg: cfg, acpSupervise: func(_ []string, ctrl *acpctl.Control) (int, error) {
@@ -183,6 +184,10 @@ func TestACPFilteredPresetSpawnBindsSelectedAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	lead := agents.Target{Provider: "claude", Accounts: []string{"work"}}
+	if _, _, err := (&app{cfg: cfg}).acpFilteredSpawnScope(lead, "scoped"); err == nil || !strings.Contains(err.Error(), "coop approve") {
+		t.Fatalf("unapproved account: %v", err)
+	}
+	approveTestProjectAccounts(t, cfg, cfg.RepoOverride)
 	for _, peerAccount := range []string{"", "work", "other"} {
 		a := &app{cfg: cfg}
 		if peerAccount != "" {

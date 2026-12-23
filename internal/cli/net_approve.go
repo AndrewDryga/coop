@@ -21,14 +21,14 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes [--share-folders] " +
+const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes [--share-folders] [--use-accounts] " +
 	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...] | " +
 	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no]"
 
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (
 	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
-		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag}
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag}
 	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag}
 )
 
@@ -41,7 +41,7 @@ var (
 // A review that reads box.ssh host keys after the yes takes one more: --digest
 // <digest> --host-keys reads them, and --yes saves them by their own digest.
 func (a *app) cmdApprove(args []string) (int, error) {
-	var caseExposure, asJSON, yes, no, hostKeys, shareFolders bool
+	var caseExposure, asJSON, yes, no, hostKeys, shareFolders, useAccounts bool
 	var digest, hostKeysDigest, hostFilesDigest *string
 	var ssh approveSSHFlags
 	for i := 0; i < len(args); i++ {
@@ -77,6 +77,8 @@ func (a *app) cmdApprove(args []string) (int, error) {
 		}
 		var flag *bool
 		switch arg {
+		case useAccountsFlag:
+			flag = &useAccounts
 		case shareFoldersFlag:
 			flag = &shareFolders
 		case "--case-exposure":
@@ -101,6 +103,10 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	}
 	answered := hostKeysDigest != nil || ssh.trust || len(ssh.trustChanged) != 0 || len(ssh.useAgentKey) != 0
 	switch {
+	case useAccounts && !yes:
+		return 2, ui.OptionNeedsAnother(useAccountsFlag, "--yes", "coop approve")
+	case useAccounts && digest == nil:
+		return 2, ui.OptionNeedsAnother(useAccountsFlag, "--digest", "coop approve")
 	case shareFolders && !yes:
 		return 2, ui.OptionNeedsAnother(shareFoldersFlag, "--yes", "coop approve")
 	case shareFolders && digest == nil:
@@ -161,7 +167,7 @@ func (a *app) cmdApprove(args []string) (int, error) {
 		return answerHostFiles(ctx, repo, *hostFilesDigest, yes)
 	}
 	if yes {
-		return a.approveWithDigest(ctx, repo, caseExposure, *digest, ssh, shareFolders)
+		return a.approveWithDigest(ctx, repo, caseExposure, *digest, ssh, shareFolders, useAccounts)
 	}
 	return a.approveProject(ctx, repo, caseExposure, func(prompt string) bool {
 		return confirmTerminalPrompt(ctx, prompt)
@@ -194,13 +200,14 @@ func approveAnswerFlag(hostKeysDigest *string, ssh approveSSHFlags) string {
 func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {
 	usesCode, usesErr := approveUses(ctx, os.Stderr, repo, confirm)
 	mcpCode, mcpErr := approveProjectMCP(os.Stderr, repo, a.cfg, confirm)
+	accountCode, accountErr := approveAccountRequests(ctx, os.Stderr, a.cfg, repo, confirm)
 	folderCode, folderErr := approvePrivateFolders(ctx, os.Stderr, repo, confirm)
 	filesCode, filesErr := approveHostFiles(ctx, os.Stderr, repo, confirm)
 	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
 	if err != nil || code != 0 {
-		return code, errors.Join(err, usesErr, mcpErr, folderErr, filesErr)
+		return code, errors.Join(err, usesErr, mcpErr, accountErr, folderErr, filesErr)
 	}
-	return max(usesCode, mcpCode, folderCode, filesCode), errors.Join(usesErr, mcpErr, folderErr, filesErr)
+	return max(usesCode, mcpCode, accountCode, folderCode, filesCode), errors.Join(usesErr, mcpErr, accountErr, folderErr, filesErr)
 }
 
 func (a *app) approveProjectAccess(ctx context.Context, repo string, caseExposure bool, confirm func(string) bool) (int, error) {

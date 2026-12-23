@@ -3,6 +3,7 @@ package acpctl
 import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/preset"
 )
 
 // Host is what the ACP control needs from the CLI that owns rotation policy and cannot own itself:
@@ -15,6 +16,8 @@ import (
 // do its job (there is no sensible "no rotation" default), so New wires a real Host from the caller
 // and a zero Host is a programming error, not a valid empty state.
 type Host struct {
+	// CheckPresetAccounts binds an editor selection to the same host approval as a direct launch.
+	CheckPresetAccounts func(*config.Config, string, *preset.Preset) error
 	// ExpandLadder turns a target ladder into concrete rungs against the signed-in accounts
 	// (internal/cli/rotation.go — shared with the loop's own rotation building).
 	ExpandLadder func(cfg *config.Config, defaultAgent string, rungs []agents.Target) ([]agents.Target, error)

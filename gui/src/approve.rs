@@ -220,6 +220,7 @@ const FILES_NOTE: &str = "This applies only where co:op hides files with mount p
 /// The flag of coop's file-access review.
 pub const FILES_FLAG: &str = "--case-exposure";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
+const ACCOUNTS_QUESTION: &str = "Allow these project settings to select the listed accounts?";
 const FOLDERS_QUESTION: &str = "Allow boxes to read and write the computer’s copies of these folders?";
 const MCP_QUESTION: &str = "Run these MCP servers in this project’s boxes?";
 const ALL_QUESTION: &str = "Approve all of the above for this project?";
@@ -875,6 +876,9 @@ fn next_ssh(state: &State) -> Option<(Ssh, String)> {
 /// `coop approve --digest <digest> --yes` with the answers to the questions after the yes.
 fn save_args(doc: &Value, keys: Option<&Value>, ssh: &[(Ssh, String, bool)]) -> Vec<String> {
     let mut args: Vec<String> = ["approve", "--digest", &digest(doc), "--yes"].map(String::from).to_vec();
+    if doc["project_accounts"].is_object() {
+        args.push("--use-accounts".into());
+    }
     if doc["private_folders"].is_object() {
         args.push("--share-folders".into());
     }
@@ -995,6 +999,9 @@ fn asked(doc: &Value) -> Vec<&'static str> {
     }
     if has("mcp") {
         parts.push(MCP_QUESTION);
+    }
+    if has("project_accounts") {
+        parts.push(ACCOUNTS_QUESTION);
     }
     if has("private_folders") {
         parts.push(FOLDERS_QUESTION);
@@ -1353,6 +1360,17 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         });
     }
     parts.push(Part { title: "MCP servers".into(), legend: "mcp:".into(), rows });
+    if let Some(accounts) = doc.get("project_accounts") {
+        let rows = list(accounts, "requests")
+            .iter()
+            .map(|pin| Row {
+                mark: ' ',
+                depth: 0,
+                text: format!("{}  {}@{}", s(pin, "source"), s(pin, "provider"), s(pin, "account")),
+            })
+            .collect();
+        parts.push(Part { title: "Project accounts".into(), legend: "Presets and loop stages".into(), rows });
+    }
     if let Some(folders) = doc.get("private_folders") {
         let mut rows = vec![Row { mark: ' ', depth: 0, text: "Boxes can read and change shared folders on this computer.".into() }];
         rows.extend(list(folders, "display").iter().filter_map(Value::as_str).map(|s| Row { mark: ' ', depth: 0, text: s.to_string() }));
@@ -1645,6 +1663,18 @@ mod tests {
         // A review with neither has neither part.
         let plain = parts_of_plain();
         assert!(!plain.iter().any(|p| p.title == "Why approval is needed" || p.title == "Service definitions"));
+    }
+
+    #[test]
+    fn project_accounts_show_each_selection_before_answering() {
+        let doc = json!({"version":2,"project":"/p","pending":true,"digest":"d1",
+            "project_accounts":{"requests":[{"source":"loop signoff","provider":"codex","account":"work"},
+                {"source":"preset team","provider":"claude","account":"review"}]}});
+        assert_eq!(asked(&doc), [ACCOUNTS_QUESTION]);
+        let sections = parts(&doc, None);
+        let group = sections.iter().find(|p| p.title == "Project accounts").unwrap();
+        assert_eq!(group.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["loop signoff  codex@work", "preset team  claude@review"]);
+        assert_eq!(save_args(&doc, None, &[]), ["approve", "--digest", "d1", "--yes", "--use-accounts"]);
     }
 
     #[test]

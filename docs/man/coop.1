@@ -2055,7 +2055,7 @@ coop approve: review and approve this project's requested access
 
 Usage: coop approve [--case-exposure] [--json]
        coop approve [--case-exposure] --digest <digest> --host-keys
-       coop approve [--case-exposure] --digest <digest> --yes [--share-folders]
+       coop approve [--case-exposure] --digest <digest> --yes [--share-folders] [--use-accounts]
            [--use-agent-key <host:port>]... [--host-keys-digest <digest>
            [--trust-host-keys] [--trust-changed-key <host:port>]...]
        coop approve --host-files-digest <digest> --yes
@@ -2097,6 +2097,8 @@ OPTIONS
   --json              print the review and its digest as JSON; saves nothing
   --digest <digest>   with --yes, save the review only if it has this digest
   --yes               answer yes without a terminal; needs --digest
+  --use-accounts      with --digest and --yes, approve the accounts
+                      selected by project presets and loop settings
   --share-folders     with --digest and --yes, accept the private folder
                       changes shown in the review
   --host-keys         with --digest, print the box.ssh host keys the review
@@ -2110,6 +2112,8 @@ OPTIONS
 
   A program answers with --json, then --digest <digest> --yes. If the review
   changed in between, or nothing is pending, --yes saves nothing and exits 1.
+  When project_accounts is present, show the requested settings and
+  accounts and include --use-accounts with --yes to approve.
   When private_folders is present, show which folders will be shared and
   which will stay private. Include --share-folders with --yes to approve.
   When the review reads box.ssh host keys after the yes, the program runs

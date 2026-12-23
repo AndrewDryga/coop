@@ -1244,6 +1244,7 @@ coop approve --digest <digest> --yes    # save that review
 | `secret_scope` | notes for display explaining the methods, paths, hosts and query strings covered by the remaining secret requests. The request lines in `approve` determine access |
 | `file_access` | with `--case-exposure`, the paths a yes approves, exactly as saved |
 | `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
+| `project_accounts` | account selections to review in `requests`, each with a `source` (preset or loop stage), `provider` and `account`. The `scope` binds this set to the previous approval |
 | `private_folders` | the folders currently covered (`previous`), the new list (`requested`), the computer’s folders that become visible (`share`) and the lines to show (`display`) |
 | `uses` | the project's `uses:` dependencies a yes approves, when they changed since your last approval: each with its `name`, `repo`, `location` (its checkout, or with `remote` the dev server `coop uses set` named; absent when an optional one isn't on this computer), `location_display`, `start`, `in_loops` and the `ports` the box may reach, each as `host_port` and the producer's `port` |
 | `mcp` | the project's `mcp:` servers a yes approves, when they changed since your last approval: `servers`, each with its `name`, `command`, `args`, `env`, `command_line` and `env_display` as the terminal prints them, and `skipped` (`shared` or `agent`) when one of your own servers has the name and runs instead; `replaces_agent_servers` when you have no shared MCP servers, so these replace each agent's own in the project's boxes |
@@ -1259,9 +1260,13 @@ coop approve --digest <digest> --yes    # save that review
 
 `coop approve --digest <digest> --yes` saves the review only if its digest is still `<digest>`. If
 nothing is pending any more, or the project's request, the saved approval, the file access, the
-dependencies, private folders or MCP servers changed since, it saves nothing and exits `1`. One yes saves every
+dependencies, project accounts, private folders or MCP servers changed since, it saves nothing and exits `1`. One yes saves every
 part of the review. A terminal asks about each part on its own. Run `coop approve --json` again to see the new
 review. Pass `--case-exposure` to both commands or to neither.
+
+When `project_accounts` is present, show each source and its `provider@account`. Include
+`--use-accounts` with `--digest <digest> --yes` only after the person approves those selections.
+Leaving it out keeps the whole review pending.
 
 When `private_folders` is present, show its `display` lines and explain that boxes can read and
 write the shared folders on this computer. Include `--share-folders` with `--digest <digest> --yes`.

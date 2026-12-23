@@ -559,7 +559,11 @@ func (a *app) resolveWorkAgent(rungs []string) (agent string, p *preset.Preset, 
 	}
 	for _, r := range rs {
 		if r.Preset != "" {
-			pr, perr := a.loadRunPreset(loopCommand, r.Preset)
+			repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+			if err != nil {
+				return "", nil, nil, err
+			}
+			pr, perr := a.readRunPreset(repo, loopCommand, r.Preset)
 			if perr != nil {
 				// The name comes from .agent/loop.yaml, not the command line, so the refusal says so.
 				cause := perr.Error()
@@ -583,6 +587,21 @@ func (a *app) resolveWorkAgent(rungs []string) (agent string, p *preset.Preset, 
 			agent = r.Target.Provider
 		}
 		targets = append(targets, *r.Target)
+	}
+	if pins := box.ProjectAccounts(a.cfg, "loop work", targets); len(pins) > 0 {
+		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		targets, err = box.ApprovedProjectLadder(a.cfg, repo, "loop work", targets)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		agent = targets[0].Provider
+		if p != nil {
+			// Keep the first preset's roles, but seed from the checked lead.
+			p.LeadTargets = targets
+		}
 	}
 	return agent, p, targets, nil
 }

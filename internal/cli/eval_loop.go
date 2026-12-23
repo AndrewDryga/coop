@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/eval"
 	"github.com/AndrewDryga/coop/internal/loop"
@@ -90,7 +91,14 @@ var loopExecutable = os.Executable
 
 // runLoopTrial runs one bounded `coop loop` against an already-materialized scenario and reports
 // whether grading should proceed. It returns the loop's own output for the record.
-func (r *trialRunner) runLoopTrial(ctx context.Context, t eval.Trial, workspace string) (attemptOutcome, error) {
+func (r *trialRunner) runLoopTrial(ctx context.Context, t eval.Trial, workspace string) (outcome attemptOutcome, err error) {
+	if pins := r.presetAccounts[t.Config.Label]; len(pins) > 0 && t.Config.Kind == eval.ConfigPreset {
+		retire, err := box.TrialProjectAccounts(r.app.cfg, workspace, pins)
+		if err != nil {
+			return attemptOutcome{}, err
+		}
+		defer func() { err = errors.Join(err, retire()) }()
+	}
 	self, err := loopExecutable()
 	if err != nil {
 		return attemptOutcome{}, fmt.Errorf("locate this coop binary: %w", err)

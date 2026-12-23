@@ -712,6 +712,29 @@ func TestUnknownReviewAgentStopsTheRunBeforeAnyBox(t *testing.T) {
 	}
 }
 
+func approveReviewAccounts(t *testing.T, c *Control, repo string, lc *loopcfg.Config) {
+	t.Helper()
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	if c.cfg == nil {
+		c.cfg = &config.Config{ConfigDir: t.TempDir()}
+	}
+	var pins []box.ProjectAccount
+	for stage, rungs := range map[string][]string{"signoff": lc.Signoff.Agent, "verify": lc.Verify.Agent, "between": lc.Between.Agent} {
+		targets, err := c.reviewLadder(repo, rungs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins = append(pins, box.ProjectAccounts(c.cfg, "loop "+stage, targets)...)
+	}
+	r, err := box.ReviewProjectAccounts(c.cfg, repo, pins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReviewRotationsShareOnlyInheritedCooldowns(t *testing.T) {
 	c := &Control{host: Host{BuildRotation: func(_ string, rungs []agents.Target) (*ladder.Rotation, error) {
 		return ladder.NewRotation(rungs), nil
@@ -723,7 +746,9 @@ func TestReviewRotationsShareOnlyInheritedCooldowns(t *testing.T) {
 		if explicit {
 			lc.Signoff.Agent = []string{"claude@review", "claude@spare"}
 		}
-		rotations, err := c.resolveReviewRotations(t.TempDir(), lc, "claude", work)
+		repo := t.TempDir()
+		approveReviewAccounts(t, c, repo, lc)
+		rotations, err := c.resolveReviewRotations(repo, lc, "claude", work, restoredReviewers{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -761,7 +786,9 @@ func TestReviewRotationsPreserveStageErrorOrder(t *testing.T) {
 				Between: loopcfg.Between{Agent: []string{"claude@between"}},
 				Verify:  loopcfg.Verify{Agent: []string{"claude@verify"}},
 			}
-			_, err := c.resolveReviewRotations(t.TempDir(), lc, "claude", rts("work"))
+			repo := t.TempDir()
+			approveReviewAccounts(t, c, repo, lc)
+			_, err := c.resolveReviewRotations(repo, lc, "claude", rts("work"), restoredReviewers{})
 			if !errors.Is(err, refusal) || !strings.HasPrefix(err.Error(), stage+" agent: ") || calls != index+1 {
 				t.Fatalf("calls=%d error=%v, want first %s refusal", calls, err, stage)
 			}
@@ -798,6 +825,11 @@ func TestReviewStageRotationRefusals(t *testing.T) {
 				return ladder.NewRotation(rungs), nil
 			}}
 			c := New(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}, runtime.Runtime{Name: "true"}, "test", host)
+			lc, err := loopcfg.Load(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approveReviewAccounts(t, c, repo, lc)
 			c.boxRun = func(box.RunSpec) (int, error) {
 				t.Error("a box launched")
 				return 0, nil

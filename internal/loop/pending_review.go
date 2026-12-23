@@ -183,11 +183,13 @@ func pendingReopenedInRound(cohort tasks.PendingReviewCohort, round int) []strin
 	return slices.Compact(ids)
 }
 
-func applyStoredReviewPlan(lc *loopcfg.Config, plan tasks.PendingReviewPlan) {
+func applyStoredReviewPlan(lc *loopcfg.Config, plan tasks.PendingReviewPlan) restoredReviewers {
+	var restored restoredReviewers
 	// A restart may deliberately replace an unavailable or unwanted reviewer. Keep
 	// the original acceptance contract, but honor explicitly configured models.
 	if len(lc.Signoff.Agent) == 0 {
 		lc.Signoff.Agent = slices.Clone(plan.Signoff.Targets)
+		restored.signoff = true
 	}
 	lc.Signoff.Prompt = plan.Signoff.Prompt
 	lc.Signoff.Writes = loopcfg.ReviewWrites(plan.Signoff.Writes)
@@ -196,9 +198,11 @@ func applyStoredReviewPlan(lc *loopcfg.Config, plan tasks.PendingReviewPlan) {
 	lc.Verify.Enabled = plan.VerifyEnabled
 	if len(lc.Verify.Agent) == 0 {
 		lc.Verify.Agent = slices.Clone(plan.Verify.Targets)
+		restored.verify = true
 	}
 	lc.Verify.Prompt = plan.Verify.Prompt
 	lc.Verify.Writes = loopcfg.ReviewWrites(plan.Verify.Writes)
+	return restored
 }
 
 func pendingReviewPlanForRun(repo string, hosts []string, baseHead, configDigest, continueCommand string, lc *loopcfg.Config, signoffRot, verifyRot *ladder.Rotation, mcpDisabled bool) (tasks.PendingReviewPlan, error) {

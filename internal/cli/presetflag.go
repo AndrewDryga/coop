@@ -31,6 +31,19 @@ func (a *app) loadRunPreset(command, name string) (*preset.Preset, error) {
 	if err != nil {
 		return nil, ui.CommandFailed("Could not find the project", err.Error()) // a run that cannot start: exit 1
 	}
+	p, err := a.readRunPreset(repo, command, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPresetAccounts(a.cfg, repo, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// A loop's work ladder may span multiple presets. Apply its account checks
+// once the complete ladder is available, just as for review stages.
+func (a *app) readRunPreset(repo, command, name string) (*preset.Preset, error) {
 	p, err := preset.Load(repo, a.cfg.GlobalPresetsDir(), name)
 	if errors.Is(err, preset.ErrNotFound) {
 		return nil, unknownWhoErr(command, name)
@@ -73,6 +86,16 @@ func (a *app) presetNamed(word string) (p *preset.Preset, ok bool, err error) {
 	p, err = preset.Load(repo, globalDir, word)
 	if err != nil {
 		return nil, true, presetLoadErr(repo, word, err)
+	}
+	// A terminal run uses only the first account, with no rotation. Never
+	// substitute a fallback or require approval for unused rungs.
+	if first := p.Lead(); first.Account() != "" {
+		single := *p
+		first.Accounts = []string{first.Account()}
+		single.LeadTargets = []agents.Target{first}
+		if err := checkPresetAccounts(a.cfg, repo, &single); err != nil {
+			return nil, true, err
+		}
 	}
 	return p, true, nil
 }

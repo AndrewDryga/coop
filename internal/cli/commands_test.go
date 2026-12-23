@@ -1002,6 +1002,7 @@ roles:
 	signInCred(t, cfg, "claude", "default")
 	signInCred(t, cfg, "codex", "work")
 
+	approveTestProjectAccounts(t, cfg, repo)
 	called := false
 	a := &app{cfg: cfg, acpSupervise: func(_ []string, ctrl *acpctl.Control) (int, error) {
 		called = true

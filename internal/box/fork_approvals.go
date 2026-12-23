@@ -75,6 +75,14 @@ func SnapshotForkApprovals(ctx context.Context, cfg *config.Config, parent, fork
 			err = errors.Join(err, retireForkUses(fork))
 		}
 	}()
+	if err := snapshotProjectAccounts(parent, fork); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, retireProjectAccounts(fork))
+		}
+	}()
 	if err := snapshotPrivateFolders(parent, fork); err != nil {
 		return err
 	}
@@ -127,6 +135,9 @@ func RetireForkApprovals(ctx context.Context, parent, fork string, exposedRoots 
 	}
 	defer unlock()
 	if err := retireForkServiceApprovals(fork, serviceRoot); err != nil {
+		return err
+	}
+	if err := retireProjectAccounts(fork); err != nil {
 		return err
 	}
 	if err := retireHiddenFiles(fork); err != nil {

@@ -202,6 +202,9 @@ func (a *app) acpNetworkScope(ctx context.Context, repo string, initial agents.T
 				if err != nil {
 					return nil, err
 				}
+				if err := checkPresetAccounts(a.cfg, repo, p); err != nil {
+					return nil, err
+				}
 				scope = append(scope, a.acpPresetNetworkTargets(p)...)
 			}
 		} else {
@@ -215,6 +218,9 @@ func (a *app) acpNetworkScope(ctx context.Context, repo string, initial agents.T
 	for _, name := range names {
 		p, err := preset.Load(repo, a.cfg.GlobalPresetsDir(), name)
 		if err != nil {
+			continue
+		}
+		if checkPresetAccounts(a.cfg, repo, p) != nil {
 			continue
 		}
 		targets := a.acpPresetNetworkTargets(p)

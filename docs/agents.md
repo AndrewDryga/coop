@@ -326,6 +326,20 @@ coop usage               # every account
 coop usage codex@work    # one account, with its history and prices
 ```
 
+### Accounts selected by a project
+
+When a project preset or loop stage names an account other than your default, run
+`coop approve` or open the project access panel. You can see which setting wants to
+use which account, such as `loop signoff` and `codex@work`. Declining leaves your
+other presets and direct launches available. Reopen an editor session after approval
+to refresh its preset menu.
+
+Approval follows that setting, provider and account name in this checkout. Editing a
+model or temporarily removing and restoring the same selection keeps the approval.
+Approving a new set replaces the old one. A new fork takes an independent copy.
+Choosing an account yourself, using a global preset directly and automatic failover
+need no extra approval.
+
 ### Failover
 
 When a loop, including a fork's loop, reaches a rate or usage limit, it switches to the next
