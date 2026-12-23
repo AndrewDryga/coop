@@ -330,10 +330,17 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<String
     };
     let mut all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
     PULL_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
-    // A rebase that stopped on a conflict is undone when `run` goes, so the checkout is never left
-    // halfway: the branch's row on Review then offers the project's agent to resolve it.
-    if run.unfinished() {
-        all.push_str(&format!("\n{REBASE_UNDONE}: the branch and the files are as they were. Changes you had staged may be unstaged.\n"));
+    // A rebase that stopped on a conflict is undone, so the checkout is never left halfway: the
+    // branch's row on Review then offers the project's agent to resolve it.
+    if let Some(undone) = run.undo() {
+        use crate::git::Undone;
+        let how = match undone {
+            Undone::Whole => "The rebase stopped and was undone: the branch and the files are as they were.",
+            Undone::Unstaged => "The rebase stopped and was undone: the branch and the files are as they were. Changes you had staged may be unstaged.",
+            Undone::Stashed => "The rebase stopped and was undone. Your uncommitted changes did not go back on. They are the newest entry in git stash list.",
+            Undone::Unfinished => "The rebase stopped and Git could not undo it. Run git status in the checkout to see where it stands.",
+        };
+        all.push_str(&format!("\n{how}\n"));
     }
     let why = match status {
         Some(status) if status.success() => {
@@ -8265,6 +8272,37 @@ mod tests {
         assert_ne!(seen(), before);
     }
 
+    /// `rebase.backend=apply` keeps the changes it set aside in another folder.
+    #[test]
+    fn an_undone_update_stages_again_with_the_apply_backend() {
+        let (dir, git) = scratch_repo("applystash");
+        crate::git::tests::person_over_ssh("applystash", "[rebase]\n\tbackend = apply\n");
+        git(&["init", "-q", "--bare", "origin.git"]);
+        git(&["clone", "-q", "origin.git", "work"]);
+        git(&["clone", "-q", "origin.git", "other"]);
+        let (w, o) = (dir.join("work"), dir.join("other"));
+        std::fs::write(w.join("a.txt"), "one\n").unwrap();
+        std::fs::write(w.join("b.txt"), "one\n").unwrap();
+        git(&["-C", "work", "add", "."]);
+        git(&["-C", "work", "commit", "-q", "-m", "First"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "HEAD:main"]);
+        git(&["-C", "other", "pull", "-q", "origin", "main"]);
+        std::fs::write(o.join("a.txt"), "theirs\n").unwrap();
+        git(&["-C", "other", "commit", "-q", "-am", "Second"]);
+        git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
+        std::fs::write(w.join("a.txt"), "ours\n").unwrap();
+        git(&["-C", "work", "commit", "-q", "-am", "Ours"]);
+        std::fs::write(w.join("b.txt"), "staged\n").unwrap();
+        git(&["-C", "work", "add", "b.txt"]);
+        std::fs::write(w.join("b.txt"), "edited\n").unwrap();
+        let (_, all) = pull_rebase(&w.to_string_lossy()).unwrap_err();
+        assert!(all.contains(REBASE_UNDONE) && !all.contains("may be unstaged"), "{all}");
+        assert_eq!(git(&["-C", "work", "status", "--porcelain"]), "MM b.txt");
+        assert_eq!(git(&["-C", "work", "show", ":b.txt"]), "staged");
+        assert_eq!(std::fs::read_to_string(w.join("b.txt")).unwrap(), "edited\n");
+        assert!(!w.join(".git/index.lock").exists());
+    }
+
     /// Update from the remote keeps uncommitted changes in every case: after a rebase, after a
     /// rebase that stopped and was undone, when they no longer apply, and when git refuses to start.
     #[test]
@@ -8304,14 +8342,24 @@ mod tests {
 
         // B: a local commit conflicts with the remote. The rebase is undone and the edit is back.
         theirs("a.txt", "three\n", "Third");
+        // What was staged is staged again: b.txt in the version before its last edit, a new file and
+        // a removal.
         std::fs::write(w.join("a.txt"), "ours\n").unwrap();
         git(&["-C", "work", "commit", "-q", "-m", "Ours", "a.txt"]);
         let before = git(&["-C", "work", "rev-parse", "HEAD"]);
+        std::fs::write(w.join("b.txt"), "staged\n").unwrap();
+        std::fs::write(w.join("new.txt"), "new\n").unwrap();
+        git(&["-C", "work", "add", "b.txt", "new.txt"]);
+        git(&["-C", "work", "rm", "-q", "c.txt"]);
+        std::fs::write(w.join("b.txt"), "edited\n").unwrap();
+        let staged = git(&["-C", "work", "write-tree"]);
         let (_, all) = pull_rebase(&work).unwrap_err();
         assert!(all.contains(REBASE_UNDONE), "{all}");
         assert_eq!(git(&["-C", "work", "rev-parse", "HEAD"]), before);
         assert_eq!(std::fs::read_to_string(w.join("b.txt")).unwrap(), "edited\n");
-        assert_eq!(git(&["-C", "work", "status", "--porcelain"]), "M b.txt");
+        assert_eq!(git(&["-C", "work", "write-tree"]), staged);
+        assert_eq!(git(&["-C", "work", "show", ":b.txt"]), "staged");
+        assert_eq!(git(&["-C", "work", "status", "--porcelain"]), "MM b.txt\nD  c.txt\nA  new.txt");
         assert_eq!(git(&["-C", "work", "stash", "list"]), "");
         assert!(left());
         git(&["-C", "work", "reset", "-q", "--hard", "HEAD~1"]);

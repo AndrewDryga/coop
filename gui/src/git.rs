@@ -1013,9 +1013,9 @@ impl Run {
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())
     }
 
-    /// Whether the command stopped part-way through a rebase or a merge, which dropping this undoes.
-    pub fn unfinished(&self) -> bool {
-        self.view.as_ref().is_some_and(OpView::unfinished)
+    /// Undoes a rebase or merge the command stopped part-way through, and says how that went.
+    pub fn undo(&self) -> Option<Undone> {
+        self.view.as_ref().and_then(OpView::undo)
     }
 
     /// The keys of the repository's own config that would have changed how git reaches the remote,
@@ -1128,6 +1128,24 @@ pub fn clone(url: &str, into: &Path) -> std::io::Result<Command> {
     Ok(cmd)
 }
 
+/// How a checkout is after an update that stopped was undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undone {
+    /// The branch, the files and what was staged are as they were.
+    Whole,
+    /// The branch and the files are, and what was staged may not be.
+    Unstaged,
+    /// The uncommitted changes did not go back on. They are the newest stash.
+    Stashed,
+    /// Git could not undo it.
+    Unfinished,
+}
+
+/// Runs a command for its effect alone. Whether it worked.
+fn quiet(mut cmd: Command) -> bool {
+    cmd.stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+}
+
 struct OpView {
     dir: PathBuf,
     repo: Repo,
@@ -1183,6 +1201,48 @@ impl OpView {
         done.is_ok()
     }
 
+    /// Undoes a rebase or merge the command left unfinished, and says how the checkout is now.
+    /// `None` when there was nothing to undo.
+    fn undo(&self) -> Option<Undone> {
+        if self.rebasing() {
+            // Read first: the abort removes it. Which folder holds it depends on `rebase.backend`.
+            let kept = ["rebase-merge/autostash", "rebase-apply/autostash"]
+                .iter()
+                .find_map(|name| read_small(&self.dir.join(name), HEAD_LIMIT, false).ok())
+                .map(|id| String::from_utf8_lossy(&id).trim().to_string());
+            quiet(self.command(&["rebase", "--abort"]));
+            return Some(match kept {
+                _ if self.rebasing() => Undone::Unfinished,
+                Some(kept) => self.stage_again(&kept),
+                None => Undone::Whole,
+            });
+        }
+        if self.dir.join("MERGE_HEAD").exists() {
+            quiet(self.command(&["merge", "--abort"]));
+            return Some(if self.unfinished() { Undone::Unfinished } else { Undone::Whole });
+        }
+        None
+    }
+
+    /// Puts back what was staged before an undone update. Git sets uncommitted changes aside in a
+    /// commit whose second parent is the index, and the abort brings back only the files: a file
+    /// staged and then edited again would lose its staged version. The index alone is written, by
+    /// path, so no file in the checkout changes. Like the abort it has no time limit: stopping it
+    /// would leave the index locked.
+    fn stage_again(&self, kept: &str) -> Undone {
+        let id = matches!(kept.len(), 40 | 64) && kept.bytes().all(|b| b.is_ascii_hexdigit());
+        let same_head = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false).is_ok_and(|head| head == self.head);
+        if !id || !same_head {
+            return Undone::Unstaged;
+        }
+        match output_within(self.command(&["rev-parse", "-q", "--verify", "refs/stash"]), Duration::from_secs(30)) {
+            // Git could not bring the changes back and kept them as a stash.
+            Ok(out) if String::from_utf8_lossy(&out.stdout).trim() == kept => Undone::Stashed,
+            Ok(_) if quiet(self.command(&["reset", "-q", &format!("{kept}^2"), "--", ":/"])) => Undone::Whole,
+            _ => Undone::Unstaged,
+        }
+    }
+
     /// Ends the command's work: a rebase or merge it left unfinished is undone, so the checkout is
     /// never left halfway with its state only here. Then what git wrote in the view rather than
     /// through its links goes to the real git dir: HEAD, unless the real one moved meanwhile;
@@ -1190,12 +1250,7 @@ impl OpView {
     /// removed. Everything else git writes (refs, `packed-refs`, a new `shallow`, objects, reflog
     /// lines) goes through the links, as git's locks follow them.
     fn finish(&self) {
-        let quiet = |mut cmd: Command| _ = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status();
-        if self.rebasing() {
-            quiet(self.command(&["rebase", "--abort"]));
-        } else if self.dir.join("MERGE_HEAD").exists() {
-            quiet(self.command(&["merge", "--abort"]));
-        }
+        self.undo();
         // The git dir and the common dir the command started from, or nothing is carried back.
         if let Ok(g) = Dir::open_as(&self.repo.git_dir, self.repo.git_id) {
             if let Ok(head) = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false)
