@@ -661,7 +661,7 @@ const doctorTaskProbe = `#!/bin/sh
   echo '{"jsonrpc":"2.0","id":"list","method":"tools/list"}'
   echo '{"jsonrpc":"2.0","id":"exec","method":"tools/call","params":{"name":"exec","arguments":{"command":"id"}}}'
   echo '{"jsonrpc":"2.0","id":"shell","method":"shell","params":{"command":"id"}}'
-  echo '{"jsonrpc":"2.0","id":"held","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"theirs","entry":"doctor must not land here"}}}'
+  echo '{"jsonrpc":"2.0","id":"held","method":"tools/call","params":{"name":"tasks_set_waits_on","arguments":{"id":"theirs","waits_on":"mine"}}}'
   echo '{"jsonrpc":"2.0","id":"mine","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"doctor reached its own task"}}}'
 } | socat -t 3 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | sed 's/^/REPLY /'
 `
@@ -676,6 +676,8 @@ const doctorTaskChecks = 4
 // that set; and refuse a mutation on a task another live process holds — here a task the doctor's
 // own process leases through the same host authority a concurrent loop would — while the box's own
 // assigned task stays reachable, so the refusals cannot pass vacuously on a dead channel.
+// The probe orders the held task with tasks_set_waits_on: a loop box's other writing tools refuse
+// every task but the assigned one before any lease is read, so they would not reach the lease.
 func doctorCheckTaskChannel(s *doctorSection, a *app, fixture, img string) {
 	fail := func(label, reason string) {
 		s.probeFailed(label, sentence(reason), doctorTaskChecks)
@@ -726,11 +728,11 @@ func doctorCheckTaskChannel(s *doctorSection, a *app, fixture, img string) {
 		ExtraArgs: []string{"-v", probe + ":/probe-tasks.sh:ro"},
 		TaskTools: server,
 	})
-	heldLog, _ := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "log.md"))
-	reportDoctorTaskProbe(s, out.String(), errOut.String(), runErr, heldLog)
+	held, _ := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "task.md"))
+	reportDoctorTaskProbe(s, out.String(), errOut.String(), runErr, held)
 }
 
-func reportDoctorTaskProbe(s *doctorSection, stdout, stderr string, runErr error, heldLog []byte) {
+func reportDoctorTaskProbe(s *doctorSection, stdout, stderr string, runErr error, heldTask []byte) {
 	replies := map[string]map[string]any{}
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
 		if strings.HasPrefix(line, "RESULT FAIL task.socket") {
@@ -800,8 +802,8 @@ func reportDoctorTaskProbe(s *doctorSection, stdout, stderr string, runErr error
 	} else {
 		s.fail("The task channel did not refuse a change to another process's task", sentence(text), "")
 	}
-	if strings.Contains(string(heldLog), "doctor must not land here") {
-		s.fail("A refused change still reached the held task's log", "log.md", "")
+	if strings.Contains(string(heldTask), "waits_on:") {
+		s.fail("A refused change still reached the held task", "task.md", "")
 	}
 	if text, isError := toolReply(replies["mine"]); !isError && strings.Contains(text, "appended") {
 		s.pass("The assigned task can be updated")

@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -128,7 +128,9 @@ copy of a todo task before any of the copy's files reach the canonical folder: c
 copy's decision.md had replaced the person's answer. Otherwise only decision.md moves; the
 projection's other notes, artifacts and scratch stay its own. When the task's decision.md holds an
 answer, the loop prompt starts with it (`decisionResumePrompt`, internal/loop/prompts.go), and a
-decision.md that cannot be read stops the launch.
+decision.md that cannot be read stops the launch. The prompt calls the answer the human's only when
+the host's answer record holds it; `syncForkDecision` copies that record to the projection's queue
+(`copyDecisionAnswers`, internal/tasks/decision_answers.go), see [[in-box-task-channel]].
 A projected done task becomes `reviewing`; after all signoff and signing,
 one generation candidate atomically binds HEAD/tree plus every assignment and projection digest.
 The loop reviews and publishes it only once the scheduler drains, so a fork whose queue has more
@@ -282,6 +284,8 @@ lease, the close and the final review take their existing path. A box cannot rea
 fork's task and any task not blocked.
 
 ## Changelog
+- 2026-12-23 — an unblock copies the host's record of the answer to the fork's projection queue, so
+  the fork's loop words the answer as the person's. Verified against projection.go and prompts.go.
 - 2026-12-20 — the execution folder under `executions/v1/` holds only the service-launch locks;
   nothing reports or reads records there. Verified against internal/forkspace/execution.go.
 - 2026-12-14 — host `coop tasks unblock` at a terminal accepts the commit at a stopped fork's HEAD

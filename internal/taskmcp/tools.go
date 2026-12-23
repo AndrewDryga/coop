@@ -568,6 +568,18 @@ func (s *Server) underLease(loc located, verb string, mutate func() error) *tool
 	return nil
 }
 
+// assignedOnlyRefusal keeps a loop iteration's box to the task the loop assigned it: there the
+// tools that write a task's files or move it (update_state, append_log, set_subtasks, complete,
+// block) refuse every other task, held or not. Without it a worker could close or park a task it
+// was never given, with the host's own receipt and no commit. An interactive session has no
+// assignment and claims what it works, and a server with neither is unchanged.
+func (s *Server) assignedOnlyRefusal(loc located, verb string) *toolResult {
+	if s.authority.Assigned == "" || loc.item.ID == s.authority.Assigned {
+		return nil
+	}
+	return refusal(fmt.Sprintf("%s %s refused: this run is assigned %s and changes only that task", verb, loc.item.ID, s.authority.Assigned))
+}
+
 // boxActor is whose claims count as this box's own: the interactive session's, or nobody's in a
 // loop box, which works its assignment under the iteration's lease and owns no claim.
 func (s *Server) boxActor() tasks.ClaimActor {
@@ -775,6 +787,9 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 	if r != nil {
 		return r
 	}
+	if r := s.assignedOnlyRefusal(loc, "update state of"); r != nil {
+		return r
+	}
 	if r := s.underLease(loc, "update state of", func() error {
 		fields, err := tasks.ReadTaskState(loc.item.Dir)
 		if err != nil {
@@ -827,6 +842,9 @@ func (s *Server) appendLog(_ context.Context, args json.RawMessage) *toolResult 
 	}
 	loc, r := s.locate(in.ID)
 	if r != nil {
+		return r
+	}
+	if r := s.assignedOnlyRefusal(loc, "append to log of"); r != nil {
 		return r
 	}
 	if r := s.underLease(loc, "append to log of", func() error {
@@ -888,6 +906,9 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 	}
 	loc, r := s.locate(in.ID)
 	if r != nil {
+		return r
+	}
+	if r := s.assignedOnlyRefusal(loc, "complete"); r != nil {
 		return r
 	}
 	if loc.item.State == tasks.StateDone {
@@ -1018,6 +1039,9 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 	}
 	loc, r := s.locate(in.ID)
 	if r != nil {
+		return r
+	}
+	if r := s.assignedOnlyRefusal(loc, "block"); r != nil {
 		return r
 	}
 	if loc.item.State == tasks.StateDone {
@@ -1332,6 +1356,9 @@ func (s *Server) setSubtasks(_ context.Context, args json.RawMessage) *toolResul
 	}
 	loc, r := s.locate(in.ID)
 	if r != nil {
+		return r
+	}
+	if r := s.assignedOnlyRefusal(loc, "rewrite subtasks of"); r != nil {
 		return r
 	}
 	if r := s.underLease(loc, "rewrite subtasks of", func() error {

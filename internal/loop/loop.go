@@ -1146,7 +1146,7 @@ reviewAgain:
 				)
 			}
 			work := LoopWorkPrompt(repo, assigned.Root, assigned.Item.ID, agent, peers, c.preset, lease.Reopen != nil)
-			decision, decisionErr := decisionResumePrompt(assigned.Item.Dir)
+			decision, decisionErr := decisionResumePrompt(assigned.Root, assigned.Item.ID, assigned.Item.Dir)
 			if decisionErr != nil {
 				return 1, errors.Join(fmt.Errorf("read task %s resolution: %w", assigned.Item.ID, decisionErr), lease.Release())
 			}
@@ -2910,7 +2910,12 @@ func stallNotice(stop error, active string) (headline, cause string) {
 // there is anything to do.
 type preflightResult struct {
 	unblocked []string
-	released  []string
+	// fileOnly is the unblocked tasks with an answer only decision.md holds: nobody gave it
+	// through coop tasks unblock, so a person or a box wrote it into the file.
+	fileOnly map[string]bool
+	// unreadable is the unblocked tasks whose host record of answers could not be used.
+	unreadable map[string]bool
+	released   []string
 }
 
 func builtinPreflight(hosts []string) (preflightResult, error) {
@@ -2920,6 +2925,24 @@ func builtinPreflight(hosts []string) (preflightResult, error) {
 		return result, err
 	}
 	result.unblocked = ids
+	for _, id := range ids {
+		fileOnly, unreadable, err := tasks.AnswersOnlyInFile(hosts, id)
+		if err != nil {
+			return result, err
+		}
+		if unreadable {
+			if result.unreadable == nil {
+				result.unreadable = map[string]bool{}
+			}
+			result.unreadable[id] = true
+		}
+		if fileOnly {
+			if result.fileOnly == nil {
+				result.fileOnly = map[string]bool{}
+			}
+			result.fileOnly[id] = true
+		}
+	}
 	released, err := tasks.ReleaseGoneOwners(hosts)
 	if err != nil {
 		return result, err
@@ -2933,6 +2956,12 @@ func printPreflight(hosts []string, result preflightResult) {
 	ui.Note("  Resolving answered blockers")
 	for _, id := range result.unblocked {
 		ui.Note("  %s Unblocked “%s” - resolution filled in", ui.Green("✓"), cleanDiagnosticLine(taskTitle(hosts, id)))
+		if result.unreadable[id] {
+			ui.Note("    Answer record unreadable; answers read from decision.md")
+		}
+		if result.fileOnly[id] {
+			ui.Note("    Answer read from decision.md; not given through coop tasks unblock")
+		}
 	}
 	for _, id := range result.released {
 		ui.Note("  %s Released “%s” - the claiming process is gone", ui.Green("✓"), cleanDiagnosticLine(taskTitle(hosts, id)))

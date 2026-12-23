@@ -404,7 +404,7 @@ func unblockOrdinaryTask(root string, t Item, actor ClaimActor, n int, answer st
 			if err != nil {
 				return err
 			}
-			if err := recordAnswer(decision, i, sections[i].Question, answer); err != nil {
+			if err := recordAnswer(root, t.ID, decision, i, sections[i].Question, answer, sessionAnswer(actor)); err != nil {
 				return err
 			}
 			if sections, err = readDecisionSections(decision); err != nil {

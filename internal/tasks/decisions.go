@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -302,7 +303,12 @@ var errDecisionChanged = errors.New("the question changed before the answer was 
 // something else now, or is gone, nothing is written (errDecisionChanged), since another writer may
 // have changed the file since it was read. A question that already holds answer is left as it is. A
 // missing decision.md is created holding the answer alone.
-func recordAnswer(decPath string, i int, asked, answer string) error {
+//
+// decPath is the decision.md of task id in the queue root, and origin is who gave the answer. The
+// host-only record notes it first (noteDecisionAnswers): a record of an answer the file then failed
+// to take confirms nothing the person did not say. The caller holds the task's owner lock
+// (recordAnswerLocked takes it).
+func recordAnswer(root, id, decPath string, i int, asked, answer string, origin answerOrigin) error {
 	taskRoot, err := OpenTaskMetadataRoot(filepath.Dir(decPath))
 	if err != nil {
 		return err
@@ -317,10 +323,32 @@ func recordAnswer(decPath string, i int, asked, answer string) error {
 	if i < 0 || i >= len(sections) || sections[i].Question != asked {
 		return fmt.Errorf("%w: %s no longer asks question %d as it did", errDecisionChanged, ui.SafeInline(displayPath(decPath)), i+1)
 	}
-	if s := sections[i]; s.Answered && s.Answer == answer {
+	written := string(body)
+	if s := sections[i]; !s.Answered || s.Answer != answer {
+		written = withAnswer(written, s, answer)
+	}
+	// The record names the question and the answer as the file will read once written: an answer
+	// with an HTML comment in it reads back without the comment, and must still match its record.
+	if after := parseDecisions(written); i < len(after) && after[i].Answered {
+		noted := []answeredQuestion{{section: decisionSectionDigest(written, after[i]), answer: after[i].Answer}}
+		if err := noteDecisionAnswers(root, id, noted, origin, decisionPathBlocked(decPath), time.Now()); err != nil {
+			return err
+		}
+	}
+	if written == string(body) {
 		return nil
 	}
-	return AtomicWriteTaskFile(taskRoot, name, []byte(withAnswer(string(body), sections[i], answer)))
+	return AtomicWriteTaskFile(taskRoot, name, []byte(written))
+}
+
+// recordAnswerLocked is recordAnswer under the task's owner lock, for a caller that does not hold
+// it: the lock serializes the host record's read-modify-write with every other answer and move.
+func recordAnswerLocked(root, id, decPath string, i int, asked, answer string, origin answerOrigin) error {
+	owner, err := lockTaskOwner(root, id)
+	if err != nil {
+		return err
+	}
+	return errors.Join(recordAnswer(root, id, decPath, i, asked, answer, origin), owner.Close())
 }
 
 // readDecisionSections parses the decision.md at decPath; a missing one reads as one open question.

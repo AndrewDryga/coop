@@ -1283,6 +1283,9 @@ OPTIONS
   --question <n>  answer question n of decision.md, counting from 1
 
   Provide your answer here, or fill in Resolution in decision.md first.
+  With no answer, it records the answers decision.md holds as yours and
+  prints each one, also for a task already back in todo or in progress
+  whose answers were typed into the file.
   An answer goes to the first open question unless --question names one.
   While a question is open, an answer another question already holds needs
   --question, since it may be a retry or the answer to the open question.

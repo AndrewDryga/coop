@@ -1974,7 +1974,7 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 				if refusal != nil {
 					return 2, refusal
 				}
-				if err := recordAnswer(decision, question, sections[question].Question, answer); err != nil {
+				if err := recordAnswerLocked(root, t.ID, decision, question, sections[question].Question, answer, hostAnswer); err != nil {
 					return -1, fmt.Errorf(
 						"update interrupted audit unblock decision %q failed: %w — task remains todo with non-authorizing pending authority; repair the decision file, then retry: coop tasks unblock %s \"<answer>\"",
 						decision, err, t.ID,
@@ -2015,6 +2015,25 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 		}
 	}
 	if t.State != StateBlocked {
+		// A task already back at work may hold answers the host never recorded: written by hand, or
+		// saved by a version that kept no record. With no answer given, the command records them.
+		// A task whose answers the host already holds as the person's has nothing to record, and
+		// is refused as any task that is not blocked.
+		if answer == "" && req.question == 0 && t.HasDecision && (t.State == StateTodo || t.State == StateInProgress) {
+			sourced, _, err := SourcedTaskDecisions(root, t.ID, t.Dir)
+			if err != nil {
+				return -1, err
+			}
+			if slices.ContainsFunc(sourced, func(d SourcedDecision) bool { return d.Answered && d.Source != AnswerFromHost }) {
+				confirmed, err := confirmFileAnswersLocked(root, t.ID, decision)
+				if err != nil {
+					return -1, err
+				}
+				ui.OK("Recorded the answers in decision.md: %s", t.Title)
+				printConfirmedAnswers(confirmed)
+				return 0, nil
+			}
+		}
 		return 1, fmt.Errorf("%s is not blocked (it's %s) — nothing to unblock", t.ID, StateLabel(t.State))
 	}
 	// The optional inline answer makes deciding one command — no open-file/edit/save round-trip.
@@ -2045,6 +2064,15 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 		}
 		return 2, refusal
 	}
+	// With no answer given, the answers are the ones already in decision.md. The person running
+	// this command on the host takes them as theirs, so the host records them, and the lines below
+	// show exactly what it recorded.
+	var confirmed []ConfirmedAnswer
+	if answer == "" && t.HasDecision {
+		if confirmed, err = confirmFileAnswersLocked(root, t.ID, decision); err != nil {
+			return -1, unblockRetryError(t.ID, false, &unblockStageError{stage: "decision answer record", state: StateBlocked, err: err})
+		}
+	}
 	outcome, err := resolveAndUnblock(project, root, t, question, sections[question].Question, answer)
 	if err != nil {
 		return -1, unblockRetryError(t.ID, answer != "", err)
@@ -2065,6 +2093,7 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 		ui.Note("\nYour answer is saved in decision.md. The task is back in todo.")
 	} else {
 		ui.Note("\n  The task is back in todo.")
+		printConfirmedAnswers(confirmed)
 	}
 	if commit != "" {
 		ui.Note("%s\n  %s", closesWithoutACommitNote, commit)
@@ -2364,11 +2393,7 @@ func resolveAndUnblock(project, root string, t Item, i int, asked, answer string
 	if answer != "" {
 		// An interactive unblock holds the owner lock while it saves its answer and moves
 		// the folder. Keep this write on the blocked side of that same move.
-		owner, err := lockTaskOwner(root, t.ID)
-		if err == nil {
-			err = errors.Join(recordAnswer(decision, i, asked, answer), owner.Close())
-		}
-		if err != nil {
+		if err := recordAnswerLocked(root, t.ID, decision, i, asked, answer, hostAnswer); err != nil {
 			return unblockOutcome{}, &unblockStageError{stage: "decision write", artifact: decision, state: StateBlocked, err: err}
 		}
 		sections, err := readDecisionSections(decision)
@@ -2422,6 +2447,24 @@ func returnBlockedToTodo(project, root string, t Item, answered bool) (string, e
 		appendTaskLog(dir, "Unblock lets the next worker close this task without a new commit, since its commit is already in history: "+commit)
 	}
 	return commit, nil
+}
+
+// confirmFileAnswersLocked is confirmFileAnswers under the task's owner lock.
+func confirmFileAnswersLocked(root, id, decPath string) ([]ConfirmedAnswer, error) {
+	owner, err := lockTaskOwner(root, id)
+	if err != nil {
+		return nil, err
+	}
+	confirmed, err := confirmFileAnswers(root, id, decPath)
+	return confirmed, errors.Join(err, owner.Close())
+}
+
+// printConfirmedAnswers prints each answer coop tasks unblock took from decision.md and recorded as
+// the person's, one line each.
+func printConfirmedAnswers(confirmed []ConfirmedAnswer) {
+	for _, c := range confirmed {
+		ui.Note("  Recorded as your answer to question %d: %s", c.Number, sanitizeCell(c.Answer))
+	}
 }
 
 // unblockedNote is the log line an unblock leaves: the answers the task came back with
@@ -2597,6 +2640,12 @@ func noteTaskMove(root string, t Item, newState string) {
 	_ = AppendTaskLogStrict(dest, transitionNote(fromState, newState))
 	if fromState == StateBlocked || newState == StateBlocked {
 		noteBlockedMove(dest, newState == StateBlocked)
+	}
+	// The host's record of the person's answers belongs to one stay in 50_blocked/.
+	if newState == StateBlocked {
+		decisionAnswersEnteredBlocked(root, t.ID)
+	} else if fromState == StateBlocked {
+		decisionAnswersLeftBlocked(root, t.ID)
 	}
 }
 
@@ -3747,6 +3796,7 @@ func removeTaskFolderAndRecords(root string, task Item) (removed bool, err error
 		removeLeaseHolderRecord(root, task.ID),
 		removeAuditReopenRecord(root, task.ID),
 		removeTaskFeedback(root, task.ID),
+		removeDecisionAnswers(root, task.ID),
 		removeCommittedBlock(root, task.ID),
 		removeTrustedDoneDeparture(root, task.ID),
 		removeTaskOwnerRecord(root, task.ID),
@@ -4605,7 +4655,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 					}
 				}
 			} else {
-				if err := recordAnswer(decPath, question, section.Question, line); changedQuestion(err) {
+				if err := recordAnswerLocked(ref.root, t.ID, decPath, question, section.Question, line, hostAnswer); changedQuestion(err) {
 					continue
 				} else if err != nil {
 					return -1, err

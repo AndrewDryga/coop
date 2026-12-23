@@ -79,7 +79,7 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 {
   echo '{"jsonrpc":"2.0","id":"list","method":"tools/list"}'
-  echo '{"jsonrpc":"2.0","id":"held","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"theirs","entry":"must not land"}}}'
+  echo '{"jsonrpc":"2.0","id":"held","method":"tools/call","params":{"name":"tasks_set_waits_on","arguments":{"id":"theirs","waits_on":"mine"}}}'
   echo '{"jsonrpc":"2.0","id":"done","method":"tools/call","params":{"name":"tasks_complete","arguments":{"id":"mine","unrun_checks":[]}}}'
 } | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock`
 	var out, errOut strings.Builder
@@ -105,7 +105,7 @@ command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 	if _, err := os.Stat(filepath.Join(queue, tasks.StateDone, "mine", "task.md")); err != nil {
 		t.Fatalf("the box's task did not complete through the channel: %v", err)
 	}
-	if log, _ := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "log.md")); strings.Contains(string(log), "must not land") {
+	if held, _ := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "task.md")); strings.Contains(string(held), "waits_on:") {
 		t.Fatal("the refused mutation wrote to the held task")
 	}
 }

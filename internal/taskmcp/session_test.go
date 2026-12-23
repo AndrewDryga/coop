@@ -381,30 +381,92 @@ func TestADisplacedSessionCannotBlockOrReleaseTheTask(t *testing.T) {
 	}
 }
 
-// A loop box keeps to its assignment: a task a live session claimed, and a done task, are refused
-// to it as they are to a session, so it cannot close or rewrite either.
-func TestLoopBoxStaysOffClaimedAndDoneTasks(t *testing.T) {
-	root := queue(t, map[string]string{"mine": tasks.StateInProgress, "theirs": tasks.StateTodo, "shipped": tasks.StateDone})
+// A loop box changes only the task the loop assigned it. Each tool that writes a task's files or
+// moves it refuses any other task: one nobody holds, one a live session claimed, and a done one. The
+// refusal names the assigned task, and nothing of the other task changes. Reading, proposing and
+// ordering the queue stay open, and so does every tool on its own task.
+func TestLoopBoxChangesOnlyItsAssignedTask(t *testing.T) {
+	root := queue(t, map[string]string{
+		"mine": tasks.StateInProgress, "free": tasks.StateInProgress, "todo": tasks.StateTodo, "theirs": tasks.StateTodo, "shipped": tasks.StateDone,
+	})
+	finishChecklist(t, root, "free")
 	session := newSession(t, newSessionServer(t, root, sessionActor(t, "codex", liveProcess(t))))
 	session.mustCall("tasks_claim", map[string]any{"id": "theirs"})
 	loop := newSession(t, newServer(t, root, "mine"))
-	for name, args := range map[string]map[string]any{
-		"tasks_append_log":   {"id": "theirs", "entry": "x"},
-		"tasks_set_subtasks": {"id": "theirs", "subtasks": []map[string]any{{"text": "x", "done": true}}},
-		"tasks_complete":     {"id": "theirs", "unrun_checks": []string{}},
-		"tasks_block":        {"id": "theirs", "question": "q", "why": "W", "options": []string{"A"}, "recommendation": "A"},
-	} {
-		if text := loop.mustRefuse(name, args); !strings.Contains(text, "claimed by codex") {
-			t.Fatalf("loop box %s on a session's claimed task = %s", name, text)
+	limited := func(id string) map[string]map[string]any {
+		return map[string]map[string]any{
+			"tasks_append_log":   {"id": id, "entry": "x"},
+			"tasks_update_state": {"id": id, "status": "s"},
+			"needs_host":         {"id": id, "needs_host": "host signing"},
+			"tasks_set_subtasks": {"id": id, "subtasks": []map[string]any{{"text": "x", "done": true}}},
+			"tasks_complete":     {"id": id, "unrun_checks": []string{}},
+			"tasks_block":        {"id": id, "question": "q", "why": "W", "options": []string{"A"}, "recommendation": "A"},
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "theirs")); err != nil {
-		t.Fatalf("the session's task moved: %v", err)
+	snapshot := func(id, state string) string {
+		var out strings.Builder
+		for _, name := range []string{"task.md", "state.md", "log.md", "decision.md"} {
+			data, _ := os.ReadFile(filepath.Join(root, state, id, name))
+			out.WriteString(name + ":" + string(data) + "\n")
+		}
+		return out.String()
 	}
-	if text := loop.mustRefuse("tasks_append_log", map[string]any{"id": "shipped", "entry": "late"}); !strings.Contains(text, "final") {
-		t.Fatalf("loop box write to a done task = %s", text)
+	for id, state := range map[string]string{"free": tasks.StateInProgress, "todo": tasks.StateTodo, "theirs": tasks.StateInProgress, "shipped": tasks.StateDone} {
+		before := snapshot(id, state)
+		for name, args := range limited(id) {
+			tool := name
+			if name == "needs_host" {
+				tool = "tasks_update_state"
+			}
+			text := loop.mustRefuse(tool, args)
+			if !strings.Contains(text, "this run is assigned mine and changes only that task") || !strings.Contains(text, id) || strings.Contains(text, "\n") {
+				t.Fatalf("loop box %s on %s = %q, want one line naming the assigned task", name, id, text)
+			}
+		}
+		if after := snapshot(id, state); after != before {
+			t.Fatalf("a refused call changed %s:\n%s", id, after)
+		}
 	}
+	// What stays open on another task.
+	loop.mustCall("tasks_get", map[string]any{"id": "free"})
+	loop.mustCall("tasks_list", map[string]any{})
+	loop.mustCall("tasks_set_waits_on", map[string]any{"id": "todo", "waits_on": "free"})
+	// Its own task takes every one of them.
 	loop.mustCall("tasks_append_log", map[string]any{"id": "mine", "entry": "## now — own task"})
+	loop.mustCall("tasks_update_state", map[string]any{"id": "mine", "status": "in progress"})
+	loop.mustCall("tasks_set_subtasks", map[string]any{"id": "mine", "subtasks": []map[string]any{{"text": "first", "done": true}}})
+	loop.mustCall("tasks_block", map[string]any{"id": "mine", "question": "Ship it?", "why": "W", "options": []string{"A — yes"}, "recommendation": "A"})
+	if _, err := os.Stat(filepath.Join(root, tasks.StateBlocked, "mine", "decision.md")); err != nil {
+		t.Fatalf("the loop box could not block its own task: %v", err)
+	}
+}
+
+// The limit is the loop box's alone: an interactive session still writes and closes a task nobody
+// holds without claiming it first, as before.
+func TestSessionBoxStillChangesAnUnclaimedTask(t *testing.T) {
+	root := queue(t, map[string]string{"free": tasks.StateInProgress, "park": tasks.StateInProgress})
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
+	sess.mustCall("tasks_append_log", map[string]any{"id": "free", "entry": "## now — a note"})
+	sess.mustCall("tasks_update_state", map[string]any{"id": "free", "status": "in progress"})
+	sess.mustCall("tasks_set_subtasks", map[string]any{"id": "free", "subtasks": []map[string]any{{"text": "first", "done": true}}})
+	sess.mustCall("tasks_block", map[string]any{"id": "park", "question": "Ship it?", "why": "W", "options": []string{"A — yes"}, "recommendation": "A"})
+	if _, err := os.Stat(filepath.Join(root, tasks.StateBlocked, "park", "decision.md")); err != nil {
+		t.Fatalf("the session could not block an unclaimed task: %v", err)
+	}
+}
+
+// A session's tasks_unblock still returns the task to todo, and the host notes the answer as one the
+// session passed on, not as one a person gave on the host.
+func TestSessionUnblockIsRecordedAsRelayed(t *testing.T) {
+	root := queue(t, map[string]string{"parked": tasks.StateInProgress})
+	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
+	sess.mustCall("tasks_block", map[string]any{"id": "parked", "question": "Ship it?", "why": "W", "options": []string{"A — yes"}, "recommendation": "A"})
+	sess.mustCall("tasks_unblock", map[string]any{"id": "parked", "answer": "Yes, ship it."})
+	decisions, _, err := tasks.SourcedTaskDecisions(root, "parked", filepath.Join(root, tasks.StateTodo, "parked"))
+	if err != nil || len(decisions) != 1 || decisions[0].Answer != "Yes, ship it." ||
+		decisions[0].Source != tasks.AnswerFromSession || decisions[0].Session != "claude" {
+		t.Fatalf("decisions = %+v, %v; want the answer noted as relayed by the claude session", decisions, err)
+	}
 }
 
 // A session cannot claim a todo task before its not_before time. The refusal names the time and

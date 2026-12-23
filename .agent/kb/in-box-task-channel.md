@@ -2,8 +2,8 @@
 name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
-sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-21
+sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
+updated: 2026-12-23
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (eleven tools:
@@ -48,6 +48,32 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
   person's unblock (an `UnblockPending` audit record, on which no lease could start).
   `tasks_list`/`tasks_get` show a session who holds each live task (`claim`: `yours` or the
   owner's label).
+- A loop box changes only its assigned task (`assignedOnlyRefusal` in internal/taskmcp/tools.go):
+  `tasks_update_state` (needs_host included), `tasks_append_log`, `tasks_set_subtasks`,
+  `tasks_complete` and `tasks_block` refuse every other task before any lease or claim is read, in
+  one line naming the assigned task. Before this a worker could close or park an unclaimed task it
+  was never given, with the host's receipt and no commit. `tasks_list/get/propose/set_waits_on` and
+  `secrets_request` are unchanged, and so is a session, which has no assignment. In a loop box the
+  write lease on another task is now reached only through `tasks_set_waits_on`, which is what the
+  doctor probe and the live test use to see the "held by another live process" refusal.
+- Who answered a decision is a host record, not the file (internal/tasks/decision_answers.go): a box
+  can write a `**Resolution:**` line. `recordAnswer` notes each answer co:op saves in
+  `<key>.answers.json` in the lease registry, as a digest of the question's section without its
+  Resolution line plus a digest of the answer, with the source `host` (coop tasks unblock,
+  decisions -i) or `session` (`tasks_unblock`, with the session's label). `SourcedTaskDecisions`
+  compares the file with it; an answer, question or context changed since reads as the file's own.
+  `decisionResumePrompt` (internal/loop/prompts.go) says "The human" only for `host`, "relayed" for
+  `session`, and quotes a file-only answer between `UNTRUSTED DECISION ANSWER` markers. Preflight
+  still unblocks a file-only answer (a hand edit must keep working) and prints one line for it.
+  `syncForkDecision` copies the record to the fork's projection queue, where the fork's loop reads.
+  The record belongs to one stay in `50_blocked/`: `noteTaskMove` drops it on a move into blocked and
+  marks it `Returned` on a move out, and a record already `Returned` when the task leaves blocked is
+  dropped, which covers a folder a box moved back by hand. `coop tasks unblock <id>` with no answer
+  is the person's confirmation (`confirmFileAnswers`): it records the file's answers as `host` and
+  prints each, for a blocked, todo or in-progress task; preflight records nothing. The digests are
+  of the file as written and re-parsed. An unreadable or other-version record reads as none, and
+  preflight prints one line. Quoted answers get a per-prompt random marker suffix and lose control,
+  separator and format characters (`quotedDecisionText`).
 - `tasks_unblock` records the user's one-line answer to one question of decision.md (the optional
   `question` number, else the first open one) and returns the task to Todo once every question is
   answered; until then the result lists the open ones. A retry naming the question that already holds
@@ -278,6 +304,13 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-23 — a loop box's writing tools take only the assigned task (`assignedOnlyRefusal`), and
+  an answer's source lives in a host record (decision_answers.go) that the resume prompt and the
+  preflight line read. Checked the loop's own flows first: the final review, reopen and the
+  completion audit all run on the host, the terminal-correction pass reuses the assigned task's
+  server, a fork's projection holds one task, and proposals that wait use `tasks_propose` and
+  `tasks_set_waits_on`; none writes another task from a worker box. Verified against tools.go,
+  session_claim.go, decisions.go, loop.go and prompts.go.
 - 2026-12-18 — `tasks_set_waits_on` (loop boxes and sessions) sets or removes another todo task's
   `waits_on` through `tasks.SetWaitsOn`, under the write lease; it judges the wait with the loop's own
   `queueIndex.waitOnTask` and writes with `setTaskWaitsOn`, and log.md names the actor

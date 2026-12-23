@@ -41,7 +41,8 @@ func askedNow(decPath string, i int) string {
 
 // recordAnswerTo saves answer to question i of the decision.md at decPath, whatever it asks now.
 func recordAnswerTo(decPath string, i int, answer string) error {
-	return recordAnswer(decPath, i, askedNow(decPath, i), answer)
+	dir := filepath.Dir(decPath)
+	return recordAnswer(filepath.Dir(filepath.Dir(dir)), filepath.Base(dir), decPath, i, askedNow(decPath, i), answer, hostAnswer)
 }
 
 // resolveAndUnblockTo answers question i of t's decision.md, whatever it asks now, and unblocks t.

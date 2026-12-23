@@ -927,6 +927,11 @@ func syncForkDecision(authorityRepo, root, id string, owner ForkTaskOwner, resum
 	}
 	defer dest.Close()
 	if decided {
+		// The fork's loop reads where an answer came from by the copy's queue, so the host's record
+		// of the answers goes with the file.
+		if err := copyDecisionAnswers(root, owner.Projection, id); err != nil {
+			return fmt.Errorf("copy the task's decision answer record: %w", err)
+		}
 		current, exists, err := readOptionalTaskMetadataFile(dest, "decision.md")
 		if err != nil {
 			return err

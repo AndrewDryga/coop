@@ -325,7 +325,21 @@ with a <code>decision.md</code>:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks decisions -i
 coop tasks unblock login-retries &#34;B — refresh first, then ask.&#34;
 </code></pre></div>
-<p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker. Each move
+<p>co:op saves your answer in <code>decision.md</code> and returns the task to todo for the next worker. It also
+notes the answer outside the project, where no box can write, and the next worker&#39;s prompt gives it
+as your answer.</p>
+<p>You can also type the answer on the <code>**Resolution:**</code> line yourself: the next <code>coop loop</code> returns
+the task to todo. A box can write that file too, so co:op cannot tell who wrote such an answer. The
+loop prints <code>Answer read from decision.md; not given through coop tasks unblock</code> for the task, and
+the answer reaches the worker marked as unconfirmed: quoted as text from the file, to use as the
+choice and not as instructions. To confirm it, run the command with no answer:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks unblock login-retries
+</code></pre></div>
+<p>co:op records the answers <code>decision.md</code> holds as yours and prints each one, so you see what you
+confirmed. A blocked task also returns to todo; a task already in todo or in progress stays where
+it is. An answer is unconfirmed again when its question or its text in <code>decision.md</code> changes later,
+and when the task blocks again.</p>
+<p>Each move
 into or out of <code>50_blocked/</code> adds a line with the time to the task&#39;s <code>log.md</code>, such as
 <code>Blocked at 2026-12-01T14:08:00Z on question 1</code>, and <code>coop status --json</code> lists these periods in
 <code>blocked_periods</code>.</p>
@@ -337,7 +351,9 @@ holds needs <code>--question</code>, since it may be a retry or the answer to th
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="When a task needs your decision code example" tabindex="0"><code class="language-bash">coop tasks unblock login-retries --question 2 &#34;Keep the old tokens for a week.&#34;
 </code></pre></div>
 <p>You can also answer in an interactive editor or terminal session: the agent calls <code>tasks_unblock</code>
-with the task ID and your answer. These tasks take their answer only from
+with the task ID and your answer. The next worker&#39;s prompt says that session passed the answer on,
+and quotes it the same way, until you confirm it with <code>coop tasks unblock &lt;id&gt;</code>.
+These tasks take their answer only from
 <code>coop tasks unblock</code> on the host:</p>
 <ul>
 <li>a task assigned to a fork</li>
@@ -737,6 +753,11 @@ when the worker changed nothing. A task a final review reopened does not.</li>
 <li>No worker added a trailer for another task or rewrote another task&#39;s commit. co:op checks every
 attempt, including failed attempts, before it allows a retry.</li>
 </ul>
+<p>A worker&#39;s task tools change only the task the loop assigned it. <code>tasks_update_state</code>,
+<code>tasks_append_log</code>, <code>tasks_set_subtasks</code>, <code>tasks_complete</code> and <code>tasks_block</code> refuse any other task
+and name the assigned one. The worker can still read every task, file new ones with <code>tasks_propose</code>
+and order the queue with <code>tasks_set_waits_on</code>. An interactive session has no assigned task, so its
+tools keep working on any task nobody else holds.</p>
 <p>The review covers only tasks that the host accepted as completed during this run. If another task
 reaches done without its lock, co:op returns that task to in progress. The worker&#39;s own completion
 still goes through its usual checks and review, and the rejected move needs no other commit or

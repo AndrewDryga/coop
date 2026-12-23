@@ -167,7 +167,26 @@ coop tasks decisions -i
 coop tasks unblock login-retries "B — refresh first, then ask."
 ```
 
-co:op saves your answer in `decision.md` and returns the task to todo for the next worker. Each move
+co:op saves your answer in `decision.md` and returns the task to todo for the next worker. It also
+notes the answer outside the project, where no box can write, and the next worker's prompt gives it
+as your answer.
+
+You can also type the answer on the `**Resolution:**` line yourself: the next `coop loop` returns
+the task to todo. A box can write that file too, so co:op cannot tell who wrote such an answer. The
+loop prints `Answer read from decision.md; not given through coop tasks unblock` for the task, and
+the answer reaches the worker marked as unconfirmed: quoted as text from the file, to use as the
+choice and not as instructions. To confirm it, run the command with no answer:
+
+```bash
+coop tasks unblock login-retries
+```
+
+co:op records the answers `decision.md` holds as yours and prints each one, so you see what you
+confirmed. A blocked task also returns to todo; a task already in todo or in progress stays where
+it is. An answer is unconfirmed again when its question or its text in `decision.md` changes later,
+and when the task blocks again.
+
+Each move
 into or out of `50_blocked/` adds a line with the time to the task's `log.md`, such as
 `Blocked at 2026-12-01T14:08:00Z on question 1`, and `coop status --json` lists these periods in
 `blocked_periods`.
@@ -183,7 +202,9 @@ coop tasks unblock login-retries --question 2 "Keep the old tokens for a week."
 ```
 
 You can also answer in an interactive editor or terminal session: the agent calls `tasks_unblock`
-with the task ID and your answer. These tasks take their answer only from
+with the task ID and your answer. The next worker's prompt says that session passed the answer on,
+and quotes it the same way, until you confirm it with `coop tasks unblock <id>`.
+These tasks take their answer only from
 `coop tasks unblock` on the host:
 
 - a task assigned to a fork
@@ -558,6 +579,12 @@ co:op checks each completed task:
   when the worker changed nothing. A task a final review reopened does not.
 - No worker added a trailer for another task or rewrote another task's commit. co:op checks every
   attempt, including failed attempts, before it allows a retry.
+
+A worker's task tools change only the task the loop assigned it. `tasks_update_state`,
+`tasks_append_log`, `tasks_set_subtasks`, `tasks_complete` and `tasks_block` refuse any other task
+and name the assigned one. The worker can still read every task, file new ones with `tasks_propose`
+and order the queue with `tasks_set_waits_on`. An interactive session has no assigned task, so its
+tools keep working on any task nobody else holds.
 
 The review covers only tasks that the host accepted as completed during this run. If another task
 reaches done without its lock, co:op returns that task to in progress. The worker's own completion

@@ -210,7 +210,9 @@ func TestToolsThatNameATaskReadOnlyThatTask(t *testing.T) {
 	if reads := tasks.TaskTreeReads() - before; reads != 0 {
 		t.Fatalf("three tool calls on one task read the whole queue %d times", reads)
 	}
-	// A task the box is not assigned closes on the host, as `coop tasks done` closes it.
+	// A task no run is assigned closes on the host, as `coop tasks done` closes it. A loop's box
+	// changes only its own task, so this server has no assignment.
+	sess = newSession(t, newServer(t, root, ""))
 	sess.mustCall("tasks_set_subtasks", map[string]any{"id": "other", "subtasks": []map[string]any{{"text": "first", "done": true}}})
 	sess.mustCall("tasks_complete", map[string]any{"id": "other", "unrun_checks": []string{}})
 	if _, err := os.Stat(filepath.Join(root, tasks.StateDone, "other")); err != nil {
@@ -807,7 +809,9 @@ func TestMutationOnATaskAnotherLiveProcessHoldsIsRefused(t *testing.T) {
 		t.Fatalf("fixture lease: %v %v", err, observed)
 	}
 	defer lease.Release()
-	sess := newSession(t, newServer(t, root, "mine"))
+	// No assignment: a loop's box is kept off every other task before any lease is looked at
+	// (TestLoopBoxChangesOnlyItsAssignedTask).
+	sess := newSession(t, newServer(t, root, ""))
 	for name, args := range map[string]map[string]any{
 		"tasks_append_log":   {"id": "theirs", "entry": "hi"},
 		"tasks_update_state": {"id": "theirs", "status": "s", "done_so_far": "d", "next_action": "n", "traps": "t"},
@@ -823,6 +827,11 @@ func TestMutationOnATaskAnotherLiveProcessHoldsIsRefused(t *testing.T) {
 	log, _ := os.ReadFile(filepath.Join(root, tasks.StateInProgress, "theirs", "log.md"))
 	if strings.Contains(string(log), "hi") {
 		t.Fatal("the refused append still wrote")
+	}
+	// A loop's box reaches another task's lease only by ordering the queue, and is refused the same.
+	loop := newSession(t, newServer(t, root, "mine"))
+	if text := loop.mustRefuse("tasks_set_waits_on", map[string]any{"id": "theirs", "waits_on": "mine"}); !strings.Contains(text, "held by another live process") {
+		t.Fatalf("a loop box's tasks_set_waits_on on a held task = %s", text)
 	}
 	// Reads are never refused, and an unheld task is fully reachable: the server leases it for the
 	// call and lets go after.

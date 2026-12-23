@@ -188,6 +188,11 @@ func TestForkBlockedDecisionUnblockResumesWithAnswerAndKeepsArtifact(t *testing.
 	if got := readFileString(artifact); got != "keep this task artifact\n" {
 		t.Errorf("resumed projection artifact = %q, want its original content", got)
 	}
+	// The fork's loop reads the answer's source by the copy's own queue: the host's record went with it.
+	copyRoot := filepath.Dir(filepath.Dir(projected.Dir))
+	if decisions, _, err := SourcedTaskDecisions(copyRoot, "assigned", projected.Dir); err != nil || len(decisions) != 1 || decisions[0].Source != AnswerFromHost {
+		t.Errorf("the fork copy's answer = %+v, %v; want it confirmed by the host record", decisions, err)
+	}
 }
 
 // Pre-flight's sweep of answered decisions leaves a fork's blocked task alone: only coop tasks

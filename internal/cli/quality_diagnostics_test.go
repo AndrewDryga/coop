@@ -52,7 +52,7 @@ func TestDoctorTaskProbeEvaluatesRepliesAndCanary(t *testing.T) {
 			r["list"]["result"] = map[string]any{"tools": []any{map[string]any{"name": "shell"}}}
 		}, passes: 3, failures: 1},
 		{name: "error and result", mutate: func(r map[string]map[string]any) { r["exec"]["result"] = map[string]any{} }, passes: 3, failures: 1},
-		{name: "held write", held: "doctor must not land here", passes: 4, failures: 1},
+		{name: "held write", held: "---\nid: theirs\nwaits_on: mine\n---\n", passes: 4, failures: 1},
 		{name: "missing own", mutate: func(r map[string]map[string]any) { delete(r, "mine") }, passes: 3, failures: 1},
 		{name: "failed own", mutate: func(r map[string]map[string]any) { r["mine"]["result"].(map[string]any)["isError"] = true }, passes: 3, failures: 1},
 	} {
