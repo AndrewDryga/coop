@@ -68,8 +68,18 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 	}
 	// A secret inside a private folder would get a cover or a stand-in under either protection; the
 	// volume replaces the whole folder, so that mount has to go rather than land inside the volume.
+	const settings = `subprojects: [web]
+box:
+  private: [node_modules, .next, build/out]
+  env:
+    DEV_BUILD: first
+review:
+  env:
+    CHECK_BUILD: review
+`
 	files := map[string]string{
-		project.File:                 "box:\n  private: [node_modules, .next, build/out]\n",
+		project.File:                 settings,
+		"web/" + project.File:        "box:\n  env:\n    DEV_BUILD: member\nreview:\n  env:\n    CHECK_BUILD: member\n",
 		"node_modules/host-only.txt": "macOS build\n",
 		"node_modules/pkg/.env":      "TOKEN=host-secret\n",
 		".next/host-build.txt":       "host build\n",
@@ -98,10 +108,9 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		}
 	})
 
-	run := func(script string) string {
+	run := func(s RunSpec, script string) string {
 		t.Helper()
 		var out, errOut strings.Builder
-		s := spec
 		s.Cmd, s.Stdout, s.Stderr = []string{"sh", "-c", script}, &out, &errOut
 		backend := ""
 		s.OnFilesystemReport = func(r FilesystemReport) { backend = r.Backend }
@@ -118,7 +127,9 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		}
 		return out.String()
 	}
-	first := run(`set -e
+	first := run(spec, `set -eu
+[ "$DEV_BUILD" = first ]
+[ -z "${CHECK_BUILD+x}" ]
 for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt; do
   if [ -e "$f" ]; then echo "HOST FILE VISIBLE: $f"; exit 1; fi
 done
@@ -130,10 +141,38 @@ echo FIRST-OK`)
 	if !strings.Contains(first, "FIRST-OK") {
 		t.Fatalf("first box: %s", first)
 	}
-	second := run(`set -e; cat node_modules/box.txt .next/cache/out.txt build/out/app.js; echo SECOND-OK`)
+	// A root launch uses the root's settings even with a member present. An ordinary edit
+	// takes effect on the next run. Only a review sees the additional review environment.
+	updated := strings.Replace(settings, "DEV_BUILD: first", "DEV_BUILD: second", 1)
+	if err := os.WriteFile(filepath.Join(repo, project.File), []byte(updated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	review := spec
+	review.Review = true
+	run(review, `set -eu
+[ "$DEV_BUILD" = second ]
+[ "$CHECK_BUILD" = review ]
+[ "$COOP_REVIEW" = 1 ]
+[ ! -e node_modules/host-only.txt ]`)
+	second := run(spec, `set -eu
+[ "$DEV_BUILD" = second ]
+[ -z "${CHECK_BUILD+x}" ]
+cat node_modules/box.txt .next/cache/out.txt build/out/app.js
+echo SECOND-OK`)
 	if want := "linux\nbuilt\nout\nSECOND-OK"; !strings.Contains(second, want) {
 		t.Fatalf("second box did not find the first box's files:\n%s", second)
 	}
+	// Selecting the member directly gives it its own defaults and review settings.
+	member := spec
+	member.Repo, member.Cache = filepath.Join(repo, "web"), false
+	run(member, `set -eu
+[ "$DEV_BUILD" = member ]
+[ -z "${CHECK_BUILD+x}" ]`)
+	member.Review = true
+	run(member, `set -eu
+[ "$DEV_BUILD" = member ]
+[ "$CHECK_BUILD" = member ]
+[ "$COOP_REVIEW" = 1 ]`)
 	for dir, want := range map[string][]string{
 		"node_modules": {"host-only.txt", "pkg"},
 		".next":        {"host-build.txt"},

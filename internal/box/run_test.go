@@ -1000,7 +1000,8 @@ func TestRunUsesTrustedPolicyRepo(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, ".agent"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, ".agent", "project.yaml"), []byte("box:\n  egress: "+egress+"\n"), 0o644); err != nil {
+		data := "box:\n  egress: " + egress + "\nreview:\n  env:\n    CHECK_MODE: " + egress + "\n"
+		if err := os.WriteFile(filepath.Join(dir, project.File), []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1019,6 +1020,36 @@ func TestRunUsesTrustedPolicyRepo(t *testing.T) {
 	}
 	if !containsSeq(strings.Fields(string(args)), []string{"--network", "none"}) {
 		t.Fatalf("trusted policy repo's egress:offline missing from:\n%s", args)
+	}
+	if strings.Contains(string(args), "CHECK_MODE=") {
+		t.Fatalf("ordinary launch got a review variable:\n%s", args)
+	}
+	spec.Review = true
+	if code, err := Run(cfg, recorderRuntime(t, recorder), spec); err != nil || code != 0 {
+		t.Fatalf("review = %d, %v", code, err)
+	}
+	args, err = os.ReadFile(recorder)
+	if err != nil || !strings.Contains(string(args), "CHECK_MODE=offline") || strings.Contains(string(args), "CHECK_MODE=open") {
+		t.Fatalf("review must use the policy repository's environment: %v\n%s", err, args)
+	}
+
+	// A broken edit to the policy must not fall back to either the candidate or the host's open default.
+	for _, invalid := range []string{
+		"box: [invalid]\n",
+		"box:\n  env:\n    COOP_BOX: disabled\n",
+		"review:\n  env:\n    COOP_REVIEW: disabled\n",
+		"box:\n  private: [../outside]\n",
+	} {
+		if err := os.WriteFile(filepath.Join(policyRepo, project.File), []byte(invalid), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		output := filepath.Join(t.TempDir(), "args")
+		if code, err := Run(cfg, recorderRuntime(t, output), spec); code != -1 || err == nil || !strings.Contains(err.Error(), project.File) {
+			t.Fatalf("invalid policy %q gave %d, %v", invalid, code, err)
+		}
+		if _, err := os.Stat(output); !os.IsNotExist(err) {
+			t.Fatalf("invalid policy %q reached the runtime: %v", invalid, err)
+		}
 	}
 }
 
