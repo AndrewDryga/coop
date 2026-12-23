@@ -30,6 +30,7 @@
 #define CUSTODY 4
 #define ROOT 8
 #define GRANTED 16
+#define FROZEN 32
 struct path_key { uint64_t a, b; uint32_t root, reserved; };
 struct object_key { uint64_t ino; uint32_t dev, reserved; };
 struct label { uint32_t flags, root; };
@@ -194,7 +195,7 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
     for (uint32_t i = 0; i < header[1]; i++) {
         struct path_key key; uint32_t flags;
         if (read_exact(in, &key, sizeof(key)) || read_exact(in, &flags, sizeof(flags))) return -1;
-        if (!flags || flags & ~(SECRET|READONLY|CUSTODY) || !key.root || key.root > header[0] || key.reserved) { errno = EINVAL; return -1; }
+        if (!flags || flags & ~(SECRET|READONLY|CUSTODY|FROZEN) || !key.root || key.root > header[0] || key.reserved) { errno = EINVAL; return -1; }
         if (bpf_map_update_elem(paths, &key, &flags, BPF_NOEXIST)) return -1;
     }
     for (uint32_t i = 0; i < header[2]; i++) {
@@ -218,7 +219,7 @@ static int seed_policy(FILE *in, const uint32_t *header, const char *root_path) 
         if (read_exact(in, entry, sizeof(entry))) return -1;
         if (!entry[0] || entry[0] > header[0] || !entry[1] || entry[1] >= sizeof(path) || !entry[2]) { errno = EINVAL; return -1; }
         uint32_t flags = entry[2];
-        if ((i < header[3] && flags & ~(SECRET|READONLY|CUSTODY)) || (i >= header[3] && flags != (GRANTED|READONLY))) { errno = EINVAL; return -1; }
+        if ((i < header[3] && flags & ~(SECRET|READONLY|CUSTODY|FROZEN)) || (i >= header[3] && flags != (GRANTED|READONLY))) { errno = EINVAL; return -1; }
         if (read_exact(in, path, entry[1])) return -1;
         if (memchr(path, 0, entry[1])) { errno = EINVAL; return -1; }
         path[entry[1]] = 0;

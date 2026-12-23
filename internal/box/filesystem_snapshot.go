@@ -35,9 +35,14 @@ func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profi
 }
 
 func (s *filesystemSnapshot) protectedPaths() []string {
+	return protectedPathsOf(s.policy)
+}
+
+// protectedPathsOf is every path a policy pins: its entries, its grants and their folders.
+func protectedPathsOf(policy fsfilter.Policy) []string {
 	wanted := map[string]bool{".": true}
-	paths := slices.Clone(s.policy.Grants)
-	for _, entry := range s.policy.Entries {
+	paths := slices.Clone(policy.Grants)
+	for _, entry := range policy.Entries {
 		paths = append(paths, entry.Path)
 	}
 	for _, name := range paths {
@@ -54,8 +59,15 @@ func (s *filesystemSnapshot) digest() (string, error) {
 		Dev, Ino uint64
 		Mode     fs.FileMode
 	}
+	// Git metadata is left out. The digest decides whether a kept service still has this launch's
+	// protection, and Git on the host replaces .git/config on every saved setting (a new branch's
+	// upstream, a remote) and adds a folder for every worktree; a database would restart each time.
+	// The service's own rules still cover those paths, which are denied by path, not by identity.
+	policy := s.policy
+	policy.Reserved = nil
+	policy.Entries = slices.DeleteFunc(slices.Clone(policy.Entries), gitMetadataEntry)
 	var objects []object
-	for _, name := range s.protectedPaths() {
+	for _, name := range protectedPathsOf(policy) {
 		value := s.objects[name]
 		objects = append(objects, object{name, value.id.dev, value.id.ino, value.mode})
 	}
@@ -63,7 +75,7 @@ func (s *filesystemSnapshot) digest() (string, error) {
 		Root    string
 		Policy  fsfilter.Policy
 		Objects []object
-	}{s.root, s.policy, objects})
+	}{s.root, policy, objects})
 	if err != nil {
 		return "", err
 	}
@@ -155,6 +167,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 			s.policy.Entries = append(s.policy.Entries, fsfilter.Entry{Path: rel, Flags: f})
 		}
 	}
+	_, s.policy.Reserved = gitMetadata(inventory)
 	slices.SortFunc(s.policy.Entries, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	slices.Sort(s.policy.Grants)
 	if _, err := s.policy.Compile(1); err != nil {
@@ -169,6 +182,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
+	gitFlags, _ := gitMetadata(inventory)
 	for _, rel := range inventory.paths {
 		object := inventory.objects[rel]
 		id := object.id
@@ -207,6 +221,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 			if directory {
 				suppressed[rel] = skip || f&fsfilter.Secret != 0
 			}
+			f |= gitFlags[rel]
 		}
 		if f != 0 {
 			flags[rel] = f
@@ -375,6 +390,10 @@ func (s *filesystemSnapshot) revalidate() error {
 			return errors.New("protected filesystem paths changed during admission; retry the launch")
 		}
 	}
+	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve.
+	if _, reserved := gitMetadata(inventory); !slices.Equal(reserved, s.policy.Reserved) {
+		return errors.New("protected filesystem paths changed during admission; retry the launch")
+	}
 	// Another admission can remember a newly classified inode while this walk
 	// runs. Only a full identity census can find its ordinary-looking aliases.
 	if !maps.Equal(loadHiddenFiles(s.root), s.origins) {
@@ -388,7 +407,7 @@ func (s *filesystemSnapshot) revalidateFull() error {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(s.policy.Entries, next.policy.Entries) {
+	if !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) {
 		return errors.New("protected filesystem paths changed during admission; retry the launch")
 	}
 	for _, p := range s.protectedPaths() {
@@ -494,4 +513,108 @@ func coverableFiles(root string, names []string) []string {
 		ignored[name] = true
 	}
 	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !ignored[name] })
+}
+
+// Git on the host runs commands that the repository's own Git folder names: core.fsmonitor,
+// core.pager, core.sshCommand, an alias, a filter, a merge driver or a credential helper in config,
+// and every file in hooks. None of it shows in git diff or git status, so a box that could write
+// there would run a command on the host the next time anyone ran plain Git in the project. The box
+// therefore reads these paths and never changes them. Its own Git needs none of them: commits,
+// rebases, fetches and pushes write objects, refs, the index and logs, and co:op gives the box its
+// hooks and settings in the box's home.
+//
+// config.worktree overrides config once extensions.worktreeConfig is set, and commondir sends Git to
+// another folder for config and hooks; Git honors a commondir in any Git folder, the main one
+// included. info holds attributes, which name the filters and merge drivers that run, and exclude,
+// which hides a file from git status. remotes and branches are where Git before 1.5 kept a remote's
+// address, and fetch still reads them for a remote that config does not have.
+var (
+	gitMetadataFiles   = []string{"config", "config.worktree", "commondir"}
+	gitMetadataFolders = []string{"hooks", "info", "remotes", "branches"}
+	// What makes a folder under modules a submodule's Git folder. The box cannot rename or remove
+	// either one there, so it cannot hide that folder from the next launch.
+	gitFolderMarks = []string{"objects", "refs"}
+)
+
+// gitMetadata classifies the project's own Git folder and the Git folders in it: one per submodule
+// under modules, and one per linked worktree under worktrees, which shares the main folder's hooks
+// and info. It returns the protection of each path that exists and the paths to reserve. A
+// repository nested elsewhere in the project is left alone: host Git reads one only from inside it
+// or through an index entry, and a box makes and removes such repositories as scratch work.
+//
+// A path that is a link is protected as the link. What it points at is not followed, like the
+// folders that config itself names (core.hooksPath, include.path).
+func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.Entry) {
+	root, exists := inventory.objects[".git"]
+	if !exists {
+		return nil, nil
+	}
+	// A project that is a linked worktree or a submodule names its Git folder in a .git file, which
+	// the box could point at a folder of its own.
+	if !root.mode.IsDir() {
+		return map[string]uint32{".git": fsfilter.ReadOnly}, nil
+	}
+	const main, worktree = 1, 2
+	folders := map[string]int{".git": main}
+	order := []string{".git"}
+	frozen := map[string]bool{}
+	flags := map[string]uint32{}
+	isDir := func(rel string) bool {
+		// The zero mode is a regular file, so a missing path has to be asked for by presence.
+		object, exists := inventory.objects[rel]
+		return exists && object.mode.IsDir()
+	}
+	for _, rel := range inventory.paths {
+		if !strings.HasPrefix(rel, ".git/") {
+			continue
+		}
+		parent, name := path.Dir(rel), path.Base(rel)
+		kind := folders[parent]
+		switch {
+		case frozen[parent]:
+			// Each file in a frozen folder is labelled too, so a hard link to it that already
+			// exists elsewhere in the project is no way to write it.
+			flags[rel] = fsfilter.Frozen
+		case kind != 0 && slices.Contains(gitMetadataFiles, name):
+			flags[rel] = fsfilter.ReadOnly
+		case kind == main && slices.Contains(gitMetadataFolders, name):
+			flags[rel] = fsfilter.Frozen
+		case kind == main && parent != ".git" && slices.Contains(gitFolderMarks, name):
+			flags[rel] = fsfilter.ReadOnly
+		}
+		if !isDir(rel) {
+			continue
+		}
+		frozen[rel] = flags[rel] == fsfilter.Frozen
+		switch {
+		case path.Base(parent) == "worktrees" && folders[path.Dir(parent)] == main:
+			folders[rel] = worktree
+			order = append(order, rel)
+		case strings.HasPrefix(rel, ".git/modules/") && !frozen[rel] && isDir(rel+"/objects") && isDir(rel+"/refs"):
+			folders[rel] = main
+			order = append(order, rel)
+		}
+	}
+	var reserved []fsfilter.Entry
+	reserve := func(folder string, names []string, flag uint32) {
+		for _, name := range names {
+			if _, exists := inventory.objects[folder+"/"+name]; !exists {
+				reserved = append(reserved, fsfilter.Entry{Path: folder + "/" + name, Flags: flag})
+			}
+		}
+	}
+	for _, folder := range order {
+		reserve(folder, gitMetadataFiles, fsfilter.ReadOnly)
+		if folders[folder] == main {
+			reserve(folder, gitMetadataFolders, fsfilter.Frozen)
+		}
+	}
+	slices.SortFunc(reserved, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
+	return flags, reserved
+}
+
+// gitMetadataEntry reports an entry that only Git metadata protection made. Nothing in a Git folder
+// is hidden by its name, so what is left there without the secret flag is that metadata.
+func gitMetadataEntry(entry fsfilter.Entry) bool {
+	return entry.Flags&fsfilter.Secret == 0 && (entry.Path == ".git" || strings.HasPrefix(entry.Path, ".git/"))
 }

@@ -53,10 +53,11 @@ func TestFilesystemSnapshotPreservesDeciderAndClosesExistingAliases(t *testing.T
 			t.Errorf("policy alias %s = %d", name, flags[name])
 		}
 	}
-	for _, name := range []string{"src/app.js", ".git/config"} {
-		if flags[name] != 0 {
-			t.Errorf("public path %s hidden", name)
-		}
+	if flags["src/app.js"] != 0 {
+		t.Error("public path src/app.js protected")
+	}
+	if flags[".git/config"] != fsfilter.ReadOnly {
+		t.Errorf(".git/config = %d, want read-only and readable", flags[".git/config"])
 	}
 	if _, err := captureFilesystemSnapshot(repo, s.policy.Profile, []string{"policy-alias"}, nil); err == nil {
 		t.Fatal("policy alias granted")
@@ -76,6 +77,155 @@ func TestFilesystemSnapshotPreservesDeciderAndClosesExistingAliases(t *testing.T
 	if err := s.revalidate(); err == nil {
 		t.Fatal("new secret did not require admission")
 	}
+}
+
+// Host Git runs what the project's Git folder names, so the box reads that metadata and never changes
+// it: the paths that exist are read-only or frozen, and the ones that do not exist yet are reserved,
+// so the box cannot create them. A repository nested elsewhere in the project is the box's own work.
+func TestFilesystemSnapshotProtectsGitMetadata(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	for _, dir := range []string{
+		".git/hooks/nested", ".git/objects/info", ".git/refs/heads",
+		// A submodule's Git folder, one grouped under a folder, and a linked worktree's.
+		".git/modules/lib/hooks", ".git/modules/lib/objects", ".git/modules/lib/refs/remotes/origin", ".git/modules/lib/logs/refs",
+		".git/modules/group/inner/objects", ".git/modules/group/inner/refs",
+		".git/worktrees/side",
+		"nested/.git/hooks",
+	} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{
+		".git/HEAD", ".git/hooks/pre-commit", ".git/hooks/nested/tool",
+		".git/modules/lib/HEAD", ".git/modules/lib/config", ".git/modules/lib/logs/HEAD",
+		// A remote branch named like Git metadata is an ordinary ref.
+		".git/modules/lib/refs/remotes/origin/HEAD", ".git/modules/lib/refs/remotes/origin/config",
+		".git/worktrees/side/commondir", ".git/worktrees/side/HEAD",
+		"nested/.git/config",
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("x\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A hook that already has a second name in the project is labelled through that name too.
+	if err := os.Link(filepath.Join(repo, ".git/hooks/pre-commit"), filepath.Join(repo, "src/hook-alias")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]uint32{}
+	for _, e := range s.policy.Entries {
+		got[e.Path] = e.Flags
+	}
+	reserved := map[string]uint32{}
+	for _, e := range s.policy.Reserved {
+		if _, exists := s.objects[e.Path]; exists {
+			t.Errorf("reserved path %s exists", e.Path)
+		}
+		reserved[e.Path] = e.Flags
+	}
+	for name, want := range map[string]uint32{
+		".git/config": fsfilter.ReadOnly, ".git/hooks": fsfilter.Frozen,
+		".git/hooks/pre-commit": fsfilter.Frozen, ".git/hooks/nested": fsfilter.Frozen, ".git/hooks/nested/tool": fsfilter.Frozen,
+		"src/hook-alias":          fsfilter.Frozen,
+		".git/modules/lib/config": fsfilter.ReadOnly, ".git/modules/lib/hooks": fsfilter.Frozen,
+		".git/modules/lib/objects": fsfilter.ReadOnly, ".git/modules/lib/refs": fsfilter.ReadOnly,
+		".git/modules/group/inner/objects": fsfilter.ReadOnly,
+		".git/worktrees/side/commondir":    fsfilter.ReadOnly,
+		// Ordinary Git state, and a repository the box may have made itself.
+		".git/HEAD": 0, ".git/objects": 0, ".git/refs": 0, ".git/objects/info": 0, ".git/modules/group": 0,
+		".git/modules/lib/HEAD": 0, ".git/modules/lib/logs": 0, ".git/modules/lib/refs/remotes/origin": 0,
+		".git/modules/lib/refs/remotes/origin/config": 0, "nested/.git/config": 0, "nested/.git/hooks": 0,
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %d, want %d", name, got[name], want)
+		}
+	}
+	for name, want := range map[string]uint32{
+		".git/commondir": fsfilter.ReadOnly, ".git/config.worktree": fsfilter.ReadOnly,
+		".git/info": fsfilter.Frozen, ".git/remotes": fsfilter.Frozen, ".git/branches": fsfilter.Frozen,
+		".git/modules/lib/commondir": fsfilter.ReadOnly, ".git/modules/lib/info": fsfilter.Frozen,
+		".git/modules/group/inner/config": fsfilter.ReadOnly, ".git/modules/group/inner/hooks": fsfilter.Frozen,
+		".git/worktrees/side/config.worktree": fsfilter.ReadOnly,
+		// A worktree shares the main folder's hooks; a folder that only looks like a Git folder has none.
+		".git/worktrees/side/hooks": 0, ".git/modules/group/config": 0, ".git/modules/lib/logs/config": 0,
+		".git/modules/lib/refs/remotes/origin/commondir": 0, "nested/.git/commondir": 0,
+	} {
+		if reserved[name] != want {
+			t.Errorf("reserved %s = %d, want %d", name, reserved[name], want)
+		}
+	}
+	if err := s.revalidate(); err != nil {
+		t.Fatal(err)
+	}
+	// Host Git replaces config when it saves a setting and adds a folder per worktree. Neither is a
+	// reason to restart a kept service, so neither changes the digest; a new secret still does.
+	digest := func() string {
+		t.Helper()
+		next, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := next.digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	before := digest()
+	if err := os.WriteFile(filepath.Join(repo, ".git/config.next"), []byte("[core]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(repo, ".git/config.next"), filepath.Join(repo, ".git/config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".git/worktrees/other"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if digest() != before {
+		t.Error("host Git use changed the service protection digest")
+	}
+	// The running admission is another matter: a Git folder or a reserved path that appears before
+	// the box starts needs a new admission, like a new secret.
+	if err := s.revalidate(); err == nil {
+		t.Fatal("a new worktree folder did not require admission")
+	}
+	if err := os.WriteFile(filepath.Join(repo, "late.pem"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if digest() == before {
+		t.Error("a new secret kept the service protection digest")
+	}
+}
+
+// A project that is a linked worktree or a submodule names its Git folder in a .git file. The box
+// could point that file at a folder of its own, so it is read-only.
+func TestFilesystemSnapshotProtectsGitFile(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: /elsewhere\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.policy.Reserved) != 0 {
+		t.Errorf("reserved = %v", s.policy.Reserved)
+	}
+	for _, e := range s.policy.Entries {
+		if e.Path == ".git" && e.Flags == fsfilter.ReadOnly {
+			return
+		}
+	}
+	t.Fatal(".git file is not read-only")
 }
 
 func TestFilesystemSnapshotInventoriesPrunedDirectoriesWithoutReadingTheirPolicies(t *testing.T) {

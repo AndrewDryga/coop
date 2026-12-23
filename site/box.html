@@ -225,10 +225,71 @@ coop fork docs claude -d               # tasks in the background
 <code>coop secrets add</code> keeps your app&#39;s API tokens outside the box. See <a href="secrets.html">secrets</a> for all
 three and how hiding works.</p>
 </section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
-<p>A normal writable run shares your checkout with the agent. The agent can change Git and editor
-files that run code later, when you use your tools on the host, including files in a new
-repository nested in the checkout. co:op adds safeguards to the Git commands it runs on the host,
-but cannot protect the commands you run yourself.</p>
+<p>A normal writable run shares your checkout with the agent. The agent can change files that run
+code later, when you use your tools on the host: a <code>Makefile</code>, a <code>package.json</code> script, an editor
+setting. Those show in <code>git diff</code>, so read a box&#39;s changes before you build or run them.</p>
+<p>Git&#39;s own settings do not show in a diff, and Git runs the commands they name: <code>core.fsmonitor</code>,
+<code>core.pager</code>, an alias, a filter or a merge driver in <code>.git/config</code>, and every file in <code>.git/hooks</code>.
+Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box reads these paths and cannot change
+them:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Your checkout and Git table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Path</th>
+<th scope="col">In the box</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.git/config</code></td>
+<td>read-only</td>
+</tr>
+<tr>
+<td><code>.git/hooks/</code>, <code>.git/info/</code>, <code>.git/remotes/</code> and <code>.git/branches/</code>, with everything in them</td>
+<td>read-only; nothing is added, removed or renamed</td>
+</tr>
+<tr>
+<td><code>.git/config.worktree</code> and <code>.git/commondir</code></td>
+<td>read-only, and cannot be created</td>
+</tr>
+<tr>
+<td>the same paths in the Git folder of each submodule under <code>.git/modules/</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td><code>commondir</code> and <code>config.worktree</code> in the Git folder of each linked worktree under <code>.git/worktrees/</code></td>
+<td>the same</td>
+</tr>
+<tr>
+<td>the <code>.git</code> folder itself</td>
+<td>cannot be renamed or replaced</td>
+</tr>
+<tr>
+<td>the <code>.git</code> file of a project that is a linked worktree or a submodule</td>
+<td>read-only</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Commits, merges, rebases, fetches, pushes, tags, stashes and <code>git worktree add</code> work as before,
+because none of them writes these paths. A command that saves a setting in <code>.git/config</code> is refused
+in the box: <code>git config</code> without <code>--global</code>, <code>git remote add</code>, <code>git branch -u</code>, <code>git submodule init</code>
+and <code>git sparse-checkout set</code>. <code>git push -u</code> pushes and then prints that it could not record the
+upstream. A new branch in the box records no upstream, so <code>git checkout -b &lt;name&gt; origin/&lt;branch&gt;</code>
+works. Change those settings on the host.</p>
+<p>The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
+box runs is covered from that box&#39;s next start.</p>
+<p>These cases are not covered, and plain Git on the host can still run what the box wrote:</p>
+<ul>
+<li>Under mount protection the box can write all of these paths.</li>
+<li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
+as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
+<code>.git</code> file in a submodule&#39;s working folder.</li>
+<li>A folder that <code>.git/config</code> names, such as <code>core.hooksPath</code> or an <code>include.path</code>, and the target
+of a <code>.git/hooks</code> or <code>.git/config</code> that is a link, stay writable when they are in the checkout.</li>
+<li>An unfinished rebase the box leaves in <code>.git</code> can hold <code>exec</code> steps. <code>git status</code> says that a
+rebase is in progress; <code>git rebase --abort</code> runs none of it, <code>git rebase --continue</code> does.</li>
+</ul>
+<p>co:op&#39;s own Git commands are protected from all four.</p>
 <p>For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use <a href="forks.html#isolated-write-forks"><code>coop fork &lt;name&gt; &lt;target&gt; --isolated</code></a>.</p>
 <p>What co:op&#39;s Git commands do depends on where the repository keeps its Git data:</p>

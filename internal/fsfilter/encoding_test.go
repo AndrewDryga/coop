@@ -189,3 +189,59 @@ func TestGeneratedUnicodeDataIsDeterministic(t *testing.T) {
 		t.Fatalf("missing %d Unicode mappings", len(table))
 	}
 }
+
+// A reserved path is denied by its path alone: it reaches the paths table, its folders are pinned,
+// and the path itself is never handed to the loader, which would fail to open what does not exist.
+func TestKernelPolicyReservesPathsWithoutPinningThem(t *testing.T) {
+	policy := Policy{
+		Entries:  []Entry{{".git/config", ReadOnly}, {".git/hooks", Frozen}},
+		Reserved: []Entry{{".git/commondir", ReadOnly}, {".git/info", Frozen}},
+	}
+	compiled, err := policy.Compile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(names ...string) PathKey {
+		k := PathKey{A: nameSeedA, B: nameSeedB, Root: 1}
+		for _, name := range names {
+			k = appendName(k, NameFingerprint(name, Profile{}))
+		}
+		return k
+	}
+	for names, want := range map[[2]string]uint32{
+		{".git", "config"}: ReadOnly, {".git", "hooks"}: Frozen, {".git", "commondir"}: ReadOnly, {".git", "info"}: Frozen,
+	} {
+		if got := compiled[key(names[0], names[1])]; got != want {
+			t.Errorf("%v = %d, want %d", names, got, want)
+		}
+	}
+	if compiled[key(".git")] != Custody {
+		t.Errorf(".git = %d, want custody only", compiled[key(".git")])
+	}
+	var out bytes.Buffer
+	if err := WriteKernelPolicies(&out, []Policy{policy}, testUnicodeData(t)); err != nil {
+		t.Fatal(err)
+	}
+	var counts [5]uint32
+	if err := binary.Read(bytes.NewReader(out.Bytes()[8:]), binary.LittleEndian, &counts); err != nil {
+		t.Fatal(err)
+	}
+	if counts[1] != 5 || counts[3] != 3 {
+		t.Fatalf("paths, pins = %d, %d; want 5 paths and pins for .git, config and hooks only", counts[1], counts[3])
+	}
+	for _, name := range []string{".git/commondir", ".git/info"} {
+		if bytes.Contains(out.Bytes(), []byte(name)) {
+			t.Errorf("reserved path %s is in the pin plan", name)
+		}
+	}
+	for _, bad := range []Policy{
+		{Reserved: []Entry{{".git/commondir", Secret}}},
+		{Reserved: []Entry{{".git/commondir", Custody}}},
+		{Entries: []Entry{{".git/config", ReadOnly}}, Reserved: []Entry{{".git/config", ReadOnly}}},
+		{Entries: []Entry{{".git/hooks/pre-commit", ReadOnly}}, Reserved: []Entry{{".git/hooks", Frozen}}},
+	} {
+		if err := WriteKernelPolicies(io.Discard, []Policy{bad}, testUnicodeData(t)); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -19,6 +20,10 @@ const (
 	Custody
 	Root
 )
+
+// Frozen marks a folder the box reads but never changes: nothing in it, at any depth, is written,
+// created, removed or renamed. Bit 16 is the loader's own mark for a read grant.
+const Frozen uint32 = 32
 
 const (
 	MaxDepth = 128
@@ -44,6 +49,9 @@ type Policy struct {
 	// descendants of hidden directories and existing hardlink aliases. The
 	// loader pins this inventory without discovering additional host policy.
 	Entries []Entry `json:"entries"`
+	// Reserved are paths that did not exist at admission and that the box must not create, such as
+	// .git/commondir. They are denied by path alone: the loader has no object to pin.
+	Reserved []Entry `json:"reserved,omitempty"`
 	// Grants are reviewed read-only regular files. Only held object identities
 	// grant reads; hashed paths never carry allow authority.
 	Grants []string `json:"grants,omitempty"`
@@ -115,12 +123,16 @@ func appendName(key PathKey, name NameKey) PathKey {
 }
 
 func (p Policy) Compile(root uint32) (map[PathKey]uint32, error) {
-	if root == 0 || len(p.Entries) > MaxPaths {
+	if root == 0 || len(p.Entries)+len(p.Reserved) > MaxPaths {
 		return nil, errors.New("filesystem policy exceeds its admission bounds")
 	}
 	compiled := make(map[PathKey]uint32)
-	for _, entry := range p.Entries {
-		if len(entry.Path) >= 4096 || entry.Path == "." || entry.Path != path.Clean(entry.Path) || strings.HasPrefix(entry.Path, "/") || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || entry.Flags == 0 || entry.Flags & ^(Secret|ReadOnly) != 0 {
+	for i, entry := range slices.Concat(p.Entries, p.Reserved) {
+		allowed := Secret | ReadOnly | Frozen
+		if i >= len(p.Entries) {
+			allowed = ReadOnly | Frozen
+		}
+		if len(entry.Path) >= 4096 || entry.Path == "." || entry.Path != path.Clean(entry.Path) || strings.HasPrefix(entry.Path, "/") || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || entry.Flags == 0 || entry.Flags&^allowed != 0 {
 			return nil, fmt.Errorf("invalid filesystem policy entry %q", entry.Path)
 		}
 		parts := strings.Split(entry.Path, "/")

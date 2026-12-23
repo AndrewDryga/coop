@@ -114,10 +114,47 @@ three and how hiding works.
 
 ## Your checkout and Git
 
-A normal writable run shares your checkout with the agent. The agent can change Git and editor
-files that run code later, when you use your tools on the host, including files in a new
-repository nested in the checkout. co:op adds safeguards to the Git commands it runs on the host,
-but cannot protect the commands you run yourself.
+A normal writable run shares your checkout with the agent. The agent can change files that run
+code later, when you use your tools on the host: a `Makefile`, a `package.json` script, an editor
+setting. Those show in `git diff`, so read a box's changes before you build or run them.
+
+Git's own settings do not show in a diff, and Git runs the commands they name: `core.fsmonitor`,
+`core.pager`, an alias, a filter or a merge driver in `.git/config`, and every file in `.git/hooks`.
+Under [eBPF protection](secrets.md#how-hiding-works) the box reads these paths and cannot change
+them:
+
+| Path | In the box |
+|---|---|
+| `.git/config` | read-only |
+| `.git/hooks/`, `.git/info/`, `.git/remotes/` and `.git/branches/`, with everything in them | read-only; nothing is added, removed or renamed |
+| `.git/config.worktree` and `.git/commondir` | read-only, and cannot be created |
+| the same paths in the Git folder of each submodule under `.git/modules/` | the same |
+| `commondir` and `config.worktree` in the Git folder of each linked worktree under `.git/worktrees/` | the same |
+| the `.git` folder itself | cannot be renamed or replaced |
+| the `.git` file of a project that is a linked worktree or a submodule | read-only |
+
+Commits, merges, rebases, fetches, pushes, tags, stashes and `git worktree add` work as before,
+because none of them writes these paths. A command that saves a setting in `.git/config` is refused
+in the box: `git config` without `--global`, `git remote add`, `git branch -u`, `git submodule init`
+and `git sparse-checkout set`. `git push -u` pushes and then prints that it could not record the
+upstream. A new branch in the box records no upstream, so `git checkout -b <name> origin/<branch>`
+works. Change those settings on the host.
+
+The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
+box runs is covered from that box's next start.
+
+These cases are not covered, and plain Git on the host can still run what the box wrote:
+
+- Under mount protection the box can write all of these paths.
+- A new repository nested in the checkout has its own settings. Once the box adds it to the index
+  as a submodule, `git status` on the host reads them. The same holds when the box rewrites the
+  `.git` file in a submodule's working folder.
+- A folder that `.git/config` names, such as `core.hooksPath` or an `include.path`, and the target
+  of a `.git/hooks` or `.git/config` that is a link, stay writable when they are in the checkout.
+- An unfinished rebase the box leaves in `.git` can hold `exec` steps. `git status` says that a
+  rebase is in progress; `git rebase --abort` runs none of it, `git rebase --continue` does.
+
+co:op's own Git commands are protected from all four.
 
 For Git storage that is independent of your checkout, with committed changes checked before they
 enter it, use [`coop fork <name> <target> --isolated`](forks.md#isolated-write-forks).

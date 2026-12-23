@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -36,6 +37,15 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 		for _, entry := range policy.Entries {
 			plan[entry.Path] |= entry.Flags
 			ancestors(entry.Path)
+		}
+		// A reserved path has no object. Its folders exist and are pinned like any other ancestor.
+		for _, entry := range policy.Reserved {
+			ancestors(entry.Path)
+		}
+		for _, entry := range policy.Reserved {
+			if _, exists := plan[entry.Path]; exists {
+				return fmt.Errorf("reserved filesystem path %q is also a protected object", entry.Path)
+			}
 		}
 		grants += len(policy.Grants)
 		for _, path := range policy.Grants {

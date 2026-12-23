@@ -2,8 +2,8 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-20
+sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
+updated: 2026-12-22
 ---
 
 ## Selection and policy
@@ -134,6 +134,76 @@ return before completed filesystem changes are reported, even after draining the
 queue. [Watchman documents the same unsupported synchronization guarantee](https://github.com/facebook/watchman/blob/main/website/docs/cookies.md#limitation-macos-fsevents).
 The November 2026 prototype reproduced this on 100 fsynced creates. A live index would still
 need fresh authority; a settling delay or watcher restart fallback does not close that gap.
+
+## Git metadata is read-only in the box (2026-12-22)
+
+Host Git runs commands that a repository's own Git folder names, and none of that shows in
+`git diff`: config keys (`core.fsmonitor`, `core.pager`, `core.sshCommand`, `core.editor`,
+`core.hooksPath`, `credential.helper`, `alias.*` with `!`, `filter.*`, `merge.*.driver`,
+`diff.*.textconv`, `uploadpack`, `receivepack`, and `include.path`, which brings any of them back),
+every file in `hooks/`, and `info/attributes`, which names the filters that run. A box planted
+`core.fsmonitor` and a `post-index-change` hook on 2026-12-22 and the hook ran on the owner's Mac.
+The trusted Git view (trusted-git-view.md) protects co:op's own commands; this protects plain Git.
+
+`gitMetadata` (filesystem_snapshot.go) classifies the project's `.git` and each Git folder in it.
+In a main folder (`.git`, and each folder under `.git/modules/` that holds `objects` and `refs`
+folders): `config`, `config.worktree` and `commondir` are `ReadOnly`; `hooks`, `info`, `remotes`
+and `branches` are `Frozen`. In a linked worktree's folder (`.git/worktrees/*`): `commondir` and
+`config.worktree` only, since it shares the main folder's hooks and info. A root `.git` that is
+not a folder (the project is a linked worktree or submodule) is `ReadOnly`. Facts that are easy to
+get wrong:
+
+- **`Frozen` (flag 32) is the only write-deny that covers a subtree.** `ReadOnly` applies to the
+  leaf alone (`restricted()` in filter.c), so `ReadOnly` on `hooks/` would still let the box add a
+  file inside it. `Frozen` denies WRITE and MOVE at any depth and leaves reads alone. `ReadOnly` on
+  a folder is still useful: the folder cannot be renamed or removed while its contents stay
+  writable (used on a submodule's `objects` and `refs`, below).
+- **Every existing path in a frozen folder is an entry too.** The folder's rule is found by
+  walking up from the file, so a hard link to `hooks/pre-commit` that already exists elsewhere in
+  the project would not pass it. With its own label the file is denied under either name. The box
+  cannot make such a link itself (`inode_link` asks MOVE on the old name).
+- **A path that does not exist is `Policy.Reserved`, not an entry.** The loader opens every entry
+  (`pin_path`), so an absent path fails admission. A reserved path goes into the paths table only;
+  its folders are pinned. The create, rename, link and symlink hooks all hash the new name, so the
+  box cannot create it. Both `revalidate` paths compare `Reserved`.
+- **`commondir` must be reserved in the MAIN Git folder.** Git honors `commondir` in any Git folder:
+  a box that created `.git/commondir` pointing at its own copy got its config read by host Git
+  (confirmed with Git 2.39). `config.worktree` is inert until `extensions.worktreeConfig` is set,
+  which needs a config write, and is reserved anyway.
+- **Custody on `.git` is what makes this hold.** An entry puts `Custody` on each ancestor, so the
+  box cannot rename `.git` away and build another. The same idea with read-only bind mounts fails
+  for this reason: `mv .git .git2` succeeds and the binds move with the folder.
+- **What marks a submodule's folder must not be the box's to remove.** The first version asked for
+  a `HEAD` file: the box could replace `HEAD` with a link and the next launch skipped the folder
+  (and `logs/` and `refs/remotes/origin/` hold a `HEAD` too, so they were taken for Git folders).
+  `objects` and `refs` are `ReadOnly` folders there, so the box cannot rename or remove them.
+- **The host is not governed.** co:op appends to `info/exclude` and the owner's `git config`
+  replaces `config` by rename. The path rule covers the new inode; the object label stays on the
+  old one.
+- **Git metadata is left out of `digest()`.** The digest decides whether a kept service is
+  replaced. Host Git replaces `config` whenever it saves a setting and adds a folder per worktree,
+  so with those identities in it a database restarted after `git push -u` on the host.
+- **In the box this breaks only commands that save a setting** (`git config`, `git remote add`,
+  `git branch -u`, `git submodule init`, `git sparse-checkout set`; `push -u` succeeds and prints
+  an error). The box's global config sets `branch.autoSetupMerge = false` (`buildGitConfig`),
+  because Git 2.39 exits 1 on `checkout -b x origin/y` when it cannot save the upstream; 2.47
+  prints an error and exits 0. `git gc` prints that it cannot update `info/refs` and succeeds.
+  co:op's own in-box code writes none of these paths.
+- **Not covered** (docs/box.md lists these for users): mount protection (the mount validator
+  refuses a bind nested in the writable project, and binds alone do not hold, see above); a NEW
+  repository nested in the project, which runs on host `git status` once the box adds a gitlink
+  for it to the index (confirmed), and the `.git` file of an existing submodule's working folder;
+  a folder that config names (`core.hooksPath`, `include.path`) and the target of a metadata path
+  that is a link; a Git folder the host creates while the box runs; and rebase state with `exec`
+  steps, which runs only on `git rebase --continue`. Only Git folders under `.git` are marked: a
+  nested repository elsewhere is the box's own scratch work, and marking one would stop the box
+  removing a worktree it made in a task's `tmp/`.
+- Index extensions, `objects/info/alternates`, `HEAD`, refs, `MERGE_*`, `shallow` and
+  `sequencer/todo` run nothing (reviewed 2026-12-22).
+
+Tests: `TestFilesystemSnapshotProtectsGitMetadata`, `TestFilesystemSnapshotProtectsGitFile`,
+`TestKernelPolicyReservesPathsWithoutPinningThem`, and live `TestFilesystemGitMetadataRuntime`
+(testdata/filesystem_git_metadata.py), which fails when the classifier's result is dropped.
 
 ## Trusted-host snapshot contract
 
@@ -440,6 +510,10 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-22 — Git metadata is read-only in the box: the `Frozen` subtree flag, `Policy.Reserved`
+  for paths that do not exist, and the `.git` classifier (task
+  2026-12-22-box-can-write-the-repo-s-git-config-giving-host). Mount protection and nested
+  repositories are not covered.
 - 2026-12-20 — removed the `Probes` list and its probe folder cleanup, the 13.0.0 hook generation
   (`hookGenerations`) and the refusal that named the builds before the shared controller (owner
   decision: no older state is read). A record of either shape is refused plainly and left as it is

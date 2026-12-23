@@ -49,6 +49,7 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
 #define CUSTODY 4
 #define ROOT 8
 #define GRANTED 16
+#define FROZEN 32
 #define WRITE 1
 #define MOVE 2
 #define STAT 4
@@ -140,9 +141,12 @@ INLINE int denied(struct dentry *d, int operation, int reason) {
 }
 
 /* Stat of a hidden leaf returns metadata, never bytes. Its ancestors still apply,
- * so a hidden directory keeps everything below it. */
+ * so a hidden directory keeps everything below it. A frozen folder is read like any other, but
+ * nothing in it, at any depth, is written, created, removed or renamed: Git runs what it finds in
+ * .git/hooks on the host, and the box could add a file there that no launch had seen. */
 INLINE int restricted(u32 flags, int operation, int leaf) {
     if (leaf && operation == STAT) return 0;
+    if ((flags & FROZEN) && (operation & (WRITE|MOVE))) return 1;
     return (flags & SECRET) || (leaf && (((flags & READONLY) && operation) || ((flags & CUSTODY) && (operation & MOVE))));
 }
 

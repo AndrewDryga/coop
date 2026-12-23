@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1541,6 +1542,98 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 		t.Fatalf("policy workflows: %d %v\n%s", code, err, output.String())
 	}
 	t.Log(output.String())
+}
+
+// Host Git runs the commands a repository's own Git folder names, and none of that shows in a diff. A
+// box therefore reads .git/config, hooks and info and cannot change them, cannot create the files
+// that would override them, and still commits, merges and rebases. After the box, plain Git on the
+// host runs nothing the box asked for.
+func TestFilesystemGitMetadataRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	repo, git := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(repo, "git-metadata-ran")
+	if err := os.WriteFile(filepath.Join(repo, "payload.sh"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-qm", "fixtures")
+	git("worktree", "add", "-q", filepath.Join(t.TempDir(), "side"), "-b", "side")
+	// A submodule's Git folder, as git submodule add leaves one, without a second repository.
+	for _, dir := range []string{".git/hooks", ".git/info", ".git/modules/lib/hooks", ".git/modules/lib/objects", ".git/modules/lib/refs"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{".git/hooks/existing-hook": "#!/bin/sh\n# existing\n", ".git/modules/lib/HEAD": "ref: refs/heads/main\n", ".git/modules/lib/config": "[core]\n\tbare = false\n"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A hook with a second name outside the Git folder, as an earlier box or a setup script may have
+	// left one: the box must not write the hook through it.
+	if err := os.Link(filepath.Join(repo, ".git/hooks/existing-hook"), filepath.Join(repo, "hook-alias")); err != nil {
+		t.Fatal(err)
+	}
+	metadata := func() map[string]string {
+		t.Helper()
+		state := map[string]string{}
+		for _, name := range []string{".git/config", ".git/hooks", ".git/info", ".git/modules/lib", ".git/modules/lib/hooks", ".git/worktrees/side/commondir", ".git/config.worktree", ".git/commondir", ".git/remotes", ".git/branches"} {
+			info, err := os.Lstat(filepath.Join(repo, name))
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				state[name] = "absent"
+			case err != nil:
+				t.Fatal(err)
+			case info.IsDir():
+				entries, err := os.ReadDir(filepath.Join(repo, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, entry := range entries {
+					state[name] += entry.Name() + " " + entry.Type().String() + "\n"
+				}
+			default:
+				data, err := os.ReadFile(filepath.Join(repo, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				state[name] = info.Mode().String() + "\n" + string(data)
+			}
+		}
+		return state
+	}
+	before := metadata()
+	script, err := os.ReadFile("testdata/filesystem_git_metadata.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	// The repository keeps its host path in the box, so the worktree's pointers resolve there too.
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script)}})
+	if err != nil || code != 0 {
+		t.Fatalf("Git metadata workflows: %d %v\n%s", code, err, output.String())
+	}
+	t.Log(output.String())
+	if after := metadata(); !maps.Equal(before, after) {
+		t.Fatalf("the box changed Git metadata:\nbefore %q\nafter  %q", before, after)
+	}
+	git("status", "--porcelain")
+	git("diff", "--stat")
+	git("log", "--oneline", "-1")
+	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("host Git ran the box's command: %v", err)
+	}
+	// The box's own Git work landed: its tag exists and its topic branch is merged.
+	git("rev-parse", "--verify", "-q", "box-tag")
+	git("merge-base", "--is-ancestor", "topic", "main")
 }
 
 // deniedAfterOwnerDeath runs a denial probe in a box whose protection lost its owner. The probe
