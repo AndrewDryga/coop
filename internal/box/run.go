@@ -2487,6 +2487,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	var appleDir, appleLaunch string
 	if rt.AppleReady() {
+		// A run that skips Apple admission has no guard to hold its network rules. Refuse it
+		// here: the steps below would otherwise use the missing guard and crash.
+		if appleNetwork != nil && appleGuard == nil {
+			return finish(-1, errors.New("this run cannot use restricted networking with Apple's container runtime"))
+		}
 		appleLaunch = newAppleLaunchID()
 		if networkName != "" || needsAppleIP(appleNetwork) {
 			var hosts map[string]string

@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **A run that Apple's container runtime cannot guard no longer crashes.** Writing a commit message in the desktop app, and the loop's repair of a review's format, crashed coop with a nil pointer on a Mac that uses Apple's container runtime. They now end with an error that says the run cannot use restricted networking there. The commit message draft still does not work with that runtime.
 - **Desktop: an agent's question has a Send button and less to read.** The question card is no longer yellow, shows the text field only when you ask to write another answer, and sends the chosen options with one button. An answered card lists only what you chose. A blocked task's decision is a plain card, and "Use recommendation" is gone where an option is already marked Recommended.
 - **Desktop: dictation ends quietly.** Stopping the microphone with no words heard showed a red notice each time. It now says something only when the microphone gave no sound at all for four seconds.
 - **Desktop: a task an agent offers to file needs a short title.** A title over 256 bytes failed with "task title must be one safe line". Agents are now told to keep the title to one line of at most 200 characters, and an offer with a longer one says so before it is pressed.
