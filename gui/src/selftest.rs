@@ -1278,19 +1278,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = std::fs::create_dir_all(&login);
     let named = |name: &str| login.join(name).to_string_lossy().into_owned();
     let (before, first, second) = (named("before.png"), named("v1.png"), named("v2.png"));
+    let damaged = named("v3.png");
     for p in [&before, &first, &second] {
-        let _ = std::fs::write(p, p.as_bytes());
+        let _ = image::RgbaImage::new(8, 8).save(p);
     }
+    // A good header with the rest cut off.
+    let _ = std::fs::read(&first).and_then(|whole| std::fs::write(&damaged, &whole[..40.min(whole.len())]));
     let marked = |cx: &mut gpui::AsyncApp, p: &str| {
         window.update(cx, |shell, _, _| model::shot_key(p).is_some_and(|k| shell.seen.contains(&k))).unwrap_or(false)
     };
+    // A mark waits for the picture to decode off the window's thread.
+    let decoded = Duration::from_millis(400);
+    let broken = vec![damaged.clone()];
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_lightbox(cx);
+        shell.open_lightbox(broken, 0, cx);
+    });
+    cx.background_executor().timer(decoded).await;
+    check("opening a damaged picture does not mark it seen", !marked(cx, &damaged));
     let set = vec![before.clone(), first.clone(), second.clone()];
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_lightbox(cx);
         shell.open_lightbox(set, 1, cx);
     });
+    cx.background_executor().timer(decoded).await;
     check("opening a picture marks it seen, and only it", marked(cx, &first) && !marked(cx, &before) && !marked(cx, &second));
     let _ = window.update(cx, |shell, _, cx| shell.lightbox_compare(cx));
+    cx.background_executor().timer(decoded).await;
     check("comparing a picture marks the picture beside it seen", marked(cx, &before) && !marked(cx, &second));
     let made: Vec<String> = [&before, &first].into_iter().filter_map(|p| model::shot_key(p)).collect();
     let later = std::time::SystemTime::now() + Duration::from_secs(5);
@@ -1306,7 +1320,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // stays pressable: it only opens a view.
     let picture = std::env::temp_dir().join(format!("coop-gui-offer-{}/t/screenshots/v1.png", std::process::id()));
     let _ = std::fs::create_dir_all(picture.parent().unwrap_or(&picture));
-    let _ = std::fs::write(&picture, b"picture");
+    let _ = image::RgbaImage::new(8, 8).save(&picture);
     let named = window
         .update(cx, |shell, _, _| {
             let mut named = None;
@@ -1378,6 +1392,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
         let every = picture.to_string_lossy().into_owned();
         let _ = window.update(cx, |shell, _, cx| shell.open_screen(&project, &id, vec![every], 0, cx));
+        cx.background_executor().timer(decoded).await;
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
         let opened = window.update(cx, |shell, _, _| key.as_ref().is_some_and(|k| shell.seen.contains(k))).unwrap_or(false);
         let stays = opened && listed(cx);
@@ -1386,7 +1401,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let after = listed(cx);
         check("a task whose screenshots were all opened stays on the Screens view after the viewer closes", stays && after);
         press_drawn(cx, "screens dismiss").await;
-        check("Dismiss takes a task whose screenshots were all opened off the Screens view", after && !listed(cx));
+        check("Hide takes a task whose screenshots were all opened off the Screens view", after && !listed(cx));
         // A task listed only by Show seen goes when Show seen is turned off.
         let shown = |cx: &mut gpui::AsyncApp, all: bool| {
             let _ = window.update(cx, |shell, _, cx| {

@@ -2103,7 +2103,7 @@ impl Shell {
         })
         .detach();
         cx.subscribe(&agent_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_agent(cx)).detach();
-        let shot_input = cx.new(|cx| crate::input::TextInput::new("What should change in this box?", cx).area().sends().bare().low());
+        let shot_input = cx.new(|cx| crate::input::TextInput::new("What should change here?", cx).area().sends().bare().low());
         cx.subscribe(&shot_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_shot_note(cx)).detach();
         // The field takes Escape before the shell does: the viewer's own order decides, so a typed
         // comment asks first and an empty one closes its box. The field let go of the keyboard
@@ -10716,10 +10716,25 @@ impl Shell {
         cx.notify();
     }
 
-    /// Marks pictures the viewer shows as opened.
+    /// Marks pictures the viewer shows as opened: only those that decode, since nobody has seen
+    /// a damaged one. Decoded off the window's thread.
     fn mark_opened(&mut self, paths: impl IntoIterator<Item = String>, cx: &mut Context<Self>) {
-        let keys: Vec<String> = paths.into_iter().filter_map(|p| shot_key(&p)).collect();
-        self.mark_seen(keys, cx);
+        let new: Vec<(String, String)> =
+            paths.into_iter().filter_map(|p| shot_key(&p).map(|key| (p, key))).filter(|(_, key)| !self.seen.contains(key)).collect();
+        if new.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let decodes = |path: &str| {
+                crate::picture::read(std::path::Path::new(path)).is_ok_and(|(_, bytes)| image::load_from_memory(&bytes).is_ok())
+            };
+            let keys = cx
+                .background_executor()
+                .spawn(async move { new.into_iter().filter(|(path, _)| decodes(path)).map(|(_, key)| key).collect::<Vec<_>>() })
+                .await;
+            let _ = this.update(cx, |this, cx| this.mark_seen(keys, cx));
+        })
+        .detach();
     }
 
     /// Marks screenshots as opened, by `shot_key`, and adds the new marks to seen.txt off the

@@ -1593,8 +1593,8 @@ fn screens_feed(
         let paths: Vec<String> = t.more.shots.iter().map(|s| s.path.clone()).collect();
         let seen_line = match (shots.len(), new) {
             (0, _) => "No screenshots".to_string(),
-            (n, 0) => format!("All {n} seen"),
-            (n, new) => format!("{} of {n} seen", n - new),
+            (_, 0) => "Seen".to_string(),
+            (_, new) => format!("{new} new"),
         };
         // All opened on this visit: it stays, quieter, until the person dismisses it or leaves.
         let done = new == 0 && !shell.screens_show_seen && !picked;
@@ -1688,8 +1688,8 @@ fn screens_feed(
                     .when(done, |d| {
                         let task = (project.clone(), id.clone());
                         d.child(
-                            crate::controls::probe(button(SharedString::from(format!("screens-dismiss-{i}")), "Dismiss", false), || "screens dismiss")
-                                .tipped("Takes this task off the list. Show seen lists it again.")
+                            crate::controls::probe(button(SharedString::from(format!("screens-dismiss-{i}")), "Hide", false), || "screens dismiss")
+                                .tipped("Show seen lists it again")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.screens_visit.borrow_mut().remove(&task);
                                     cx.notify();
@@ -2993,8 +2993,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         .when(shell.task_group == TaskGroup::Screens && shell.screens_pick.is_some(), |d| {
                             let count = shell.screens_pick.as_ref().map(Vec::len);
                             d.child(
-                                toggle_chip("screens-pick", "Picked by the agent", count, true, theme::cyan())
-                                    .tipped("Shows the finished tasks with screenshots you have not opened.")
+                                toggle_chip("screens-pick", "From the agent", count, true, theme::cyan())
+                                    .tipped("Back to every task with new screenshots")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.screens_pick = None;
                                         cx.notify();
@@ -3013,7 +3013,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             let sets: Vec<_> = screens.iter().filter(|s| s.new > 0).map(|s| s.shots.clone()).collect();
                             d.child(
                                 button("screens-all-seen", "Mark all seen", false)
-                                    .tipped("Marks every screenshot listed here as opened.")
+                                    .tipped("Marks every screenshot in this list")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.screens_visit.borrow_mut().clear();
                                         let keys: Vec<_> =
@@ -4522,7 +4522,12 @@ pub(super) fn screenshot_tile(id: String, source: Option<gpui::ImageSource>, hei
         // read, never an empty dark box.
         .child(tile_mark().absolute().top_0().left_0())
         // The whole picture, not a cut of its middle: a wide page's change is often at its edge.
-        .when_some(source, |d, file| d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Contain)))
+        .when_some(source, |d, file| d.child(
+            gpui::img(file)
+                .size_full()
+                .object_fit(gpui::ObjectFit::Contain)
+                .with_fallback(|| picture_refused(crate::picture::Refused::Unreadable).into_any_element()),
+        ))
 }
 
 /// The most lines of a task's title a `task` button shows.
@@ -4591,7 +4596,7 @@ pub(super) fn screenshot_group(
         .child(
             div()
                 .flex()
-                .gap(px(theme::SPACE_12))
+                .gap(px(theme::SPACE_4))
                 .when_some(first, |d, first| d.child(tile(first, false)))
                 // Between the two pictures: opens them compared.
                 .children(compare)
@@ -4674,7 +4679,7 @@ pub fn screenshots(
                 )
             })
     };
-    let mut out = div().pt(px(theme::SPACE_12)).gap(px(theme::SPACE_16)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
+    let mut out = div().pt(px(theme::SPACE_12)).gap_x(px(theme::SPACE_32)).gap_y(px(theme::SPACE_16)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
     for (i, view) in views.iter().enumerate() {
         let set = Rc::new(view.all());
         // The current result on the right; on the left what it replaced: the picture from
@@ -4691,7 +4696,7 @@ pub fn screenshots(
             let right = (1..set.len()).find(|at| !opened.contains(&set[*at])).unwrap_or(last);
             let (set, of, what) = (set.clone(), feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone())), view.what.clone());
             let tall = if feed.is_some() { 170. } else { 128. };
-            crate::controls::icon_button(SharedString::from(format!("shot-compare-{i}")), Glyph::Diff, "Compare the first picture with the newest you have not opened")
+            crate::controls::icon_button(SharedString::from(format!("shot-compare-{i}")), Glyph::Diff, "Compare before and after")
                 .flex_none()
                 .mt(px((tall - theme::HEIGHT_REGULAR) / 2.))
                 .mx(px(-theme::SPACE_4))

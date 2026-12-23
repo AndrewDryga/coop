@@ -110,7 +110,8 @@ pub struct Marks {
     pub area: (u32, u32),
     /// The share of that area's pixels that differ.
     pub share: f32,
-    pub same_size: bool,
+    /// Both pictures' sizes in pixels.
+    pub sizes: ((u32, u32), (u32, u32)),
 }
 
 impl Lightbox {
@@ -474,6 +475,12 @@ pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
     compare_as(a, b, false)
 }
 
+/// Both sizes, for the line that tells how two pictures differ. Nothing when they are the same.
+fn sizes_apart(m: &Marks) -> String {
+    let ((aw, ah), (bw, bh)) = m.sizes;
+    if m.sizes.0 == m.sizes.1 { String::new() } else { format!(" · {aw}×{ah} and {bw}×{bh}") }
+}
+
 /// `compare`; `own` for pictures the person chose (`Lightbox::own`).
 pub fn compare_as(a: &str, b: &str, own: bool) -> Result<Marks, String> {
     // Each is measured before it is decoded, unless the person chose the pictures: a box wrote
@@ -499,7 +506,7 @@ pub fn compare_as(a: &str, b: &str, own: bool) -> Result<Marks, String> {
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let file = folder.join(format!("{:016x}.png", key.finish()));
     diff.mask.save(&file).map_err(|e| e.to_string())?;
-    Ok(Marks { mask: file, regions: diff.regions, area: diff.area, share: diff.share, same_size: ia.dimensions() == ib.dimensions() })
+    Ok(Marks { mask: file, regions: diff.regions, area: diff.area, share: diff.share, sizes: (ia.dimensions(), ib.dimensions()) })
 }
 
 /// An icon button as a part of a `segmented` group: the group draws the corners, and the part
@@ -617,6 +624,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .w(px(iw * scale))
                 .h(px(ih * scale))
                 .object_fit(gpui::ObjectFit::Fill)
+                // The header was fine and the rest is not, or the file is gone.
+                .with_fallback(|| super::tasks::picture_refused(crate::picture::Refused::Unreadable).into_any_element())
                 .into_any_element()
         }
         Err(why) => div().absolute().left_0().top_0().w(px(pw)).h(px(ph)).child(super::tasks::picture_refused(why)).into_any_element(),
@@ -725,7 +734,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .max_w(px(pw / 2.0 - 30.))
             .h(px(30.))
             .pl(px(theme::SPACE_8))
-            .pr(px(if many { theme::SPACE_4 } else { theme::SPACE_8 }))
+            .pr(px(if view.shots.len() > 2 { theme::SPACE_4 } else { theme::SPACE_12 }))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
@@ -752,12 +761,13 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .text_color(theme::muted())
                     .clipped_as(name_of(path), path.clone()),
             )
-            // Which picture of how many, so the arrows have a known end either way.
-            .when(many, |d| {
+            // Which picture of how many, so the arrows have a known end either way. Two pictures
+            // side by side leave nothing to step to.
+            .when(view.shots.len() > 2, |d| {
                 let at = if i == 1 { view.other } else { Some(view.at) }.unwrap_or(0);
                 d.child(div().flex_none().type_sm().font_features(theme::tnum()).text_color(theme::muted()).child(format!("{} of {}", at + 1, view.shots.len())))
             })
-            .when(many, |d| {
+            .when(view.shots.len() > 2, |d| {
                 d.child(div().flex().flex_none().child(step(("pane-prev", i), Glyph::Left, -1, cx)).child(step(
                     ("pane-next", i),
                     Glyph::Right,
@@ -941,11 +951,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     let compared = view.diff.as_ref().filter(|d| comparing && view.marks && Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r)));
     // A comparison that failed says so in a notice under the bar, not in the bar's words.
     let failed = compared.and_then(|d| d.result.as_ref()).and_then(|r| r.as_ref().err()).cloned();
+    let alike = compared.and_then(|d| d.result.as_ref()).and_then(|r| r.as_ref().ok()).is_some_and(|m| m.regions.is_empty());
     let verdict = compared.and_then(|d| match &d.result {
         None => Some(("Comparing…".to_string(), theme::muted())),
         Some(Err(_)) => None,
         Some(Ok(m)) if m.share == 0.0 => Some((
-            if m.same_size { "No difference".to_string() } else { "Sizes differ, the shared area is the same".to_string() },
+            if m.sizes.0 == m.sizes.1 { "No difference".to_string() } else { format!("Same where they overlap{}", sizes_apart(m)) },
             theme::success(),
         )),
         Some(Ok(m)) => Some((
@@ -953,7 +964,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 "{} · {} of the picture{}",
                 if m.regions.len() == 1 { "1 change".to_string() } else { format!("{} changes", m.regions.len()) },
                 if m.share < 0.001 { "under 0.1%".to_string() } else { format!("{:.1}%", m.share * 100.0) },
-                if m.same_size { "" } else { " · sizes differ" }
+                sizes_apart(m)
             ),
             theme::body(),
         )),
@@ -1095,15 +1106,17 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                     .tipped("Both pictures in one place, with a divider to drag across them")
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
                             ]))
-                            .child(
+                            // Nothing differs: there is nothing to outline.
+                            .when(!alike, |d| d.child(
                                 toggle_chip("marks", "Differences", None, view.marks, theme::cyan())
                                     .child(div().size(px(8.)).rounded(px(theme::RADIUS_2)).bg(pink))
                                     .tipped("Outlines each place the two pictures differ and dims the rest")
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
-                            )
+                            ))
                         })
                     })
-                    .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
+                    // One change needs no count and no arrows: it is on screen, and ⌘↓ still goes to it.
+                    .when_some(marks.as_ref().filter(|m| m.regions.len() > 1), |d, m| {
                         d.child(segmented([
                             icon_part("change-prev", Glyph::Up, "Previous change\u{a0}\u{a0}⌘↑")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
