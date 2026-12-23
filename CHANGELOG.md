@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+<!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+
+- Security: under eBPF protection a box can no longer change the Git settings that run commands on the host. `.git/config`, `.git/hooks/`, `.git/info/`, `.git/remotes/` and `.git/branches/` are read-only in the box, `.git/config.worktree` and `.git/commondir` cannot be created, and the `.git` folder cannot be renamed or replaced; the same holds for each submodule's Git folder, and for `commondir` in each linked worktree's. Before this, an agent could set `core.fsmonitor` or add a hook, and the next `git status` you ran in the project ran its command on your machine. Commits, rebases, fetches and pushes in the box work as before; `git config` without `--global` and `git remote add` are refused there, and a new branch in the box records no upstream. Mount protection does not have this rule yet, and `docs/box.md` lists what else is not covered.
+
+
 ## 19.0.0
 
 - Desktop: the Todo column's Start names the agent it runs in its tooltip, and an arrow beside it opens the agent, model and effort pickers for the project's queue. It starts from the choice made in the task pickers.
