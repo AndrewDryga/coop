@@ -142,6 +142,9 @@ type filesystemSnapshot struct {
 	// with each, and gitUnread what of those settings could not be read (hostfiles_git.go).
 	gitPaths  []hostGitPath
 	gitUnread []string
+	// hookFolders are the hooks folders Git tracks nothing in. They are frozen here, and the box
+	// gets a copy of each mounted over it (hookfolder.go).
+	hookFolders []string
 }
 
 // Count a hidden directory once, as the mount backend does, while including
@@ -158,6 +161,17 @@ func (s *filesystemSnapshot) secretCount() int {
 		}
 	}
 	return count
+}
+
+// secretPaths are the paths the snapshot hides from the box, each hidden folder with all it holds.
+func (s *filesystemSnapshot) secretPaths() map[string]bool {
+	secret := map[string]bool{}
+	for _, entry := range s.policy.Entries {
+		if entry.Flags&fsfilter.Secret != 0 {
+			secret[entry.Path] = true
+		}
+	}
+	return secret
 }
 
 // captureFilesystemSnapshot uses the existing decider and walks even hidden
@@ -220,6 +234,12 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	for rel := range claude.flags {
 		s.hostFiles[s.objects[rel].id] = true
 	}
+	// Counted by name in the digest like the rest: Husky replaces its files on every install on
+	// the host, and a kept service must not restart for that.
+	for rel := range claude.hookFlags {
+		s.hostFiles[s.objects[rel].id] = true
+	}
+	s.hookFolders = claude.hooks
 	s.claudePaths = slices.Sorted(maps.Keys(claude.flags))
 	slices.SortFunc(s.policy.Entries, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	slices.Sort(s.policy.Grants)
@@ -598,7 +618,7 @@ var (
 //
 // A path that is a link is protected as the link. What it points at, and the files that config
 // itself includes (include.path), are protected in hostfiles_git.go. The folder core.hooksPath
-// names is not.
+// names is frozen when Git tracks nothing in it, and the box gets a copy (hookfolder.go).
 func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.Entry) {
 	root, exists := inventory.objects[".git"]
 	if !exists {

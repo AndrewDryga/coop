@@ -55,6 +55,11 @@ type claudeRules struct {
 	// gitUnread what of those settings co:op could not read (hostfiles_git.go).
 	git       []hostGitPath
 	gitUnread []string
+	// hooks are the hooks folders Git tracks nothing in, and hookFlags the rules that freeze the
+	// host's folder: the box works in a copy mounted over it (hookfolder.go). They are kept apart
+	// from flags, whose files a box is given to propose changes to.
+	hooks     []string
+	hookFlags map[string]uint32
 }
 
 // hostFileTree answers questions about the names in a project's inventory, in the disk's own
@@ -227,7 +232,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		return claudeRules{}
 	}
 	t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
-	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}}
+	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, hookFlags: map[string]uint32{}}
 	// reserve keeps the names below the last folder that exists from being made: the folders on
 	// the way as folders only, and the last name with flag.
 	reserve := func(at resolved, flag uint32) {
@@ -357,6 +362,14 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		}
 	}
 	rules.git = named.resolve(t)
+	// Each existing path is labelled, as in any frozen folder: a hard link to a hook that already
+	// exists elsewhere in the project is then no way to write the host's file.
+	rules.hooks = generatedHookFolders(t, &rules.gitUnread)
+	for _, dir := range rules.hooks {
+		for _, name := range t.subtree(dir) {
+			rules.hookFlags[name] = fsfilter.Frozen
+		}
+	}
 
 	commands(file(hostsurface.ClaudeMCPFile), hostsurface.ReadClaudeMCPCommands, &rules.unread)
 	if dir, linked, ok := settingsFolder(hostsurface.ClaudeDir); ok {
@@ -445,8 +458,8 @@ func projectRelative(repo, target string) (string, bool) {
 	return "", false
 }
 
-// hostMetadata joins the two classifiers of paths the host runs things from: Git's own folder and
-// Claude Code's settings and hooks.
+// hostMetadata joins the classifiers of paths the host runs things from: Git's own folder, Claude
+// Code's settings and hooks, and the hooks folders Git tracks nothing in.
 func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.Profile) (map[string]uint32, []fsfilter.Entry) {
 	flags, reserved := gitMetadata(inventory)
 	claude := claudeHostFiles(root, inventory, profile)
@@ -454,6 +467,9 @@ func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.
 		flags = map[string]uint32{}
 	}
 	for rel, flag := range claude.flags {
+		flags[rel] |= flag
+	}
+	for rel, flag := range claude.hookFlags {
 		flags[rel] |= flag
 	}
 	reserved = append(reserved, claude.reservedEntries()...)

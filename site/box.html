@@ -113,6 +113,7 @@
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
 <li class="reference-subsection"><a href="#what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</a></li>
 <li class="reference-subsection"><a href="#settings-files-in-the-checkout">Settings files in the checkout</a></li>
+<li class="reference-subsection"><a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a></li>
 <li><a href="#files-claude-code-runs-on-the-host">Files Claude Code runs on the host</a></li>
 <li class="reference-subsection"><a href="#files-codex-runs-on-the-host">Files Codex runs on the host</a></li>
 <li class="reference-subsection"><a href="#changing-one-of-these-files-from-a-box">Changing one of these files from a box</a></li>
@@ -331,10 +332,10 @@ project&#39;s Dockerfile, which a box can write, is not on that list.</li>
 <li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
 as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
 <code>.git</code> file in a submodule&#39;s working folder.</li>
-<li>The folder <code>core.hooksPath</code> names stays writable in a box when it is in the checkout: <code>.githooks</code>
-from <code>coop init</code>, Husky&#39;s <code>.husky/_</code> and the hook files in <code>.husky</code>. Your next commit on the host
-runs hooks a box may have changed, the same way your next <code>make</code> runs a <code>Makefile</code> it changed. A
-tracked hook shows in <code>git diff</code>. Husky&#39;s <code>.husky/_</code> is ignored by Git and does not.</li>
+<li>Hooks that Git tracks stay writable in a box: <code>.githooks</code> from <code>coop init</code>, and the hook files
+in <code>.husky</code>. Your next commit on the host runs hooks a box may have changed, the same way your
+next <code>make</code> runs a <code>Makefile</code> it changed, and the change shows in <code>git diff</code>. See
+<a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a> for the hooks Git does not track.</li>
 <li>An included file or a link target in a fork&#39;s checkout, in a submodule&#39;s own settings, or named
 after the box started. A box that was running when you added the include keeps the rules it
 started with until it restarts.</li>
@@ -469,6 +470,80 @@ only what those settings name: a <code>.gitconfig</code> that nothing includes s
 <p>When Git tracks such a file, the box can no longer check out, merge or rebase across a commit that
 changes it. Git cannot replace the file and says <code>unable to unlink old &#39;.gitconfig&#39;: Permission denied</code>. <code>git checkout</code> still moves to the other branch, and the file then shows as modified.
 <code>git checkout -f &lt;branch&gt;</code> or <code>git reset --hard</code> puts the tree back.</p>
+<h3 id="git-hooks-in-the-checkout">Git hooks in the checkout</h3>
+<p>Git on the host runs the hooks in the folder <code>core.hooksPath</code> names. What a box may do there
+depends on whether Git tracks the folder:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Git hooks in the checkout table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Hooks folder</th>
+<th scope="col">In the box</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Git tracks a file there now or in local history, such as <code>.githooks</code> from <code>coop init</code></td>
+<td>ordinary source: the box edits it and the change shows in <code>git diff</code></td>
+</tr>
+<tr>
+<td>The folder is absent from the index and local history, such as Husky&#39;s <code>.husky/_<wbr/></code></td>
+<td>the box gets its own copy; your folder does not change</td>
+</tr>
+</tbody>
+</table></div></div>
+<p>Husky writes <code>.husky/_</code> again on every <code>npm install</code> and tells Git to ignore it, so a change there
+shows in no diff. A box therefore starts with a copy of the folder as it is on your computer,
+mounted over it at the same path. <code>npm install</code>, commits, checkouts, merges and rebases work in the
+box as before, and Git in the box runs the hooks in the copy. The copy is removed when the box
+ends. Your own <code>npm install</code> on the host writes your folder as before.</p>
+<p>co:op takes two folders as hooks folders: the one <code>core.hooksPath</code> names in <code>.git/config</code> or in
+your global Git config, and <code>.husky/_</code> in a checkout that has a <code>.husky</code> folder. In a fresh clone
+Husky has not set <code>core.hooksPath</code> yet, so co:op makes an empty <code>.husky/_</code> when the box starts.
+Git does not list an empty folder.</p>
+<p>Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box cannot write your folder under another
+spelling of its name, and cannot rename a folder above it.</p>
+<p>In the box these commands fail for a folder that has a copy:</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Git hooks in the checkout table"><table class="ref">
+<thead>
+<tr>
+<th scope="col">Command</th>
+<th scope="col">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rm -rf .husky/_<wbr/></code></td>
+<td>empties the copy, then fails with <code>Device or resource busy</code></td>
+</tr>
+<tr>
+<td><code>git clean -fdx</code></td>
+<td>removes everything else and the files in the copy, prints <code>failed to remove .husky/_<wbr/>/</code>, exits 1</td>
+</tr>
+<tr>
+<td><code>mv .husky elsewhere</code>, <code>git mv .husky elsewhere</code></td>
+<td><code>Permission denied</code> under eBPF protection</td>
+</tr>
+</tbody>
+</table></div></div>
+<p><code>git clean -fdx</code> already ends this way in a box that hides an ignored file such as <code>.env</code>.</p>
+<p>Not covered:</p>
+<ul>
+<li>Under mount protection the copy keeps ordinary work away from your folder, and a box can still
+reach it: it can rename <code>.husky</code> and make a new one, or use another spelling on a disk that
+ignores letter case.</li>
+<li>A hooks folder that does not exist when the box starts, other than <code>.husky/_</code>. A box can make it,
+and your next commit runs what is in it.</li>
+<li>A folder that another local branch tracks stays shared so switching branches can update the
+host checkout. If Git cannot check the history, co:op reports that the folder stays shared.
+Restart the box before checking out newly fetched history that starts tracking a copied folder.
+Otherwise the files Git writes there land in the temporary copy.</li>
+<li>What a generated hook runs in turn. Husky&#39;s hooks run the tracked file of the same name in
+<code>.husky</code>, and that file runs your scripts.</li>
+<li>A folder that <code>core.hooksPath</code> names through an included settings file, a fork&#39;s checkout, and
+a file in the folder that co:op hides as a secret, which the copy leaves out.</li>
+<li>A box that was running when you first ran <code>npm install</code> on the host keeps the rules it started
+with.</li>
+</ul>
 </section><section class="doc-section reference-section" id="files-claude-code-runs-on-the-host"><h2>Files Claude Code runs on the host</h2>
 <p>Claude Code runs the hooks a project&#39;s own settings name, with no question, when you open a session
 in the checkout on the host. Under <a href="secrets.html#how-hiding-works">eBPF protection</a>, in a checkout

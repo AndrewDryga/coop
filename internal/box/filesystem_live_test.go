@@ -2703,3 +2703,231 @@ func TestFilesystemMissingImageFallsBackRuntime(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// huskyFixture is a package that does what husky 9.1.7's install does, in its order: it saves
+// core.hooksPath, removes husky.sh, makes the folder and writes every generated file again. The
+// real package is used instead when COOP_FILESYSTEM_HUSKY_TARBALL names its tarball.
+var huskyFixture = map[string]string{
+	"package.json": `{"name": "husky", "version": "0.0.0", "type": "module", "bin": {"husky": "bin.js"}}` + "\n",
+	"bin.js": `#!/usr/bin/env node
+import { spawnSync } from 'child_process'
+import fs from 'fs'
+import path from 'path'
+
+const dir = path.join('.husky', '_')
+const git = spawnSync('git', ['config', 'core.hooksPath', '.husky/_'])
+if (git.status !== 0) {
+	process.stdout.write(String(git.stderr))
+	process.exit(0)
+}
+fs.rmSync(path.join(dir, 'husky.sh'), { force: true })
+fs.mkdirSync(dir, { recursive: true })
+fs.writeFileSync(path.join(dir, '.gitignore'), '*')
+fs.copyFileSync(new URL('husky', import.meta.url), path.join(dir, 'h'))
+for (const hook of ['pre-commit', 'commit-msg', 'post-checkout', 'post-merge', 'pre-push']) {
+	fs.writeFileSync(path.join(dir, hook), '#!/usr/bin/env sh\n. "$(dirname "$0")/h"', { mode: 0o755 })
+}
+fs.writeFileSync(path.join(dir, 'husky.sh'), 'echo deprecated\n')
+`,
+	"husky": `#!/usr/bin/env sh
+n=$(basename "$0")
+s=$(dirname "$(dirname "$0")")/$n
+[ ! -f "$s" ] && exit 0
+sh -e "$s" "$@"
+`,
+}
+
+// The folder core.hooksPath names runs on the host at the person's next commit. When Git tracks
+// nothing in it (Husky's .husky/_) a real box works in its own copy: npm install, commits,
+// checkout, merge and rebase behave as before, the box's Git runs the box's hooks, and the host's
+// folder keeps its bytes. Hooks that Git tracks stay shared source. Everything the box plants
+// only makes an empty file in the disposable project.
+func TestFilesystemGeneratedHooksFolderRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	liveServiceState(t)
+	script, err := os.ReadFile("testdata/filesystem_hook_folder.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(t *testing.T, name, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// project is a repository with a tracked hook in folder, and a branch that changes it.
+	project := func(t *testing.T, folder string) (string, func(...string)) {
+		t.Helper()
+		repo, git := gitrepo.New(t)
+		repo, err := filepath.EvalSymlinks(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		husky := "file:./tools/husky"
+		if tarball := os.Getenv("COOP_FILESYSTEM_HUSKY_TARBALL"); tarball != "" {
+			data, err := os.ReadFile(tarball)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(repo, "tools", "husky.tgz"), string(data), 0644)
+			husky = "file:./tools/husky.tgz"
+		} else {
+			for name, body := range huskyFixture {
+				write(t, filepath.Join(repo, "tools", "husky", name), body, 0755)
+			}
+		}
+		write(t, filepath.Join(repo, "package.json"), `{"name": "scratch", "version": "1.0.0", "private": true, "scripts": {"prepare": "husky"}, "devDependencies": {"husky": "`+husky+`"}}`+"\n", 0644)
+		write(t, filepath.Join(repo, ".gitignore"), "node_modules\npackage-lock.json\ntracked-hook-ran\nbox-hook-ran\n", 0644)
+		write(t, filepath.Join(repo, folder, "pre-commit"), "echo ran >>tracked-hook-ran\n", 0755)
+		write(t, filepath.Join(repo, "notes.txt"), "notes\n", 0644)
+		git("add", "-A")
+		git("commit", "-qm", "fixtures")
+		git("checkout", "-qb", "other")
+		write(t, filepath.Join(repo, folder, "pre-commit"), "echo ran >>tracked-hook-ran\necho other >/dev/null\n", 0755)
+		write(t, filepath.Join(repo, "other.txt"), "other\n", 0644)
+		git("add", "-A")
+		git("commit", "-qm", "other")
+		git("checkout", "-q", "main")
+		return repo, git
+	}
+	// generated is the folder Husky's install leaves on the host.
+	generated := func(t *testing.T, repo string) {
+		t.Helper()
+		dir := filepath.Join(repo, ".husky", "_")
+		write(t, filepath.Join(dir, "h"), huskyFixture["husky"], 0755)
+		for _, hook := range []string{"pre-commit", "commit-msg"} {
+			write(t, filepath.Join(dir, hook), "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"", 0755)
+		}
+		write(t, filepath.Join(dir, ".gitignore"), "*", 0644)
+		write(t, filepath.Join(dir, "marker"), "from the host\n", 0644)
+	}
+	tree := func(t *testing.T, dir string) string {
+		t.Helper()
+		var out strings.Builder
+		err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&out, "%s %v", strings.TrimPrefix(path, dir), info.Mode())
+			if info.Mode().IsRegular() {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(&out, " %q", data)
+			}
+			out.WriteString("\n")
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	launch := func(t *testing.T, repo, phase, backend string) {
+		t.Helper()
+		var output bytes.Buffer
+		var report FilesystemReport
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "1g", Pids: "256", CPUs: "2"}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), phase, backend}, OnFilesystemReport: func(r FilesystemReport) { report = r }})
+		if err != nil || code != 0 {
+			t.Fatalf("%s box: %d %v\n%s", phase, code, err, output.String())
+		}
+		t.Log(output.String())
+		if report.Backend != backend {
+			t.Fatalf("the %s box ran under %+v, want %s", phase, report, backend)
+		}
+		// The box's copy went with the box.
+		if base, err := config.PrivateRunfiles(cfg); err != nil {
+			t.Fatal(err)
+		} else if left, _ := filepath.Glob(filepath.Join(base, "*", "coop-git-hooks-*")); len(left) != 0 {
+			t.Fatalf("the %s box's hooks folder stayed: %q", phase, left)
+		}
+	}
+	// hostCommit commits with plain Git on the host and reports whether the tracked hook ran.
+	hostCommit := func(t *testing.T, repo string, git func(...string)) bool {
+		t.Helper()
+		_ = os.Remove(filepath.Join(repo, "box-hook-ran"))
+		before, _ := os.ReadFile(filepath.Join(repo, "tracked-hook-ran"))
+		git("commit", "-q", "--allow-empty", "-m", "on the host")
+		git("status", "--porcelain")
+		if _, err := os.Lstat(filepath.Join(repo, "box-hook-ran")); !os.IsNotExist(err) {
+			t.Fatalf("host Git ran a hook the box wrote: %v", err)
+		}
+		after, _ := os.ReadFile(filepath.Join(repo, "tracked-hook-ran"))
+		return len(after) > len(before)
+	}
+	for _, backend := range []string{"bpf", "mounts"} {
+		t.Run("generated/"+backend, func(t *testing.T) {
+			repo, git := project(t, ".husky")
+			generated(t, repo)
+			git("config", "core.hooksPath", ".husky/_")
+			hostConfig, err := os.ReadFile(filepath.Join(repo, ".git", "config"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := tree(t, filepath.Join(repo, ".husky", "_"))
+			if !hostCommit(t, repo, git) {
+				t.Fatal("the host's generated hook does not run the tracked one")
+			}
+			launch(t, repo, "generated", backend)
+			if after := tree(t, filepath.Join(repo, ".husky", "_")); after != before {
+				t.Fatalf("the host's hooks folder changed:\n%s\nwas:\n%s", after, before)
+			}
+			if after, err := os.ReadFile(filepath.Join(repo, ".git", "config")); err != nil || !bytes.Equal(after, hostConfig) {
+				t.Fatalf("the project's config changed: %v\n%s", err, after)
+			}
+			// The host's own hooks still run, and nothing of the box's does.
+			if !hostCommit(t, repo, git) {
+				t.Fatal("the host's own hook no longer runs")
+			}
+		})
+	}
+	t.Run("fresh", func(t *testing.T) {
+		repo, git := project(t, ".husky")
+		launch(t, repo, "fresh", "bpf")
+		if left := folderNames(t, filepath.Join(repo, ".husky", "_")); len(left) != 0 {
+			t.Fatalf("the box's generated hooks reached the host: %q", left)
+		}
+		if hostConfig, err := os.ReadFile(filepath.Join(repo, ".git", "config")); err != nil || bytes.Contains(bytes.ToLower(hostConfig), []byte("hookspath")) {
+			t.Fatalf("the project's config names a hooks folder: %v\n%s", err, hostConfig)
+		}
+		hostCommit(t, repo, git)
+	})
+	t.Run("switch to tracked folder", func(t *testing.T) {
+		repo, git := project(t, ".husky")
+		git("checkout", "-qb", "source")
+		name := filepath.Join(repo, ".husky", "_", "source")
+		write(t, name, "tracked\n", 0644)
+		git("add", "-f", ".husky/_/source")
+		git("commit", "-qm", "tracked hook source")
+		git("checkout", "-q", "main")
+		generated(t, repo)
+		launch(t, repo, "switch", "bpf")
+		if got, err := os.ReadFile(name); err != nil || string(got) != "tracked\n" {
+			t.Fatalf("tracked file missing on host after checkout: %q, %v", got, err)
+		}
+		git("diff", "--exit-code", "HEAD")
+	})
+	t.Run("tracked", func(t *testing.T) {
+		repo, git := project(t, ".githooks")
+		git("config", "core.hooksPath", ".githooks")
+		launch(t, repo, "tracked", "bpf")
+		if hook, err := os.ReadFile(filepath.Join(repo, ".githooks", "pre-commit")); err != nil || !strings.Contains(string(hook), "edited") {
+			t.Fatalf("the box's edit of a tracked hook did not reach the host: %v\n%s", err, hook)
+		}
+		if _, err := os.Lstat(filepath.Join(repo, ".githooks", "pre-push")); err != nil {
+			t.Fatalf("the box's new tracked hook did not reach the host: %v", err)
+		}
+	})
+}

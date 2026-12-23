@@ -259,6 +259,9 @@ type RunSpec struct {
 	// GitSettingsPath; empty when the box gets none. gitLauncherFile is this run's git launcher,
 	// mounted at GitLauncherPath (gitsettings.go).
 	gitSettingsDir, gitLauncherFile string
+	// hookFolders are this box's copies of the hooks folders Git tracks nothing in, each mounted
+	// writable over the project's folder (hookfolder.go).
+	hookFolders []hookFolderCopy
 
 	appleGateCache string // set only for shared caches on managed Apple images
 	// gateTmpfs is the --tmpfs value for GateTmpPath, where that helper puts a gate's temp files;
@@ -1037,6 +1040,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				defer func() { NoteGitChanges("", before.Changes()) }()
 			}
 		}
+		// Before the launch reads the project, so its rules and the box's copy cover the folder.
+		if err := makeHuskyHooksFolder(spec.Repo); err != nil {
+			ui.Warning("Could not prepare a private Husky folder", ui.SafeInline(err.Error()), "")
+		}
 	}
 	companionMounts, companionEnvironment, err := companionRepositoryMounts(
 		spec.CompanionRepositories,
@@ -1433,6 +1440,47 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		repoSnapshots = spec.filesystem.snapshots
 	} else if appleGuard != nil {
 		repoSnapshots = appleGuard.snapshots
+	}
+	// A box that can write the checkout gets its own copy of each hooks folder Git tracks nothing
+	// in. The kernel rules froze the host's folder for the folders in the snapshot, so the copy
+	// covers exactly those; mount protection has no snapshot and asks the disk.
+	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
+		var folders []string
+		hidden := map[string]bool{}
+		if spec.filesystem != nil || appleGuard != nil {
+			for _, snapshot := range repoSnapshots {
+				if snapshot.root != spec.Repo {
+					continue
+				}
+				folders = snapshot.hookFolders
+				hidden = snapshot.secretPaths()
+			}
+		} else {
+			var unread []string
+			folders = mountHookFolders(spec.Repo, &unread)
+			for _, row := range unread {
+				ui.Note("Git hooks folder could not be isolated: %s", ui.SafeInline(row))
+			}
+			for _, m := range mounts {
+				if rel, inside := strings.CutPrefix(m.Target, workdir+"/"); inside && m.Kind != Bind {
+					hidden[rel] = true
+				}
+			}
+		}
+		copies, failed, err := copyHookFolders(spec.Repo, artifacts.parent, folders, func(rel string) bool { return hidden[rel] })
+		for _, c := range copies {
+			// Listed with the launch's other folders, which a filtered launch checks its mounts
+			// against. Removed here, before that list is cleared, because the box wrote in it.
+			tmpDirs = append(tmpDirs, c.dir)
+			defer removeBoxFolder(c.dir)
+		}
+		if err != nil {
+			return -1, fmt.Errorf("copy the Git hooks folder for the box: %w", err)
+		}
+		for _, row := range failed {
+			ui.Warning("The box starts with an empty Git hooks folder", "Could not copy "+ui.SafeInline(row), "")
+		}
+		spec.hookFolders = copies
 	}
 	for _, snapshot := range repoSnapshots {
 		if snapshot.root != spec.Repo || spec.RepoReadOnly {
@@ -4508,6 +4556,7 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	if spec.gitSettingsDir != "" && spec.gitLauncherFile != "" {
 		args = append(args, gitSettingsArgs(spec.gitSettingsDir, spec.gitLauncherFile, workdir)...)
 	}
+	args = append(args, hookFolderArgs(spec.hookFolders, workdir)...)
 
 	if spec.Homes {
 		// Only the launched agent's credential home plus named consult peers — never every

@@ -24,8 +24,9 @@ import (
 // Only .git/config and the files it includes inside the project are read. Nothing is run, and no
 // file outside the project is opened.
 //
-// The folder core.hooksPath names (.githooks from coop init, .husky/_ from Husky) is left
-// writable on purpose: see the card filesystem-enforcement.md for what freezing it cost.
+// The folder core.hooksPath names is not among them. A tracked one (.githooks from coop init)
+// stays writable source: the card filesystem-enforcement.md has what freezing it cost. One Git
+// tracks nothing in (.husky/_ from Husky) is frozen and the box gets a copy of it (hookfolder.go).
 
 const (
 	// maxGitIncludeDepth is how many includes deep a settings file is read, and

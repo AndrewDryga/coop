@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go]
+sources: [internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
 updated: 2026-12-23
 ---
 
@@ -199,7 +199,7 @@ get wrong:
   refuses a bind nested in the writable project, and binds alone do not hold, see above); a NEW
   repository nested in the project, which runs on host `git status` once the box adds a gitlink
   for it to the index (confirmed), and the `.git` file of an existing submodule's working folder;
-  the folder `core.hooksPath` names (left writable on purpose: see the section on files its settings include); a Git folder the host
+  a tracked folder `core.hooksPath` names (left writable on purpose; an untracked one gets a copy: see the section on hooks folders); a Git folder the host
   creates while the box runs; and rebase state with `exec`
   steps, which runs only on `git rebase --continue`. Only Git folders under `.git` are marked: a
   nested repository elsewhere is the box's own scratch work, and marking one would stop the box
@@ -396,8 +396,8 @@ applies them with the closures the Claude rules use, for a checkout that is not 
   `Frozen` with its subtree (kinds `hooks`, `info`) or `ReadOnly` (`settings`); a link inside
   such a folder also protects its target (kind `hook`). The link keeps `gitMetadata`'s rule.
 
-**The folder `core.hooksPath` names is deliberately NOT protected** (owner's decision pending,
-2026-12-23). A full version froze it (`.githooks` from `coop init`; Husky's `.husky/_` plus the 28
+**A tracked folder `core.hooksPath` names is deliberately NOT protected** (owner's decision,
+2026-12-23: option 2, the next section). A full version froze every hooks folder (`.githooks` from `coop init`; Husky's `.husky/_` plus the 28
 hook names in `.husky`, since `_/h` runs the file of the same name in the parent) and was measured
 in a live box with Git 2.47.3 before it was cut:
 
@@ -414,9 +414,7 @@ Husky's install failed too: husky 9.1.7 `index.js` (read from the npm tarball) r
 write per hook with no `try`; the first unlink got `EACCES`, so the `prepare` script and with it
 `npm install` exit 1. `HUSKY=0` skips the install, and set for the whole box it would also turn
 the hooks off in `_/h`. Against that cost, the hooks usually call code the box can write anyway
-(`make check`, `npx lint-staged`). A version that keeps ordinary work needs a private copy of the
-generated folder mounted over it in the box, like the private Git folder, and an answer for
-tracked hooks. The full patch is kept outside the repository as
+(`make check`, `npx lint-staged`). The full patch is kept outside the repository as
 `~/.cache/coop-gitro-probe/g7-full-with-hook-folders.patch` (base 0bf0d863a).
 
 Facts that are easy to get wrong:
@@ -503,6 +501,75 @@ Proof: `TestReadGitTargets*`, `TestFilesystemSnapshotProtectsWhatGitSettingsName
 `TestHostFilesPublishOfGitFilesIsAllOrNothing`, live `TestFilesystemGitHostFilesRuntime`
 (testdata/filesystem_git_host_files.py: an included tracked `.gitconfig`, and a `.git/hooks` linked
 to `tools/hooks`).
+
+## A hooks folder Git tracks nothing in is a private copy in the box (2026-12-23)
+
+Owner's decision on the table above: tracked hooks stay ordinary source, and a hooks folder with
+no tracked file (Husky's `.husky/_`, generated and ignored) gets a private writable copy in the
+box. hookfolder.go:
+
+- **Which folders** (`generatedHookFolders`): the one `forkspace.HooksFolder` returns (the
+  repository's own `core.hooksPath`, else the global one) and `.husky/_`, each resolved with
+  `hostFileTree.resolve` to a real folder inside the project with no link in the result, not
+  under `.git`, and with no index entry or reachable history below it. A linked checkout
+  qualifies too. A fork does not. A failed Git observation leaves the folder shared with a note.
+- **`.husky/_` counts before any setting names it.** In a fresh clone `core.hooksPath` is unset
+  until Husky runs. A box that ran `npm install` then wrote the host's `.husky/_`, and Husky on
+  the host later rewrites only its 14 hook names, so a `post-index-change` a box left there
+  would run. `makeHuskyHooksFolder` makes an empty `.husky/_` before the census when `.husky`
+  is a real folder, so the box's install lands in the copy.
+- **No other missing folder is made.** A configured folder that is absent on this branch may be
+  tracked on another (`.githooks` on a branch from before `coop init`). A copy over it would
+  take the files a checkout in the box writes, and the host would see them deleted.
+- **The copy** (`copyHookFolders`) is a folder in the launch's run files (`coop-git-hooks-*`
+  under `artifacts.parent`), seeded through `os.Root` with regular files and their modes,
+  folders, and links as links; pipes and sockets are skipped, a path the snapshot hides is left
+  out, and past 4096 entries or 64 MiB the box gets an empty folder and a warning. It is in
+  `tmpDirs`, which both mount validators take as generated sources, and is removed with
+  `removeBoxFolder` when the launch ends. A killed launch leaves it to the daily sweep of run
+  files. It is mounted with `-v <copy>:<workdir>/<folder>` after the project's bind.
+- **The kernel rule** (`claudeRules.hookFlags`): the host's folder and each path in it are
+  `Frozen`, which gives every folder above it `Custody`. They are kept apart from
+  `claudeRules.flags` so `prepareHostFiles` seeds none of them for proposals, and they are in
+  `hostFiles` so the digest counts them by name: Husky's install on the host restarts nothing.
+  A project gains the entry once, which restarts its kept services once.
+- **The rule and the copy come from one answer.** Under kernel protection the launch mounts a
+  copy for exactly `snapshot.hookFolders`. A frozen folder with no copy fails `npm install` in
+  the box (live mutation). Mount protection has no snapshot and asks the disk
+  (`mountHookFolders`).
+- **Services have the rule and no copy.** Read from husky's `index.js`, not run: in a service
+  Husky already stops at its first step, `git config core.hooksPath`, which cannot write
+  `.git/config`, or skips when the image has no Git.
+- **Cost per candidate**. The trusted Git observation reads the index, then checks reachable
+  history only for untracked folders. The two calls share a three-second deadline.
+
+Measured in a real box (OrbStack, kernel protection and mount protection, Git 2.47, husky 9.1.7
+from its npm tarball and a fixture that does the same steps): `npm install`, `git commit` (the
+generated hook runs the tracked one), a commit after the box rewrote a generated hook (the box's
+hook runs), `git checkout`, `merge` and `rebase` across a commit that changes the tracked hook,
+a branch that removes `.husky`, `git stash -u`, `rm -rf node_modules`: all exit 0. The host's
+folder has the same names, modes and bytes after, `.git/config` is unchanged, and a host commit
+runs the host's hook only. What changed for the box:
+
+| In the box | Result |
+|---|---|
+| `rm -rf .husky/_` | exit 1, `Device or resource busy`; the copy is emptied |
+| `git clean -fdx` | exit 1, `failed to remove .husky/_/`; everything else and the copy's files are removed. The same already happens for a hidden ignored `.env`, which has a cover mount |
+| `mv .husky x`, `git mv .husky x` | `Permission denied` under kernel protection (`Custody`); allowed under mounts |
+| a write under `.HUSKY/_/` on OrbStack | lands in the copy: the mount answers for the other spelling too |
+
+Not covered: mount protection (the box renames `.husky` and makes another; no rule holds the
+folder above); a missing folder other than `.husky/_`; a branch fetched after launch that starts
+tracking a copied folder; a link in the generated folder, whose target stays writable; what a generated hook runs
+in turn; `core.hooksPath` set in an included file (`HooksFolder` reads no include); forks; a
+box started before the host's first `npm install`. The Apple backend shares the code and was not
+run.
+
+Tests: hookfolder_test.go (`TestGeneratedHookFolders`,
+`TestFilesystemSnapshotFreezesAGeneratedHooksFolder`, `TestCopyHookFolders`,
+`TestFilteredLaunchAcceptsTheHooksFolderCopy`) and live
+`TestFilesystemGeneratedHooksFolderRuntime` (testdata/filesystem_hook_folder.py; set
+`COOP_FILESYSTEM_HUSKY_TARBALL` to run it with the real package).
 
 ## Claude host files are read-only in the box (2026-12-22)
 
@@ -1089,6 +1156,8 @@ Each function needs its own fault setting or the test loader fails to compile.
   writable: refs gone or moved, dropped stash entries, changed submodule `.git` files, new Git
   folders under `.git/modules`, and an unfinished operation with its `exec` line count
   (internal/forkspace/gitfacts.go). It blocks nothing.
+- 2026-12-23 — a box uses writable copies for generated hook folders. Tracked hooks
+  stay shared so checkout, merge and rebase can update them.
 - 2026-12-23 — Codex `http_headers_helper` and `js_repl_node_path` are read for scripts; an
   unparsable `config.toml` prints one note; a package runner's tool by name prints none unless a
   word of the command is a file of the project. Verified and written down, not protected:

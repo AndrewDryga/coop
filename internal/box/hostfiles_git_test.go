@@ -248,8 +248,9 @@ func gitHooksFixture(t *testing.T, config string) string {
 }
 
 // A file an include names and the attributes file are read-only, and a named path that does not
-// exist yet cannot be made. The folder core.hooksPath names stays the box's to write, as coop init
-// and Husky make it, and so does everything in a project whose settings name nothing.
+// exist yet cannot be made. The folder core.hooksPath names has no rule here, where Git cannot say
+// what it tracks (hookfolder_test.go has the folder Git tracks nothing in), and neither has
+// anything in a project whose settings name nothing.
 func TestFilesystemSnapshotProtectsWhatGitSettingsName(t *testing.T) {
 	repo := gitHooksFixture(t, "[core]\n\thooksPath = .githooks\n\tattributesFile = tools/attributes\n[include]\n\tpath = ../.gitconfig\n\tpath = ../absent/shared.config\n")
 	putHostFile(t, repo, ".githooks/pre-commit", "true\n", 0755)
@@ -281,7 +282,9 @@ func TestFilesystemSnapshotProtectsWhatGitSettingsName(t *testing.T) {
 			t.Errorf("%s is reserved", name)
 		}
 	}
-	if len(s.gitUnread) != 0 {
+	// This fixture has a config but no index or refs. Both hook folders
+	// must remain shared, with a diagnostic for each inconclusive read.
+	if len(s.gitUnread) != 2 || !strings.HasPrefix(s.gitUnread[0], ".husky/_ stays shared") || !strings.HasPrefix(s.gitUnread[1], ".githooks stays shared") {
 		t.Errorf("unread: %q", s.gitUnread)
 	}
 	if err := s.revalidate(); err != nil {

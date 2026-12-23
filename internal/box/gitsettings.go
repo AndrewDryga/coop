@@ -212,8 +212,17 @@ func (s *gitSettings) remove() {
 // removeGitSettingsBox removes a box's folder, then its lock. The caller holds the lock.
 func removeGitSettingsBox(root, id string) {
 	base := filepath.Join(root, "boxes", id)
-	// A box can leave a folder with no permissions, which nothing below it can be removed from.
-	// The walk gives each folder its owner's permissions back and follows no link.
+	removeBoxFolder(base)
+	_ = os.Remove(base + ".initial")
+	if _, err := os.Lstat(base); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(base + ".lock")
+	}
+}
+
+// removeBoxFolder removes a folder a box could write. A box can leave a folder with no
+// permissions, which nothing below it can be removed from, so the walk first gives each folder
+// its owner's permissions back. It follows no link.
+func removeBoxFolder(base string) {
 	_ = filepath.WalkDir(base, func(path string, entry os.DirEntry, _ error) error {
 		if entry != nil && entry.IsDir() {
 			_ = os.Chmod(path, 0o700)
@@ -221,10 +230,6 @@ func removeGitSettingsBox(root, id string) {
 		return nil
 	})
 	_ = os.RemoveAll(base)
-	_ = os.Remove(base + ".initial")
-	if _, err := os.Lstat(base); errors.Is(err, os.ErrNotExist) {
-		_ = os.Remove(base + ".lock")
-	}
 }
 
 // reapGitSettings saves from and removes the folders of boxes that ended without their launch
