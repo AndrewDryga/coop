@@ -111,7 +111,7 @@ var toolTable = []tool{
 			"id":             idProp(),
 			"question":       textProp("The question for the human, in plain words, on one line they could answer aloud. It is shown alone in a notification.", false, lineLimit),
 			"why":            textProp("What happened, and why the task cannot go on without an answer.", true, blockLimit),
-			"options":        array(textProp("One option, written as <short name>: <what the person gets and what it costs>, then one small real example of that tradeoff. Leave the letter out: co:op adds it.", false, lineLimit), "1 to 64 options, in the order co:op letters them: the first is A, the second B."),
+			"options":        array(textProp("One option, written as <short name>: <what the person gets and what it costs>, then one small real example of that tradeoff, and what it does not cover when the person could think it does. Leave the letter out: co:op adds it.", false, lineLimit), "1 to 64 options, in the order co:op letters them: the first is A, the second B."),
 			"recommendation": textProp("The letter of the option best for the product in the long term, then why: \"B. <why>\". The letter is the option's place in options, A first.", true, blockLimit),
 		}, "id", "question", "why", "options", "recommendation"),
 		run: (*Server).block,

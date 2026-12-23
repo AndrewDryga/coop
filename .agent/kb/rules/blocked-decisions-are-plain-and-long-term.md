@@ -4,7 +4,7 @@ description: a decision.md says in plain English why the task is blocked and wha
 scope: agent-workflow
 sources: [.agent/tasks/README.md, internal/tasks/channel.go, internal/tasks/cmd.go, AGENTS.md]
 check: none
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # Write each blocked decision in plain English and recommend the long-term pick
@@ -50,6 +50,9 @@ and the loop's preflight can send the task back to work on it. Details an agent 
 log.md and state.md, not decision.md. Related: [[cli-text-is-plain-english]].
 
 ## Changelog
+- 2026-12-23 — the worked example in both task READMEs broke this card (no example per option,
+  terms only the code uses). It is now a plain Git hooks decision, and an option also says what it
+  does not cover.
 - 2026-12-22 — the owner found the decisions "hard to read and understand" from the desktop
   notification and asked for simple English and a practical example of each tradeoff. Both task
   READMEs, the `tasks_block` tool text and this card now ask for it. Not swept: the open decisions

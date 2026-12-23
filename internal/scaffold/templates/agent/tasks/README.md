@@ -234,6 +234,8 @@ phone notification first:
 - Each option says what the person gets and what it costs, then shows it on one small, real case:
   "A. Keep both copies: nothing is lost, but each box grows by 300 MB. Example: your laptop holds
   four boxes, so about 1.2 GB more."
+- Say what an option does not cover when the person could think it does: "This does not check
+  commits made on GitHub."
 - The recommendation is one line: the letter, then the reason in words the person would use.
 
 **Template:**
@@ -258,21 +260,26 @@ phone notification first:
 
 **Example** (agent filled, awaiting the human):
 
-    # Decision: should the timeout be saved in the config file?
+    # Decision: Should every commit wait for the project's tests?
 
-    **Blocks:** this task (2026-06-26-timeout-fail-closed).
+    **Blocks:** this task (2026-06-26-commit-checks).
 
-    **Why it is blocked:** The fix works with the timeout read from an env var. Saving it in the
-    config file too would change the file's format, which older releases cannot read.
+    **Why it is blocked:** The checks work, but the full tests take four minutes, and everyone on
+    the project would wait for them at each commit.
 
-    **The decision:** Whether the timeout stays an env var only, or is also persisted in the
-    config file — persisting changes the on-disk format, which older releases can't read.
+    **The decision:** Which checks run before a commit is saved. Whatever does not run there runs
+    later, when the work is pushed.
 
     **Options:**
-    - **A.** Env only: simplest; no format change; set per run.
-    - **B.** Persist in config: sticky across restarts, but old releases break on the new key.
+    - **A.** Quick checks only: a commit takes about five seconds, but a failing test shows up
+      later. Example: you commit at 10:00, push at noon, and learn then that a test broke.
+    - **B.** All tests: a broken commit is stopped at once, but each commit takes four minutes.
+      Example: ten small commits in a day cost you forty minutes.
+    - **C.** No checks: commits are instant, and mistakes are found only after a push. Neither this
+      nor the other options check a commit made on GitHub.
 
-    **Recommendation:** A. Env-only keeps the format stable; revisit if users ask for sticky.
+    **Recommendation:** A. It catches the common mistakes, and nobody starts skipping the checks
+    to save time.
 
     ---
 
