@@ -8818,7 +8818,6 @@ impl Shell {
                             .bg(theme::white(0.08)) // wash: a progress bar's empty track
                             .child(div().h_full().rounded_full().bg(theme::success()).w(relative(d as f32 / n as f32))),
                     )
-                    .child(num(format!("{d} of {n}")).flex_none().type_xs().text_color(theme::muted()))
             });
             col = col.child(
                 div()
@@ -15254,7 +15253,7 @@ const NEED_ACT_W: f32 = 132.0;
 /// The project a need row's second line names: none when it is the project chosen in the sidebar,
 /// which every row would repeat; with All projects chosen, every row names its own.
 fn need_project<'a>(w: &World, scope: &Scope, n: &'a Need) -> Option<&'a str> {
-    views::tasks::names_project(w, scope, &n.project, false).then_some(n.project.as_str())
+    (!n.project.is_empty() && views::tasks::names_project(w, scope, &n.project, false)).then_some(n.project.as_str())
 }
 
 /// A need row, or with `head` (the group's key, whether it is open, and the unread needs it holds)
@@ -15501,12 +15500,13 @@ pub fn need_row_in(
                     .items_center()
                     .justify_end()
                     .gap(px(theme::SPACE_6))
-                    .child({
+                    // The head of several projects' rows has no one thing to do: it only opens.
+                    .when(!label.is_empty(), |d| d.child({
                         let it = button(("need-act", ix), label, lead);
                         // A build runs the project's own Dockerfile: a start nothing takes back.
                         let it = if builds { crate::controls::grants(it, format!("need-act:{}:{}", n.project, n.title)) } else { it };
                         crate::controls::probe(it, || format!("need act {}", n.title)).tipped(does).on_click(act)
-                    })
+                    }))
                     // Inside the button's cell, so a group's row keeps the time column of the others.
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )

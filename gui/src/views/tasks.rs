@@ -3116,7 +3116,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             // columns must not push the work off the page.
             let mut order: Vec<_> = projects.iter().zip(&lists.columns).enumerate().collect();
             order.sort_by_key(|(_, (_, tasks))| tasks.is_empty());
+            let any = order.iter().any(|(_, (_, tasks))| !tasks.is_empty());
             for (i, (p, tasks)) in order {
+                // A project with nothing open has no column, unless none has.
+                if any && tasks.is_empty() {
+                    continue;
+                }
                 columns.push(Column {
                     key: format!("p{i}"),
                     title: p.name.clone(),
@@ -6352,10 +6357,10 @@ fn rich_view(
                         ("answer", true) => format!("Answered: {about_s}"),
                         ("run", false) => format!("Run {about_s} in a fork"),
                         ("run", true) => format!("Started {about_s}"),
-                        ("queue", false) => of.map(|p| format!("Start {p}’s queue")).unwrap_or_else(|| "Start the queue".to_string()),
-                        ("queue", true) => "Started the queue".to_string(),
-                        ("stop-queue", false) => of.map(|p| format!("Stop {p}’s queue")).unwrap_or_else(|| "Stop the queue".to_string()),
-                        ("stop-queue", true) => "Asked the queue to stop".to_string(),
+                        ("queue", false) => of.map(|p| format!("Start {p}’s loop")).unwrap_or_else(|| "Start the loop".to_string()),
+                        ("queue", true) => "Started the loop".to_string(),
+                        ("stop-queue", false) => of.map(|p| format!("Stop {p}’s loop")).unwrap_or_else(|| "Stop the loop".to_string()),
+                        ("stop-queue", true) => "Asked the loop to stop".to_string(),
                         ("approve", _) => of.map(|p| format!("Review {p}’s approval")).unwrap_or_else(|| "Review the approval".to_string()),
                         ("review", _) => format!("Review {about_s}"),
                         ("screens", _) => format!("Screenshots of {about_s}"),
@@ -6472,7 +6477,7 @@ fn rich_view(
                             .when(look.followup, |d| {
                                 d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
                             })
-                            .when(kind == "stop-queue" && !armed, |d| d.tipped("The queue stops after the task it is on."))
+                            .when(kind == "stop-queue" && !armed, |d| d.tipped("The loop stops after the task it is on."))
                             .when_some(undo_tip.filter(|_| !armed), |d, tip| d.tipped(tip))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
                             .child(if titled { div().min_w_0().clamped(TITLE_LINES, label) } else { div().min_w_0().clipped_when(!wraps, label) })
@@ -8617,7 +8622,7 @@ impl Shell {
             }
             "queue" => {
                 if looping {
-                    now = Some((of("The queue is running"), OfferPress::LoopOutput(project.clone()), "Shows the loop’s output."));
+                    now = Some((of("Show the loop’s output"), OfferPress::LoopOutput(project.clone()), "The loop is running."));
                 }
                 (project.clone(), None)
             }
@@ -8625,12 +8630,12 @@ impl Shell {
                 match (taken, looping) {
                     (true, true) => {
                         now = Some((
-                            of("Stop the queue now"),
+                            of("Stop the loop now"),
                             OfferPress::StopNow(project.clone()),
-                            "The queue stops after its task. This stops it at once, and the task it is on stays in progress.",
+                            "The loop stops after its task. This stops it at once, and the task it is on stays in progress.",
                         ))
                     }
-                    (true, false) => now = Some((of("The queue is stopped"), OfferPress::None, "")),
+                    (true, false) => now = Some((of("The loop is stopped"), OfferPress::None, "")),
                     _ => {}
                 }
                 (project.clone(), (!taken && !looping).then(|| format!("No loop is running in {project}.")))

@@ -1144,6 +1144,9 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
     // coop's own sentence for why it asks, as a terminal prints it under "Why approval is needed".
     // One row whatever it holds: a line break inside it must not read as a second row of the app's.
     let why = text(doc, "why").split_whitespace().collect::<Vec<_>>().join(" ");
+    // "API secret use is not approved yet." says no more than the panel's own title: it is left out
+    // below when the review lists what a yes adds.
+    let plain_why = why.ends_with("not approved yet.");
     if !why.is_empty() {
         parts.push(Part { title: "Why approval is needed".into(), legend: String::new(), rows: vec![Row { mark: ' ', depth: 0, text: why }] });
     }
@@ -1364,6 +1367,9 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             .collect();
         parts.push(Part { title: "Rules to add yourself, under box.egress_rules".into(), legend: String::new(), rows });
     }
+    if plain_why && parts.iter().any(|p| p.rows.iter().any(|r| r.mark != ' ')) {
+        parts.remove(0);
+    }
     parts
 }
 
@@ -1551,6 +1557,19 @@ pub fn files_need(project: &str, paths: usize) -> crate::model::Need {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// "Not approved yet" says no more than the panel's title once the change itself is listed; with
+    /// nothing listed it is all there is to say.
+    #[test]
+    fn a_plain_not_approved_reason_gives_way_to_the_change() {
+        let doc = |secrets: Value| json!({"version": 2, "pending": true, "digest": "ab", "why": "API secret use is not approved yet.",
+            "approved": {"mode": "filtered", "rules": []}, "approve": {"mode": "filtered", "rules": [], "secrets": secrets}});
+        let has_why = |doc: &Value| parts(doc, None).iter().any(|p| p.title == "Why approval is needed");
+        let listed = doc(json!({"API_KEY": ["https://api.example.com"]}));
+        assert!(!has_why(&listed));
+        assert!(parts(&listed, None).iter().any(|p| p.title == "Secrets"));
+        assert!(has_why(&doc(json!({}))));
+    }
 
     /// The shape of emisar-nodejs-20261217's review of 2026-12-20: the same mode and rules, and
     /// only a service's definition changed, with coop's sentence for it.

@@ -452,13 +452,13 @@ impl Distribution {
 /// The peak's label: the count of the busiest bar and the span each bar covers.
 fn per_bar(peak: usize, step: i64) -> String {
     let span = match step {
-        3600 => "hour".to_string(),
-        86400 => "day".to_string(),
+        3600 => "an hour".to_string(),
+        86400 => "a day".to_string(),
         s if s % 86400 == 0 => format!("{} days", s / 86400),
         s if s % 3600 == 0 => format!("{} hours", s / 3600),
         s => format!("{} minutes", (s / 60).max(1)),
     };
-    format!("{} per {span}", fmt_count(peak as u64))
+    format!("Peak: {} in {span}", fmt_count(peak as u64))
 }
 
 /// Where the date labels go under a chart of more than two days: the first bar of each day,
@@ -642,10 +642,11 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let row = &results.attempts[host.map_or(i, |h| h.latest)];
     let e = &row.event;
     let run = &row.origin;
-    // A try on a port reads as one address, as everywhere: tls://host:443. A lookup has no port,
-    // so its kind stays a caption.
+    // A site on the web's own port reads as its name alone. Another port or transport is part of
+    // the address, tcp://host:80. A lookup has no port, so its kind stays a caption.
     let addressed = e.port != 0 && matches!(e.kind.as_str(), "TLS" | "TCP" | "SSH");
-    let place = if addressed { crate::approve::destination_line(&e.host, &[e.port], &e.kind) } else { e.host.clone() };
+    let web = e.kind == "TLS" && e.port == 443;
+    let place = if web { e.host.clone() } else if addressed { crate::approve::destination_line(&e.host, &[e.port], &e.kind) } else { e.host.clone() };
     // "Admission" is coop's word for a request it refused on an approved site: the reason says it.
     let kind = if e.kind == "Admission" { "" } else { e.kind.as_str() };
     let port = match (addressed, e.port) {
@@ -866,8 +867,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             }))
         }))
         .when(a.setup || rows.hidden_setup > 0, |d| {
-            // Placed, so the window self-test presses it where the layout put it.
-            d.child(crate::controls::probe(
+            // Placed, so the window self-test presses it where the layout put it. At the right, apart
+            // from the filters: it adds rows, a filter removes them.
+            d.child(div().flex_1()).child(crate::controls::probe(
                 toggle_chip("activity-setup", if a.setup { "Hide co:op’s network checks" } else { "Show co:op’s network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
                     .tipped("co:op tries these addresses during network setup and before a filtered box runs, to check that filtering blocks them. No agent made them.")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -891,7 +893,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     };
     let summary = tab_bar()
         .child(tab("activity-hosts", "By site", hosts, true, cx))
-        .child(tab("activity-attempts", "Every try", count, false, cx))
+        .child(tab("activity-attempts", "All tries", count, false, cx))
         .child(div().flex_1())
         .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())));
     let summary = summary
@@ -909,7 +911,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .map(|d| {
             if view.hosts {
                 d.child(div().flex_1().min_w(px(180.)).child(head("Site")))
-                    .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
+                    .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Agent")))
                     .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Tries")))
                     .child(div().w(px(92.)).flex_none().child(head("Last seen")))
                     .child(div().w(px(14.)).flex_none())
@@ -932,7 +934,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                         })),
                 )
                 .child(div().flex_1().min_w(px(180.)).child(head("Site")))
-                .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
+                .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Agent")))
                 .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(head("Reason")))
             }
         });
@@ -1002,9 +1004,9 @@ mod tests {
 
     #[test]
     fn the_chart_says_its_peak_and_labels_long_spans_by_day() {
-        assert_eq!(per_bar(20, 3600), "20 per hour");
-        assert_eq!(per_bar(3, 6 * 3600), "3 per 6 hours");
-        assert_eq!(per_bar(1, 86400), "1 per day");
+        assert_eq!(per_bar(20, 3600), "Peak: 20 in an hour");
+        assert_eq!(per_bar(3, 6 * 3600), "Peak: 3 in 6 hours");
+        assert_eq!(per_bar(1, 86400), "Peak: 1 in a day");
         // Six-hour bars over four days: one label at the first bar of each day.
         let days: Vec<i64> = (0..16).map(|i| 100 + (i + 2) / 4).collect();
         assert_eq!(day_marks(&days), [(0, 100), (2, 101), (6, 102), (10, 103), (14, 104)]);

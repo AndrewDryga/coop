@@ -30,8 +30,18 @@ struct Group<'a> {
 
 // Group only after applying the scope and kind filters. Each original request
 // keeps its own route (including the exact fork, host or question).
+/// From this many projects on, their box builds are one row.
+const MANY_BUILDS: usize = 3;
+const ALL_BUILDS: &str = "all-builds";
+
 fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
     let mut groups: Vec<Group<'a>> = Vec::new();
+    // The same request from many projects is one row to open, not a page of them. A project whose
+    // setup also lacks files keeps its own row.
+    let builds_only = |n: &Need| {
+        n.kind == NeedKind::Build && !needs.iter().any(|x| x.project == n.project && matches!(x.kind, NeedKind::Build | NeedKind::Files) && !std::ptr::eq(*x, n))
+    };
+    let many_builds = needs.iter().filter(|n| builds_only(n)).count() >= MANY_BUILDS;
     let mut indices = std::collections::HashMap::new();
     for (i, &n) in needs.iter().enumerate() {
         let family = match n.kind {
@@ -44,7 +54,7 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
             _ => "",
         };
         let task = if n.kind == NeedKind::Decision { n.task.as_deref() } else { None };
-        let key = if family.is_empty() { format!("single-{i}") } else { format!("{family}-{:?}", (&n.project, task)) };
+        let key = if many_builds && builds_only(n) { ALL_BUILDS.to_string() } else if family.is_empty() { format!("single-{i}") } else { format!("{family}-{:?}", (&n.project, task)) };
         let at = *indices.entry(key.clone()).or_insert_with(|| {
             groups.push(Group { key, family, items: Vec::new(), tasks: Vec::new() });
             groups.len() - 1
@@ -54,7 +64,9 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
     for group in &mut groups {
         let first = group.items[0].1;
         let Some(project) = w.project(&first.project) else { continue };
-        if group.family.is_empty()
+        // Its rows are of many projects; each one's tasks are in that project.
+        if group.key == ALL_BUILDS
+            || group.family.is_empty()
             || (group.items.len() == 1 && matches!(first.kind, NeedKind::Decision | NeedKind::Host | NeedKind::Files))
         {
             continue;
@@ -126,6 +138,9 @@ fn kind_words(kind: NeedKind, n: usize) -> &'static str {
 fn group_title(w: &World, scope: &Scope, group: &Group) -> String {
     let first = group.items[0].1;
     let kind = first.kind;
+    if group.key == ALL_BUILDS {
+        return format!("{} project boxes need a build", group.items.len());
+    }
     // Each kind with its own count, in the order the kinds first appear: a mixed group of one
     // family reads "1 box build and 1 missing service file", never a total that names only the plurals.
     let mut counts: Vec<(NeedKind, usize)> = Vec::new();
@@ -180,14 +195,21 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
         if many {
             // The group's row is a need row: the kind's icon, what it holds, the oldest time, and
             // the first need's button.
+            let across = group.key == ALL_BUILDS;
             let head = Need {
                 title: group_title(w, &shell.scope, &group),
                 detail: if explain { affected_text.clone() } else { group.family.to_string() },
                 since: group.items.iter().filter_map(|(_, x)| x.since).min(),
                 ..first.clone()
             };
+            let head = if across {
+                let names = group.items.iter().map(|(_, x)| x.project.as_str()).collect::<Vec<_>>().join(", ");
+                Need { project: String::new(), detail: names, action: "", argv: Vec::new(), ..head }
+            } else {
+                head
+            };
             let unread = group.items.iter().filter(|(_, x)| shell.need_unread(x)).map(|(_, x)| need_key(x)).collect();
-            let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded, unread)), cx);
+            let row = need_row_in(shell, w, ix, &head, true, !across && std::mem::take(&mut lead), Some((key.clone(), expanded, unread)), cx);
             rows.push(crate::controls::ring_row(row.when(on, |d| chosen_row(shell, d)), &mark).into_any_element());
         } else {
             rows.push(
@@ -376,6 +398,31 @@ mod tests {
         assert!(rows[1].tasks.is_empty());
         let only = groups(&w, &[&request]);
         assert_eq!(only[0].tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["approval", "request"]);
+    }
+
+    #[test]
+    fn builds_of_three_projects_are_one_row_and_of_two_are_not() {
+        let w = World::default();
+        let build = |project: &str| Need {
+            kind: NeedKind::Build,
+            title: "Project box needs a build".into(),
+            project: project.into(),
+            detail: String::new(),
+            since: None,
+            action: "Build box",
+            argv: words("coop build"),
+            task: None,
+            fork: None,
+        };
+        let (a, b, c, d) = (build("a"), build("b"), build("c"), build("d"));
+        assert_eq!(row_count(&w, &[&a, &b]), 2);
+        let three = [&a, &b, &c];
+        assert_eq!(row_count(&w, &three), 1);
+        assert_eq!(group_title(&w, &Scope::default(), &groups(&w, &three)[0]), "3 project boxes need a build");
+        // A project that also lacks a file keeps its own row, with both.
+        let files = Need { kind: NeedKind::Files, ..build("d") };
+        let rows = groups(&w, &[&a, &b, &c, &d, &files]);
+        assert_eq!(rows.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [3, 2]);
     }
 
     #[test]

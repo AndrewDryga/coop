@@ -333,14 +333,14 @@ impl Shell {
                     .items_baseline()
                     .gap(px(theme::SPACE_8))
                     .child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Projects"))
-                    .child(div().type_sm().text_color(theme::muted()).child(format!("{taking} of {} take part", projects.len()))),
+                    .child(div().type_sm().text_color(theme::muted()).child(format!("{taking} of {} included", projects.len()))),
             );
         if projects.is_empty() {
             col = col.child(div().px(px(theme::SPACE_16)).type_sm().text_color(theme::muted()).child("No project is listed yet."));
         }
         // One line per project, its figures in fixed columns so they line up down the list.
-        const SLOT: f32 = 60.;
-        const HEADS: [&str; 5] = ["Doing", "Blocked", "To do", "Forks", "For you"];
+        const SLOT: f32 = 68.;
+        const HEADS: [&str; 5] = ["In progress", "Blocked", "Todo", "Forks", "Needs you"];
         if !projects.is_empty() {
             col = col.child(
                 div()

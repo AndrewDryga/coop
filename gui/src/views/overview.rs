@@ -128,7 +128,7 @@ pub fn run_who(r: &Run) -> (String, String) {
 }
 
 /// What a run is doing, in plain words, and the file action behind it for the tooltip. With
-/// subtasks it is the one the agent is on and the count, "Write the failing test · 2 of 5";
+/// subtasks it is the one the agent is on and how many are ticked, "Write the failing test · 1/5";
 /// without, what it did last.
 pub fn run_doing(w: &World, r: &Run) -> (String, String) {
     // coop lists a task's subtasks; a task read from its files has them in its task.md.
@@ -142,7 +142,7 @@ pub fn run_doing(w: &World, r: &Run) -> (String, String) {
     }
     // The first one not ticked; when all are, the last.
     let at = subtasks.iter().position(|s| !s.0).unwrap_or(subtasks.len() - 1);
-    (format!("{} · {} of {}", subtasks[at].1, at + 1, subtasks.len()), r.last.clone())
+    (format!("{} · {}/{}", subtasks[at].1, subtasks.iter().filter(|s| s.0).count(), subtasks.len()), r.last.clone())
 }
 
 /// What a running row says while this Mac is offline.
@@ -263,10 +263,8 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 (Some(t), Some(c)) => format!("{} tok · ${c:.2}", fmt_tokens(t)),
                                 (Some(t), None) => format!("{} tok", fmt_tokens(t)),
                                 (None, Some(c)) => format!("${c:.2}"),
-                                _ => match r.progress {
-                                    Some((d, n)) => format!("{d} of {}", count(n as usize, "subtask")),
-                                    None => r.egress.clone(),
-                                },
+                                // The subtask line counts the subtasks.
+                                _ => r.egress.clone(),
                             })
                             .type_sm()
                             .max_w(gpui::relative(0.5))
@@ -776,7 +774,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     // What may need the person first: approvals that hold work back, then the sites that were
     // refused. The traffic chart is the panel's small picture under them.
     let asks = super::network::pending_access(w, scope).count();
-    let blocked_sites = if counts.has_blocks { format!("{} {} · {} {}", counts.hosts, noun(counts.host_count, "site"), counts.attempts, noun(counts.attempt_count, "try")) } else { "None".into() };
+    let blocked_sites = format!("{} {}", counts.hosts, noun(counts.host_count, "site"));
     let network = panel()
         .flex_1()
         .min_w_0()
@@ -784,26 +782,27 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head(
             "Network",
-            page_link("to-network", if counts.has_blocks { format!("All {} blocked", counts.attempts) } else { "Network".into() }, Page::Network, cx),
+            page_link("to-network", "Network", Page::Network, cx),
         ))
-        .child(figure_line(
+        // A line with nothing in it is left out: the chart alone says all is quiet.
+        .children((asks > 0).then(|| figure_line(
             ("net-line", 0),
             Glyph::ApprovalWaits,
             "Waiting for approval",
             asks.to_string(),
-            if asks > 0 { theme::warning() } else { theme::muted() },
+            theme::warning(),
             Page::Network,
             cx,
-        ))
-        .child(figure_line(
+        )))
+        .children(counts.has_blocks.then(|| figure_line(
             ("net-line", 1),
             Glyph::Blocked,
             "Blocked",
             blocked_sites,
-            if counts.has_blocks { theme::danger() } else { theme::muted() },
+            theme::danger(),
             Page::Network,
             cx,
-        ))
+        )))
         .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
         .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().items_center().justify_end().min_w_0().child(legend(&traffic, !shell.secret_marks.is_empty())));
 
@@ -1123,7 +1122,7 @@ mod tests {
         let mut w = World::default();
         w.projects.push(Project { name: "app".into(), tasks: tasks.into(), ..Default::default() });
         r.last = "Edit internal/deliver.go".into();
-        assert_eq!(run_doing(&w, &r), ("Make the change · 2 of 3".to_string(), "Edit internal/deliver.go".to_string()));
+        assert_eq!(run_doing(&w, &r), ("Make the change · 1/3".to_string(), "Edit internal/deliver.go".to_string()));
         // With no subtasks the line is what the agent did last, with no tooltip.
         r.task = "bare".into();
         assert_eq!(run_doing(&w, &r), ("Edit internal/deliver.go".to_string(), String::new()));

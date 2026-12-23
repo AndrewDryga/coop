@@ -969,7 +969,7 @@ const TASK_STEPS: &[&str] = &[
     "merge", "said-files", "dock", "start", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "guide", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout", "checkout-failed",
-    "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
+    "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "builds", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
@@ -2539,6 +2539,21 @@ fn main() {
                                 for i in have..n.parse::<usize>().unwrap_or(20) {
                                     w.needs.push(model::Need { title: format!("{} ({})", first.title, i + 1), ..first.clone() });
                                 }
+                            }),
+                            // "builds": every simulated project's box needs a build.
+                            ("builds", _) if mode == Mode::Demo => shell.shared().update(|w| {
+                                let names: Vec<String> = w.projects.iter().map(|p| p.name.clone()).collect();
+                                w.needs.extend(names.into_iter().map(|project| model::Need {
+                                    kind: model::NeedKind::Build,
+                                    title: "Project box needs a build".into(),
+                                    project,
+                                    detail: "The box image is older than its files.".into(),
+                                    since: None,
+                                    action: "Build box",
+                                    argv: vec!["coop".into(), "build".into()],
+                                    task: None,
+                                    fork: None,
+                                }));
                             }),
                             // "projects=<n>": copies of the simulated projects until there are n.
                             ("projects", n) => shell.shared().update(|w| {

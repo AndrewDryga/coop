@@ -1117,20 +1117,20 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
     let narrow = width < 1060.;
     // The shared stat tiles, as on Overview and Boxes. Blocked is said in the label and caption, not
     // by coloring the figure; the two blocked tiles open Blocked activity.
-    let shown = if sources.len() == 1 { "1 agent on the map".to_string() } else { format!("{} agents on the map", sources.len()) };
+    let shown = if sources.len() == 1 { "1 on the map".to_string() } else { format!("{} on the map", sources.len()) };
     let strip = div()
         .flex()
         .flex_none()
         .gap(px(theme::SPACE_16))
         .child(stat_tile(None, "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
-        .child(stat_tile(None, "Connections allowed", counts.allowed, "in the last 24 hours".into(), div()))
+        .child(stat_tile(None, "Allowed", counts.allowed, "last 24 hours".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
             stat_tile(
                 None,
                 "Blocked tries",
                 counts.attempts,
-                if counts.has_blocks { "refused in the last 24 hours" } else { "none in the last 24 hours" }.into(),
+                "last 24 hours".into(),
                 div(),
             ),
             cx,
@@ -1143,9 +1143,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 counts.hosts,
                 // The sidebar's red figure counts these: the sites refused in the last quarter of an hour.
                 match recent_blocked(w, &shell.scope) {
-                    0 => "named sites in the last 24 hours".into(),
-                    1 => "1 of them in the last 15 minutes".into(),
-                    n => format!("{n} of them in the last 15 minutes"),
+                    0 => "last 24 hours".into(),
+                    n => format!("{n} in the last 15 minutes"),
                 },
                 div(),
             ),
