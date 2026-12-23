@@ -1369,7 +1369,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
                 text: format!("{}  {}@{}", s(pin, "source"), s(pin, "provider"), s(pin, "account")),
             })
             .collect();
-        parts.push(Part { title: "Project accounts".into(), legend: "Presets and loop stages".into(), rows });
+        parts.push(Part { title: "Project accounts".into(), legend: "Presets and loop steps".into(), rows });
     }
     if let Some(folders) = doc.get("private_folders") {
         let mut rows = vec![Row { mark: ' ', depth: 0, text: "Boxes can read and change shared folders on this computer.".into() }];

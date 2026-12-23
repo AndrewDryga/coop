@@ -661,7 +661,7 @@ pub fn overview(w: &World, included: &dyn Fn(&str) -> bool, written: &str) -> Ov
 fn overview_of(w: &World, included: &dyn Fn(&str) -> bool, written: &str, real: bool) -> Overview {
     // text: written for an agent
     let mut out = format!(
-        "# The person's projects, written by the desktop app at {written}\n\nThis snapshot gives project names and titles for context only. {TASK_SCOPE}\n"
+        "# The person’s projects, written by the desktop app at {written}\n\nThis snapshot gives project names and titles for context only. {TASK_SCOPE}\n"
     );
     let all: Vec<_> = w.projects.iter().filter(|p| p.worktree_of.is_empty()).collect();
     let taking: Vec<_> = all.iter().filter(|p| included(&p.path)).collect();

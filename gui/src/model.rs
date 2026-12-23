@@ -5657,7 +5657,7 @@ impl Project {
             }
             (false, false) if self.unapproved.iter().any(|n| n == "project_accounts") => (
                 "Review project accounts".into(),
-                "Some presets or loop stages need your approval to use specific accounts".into(),
+                "Some presets or loop steps need your approval to use specific accounts".into(),
             ),
             (false, false) if self.unapproved.iter().any(|n| n == "private_folders") => (
                 "Review folder access".into(),
