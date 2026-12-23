@@ -157,7 +157,7 @@ func TestReadGitTargetsFollowsLinkedMetadata(t *testing.T) {
 	_, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
 	for name, want := range map[string]uint32{
 		"tools/hooks": fsfilter.Frozen, "tools/hooks/pre-commit": fsfilter.Frozen, "tools/info": fsfilter.Frozen, "tools/info/attributes": fsfilter.Frozen,
-		"tools/git.config": fsfilter.ReadOnly, ".git/hooks": fsfilter.Frozen | fsfilter.ReadOnly, ".git/config": fsfilter.ReadOnly, "tools": 0,
+		"tools/git.config": fsfilter.ReadOnly, ".git/hooks": fsfilter.Frozen | fsfilter.ReadOnly, ".git/config": fsfilter.ReadOnly, "tools": fsfilter.Folder,
 	} {
 		if entries[name] != want {
 			t.Errorf("%s = %d, want %d", name, entries[name], want)
@@ -266,7 +266,7 @@ func TestFilesystemSnapshotProtectsWhatGitSettingsName(t *testing.T) {
 	s, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
 	for name, want := range map[string]uint32{
 		".gitconfig": fsfilter.ReadOnly, "src/config-alias": fsfilter.ReadOnly, "tools/attributes": fsfilter.ReadOnly,
-		".githooks": 0, ".githooks/pre-commit": 0, ".husky": 0, ".husky/_": 0, ".husky/_/pre-commit": 0, ".husky/pre-commit": 0, "tools": 0, "tools/other": 0,
+		".githooks": 0, ".githooks/pre-commit": 0, ".husky": 0, ".husky/_": 0, ".husky/_/pre-commit": 0, ".husky/pre-commit": 0, "tools": fsfilter.Folder, "tools/other": 0,
 	} {
 		if entries[name] != want {
 			t.Errorf("%s = %d, want %d", name, entries[name], want)
@@ -369,22 +369,29 @@ func TestGitNamedFilesCountInTheServiceDigestByName(t *testing.T) {
 		t.Error("a file the settings include for the first time kept the service protection digest")
 	}
 
-	// An include below a folder that only some branches have. Without the folder the box may
-	// make it as a folder only, a rule a service admitted while the folder was there does not
-	// have, so a switch between two such branches replaces a kept service each way.
+	// Both branches require a real directory for the include, even
+	// if only one branch contains that directory.
 	save(".git/config", "[include]\n\tpath = ../conf/shared.cfg\n")
 	putHostFile(t, repo, "conf/shared.cfg", "[core]\n", 0644)
 	present := digest()
+	_, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if entries["conf"] != fsfilter.Folder {
+		t.Fatal("missing path rule on existing folder")
+	}
 	if err := os.RemoveAll(filepath.Join(repo, "conf")); err != nil {
 		t.Fatal(err)
 	}
 	absent := digest()
+	_, _, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if reserved["conf"] != fsfilter.Folder {
+		t.Fatal("missing path rule on absent folder")
+	}
 	putHostFile(t, repo, "conf/shared.cfg", "[core]\n\tbare = false\n", 0644)
 	if digest() != present {
 		t.Error("the folder back with an edited file is not the rule set it was")
 	}
-	if absent == present {
-		t.Error("a kept service was reused without the rule that the missing folder is made only as a folder")
+	if absent != present {
+		t.Error("switching branches changed the rules for the same include")
 	}
 }
 

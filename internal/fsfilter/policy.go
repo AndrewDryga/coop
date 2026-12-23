@@ -25,9 +25,8 @@ const (
 // created, removed or renamed. Bit 16 is the loader's own mark for a read grant.
 const Frozen uint32 = 32
 
-// Folder marks a reserved name the box may create only as a real folder, and may not rename, link
-// or remove afterwards. It is for a folder that was absent at admission and holds reserved paths,
-// such as .claude: the box still makes it, and cannot put a link or a prepared folder there.
+// Folder keeps a protected ancestor a directory even after a host branch
+// switch removes it. A missing directory may be created with mkdir.
 const Folder uint32 = 64
 
 const (
@@ -136,9 +135,9 @@ func (p Policy) Compile(root uint32) (map[PathKey]uint32, error) {
 		allowed := Secret | ReadOnly | Frozen
 		if i >= len(p.Entries) {
 			allowed = ReadOnly | Frozen
-			if entry.Flags == Folder {
-				allowed = Folder
-			}
+		}
+		if entry.Flags == Folder {
+			allowed = Folder
 		}
 		if len(entry.Path) >= 4096 || entry.Path == "." || entry.Path != path.Clean(entry.Path) || strings.HasPrefix(entry.Path, "/") || entry.Path == ".." || strings.HasPrefix(entry.Path, "../") || entry.Flags == 0 || entry.Flags&^allowed != 0 {
 			return nil, fmt.Errorf("invalid filesystem policy entry %q", entry.Path)

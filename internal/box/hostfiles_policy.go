@@ -229,6 +229,15 @@ func claudeHostFiles(root string, inventory *filesystemInventory, profile fsfilt
 	return *inventory.hostRules
 }
 
+// A folder rule must never relax an existing reservation on the same
+// name. Several settings files and the desktop can name the same path.
+func (r *claudeRules) reserveName(name string, flag uint32) {
+	prev := r.reserved[name]
+	if prev == 0 || prev == fsfilter.Folder || flag == fsfilter.Frozen {
+		r.reserved[name] = flag
+	}
+}
+
 // The desktop refreshes these files between messages, including in a warm
 // session. Protect the live directory, never a startup snapshot. The desktop
 // refuses symlinked parents, so never freeze a link's destination as a brief.
@@ -251,11 +260,7 @@ func (r *claudeRules) protectBrief(t *hostFileTree) {
 			if part == "app" {
 				flag = fsfilter.Frozen
 			}
-			// A settings file may already reserve an ancestor. Do not
-			// relax its protection to allow directory creation.
-			if previous := r.reserved[name]; previous == 0 || previous == fsfilter.Folder {
-				r.reserved[name] = flag
-			}
+			r.reserveName(name, flag)
 		} else if !t.mode(name).IsDir() {
 			r.privateFlags[name] = fsfilter.ReadOnly
 			return
@@ -283,15 +288,33 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		for i, part := range at.missing {
 			name = path.Join(name, part)
 			if i < len(at.missing)-1 {
-				rules.reserved[name] = fsfilter.Folder
-			} else if rules.reserved[name] != fsfilter.Folder {
-				rules.reserved[name] = flag
+				rules.reserveName(name, fsfilter.Folder)
+			} else {
+				rules.reserveName(name, flag)
+			}
+		}
+	}
+	// A kept service sees the same name before and after a host branch
+	// switch. Existing ancestors need the rule that reserve gives missing
+	// ones. They are directories, never host-file proposals.
+	protectParents := func(at resolved) {
+		if !at.ok {
+			return
+		}
+		dir := at.final
+		if len(at.missing) == 0 {
+			dir = path.Dir(dir)
+		}
+		for ; dir != "."; dir = path.Dir(dir) {
+			if rules.privateFlags[dir] == 0 {
+				rules.privateFlags[dir] = fsfilter.Folder
 			}
 		}
 	}
 	// file protects the file rel names and returns where it is, or "" when it does not exist.
 	file := func(rel string) string {
 		at := t.resolve(rel)
+		protectParents(at)
 		for _, link := range at.links {
 			rules.flags[link] |= fsfilter.ReadOnly
 		}
@@ -310,6 +333,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 	// folder freezes the folder rel names with everything in it. A link in it is followed once.
 	folder := func(rel string) {
 		at := t.resolve(rel)
+		protectParents(at)
 		for _, link := range at.links {
 			rules.flags[link] |= fsfilter.ReadOnly
 		}
@@ -376,7 +400,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 			return "", false, false
 		case len(at.missing) > 0 && len(at.links) == 0:
 			// The box may still make the folder, for its worktrees and skills, but only as a folder.
-			rules.reserved[path.Join(at.final, at.missing[0])] = fsfilter.Folder
+			rules.reserveName(path.Join(at.final, at.missing[0]), fsfilter.Folder)
 		case len(at.missing) > 0:
 			return "", false, false // a link to a folder that does not exist
 		case !inventory.objects[at.final].mode.IsDir():

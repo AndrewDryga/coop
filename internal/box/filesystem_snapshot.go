@@ -193,7 +193,9 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		return nil, err
 	}
 	for _, rel := range inventory.paths {
-		if f := flags[rel]; f != 0 {
+		// Folder governs a path only. Retaining it by inode would carry
+		// the old name's constraint to a different directory on a rescan.
+		if f := flags[rel] &^ fsfilter.Folder; f != 0 {
 			id := s.objects[rel].id
 			s.protected[id] |= f
 			if f&fsfilter.Secret != 0 && s.origins[id].path == "" {
@@ -223,6 +225,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		}
 	}
 	for rel, f := range flags {
+		f = effectivePathFlags(f)
 		if f != 0 && rel != "." {
 			s.policy.Entries = append(s.policy.Entries, fsfilter.Entry{Path: rel, Flags: f})
 		}
@@ -246,6 +249,15 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		return nil, err
 	}
 	return s, nil
+}
+
+// Folder is a fallback when the path has no stronger rule. Use the same
+// precedence during capture, alias reconciliation and fast revalidation.
+func effectivePathFlags(flags uint32) uint32 {
+	if flags == fsfilter.Folder {
+		return flags
+	}
+	return flags &^ fsfilter.Folder
 }
 
 // Classify names in the same order as mount discovery. Identity collection is
@@ -293,7 +305,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 			if directory {
 				suppressed[rel] = skip || f&fsfilter.Secret != 0
 			}
-			f |= gitFlags[rel]
+			f = effectivePathFlags(f | gitFlags[rel])
 		}
 		if f != 0 {
 			flags[rel] = f
@@ -458,7 +470,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		expected[entry.Path] = entry.Flags
 	}
 	for rel, flag := range flags {
-		if flag&^expected[rel] != 0 {
+		if effectivePathFlags(flag|expected[rel]) != expected[rel] {
 			return errors.New("protected filesystem paths changed during admission; retry the launch")
 		}
 	}

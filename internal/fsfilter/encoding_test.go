@@ -286,13 +286,44 @@ func TestKernelPolicyReservesAnAbsentFolder(t *testing.T) {
 		t.Error("the absent folder is in the pin plan")
 	}
 	for _, bad := range []Policy{
-		{Entries: []Entry{{".claude", Folder}}},
+		{Entries: []Entry{{".claude", Folder | ReadOnly}}},
 		{Reserved: []Entry{{".claude", Folder | ReadOnly}}},
 		{Reserved: []Entry{{".claude", Folder}, {".claude/hooks/pre", ReadOnly}}},
 		{Entries: []Entry{{".claude/skills", ReadOnly}}, Reserved: []Entry{{".claude", Folder}}},
 	} {
 		if err := WriteKernelPolicies(io.Discard, []Policy{bad}, testUnicodeData(t)); err == nil {
 			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestKernelPolicyKeepsFolderNameButPinsOnlyCustody(t *testing.T) {
+	p := Policy{Entries: []Entry{{"conf", Folder}}, Reserved: []Entry{{"conf/script", ReadOnly}}}
+	present, err := p.Compile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := WriteKernelPolicies(&out, []Policy{p}, testUnicodeData(t)); err != nil {
+		t.Fatal(err)
+	}
+	var pin bytes.Buffer
+	if err := binary.Write(&pin, binary.LittleEndian, [3]uint32{1, 4, Custody}); err != nil {
+		t.Fatal(err)
+	}
+	pin.WriteString("conf")
+	if !bytes.HasSuffix(out.Bytes(), pin.Bytes()) {
+		t.Fatal("present folder was not pinned with custody only")
+	}
+	p.Reserved = append(p.Reserved, p.Entries...)
+	p.Entries = nil
+	absent, err := p.Compile(1)
+	if err != nil || len(absent) != len(present) {
+		t.Fatalf("absent rules: %v %v", absent, err)
+	}
+	for name, flags := range present {
+		if absent[name] != flags {
+			t.Fatalf("folder removal changed rule from %d to %d", flags, absent[name])
 		}
 	}
 }

@@ -465,13 +465,10 @@ Facts that are easy to get wrong:
   their objects and `digest()` counts them by path and flags: a host save of the included file
   or a file made under a reserved name restarts nothing, a branch switch that removes and
   restores the included file restarts nothing, and a first include does
-  (`TestGitNamedFilesCountInTheServiceDigestByName`). One case does restart on every switch: an
-  include below a folder that only some branches have. Without the folder the rules hold a
-  reserved `Folder` for it, with it they hold none, and the difference is real: a service
-  admitted with the folder there could make the name a link once the host removed it. The same
-  holds for a Claude script below a missing folder. To end the restarts, give an existing
-  ancestor the same `Folder` path rule in the kernel table and count it in the digest in both
-  states; not built.
+  (`TestGitNamedFilesCountInTheServiceDigestByName`). Each ancestor of an included file or
+  named command has the same `Folder` path rule whether present or absent. An existing
+  directory is pinned with `Custody`. An absent one has no inode pin. The directory is
+  excluded from proposals, and a change to the configured target still restarts the service.
 - **Proposals are per project and per launch.** The manifest records the resolved paths with
   their kinds in `git` (`hostGitPath`; optional, version unchanged). `gitPathKind` accepts a file
   of that list or any file below a folder of it, so a new hook in a linked hooks target is a
@@ -1151,6 +1148,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-23 — Keep the folder rule for existing ancestors of host files across branch changes.
 
 - 2026-12-23 — the kernel policy freezes the app's live `.agent/tmp/app` brief, including
   conversation copies, for both projects and forks. The box can still write other scratch

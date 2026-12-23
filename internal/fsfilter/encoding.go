@@ -35,7 +35,13 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 			}
 		}
 		for _, entry := range policy.Entries {
-			plan[entry.Path] |= entry.Flags
+			// Folder governs the name. The loader pins an existing directory
+			// with the same custody as any other ancestor.
+			flags := entry.Flags
+			if flags == Folder {
+				flags = Custody
+			}
+			plan[entry.Path] |= flags
 			ancestors(entry.Path)
 		}
 		// A reserved path has no object. Its folders exist and are pinned like any other ancestor,

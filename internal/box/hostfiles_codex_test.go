@@ -53,8 +53,8 @@ func TestFilesystemSnapshotProtectsCodexHostFiles(t *testing.T) {
 		".codex/hooks": fsfilter.Frozen, ".codex/hooks/gate.sh": fsfilter.Frozen,
 		".codex/rules": fsfilter.Frozen, ".codex/rules/default.rules": fsfilter.Frozen,
 		"tools/codex-gate.sh": fsfilter.ReadOnly, "tools/mcp.js": fsfilter.ReadOnly,
-		".codex": 0, ".codex/skills": 0, ".codex/agents": 0, ".codex/agents/reviewer.toml": 0, ".codex/notes.md": 0,
-		".agent/skills/review/SKILL.md": 0, "sub/.codex/config.toml": 0, "tools": 0,
+		".codex": fsfilter.Folder, ".codex/skills": 0, ".codex/agents": 0, ".codex/agents/reviewer.toml": 0, ".codex/notes.md": 0,
+		".agent/skills/review/SKILL.md": 0, "sub/.codex/config.toml": 0, "tools": fsfilter.Folder,
 	} {
 		if entries[name] != want {
 			t.Errorf("%s = %d, want %d", name, entries[name], want)

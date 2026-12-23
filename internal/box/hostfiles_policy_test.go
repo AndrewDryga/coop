@@ -90,9 +90,9 @@ func TestFilesystemSnapshotProtectsClaudeHostFiles(t *testing.T) {
 		".claude/hooks/lib": fsfilter.Frozen, ".claude/hooks/lib/common.sh": fsfilter.Frozen,
 		"tools/check.sh": fsfilter.ReadOnly, "src/check-alias": fsfilter.ReadOnly, "src/gate-alias": fsfilter.Frozen | fsfilter.ReadOnly,
 		"tools/link.sh": fsfilter.ReadOnly, "tools/behind-link": fsfilter.ReadOnly, "tools/real/x.sh": fsfilter.ReadOnly,
-		".claude": 0, ".claude/skills": 0, ".claude/skills/review/SKILL.md": 0, ".claude/worktrees": 0,
+		".claude": fsfilter.Folder, ".claude/skills": 0, ".claude/skills/review/SKILL.md": 0, ".claude/worktrees": 0,
 		".claude/worktrees/a/.claude/settings.json": 0, "sub/.claude/settings.json": 0, "sub/.mcp.json": 0,
-		"tools/real": 0, "tools": 0,
+		"tools/real": fsfilter.Folder, "tools": fsfilter.Folder,
 	} {
 		if entries[name] != want {
 			t.Errorf("%s = %d, want %d", name, entries[name], want)
@@ -283,7 +283,7 @@ func TestFilesystemSnapshotFollowsClaudeLinksInsideTheProject(t *testing.T) {
 		_, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
 		for name, want := range map[string]uint32{
 			".claude": fsfilter.ReadOnly, ".agent/claude/settings.json": fsfilter.ReadOnly, ".agent/claude/hooks": fsfilter.Frozen,
-			".agent/claude/hooks/gate.sh": fsfilter.Frozen, "tools/check.sh": fsfilter.ReadOnly, ".agent/claude/skills/x/SKILL.md": 0, ".agent/claude": 0,
+			".agent/claude/hooks/gate.sh": fsfilter.Frozen, "tools/check.sh": fsfilter.ReadOnly, ".agent/claude/skills/x/SKILL.md": 0, ".agent/claude": fsfilter.Folder,
 		} {
 			if entries[name] != want {
 				t.Errorf("%s = %d, want %d", name, entries[name], want)
@@ -555,5 +555,41 @@ func TestDesktopBriefPreservesReservedParents(t *testing.T) {
 		if r.reserved[".agent/tmp"] != flag || r.reserved[desktopBrief] != fsfilter.Frozen {
 			t.Fatalf("reservation changed: %v", r.reserved)
 		}
+	}
+}
+
+func TestHostFilesKeepStrongerAncestorRules(t *testing.T) {
+	for _, stronger := range []uint32{fsfilter.ReadOnly, fsfilter.Frozen} {
+		for _, pair := range [][2]uint32{{fsfilter.Folder, stronger}, {stronger, fsfilter.Folder}} {
+			r := claudeRules{reserved: map[string]uint32{}}
+			for _, flag := range pair {
+				r.reserveName("scripts", flag)
+			}
+			if r.reserved["scripts"] != stronger {
+				t.Fatalf("reservation %v became %d", pair, r.reserved["scripts"])
+			}
+		}
+	}
+	pinHome(t)
+	repo := fixture(t)
+	putHostFile(t, repo, ".claude/settings.json", `{"hooks":[{"command":"./.claude/hooks/run.sh"},{"command":"./tools/deep/check.sh"}]}`, 0644)
+	putHostFile(t, repo, ".claude/hooks/run.sh", "true\n", 0755)
+	var digest string
+	for _, rel := range []string{"", "tools/other", "tools/deep/other", "tools/deep/check.sh"} {
+		if rel != "" {
+			putHostFile(t, repo, rel, "true\n", 0755)
+		}
+		s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+		if entries[".claude/hooks"] != fsfilter.Frozen || entries["tools/other"] != 0 || entries["tools/deep/other"] != 0 {
+			t.Fatalf("rules: %v", entries)
+		}
+		if err := s.revalidate(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.digest()
+		if err != nil || digest != "" && got != digest {
+			t.Fatalf("after %q: %s, want %s (%v)", rel, got, digest, err)
+		}
+		digest = got
 	}
 }

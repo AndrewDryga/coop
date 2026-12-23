@@ -1264,6 +1264,9 @@ func TestFilesystemServiceReuseRuntime(t *testing.T) {
 		starts = append(starts, value.State.StartedAt)
 		return records[0]
 	}
+	// Branches differ in whether a named command's parent exists.
+	putHostFile(t, repo, ".claude/settings.json", `{"hooks":[{"command":"./tools/scripts/check.sh"}]}`, 0644)
+	putHostFile(t, repo, "tools/scripts/check.sh", "true\n", 0755)
 	first := start()
 	if err := os.WriteFile(filepath.Join(repo, "public-next"), []byte("edited public"), 0644); err != nil {
 		t.Fatal(err)
@@ -1276,6 +1279,18 @@ func TestFilesystemServiceReuseRuntime(t *testing.T) {
 		t.Fatal("ordinary public edit restarted unchanged service")
 	}
 	t.Log("second up reused exact consumer and helper after an ordinary host atomic save")
+	for _, path := range []string{"tools/scripts", "tools", ""} {
+		if path == "" {
+			putHostFile(t, repo, "tools/scripts/check.sh", "true\n", 0755)
+		} else if err := os.RemoveAll(filepath.Join(repo, path)); err != nil {
+			t.Fatal(err)
+		}
+		current := start()
+		if current.Parent != first.Parent || current.Consumers[len(current.Consumers)-1].ID != first.Consumers[len(first.Consumers)-1].ID || !starts[0].Equal(starts[len(starts)-1]) {
+			t.Fatalf("a named script's folder changing (%q) restarted the service", path)
+		}
+	}
+	t.Log("named script folders disappeared and returned with no service restart")
 	if err := os.WriteFile(filepath.Join(repo, ".env-next"), []byte("replaced inert secret"), 0600); err != nil {
 		t.Fatal(err)
 	}
