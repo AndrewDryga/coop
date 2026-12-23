@@ -4,6 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: a reply to an agent's note goes to that note.** Two notes about the same file line shared one reply, which went out about the wrong one.
+- **Desktop: answers picked in a `~~~ask` block are sent.** The choices showed, and Send did nothing.
+- **Desktop: two questions with the same words keep their own answers** in the answered card.
+- **Desktop: each link in a table cell opens its own target.** Every click opened the first one.
 - **Desktop: a renamed file is one row in Uncommitted changes.** After `git mv`, the two paths were two rows with two boxes. The row's box now takes both paths into the commit, and its menu can still stage one alone.
 - **Desktop: the simulated fork that turns ready agrees with its Checks tab.** In the demo, a fork that finished read "Ready to merge" beside "Checks out of date".
 - **Desktop: more fixes from the test of 19.0.0.** In Uncommitted changes, Git's own index reads "Staged in Git" and the footer says "1 file in this commit". The setup page says that co:op is building its client image and why. The Tasks done tile counts tasks, not commits, and opens the Tasks page. The Project view of Tasks lists projects with open tasks first. A branch with nothing to push says "All commits are pushed". New project and Clone put the cursor in their first field, show a bad name under the field, and close on Escape while empty. A task card in a project with several queues names its queue. Screenshot tiles show the whole picture, and Return opens the outlined pair.

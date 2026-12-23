@@ -385,6 +385,15 @@ pub fn answer_text(answers: &[Answer], rest: &str) -> String {
     parts.join("\n\n")
 }
 
+/// Whether `text` opens an `ask` block, with either fence the parser takes and in any case.
+pub fn has_ask(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        (line.starts_with("```") || line.starts_with("~~~"))
+            && line.trim_start_matches(['`', '~']).split_whitespace().next().is_some_and(|lang| lang.eq_ignore_ascii_case("ask"))
+    })
+}
+
 /// Reads such a message back: the answers, and what else was said after them. None when the
 /// text does not start with an answer.
 pub fn answers(text: &str) -> Option<(Vec<Answer>, String)> {
@@ -1428,6 +1437,17 @@ fn a_mention_inside_a_file_target_is_not_a_second_tag() {
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    #[test]
+    fn an_ask_block_is_found_with_either_fence_and_in_any_case() {
+        for text in ["```ask\nA?\n```", "~~~ask\nA?\n~~~", "Before\n  ~~~ASK\nA?\n  ~~~", "``` Ask\nA?\n```"] {
+            assert!(has_ask(text), "{text}");
+            assert!(parse(text, None).iter().any(|b| matches!(b, Block::Ask { .. })), "{text}");
+        }
+        for text in ["```asked\nA?\n```", "ask\nA?", "```rust\nask\n```"] {
+            assert!(!has_ask(text), "{text}");
+        }
+    }
 
     /// The linking it replaced: one search per name over each text.
     fn link_by_search(blocks: &mut [Block], names: &[(String, String, bool)]) {

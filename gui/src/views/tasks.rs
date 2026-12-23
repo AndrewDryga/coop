@@ -5750,6 +5750,19 @@ fn table_view(
                     .children(cells.get(c).map(|cell| {
                         // A cell is not selected, so a click anywhere in it opens what it names.
                         match (cell.links.first(), open.as_mut()) {
+                            // With several links in it, each opens its own target, where it is drawn.
+                            (Some(_), Some((uid, cx))) if cell.links.len() > 1 => {
+                                let targets: Vec<String> = cell.links.iter().map(|l| l.1.clone()).collect();
+                                let ranges = cell.links.iter().map(|l| l.0.clone()).collect();
+                                let shell = cx.weak_entity();
+                                gpui::InteractiveText::new(("cell-links", *uid + at * 64 + c), styled(cell))
+                                    .on_click(ranges, move |ix, _, cx| {
+                                        if let Some(target) = targets.get(ix) {
+                                            let _ = shell.update(cx, |this, cx| this.open_link(target, cx));
+                                        }
+                                    })
+                                    .into_any_element()
+                            }
                             (Some((_, target)), Some((uid, cx))) => {
                                 let target = target.clone();
                                 action(("cell-link", *uid + at * 64 + c))
@@ -6000,9 +6013,12 @@ fn rich_view(
                     let (file, _) = l.place.rsplit_once(':').unwrap_or((&l.place, ""));
                     // The reply being written under this note, or one that waits to go out.
                     let (ptr, uid) = (key.0, key.0.wrapping_add(key.1 * 131 + bi * 17 + li));
-                    shell.note_text.borrow_mut().insert((ptr, l.place.clone()), l.text.clone());
-                    let replying = shell.note_replying.as_ref().is_some_and(|(t, p)| *t == ptr && *p == l.place);
-                    let draft = shell.note_drafts.iter().find(|d| d.0 == ptr && d.1 == l.place).map(|d| d.3.clone());
+                    // Two notes may be about one line: each is known by where it is in the
+                    // conversation too, so a reply goes to the note it was written under.
+                    let slot = crate::ui::note_slot(&l.place, key.1, bi, li);
+                    shell.note_text.borrow_mut().insert((ptr, slot.clone()), l.text.clone());
+                    let replying = shell.note_replying.as_ref().is_some_and(|(t, p)| *t == ptr && *p == slot);
+                    let draft = shell.note_drafts.iter().find(|d| d.0 == ptr && d.1 == slot).map(|d| d.3.clone());
                     return div()
                         .flex()
                         .flex_col()
@@ -6083,7 +6099,7 @@ fn rich_view(
                                 .child(div().mt(px(theme::SPACE_4)).child(icon(Glyph::Agent, theme::ICON_SM, theme::cyan())))
                                 .child(div().flex_1().min_w_0().text_color(theme::text()).child(l.text.clone()))
                                 .when(draft.is_none() && !replying, |d| {
-                                    let place = l.place.clone();
+                                    let place = slot.clone();
                                     d.child(
                                         action(("note-reply", uid))
                                             .flex_none()
@@ -6098,7 +6114,7 @@ fn rich_view(
                         )
                         // A reply waits here and goes out with the next message to this agent.
                         .when_some(draft.filter(|_| !replying), |d, reply| {
-                            let (place, again) = (l.place.clone(), l.place.clone());
+                            let (place, again) = (slot.clone(), slot.clone());
                             d.child(
                                 div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).child(
                                     div()
@@ -6461,7 +6477,10 @@ fn rich_view(
                     }
                     let (multi, of) = (*multi, options.len());
                     let ask_key = (key.0, key.1, *qpart);
-                    let answer = answered.and_then(|all| all.iter().find(|a| a.question == **question));
+                    // Two questions may share their words: the nth of them in the message has the
+                    // nth answer under those words, never the first one's.
+                    let nth = blocks[..*qpart / 1000].iter().filter(|b| matches!(b, Block::Ask { question: q, .. } if q == *question)).count();
+                    let answer = answered.and_then(|all| all.iter().filter(|a| a.question == **question).nth(nth));
                     let sign = match (live.is_some(), answer.is_some()) {
                         (true, _) => icon(Glyph::Asks, theme::ICON_SM, theme::attention()),
                         (_, true) => icon(Glyph::Ticked, theme::ICON_SM, theme::success()),
@@ -6805,7 +6824,7 @@ fn talk_rows(
     let mut folded = std::collections::HashMap::new();
     for pair in said.windows(2) {
         let (Item::Agent(text), Item::You(reply)) = (&items[pair[0]], &items[pair[1]]) else { continue };
-        if !text.contains("```ask") || !reply.starts_with("> ") {
+        if !crate::markdown::has_ask(text) || !reply.starts_with("> ") {
             continue;
         }
         let Some((answers, rest)) = crate::markdown::answers(reply) else { continue };
@@ -6924,7 +6943,7 @@ pub fn said(
     // The agent's last message, when it asks the person something nobody answered yet: an ask
     // card, or a line that ends in a question mark.
     let need_row = (!busy).then_some(talk.last_said).flatten().filter(|&at| match &items[at] {
-        Item::Agent(text) => !answered.contains_key(&at) && (text.contains("```ask") || text.lines().any(|l| l.trim_end().ends_with('?'))),
+        Item::Agent(text) => !answered.contains_key(&at) && (crate::markdown::has_ask(text) || text.lines().any(|l| l.trim_end().ends_with('?'))),
         _ => false,
     });
     let blank = |height: f32, stops: Vec<f32>, needs: Vec<f32>| {

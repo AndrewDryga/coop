@@ -915,6 +915,15 @@ impl TaskDraft {
     }
 }
 
+/// Parts a note's place from where the note is in its conversation, in the key of a reply to it.
+const NOTE_SLOT: char = '\u{1f}';
+
+/// The key of one agent note for replies: its `file:line`, and the message, block and line it
+/// is in, since two notes may name the same place.
+pub(crate) fn note_slot(place: &str, message: usize, block: usize, line: usize) -> String {
+    format!("{place}{NOTE_SLOT}{message}.{block}.{line}")
+}
+
 pub struct Shell {
     pub diagnostics: crate::diagnostics::View,
     pub preferences: Preferences,
@@ -9685,7 +9694,7 @@ impl Shell {
         let Some((ix, Item::Agent(text))) = items.iter().enumerate().rev().find(|(_, i)| matches!(i, Item::You(_) | Item::Agent(_))) else {
             return Vec::new();
         };
-        if !text.contains("```ask") {
+        if !crate::markdown::has_ask(text) {
             return Vec::new();
         }
         let key = (thread.key(), ix);
@@ -9712,7 +9721,8 @@ impl Shell {
             .note_drafts
             .iter()
             .filter(|d| d.0 == ptr)
-            .map(|(_, place, note, reply)| {
+            .map(|(_, slot, note, reply)| {
+                let place = slot.split(NOTE_SLOT).next().unwrap_or(slot);
                 format!("- About your note on `{place}` (\"{}\"): {reply}", note.chars().take(90).collect::<String>())
             })
             .collect();
@@ -16035,6 +16045,14 @@ mod investigation_tests {
         assert_eq!(investigation_report(&items, "billing/.agent/tasks/2026-01-05-fix-login"), Report::Ready);
         let scoped = [agent("```actions\npromote billing/.agent/tasks/2026-01-05-fix-login\n```")];
         assert_eq!(investigation_report(&scoped, ID), Report::Ready);
+    }
+
+    #[test]
+    fn two_notes_about_one_line_have_their_own_reply_keys() {
+        let (first, second) = (crate::ui::note_slot("marker.txt:1", 4, 0, 4), crate::ui::note_slot("marker.txt:1", 4, 0, 5));
+        assert_ne!(first, second);
+        // The message to the agent names the place alone.
+        assert_eq!(first.split(crate::ui::NOTE_SLOT).next(), Some("marker.txt:1"));
     }
 
     #[test]
