@@ -2,22 +2,31 @@
 name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
-sources: [internal/box/private_folders.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-18
+sources: [internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
+updated: 2026-12-23
 ---
 
-`box.private` (normalized by `normalizePrivate` in project.go) names checkout folders that each box
+`box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
 of a lasting checkout mounts from a named volume, `coop-private-<project>-<hash of the checkout>-<folder>`
 plus the uid suffix of `boxAgentIdentity().volume`. `privateVolume` names it; the volume carries the
 labels `coop=private-folder`, `coop.private.checkout=<canonical checkout>` and
 `coop.private.folder=<folder>`, so `RemovePrivateVolumes` finds a fork's set by label. Fork
-teardown (`stopForkServices`, shared by `coop fork rm`, `--fresh` and a landed merge) calls it when
-the parent's or the fork's project file lists `box.private`. A main checkout's volumes, and its
+teardown (`destroyForkWorkspace`, shared by `coop fork rm`, `--fresh` and a landed merge) calls it after successful
+removal when the parent or fork lists `box.private` or a fork record still exists. A main checkout's volumes, and its
 cache volume (`ensureCacheVolume` creates it labelled `coop=cache`, `coop.cache.checkout=<canonical
 checkout>`; a volume from before that has no label and stays), go in the daily pass once the
 checkout has been missing for 30 days (`ReapGoneCheckouts`, gone_checkouts.go). The pass records the
 first day it saw the checkout missing in `$XDG_STATE_HOME/coop/gone-checkouts/`; doctor reads those
 records to list the checkout's Compose data volumes, which only a person removes.
+
+The host remembers the private folders of each lasting checkout alongside service approvals.
+A new fork copies the covers and gets its own volumes. A removal or a narrower replacement
+waits for `coop approve`. Keep the old covers in effect, including after removing the whole
+list. The review digest binds the previous and requested lists. The desktop passes
+`--share-folders` after displaying this section so an older client cannot accept it unseen.
+Check the previous list under the hidden-files lock before saving. An approved empty list
+keeps the volume cleanup signal. Old volume labels alone cannot tell which folders the last
+box kept private, so the first upgraded launch establishes the baseline.
 
 Traps behind the shape:
 
@@ -50,6 +59,8 @@ Traps behind the shape:
 The live check is `make private-folders-e2e` (kernel and mount protection, two runs each).
 
 ## Changelog
+- 2026-12-23 — keep previous covers until a person approves sharing them. Test removal,
+  restart and re-adding a folder under both Docker backends.
 - 2026-12-14 — a gone checkout's cache and private volumes go in the daily pass after 30 days
   (task 2026-12-14-remove-docker-volumes-images-and-per-run-service).
 - 2026-12-12 — created with the feature; the hidden-folder refusal came from a live eBPF run that

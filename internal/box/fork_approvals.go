@@ -75,6 +75,14 @@ func SnapshotForkApprovals(ctx context.Context, cfg *config.Config, parent, fork
 			err = errors.Join(err, retireForkUses(fork))
 		}
 	}()
+	if err := snapshotPrivateFolders(parent, fork); err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, RetirePrivateFolders(fork))
+		}
+	}()
 	if store == nil {
 		return nil
 	}

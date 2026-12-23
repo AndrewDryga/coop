@@ -294,6 +294,34 @@ func TestDesktopForkApprovals(t *testing.T) {
 	if got := a.statusForkApprovals(repo); len(got) != 0 {
 		t.Fatalf("stale fork approval: %v", got)
 	}
+	file := filepath.Join(dir, ".agent", "project.yaml")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjectFile(t, dir, strings.Replace(string(data), "box:\n", "box:\n  private: [build]\n", 1))
+	folders, err := box.ReviewPrivateFolders(dir, []string{"build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := folders.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectFile(t, dir, string(data))
+	if got := a.statusForkApprovals(repo); len(got) != 1 || got[dir].Reason != "Private folder access" || !got[dir].RunsOnApproval {
+		t.Fatalf("pending sharing should leave preview available: %v", got)
+	}
+	before = statusStamp(repo, nil, "", true)
+	folders, err = box.ReviewPrivateFolders(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := folders.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.statusForkApprovals(repo); len(got) != 0 || statusStamp(repo, nil, "", true) == before {
+		t.Fatalf("stale private folder review: %v", got)
+	}
 }
 
 func TestDesktopCheckoutStatus(t *testing.T) {

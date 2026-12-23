@@ -162,6 +162,33 @@ echo SECOND-OK`)
 	if want := "linux\nbuilt\nout\nSECOND-OK"; !strings.Contains(second, want) {
 		t.Fatalf("second box did not find the first box's files:\n%s", second)
 	}
+	// Narrowing the list must leave the volume in place across launches until
+	// the host reviews sharing this folder. Re-adding it recovers the same data.
+	writeSettings := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, project.File), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSettings(strings.Replace(updated, ".next, ", "", 1))
+	run(spec, `set -eu
+[ ! -e .next/host-build.txt ]
+[ "$(cat .next/cache/out.txt)" = built ]`)
+	change, err := ReviewPrivateFolders(repo, []string{"node_modules", "build/out"})
+	if err != nil || !slices.Equal(change.Shared, []string{".next"}) {
+		t.Fatalf("review: %+v, %v", change, err)
+	}
+	if err := change.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	run(spec, `set -eu
+[ -f .next/host-build.txt ]
+[ ! -e .next/cache/out.txt ]
+[ ! -e node_modules/host-only.txt ]`)
+	writeSettings(updated)
+	run(spec, `set -eu
+[ ! -e .next/host-build.txt ]
+[ "$(cat .next/cache/out.txt)" = built ]`)
 	// Selecting the member directly gives it its own defaults and review settings.
 	member := spec
 	member.Repo, member.Cache = filepath.Join(repo, "web"), false

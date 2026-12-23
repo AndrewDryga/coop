@@ -37,11 +37,11 @@ func TestPrivateFolderMountsCoverEachFolderOfALastingCheckout(t *testing.T) {
 	}
 
 	spec.RepoReadOnly = true
-	mounts, err = privateFolderMounts(spec, []string{"node_modules"}, "/work")
-	if err != nil || len(mounts) != 1 || !mounts[0].RO {
+	mounts, err = privateFolderMounts(spec, []string{"node_modules", "apps/web/.next"}, "/work")
+	if err != nil || len(mounts) != 2 || !mounts[0].RO || !mounts[1].RO {
 		t.Fatalf("a read-only box must mount its private folder read-only: %+v, %v", mounts, err)
 	}
-	if got := RenderMounts(mounts, "", ""); !slices.Equal(got, []string{"-v", privateVolume(repo, "node_modules") + ":/work/node_modules:ro"}) {
+	if got := RenderMounts(mounts[:1], "", ""); !slices.Equal(got, []string{"-v", privateVolume(repo, "node_modules") + ":/work/node_modules:ro"}) {
 		t.Fatalf("rendered %q", got)
 	}
 }

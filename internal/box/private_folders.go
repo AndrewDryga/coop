@@ -33,12 +33,20 @@ const (
 // mount point itself, as root on native Linux, and secret protection reads the checkout before then.
 // Only a lasting checkout gets them (lastingCheckout).
 func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Mount, error) {
-	if len(folders) == 0 {
-		return nil, nil
-	}
 	lasting, err := lastingCheckout(spec)
 	if err != nil || !lasting {
 		return nil, err
+	}
+	review, err := ReviewPrivateFolders(spec.Repo, folders)
+	if err != nil {
+		return nil, err
+	}
+	if len(review.Shared) > 0 {
+		fmt.Fprintln(networkLaunchStderr(spec), "Some folders are still private. Run coop approve to review sharing them with the box.")
+		folders = review.effective()
+		if err := project.NormalizePrivate(folders); err != nil {
+			return nil, fmt.Errorf("run coop approve to review the private folders first: %w", err)
+		}
 	}
 	mounts := make([]Mount, 0, len(folders))
 	hidden := NewShadowDecider(spec.Repo)
@@ -48,7 +56,11 @@ func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Moun
 		}
 		mounts = append(mounts, Mount{Kind: Private, Source: privateVolume(spec.Repo, folder), Target: workdir + "/" + folder, RO: spec.RepoReadOnly})
 	}
-	return mounts, nil
+	ctx := spec.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return mounts, review.save(ctx, review.effective())
 }
 
 // lastingCheckout reports whether spec's box works in a checkout that outlives it: the project's own

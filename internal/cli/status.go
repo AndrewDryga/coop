@@ -63,7 +63,7 @@ type statusJSON struct {
 	Secrets *box.SecretReview `json:"secrets,omitempty"`
 	// Unapproved names what else coop approve reviews and nobody approved on this computer: "uses",
 	// the project's dependencies, which coop up refuses to start until then, and "mcp", its MCP
-	// servers, which runs start without until then.
+	// servers, which runs start without until then. "private_folders" keeps previous folders private.
 	Unapproved []string `json:"unapproved,omitempty"`
 	// HostFiles is each file that runs on this computer and that a box proposes to change, waiting
 	// for coop approve.
@@ -568,7 +568,7 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 	for _, path := range append([]string{state, filepath.Join(state, "executions"), filepath.Join(state, "execution-facts"), forkspace.Home(repo), filepath.Join(repo, ".agent", "project.yaml")}, box.ProjectBuildChangeFiles(repo)...) {
 		stamp(path)
 	}
-	for _, path := range append(box.NetworkApprovalFiles(repo), box.UsesApprovalFile(repo)) {
+	for _, path := range append(box.NetworkApprovalFiles(repo), box.UsesApprovalFile(repo), box.PrivateFolderApprovalFile(repo)) {
 		stamp(path)
 	}
 	names, _ := forkspace.Names(repo)
@@ -579,7 +579,7 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 			continue
 		}
 		stamp(filepath.Join(dir, ".agent", "project.yaml"))
-		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir)) {
+		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir), box.PrivateFolderApprovalFile(dir)) {
 			stamp(path)
 		}
 	}
@@ -892,6 +892,8 @@ func (a *app) statusForkApprovals(repo string) map[string]statusForkApproval {
 			pending[dir] = statusForkApproval{Reason: "MCP server access"}
 		} else if deps.uses != nil {
 			pending[dir] = statusForkApproval{Reason: "Project dependencies"}
+		} else if deps.folders != nil {
+			pending[dir] = statusForkApproval{Reason: "Private folder access", RunsOnApproval: true}
 		} else if err == nil {
 			if services, _ := box.ServicesRefusalUnder(a.cfg, dir, access); services != nil {
 				pending[dir] = statusForkApproval{Reason: services.Headline()}

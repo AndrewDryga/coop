@@ -41,8 +41,9 @@ type approveReviewJSON struct {
 	FileAccessDisplay []string `json:"file_access_display,omitempty"`
 	// Uses and MCP are the project's uses: dependencies and mcp: servers a yes approves, each set only
 	// when it differs from what was approved on this computer.
-	Uses []approveUseJSON `json:"uses,omitempty"`
-	MCP  *approveMCPJSON  `json:"mcp,omitempty"`
+	Uses           []approveUseJSON  `json:"uses,omitempty"`
+	MCP            *approveMCPJSON   `json:"mcp,omitempty"`
+	PrivateFolders *folderReviewJSON `json:"private_folders,omitempty"`
 	// UsesProblem is why the dependencies could not be read, hidden characters escaped: coop up
 	// refuses until it is fixed. It is no approval, so a yes saves the rest and repeats it.
 	UsesProblem string `json:"uses_problem,omitempty"`
@@ -201,15 +202,16 @@ func approveReviewDigest(doc approveReviewJSON) string {
 		rules = &offer{doc.ServiceRules.Add, doc.ServiceRules.Services}
 	}
 	data, err := json.Marshal(struct {
-		Project      string                   `json:"project"`
-		Approved     *approveAccessJSON       `json:"approved"`
-		Approve      *approveAccessJSON       `json:"approve"`
-		FileAccess   []string                 `json:"file_access,omitempty"`
-		Uses         []approveUseJSON         `json:"uses,omitempty"`
-		MCP          *approveMCPJSON          `json:"mcp,omitempty"`
-		ServiceRules *offer                   `json:"service_rules,omitempty"`
-		SSHAfterYes  []approveSSHAfterYesJSON `json:"ssh_after_yes,omitempty"`
-	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, doc.Uses, doc.MCP, rules, doc.SSHAfterYes})
+		Project        string                   `json:"project"`
+		Approved       *approveAccessJSON       `json:"approved"`
+		Approve        *approveAccessJSON       `json:"approve"`
+		FileAccess     []string                 `json:"file_access,omitempty"`
+		Uses           []approveUseJSON         `json:"uses,omitempty"`
+		MCP            *approveMCPJSON          `json:"mcp,omitempty"`
+		PrivateFolders *folderReviewJSON        `json:"private_folders,omitempty"`
+		ServiceRules   *offer                   `json:"service_rules,omitempty"`
+		SSHAfterYes    []approveSSHAfterYesJSON `json:"ssh_after_yes,omitempty"`
+	}{doc.Project, doc.Approved, doc.Approve, doc.FileAccess, doc.Uses, doc.MCP, doc.PrivateFolders, rules, doc.SSHAfterYes})
 	if err != nil {
 		panic(err) // plain strings, maps and slices: encoding them cannot fail
 	}
@@ -254,10 +256,11 @@ func approveReviewDocument(review *box.ProjectNetworkApproval, cases *box.CaseEx
 		}
 	}
 	doc.Uses, doc.MCP = project.document()
+	doc.PrivateFolders = folderReviewDocument(project.folders)
 	if project.usesErr != nil {
 		doc.UsesProblem = ui.SafeInline(project.usesErr.Error())
 	}
-	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0 || doc.Uses != nil || doc.MCP != nil
+	doc.Pending = doc.Approve != nil || len(doc.FileAccess) != 0 || doc.Uses != nil || doc.MCP != nil || doc.PrivateFolders != nil
 	if doc.Pending {
 		sealApproveReview(&doc)
 	}
@@ -302,6 +305,7 @@ type approveProjectReviews struct {
 	uses                *box.UsesReview
 	// usesErr is why the dependencies did not resolve. As at a terminal, it holds no other review up.
 	usesErr        error
+	folders        *box.PrivateFolderReview
 	mcp            *box.ProjectMCPReview
 	shared, native []string // the names of the person's own MCP servers
 }
@@ -313,6 +317,13 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 	p, err := project.Load(repo)
 	if err != nil {
 		return reviews, nil
+	}
+	folders, err := box.ReviewPrivateFolders(repo, p.Box.Private)
+	if err != nil {
+		return reviews, err
+	}
+	if len(folders.Shared) > 0 {
+		reviews.folders = &folders
 	}
 	reviews.serve = p.Serve
 	if len(p.Uses) != 0 {
@@ -362,6 +373,9 @@ func (r approveProjectReviews) pending() []string {
 	if r.mcp != nil {
 		names = append(names, "mcp")
 	}
+	if r.folders != nil {
+		names = append(names, "private_folders")
+	}
 	return names
 }
 
@@ -404,7 +418,7 @@ func (r approveProjectReviews) document() ([]approveUseJSON, *approveMCPJSON) {
 }
 
 // approve saves the reviews a yes answered, in a terminal's order, with a terminal's line for each.
-func (r approveProjectReviews) approve() error {
+func (r approveProjectReviews) approve(ctx context.Context) error {
 	if r.uses != nil {
 		if err := r.uses.Approve(); err != nil {
 			return err
@@ -416,6 +430,12 @@ func (r approveProjectReviews) approve() error {
 			return err
 		}
 		ui.OK("%s", mcpApproveApproved)
+	}
+	if r.folders != nil {
+		if err := r.folders.Approve(ctx); err != nil {
+			return err
+		}
+		ui.OK("%s", shareFoldersApproved)
 	}
 	return nil
 }
@@ -542,13 +562,17 @@ var afterApprovePreview func()
 // digest is still the one given, and nothing else. The read-only check comes first, so a changed review
 // creates nothing; the real review is then checked again, since it reads the project a second time,
 // and the store's own digest fences its commit.
-func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure bool, digest string, flags approveSSHFlags) (int, error) {
+func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure bool, digest string, flags approveSSHFlags, shareFolders bool) (int, error) {
 	shown, services, err := a.approvePreview(ctx, repo, caseExposure)
 	if err != nil {
 		return 1, err
 	}
 	if err := approveAnswerable(shown, digest, caseExposure); err != nil {
 		return 1, err
+	}
+	// A client that predates this section must never approve access it did not display.
+	if shown.PrivateFolders != nil && !shareFolders {
+		return 1, errors.New("review the private folders first, then include --share-folders with --yes")
 	}
 	answers, err := approveSSHAnswers(shown, flags, digest, caseExposure)
 	if err != nil {
@@ -617,7 +641,7 @@ func (a *app) approveWithDigest(ctx context.Context, repo string, caseExposure b
 		return 1, err
 	}
 	// Each records the review it read, which the digest just named, so an edit since is asked again.
-	if err := dependencies.approve(); err != nil {
+	if err := dependencies.approve(ctx); err != nil {
 		return 1, err
 	}
 	// A terminal reports a dependency that does not resolve after its questions too.

@@ -1244,6 +1244,7 @@ coop approve --digest <digest> --yes    # save that review
 | `secret_scope` | notes for display explaining the methods, paths, hosts and query strings covered by the remaining secret requests. The request lines in `approve` determine access |
 | `file_access` | with `--case-exposure`, the paths a yes approves, exactly as saved |
 | `file_access_display` | the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as `\u200B`; show these |
+| `private_folders` | the folders currently covered (`previous`), the new list (`requested`), the computer’s folders that become visible (`share`) and the lines to show (`display`) |
 | `uses` | the project's `uses:` dependencies a yes approves, when they changed since your last approval: each with its `name`, `repo`, `location` (its checkout, or with `remote` the dev server `coop uses set` named; absent when an optional one isn't on this computer), `location_display`, `start`, `in_loops` and the `ports` the box may reach, each as `host_port` and the producer's `port` |
 | `mcp` | the project's `mcp:` servers a yes approves, when they changed since your last approval: `servers`, each with its `name`, `command`, `args`, `env`, `command_line` and `env_display` as the terminal prints them, and `skipped` (`shared` or `agent`) when one of your own servers has the name and runs instead; `replaces_agent_servers` when you have no shared MCP servers, so these replace each agent's own in the project's boxes |
 | `host_files` | the changes boxes propose to the [files Claude Code runs on the host](box.md#files-claude-code-runs-on-the-host) and to the [Git settings files in the checkout](box.md#settings-files-in-the-checkout), a review of its own: it is no part of `pending`, `needs_terminal` or `digest`. `digest` names the changes a yes applies. `changes` lists each one: its `path` and `path_display`, `operation` (`create`, `modify`, `delete` or `mode`), `trigger` (what runs the file and when), the proposing `box`, its `origin` as the terminal prints it and `box_running`, `base_sha256` and `base_mode` of the version the box started from, `candidate_sha256` and `mode` of the proposed one, and `diff`, the whole change as rows with a `kind` (`context`, `remove`, `add`, `gap` for lines left out between two places, or `note`) and the line's `text`, escaped for display with its tabs kept: a character a line cannot show as it is reads as its code, such as `\u202E`. `path_display`, `origin`, `names`, `unread`, `refused` and `conflict` are escaped the same way, so a program draws them as they are. `names` lists each script the proposed settings or `.mcp.json` run that running boxes can still write, and `unread` each command in them that co:op could not read to the end. `refused` is why co:op does not apply a change and `conflict` why it cannot apply it to the file as it is now; such a change has no `diff`, has `candidate_folder` (where the proposal is on this computer) and is left out of a yes. `applied` is set when the checkout already holds the proposal. The field is absent when no box proposes a change |
@@ -1258,9 +1259,14 @@ coop approve --digest <digest> --yes    # save that review
 
 `coop approve --digest <digest> --yes` saves the review only if its digest is still `<digest>`. If
 nothing is pending any more, or the project's request, the saved approval, the file access, the
-dependencies or the MCP servers changed since, it saves nothing and exits `1`. One yes saves every
+dependencies, private folders or MCP servers changed since, it saves nothing and exits `1`. One yes saves every
 part of the review. A terminal asks about each part on its own. Run `coop approve --json` again to see the new
 review. Pass `--case-exposure` to both commands or to neither.
+
+When `private_folders` is present, show its `display` lines and explain that boxes can read and
+write the shared folders on this computer. Include `--share-folders` with `--digest <digest> --yes`.
+Without it, co:op leaves the whole review pending so older apps cannot approve a change they
+did not show.
 
 `host_files` is answered on its own, with its own digest:
 `coop approve --host-files-digest <digest> --yes` writes the changes that have no `refused` and no

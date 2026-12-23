@@ -524,7 +524,7 @@ func Parse(data []byte) (*Project, error) {
 	if p.Box.CPUs != "" && !boxlimit.ValidCPUs(p.Box.CPUs) {
 		return nil, fmt.Errorf("%s: box.cpus %q — use a number of CPUs such as 0.5 or 2", File, p.Box.CPUs)
 	}
-	if err := normalizePrivate(p.Box.Private); err != nil {
+	if err := NormalizePrivate(p.Box.Private); err != nil {
 		return nil, err
 	}
 	if p.Box.Dockerfile, err = projectRelPath("box.dockerfile", p.Box.Dockerfile); err != nil {
@@ -753,12 +753,12 @@ const (
 	maxPrivateFolderBytes = 1024
 )
 
-// normalizePrivate cleans each box.private folder to its slash form and refuses one Coop could not
+// NormalizePrivate cleans each box.private folder to its slash form and refuses one Coop could not
 // mount over a folder of the checkout: outside it, the checkout itself, Git's folder or anything
 // in or above one, Coop's .agent folder, a name Docker's -v cannot carry, and a folder listed twice
 // or inside another. Names are compared ignoring letter case, as a Mac's disk does. Whether the
 // folder is a link or a file is a fact of the disk, checked at launch.
-func normalizePrivate(folders []string) error {
+func NormalizePrivate(folders []string) error {
 	if len(folders) > maxPrivateFolders {
 		return fmt.Errorf("%s: box.private lists more than %d folders", File, maxPrivateFolders)
 	}

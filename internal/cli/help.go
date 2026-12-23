@@ -2649,7 +2649,7 @@ EXIT STATUS
 
 Usage: coop approve [--case-exposure] [--json]
        coop approve [--case-exposure] --digest <digest> --host-keys
-       coop approve [--case-exposure] --digest <digest> --yes
+       coop approve [--case-exposure] --digest <digest> --yes [--share-folders]
            [--use-agent-key <host:port>]... [--host-keys-digest <digest>
            [--trust-host-keys] [--trust-changed-key <host:port>]...]
        coop approve --host-files-digest <digest> --yes
@@ -2691,6 +2691,8 @@ OPTIONS
   --json              print the review and its digest as JSON; saves nothing
   --digest <digest>   with --yes, save the review only if it has this digest
   --yes               answer yes without a terminal; needs --digest
+  --share-folders     with --digest and --yes, accept the private folder
+                      changes shown in the review
   --host-keys         with --digest, print the box.ssh host keys the review
                       reads after the yes as JSON; saves nothing
 
@@ -2702,6 +2704,8 @@ OPTIONS
 
   A program answers with --json, then --digest <digest> --yes. If the review
   changed in between, or nothing is pending, --yes saves nothing and exits 1.
+  When private_folders is present, show which folders will be shared and
+  which will stay private. Include --share-folders with --yes to approve.
   When the review reads box.ssh host keys after the yes, the program runs
   --digest <digest> --host-keys between the two, and --yes saves the answers
   only while the servers offer the keys it printed. A host left untrusted

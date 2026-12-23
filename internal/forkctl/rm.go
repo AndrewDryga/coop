@@ -128,7 +128,52 @@ func DestroyFork(rt runtime.Runtime, repo, name string, pinned os.FileInfo, forc
 		}
 		ui.Warn("fork %s: some of its approvals could not be retired (%v); deleting it anyway", name, err)
 	}
-	return forkspace.Destroy(repo, name, pinned)
+	return destroyForkWorkspace(rt, repo, name, pinned)
+}
+
+// The old volumes and covers must survive if teardown leaves a usable
+// checkout behind. Capture the canonical path while it still exists.
+func destroyForkWorkspace(rt runtime.Runtime, repo, name string, pinned os.FileInfo) error {
+	// A missing workspace can leave an empty shell or link. Only a
+	// confirmed workspace owns volumes. Never follow a replacement link.
+	if pinned == nil {
+		return forkspace.Destroy(repo, name, nil)
+	}
+	parent, err := box.ResolveRepo(repo)
+	if err != nil {
+		return err
+	}
+	ws := forkspace.Workspace(parent, name)
+	if !forkspace.SamePinned(ws, pinned) {
+		return errors.New("the fork changed before removal")
+	}
+	private := box.HasPrivateFolderRecord(ws)
+	if !private && rt.Name != "" {
+		// A checkout that has only run on older versions has no record.
+		for _, dir := range []string{repo, ws} {
+			if p, err := project.Load(dir); err == nil && len(p.Box.Private) > 0 {
+				private = true
+				break
+			}
+		}
+	}
+	if err := forkspace.Destroy(repo, name, pinned); err != nil {
+		return err
+	}
+	if !private {
+		return nil
+	}
+	if rt.Name != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if _, err := box.RemovePrivateVolumes(ctx, rt, ws); err != nil {
+			ui.Note("fork %s: its box.private volumes were not all removed (%v). List them with: docker volume ls --filter label=coop=%s", name, err, box.LabelPrivateFolder)
+		}
+	}
+	if err := box.RetirePrivateFolders(ws); err != nil {
+		ui.Note("fork %s: could not retire its private folder list (%v)", name, err)
+	}
+	return nil
 }
 
 // teardownRuntime detects the container runtime before a fork's teardown. Fork commands start with
@@ -185,21 +230,7 @@ func stopForkServices(rt runtime.Runtime, repo, name string, exposedRoots ...str
 		ui.Note("fork %s: services its stopped runs left behind were not all removed (%v). Review any remaining containers or volumes", name, err)
 		failures = append(failures, err)
 	}
-	// The fork's box.private volumes are named after its folder, so nothing else removes them. One
-	// left behind cannot write to the fork, so it does not keep the fork. Either project file may
-	// have listed them, and only a project that lists some pays for the lookup.
-	warned := false
-	for _, dir := range []string{repo, ws} {
-		if p, err := project.Load(dir); err != nil || len(p.Box.Private) == 0 {
-			continue
-		}
-		if _, err := box.RemovePrivateVolumes(ctx, rt, ws); err != nil {
-			ui.Note("fork %s: its box.private volumes were not all removed (%v). List them with: docker volume ls --filter label=coop=%s", name, err, box.LabelPrivateFolder)
-			warned = true
-		}
-		break
-	}
-	if len(failures) > 0 || warned {
+	if len(failures) > 0 {
 		ui.Note("")
 	}
 	return errors.Join(failures...)

@@ -974,7 +974,7 @@ const TASK_STEPS: &[&str] = &[
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
-    "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "approval-mcp", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
     "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
@@ -2780,6 +2780,12 @@ fn main() {
                             ("signing", how) => {
                                 let signing = if how == "key" { model::Signing::Key } else { model::Signing::Never };
                                 shell.demo.update(|w| demo::signing(w, signing));
+                            }
+                            ("approval-folders", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": true, "digest": "demo",
+                                    "private_folders": {"display": ["Share  build", "Keep private  build/cache", "Keep private  node_modules"]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("approval-mcp", project) => {
                                 shell.demo.update(|w| demo::unapproved(w, project));

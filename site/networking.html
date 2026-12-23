@@ -1502,6 +1502,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>the same paths as the terminal prints them, with characters that hide or reorder text written as codes such as <code>\u200B</code>; show these</td>
 </tr>
 <tr>
+<td><code>private_<wbr/>folders</code></td>
+<td>the folders currently covered (<code>previous</code>), the new list (<code>requested</code>), the computer’s folders that become visible (<code>share</code>) and the lines to show (<code>display</code>)</td>
+</tr>
+<tr>
 <td><code>uses</code></td>
 <td>the project&#39;s <code>uses:</code> dependencies a yes approves, when they changed since your last approval: each with its <code>name</code>, <code>repo</code>, <code>location</code> (its checkout, or with <code>remote</code> the dev server <code>coop uses set</code> named; absent when an optional one isn&#39;t on this computer), <code>location_<wbr/>display</code>, <code>start</code>, <code>in_<wbr/>loops</code> and the <code>ports</code> the box may reach, each as <code>host_<wbr/>port</code> and the producer&#39;s <code>port</code></td>
 </tr>
@@ -1549,9 +1553,13 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 </table></div></div>
 <p><code>coop approve --digest &lt;digest&gt; --yes</code> saves the review only if its digest is still <code>&lt;digest&gt;</code>. If
 nothing is pending any more, or the project&#39;s request, the saved approval, the file access, the
-dependencies or the MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
+dependencies, private folders or MCP servers changed since, it saves nothing and exits <code>1</code>. One yes saves every
 part of the review. A terminal asks about each part on its own. Run <code>coop approve --json</code> again to see the new
 review. Pass <code>--case-exposure</code> to both commands or to neither.</p>
+<p>When <code>private_folders</code> is present, show its <code>display</code> lines and explain that boxes can read and
+write the shared folders on this computer. Include <code>--share-folders</code> with <code>--digest &lt;digest&gt; --yes</code>.
+Without it, co:op leaves the whole review pending so older apps cannot approve a change they
+did not show.</p>
 <p><code>host_files</code> is answered on its own, with its own digest:
 <code>coop approve --host-files-digest &lt;digest&gt; --yes</code> writes the changes that have no <code>refused</code> and no
 <code>conflict</code>, and <code>--no</code> declines them. Either does nothing and exits <code>1</code> when the proposals or the

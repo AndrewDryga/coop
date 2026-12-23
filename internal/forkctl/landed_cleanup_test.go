@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -441,5 +442,54 @@ func TestLandedCleanupNeverExecutesSubmoduleFilter(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("submodule filter executed (or marker unreadable): %v", err)
+	}
+}
+
+func TestDestroyForkKeepsPrivateFoldersUntilTheWorkspaceIsGone(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(ws, project.File)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("box:\n  private: [build]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := box.ReviewPrivateFolders(ws, []string{"build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("box: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, ws, "add", project.File)
+	git(t, ws, "commit", "-qm", "Change private folders")
+	other, err := os.Stat(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Stat(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := box.PrivateFolderApprovalFile(ws)
+	if err := DestroyFork(runtime.Runtime{}, repo, "private", other, false); err == nil {
+		t.Fatal("removed a different workspace")
+	}
+	if r, err := box.ReviewPrivateFolders(ws, nil); err != nil || len(r.Shared) != 1 || r.Shared[0] != "build" {
+		t.Fatalf("lost protection on failed removal: %+v, %v", r, err)
+	}
+	if err := DestroyFork(runtime.Runtime{}, repo, "private", current, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private folder record after cleanup: %v", err)
 	}
 }

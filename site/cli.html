@@ -1868,7 +1868,7 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   Requires Git and a running container runtime. Honors COOP_RUNTIME.
   Lists abandoned boxes but does not remove them.</code></pre></div></section><section class="doc-section reference-section" id="coop-approve-review-and-approve-this-projects-requested-access"><h2>coop approve: review and approve this project&#39;s requested access</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop approve: review and approve this project&#39;s requested access code example" tabindex="0"><code>Usage: coop approve [--case-exposure] [--json]
        coop approve [--case-exposure] --digest &lt;digest&gt; --host-keys
-       coop approve [--case-exposure] --digest &lt;digest&gt; --yes
+       coop approve [--case-exposure] --digest &lt;digest&gt; --yes [--share-folders]
            [--use-agent-key &lt;host:port&gt;]... [--host-keys-digest &lt;digest&gt;
            [--trust-host-keys] [--trust-changed-key &lt;host:port&gt;]...]
        coop approve --host-files-digest &lt;digest&gt; --yes
@@ -1910,6 +1910,8 @@ OPTIONS
   --json              print the review and its digest as JSON; saves nothing
   --digest &lt;digest&gt;   with --yes, save the review only if it has this digest
   --yes               answer yes without a terminal; needs --digest
+  --share-folders     with --digest and --yes, accept the private folder
+                      changes shown in the review
   --host-keys         with --digest, print the box.ssh host keys the review
                       reads after the yes as JSON; saves nothing
 
@@ -1921,6 +1923,8 @@ OPTIONS
 
   A program answers with --json, then --digest &lt;digest&gt; --yes. If the review
   changed in between, or nothing is pending, --yes saves nothing and exits 1.
+  When private_folders is present, show which folders will be shared and
+  which will stay private. Include --share-folders with --yes to approve.
   When the review reads box.ssh host keys after the yes, the program runs
   --digest &lt;digest&gt; --host-keys between the two, and --yes saves the answers
   only while the servers offer the keys it printed. A host left untrusted

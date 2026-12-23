@@ -747,7 +747,7 @@ func destroyLandedFork(rt runtime.Runtime, repo, name string, approval *landedFo
 	if err := box.RetireForkApprovals(context.Background(), repo, forkspace.Workspace(repo, name), exposedRoots...); err != nil {
 		return fmt.Errorf("kept the merged fork: co:op could not retire its approvals (%w) — fix what this names, then run coop fork rm %s", err, name)
 	}
-	if err := forkspace.Destroy(repo, name, approval.info); err != nil {
+	if err := destroyForkWorkspace(rt, repo, name, approval.info); err != nil {
 		return err
 	}
 	if hasGeneration {

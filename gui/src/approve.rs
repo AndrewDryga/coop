@@ -220,6 +220,7 @@ const FILES_NOTE: &str = "This applies only where co:op hides files with mount p
 /// The flag of coop's file-access review.
 pub const FILES_FLAG: &str = "--case-exposure";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
+const FOLDERS_QUESTION: &str = "Allow boxes to read and write the computer’s copies of these folders?";
 const MCP_QUESTION: &str = "Run these MCP servers in this project’s boxes?";
 const ALL_QUESTION: &str = "Approve all of the above for this project?";
 /// coop's questions after the yes, in its words.
@@ -874,6 +875,9 @@ fn next_ssh(state: &State) -> Option<(Ssh, String)> {
 /// `coop approve --digest <digest> --yes` with the answers to the questions after the yes.
 fn save_args(doc: &Value, keys: Option<&Value>, ssh: &[(Ssh, String, bool)]) -> Vec<String> {
     let mut args: Vec<String> = ["approve", "--digest", &digest(doc), "--yes"].map(String::from).to_vec();
+    if doc["private_folders"].is_object() {
+        args.push("--share-folders".into());
+    }
     if let Some(keys) = keys {
         args.extend(["--host-keys-digest".into(), digest(keys)]);
     }
@@ -991,6 +995,9 @@ fn asked(doc: &Value) -> Vec<&'static str> {
     }
     if has("mcp") {
         parts.push(MCP_QUESTION);
+    }
+    if has("private_folders") {
+        parts.push(FOLDERS_QUESTION);
     }
     parts
 }
@@ -1346,6 +1353,11 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         });
     }
     parts.push(Part { title: "MCP servers".into(), legend: "mcp:".into(), rows });
+    if let Some(folders) = doc.get("private_folders") {
+        let mut rows = vec![Row { mark: ' ', depth: 0, text: "Boxes can read and change shared folders on this computer.".into() }];
+        rows.extend(list(folders, "display").iter().filter_map(Value::as_str).map(|s| Row { mark: ' ', depth: 0, text: s.to_string() }));
+        parts.push(Part { title: "Private folders".into(), legend: "box.private".into(), rows });
+    }
     if let Some(offer) = doc.get("service_rules") {
         let ports = |r: &Value| -> Vec<String> {
             r.get("ports").and_then(Value::as_array).map(|p| p.iter().filter_map(Value::as_i64).map(|p| p.to_string()).collect()).unwrap_or_default()
@@ -1633,6 +1645,20 @@ mod tests {
         // A review with neither has neither part.
         let plain = parts_of_plain();
         assert!(!plain.iter().any(|p| p.title == "Why approval is needed" || p.title == "Service definitions"));
+    }
+
+    #[test]
+    fn private_folders_show_the_shared_parent_and_private_child_before_answering() {
+        let mut doc = json!({"version":2,"project":"/p","pending":true,"digest":"d1",
+            "private_folders":{"display":["Share  work","Keep private  work/cache"]}});
+        assert_eq!(asked(&doc), [FOLDERS_QUESTION]);
+        let sections = parts(&doc, None);
+        let folder = sections.iter().find(|p| p.title == "Private folders").unwrap();
+        assert!(folder.rows[0].text.contains("read and change"));
+        assert_eq!(folder.rows[1..].iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Share  work", "Keep private  work/cache"]);
+        assert_eq!(save_args(&doc, None, &[]), ["approve", "--digest", "d1", "--yes", "--share-folders"]);
+        doc.as_object_mut().unwrap().remove("private_folders");
+        assert_eq!(save_args(&doc, None, &[]), ["approve", "--digest", "d1", "--yes"]);
     }
 
     fn parts_of_plain() -> Vec<Part> {

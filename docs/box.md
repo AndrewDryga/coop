@@ -81,6 +81,15 @@ writes the folder on your computer. Each fork has volumes of its own, which star
 read-only box mounts them read-only. Listing a folder needs no `coop approve`, because the box
 only gets an empty folder in place of one it could already change.
 
+Once a box has used a private folder, removing it from the list would let the next box read
+and write your computer’s files there. co:op keeps the folder private until you review the
+change with `coop approve` or in the desktop app. If you replace `build` with `build/cache`,
+the review shows that `build` will be shared and `build/cache` will stay private. The old
+volume stays available if you put `build` back. Running boxes keep their original mounts.
+
+After upgrading, the first launch with private folders records the current list. Check the
+list before that launch if you changed it while using an older version.
+
 Each entry is a folder path relative to the checkout. co:op creates a missing folder, and refuses
 an entry that:
 

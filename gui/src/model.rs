@@ -5655,6 +5655,10 @@ impl Project {
             (false, true) => {
                 ("MCP servers are not approved".into(), "Runs start without them until you approve them".into())
             }
+            (false, false) if self.unapproved.iter().any(|n| n == "private_folders") => (
+                "Review folder access".into(),
+                "Boxes keep using private copies until you approve sharing folders from this computer".into(),
+            ),
             (false, false) => return self.host_files_words().map(|detail| (HOST_FILES_WAIT.into(), detail)),
         })
     }
@@ -7909,6 +7913,9 @@ mod network_ask_tests {
         let (pending, network) = p.network_ask().expect("services with no rules wait");
         assert_eq!((pending.headline.as_str(), pending.reason.as_str(), network), ("Services need network rules", "No box starts", true));
         assert!(p.waits_on_network());
+        p.unapproved = vec!["private_folders".into()];
+        let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
+        assert_eq!(ask, Some(("Review folder access".into(), false)));
         p.unapproved = vec!["mcp".into()];
         let ask = p.network_ask().map(|(pending, network)| (pending.headline, network));
         assert_eq!(ask, Some(("MCP servers are not approved".into(), false)));
