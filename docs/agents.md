@@ -203,7 +203,8 @@ coop models openrouter
 
 The program in the box is Codex, so a server takes the same options as `codex`. Each model has
 its own reasoning effort levels. In an editor session, a model that does not take the target's
-level keeps its own, and the session says which level it runs at.
+level keeps its own, and the session says which level it runs at. In a terminal and in a loop, the
+server gets the level exactly as you wrote it, and it decides what to do with one the model lacks.
 
 co:op asks the server for its models and gives each a short alias. `--model <alias>=<id>` names
 the models yourself; repeat it for several. A server holds up to 1024 models. Without `--model`
