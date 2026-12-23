@@ -4383,6 +4383,12 @@ pub fn fmt_day(ymd: &str) -> String {
     day_text(y, m, d, civil_from_days(local_day(SystemTime::now())).0)
 }
 
+/// "Dec 9" in local time, with the year when it is not this one.
+pub fn day_at(at: SystemTime) -> String {
+    let (y, m, d) = civil_from_days(local_day(at));
+    day_text(y, m, d, civil_from_days(local_day(SystemTime::now())).0)
+}
+
 /// "Dec 9", with the year when it is not `this_year`.
 fn day_text(y: i64, m: i64, d: i64, this_year: i64) -> String {
     let month = MONTHS[(m - 1).clamp(0, 11) as usize];
@@ -5387,7 +5393,7 @@ pub fn read_check_run(lines: &[String], exit: Option<i32>, json: Option<&str>) -
 pub fn fmt_when(at: SystemTime) -> String {
     let day = local_day(at);
     let time = clock(at).chars().take(5).collect::<String>();
-    if day == local_day(SystemTime::now()) { format!("today {time}") } else { format!("{}, {time}", day_label(day)) }
+    if day == local_day(SystemTime::now()) { format!("today {time}") } else { format!("{}, {time}", day_at(at)) }
 }
 
 /// An effort level as a person reads it: coop's "xhigh" is "extra high". The one place that

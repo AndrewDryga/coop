@@ -63,10 +63,10 @@ and skips the real project, account, network and container readers.
 
 | Key | Does |
 | --- | --- |
-| cmd-1 to cmd-7 | Overview, Needs you, Tasks, Review, Network, Boxes, Accounts |
+| ctrl-1 to ctrl-8 | Overview, Needs you, Tasks, Review, Secrets, Network, Boxes, Accounts |
 | cmd-[ and cmd-] | Go back and forward |
 | cmd-j | Ask the project agent |
-| cmd-k | Go to a project, fork, task or command tab by typing |
+| cmd-p | Go to a project, fork, task or command tab by typing, or run a command |
 | cmd-shift-n | Open the next thing that needs you, in the Needs you page's order |
 | cmd-n | New task |
 | cmd-return | Send the typed answer from the answer field, or approve the open request's first question while no other text field has the keyboard |
@@ -196,7 +196,7 @@ Each other line shows the one limit that account will reach first and when it re
 or click it to open Accounts. The scope does not narrow this panel, because accounts belong to
 this Mac and not to a project.
 
-cmd-k, or **Go to…** in the View menu, lists every project, fork, command tab and task, done tasks
+cmd-p, or **Go to…** in the View menu, lists every project, fork, command tab and task, done tasks
 and backlog ideas included, under a filter field. Typing narrows the list to the items that hold
 every word typed, in their name, project or ID; names that start with the text come first. Return
 opens the first row, and Up and Down move to the others. The list draws 50 rows and counts the
@@ -1483,7 +1483,7 @@ The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window poin
 `wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `file-over=<x>x<y>` (a file from Finder held
 there and not let go, as the system reports a real drag, so the area that would take it lights), `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
-daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-k` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/`, `cmd-enter`, or `cmd-up` and `cmd-down` (the viewer's previous and next change). After `settings`, `updates=off`, `checks` or `on`
+daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-p` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/`, `cmd-enter`, or `cmd-up` and `cmd-down` (the viewer's previous and next change). After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot. After those steps `wait=<seconds>` (at most 900) lets what they started go on that long
 before the shot; then `then-say=<text>` sends that text in the open task's conversation, `then-as=<agent>` first changes

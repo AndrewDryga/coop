@@ -260,6 +260,14 @@ impl Shell {
             Page::Boxes if self.diagnostics.open => self.diagnostics.search.clone(),
             Page::Network if self.activity.open => self.activity.search.clone(),
             Page::Tasks => self.task_search.clone(),
+            // An open checkout's own file filter is the search the person is looking at.
+            Page::Review if self.standalone_checkout().or(self.fork_edits()).is_some() => {
+                self.wide_diff = false;
+                match self.standalone_checkout().or(self.fork_edits()) {
+                    Some(open) => open.filter().clone(),
+                    None => return,
+                }
+            }
             Page::Review => {
                 // The search is at the top of the list: a hidden list shows again.
                 self.wide_diff = false;

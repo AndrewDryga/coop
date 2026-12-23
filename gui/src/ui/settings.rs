@@ -384,19 +384,16 @@ impl Shell {
         let hint = |s: &str| div().type_base().text_color(theme::muted()).child(s.to_string());
         let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
         let group = || div().flex().flex_col().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule()).pt(px(theme::SPACE_16));
-        let mut card = super::sheet(if about { 400. } else { 500. })
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_16))
-            .child(
-                row()
-                    .child(if about {
-                        img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
-                    } else {
-                        title_xl().child("Settings").into_any_element()
-                    })
-                    .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
-            );
+        // The title and the close button stay put: only what is under them scrolls.
+        let head = row()
+            .flex_none()
+            .child(if about {
+                img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
+            } else {
+                title_xl().child("Settings").into_any_element()
+            })
+            .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))));
+        let mut card = div().flex().flex_col().gap(px(theme::SPACE_16));
         if about {
             card = card.child(
                 row().child(heading(app_version())).child(
@@ -588,13 +585,19 @@ impl Shell {
                 );
             }
         }
-        sheet_frame(card, cx)
+        let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(card);
+        let card = super::sheet(if about { 400. } else { 500. }).min_h_0().flex().flex_col().gap(px(theme::SPACE_16)).child(head).child(body);
+        sheet_backdrop(div().id("settings-card").occlude().max_h(relative(0.92)).flex().flex_col().child(card), cx)
     }
 }
 
 /// The dimmed backdrop a sheet's card sits on. A click beside the card closes the sheet.
 fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
-    let (dim, card) = dialog_entry("sheet", 0.78, div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card));
+    sheet_backdrop(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card), cx)
+}
+
+fn sheet_backdrop(card: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let (dim, card) = dialog_entry("sheet", 0.78, card);
     div()
         .id("settings-sheet")
         .absolute()

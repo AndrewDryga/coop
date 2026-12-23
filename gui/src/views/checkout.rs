@@ -207,7 +207,7 @@ impl Shell {
         self.checkout.as_ref().filter(|r| r.fork.is_none())
     }
 
-    pub(super) fn fork_edits(&self) -> Option<&Review> {
+    pub(crate) fn fork_edits(&self) -> Option<&Review> {
         self.checkout.as_ref().filter(|r| r.fork.is_some() && r.showing_edits && self.tab == Tab::Files)
     }
 

@@ -2039,7 +2039,7 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
         if let Some(at) = parse_time(&text(t, "not_before")).filter(|at| state == TaskState::Todo && *at > SystemTime::now()) {
             task.more.not_before = Some(at);
             let same_day = local_day(at) == local_day(SystemTime::now());
-            task.waits = Some(if same_day { format!("until {}", &clock(at)[..5]) } else { format!("until {}", day_label(local_day(at))) });
+            task.waits = Some(if same_day { format!("until {}", &clock(at)[..5]) } else { format!("until {}", crate::model::day_at(at)) });
         }
         if state == TaskState::Done { done.push(task) } else { open.push(task) }
     }

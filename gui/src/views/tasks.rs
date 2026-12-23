@@ -1225,7 +1225,28 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     })
                                     // The question's own answer field: the box at the panel's foot is the agent's.
                                     .when_some(shell.answer_refused(), |d, why| d.child(div().mt(px(theme::SPACE_12)).flex().flex_col().child(notice(Tone::Fail, "co:op did not take the answer", why.to_string()))))
-                                    .child(div().mt(px(theme::SPACE_16)).child(answer_box(shell, cx))),
+                                    .child(div().mt(px(theme::SPACE_16)).relative().child(answer_box(shell, cx)).child({
+                                        // Choosing an option brings the whole answer box into view, its button too:
+                                        // the sections pinned under the panel cover its lower edge otherwise.
+                                        let (reveal, scroll) = (shell.answer_reveal.clone(), shell.scroll("task-body").handle);
+                                        let pinned = shell.sections_n.get() as f32 * SECTION_H + theme::SPACE_16;
+                                        gpui::canvas(
+                                            move |bounds, window, _| {
+                                                if !reveal.replace(false) {
+                                                    return;
+                                                }
+                                                let over = f32::from(bounds.bottom()) + pinned - f32::from(scroll.bounds().bottom());
+                                                if over > 0.0 {
+                                                    let at = scroll.offset();
+                                                    scroll.set_offset(gpui::point(at.x, at.y - px(over)));
+                                                    window.refresh();
+                                                }
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .inset_0()
+                                    })),
                             )
                         })
                         .child(div().mt(px(theme::SPACE_2)).flex().flex_col().gap(px(theme::SPACE_2)).children(questions_after))
@@ -4271,7 +4292,13 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
     // only an agent can finish it.
     let written = (1..4).filter(|&i| !shell.create_inputs[i].read(cx).content.trim().is_empty()).count();
     let partial = written > 0 && written < 3;
-    let main = if shell.create_backlog { "Save idea" } else { "Create task" };
+    // The words say whether an agent runs: one that does spends time and the account's limit.
+    let main = match (shell.create_backlog, investigate) {
+        (false, true) => "Create with an agent",
+        (true, true) => "Save with an agent",
+        (false, false) => "Create task",
+        (true, false) => "Save idea",
+    };
     let (other, other_does) = match (shell.create_backlog, investigate) {
         (false, true) => ("Create as written", "Goes to Todo now, without an agent’s details."),
         (true, true) => ("Save as written", "Goes to the backlog now, without an agent’s details."),
@@ -4294,7 +4321,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         return split_button(crate::controls::probe(idle_button("create-go", main, why), || "create go"), ButtonSize::REGULAR.arrow_idle("create-more", why));
     }
     split_button(
-        // What the button does now is on its hover, so its words and width stay while the person types.
+        // What the button does now is also on its hover.
         crate::controls::probe(
             button("create-go", main, true).tipped(create_does(shell, cx)).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
             || "create go",
@@ -4305,7 +4332,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
             d.child(
                 gpui::deferred(
                     menu_left("menu-create", theme::MENU_LIST, cx).child(
-                        menu_choice("create-other", other, other_does, partial.then(|| "Context, Acceptance and Approach go together. Write all three under Details, or let an agent write them.".into()))
+                        menu_choice("create-other", other, other_does, partial.then(|| "“What do you want?”, Acceptance and Approach go together. Write all three, or let an agent write them.".into()))
                             .when(!partial, |d| d.on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx)))),
                     ),
                 )
@@ -8019,6 +8046,7 @@ impl Shell {
     pub fn choose_option(&mut self, option: &str, window: &mut Window, cx: &mut Context<Self>) {
         let again = self.chosen_option() == Some(option.trim());
         self.answer_choice = (!again).then(|| (self.answer_key.clone(), option.trim().to_string()));
+        self.answer_reveal.set(true);
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -9494,7 +9522,7 @@ impl Shell {
             return self.warn_as("Create task", "Tasks with subtasks need context, acceptance and approach.", cx);
         }
         if !noted && filled != 0 && filled != 3 {
-            return self.warn_as("Create task", "Fill in context, acceptance and approach together, or leave all three empty.", cx);
+            return self.warn_as("Create task", "Fill in “What do you want?”, Acceptance and Approach together, or leave all three empty.", cx);
         }
         let subtask = self.subtask_input.read(cx).text().trim().to_string();
         if !subtask.is_empty() {

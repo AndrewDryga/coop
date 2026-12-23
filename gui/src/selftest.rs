@@ -7178,8 +7178,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("the form investigates a task until its context, acceptance and approach are written", follows);
-    // Writing the details leaves the main button's words and width as they were: the line over it
-    // says what changes. Details opens with a press, and the next form opens it the same way.
+    // The main button names the agent while one will run, so writing the details shortens it to
+    // "Create task". Details opens with a press, and the next form opens it the same way.
     let create_w = |cx: &mut gpui::AsyncApp| {
         let _ = crate::controls::take_place("create go");
         draw(cx);
@@ -7192,7 +7192,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
     });
     let written = create_w(cx);
-    check("writing the details keeps the form's main button's words and width", bare.is_some() && bare == written);
+    check("the form's main button names an agent only while one will run", bare.is_some() && written.is_some() && bare > written);
     let _ = window.update(cx, |s, _, cx| {
         for input in &s.create_inputs[1..4] {
             input.update(cx, |i, cx| i.set_text("", cx));

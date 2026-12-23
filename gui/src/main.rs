@@ -337,7 +337,8 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Tasks",
             vec![
                 row("New task", vec![Box::new(NewTask)]),
-                row("Select the card or file the keyboard is on, or the run up to it", vec![Box::new(PickStep), Box::new(PickRun)]),
+                row("Select the card or file", vec![Box::new(PickStep)]),
+                row("Select every one up to it", vec![Box::new(PickRun)]),
                 row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
                 row("Move through an open menu or a list", vec![Box::new(StepUp), Box::new(StepDown)]),
                 row("The first or the last row of a list", vec![Box::new(StepFirst), Box::new(StepLast)]),
@@ -359,7 +360,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Screens",
             vec![
                 row("Previous or next screenshot", vec![Box::new(StepLeft), Box::new(StepRight)]),
-                row("Previous or next before and after pictures in the Screens view", vec![Box::new(StepUp), Box::new(StepDown)]),
+                row("Previous or next pair of pictures", vec![Box::new(StepUp), Box::new(StepDown)]),
                 row("Previous or next change in a comparison", vec![Box::new(PreviousChange), Box::new(NextChange)]),
                 row("Comment on the chosen change", vec![Box::new(OpenStep)]),
                 row("Zoom in, zoom out, fit", vec![Box::new(ZoomIn), Box::new(ZoomOut), Box::new(ZoomFit)]),
@@ -714,7 +715,8 @@ Usage: coop-gui [options] [<project path>...]
 
 OPTIONS
   --demo            start on simulated data
-  --page <name>     overview, needs-you, tasks, review, network, boxes or accounts
+  --page <name>     overview, needs-you, tasks, review, secrets, network, boxes or
+                    accounts
   --size <WxH>      window size, for example 1440x900
   --shot <file>     render one frame to a PNG and quit
   --shot-after <s>  seconds to wait before --shot (default 3)
@@ -745,7 +747,8 @@ OPTIONS
                     the window, for real, and print what was printed
 
 KEYS
-  ctrl-1 to 7       Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
+  ctrl-1 to 8       Overview, Needs you, Tasks, Review, Secrets, Network, Boxes,
+                    Accounts
   cmd-[ and cmd-]   back and forward
   cmd-j             ask the Super Agent
   cmd-,             settings
@@ -913,7 +916,7 @@ fn args() -> Args {
             }
             "--page" => match it.next().as_deref().and_then(Page::parse) {
                 Some(p) => a.page = p,
-                None => fail("--page takes overview, needs-you, tasks, review, network, boxes or accounts"),
+                None => fail("--page takes overview, needs-you, tasks, review, secrets, network, boxes or accounts"),
             },
             "--size" => match it.next().and_then(|s| window_size(&s)) {
                 Some(s) => a.size = s,

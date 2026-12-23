@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: fixes from a test of 19.0.0 on a second Mac.** Command-F in an open checkout puts the cursor in its file filter. A task that waits until a date in another year shows the year. A new task form opens at its title, not where the last one was scrolled. The form's main button says "Create with an agent" while an agent will write the details. Choosing an answer in Needs you brings the Send answer button into view. Settings keeps its title and close button while it scrolls. The sidebar says "1 needs sign-in" when other accounts still work. A build you stopped reads "Stopped", not "Failed with exit status 130". `coop-gui --help` lists every page with its key.
 - **Desktop: the build review buttons work while your message waits.** "Review the files" and "Build these files" in a conversation did nothing when a message of yours was waiting for the box. They now send their command beside the waiting message.
 - **Desktop: Send now waits for the box.** While a conversation's box is still starting, Send now on a queued message is off and its tooltip says why. Before, a press swapped out the message that was waiting for the box.
 - Desktop: a conversation whose box image is being rebuilt says "Building the box" while the build runs. Before, it stayed on "Checking the project" for the whole build. Cancel on a slow start is a quiet link.

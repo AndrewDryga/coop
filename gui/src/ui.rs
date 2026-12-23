@@ -1585,6 +1585,8 @@ pub struct Shell {
     pub message_files: Vec<(String, String)>,
     /// Where the open task's message area starts, down the window: a drop under it is for the message.
     pub composer_top: Rc<Cell<f32>>,
+    /// Set by choosing an answer: the next frame scrolls the answer box and its button into view.
+    pub answer_reveal: Rc<Cell<bool>>,
     /// The list open over a message box while a file or a command is being named.
     pub suggest: Option<complete::Open>,
     listed: complete::Listed,
@@ -2281,6 +2283,7 @@ impl Shell {
             offer_facts: RefCell::new(OfferFacts::default()),
             message_files: Vec::new(),
             composer_top: Rc::new(Cell::new(f32::MAX)),
+            answer_reveal: Rc::new(Cell::new(false)),
             suggest: None,
             listed: Default::default(),
             parsed: RefCell::new(HashMap::new()),
@@ -5816,13 +5819,15 @@ impl Shell {
             };
             let state = match exit {
                 None => TabState::Running,
-                Some(0) => TabState::Idle,
+                // 130 is a run that was told to stop, by Stop here or by Control-C: not a failure.
+                Some(0 | 130) => TabState::Idle,
                 Some(_) => TabState::Failed,
             };
             let says = match exit {
                 None if console.follows => "Following a log".to_string(),
                 None => "Running".to_string(),
                 Some(0) => "Finished".to_string(),
+                Some(130) => "Stopped".to_string(),
                 Some(code) => format!("Failed with exit status {code}"),
             };
             kept.push((label.clone(), project.clone(), StripTab::Console(console.clone()), open, state));
@@ -6201,6 +6206,7 @@ impl Shell {
                 },
                 theme::muted(),
             ),
+            Some(130) => status("Stopped", theme::muted()),
             Some(code) => status(format!("Failed with exit status {code}"), theme::danger()),
         };
         let output = div()
@@ -10907,6 +10913,8 @@ impl Shell {
         self.picked.clear();
         self.creating = true;
         self.task = None;
+        // A new form starts at its title, wherever the last one was left.
+        self.scroll("create-body").handle.set_offset(gpui::point(px(0.), px(0.)));
         window.focus(&gpui::Focusable::focus_handle(self.create_inputs[0].read(cx), cx), cx);
         cx.notify();
     }
@@ -12550,8 +12558,11 @@ impl Shell {
                         figure = format!("{used:.0}%");
                     }
                     // A signed-out account waits for the person: the row says so in words.
-                    if q.signed_out > 0 || w.signed_out() {
+                    if w.signed_out() {
                         figure = SIGNED_OUT.into();
+                    } else if q.signed_out > 0 {
+                        // Other accounts still work: the row says how many need the person.
+                        figure = if q.signed_out == 1 { "1 needs sign-in".to_string() } else { format!("{} need sign-in", q.signed_out) };
                     }
                     (
                         vec![
