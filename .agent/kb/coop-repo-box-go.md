@@ -2,7 +2,7 @@
 name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
-sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
+sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
 updated: 2026-12-23
 ---
 
@@ -47,7 +47,12 @@ Docker volume is seen across containers (checked on OrbStack 2026-11-05); a host
 open-file-description locks on VirtioFS serialized concurrent commands. For managed
 images with a shared cache, the mounted `coop-gate-slot` asks for a lease through the
 Apple bridge. The Mac locks a file beside the selected cache, outside mounted folders.
-The guest can only request a slot and hold its socket open. The Makefile uses this helper
+Each bridge gets a host-generated launch ID and at most one waiting ticket per pool.
+Either slot can be borrowed. On release the oldest waiting launch without an active gate
+goes first. The client stays connected on W, runs on G and retries on B when another
+request from the same launch is queued. EOF releases the ticket and any slot. Another
+controller reclaims abandoned tickets by checking their file locks. The queue lives
+beside the cache, outside the VM. Docker's file locks still arbitrate by polling. The Makefile uses this helper
 for both gates when the socket exists in a box. Other boxes mount the shell helper
 on the same `slot-0`/`slot-1` files, so the project's other opted-in gates and the `coop fork merge`
 gate share the limit; keep its slot count equal to `tools/gateslot`'s. Both set
@@ -86,6 +91,8 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — Managed Apple gates now queue by launch across host processes. Keep both slots available to one idle project and serve a waiting sibling on release.
 
 - 2026-12-23 — tools/gateslot, the shell helper and the Apple lease client stop waiting
   after 90 minutes. A command that acquired a slot keeps its own timeouts. A waiting

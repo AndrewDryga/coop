@@ -31,7 +31,7 @@ function run(lease) {
 }
 
 function checkDeadline() {
-  if (waiting && Date.now() - waiting >= slotWait) {
+  if (Date.now() - started >= slotWait) {
     console.error('coop-gate-slot: no free slot after 90 minutes. The gate did not start. Check running gates and retry.');
     process.exit(1);
   }
@@ -41,33 +41,49 @@ function acquire() {
   checkDeadline();
   const lease = net.createConnection('/tmp/coop-gate.sock');
   const lost = () => {
+    if (!child) {
+      checkDeadline();
+      console.error('coop-gate-slot: lost the connection while waiting for a gate slot. The gate did not start.');
+      process.exit(1);
+    }
     console.error('coop-gate-slot: lost the host gate slot');
-    if (!child) process.exit(1);
     lostLease = true;
     child.kill('SIGTERM');
     setTimeout(() => child.kill('SIGKILL'), 3000).unref();
   };
   lease.on('error', () => lease.destroy());
   lease.once('close', lost);
-  lease.setTimeout(15000, () => lease.destroy());
-  lease.once('data', reply => {
-    lease.setTimeout(0);
-    checkDeadline();
-    if (reply.toString() === 'G') {
-      if (waiting) console.error('Got a gate slot after ' + Math.round((Date.now()-waiting)/1000) + 's');
-      run(lease);
+  lease.setTimeout(15000);
+  lease.on('timeout', () => { checkDeadline(); lease.destroy(); });
+  lease.on('data', function receive(reply) {
+    // The host can grant a queued request before the first byte is read.
+    for (const status of reply.toString()) {
+      checkDeadline();
+      if (status === 'G') {
+        lease.off('data', receive);
+        lease.setTimeout(0);
+        if (waiting) console.error('Got a gate slot after ' + Math.round((Date.now()-waiting)/1000) + 's');
+        run(lease);
+        return;
+      }
+      if (status !== 'B' && status !== 'W') return lease.destroy();
+      if (!waiting) {
+        waiting = Date.now();
+        console.error('Waiting for another gate to finish in this project');
+      }
+      if (status === 'W') {
+        // Stay connected so the host retains our place and observes EOF.
+        lease.setTimeout(Math.max(1, slotWait - (Date.now()-started)));
+        continue;
+      }
+      lease.off('close', lost);
+      lease.destroy();
+      setTimeout(acquire, 1000);
       return;
     }
-    if (reply.toString() !== 'B') return lease.destroy();
-    lease.off('close', lost);
-    lease.destroy();
-    if (!waiting) {
-      waiting = Date.now();
-      console.error('Waiting for another gate to finish: 2 already running in this project');
-    }
-    setTimeout(acquire, 1000);
   });
 }
 
+const started = Date.now();
 if (process.env.COOP_GATE_SLOT_HELD) run();
 else acquire();
