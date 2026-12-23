@@ -157,6 +157,7 @@ func acpReportLaunch(spec *box.RunSpec) {
 	mark := os.Getenv("COOP_ACP_INNER") != "" && path != ""
 	// Direct and fork conversations share this boundary. Warm children
 	// share stderr, so only the selected child may report desktop steps.
+	spec.DesktopBrief = os.Getenv("COOP_DESKTOP_ACP") == "1" && os.Getenv("COOP_DESKTOP_BRIEF") == "1"
 	if os.Getenv("COOP_DESKTOP_ACP") == "1" && spec.ActivityRole == forkspace.ExecutionRoleActive {
 		spec.OnSetupStep = desktopACPStep
 	}

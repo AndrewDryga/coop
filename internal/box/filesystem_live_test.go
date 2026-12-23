@@ -2954,27 +2954,46 @@ func TestFilesystemDesktopBriefRuntime(t *testing.T) {
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires local Docker qualification")
 	}
+	for _, backend := range []string{"bpf", "mounts"} {
+		t.Run(backend, func(t *testing.T) { checkDesktopBrief(t, image, backend) })
+	}
+}
+
+func checkDesktopBrief(t *testing.T, image, backend string) {
 	liveServiceState(t)
 	repo, _ := gitrepo.New(t)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	putHostFile(t, repo, desktopBrief+"/status.md", "first", 0644)
-	putHostFile(t, repo, desktopBrief+"/conversations/one.md", "message", 0644)
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
+	putHostFile(t, repo, desktopBrief+"/status.md", "checkout", 0644)
+	home := t.TempDir()
+	if backend == "mounts" {
+		t.Setenv("HOME", home)
+	} else {
+		putHostFile(t, repo, desktopBrief+"/status.md", "first", 0644)
+		putHostFile(t, repo, desktopBrief+"/conversations/one.md", "message", 0644)
+	}
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "256m", Pids: "64", CPUs: "1"}
 	const read = `
 from pathlib import Path
+import errno
 from time import sleep
 status=Path(".agent/tmp/app/status.md")
 def check(expected):
     assert status.read_text()==expected
+    assert (status.parent/"conversations/one.md").read_text()=="message"
     for p in [status, status.parent/"conversations/one.md", status.parent/"new.md"]:
         try:
             p.write_text("local")
-        except PermissionError:
+        except OSError as e:
+            assert e.errno in (errno.EACCES,errno.EPERM,errno.EROFS)
             continue
         raise AssertionError(str(p))
+for _ in range(200):
+    if status.exists():
+        break
+    sleep(.05)
 check("first")
 Path(".agent/tmp/ready").write_text("ready")
 for _ in range(200):
@@ -2989,8 +3008,9 @@ print("Both brief revisions readable and protected")
 	var output bytes.Buffer
 	done := make(chan error, 1)
 	rt := fixtureRuntime(t, cfg)
+	var report FilesystemReport
 	go func() {
-		code, err := Run(cfg, rt, RunSpec{Ctx: ctx, Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", read}})
+		code, err := Run(cfg, rt, RunSpec{Ctx: ctx, Repo: repo, DesktopBrief: true, OnFilesystemReport: func(r FilesystemReport) { report = r }, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", read}})
 		if code != 0 || err != nil {
 			done <- fmt.Errorf("brief box exit %d: %v", code, err)
 			return
@@ -2999,19 +3019,36 @@ print("Both brief revisions readable and protected")
 	}()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
+	out := repo
+	pattern := filepath.Join(home, ".local/state/coop-gui/briefs/*/run-*")
 	for {
 		select {
 		case err := <-done:
 			if err != nil || !strings.Contains(output.String(), "Both brief revisions readable and protected") {
 				t.Fatalf("%v\n%s", err, output.String())
 			}
+			if report.Backend != backend {
+				t.Fatalf("backend: %+v", report)
+			}
+			if left, _ := filepath.Glob(pattern); len(left) != 0 {
+				t.Fatalf("leftover brief %v", left)
+			}
 			return
 		case <-tick.C:
+			if backend == "mounts" && out == repo {
+				runs, _ := filepath.Glob(pattern)
+				if len(runs) == 0 {
+					continue
+				}
+				out = runs[0]
+				putHostFile(t, out, desktopBrief+"/conversations/one.md", "message", 0644)
+				putHostFile(t, out, desktopBrief+"/status.md", "first", 0644)
+			}
 			if _, err := os.Stat(filepath.Join(repo, ".agent/tmp/ready")); err != nil {
 				continue
 			}
-			putHostFile(t, repo, desktopBrief+"/next", "second", 0644)
-			if err := os.Rename(filepath.Join(repo, desktopBrief, "next"), filepath.Join(repo, desktopBrief, "status.md")); err != nil {
+			putHostFile(t, out, desktopBrief+"/next", "second", 0644)
+			if err := os.Rename(filepath.Join(out, desktopBrief, "next"), filepath.Join(out, desktopBrief, "status.md")); err != nil {
 				t.Fatal(err)
 			}
 			tick.Stop()

@@ -1636,7 +1636,9 @@ impl Thread {
             });
             return true;
         }
-        let brief = locked(&self.ready).take().map(std::thread::spawn);
+        // The first project brief also goes to a private directory registered
+        // during startup. A parallel writer could finish before it exists.
+        let brief = if self.project_brief() { None } else { locked(&self.ready).take().map(std::thread::spawn) };
         *locked(&self.pending) = Some(Pending { text, brief });
         if self.state() == State::Preparing {
             self.set(State::Starting);
@@ -1673,6 +1675,9 @@ impl Thread {
             // Keep this turn busy until its brief is finished, without holding
             // the wire while the writer waits on the window's project list.
             let pending = locked(&this.pending).take();
+            if pending.is_some() && this.project_brief() {
+                locked(&this.ready).take();
+            }
             this.mark_unsent();
             this.sending.store(0, Ordering::Release);
             if let Some(job) = pending.and_then(|p| p.brief) {
@@ -1699,6 +1704,10 @@ impl Thread {
     /// files the agent reads with that message.
     pub fn before_next(&self, work: impl FnOnce() + Send + 'static) {
         *locked(&self.ready) = Some(Box::new(work));
+    }
+
+    fn project_brief(&self) -> bool {
+        self.spec.project_agent && self.spec.file.ends_with("-project.json")
     }
 
     fn get_ready(&self) {
@@ -1933,6 +1942,14 @@ impl Thread {
         // Every desktop conversation defers spare launches until its first prompt.
         // Only direct ACP consumes the recovery descriptor. Forks recover locally.
         command.env("COOP_DESKTOP_STARTUP", "1").env("COOP_DESKTOP_ACP", "1");
+        // Only the project agent publishes this context. All Projects has its own workspace.
+        command.env_remove("COOP_DESKTOP_BRIEF");
+        if self.project_brief() {
+            let target = std::path::Path::new(&self.spec.dir).join(crate::brief::FOLDER);
+            if crate::files::folder(&self.spec.dir, &target).is_ok() {
+                command.env("COOP_DESKTOP_BRIEF", "1");
+            }
+        }
         let recovery = if argv.get(1).is_some_and(|a| a == "acp") { crate::acp_host::attach(&mut command).ok() } else { None };
         let mut child = command
             .args(&argv[1..])
@@ -2360,7 +2377,9 @@ impl Thread {
             };
             pending
         };
-        if let Some(job) = pending.brief {
+        if self.project_brief() {
+            self.get_ready();
+        } else if let Some(job) = pending.brief {
             self.startup_step("Preparing project context", false);
             let _ = job.join();
         }
@@ -2755,6 +2774,22 @@ mod tests {
         t.send("hi".into());
         assert!(t.hand_back("Invalid params"));
         assert_eq!(t.take_returned().map(|r| r.retry), Some(false));
+    }
+
+    #[test]
+    fn cold_project_prompt_refreshes_after_its_box_registers_the_output() {
+        let file = std::env::temp_dir().join(format!("coop-{}-project.json", std::process::id()));
+        let t = Thread::open(Spec { file: file.to_string_lossy().into_owned(), project_agent: true, ..Spec::default() });
+        t.set(State::Preparing);
+        let prepared = Arc::new(AtomicBool::new(false));
+        let ran = prepared.clone();
+        t.before_next(move || ran.store(true, Ordering::Release));
+        t.send("first".into());
+        let pending = locked(&t.pending).take().unwrap();
+        assert!(pending.brief.is_none() && !prepared.load(Ordering::Acquire));
+        t.get_ready();
+        assert!(prepared.load(Ordering::Acquire));
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]

@@ -253,6 +253,9 @@ type RunSpec struct {
 	// projectMCPNames are the snapshot's servers that came from the project's mcp:, for an editor
 	// session to let its own server of the same name win.
 	projectMCPNames []string
+	// DesktopBrief is set by the desktop project agent with a live host publisher.
+	DesktopBrief bool `json:"-"`
+	briefSource  string
 	// hostFilesDir is this box's folder for host file proposals, mounted writable at HostFilesPath,
 	// and hostFilesGit the paths Git's settings on the host lead to, which the box's note lists.
 	hostFilesDir string
@@ -1558,6 +1561,29 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.privateVolumes = append(spec.privateVolumes, m.Source)
 	}
 	mounts = withPrivateFolders(mounts, privateMounts)
+	if mountProtected && spec.DesktopBrief {
+		brief, run, err := desktopBriefMount(spec.Repo, workdir, mounts)
+		if err != nil {
+			return -1, err
+		}
+		if run != "" {
+			defer os.RemoveAll(run) // outside the network session's generated runfiles
+			// A crashed launcher must never keep receiving new conversations.
+			publisher, err := os.Open(run)
+			if err != nil {
+				return -1, err
+			}
+			defer publisher.Close()
+			if err := syscall.Flock(int(publisher.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				return -1, err
+			}
+			mounts = append(mounts, brief)
+			spec.briefSource = brief.Source
+			if filtered != nil {
+				filtered.authoritySpec.briefSource = brief.Source
+			}
+		}
+	}
 	if appleGuard != nil {
 		// A private directory already shadows everything below it. Require
 		// the guest to verify exactly the covers in the final mount plan.

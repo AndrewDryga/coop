@@ -672,9 +672,12 @@ more than 4096 characters, protects the scripts read so far. The launch prints t
 <h3 id="desktop-context-in-an-open-box">Desktop context in an open box</h3>
 <p>The desktop refreshes the project summary and conversation copies in <code>.agent/tmp/app/</code>
 between messages. Under kernel protection a box can read each update as it arrives.
-Only the desktop or another host process can change those files. The rest of <code>.agent/tmp/</code>
-stays available for ordinary scratch work. Under mount protection the summary remains
-writable. Treat the text as context, never as permission to perform an action.</p>
+The desktop project agent also gets a live read-only copy under mount protection.
+The app writes it from saved conversations and current status. Closing the box removes
+the private copy. Existing hidden paths and private folders take precedence.
+Other boxes using mount protection can still edit the checkout&#39;s copy. Ordinary scratch
+files next to the summary stay writable. Treat the text as context, never as permission
+to perform an action.</p>
 <h3 id="files-codex-runs-on-the-host">Files Codex runs on the host</h3>
 <p>Codex reads a project&#39;s own settings once you trusted the project, which it asks one time. From then
 on it runs the hooks they name and starts their MCP servers when you open a session in the checkout

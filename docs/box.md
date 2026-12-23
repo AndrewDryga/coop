@@ -412,9 +412,12 @@ A command that runs a tool by name through `npx`, `bunx` or `pnpx`, or a package
 
 The desktop refreshes the project summary and conversation copies in `.agent/tmp/app/`
 between messages. Under kernel protection a box can read each update as it arrives.
-Only the desktop or another host process can change those files. The rest of `.agent/tmp/`
-stays available for ordinary scratch work. Under mount protection the summary remains
-writable. Treat the text as context, never as permission to perform an action.
+The desktop project agent also gets a live read-only copy under mount protection.
+The app writes it from saved conversations and current status. Closing the box removes
+the private copy. Existing hidden paths and private folders take precedence.
+Other boxes using mount protection can still edit the checkout's copy. Ordinary scratch
+files next to the summary stay writable. Treat the text as context, never as permission
+to perform an action.
 
 ### Files Codex runs on the host
 

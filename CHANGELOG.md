@@ -6,7 +6,7 @@
 
 - **A waiting check reports when both slots stay busy for 90 minutes.** Checks already running keep their own timeouts. Isolated forks and their checks share two slots per project.
 - **Isolated forks keep separate caches.** Reopening a fork reuses its downloads. Recreating it starts a fresh cache. Reviewing and merging the same candidate tree reuse a separate cache for checks.
-- **Desktop summaries stay live and read-only under kernel protection.** The window can refresh the project summary and conversation copies between messages while the box keeps using the rest of its scratch directory.
+- **The desktop project agent reads live, read-only summaries under both kinds of protection.** The window can refresh the project summary and conversation copies between messages while the box keeps using the rest of its scratch directory.
 
 - **Generated Git hooks stay in the box.** When Git has no record of a hooks folder such as Husky’s `.husky/_`, the box uses a private writable copy. You can still run `npm install` and commit. A folder tracked in local history stays shared so branch changes reach your checkout. See [Git hooks in the checkout](docs/box.md#git-hooks-in-the-checkout) for limits under mount protection.
 

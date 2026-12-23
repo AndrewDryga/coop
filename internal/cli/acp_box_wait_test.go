@@ -1220,6 +1220,20 @@ func TestDesktopACPStepsOnlyFromSelectedChild(t *testing.T) {
 	}
 }
 
+func TestACPDesktopBriefRequiresBothDesktopAndProjectPublisher(t *testing.T) {
+	for _, desktop := range []string{"", "1"} {
+		for _, publisher := range []string{"", "1"} {
+			t.Setenv("COOP_DESKTOP_ACP", desktop)
+			t.Setenv("COOP_DESKTOP_BRIEF", publisher)
+			var spec box.RunSpec
+			acpReportLaunch(&spec)
+			if spec.DesktopBrief != (desktop == "1" && publisher == "1") {
+				t.Fatalf("desktop %q publisher %q: %t", desktop, publisher, spec.DesktopBrief)
+			}
+		}
+	}
+}
+
 func TestACPReportLaunchWritesTheSupervisorsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "launched")
 	t.Setenv(acpLaunchedEnv, path)

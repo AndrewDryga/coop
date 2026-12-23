@@ -373,6 +373,40 @@ fn changed(path: &std::path::Path) -> Option<SystemTime> {
     path.symlink_metadata().ok()?.modified().ok()
 }
 
+// The Go launcher makes one private output directory per live mount-protected
+// project box. A new box needs a full first refresh, even on a warm cache hit.
+// Never import content from the checkout into the host publisher.
+fn live_outputs(home: &str, dir: &str) -> Vec<String> {
+    use std::path::Path;
+    let mut outputs = Vec::new();
+    if !Path::new(home).is_absolute() {
+        return outputs;
+    }
+    let Ok(repo) = Path::new(dir).canonicalize() else { return outputs };
+    let mut key = String::with_capacity(64);
+    for byte in digest(repo.as_os_str().as_encoded_bytes()) {
+        let _ = write!(key, "{byte:02x}");
+    }
+    let parent = Path::new(home).join(".local/state/coop-gui/briefs").join(key);
+    if !parent.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return outputs;
+    }
+    let Ok(runs) = parent.read_dir() else { return outputs };
+    for run in runs.flatten() {
+        if run.file_name().to_string_lossy().starts_with("run-")
+            && run.file_type().is_ok_and(|t| t.is_dir())
+            // The host holds this lock from admission to cleanup. Skip
+            // old output directories left behind by an interrupted run.
+            && let Ok(owner) = std::fs::File::open(run.path())
+            && matches!(owner.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+            && let Some(path) = run.path().to_str()
+        {
+            outputs.push(path.to_owned());
+        }
+    }
+    outputs
+}
+
 impl Cache {
     pub fn prepare(
         &self,
@@ -430,6 +464,16 @@ impl Cache {
         } else {
             write(dir, &status, &saved, &format!("{hash:016x}-"), &mut wrote);
             *saved_state = stamp.zip(changed(&manifest)).map(|(src, dst)| (dir.to_string(), src, dst));
+        }
+        let outputs = live_outputs(&home, dir);
+        wrote.retain(|path, _| path.starts_with(&folder) || outputs.iter().any(|o| path.starts_with(o)));
+        for output in outputs {
+            let live = std::path::Path::new(&output).join(FOLDER);
+            if unchanged && wrote.contains_key(&live.join("conversations.json")) && untouched(&mut wrote, &live) {
+                replace_changed(&live.join("status.md"), &status);
+            } else {
+                write(&output, &status, &saved, &format!("{hash:016x}-"), &mut wrote);
+            }
         }
         if !background {
             crate::diagnostics::note(
@@ -517,8 +561,6 @@ pub fn write(dir: &str, status: &str, saved: &str, prefix: &str, wrote: &mut Wro
 /// Writes the end of the loop's output, from the file coop names for it.
 pub fn loop_log(dir: &str, path: Option<&str>) {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(folder) = crate::files::folder(dir, &std::path::Path::new(dir).join(FOLDER)) else { return };
-    let log = folder.join("loop.log");
     let end = path.and_then(|path| {
         let mut file = std::fs::File::open(path).ok()?;
         let len = file.metadata().ok()?.len();
@@ -527,12 +569,15 @@ pub fn loop_log(dir: &str, path: Option<&str>) {
         file.read_to_end(&mut bytes).ok()?;
         Some(tail(&String::from_utf8_lossy(&bytes), 60_000))
     });
-    match end {
-        Some(text) if !text.trim().is_empty() => {
-            replace_changed(&log, &text);
-        }
-        _ => {
-            let _ = std::fs::remove_file(log);
+    let home = std::env::var("HOME").unwrap_or_default();
+    for root in std::iter::once(dir.to_owned()).chain(live_outputs(&home, dir)) {
+        let Ok(folder) = crate::files::folder(&root, &std::path::Path::new(&root).join(FOLDER)) else { continue };
+        let log = folder.join("loop.log");
+        match &end {
+            Some(text) if !text.trim().is_empty() => replace_changed(&log, text),
+            _ => {
+                let _ = std::fs::remove_file(log);
+            }
         }
     }
 }
@@ -866,6 +911,44 @@ mod tests {
         let out = status(&w, "here", &[]);
         assert!(out.contains("- todo: t39 — task 39"));
         assert!(!out.contains("more"));
+    }
+
+    #[test]
+    fn project_outputs_are_scoped_to_live_boxes_and_refreshed_from_saved_history() {
+        let home = std::env::temp_dir().join(format!("coop-gui-private-brief-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let dir = home.join("project");
+        let saved = home.join("saved");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&saved).unwrap();
+        let mut key = String::new();
+        for byte in digest(dir.canonicalize().unwrap().as_os_str().as_encoded_bytes()) {
+            let _ = write!(key, "{byte:02x}");
+        }
+        let parent = home.join(".local/state/coop-gui/briefs").join(key);
+        let active = parent.join("run-123");
+        std::fs::create_dir_all(&active).unwrap();
+        std::os::unix::fs::symlink(&saved, parent.join("run-link")).unwrap();
+        let (h, d, source) = (home.to_str().unwrap(), dir.to_str().unwrap(), saved.to_str().unwrap());
+        assert!(live_outputs(h, source).is_empty());
+        assert!(live_outputs(h, d).is_empty());
+        let owner = std::fs::File::open(&active).unwrap();
+        owner.lock().unwrap();
+        let outputs = live_outputs(h, d);
+        assert_eq!(outputs, [active.to_str().unwrap()]);
+        let mut wrote = Wrote::new();
+        std::fs::write(saved.join("abc-t1.json"), r#"{"items":[{"kind":"you","text":"first"}]}"#).unwrap();
+        write(&outputs[0], "one", source, "abc-", &mut wrote);
+        let copy = active.join(FOLDER).join("conversations/t1.md");
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("first"));
+        std::fs::remove_file(saved.join("abc-t1.json")).unwrap();
+        write(&outputs[0], "two", source, "abc-", &mut wrote);
+        assert!(!copy.exists());
+        assert_eq!(std::fs::read_to_string(active.join(FOLDER).join("status.md")).unwrap(), "two");
+        drop(owner);
+        assert!(live_outputs(h, d).is_empty());
+        std::fs::remove_dir_all(&active).unwrap();
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
