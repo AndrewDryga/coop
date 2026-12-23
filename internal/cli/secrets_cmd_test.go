@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -140,6 +141,12 @@ func TestSecretsRemoveAsksBeforeDeleting(t *testing.T) {
 // host, and a leading --json is the listing's.
 func TestSecretsListNamesTwoHostsAndJSONListsEvery(t *testing.T) {
 	a, _ := secretsApp(t, "ghp_fixture_value_1", true)
+	// The project column shows the project folder's name: give the test its own, so the
+	// listing does not depend on what the checkout's folder is called.
+	a.cfg.RepoOverride = filepath.Join(t.TempDir(), "coop")
+	if err := os.Mkdir(a.cfg.RepoOverride, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	var hosts []string
 	for i := range 32 { // the most a secret may have
 		hosts = append(hosts, fmt.Sprintf("api%02d.example.com", i))
