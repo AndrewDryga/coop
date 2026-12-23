@@ -67,7 +67,7 @@ func TestInteractiveSessionToolSet(t *testing.T) {
 	sess := newSession(t, newSessionServer(t, root, sessionActor(t, "claude", os.Getpid())))
 	result := sess.request("initialize", map[string]any{"protocolVersion": protocolVersion})["result"].(map[string]any)
 	instructions, _ := result["instructions"].(string)
-	for _, want := range []string{"not installed", "tasks_claim", "tasks_release", "tasks_unblock", "never by moving task folders"} {
+	for _, want := range []string{"not installed", "tasks_claim", "tasks_release", "tasks_unblock", "never by moving task folders", tasks.TaskTextScope} {
 		if !strings.Contains(instructions, want) {
 			t.Fatalf("session instructions lack %q: %s", want, instructions)
 		}
@@ -82,8 +82,8 @@ func TestInteractiveSessionToolSet(t *testing.T) {
 	}
 
 	loop := newSession(t, newServer(t, queue(t, map[string]string{"mine": tasks.StateInProgress}), "mine"))
-	if instructions := loop.request("initialize", nil)["result"].(map[string]any)["instructions"].(string); strings.Contains(instructions, "tasks_claim") {
-		t.Fatalf("a loop box must not be told to claim: %s", instructions)
+	if instructions := loop.request("initialize", nil)["result"].(map[string]any)["instructions"].(string); strings.Contains(instructions, "tasks_claim") || !strings.Contains(instructions, tasks.TaskTextScope) {
+		t.Fatalf("unexpected assignment or task source guidance: %s", instructions)
 	}
 	for _, name := range []string{"tasks_claim", "tasks_release", "tasks_unblock"} {
 		reply := loop.request("tools/call", map[string]any{"name": name, "arguments": map[string]any{"id": "mine"}})

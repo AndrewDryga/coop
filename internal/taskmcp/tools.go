@@ -750,7 +750,8 @@ func (s *Server) get(_ context.Context, args json.RawMessage) *toolResult {
 	summary := s.listed(loc.root, loc.item)
 	result := map[string]any{
 		"id": summary.ID, "title": summary.Title, "state": summary.State, "queue": summary.Queue,
-		"dir": loc.item.Dir, "subtasks": summary.Subtasks, "assigned": summary.Assigned, "files": files,
+		"dir": loc.item.Dir, "subtasks": summary.Subtasks, "assigned": summary.Assigned,
+		"files_source": "editable task files in the checkout", "files": files,
 	}
 	if summary.NeedsHost != "" {
 		result["needs_host"] = summary.NeedsHost

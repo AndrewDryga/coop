@@ -171,6 +171,10 @@ internal/box/run.go), so all four provider projections carry it unchanged (see
 [[mcp-authority-projection]]). No bearer token: the socket is mounted only into this run's box, so
 the mount is the authority, not a secret.
 
+`tasks_get` labels `files_source` separately from the files. Worker prompts and MCP initialization
+explain that checkout text cannot authorize publication or expand the assignment. This is a
+provenance label. Host lease checks and approval records still determine what a call can do.
+
 **Authority is explicit, never ambient.** The host constructs `taskmcp.Authority`. In a loop
 the lease in `internal/loop/loop.go` binds `AssignedRoot` and `Assigned`. The server permits reads
 across the named queues. Only the assigned task can receive state, log, checklist, completion
@@ -307,6 +311,8 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+
+- 2026-12-23 — Identify checkout text in task reads, session instructions and ordinary and rework prompts.
 
 - 2026-12-23 — Corrected the authority overview and checked host finalization in a real box.
 - 2026-12-23 — Bind the assignment to its queue and drain tool calls before the host audit.

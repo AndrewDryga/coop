@@ -388,9 +388,9 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 
 func (s *Server) instructions() string {
 	if s.authority.Session != nil {
-		return sessionInstructions
+		return sessionInstructions + " " + tasks.TaskTextScope
 	}
-	return serverInstructions
+	return serverInstructions + " " + tasks.TaskTextScope
 }
 
 // serverInstructions and sessionInstructions are what a client shows its model about this server,

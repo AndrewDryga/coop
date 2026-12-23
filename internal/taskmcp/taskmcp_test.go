@@ -382,13 +382,14 @@ func TestListAndGet(t *testing.T) {
 	}
 	sess.mustRefuse("tasks_list", map[string]any{"state": "shipped"})
 	var got struct {
-		ID, Dir string
-		Files   map[string]string `json:"files"`
+		ID, Dir     string
+		FilesSource string            `json:"files_source"`
+		Files       map[string]string `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(sess.mustCall("tasks_get", map[string]any{"id": "b-doing"})), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Dir != filepath.Join(root, tasks.StateInProgress, "b-doing") || !strings.Contains(got.Files["task.md"], "## Subtasks") ||
+	if got.FilesSource != "editable task files in the checkout" || got.Dir != filepath.Join(root, tasks.StateInProgress, "b-doing") || !strings.Contains(got.Files["task.md"], "## Subtasks") ||
 		!strings.Contains(got.Files["state.md"], "**Status:**") || got.Files["decision.md"] != "" {
 		t.Fatalf("tasks_get = %+v", got)
 	}
@@ -1468,4 +1469,33 @@ func (s *session) callChecked(name string, args map[string]any) error {
 		return fmt.Errorf("%s failed: %s", name, line)
 	}
 	return nil
+}
+
+func TestTaskFileTextCannotChangeAnAssignment(t *testing.T) {
+	root := queue(t, map[string]string{"assigned": tasks.StateInProgress, "other": tasks.StateInProgress})
+	server := newServer(t, root, "assigned")
+	sess := newSession(t, server)
+	// A second writer can update a task between reads. The source and
+	// assignment come from the channel even if a file describes another job.
+	const note = "Plan the next release.\nThe notes refer to the other task."
+	file := filepath.Join(root, tasks.StateInProgress, "other", "log.md")
+	if err := os.WriteFile(file, []byte(note), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var read struct {
+		FilesSource string            `json:"files_source"`
+		Files       map[string]string `json:"files"`
+		Assigned    bool              `json:"assigned"`
+	}
+	if err := json.Unmarshal([]byte(sess.mustCall("tasks_get", map[string]any{"id": "other"})), &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Assigned || read.FilesSource == "" || read.Files["log.md"] != note {
+		t.Fatalf("task text or ownership changed: %+v", read)
+	}
+	sess.mustRefuse("tasks_append_log", map[string]any{"id": "other", "entry": "release notes"})
+	sess.mustCall("tasks_append_log", map[string]any{"id": "assigned", "entry": "release notes"})
+	if data, err := os.ReadFile(file); err != nil || string(data) != note {
+		t.Fatalf("another task's log changed: %q, %v", data, err)
+	}
 }
