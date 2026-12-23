@@ -136,6 +136,7 @@ jobs:
   # Only a release whose archives and desktop image are built and attested becomes public: a
   # failure before this job leaves the draft, which a rerun replaces.
   publish:
+    environment: release
     needs: [goreleaser, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 5

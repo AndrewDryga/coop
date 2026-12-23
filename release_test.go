@@ -883,12 +883,12 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 	if !reflect.DeepEqual(desktop.Permissions, map[string]string{"contents": "write", "id-token": "write", "attestations": "write"}) {
 		t.Error("desktop builder permissions must remain explicitly scoped")
 	}
-	// Only the signing and tap jobs use the tag-only release environment.
+	// Only signing, publication and the tap update use the tag-only release environment.
 	if desktop.Environment != "release" {
 		t.Error("the desktop job must take its signing keys from the release environment")
 	}
 	for name, job := range release.Jobs {
-		if name != "desktop" && name != "cask" && job.Environment != nil {
+		if name != "desktop" && name != "publish" && name != "cask" && job.Environment != nil {
 			t.Errorf("job %s must not use an environment", name)
 		}
 	}
@@ -956,6 +956,9 @@ func checkReleaseDesktopAndPublish(t *testing.T, release releaseWorkflow) {
 			setups, keys, build, attest, upload)
 	}
 	publish := release.Jobs["publish"]
+	if publish.Environment != "release" {
+		t.Error("making the draft public must pass the release environment's deployment rules")
+	}
 	if !reflect.DeepEqual(publish.Needs, []any{"goreleaser", "desktop"}) {
 		t.Error("publication must wait for the attested archives and the attested desktop image")
 	}
