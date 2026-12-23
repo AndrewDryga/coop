@@ -108,14 +108,10 @@ func loadModelsCache(cfg *config.Config, agent string) (modelsCache, bool) {
 	return mc, true
 }
 
-// writeModelsCache atomically records a SUCCESSFUL fetch: models, stamped now as both the last
+// writeModelsCacheFrom atomically records a SUCCESSFUL fetch: models, stamped now as both the last
 // success and the last attempt, clearing any recorded failure. An empty list is a no-op — a failed
 // fetch must never clobber a good cache.
-func writeModelsCache(cfg *config.Config, agent string, models []agents.Model) error {
-	return writeModelsCacheFrom(cfg, agent, cfg.DefaultProfileOf(agent), models)
-}
-
-// writeModelsCacheFrom is writeModelsCache for a list read with account.
+// The list was read with account.
 func writeModelsCacheFrom(cfg *config.Config, agent, account string, models []agents.Model) error {
 	if len(models) == 0 {
 		return nil

@@ -509,3 +509,8 @@ func TestRefreshFallsBackToExamples(t *testing.T) {
 		}
 	}
 }
+
+// writeModelsCache records a successful fetch read with the agent's default account.
+func writeModelsCache(cfg *config.Config, agent string, models []agents.Model) error {
+	return writeModelsCacheFrom(cfg, agent, cfg.DefaultProfileOf(agent), models)
+}
