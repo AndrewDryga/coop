@@ -689,6 +689,15 @@ Merge these commits? [Y/n]
 A fork with no such file has no list. `coop fork review` names the same files in its summary, and
 `coop fork review --json` carries them in `attention.review`.
 
+Review also lists files that can run when you work in the fork itself. These can include
+staged scripts, later edits to those scripts and files Git ignores individually. The list skips
+whole ignored folders. It leaves the committed diff, the merge decision and the count of
+uncommitted files alone. An ignored file by itself still leaves the fork clean.
+
+The desktop shows this list separately. In JSON, look for `attention.local`. If the review
+reaches a limit, it says the list is partial and sets `attention.local_truncated`. For a
+fuller list, run `coop secrets find --include-ignored` in the fork.
+
 | Listed as | Files |
 |---|---|
 | `Git hook` | files in `.githooks/`, `.husky/` and the folder your `core.hooksPath` names, `.pre-commit-config.yaml`, `lefthook.yml` |

@@ -376,7 +376,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	} else if err := gitFetchInto(repo, ws, name); err != nil {
 		return -1, fmt.Errorf("%s: git fetch: %w", name, err)
 	}
-	uncommitted, err := forkspace.GitOutErr(ws, "status", "--porcelain", "--untracked-files=all")
+	local, err := reviewLocalFiles(repo, ws, false)
 	if err != nil {
 		return -1, fmt.Errorf("inspect fork worktree: %w", err)
 	}
@@ -387,7 +387,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return -1, err
 		}
 		cost, _, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{uncommitted: uncommitted, cost: cost, ref: ref}
+		out := reviewJSONOut{local: local, cost: cost, ref: ref}
 		if !stat {
 			out.diffRepo = reviewRepo
 		}
@@ -400,7 +400,8 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err := c.forkBriefAt(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState); err != nil {
 		return -1, err
 	}
-	if uncommitted != "" {
+	local.report()
+	if len(local.files) > 0 {
 		fmt.Println(ui.AlertBlock(ui.For(os.Stdout), "Uncommitted fork changes",
 			"Uncommitted changes are omitted from this review's counts and committed diff. Open the fork, commit intended work, then review again.",
 			[2]string{"Open fork:", "coop fork open " + name}))

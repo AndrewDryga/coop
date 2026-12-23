@@ -236,10 +236,10 @@ func TestForkReviewJSONListsUncommittedFiles(t *testing.T) {
 
 	var many strings.Builder
 	for i := 0; i < uncommittedFilesMax+5; i++ {
-		fmt.Fprintf(&many, "?? f%d\n", i)
+		fmt.Fprintf(&many, "? f%d\x00", i)
 	}
-	if files, truncated := uncommittedFiles(many.String()); len(files) != uncommittedFilesMax || !truncated {
-		t.Errorf("a long list kept %d entries, truncated=%v", len(files), truncated)
+	if changes := localStatus(many.String(), true, localReviewPaths); len(changes.files) != uncommittedFilesMax || !changes.truncated {
+		t.Errorf("a long list kept %d entries, truncated=%v", len(changes.files), changes.truncated)
 	}
 }
 
@@ -262,5 +262,134 @@ func TestReviewDiffArgsPinPatchShape(t *testing.T) {
 	}
 	if !strings.HasSuffix(args, " a..b") {
 		t.Errorf("review diff command %q does not end with its range", args)
+	}
+}
+
+// Local commands belong to the folder where a person might run them.
+// Ignored inputs should never make a clean fork dirty or change its diff.
+func TestForkLocalFilesStaySeparateFromTheMerge(t *testing.T) {
+	for _, kind := range []string{"ordinary", "isolated"} {
+		t.Run(kind, func(t *testing.T) {
+			var ws, name string
+			var c *Control
+			if kind == "ordinary" {
+				repo, dir := setupReviewGateFork(t, false)
+				ws, name = dir, "perf"
+				c = &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
+			} else {
+				_, dir, id, control := isolatedTestFork(t)
+				ws, name, c = dir, id.Name, control
+				isolatedTestCommit(t, ws, "new.txt", "incoming\n")
+			}
+			write := func(path, body string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(ws, path), []byte(body), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(".gitignore", "Makefile\nvendor/\n")
+			const base = `{"dependencies":{"p":"1"}}`
+			write("package.json", base)
+			git(t, ws, "add", ".gitignore", "package.json")
+			git(t, ws, "commit", "-qm", "Project setup")
+			run := func(flags ...string) string {
+				t.Helper()
+				out, code, err := reviewCommandOutput(t, c, append([]string{name, "--stat"}, flags...)...)
+				if err != nil || code != 0 {
+					t.Fatalf("review %s: (%d, %v) %s", kind, code, err, out)
+				}
+				return out
+			}
+			review := func() reviewJSON {
+				t.Helper()
+				var doc reviewJSON
+				if err := json.Unmarshal([]byte(run("--json")), &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			clean := review()
+			if len(clean.Attention.Local) != 0 || clean.Uncommitted {
+				t.Fatalf("clean review = %+v", clean)
+			}
+			write("Makefile", "test:\n\t@true\n")
+			if err := os.Mkdir(filepath.Join(ws, "vendor"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			write("vendor/build.rs", "fn main() {}\n")
+			ignored := review()
+			if ignored.Uncommitted || len(ignored.UncommittedFiles) != 0 || len(ignored.Attention.Local) != 1 || ignored.Attention.Local[0].Path != "Makefile" {
+				t.Fatalf("ignored files = %+v, %v", ignored.Attention, ignored.UncommittedFiles)
+			}
+			write("package.json", `{"dependencies":{"p":"2"}}`)
+			if got := review(); !got.Uncommitted || len(got.Attention.Local) != 1 {
+				t.Fatalf("dependency bump = %+v", got.Attention)
+			}
+			write("package.json", `{"scripts":{"test":"go test ./..."}}`)
+			git(t, ws, "add", "package.json")
+			write("package.json", base)
+			got := review()
+			if !got.Uncommitted || len(got.Attention.Local) != 2 || got.Attention.Local[1].Path != "package.json" || got.Attention.Local[1].When == "" ||
+				!reflect.DeepEqual(got.Files, clean.Files) || !reflect.DeepEqual(got.Attention.MergeBlocked, clean.Attention.MergeBlocked) ||
+				!reflect.DeepEqual(got.Attention.Review, clean.Attention.Review) {
+				t.Fatalf("staged file = %+v, files = %+v", got.Attention, got.Files)
+			}
+			if out := run(); !strings.Contains(out, "excluded from this merge") || !strings.Contains(out, "Makefile") || !strings.Contains(out, "npm scripts") {
+				t.Errorf("missing local work from text: %s", out)
+			}
+		})
+	}
+}
+
+func TestLocalFileLimitsDoNotHideDirtyState(t *testing.T) {
+	t.Run("display and comparison limits are independent", func(t *testing.T) {
+		out := strings.Repeat("? file\x00", uncommittedFilesMax+1) + "! Makefile\x00"
+		c := localStatus(out, true, localReviewPaths)
+		if !c.truncated || c.incomplete || c.changes[len(c.changes)-1].Path != "Makefile" {
+			t.Fatalf("display truncated = %v, incomplete = %v, paths = %d", c.truncated, c.incomplete, len(c.changes))
+		}
+		out = strings.Repeat("! build.rs\x00", localReviewPaths+1) + "? new.txt\x00"
+		c = localStatus(out, true, localReviewPaths)
+		if c.truncated || !c.incomplete || len(c.changes) != localReviewPaths || len(c.files) != 1 || c.files[0].Path != "new.txt" {
+			t.Fatalf("display truncated = %v, incomplete = %v, paths = %d, files = %v", c.truncated, c.incomplete, len(c.changes), c.files)
+		}
+	})
+	t.Run("manifest reads and advisory rows", func(t *testing.T) {
+		repo, ws := setupReviewGateFork(t, false)
+		for i := range localReviewRows + 1 {
+			dir := filepath.Join(ws, fmt.Sprint(i))
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := reviewLocalFiles(repo, ws, false)
+		if err != nil || !r.incomplete || len(r.runs) != 0 || !r.truncated {
+			t.Fatalf("manifest limit gave %d results, partial = %v, truncated = %v, err = %v", len(r.runs), r.incomplete, r.truncated, err)
+		}
+		for i := range localReviewRows + 1 {
+			if err := os.WriteFile(filepath.Join(ws, fmt.Sprint(i), "Makefile"), []byte("all:\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err = reviewLocalFiles(repo, ws, false)
+		if err != nil || !r.incomplete || len(r.runs) != localReviewRows {
+			t.Fatalf("advisory limit gave %d results, partial = %v, err = %v", len(r.runs), r.incomplete, err)
+		}
+	})
+}
+
+func TestLocalFileReviewKeepsTheForksHookFolderAndRename(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	git(t, ws, "config", "core.hooksPath", "my hooks")
+	if err := os.Mkdir(filepath.Join(ws, "my hooks"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, ws, "mv", "fork.txt", "my hooks/pre-commit")
+	r, err := reviewLocalFiles(repo, ws, false)
+	if err != nil || len(r.runs) != 1 || r.runs[0].Path != "my hooks/pre-commit" || len(r.files) != 1 || r.files[0].Status != "R" || r.files[0].Path != "fork.txt -> my hooks/pre-commit" {
+		t.Fatalf("local review = %+v, %v", r, err)
 	}
 }

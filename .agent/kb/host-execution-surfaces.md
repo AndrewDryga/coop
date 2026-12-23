@@ -2,7 +2,7 @@
 name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
-sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/loop/local_runs.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
+sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/loop/local_runs.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/local_review.go, gui/src/model.rs, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
 updated: 2026-12-23
 ---
 
@@ -78,6 +78,11 @@ The consumers:
   carries each with `when`; `coop fork merge` blocks on the automatic ones and lists every finding
   as a `path — When` row between its header and its question (`noteRuns`). The batch merge
   (`--all`) and an isolated fork's publication print no rows.
+- `reviewLocalFiles` reads fork status once, through observation for isolated forks. Staged
+  and working copies use `Runs` with the fork's hooks folder. The parent names project inputs.
+  `attention.local` remains separate from committed findings, file counts and blockers.
+  Ignored directories stay folded. A partial comparison sets `attention.local_truncated`
+  independently of the dirty file display limit. `parse_review_json` keeps the two lists apart.
 - `coop loop` prints the rows for one task's commits under its completion line (`printTaskRuns`)
   and for the run's whole range in the closing summary (`printRunsOnHost`). Both read a commit
   range the loop already has with one `git diff --name-status`. The closing report separately
@@ -106,6 +111,7 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+- 2026-12-23 — Shared local comparisons between fork review and the full scan. Checked both fork kinds, quiet dependency bumps and explicit partial results.
 
 - 2026-12-23 — Full local scans also explain build and install changes. Default scans retain
   their previous list and neither list affects the secret scan result.

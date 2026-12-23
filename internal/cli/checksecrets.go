@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,8 +14,6 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkctl"
-	"github.com/AndrewDryga/coop/internal/forkspace"
-	"github.com/AndrewDryga/coop/internal/gitdiff"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -655,100 +652,11 @@ func hostSurfacesChanged(repo string, full *projectListing) ([]hostsurface.Findi
 	if err != nil {
 		return nil, nil
 	}
-	type versions struct{ head, index string }
-	objects := map[string]versions{}
-	// A stock working copy does not tell us what was staged.
-	mixed := map[string]bool{}
-	var changes []gitdiff.Change
-	for entry := range strings.SplitSeq(string(out), "\x00") {
-		if len(entry) < 3 {
-			continue
-		}
-		switch entry[0] {
-		case '?':
-			changes = append(changes, gitdiff.Change{Status: "A", Path: entry[2:]})
-		case 'u':
-			// An unresolved merge has no single index copy to compare.
-			if fields := strings.SplitN(entry, " ", 11); len(fields) == 11 {
-				path := fields[10]
-				mixed[path] = true
-				changes = append(changes, gitdiff.Change{Status: "U", Path: path})
-			}
-		case '1':
-			// 1 XY sub mH mI mW hH hI path. Preserve whitespace in the path.
-			fields := strings.SplitN(entry, " ", 9)
-			if len(fields) != 9 || len(fields[1]) != 2 {
-				continue
-			}
-			xy, path := fields[1], fields[8]
-			if full != nil {
-				if xy[0] != '.' && xy[0] != 'D' {
-					changes = append(changes, gitdiff.Change{Status: "S", Path: path})
-					mixed[path] = xy[1] != '.'
-				}
-				objects[path] = versions{fields[6], fields[7]}
-			}
-			if !strings.Contains(xy, "D") && (full == nil || xy[1] != '.') {
-				changes = append(changes, gitdiff.Change{Status: "M", Path: path})
-			}
-		}
+	var ignored []string
+	if full != nil {
+		ignored = full.boxWritableIgnored()
 	}
-	inputs := committedProjectInputs(repo)
-	if full == nil {
-		return inputs.Findings(changes), mixed
-	}
-	for _, path := range full.boxWritableIgnored() {
-		changes = append(changes, gitdiff.Change{Status: "A", Path: path})
-	}
-	inputs.HooksFolder = forkspace.HooksFolder(repo)
-	root, err := os.OpenRoot(repo)
-	if err == nil {
-		defer root.Close()
-	}
-	// All object IDs came from the same status. Read just the manifests
-	// whose executable sections matter, through a single Git process.
-	var blobs *forkspace.BlobReader
-	defer func() {
-		if blobs != nil {
-			_ = blobs.Close()
-		}
-	}()
-	read := func(id string) ([]byte, bool) {
-		if strings.Trim(id, "0") == "" {
-			return nil, true
-		}
-		if blobs == nil {
-			var err error
-			blobs, err = forkspace.GitBlobs(context.Background(), repo)
-			if err != nil {
-				return nil, false
-			}
-		}
-		body, err := blobs.Read(id, maxScanBytes)
-		if err != nil {
-			// Read closes its stream on error. A large manifest should not
-			// make every later dependency bump look like a script change.
-			blobs = nil
-			return nil, false
-		}
-		return body, true
-	}
-	return inputs.Runs(changes, func(c gitdiff.Change) ([]byte, []byte, bool) {
-		if c.Status == "U" {
-			return nil, nil, false
-		}
-		file := objects[c.Path]
-		old, ok := read(file.head)
-		if c.Status == "S" {
-			staged, readOK := read(file.index)
-			return old, staged, ok && readOK
-		}
-		if root == nil {
-			return nil, nil, false
-		}
-		current, status := readScannable(root, c.Path)
-		return old, []byte(current), ok && status.kind == scanRead
-	}), mixed
+	return forkctl.LocalFindings(repo, committedProjectInputs(repo), string(out), full != nil, ignored)
 }
 
 // committedProjectInputs names the box inputs the committed project.yaml points Coop at, so an

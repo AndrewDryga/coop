@@ -239,17 +239,17 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 		into = "detached parent " + candidate.parent.Head
 	}
 	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, isolated: true, conflictFiles: candidate.conflict}
+	local, err := reviewLocalFiles(repo, ws, true)
+	if err != nil {
+		return 1, err
+	}
 	if asJSON {
 		brief, err := readForkBrief(candidate.dir, repo, into, commits, name, ref, gateState)
 		if err != nil {
 			return 1, err
 		}
-		uncommitted, err := observed(ws, "status", "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return 1, err
-		}
 		cost, _, _ := c.host.forkCost(ws)
-		out := reviewJSONOut{isolated: true, uncommitted: uncommitted, cost: cost, ref: ref}
+		out := reviewJSONOut{isolated: true, local: local, cost: cost, ref: ref}
 		if !stat {
 			out.diffRepo = candidate.dir
 		}
@@ -261,11 +261,8 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	if err := c.forkBriefAt(candidate.dir, repo, into, commits, name, ref, gateState); err != nil {
 		return 1, err
 	}
-	uncommitted, err := observed(ws, "status", "--porcelain", "--untracked-files=all")
-	if err != nil {
-		return 1, err
-	}
-	if uncommitted != "" {
+	local.report()
+	if len(local.files) > 0 {
 		ui.Note("Uncommitted source changes are not in this review; commit intended work in the fork first.")
 	}
 	switch {

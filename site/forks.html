@@ -783,6 +783,13 @@ Merge these commits? [Y/n]
 </code></pre></div>
 <p>A fork with no such file has no list. <code>coop fork review</code> names the same files in its summary, and
 <code>coop fork review --json</code> carries them in <code>attention.review</code>.</p>
+<p>Review also lists files that can run when you work in the fork itself. These can include
+staged scripts, later edits to those scripts and files Git ignores individually. The list skips
+whole ignored folders. It leaves the committed diff, the merge decision and the count of
+uncommitted files alone. An ignored file by itself still leaves the fork clean.</p>
+<p>The desktop shows this list separately. In JSON, look for <code>attention.local</code>. If the review
+reaches a limit, it says the list is partial and sets <code>attention.local_truncated</code>. For a
+fuller list, run <code>coop secrets find --include-ignored</code> in the fork.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Files that run on your computer table"><table class="ref">
 <thead>
 <tr>

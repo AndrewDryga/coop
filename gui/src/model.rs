@@ -5384,9 +5384,26 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     if !blocked.is_empty() {
         r.warnings.push(("Merge is blocked by the project’s merge policy".into(), blocked.join(" ")));
     }
-    let review: Vec<String> = items(&attention, "review").iter().map(|f| format!("{}: {}", s(f, "path"), s(f, "reason"))).collect();
+    let findings = |key: &str| {
+        items(&attention, key)
+            .iter()
+            .map(|f| {
+                let path = path_line(&s(f, "path"));
+                let when = s(f, "when");
+                if key == "review" || when.is_empty() { format!("{path} — {}", s(f, "reason")) } else { format!("{path} — {when}") }
+            })
+            .collect::<Vec<_>>()
+    };
+    let review = findings("review");
     if !review.is_empty() {
-        r.warnings.push(("This change needs your review before merging".into(), review.join(" ")));
+        r.warnings.push(("This change needs your review before merging".into(), review.join("\n")));
+    }
+    let mut local = findings("local");
+    if attention.get("local_truncated").and_then(Value::as_bool) == Some(true) {
+        local.push("Partial list. Run coop secrets find --include-ignored in the fork for a fuller review.".into());
+    }
+    if !local.is_empty() {
+        r.warnings.push(("Local files that run in the fork (excluded from this merge)".into(), local.join("\n")));
     }
     r.uncommitted = v.get("uncommitted").and_then(Value::as_bool).unwrap_or(false);
     // The same sentences `coop fork review` prints under "Reviewed commit".
@@ -7199,6 +7216,24 @@ mod preset_tests {
 
     /// The agent's lines for the person's users leave the notes and come first, from JSON and from
     /// text; a label with nothing after it, or in the middle of a line, stays a note.
+    #[test]
+    fn local_commands_are_separate_from_merge_findings_even_in_an_empty_diff() {
+        let r = super::parse_review_json(
+            r#"{"attention":{"merge_blocked":["Review policy"],"review":[{"path":"config","reason":"Read before running."}],
+            "local":[{"path":"one\nfile/Makefile","when":"make","reason":"Runs during a build."}],"local_truncated":true}}"#,
+        );
+        assert!(!r.uncommitted);
+        assert_eq!(r.warnings.len(), 3);
+        assert_eq!(r.warnings[0].1, "Review policy");
+        assert_eq!(r.warnings[1].1, "config — Read before running.");
+        assert!(r.warnings[2].0.contains("excluded from this merge"));
+        assert!(r.warnings[2].1.starts_with("one␊file/Makefile — make\n"));
+        assert!(r.warnings[2].1.contains("coop secrets find --include-ignored"));
+        let local_only = super::parse_review_json(r#"{"attention":{"local":[{"path":"Makefile","when":"make"}]}}"#);
+        assert_eq!(local_only.warnings.len(), 1);
+        assert_eq!(local_only.warnings[0].1, "Makefile — make");
+    }
+
     #[test]
     fn a_review_takes_out_what_changes_for_users() {
         let json = r#"{"into":"main","notes":[{"title":"Task b","notes":"- Added a test.\n- **What changes for your users:** Lists load twice as fast.\nHow to try it: Open a long list.\nWhat changes for your users:\nNote: What changes for your users: none"}]}"#;

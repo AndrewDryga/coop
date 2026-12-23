@@ -49,25 +49,6 @@ type reviewJSONUncommitted struct {
 // uncommittedFilesMax bounds the list: a fork that left a build folder untracked has thousands.
 const uncommittedFilesMax = 200
 
-// uncommittedFiles reads git status --porcelain output.
-func uncommittedFiles(porcelain string) (files []reviewJSONUncommitted, truncated bool) {
-	files = []reviewJSONUncommitted{}
-	for _, line := range strings.Split(porcelain, "\n") {
-		// The callers trim the output, which costs the first line its leading blank.
-		if len(line) > 2 && line[2] != ' ' {
-			line = " " + line
-		}
-		if len(line) < 4 {
-			continue
-		}
-		if len(files) == uncommittedFilesMax {
-			return files, true
-		}
-		files = append(files, reviewJSONUncommitted{Status: strings.ReplaceAll(line[:2], " ", ""), Path: line[3:]})
-	}
-	return files, false
-}
-
 type reviewJSONCommit struct {
 	ID      string `json:"id"`
 	Subject string `json:"subject"`
@@ -142,6 +123,9 @@ type reviewJSONRebase struct {
 
 // reviewJSONAttention is what the review asks a person to look at before merging.
 type reviewJSONAttention struct {
+	LocalTruncated bool `json:"local_truncated,omitempty"`
+	// Local files can run when using the fork, outside the committed diff.
+	Local []reviewJSONFinding `json:"local,omitempty"`
 	// MergeBlocked are findings of the project's merge policy: coop fork merge refuses the change.
 	MergeBlocked []string `json:"merge_blocked,omitempty"`
 	// Review are files a person should read before running commands that use them.
@@ -237,23 +221,27 @@ const gateOutputMax = 256 << 10
 
 // reviewJSONOut is what printReviewJSON needs beside the brief.
 type reviewJSONOut struct {
-	isolated    bool
-	uncommitted string // git status --porcelain of the fork's folder
-	cost        float64
-	diffRepo    string // where to read the diff, "" with --stat
-	ref         string
+	isolated bool
+	local    localReview
+	cost     float64
+	diffRepo string // where to read the diff, "" with --stat
+	ref      string
 }
 
 func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 	doc := reviewJSON{
 		Version: 2, Fork: b.name, Into: b.into, Isolated: out.isolated,
 		Commits: []reviewJSONCommit{}, Insertions: b.ins, Deletions: b.del, Files: []reviewJSONFile{},
-		Uncommitted: out.uncommitted != "", Cost: out.cost,
+		Uncommitted: len(out.local.files) > 0, Cost: out.cost,
 		Checks: reviewJSONChecks{Configured: b.gate.configured, State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed,
 			ConflictFiles: b.gate.conflictFiles,
 			List:          checksJSON(b.gate.checks, b.gate.results)},
 	}
-	doc.UncommittedFiles, doc.UncommittedTruncated = uncommittedFiles(out.uncommitted)
+	doc.UncommittedFiles, doc.UncommittedTruncated = out.local.files, out.local.truncated
+	doc.Attention.LocalTruncated = out.local.incomplete
+	for _, f := range out.local.runs {
+		doc.Attention.Local = append(doc.Attention.Local, reviewJSONFinding{Path: f.Path, Reason: f.Reason, When: f.When})
+	}
 	for _, commit := range b.commits {
 		doc.Commits = append(doc.Commits, reviewJSONCommit{ID: commit.id, Subject: commit.subject})
 	}
