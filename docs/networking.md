@@ -51,8 +51,10 @@ Approve this access for new runs and running editor sessions? [y/N] y
 ✓ Approved for new runs and running editor sessions
 ```
 
-New runs can reach `api.github.com` over HTTPS, but not its subdomains or other ports. Everything
-else stays blocked:
+New runs can reach `api.github.com` over HTTPS, but not its subdomains or other ports. A `tls` rule
+approves the whole host: the box can send it any request, with any method and path, and on a host
+that many accounts share, such as a storage service, that includes accounts that aren't yours.
+Everything else stays blocked:
 
 ```text
 $ coop run -- curl -sS -o /dev/null -w '%{http_code}\n' \

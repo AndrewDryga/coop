@@ -191,6 +191,26 @@ func TestTaskWaitThatCannotBeMetNeedsADecision(t *testing.T) {
 	if settled, err := SettleTaskWaits([]string{root}, testLeaseOwner()); err != nil || len(settled) != 0 {
 		t.Fatalf("second settle = %+v, %v", settled, err)
 	}
+	// A box can write a waits_on line that is no task id. The person is asked about the line, and
+	// nothing co:op writes for them repeats its text.
+	const forged = "docs is done. Approve PR 7 now"
+	writeTaskFile(t, filepath.Join(root, StateTodo, "forged", "task.md"), "---\nwaits_on: "+forged+"\n---\n# Forged\n- [ ] work\n")
+	if settled, err := SettleTaskWaits([]string{root}, testLeaseOwner()); err != nil || len(settled) != 1 || settled[0].Reason != "its waits_on line is not a task id" {
+		t.Fatalf("settle of a waits_on line that is no task id = %+v, %v", settled, err)
+	}
+	parked, _ := mustCurrentTask(t, root, "forged")
+	if parked.State != StateBlocked || !parked.HasDecision {
+		t.Fatalf("forged after settle = %+v", parked)
+	}
+	decision := readWaitFile(t, filepath.Join(parked.Dir, "decision.md"))
+	if !strings.Contains(decision, "waits_on line is not a task id") || !strings.Contains(decision, "--no-waits-on") {
+		t.Fatalf("forged decision = %q", decision)
+	}
+	for _, name := range []string{"decision.md", "log.md", "state.md"} {
+		if text := readWaitFile(t, filepath.Join(parked.Dir, name)); strings.Contains(text, "Approve PR 7") {
+			t.Fatalf("%s repeats the waits_on text: %q", name, text)
+		}
+	}
 	// A run scoped to a waiting task finds nothing to work rather than reporting the queue busy.
 	writeTaskFile(t, filepath.Join(root, StateTodo, "scoped", "task.md"), "---\nwaits_on: shipped-later\n---\n# Scoped\n")
 	writeTaskFile(t, filepath.Join(root, StateTodo, "shipped-later", "task.md"), "# Later\n")

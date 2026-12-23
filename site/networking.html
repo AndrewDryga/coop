@@ -193,8 +193,10 @@ NETWORK RULES (+ new)
 Approve this access for new runs and running editor sessions? [y/N] y
 ✓ Approved for new runs and running editor sessions
 </code></pre></div>
-<p>New runs can reach <code>api.github.com</code> over HTTPS, but not its subdomains or other ports. Everything
-else stays blocked:</p>
+<p>New runs can reach <code>api.github.com</code> over HTTPS, but not its subdomains or other ports. A <code>tls</code> rule
+approves the whole host: the box can send it any request, with any method and path, and on a host
+that many accounts share, such as a storage service, that includes accounts that aren&#39;t yours.
+Everything else stays blocked:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Allow one website code example" tabindex="0"><code class="language-text">$ coop run -- curl -sS -o /dev/null -w &#39;%{http_code}\n&#39; \
   https://api.github.com/
 200

@@ -463,6 +463,16 @@ type GuardRuntime struct {
 	proxyUnavailable bool
 }
 
+// attachNative gives the run's native proxy chain this gateway's ordinary proxy and its policy. The
+// policy is what makes a secret host refuse a request that carries no secret and that neither a
+// box.secrets line nor a network rule allows. The caller closes the proxy.
+func (g *GuardRuntime) attachNative(ctx context.Context) *nativeOrdinaryProxy {
+	ordinary := newNativeOrdinaryProxy(ctx, g.guard)
+	g.native.fallback = ordinary
+	g.native.ordinary = g.guard.policy.Domain
+	return ordinary
+}
+
 const (
 	gatewayStarting uint32 = iota
 	gatewayReady
@@ -694,9 +704,7 @@ func (g *GuardRuntime) Run(ctx context.Context) (result error) {
 	}
 	workers.Go(func() { failures <- g.guard.Serve(ctx, partReady) })
 	if g.native != nil {
-		ordinary := newNativeOrdinaryProxy(ctx, g.guard)
-		g.native.fallback = ordinary
-		g.native.ordinary = g.guard.policy.Domain
+		ordinary := g.attachNative(ctx)
 		workers.Go(func() { defer ordinary.close(); failures <- g.native.serve(ctx, partReady) })
 	}
 	for _, broker := range g.brokers {

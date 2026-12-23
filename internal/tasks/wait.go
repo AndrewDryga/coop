@@ -115,6 +115,9 @@ func (q queueIndex) waitOnTask(item Item) (waitStatus, string) {
 	if on == item.ID {
 		return waitBroken, "it names itself"
 	}
+	if !validWaitsOnID(on) {
+		return waitBroken, waitsOnNotAnID
+	}
 	found := q[on]
 	switch {
 	case len(found) == 0:
@@ -546,10 +549,40 @@ func resumeStep(dir, fallback string) string {
 	return fallback
 }
 
+// waitsOnNotAnID is why a wait is broken when its waits_on line could not name a task.
+const waitsOnNotAnID = "its waits_on line is not a task id"
+
 // parkBrokenWait blocks a waiting todo task for a person. Its waits_on line stays, so a task sent
 // back without a change waits again; the decision says how to settle or drop the wait.
 func parkBrokenWait(task QueuedTask, why string) error {
 	id, on := task.Item.ID, task.Item.WaitsOn
+	dropWait := "Drop the wait: run coop tasks edit " + ui.SafeInline(id) + " --no-waits-on, then send it back to be worked now."
+	note := "it waits for " + on + ", but " + why
+	status := "its wait for " + on + " cannot be met"
+	decision := Decision{
+		Question: "This task waits for " + on + ", which will not finish on its own. What should it do?",
+		Why: "The task must not start before " + on + " is done, but " + why +
+			". The loop skips a waiting task, so without a change nobody would ever work it.",
+		Options: []string{
+			"Keep the wait: settle " + on + " first (answer its decision, or add it to the queue), then send this task back.",
+			dropWait,
+		},
+		Recommendation: "A. Keep the wait when the order still matters, so this task does not land before the work it depends on.",
+	}
+	if !validWaitsOnID(on) {
+		// A box can write the waits_on line, so what co:op writes for the person never repeats its text.
+		note, status = waitsOnNotAnID, waitsOnNotAnID
+		decision = Decision{
+			Question: "This task's waits_on line is not a task id, so nothing will end its wait. What should it do?",
+			Why: "A waits_on line names one task by its id: letters, digits and - _ . only. This one holds something else" +
+				". The loop skips a waiting task, so without a change nobody would ever work it.",
+			Options: []string{
+				"Keep the wait: run coop tasks edit " + ui.SafeInline(id) + " --waits-on <task-id> with the task it must wait for, then send it back.",
+				dropWait,
+			},
+			Recommendation: "B. Drop the wait unless you know which task this one must not start before.",
+		}
+	}
 	metadata, err := snapshotTaskMetadata(task.Item.Dir, "decision.md", "log.md", "state.md")
 	if err != nil {
 		return err
@@ -558,19 +591,10 @@ func parkBrokenWait(task QueuedTask, why string) error {
 		return err
 	}
 	dir := filepath.Join(task.Root, StateBlocked, id)
-	err = ReplaceDecision(dir, id, task.Item.Title, Decision{
-		Question: "This task waits for " + on + ", which will not finish on its own. What should it do?",
-		Why: "The task must not start before " + on + " is done, but " + why +
-			". The loop skips a waiting task, so without a change nobody would ever work it.",
-		Options: []string{
-			"Keep the wait: settle " + on + " first (answer its decision, or add it to the queue), then send this task back.",
-			"Drop the wait: run coop tasks edit " + ui.SafeInline(id) + " --no-waits-on, then send it back to be worked now.",
-		},
-		Recommendation: "A. Keep the wait when the order still matters, so this task does not land before the work it depends on.",
-	})
+	err = ReplaceDecision(dir, id, task.Item.Title, decision)
 	if err == nil {
-		err = errors.Join(AppendTaskLogStrict(dir, "blocked: it waits for "+on+", but "+why),
-			NormalizeTaskState(id, dir, "blocked — its wait for "+on+" cannot be met", "resolve decision.md, then send this task back", "—", "—"))
+		err = errors.Join(AppendTaskLogStrict(dir, "blocked: "+note),
+			NormalizeTaskState(id, dir, "blocked — "+status, "resolve decision.md, then send this task back", "—", "—"))
 	}
 	if err != nil {
 		moved := task.Item

@@ -537,6 +537,8 @@ development data keeps working.
   Codex run. Other agents' runs can use it, and a host an agent only downloads from is allowed.
 - The agent can still do everything the approved requests allow, so give the token only the access
   your app needs.
+- co:op doesn't read request bodies. On a server that takes a request's method from a `_method`
+  form field, a `POST` line also allows `PUT`, `PATCH` and `DELETE` on the same path.
 
 ## How hiding works
 

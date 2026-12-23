@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -30,6 +31,9 @@ import (
 const (
 	testSecretValue = "ghp_real_secret_value_0123456789"
 	testSecretDecoy = "coop_decoy_GH_TOKEN_0123456789abcdef0123456789abcdef"
+	// A second secret of the same run, for tests that tell two apart.
+	testOtherValue = "npm_real_secret_value_9876543210"
+	testOtherDecoy = "coop_decoy_NPM_TOKEN_fedcba9876543210fedcba9876543210"
 )
 
 func mustLines(t *testing.T, texts ...string) []egress.RequestLine {
@@ -78,8 +82,9 @@ func newSecretFixture(t *testing.T, ordinary func(string, int) egress.Decision, 
 	return newSecretFixtureOn(t, "api.github.test", mustLines(t, "GET https://api.github.test/repos/o/r/**", "POST https://api.github.test/graphql"), ordinary, upstream)
 }
 
-// newSecretFixtureOn is newSecretFixture with GH_TOKEN's lines on host.
-func newSecretFixtureOn(t *testing.T, host string, lines []egress.RequestLine, ordinary func(string, int) egress.Decision, upstream http.HandlerFunc) *secretFixture {
+// newSecretFixtureOn is newSecretFixture with GH_TOKEN's lines on host. With otherLines the run
+// holds NPM_TOKEN too, approved for those.
+func newSecretFixtureOn(t *testing.T, host string, lines []egress.RequestLine, ordinary func(string, int) egress.Decision, upstream http.HandlerFunc, otherLines ...egress.RequestLine) *secretFixture {
 	t.Helper()
 	f := &secretFixture{}
 	runCA, runKey, runPEM := newMarketplaceTestCA(t)
@@ -101,6 +106,9 @@ func newSecretFixtureOn(t *testing.T, host string, lines []egress.RequestLine, o
 	config := NativeRunConfig{RunID: strings.Repeat("a", 32),
 		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: lines}},
 		SecretOrigins: []NativeSecretOrigin{{Host: host, Certificate: leafPEM, Key: leafKey}, {Host: "*.uploads.test", Certificate: wildPEM, Key: wildKey}}}
+	if len(otherLines) != 0 {
+		config.Secrets = append(config.Secrets, NativeSecretConfig{Name: "NPM_TOKEN", Decoy: testOtherDecoy, Lines: otherLines})
+	}
 	dial := func(pattern, host string) func(context.Context, string, string) (net.Conn, error) {
 		return func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
@@ -112,7 +120,7 @@ func newSecretFixtureOn(t *testing.T, host string, lines []egress.RequestLine, o
 		f.mu.Unlock()
 		http.Error(w, "fallback", http.StatusTeapot)
 	})
-	broker, err := newSecretBroker(t.Context(), config, map[string]string{"GH_TOKEN": testSecretValue}, dial, fallback)
+	broker, err := newSecretBroker(t.Context(), config, map[string]string{"GH_TOKEN": testSecretValue, "NPM_TOKEN": testOtherValue}, dial, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,6 +222,160 @@ func TestSecretBrokerRefusesTheDecoyOnRequestsNoLineApproves(t *testing.T) {
 	// A path no line could ever match is its own reason: a line to add would not help.
 	if denials[2].Reason != "secret_request_refused" || denials[3].Reason != "secret_path_refused" || denials[4].Reason != "secret_path_refused" {
 		t.Fatalf("refusal reasons = %+v", denials)
+	}
+}
+
+// A line matches any query string, so the query of an approved request reaches the upstream as the
+// box wrote it, with the value swapped in beside it.
+func TestSecretBrokerSendsTheQueryOfAnApprovedRequestUnchanged(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	const query = "state=open&per_page=5&q=a%20b%2Fc&state=closed"
+	response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r/issues?"+query, http.Header{"Authorization": {"Bearer " + testSecretDecoy}})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", response.StatusCode, body)
+	}
+	got := f.last(t)
+	if got.Header.Get("Authorization") != "Bearer "+testSecretValue {
+		t.Fatalf("upstream got %q, want the real value", got.Header.Get("Authorization"))
+	}
+	if got.URL.Path != "/repos/o/r/issues" || got.URL.RawQuery != query {
+		t.Fatalf("upstream got %s?%s, want the path and query %q unchanged", got.URL.Path, got.URL.RawQuery, query)
+	}
+}
+
+// A connection opened for one secret host carries requests for that host only. A request that names
+// another host on it is refused before any upstream is asked, with or without the decoy.
+func TestSecretBrokerRefusesAHostThatIsNotTheConnections(t *testing.T) {
+	f := newSecretFixture(t, nil, echoAuthorization)
+	for name, header := range map[string]http.Header{
+		"with the decoy": {"Authorization": {"Bearer " + testSecretDecoy}},
+		"token-free":     {},
+	} {
+		request, err := http.NewRequest(http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Host, request.Header = "attacker.test", header
+		response, err := f.client.Do(request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusMisdirectedRequest || !strings.Contains(string(body), "this connection is for api.github.test") {
+			t.Errorf("%s = %d %q; want 421 naming the connection's host", name, response.StatusCode, body)
+		}
+	}
+	if f.count() != 0 {
+		t.Fatalf("a request for another host reached the upstream %d times", f.count())
+	}
+	denials, _ := f.broker.events.Drain(64)
+	if len(denials) != 2 || denials[0].Reason != "secret_broker_origin_refused" || denials[0].Name != "api.github.test" {
+		t.Fatalf("refusal events = %+v", denials)
+	}
+}
+
+// Each secret is held to its own lines: the decoy of one is refused on a request only another
+// secret's lines approve, alone or beside that other secret's decoy.
+func TestSecretBrokerRefusesASecretOnAnotherSecretsLine(t *testing.T) {
+	f := newSecretFixtureOn(t, "api.github.test", mustLines(t, "GET https://api.github.test/repos/o/r/**"), nil, echoAuthorization,
+		mustLines(t, "GET https://api.github.test/packages/**")...)
+	response, body := f.do(t, http.MethodGet, "https://api.github.test/packages/left-pad", http.Header{"Authorization": {"Bearer " + testOtherDecoy}})
+	if response.StatusCode != http.StatusOK || f.last(t).Header.Get("Authorization") != "Bearer "+testOtherValue {
+		t.Fatalf("NPM_TOKEN on its own line = %d %q, upstream got %q", response.StatusCode, body, f.last(t).Header.Get("Authorization"))
+	}
+	for name, header := range map[string]http.Header{
+		"alone":                 {"Authorization": {"Bearer " + testOtherDecoy}},
+		"beside the line's own": {"Authorization": {"Bearer " + testSecretDecoy}, "X-Api-Key": {testOtherDecoy}},
+	} {
+		response, body := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", header)
+		if response.StatusCode != http.StatusForbidden || !strings.HasPrefix(body, "coop: NPM_TOKEN is not approved for GET https://api.github.test/repos/o/r.") ||
+			!strings.Contains(body, "box.secrets.NPM_TOKEN") {
+			t.Errorf("%s = %d %q; want a refusal naming NPM_TOKEN", name, response.StatusCode, body)
+		}
+	}
+	if f.count() != 1 {
+		t.Fatalf("the upstream was asked %d times, want only the approved request", f.count())
+	}
+}
+
+// The broker never follows a redirect, so the real value goes only to the request the box made. The
+// 3xx goes back to the box, which asks again through the broker if it follows it.
+func TestSecretBrokerPassesARedirectBackWithoutFollowingIt(t *testing.T) {
+	f := newSecretFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://api.github.test/repos/o/r/moved", http.StatusFound)
+	})
+	f.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, _ := f.do(t, http.MethodGet, "https://api.github.test/repos/o/r", http.Header{"Authorization": {"Bearer " + testSecretDecoy}})
+	if response.StatusCode != http.StatusFound || response.Header.Get("Location") != "https://api.github.test/repos/o/r/moved" {
+		t.Fatalf("the box got %d to %q, want the upstream's 302", response.StatusCode, response.Header.Get("Location"))
+	}
+	if f.count() != 1 || f.last(t).URL.Path != "/repos/o/r" {
+		t.Fatalf("the upstream was asked %d times, last for %s; want once, for the request the box made", f.count(), f.last(t).URL.Path)
+	}
+}
+
+// A filtered gateway hands its policy to the secret broker. Without it the broker would treat the
+// run as open and send a token-free request for any path of a secret host.
+func TestGuardRuntimeGivesTheSecretBrokerItsRunPolicy(t *testing.T) {
+	runCA, runKey, runPEM := newMarketplaceTestCA(t)
+	_, secretPEM, secretKey := newMarketplaceLeafCert(t, runCA, runKey, "api.github.test")
+	upstreamCA, upstreamKey, _ := newMarketplaceTestCA(t)
+	upstreamCert, _, _ := newMarketplaceLeafCert(t, upstreamCA, upstreamKey, "api.github.test")
+	var asked atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{upstreamCert}}
+	server.StartTLS()
+	defer server.Close()
+
+	runID := strings.Repeat("e", 32)
+	config := NativeRunConfig{Version: 1, RunID: runID,
+		Secrets:       []NativeSecretConfig{{Name: "GH_TOKEN", Decoy: testSecretDecoy, Lines: mustLines(t, "GET https://api.github.test/repos/o/r/**")}},
+		SecretOrigins: []NativeSecretOrigin{{Host: "api.github.test", Certificate: secretPEM, Key: secretKey}}}
+	events := NewGuardEvents(nil)
+	// testPolicy is a filtered policy with no rule for api.github.test.
+	gateway := &GuardRuntime{guard: &Guard{policy: testPolicy(t), events: events}, native: &nativeRunRuntime{config: config, events: events,
+		dial: map[string]func(context.Context, string, string) (net.Conn, error){},
+		secretDial: func(_, _ string) func(context.Context, string, string) (net.Conn, error) {
+			return func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+			}
+		},
+		read: func(_ context.Context, name string, value any) error {
+			if name != NativeSecretsFile {
+				return errors.New("no document " + name)
+			}
+			data, _ := json.Marshal(NativeSecretValues{Version: 1, RunID: runID, Values: map[string]string{"GH_TOKEN": testSecretValue}})
+			return json.Unmarshal(data, value)
+		}}}
+	gateway.native.secretRoots = x509.NewCertPool()
+	gateway.native.secretRoots.AddCert(upstreamCA)
+	ordinary := gateway.attachNative(t.Context())
+	t.Cleanup(ordinary.close) // registered first, so it runs after the runtime that serves it has stopped
+	address := startNativeRunRuntime(t, gateway.native)
+	proxy, _ := url.Parse("http://" + address)
+	clientRoots := x509.NewCertPool()
+	clientRoots.AppendCertsFromPEM(runPEM)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: clientRoots}}}
+	defer client.CloseIdleConnections()
+	get := func(target string) (int, string) {
+		t.Helper()
+		response, err := client.Get(target)
+		if err != nil {
+			t.Fatalf("GET %s: %v", target, err)
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(body)
+	}
+	if status, body := get("https://api.github.test/user"); status != http.StatusForbidden || !strings.Contains(body, "GET https://api.github.test/user is not approved") || asked.Load() != 0 {
+		t.Fatalf("a token-free request no line matches = %d %q, upstream asked %d times; want a refusal", status, body, asked.Load())
+	}
+	if status, body := get("https://api.github.test/repos/o/r"); status != http.StatusOK || asked.Load() != 1 {
+		t.Fatalf("a token-free request a line matches = %d %q, upstream asked %d times; want it sent", status, body, asked.Load())
 	}
 }
 
