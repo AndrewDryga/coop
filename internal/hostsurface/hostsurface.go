@@ -51,18 +51,6 @@ func Key(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// Classify reports why a changed file at repo-relative path is a host-execution surface ("" when
-// it is not) and whether it runs automatically. An automatic surface runs WITHOUT a deliberate
-// command — a hook on your next commit, a settings file your editor session loads, a compose file a
-// box start runs — as opposed to a Makefile you choose to run: forkctl.PolicyScan makes the former
-// refuse a fork merge unless forced, while the latter are listed and flagged but never block.
-// status is the `git diff --name-status` code (A/M/R/C/T…); a deletion never counts — removing a
-// hook cannot run anything. It judges the path's Key, so every spelling of a surface counts.
-func Classify(status, relPath string) (reason string, automatic bool) {
-	s := classify(status, relPath, true)
-	return s.reason, s.automatic
-}
-
 // PublicationBlocker names automatic local execution that a controller-authorized
 // remote publication must still refuse. CI belongs to the authorized repository
 // task, not the worker host. Classify keeps it visible for local fork review/merge.
