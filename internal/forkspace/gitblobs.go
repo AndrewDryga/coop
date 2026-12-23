@@ -20,6 +20,7 @@ type BlobReader struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	stdout  *bufio.Reader
+	pipe    io.ReadCloser
 	stderr  bytes.Buffer
 	cleanup func()
 	err     error // the first failure; the stream is out of step after it, so every later read fails
@@ -54,11 +55,10 @@ func startBlobReader(cmd *exec.Cmd, cleanup func()) (_ *BlobReader, err error) {
 	if reader.stdin, err = cmd.StdinPipe(); err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
+	if reader.pipe, err = cmd.StdoutPipe(); err != nil {
 		return nil, err
 	}
-	reader.stdout = bufio.NewReader(stdout)
+	reader.stdout = bufio.NewReader(reader.pipe)
 	if err = cmd.Start(); err != nil {
 		return nil, GitStalled(cmd, err)
 	}
@@ -125,6 +125,11 @@ func (r *BlobReader) Close() error {
 	r.cmd = nil
 	defer r.cleanup()
 	_ = r.stdin.Close()
+	if r.err != nil {
+		// A refused header can leave cat-file writing the rest of a
+		// large object. Release that writer before waiting for it.
+		_ = r.pipe.Close()
+	}
 	err := GitStalled(cmd, cmd.Wait())
 	if detail := strings.TrimSpace(r.stderr.String()); err != nil && detail != "" {
 		err = fmt.Errorf("%w: %s", err, detail)

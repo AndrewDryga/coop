@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A BlobReader hands back each blob's exact bytes, one after another from one Git run, under both
@@ -57,5 +58,26 @@ func TestBlobReaderReadsExactBytesAndRefusesWhatItCannot(t *testing.T) {
 				_ = reader.Close()
 			}
 		})
+	}
+}
+
+// When a header alone is enough to refuse a blob, cat-file may still be
+// writing more than fits in a pipe. Cleanup must finish before cancellation.
+func TestBlobReaderRejectsLargeBlobWithoutWaitingForCancellation(t *testing.T) {
+	repo := committedSetupRepo(t)
+	commitFile(t, repo, "large", bytes.Repeat([]byte("x"), 4<<20))
+	id := strings.TrimSpace(string(readOut(t, repo, "rev-parse", "HEAD:large")))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reader, err := GitBlobs(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.Read(id, 1024); err == nil || !strings.Contains(err.Error(), "over the 1024") {
+		t.Fatalf("expected the size refusal, got %v", err)
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("reader waited for cancellation after refusing a blob: %v", err)
 	}
 }
