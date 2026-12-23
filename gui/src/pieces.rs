@@ -1059,14 +1059,34 @@ fn menu_rise(id: &'static str) -> f32 {
     theme::SPACE_4 * (1. - opening(id, OPEN_QUICK))
 }
 
+thread_local! {
+    /// Set while a row of pickers near the window's top is built: its menus open below it.
+    static MENUS_BELOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Builds pickers whose menus open below them, for a row near the top of the window, where a
+/// menu that opened above would leave it.
+pub fn with_menus_below<T>(build: impl FnOnce() -> T) -> T {
+    MENUS_BELOW.set(true);
+    let built = build();
+    MENUS_BELOW.set(false);
+    built
+}
+
 /// A menu that opens above the control it belongs to and closes on a click anywhere else.
 pub(crate) fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    if MENUS_BELOW.get() {
+        return menu_card(id, width, cx).top(relative(1.)).left_0().below_gap(6.);
+    }
     menu_card(id, width, cx).bottom(relative(1.)).left_0().above_gap(6. - menu_rise(id))
 }
 
 /// A menu that opens above the control it belongs to and grows to the left from the control's
 /// right edge: for a control near the window's right edge, such as one in a side panel's footer.
 pub(crate) fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    if MENUS_BELOW.get() {
+        return menu_card(id, width, cx).top(relative(1.)).right_0().below_gap(6.);
+    }
     menu_card(id, width, cx).bottom(relative(1.)).right_0().above_gap(6. - menu_rise(id))
 }
 

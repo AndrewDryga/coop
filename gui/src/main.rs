@@ -1904,7 +1904,15 @@ fn main() {
                             }
                             // The drawer with a project's conversation.
                             // "start=<project>": the card of that project's Start, open.
-                            ("start", project) => shell.queue_with = Some(project.to_string()),
+                            ("start", project) => {
+                                // "start=<project>+agent": with the card's agent menu open.
+                                let (project, menu) = project.split_once('+').map_or((project, None), |(p, m)| (p, Some(m)));
+                                shell.queue_with = Some(project.to_string());
+                                if menu == Some("agent") {
+                                    let dir = shell.shared().world.lock().unwrap().project(project).map(|p| p.path.clone()).unwrap_or_default();
+                                    shell.toggle_picker(5, "agent", &dir, cx);
+                                }
+                            }
                             ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);
                                 if let Some(t) = shell.project_threads.get("atlas-api") {

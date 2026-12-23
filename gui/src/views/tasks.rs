@@ -3696,12 +3696,12 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
                         .top(relative(1.))
                         .left_0()
                         .mt(px(theme::SPACE_6))
-                        .p(px(theme::SPACE_12))
+                        .p(px(theme::SPACE_6))
                         .font_family(theme::SANS)
                         .type_base()
                         .font_weight(FontWeight::NORMAL)
-                        .child(div().type_sm().text_color(theme::muted()).pb(px(theme::SPACE_6)).child("Works the Todo tasks"))
-                        .child(crate::pieces::run_pickers(shell, w, 5, dir, cx)),
+                        // The card is near the window's top, so its menus open below it.
+                        .child(crate::pieces::with_menus_below(|| crate::pieces::run_pickers(shell, w, 5, dir, cx))),
                 )
                 .with_priority(1)
             });
