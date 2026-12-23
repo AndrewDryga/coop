@@ -2126,6 +2126,7 @@ fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
             done: number(counts, if phases.is_some() { "ready" } else { "done" }) as u32,
             blocked: number(counts, "blocked") as u32,
             candidate: flag(status, "candidate"),
+            dev_server: ws.get("dev_server").and_then(Value::as_bool),
             error: if state == "idle" { text(status, "start_error") } else { text(status, "loop_error") },
             state,
             isolated: flag(status, "isolated"),

@@ -8337,6 +8337,7 @@ impl Shell {
                     forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
                     worktree: !p.worktree_of.is_empty(),
                     serves: p.dev_server,
+                    fork_serves: p.forks.iter().map(|f| (f.name.clone(), views::preview::has_server(p, Some(&f.name)))).collect(),
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
                     secrets: p.secrets.as_ref().map(|s| s.entries.clone()).unwrap_or_default(),
@@ -8396,9 +8397,13 @@ impl Shell {
         };
         // A fork of this conversation's own project, by its exact name: Start preview's review for it.
         if kind == "preview" {
-            let serves = facts.projects.get(&own).map(|k| k.serves);
+            let known = facts.projects.get(&own);
+            let serves = known.map(|k| k.fork_serves.get(about).copied().unwrap_or(k.serves));
             let why_not = match serves {
                 _ if !self.offer_names_fork(dir, about) => Some(format!("{own} has no fork named {about}.")),
+                Some(false) if known.is_some_and(|k| k.serves) => {
+                    Some(format!("The fork {about} has no dev server command in its own project file, so there is nothing to preview."))
+                }
                 Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
                 _ => None,
             };

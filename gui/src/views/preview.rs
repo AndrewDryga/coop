@@ -84,8 +84,14 @@ pub fn set_up_button(size: ButtonSize, project: &str, cx: &mut Context<Shell>) -
         .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx)))
 }
 
+/// Whether a preview can start: a fork starts its dev server from its own project file, which may
+/// lack a command the project's file has, or have one the project's lacks.
+pub fn has_server(p: &Project, fork: Option<&str>) -> bool {
+    fork.and_then(|name| p.forks.iter().find(|f| f.name == name)).and_then(|f| f.dev_server).unwrap_or(p.dev_server)
+}
+
 pub fn state(shell: &Shell, w: &World, p: &Project, fork: Option<&str>) -> State {
-    if !p.dev_server {
+    if !has_server(p, fork) {
         return State::NotSetUp;
     }
     if running(w, &p.name, fork) {
@@ -152,7 +158,11 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
         State::NotSetUp if fork.is_some() => row.child(ButtonSize::REGULAR.idle(
             "preview-start",
             "Start preview",
-            format!("{} has no dev server command, so there is nothing to preview", p.name),
+            if p.dev_server {
+                format!("This fork’s own project file has no dev server command, so there is nothing to preview. {} has one, added after the fork was made.", p.name)
+            } else {
+                format!("{} has no dev server command, so there is nothing to preview", p.name)
+            },
         )),
         State::NotSetUp => row,
         State::Starting => row.child(ButtonSize::REGULAR.busy_as("preview-start", Glyph::Boxes, "Starting…")),
@@ -333,6 +343,20 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fork_is_previewed_from_its_own_dev_server_setting() {
+        let fork = |name: &str, own: Option<bool>| crate::model::Fork { name: name.into(), dev_server: own, ..Default::default() };
+        let mut p = Project { name: "web".into(), dev_server: true, forks: vec![fork("old", Some(false)), fork("new", Some(true)), fork("unsaid", None)], ..Default::default() };
+        assert!(has_server(&p, None));
+        assert!(!has_server(&p, Some("old")), "a fork made before the project got its command has none");
+        assert!(has_server(&p, Some("new")));
+        assert!(has_server(&p, Some("unsaid")), "with no word from coop the project's setting stands");
+        p.dev_server = false;
+        assert!(!has_server(&p, None));
+        assert!(has_server(&p, Some("new")), "a fork that adds the command can be previewed");
+        assert!(!has_server(&p, Some("unsaid")));
+    }
 
     fn world() -> World {
         let fork = |name: &str| Fork { name: name.into(), path: format!("/forks/{name}"), ..Default::default() };

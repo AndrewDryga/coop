@@ -14760,8 +14760,10 @@ pub(crate) struct ProjectFacts {
     pub(crate) forks: HashMap<String, bool>,
     /// It is a worktree of another project.
     pub(crate) worktree: bool,
-    /// It has a dev server command, so its forks can be previewed.
+    /// It has a dev server command.
     pub(crate) serves: bool,
+    /// By fork name: whether that fork can be previewed, from its own dev server command.
+    pub(crate) fork_serves: HashMap<String, bool>,
     /// The running boxes: id, agent, and what the rail calls it.
     pub(crate) boxes: Vec<(String, String, String)>,
     pub(crate) looping: bool,

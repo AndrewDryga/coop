@@ -382,6 +382,9 @@ pub struct Fork {
     pub blocked: u32,
     /// A reviewed candidate can still have drifted or be reserved elsewhere.
     pub candidate: bool,
+    /// Whether the fork's own project file sets a dev server command. None when coop does not
+    /// say (simulated data): the project's setting then stands for it.
+    pub dev_server: Option<bool>,
     /// As `coop fork ls` prints them.
     pub agent: String,
     pub branch: String,

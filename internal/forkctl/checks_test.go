@@ -161,6 +161,57 @@ func TestNamedChecksEachReportInTheReview(t *testing.T) {
 // A merge runs the parent's named checks on the rebased fork, refuses when one fails and names it,
 // and keeps the run as the fork's last check run, on the rebased commit it would have merged.
 // --force accepts the fork's edit to project.yaml as a file to merge, never as the checks to run.
+// A fork starts its dev server from its own project file, so the list says for each workspace
+// whether that file sets serve.command.
+func TestForkStatusesSayWhetherEachWorkspaceHasADevServer(t *testing.T) {
+	repo, ws := setupNamedChecksFork(t)
+	c := namedChecksControl(repo, &checkBoxes{})
+	serves := func() map[string]bool {
+		t.Helper()
+		statuses, err := c.ForkStatuses(repo, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, _ := json.Marshal(statuses)
+		var doc struct {
+			Workspaces []struct {
+				Name      string
+				DevServer bool `json:"dev_server"`
+			}
+		}
+		if err := json.Unmarshal(listed, &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, w := range doc.Workspaces {
+			got[w.Name] = w.DevServer
+		}
+		return got
+	}
+	add := func(dir string) {
+		t.Helper()
+		file := filepath.Join(dir, ".agent", "project.yaml")
+		old, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, append(old, []byte("\nserve:\n  command: /bin/true\n")...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := serves(); got["root"] || got["perf"] {
+		t.Fatalf("no workspace sets serve.command, got %v", got)
+	}
+	add(repo) // the project gets a dev server after the fork was made
+	if got := serves(); !got["root"] || got["perf"] {
+		t.Fatalf("only the project sets serve.command, got %v", got)
+	}
+	add(ws)
+	if got := serves(); !got["root"] || !got["perf"] {
+		t.Fatalf("both set serve.command, got %v", got)
+	}
+}
+
 func TestNamedChecksMergeNamesTheFailedChecks(t *testing.T) {
 	repo, ws := setupNamedChecksFork(t)
 	parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")

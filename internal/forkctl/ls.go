@@ -312,6 +312,15 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		Services map[string]string            `json:"services,omitempty"`
 		Uses     map[string]map[string]string `json:"uses,omitempty"`
 		Status   *forkJSONStatus              `json:"status,omitempty"`
+		// DevServer is whether this workspace's own project file sets serve.command: a fork starts
+		// its dev server from its own file, which may differ from the project's. Always written:
+		// a reader tells "sets none" from a coop that does not say.
+		DevServer bool `json:"dev_server"`
+	}
+	// A fork's file that cannot be read sets no command, as a start from it would find.
+	devServer := func(ws string) bool {
+		own, err := project.Load(ws)
+		return err == nil && own.Serve.Command != ""
 	}
 	var problems []string
 	// A fork resolves its dependencies as the main checkout does, so every workspace has the same.
@@ -322,7 +331,7 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 			problems = append(problems, "uses: "+err.Error())
 		}
 	}
-	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: svcURLs(repo), Uses: uses}}
+	out := []workspace{{Name: "root", Path: repo, Serve: serveURLs(repo), Services: svcURLs(repo), Uses: uses, DevServer: p.Serve.Command != ""}}
 	projectSnapshot := tasks.ReadProjectSnapshot(repo, nil)
 	nameSet := map[string]bool{}
 	lifecycleNames, err := forkspace.LifecycleNames(repo)
@@ -381,7 +390,7 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		} else {
 			status.LastChecks = last
 		}
-		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Uses: uses, Status: status})
+		out = append(out, workspace{Name: n, Path: ws, Serve: serveURLs(ws), Services: svcURLs(ws), Uses: uses, Status: status, DevServer: devServer(ws)})
 		for _, problem := range status.Problems {
 			problems = append(problems, "fork "+n+": "+problem)
 		}
