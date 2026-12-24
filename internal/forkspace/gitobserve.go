@@ -40,7 +40,7 @@ func ObserveCheckoutBlob(ctx context.Context, repository, object, path string, d
 	if !ValidObjectID(object) {
 		return errors.New("invalid checkout blob")
 	}
-	cmd, cleanup, err := observationGitCommandWithCheckout(ctx, repository, true, "cat-file", "--filters", "--path="+path, object)
+	cmd, cleanup, err := snapshotCommand(ctx, repository, observeCheckout, "cat-file", "--filters", "--path="+path, object)
 	if err != nil {
 		return err
 	}
@@ -76,10 +76,18 @@ func (v *gitView) observationEnv(base []string) []string {
 }
 
 func observationGitCommand(ctx context.Context, repository string, args ...string) (*exec.Cmd, func(), error) {
-	return observationGitCommandWithCheckout(ctx, repository, false, args...)
+	return snapshotCommand(ctx, repository, observeWorktree, args...)
 }
 
-func observationGitCommandWithCheckout(ctx context.Context, repository string, checkout bool, args ...string) (_ *exec.Cmd, _ func(), err error) {
+type observationMode uint8
+
+const (
+	observeWorktree observationMode = iota
+	observeCheckout
+	observeIndex
+)
+
+func snapshotCommand(ctx context.Context, repository string, mode observationMode, args ...string) (_ *exec.Cmd, _ func(), err error) {
 	view, err := fsckGitView(ctx, repository)
 	if err != nil {
 		return nil, nil, err
@@ -90,7 +98,7 @@ func observationGitCommandWithCheckout(ctx context.Context, repository string, c
 			cleanup()
 		}
 	}()
-	if checkout {
+	if mode == observeCheckout {
 		if err = includeTrustedCheckoutConfig(ctx, view); err != nil {
 			return nil, nil, err
 		}
@@ -98,21 +106,24 @@ func observationGitCommandWithCheckout(ctx context.Context, repository string, c
 	if err := copyObservationIndex(ctx, view); err != nil {
 		return nil, nil, err
 	}
-	common, err := safefile.OpenRoot(view.commonDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	exclude, readErr := safefile.ReadRegular(common, "info/exclude", 1<<20)
-	closeErr := common.Close()
-	if closeErr != nil || readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return nil, nil, errors.Join(readErr, closeErr)
-	}
-	if readErr == nil {
-		if err = os.Mkdir(filepath.Join(view.dir, "info"), 0o700); err != nil {
+	// Tracked entries are independent of the repository's ignore rules.
+	if mode != observeIndex {
+		common, err := safefile.OpenRoot(view.commonDir)
+		if err != nil {
 			return nil, nil, err
 		}
-		if err = os.WriteFile(filepath.Join(view.dir, "info", "exclude"), exclude, 0o600); err != nil {
-			return nil, nil, err
+		exclude, readErr := safefile.ReadRegular(common, "info/exclude", 1<<20)
+		closeErr := common.Close()
+		if closeErr != nil || readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+			return nil, nil, errors.Join(readErr, closeErr)
+		}
+		if readErr == nil {
+			if err = os.Mkdir(filepath.Join(view.dir, "info"), 0o700); err != nil {
+				return nil, nil, err
+			}
+			if err = os.WriteFile(filepath.Join(view.dir, "info", "exclude"), exclude, 0o600); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	cmd := TrustedGitCommand(ctx, repository, view.observationEnv(IndependentGitEnv()), args...)
@@ -308,9 +319,11 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 			}
 			names = append(names, prefix+path)
 		}
-		queries := [][]string{{"ls-files", "-v", "--stage", "-z", "--"}}
-		if len(tip) > 0 {
-			queries = append(queries, []string{"diff-index", "--cached", "--no-ext-diff", "--no-renames", "--raw", "--no-abbrev", "-z", "HEAD", "--"})
+		// ls-files represents intent-to-add as a staged empty blob. Ask
+		// Git what would actually be committed, even on an unborn branch.
+		queries := [][]string{
+			{"ls-files", "-v", "--stage", "-z", "--"},
+			{"diff", "--cached", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "--no-abbrev", "-z", "--"},
 		}
 		for _, args := range queries {
 			cmd := TrustedGitCommand(ctx, repo, env, append(args, names...)...)

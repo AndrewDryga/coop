@@ -275,3 +275,31 @@ func TestGitPublicationUsesOnlyTheCurrentWorktree(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewBaseTracksIntentBeforeFirstCommit(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	git("switch", "--orphan", "new")
+	for _, p := range []string{"one", "two"} {
+		if err := os.WriteFile(filepath.Join(repo, p), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "-N", "--", p)
+	}
+	read := func() string {
+		t.Helper()
+		got, err := ObserveReviewBase(t.Context(), repo, []string{"one"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	initial := read()
+	git("add", "two")
+	if read() != initial {
+		t.Fatal("staging an unrelated file invalidated the review")
+	}
+	git("add", "one")
+	if read() == initial {
+		t.Fatal("missed the change from intent to a staged empty file")
+	}
+}

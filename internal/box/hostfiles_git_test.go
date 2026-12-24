@@ -634,15 +634,20 @@ func TestHostFilesRefuseAGitProposalUnderAnotherSpelling(t *testing.T) {
 }
 
 func TestHostFilesPinCheckout(t *testing.T) {
-	for _, change := range []string{"branch", "staged", "flag", "sparse", "common sparse", "worktree config", "during publish", "editor", "busy", "related commit", "unrelated", "dismiss"} {
+	for _, change := range []string{"branch", "staged", "flag", "intent", "sparse", "common sparse", "worktree config", "during publish", "editor", "busy", "related commit", "unrelated", "dismiss"} {
 		t.Run(change, func(t *testing.T) {
 			pinHome(t)
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			repo, git := gitSettingsProject(t)
 			const helper = "tools/review.js"
 			putHostFile(t, repo, helper, "// base\n", 0644)
-			git("add", "--", helper)
-			git("commit", "-qm", "helper")
+			if change == "intent" {
+				putHostFile(t, repo, helper, "", 0644)
+				git("add", "-N", "--", helper)
+			} else {
+				git("add", "--", helper)
+				git("commit", "-qm", "helper")
+			}
 			box := gitProposals(t, repo)
 			putHostFile(t, box.Source(), ".mcp.json", reviewedServer, 0644)
 			box.close()
@@ -657,6 +662,8 @@ func TestHostFilesPinCheckout(t *testing.T) {
 				putHostFile(t, repo, helper, "// staged\n", 0644)
 				git("add", "--", helper)
 				putHostFile(t, repo, helper, "// base\n", 0644)
+			case "intent":
+				git("add", "--", helper)
 			case "flag":
 				git("update-index", "--skip-worktree", helper)
 			case "common sparse":

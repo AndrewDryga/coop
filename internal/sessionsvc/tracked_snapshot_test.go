@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
@@ -55,6 +56,31 @@ func TestTrackedSnapshotRetainsRealEditsWithoutFiltersOrIndexMutation(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
+			var shared string
+			stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if scenario == "hidden-split-index" {
+				shared = gitOut(repository, "rev-parse", "--shared-index-path")
+				if !filepath.IsAbs(shared) {
+					shared = filepath.Join(repository, shared)
+				}
+				if !strings.HasPrefix(filepath.Base(shared), "sharedindex.") {
+					t.Fatal("no split base")
+				}
+				// Ignore rules are irrelevant to a tracked-only patch.
+				exclude := filepath.Join(repository, ".git", "info", "exclude")
+				if err := os.Remove(exclude); err != nil && !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(exclude), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("local-excludes", exclude); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(shared, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var patch bytes.Buffer
 			if err := streamSessionTrackedPatch(context.Background(), repository, head, &patch); err != nil {
 				t.Fatal(err)
@@ -70,6 +96,12 @@ func TestTrackedSnapshotRetainsRealEditsWithoutFiltersOrIndexMutation(t *testing
 			}
 			if after, err := os.ReadFile(filepath.Join(repository, ".git", "index")); err != nil || !bytes.Equal(after, index) {
 				t.Fatal("snapshot rewrote the model's index")
+			}
+			if shared != "" {
+				info, err := os.Stat(shared)
+				if err != nil || !info.ModTime().Equal(stamp) {
+					t.Fatalf("snapshot updated split base: %v, %v", info, err)
+				}
 			}
 			if pathExists(marker) {
 				t.Fatal("snapshot executed the model's filter")

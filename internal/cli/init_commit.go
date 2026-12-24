@@ -983,7 +983,7 @@ func toolVersionsEntry(entries string) string {
 // toolVersionsStagedAs is an error when the person's index holds a version of .tool-versions other
 // than the one in entries, Coop's own index.
 func toolVersionsStagedAs(repo, entries string) error {
-	staged, err := forkspace.GitOutput(repo, "ls-files", "--stage", "-z", "--", ":(literal)"+toolVersionsFile)
+	staged, err := forkspace.ObserveStaged(context.Background(), repo, false, toolVersionsFile)
 	if err != nil {
 		return err
 	}

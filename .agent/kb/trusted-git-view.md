@@ -77,7 +77,13 @@ it only decides which paths are ignored and nothing co:op runs prints it. Limits
 `os.ReadFile` there waits forever on a FIFO with no writer and reads `/dev/zero` without end.
 For a [split index](https://git-scm.com/docs/gitformat-index#_split_index),
 a review or fsck copies the active shared base from this worktree alongside the
-index. The two copies share the size limit. Git can update the base timestamp on
+index. The two copies share the size limit.
+Setup, fork cleanup and tracked session patches read the logical entries
+from this copy without opening unrelated ignore rules. The private
+status index deliberately clears skip-worktree so a tracked edit still appears.
+Host-file approvals compare the requested entries and the actual cached diff
+with intent-to-add excluded. This distinguishes a pending addition from a
+staged empty file, including before the first commit. Git can update the base timestamp on
 read, so even a read-only inspection needs its own base. A stale base never joins
 a review. Operational Git checks the active base before opening the live
 index. Commands under the trusted view set `core.splitIndex=false` for that
@@ -480,6 +486,8 @@ Setup checks again after signing and before applying its staged delta.
 This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
+
+- 2026-12-23 — Keep session index export private and distinguish intent-to-add in approvals.
 
 - 2026-12-23 — Include the active split base in private observations and keep writes independent of the Git view.
 - 2026-12-23 — Share the worktree operation check between setup and isolated publication.

@@ -41,25 +41,7 @@ func withSessionTrackedTree(ctx context.Context, workspace string, action func(s
 		if err := command("read-tree", "--empty").Run(); err != nil {
 			return err
 		}
-		listing, err := forkspace.GitCommandWithEnv(ctx, workspace, sessionCompanionCheckoutGitEnv(), "ls-files", "--stage", "-z")
-		if err != nil {
-			return err
-		}
-		pipe, err := listing.StdoutPipe()
-		if err != nil {
-			return err
-		}
-		defer pipe.Close()
-		if err := listing.Start(); err != nil {
-			return err
-		}
-		importIndex := command("update-index", "-z", "--index-info")
-		importIndex.Stdin = pipe
-		importErr := importIndex.Run()
-		if importErr != nil {
-			_ = listing.Process.Kill()
-		}
-		if err := errors.Join(importErr, listing.Wait()); err != nil {
+		if err := forkspace.ImportTrackedEntries(ctx, workspace, command("update-index", "-z", "--index-info")); err != nil {
 			return err
 		}
 		status := &sessionWorkspaceLimitedWriter{limit: sessionWorkspaceGitOutputLimit}

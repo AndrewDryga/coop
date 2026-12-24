@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ func forkWorktreeClean(ws string, depth int, remaining *int) error {
 	if !os.SameFile(actual, expected) {
 		return errors.New("fork Git root does not match its workspace")
 	}
-	entries, err := forkspace.GitOutput(ws, "ls-files", "--stage", "-v", "-z")
+	entries, err := forkspace.ObserveStaged(context.Background(), ws, true)
 	if err != nil {
 		return fmt.Errorf("inspect fork index: %w", err)
 	}
