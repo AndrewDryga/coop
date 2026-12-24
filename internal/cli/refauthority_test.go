@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
@@ -67,7 +68,9 @@ func TestFastForwardParentTakesRefAuthority(t *testing.T) {
 	}
 	defer release()
 
-	if err := a.forkctl().FastForwardParent(repo, repo, "candidate"); err == nil || !strings.Contains(err.Error(), "ref authority") {
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	update := forkctl.ForkUpdate{ParentRef: forkspace.GitOut(repo, "symbolic-ref", "HEAD"), ParentHead: head, CheckedHead: head}
+	if err := a.forkctl().FastForwardParent(repo, repo, "candidate", update); err == nil || !strings.Contains(err.Error(), "ref authority") {
 		t.Fatalf("fastForwardParent while ref authority is held = %v, want a ref-authority refusal", err)
 	}
 }

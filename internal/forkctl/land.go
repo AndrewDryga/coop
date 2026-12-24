@@ -30,6 +30,7 @@ const (
 type landIntent struct {
 	Version      int                 `json:"version"`
 	Candidate    tasks.ForkCandidate `json:"candidate"`
+	ParentRef    string              `json:"parent_ref,omitempty"`
 	ParentBefore string              `json:"parent_before"`
 	RebasedHead  string              `json:"rebased_head,omitempty"`
 	RebasedTree  string              `json:"rebased_tree,omitempty"`
@@ -151,7 +152,7 @@ func removeLandIntent(repo string, intent landIntent) error {
 	if err != nil || !ok {
 		return err
 	}
-	if current.Candidate.ID != intent.Candidate.ID || current.ParentBefore != intent.ParentBefore {
+	if current.Candidate.ID != intent.Candidate.ID || current.ParentBefore != intent.ParentBefore || current.ParentRef != intent.ParentRef {
 		return errors.New("fork land intent changed before removal")
 	}
 	state, err := forkspace.OpenStateRoot(repo, "", false)
@@ -265,9 +266,36 @@ func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landInten
 	return intent, false, fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched; candidate restored", name, run.failedNote())
 }
 
+// An older journal only identifies a commit. Bind it once to the branch
+// selected for this retry. Already landed work needs no new destination.
+func (intent *landIntent) bindParent(repo, ref string) error {
+	if ref == "" {
+		var err error
+		ref, err = mergeParentRef(repo)
+		if err != nil {
+			return err
+		}
+	}
+	if intent.ParentRef != "" {
+		return matchMergeParentRef(ref, intent.ParentRef)
+	}
+	intent.ParentRef = ref
+	return writeLandIntent(repo, *intent)
+}
+
 func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent landIntent) (landIntent, bool, error) {
 	if intent.Phase == landRestoring {
 		return c.finishRejectedTaskLand(repo, ws, name, intent, checkRun{}, nil)
+	}
+	if intent.Phase != landLanded {
+		if err := intent.bindParent(repo, plan.parentRef); err != nil {
+			return intent, false, err
+		}
+	}
+	if intent.Phase == landPreparing || intent.Phase == landRebased {
+		if err := checkParentOperation(repo, intent.ParentRef, true); err != nil {
+			return intent, false, err
+		}
 	}
 	if intent.Phase == landPreparing {
 		parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
@@ -293,7 +321,7 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		if err := RefuseShallowFork(ws, name); err != nil {
 			return intent, false, err
 		}
-		if err := c.rebaseForkOntoParent(repo, ws, name, &intent.Candidate); err != nil {
+		if err := c.rebaseForkOntoParent(repo, ws, name, intent.ParentBefore, &intent.Candidate); err != nil {
 			var failed *rebaseFailedError
 			if !errors.As(err, &failed) || !candidateWorkspaceIntact(ws, name, intent.Candidate) {
 				return intent, false, err
@@ -380,6 +408,10 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		if err != nil {
 			return intent, false, err
 		}
+		if err := checkMergeParentRef(repo, intent.ParentRef); err != nil {
+			release()
+			return intent, false, err
+		}
 		parentContains := forkspace.GitRun(repo, "merge-base", "--is-ancestor", intent.RebasedHead, "HEAD") == nil
 		if !parentContains {
 			parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
@@ -391,15 +423,15 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 				}
 				return reset, false, fmt.Errorf("%s: parent advanced after candidate approval — candidate restored; retry the merge", name)
 			}
-			if forkspace.GitOut(repo, "rev-parse", "review/"+name) != intent.RebasedHead {
+			if forkspace.GitOut(repo, "rev-parse", "--verify", "refs/heads/review/"+name) != intent.RebasedHead {
 				release()
 				return intent, false, errors.New("fetched fork ref does not match approved rebased HEAD")
 			}
-			if err := checkParentOperation(repo, true); err != nil {
+			if err := checkParentOperation(repo, intent.ParentRef, true); err != nil {
 				release()
 				return intent, false, err
 			}
-			if err := forkspace.GitRun(repo, "merge", "--ff-only", "review/"+name); err != nil {
+			if err := forkspace.GitRun(repo, "merge", "--ff-only", intent.RebasedHead); err != nil {
 				release()
 				return intent, false, fmt.Errorf("%s: parent fast-forward failed; nothing landed", name)
 			}
@@ -419,6 +451,11 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 	}
 	if intent.Phase == landLanded {
 		if forkspace.GitRun(repo, "merge-base", "--is-ancestor", intent.RebasedHead, "HEAD") != nil {
+			if intent.ParentRef != "" {
+				if err := checkMergeParentRef(repo, intent.ParentRef); err != nil {
+					return intent, false, err
+				}
+			}
 			return intent, false, errors.New("land journal says landed but parent does not contain its exact commit")
 		}
 		_ = forkspace.SetWorkspaceBase(ws, intent.RebasedHead) // the parent has the fork's work: see mergeOneMode

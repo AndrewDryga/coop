@@ -1439,7 +1439,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		if err := c.rebaseForkOntoParent(repo, ws, "perf", nil); err != nil {
+		if err := c.rebaseForkOntoParent(repo, ws, "perf", forkspace.GitOut(repo, "rev-parse", "HEAD"), nil); err != nil {
 			t.Fatalf("rebase over a dead owner's leftover state = %v, want recovery", err)
 		}
 		if left := leftoverRebaseState(ws); left != "" {
@@ -1459,7 +1459,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		err := c.rebaseForkOntoParent(repo, ws, "perf", nil)
+		err := c.rebaseForkOntoParent(repo, ws, "perf", forkspace.GitOut(repo, "rev-parse", "HEAD"), nil)
 		if err == nil || !strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) || !strings.Contains(err.Error(), "coop fork stop perf") {
 			t.Fatalf("rebase over a live owner's leftover state = %v, want a refusal naming pid %d", err, os.Getpid())
 		}
@@ -1477,7 +1477,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 		forkspace.ReadProcStartToken = func(int) string { return "" } // liveness undecidable, so nothing is provable
 		t.Cleanup(func() { forkspace.ReadProcStartToken = oldRead })
 		c := &Control{cfg: &config.Config{}}
-		err := c.rebaseForkOntoParent(repo, ws, "perf", nil)
+		err := c.rebaseForkOntoParent(repo, ws, "perf", forkspace.GitOut(repo, "rev-parse", "HEAD"), nil)
 		if err == nil || !strings.Contains(err.Error(), "coop fork stop perf") {
 			t.Fatalf("rebase over an unverifiable owner = %v, want a fail-closed refusal", err)
 		}
@@ -1500,7 +1500,7 @@ func TestMergeRecoversInterruptedRebase(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := &Control{cfg: &config.Config{}}
-		if err := c.rebaseForkOntoParent(repo, ws, "perf", nil); err == nil ||
+		if err := c.rebaseForkOntoParent(repo, ws, "perf", forkspace.GitOut(repo, "rev-parse", "HEAD"), nil); err == nil ||
 			!strings.Contains(err.Error(), "could not abort") || !strings.Contains(err.Error(), ws) {
 			t.Fatalf("failed abort = %v, want a loud error carrying git's reason and the manual recovery", err)
 		}
@@ -3508,5 +3508,164 @@ func TestForkMergeWaitsForParentOperation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestForkMergeKeepsSelectedBranch(t *testing.T) {
+	for _, kind := range []string{"ordinary", "task", "detached", "unchanged detached"} {
+		t.Run(kind, func(t *testing.T) {
+			name := "same-commit"
+			var repo string
+			var c *Control
+			if kind == "task" {
+				repo, _, _, _, c = prepareForkTaskCandidate(t, name)
+			} else {
+				repo = initRepo(t)
+				c = &Control{cfg: &config.Config{}}
+				ws, err := forkspace.Setup(repo, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				isolatedTestCommit(t, ws, "feature.txt", "fork work\n")
+			}
+			before := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			if strings.Contains(kind, "detached") {
+				git(t, repo, "checkout", "--detach", "-q")
+			}
+			c.gateOK = func(_, _, _ string) bool {
+				if kind != "unchanged detached" {
+					git(t, repo, "checkout", "-qb", "elsewhere")
+				}
+				return true
+			}
+			landed, err := mergeOneForTest(t, c, repo, "gate-img", name, false)
+			if kind == "unchanged detached" {
+				if !landed || err != nil || !pathExists(filepath.Join(repo, "feature.txt")) {
+					t.Fatalf("unchanged detached checkout = %v, %v", landed, err)
+				}
+				return
+			}
+			if landed || err == nil || !strings.Contains(err.Error(), "branch") {
+				t.Fatalf("switched branch = %v, %v", landed, err)
+			}
+			if gitBranch(repo) != "elsewhere" || forkspace.GitOut(repo, "rev-parse", "HEAD") != before || pathExists(filepath.Join(repo, "feature.txt")) {
+				t.Fatal("fork changed the new branch")
+			}
+			if kind == "task" {
+				if landed, err := mergeOneForTest(t, c, repo, "gate-img", name, false); landed || err == nil || !strings.Contains(err.Error(), "main") {
+					t.Fatalf("retry on different branch = %v, %v", landed, err)
+				}
+			}
+			git(t, repo, "checkout", "-q", "main")
+			c.gateOK = func(_, _, _ string) bool { return true }
+			if landed, err := mergeOneForTest(t, c, repo, "gate-img", name, false); !landed || err != nil || !pathExists(filepath.Join(repo, "feature.txt")) {
+				t.Fatalf("retry on main = %v, %v", landed, err)
+			}
+			if forkspace.GitOut(repo, "rev-parse", "elsewhere") != before {
+				t.Fatal("retry moved the unrelated branch")
+			}
+		})
+	}
+}
+
+func TestForkMergeOnlyLandsTheCommitItChecked(t *testing.T) {
+	repo := initRepo(t)
+	ws, err := forkspace.Setup(repo, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolatedTestCommit(t, ws, "checked.txt", "checked\n")
+	before := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	c := &Control{cfg: &config.Config{}}
+	c.gateOK = func(_, _, _ string) bool {
+		isolatedTestCommit(t, ws, "later.txt", "unreviewed\n")
+		return true
+	}
+	landed, err := mergeOneForTest(t, c, repo, "gate-img", "feature", false)
+	if landed || err == nil || forkspace.GitOut(repo, "rev-parse", "HEAD") != before {
+		t.Fatalf("gate covered a later commit: %v, %v", landed, err)
+	}
+	c.gateOK = func(_, _, _ string) bool { return true }
+	if landed, err := mergeOneForTest(t, c, repo, "gate-img", "feature", false); !landed || err != nil || !pathExists(filepath.Join(repo, "later.txt")) {
+		t.Fatalf("retry lost the new commit: %v, %v", landed, err)
+	}
+}
+
+func TestForkMergeKeepsEarlierDetachedCommit(t *testing.T) {
+	repo := initRepo(t)
+	earlier := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git(t, repo, "commit", "--allow-empty", "-qm", "second")
+	ws, err := forkspace.Setup(repo, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolatedTestCommit(t, ws, "feature.txt", "fork work\n")
+	git(t, repo, "checkout", "--detach", "-q")
+	c := &Control{cfg: &config.Config{}}
+	c.gateOK = func(_, _, _ string) bool {
+		git(t, repo, "checkout", "--detach", "-q", earlier)
+		return true
+	}
+	landed, err := mergeOneForTest(t, c, repo, "gate-img", "feature", false)
+	if landed || err == nil || forkspace.GitOut(repo, "rev-parse", "HEAD") != earlier {
+		t.Fatalf("fork undid a detached checkout: %v, %v", landed, err)
+	}
+}
+
+func TestForkMergeRetainsTheBatchDestination(t *testing.T) {
+	for _, first := range []string{"isolated", "ordinary"} {
+		t.Run(first, func(t *testing.T) {
+			repo, ws, _, c := isolatedTestFork(t)
+			other, err := forkspace.Setup(repo, "ordinary")
+			if err != nil {
+				t.Fatal(err)
+			}
+			isolatedTestCommit(t, ws, "isolated.txt", "isolated\n")
+			isolatedTestCommit(t, other, "ordinary.txt", "ordinary\n")
+			before := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			code, err := c.forkMergeIsolatedBatch(repo, []string{first}, false, true, func() (gatePlan, error) {
+				git(t, repo, "checkout", "-qb", "elsewhere")
+				return gatePlan{}, nil
+			})
+			if code == 0 || err == nil || !strings.Contains(err.Error(), "branch") || forkspace.GitOut(repo, "rev-parse", "HEAD") != before || !pathExists(ws) || !pathExists(other) {
+				t.Fatalf("mixed batch redirected the merge: %d, %v", code, err)
+			}
+		})
+	}
+}
+
+func TestForkMergeAdoptsLegacyJournalTargetOnce(t *testing.T) {
+	repo, _, _, id, c := prepareForkTaskCandidate(t, "legacy-merge")
+	c.gateOK = func(_, _, _ string) bool {
+		git(t, repo, "checkout", "-qb", "elsewhere")
+		return true
+	}
+	if landed, err := mergeOneForTest(t, c, repo, "gate-img", id.Name, false); landed || err == nil {
+		t.Fatalf("preparing journal = %v, %v", landed, err)
+	}
+	intent, ok, err := readLandIntent(repo, id)
+	if err != nil || !ok || intent.Phase != landApproved {
+		t.Fatalf("approved journal = %s, %v, %v", intent.Phase, ok, err)
+	}
+	intent.ParentRef = "" // the previous version only recorded the commit
+	if err := writeLandIntent(repo, intent); err != nil {
+		t.Fatal(err)
+	}
+	c.gateOK = func(_, _, _ string) bool { t.Fatal("repeated the approved gate"); return false }
+	git(t, repo, "checkout", "-q", "main")
+	lock := filepath.Join(repo, ".git", "index.lock")
+	writeTaskFile(t, lock, "")
+	if landed, err := mergeOneForTest(t, c, repo, "gate-img", id.Name, false); landed || err == nil {
+		t.Fatalf("index locked = %v, %v", landed, err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	bound, ok, err := readLandIntent(repo, id)
+	if err != nil || !ok || bound.ParentRef != "refs/heads/main" || bound.Phase != landApproved {
+		t.Fatalf("upgraded journal = %s, %s, %v, %v", bound.ParentRef, bound.Phase, ok, err)
+	}
+	if landed, err := mergeOneForTest(t, c, repo, "gate-img", id.Name, false); !landed || err != nil {
+		t.Fatalf("retrying approved work = %v, %v", landed, err)
 	}
 }

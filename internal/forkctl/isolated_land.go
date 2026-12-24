@@ -486,6 +486,11 @@ func (c *Control) mergeIsolatedLocked(repo string, plan gatePlan, name string, i
 			candidate.cleanup()
 		}
 	}()
+	if plan.parentRef != "" {
+		if err := matchMergeParentRef(candidate.parent.Target, plan.parentRef); err != nil {
+			return mergeOutcome{}, err
+		}
+	}
 	if skipEmpty && candidate.sourceHead == candidate.upstream {
 		summary, err := tasks.ReadForkTaskStateSummary(repo, identity)
 		if err != nil {

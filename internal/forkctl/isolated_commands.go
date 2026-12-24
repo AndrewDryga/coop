@@ -111,10 +111,22 @@ func (c *Control) forkMergeIsolatedCommand(repo, name string, identity forkspace
 }
 
 func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes bool, gate selectGate) (int, error) {
+	ref, err := mergeParentRef(repo)
+	if err != nil {
+		return 1, err
+	}
+	batchGate := func() (gatePlan, error) {
+		plan, err := gate()
+		plan.parentRef = ref
+		return plan, err
+	}
 	if err := ui.DestroyGate("Merge and delete forks that land", yes); err != nil {
 		return ui.DeclineExit(err), ForkCancelled(err, "coop fork merge", "No fork was merged or deleted.")
 	}
 	for _, name := range names {
+		if err := checkMergeParentRef(repo, ref); err != nil {
+			return 1, err
+		}
 		if forkspace.NeedsStop(repo, name) {
 			ui.Note("Kept fork %s — stop its active worker or finish cleanup first.", name)
 			continue
@@ -124,7 +136,7 @@ func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes
 			return 1, err
 		}
 		if isolated {
-			if code, err := c.forkMergeIsolatedCommand(repo, name, identity, force, true, true, gate); code != 0 || err != nil {
+			if code, err := c.forkMergeIsolatedCommand(repo, name, identity, force, true, true, batchGate); code != 0 || err != nil {
 				return code, err
 			}
 		} else {
@@ -136,7 +148,7 @@ func (c *Control) forkMergeIsolatedBatch(repo string, names []string, force, yes
 				ui.Note("Skipped %s — no new commits or pending landing.", name)
 				continue
 			}
-			if code, err := c.mergeSelected(repo, name, false, force, true, gate); code != 0 || err != nil {
+			if code, err := c.mergeSelected(repo, name, false, force, true, batchGate); code != 0 || err != nil {
 				return code, err
 			}
 		}

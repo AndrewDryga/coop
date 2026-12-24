@@ -404,8 +404,9 @@ func (c *Control) MergeChecks(repo string) ([]MergeCheck, error) {
 // reporting. A change to the parent during preparation or confirmation
 // belongs to the next invocation, even if the new gate has no checks.
 type gatePlan struct {
-	image  string
-	checks []gateCheck
+	image     string
+	checks    []gateCheck
+	parentRef string // ordinary merge destination, selected before confirmation
 }
 
 func (c *Control) mergeGate(repo string) (gatePlan, error) {
@@ -831,6 +832,12 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 		result.approval = approval
 		return result, nil
 	}
+	if plan.parentRef == "" {
+		plan.parentRef, err = mergeParentRef(repo)
+		if err != nil {
+			return mergeOutcome{}, err
+		}
+	}
 	if hasGeneration {
 		if intent, ok, err := readLandIntent(repo, identity); err != nil {
 			return mergeOutcome{}, err
@@ -853,7 +860,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return mergeOutcome{skipped: true}, nil
 		}
 	}
-	if err := checkParentOperation(repo, false); err != nil {
+	if err := checkParentOperation(repo, plan.parentRef, false); err != nil {
 		return mergeOutcome{}, err
 	}
 	warns, scanErr := PolicyScan(repo, ref)
@@ -875,8 +882,8 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	// Say which branch we're landing onto — merge rebases onto your *current* branch,
 	// so this is your chance to notice you're on the wrong one. Said only once a rebase does start,
 	// not above a refusal that never rebases.
-	target := forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "HEAD")
-	if target == "" || target == "HEAD" {
+	target := strings.TrimPrefix(plan.parentRef, "refs/heads/")
+	if target == "HEAD" {
 		target = "the current commit (detached HEAD)"
 	}
 	if hasGeneration {
@@ -918,7 +925,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 				return mergeOutcome{}, err
 			}
 			intent := landIntent{
-				Version: landIntentVersion, Candidate: candidate,
+				Version: landIntentVersion, Candidate: candidate, ParentRef: plan.parentRef,
 				ParentBefore: forkspace.GitOut(repo, "rev-parse", "HEAD"), Phase: landPreparing, CreatedAt: time.Now().UTC(),
 			}
 			if err := writeLandIntent(repo, intent); err != nil {
@@ -929,11 +936,16 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return finishLand(landed, finished.RebasedHead, err)
 		}
 	}
+	parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	c.noteRebasing(target)
 	// Rebase the fork onto the parent's HEAD inside the fork's OWN clone — an isolated candidate.
 	// The parent tree is NOT touched here, so a red gate below has nothing to roll back.
-	if err := c.rebaseForkOntoParent(repo, ws, name, nil); err != nil {
+	if err := c.rebaseForkOntoParent(repo, ws, name, parentHead, nil); err != nil {
 		return mergeOutcome{}, err
+	}
+	landedHead, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return mergeOutcome{}, fmt.Errorf("inspect candidate before land: %w", err)
 	}
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
 	// policy. A red gate leaves the parent exactly as it was: no reset --hard of a shared tree.
@@ -948,14 +960,8 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	} else {
 		c.noteUncommittedGate(repo, nil) // no checks, though the last commit may configure some
 	}
-	// Advance the parent by a fast-forward-ONLY merge — an atomic compare-and-swap: it refuses if a
-	// concurrent commit moved the parent since the rebase, so a divergence lands nothing (re-run to
-	// rebase onto the new HEAD) instead of being erased by a rollback.
-	landedHead, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return mergeOutcome{}, fmt.Errorf("inspect candidate before land: %w", err)
-	}
-	if err := c.FastForwardParent(repo, ws, name); err != nil {
+	update := ForkUpdate{ParentRef: plan.parentRef, ParentHead: parentHead, CheckedHead: landedHead}
+	if err := c.FastForwardParent(repo, ws, name, update); err != nil {
 		return mergeOutcome{}, err
 	}
 	// The parent has the fork's work, so a fork kept after the merge has changed nothing yet.
@@ -1004,7 +1010,7 @@ func noReviewedWorkError(repo, name string, identity forkspace.Identity) error {
 // A fork landing a reviewed candidate passes it: its copies of commits the branch has rewritten
 // (tasks.ForkOwnBase) are then left out of the rebase itself, so none of them can land, whatever
 // git's own matching of changes would have skipped or kept.
-func (c *Control) rebaseForkOntoParent(repo, ws, name string, candidate *tasks.ForkCandidate) error {
+func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *tasks.ForkCandidate) error {
 	// A rebase that FAILS is aborted below, but a coop killed mid-rebase (a host crash, a SIGKILL)
 	// leaves git's state dir behind, and every later merge then dies on the leftover state instead of
 	// recovering it. Clear it first — under the same ownership rule as every other destructive path.
@@ -1016,8 +1022,7 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name string, candidate *tasks.F
 	if err := requireTrackedClean(ws, name); err != nil {
 		return err
 	}
-	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
-	if head == "" {
+	if !forkspace.ValidObjectID(head) {
 		// A parent with no commits yet → `git rebase ""` fails with a cryptic "invalid upstream";
 		// give a clear cause instead.
 		return fmt.Errorf("%s: the parent repo has no commits yet — make an initial commit before landing a fork", name)
@@ -1185,9 +1190,37 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 	return nil
 }
 
+// A switch between branches at the same commit leaves the object ID
+// unchanged. Keep the full ref, or HEAD for a detached checkout.
+func mergeParentRef(repo string) (string, error) {
+	out, err := forkspace.GitOutput(repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	ref := strings.TrimSuffix(out, "\n")
+	if err != nil || ref != "HEAD" && !strings.HasPrefix(ref, "refs/heads/") {
+		return "", errors.Join(errors.New("could not identify the parent branch"), err)
+	}
+	return ref, nil
+}
+
+func checkMergeParentRef(repo, expected string) error {
+	current, err := mergeParentRef(repo)
+	if err != nil {
+		return err
+	}
+	return matchMergeParentRef(current, expected)
+}
+
+func matchMergeParentRef(current, expected string) error {
+	if current != expected {
+		return ui.CommandFailed("The parent branch changed",
+			"The merge was prepared for "+ui.SafeInline(strings.TrimPrefix(expected, "refs/heads/"))+".",
+			[2]string{"", "Return to that checkout and retry the merge."})
+	}
+	return nil
+}
+
 // The private Git view used for a fast-forward may omit the parent's
 // paused operation. Check the actual worktree, including after the gate.
-func checkParentOperation(repo string, journaled bool) error {
+func checkParentOperation(repo, ref string, journaled bool) error {
 	err := forkspace.CheckGitPublication(repo)
 	if err != nil {
 		if refusal := parentRefusal(err, journaled); refusal != nil {
@@ -1195,14 +1228,18 @@ func checkParentOperation(repo string, journaled bool) error {
 		}
 		return fmt.Errorf("check git status and wait for Git to finish before merging again: %w", err)
 	}
-	return nil
+	return checkMergeParentRef(repo, ref)
 }
 
-// FastForwardParent fetches the rebased candidate back into the parent and advances the parent
-// branch by a fast-forward-ONLY merge. --ff-only IS the compare-and-swap: it succeeds only while the
-// parent is still the commit the fork was rebased onto, so a concurrent commit during the gate makes
-// it refuse — nothing lands, the divergence is preserved — instead of a reset --hard erasing it.
-func (c *Control) FastForwardParent(repo, ws, name string) error {
+// ForkUpdate identifies the parent used for rebase and the candidate sent to checks.
+type ForkUpdate struct {
+	ParentRef, ParentHead, CheckedHead string
+}
+
+// FastForwardParent checks the parent and fetched commit under ref authority.
+// External Git clients do not take that lock. Git also refuses divergence
+// during the final merge, but --ff-only alone would accept an earlier parent.
+func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) error {
 	if err := gitFetchInto(repo, ws, name); err != nil {
 		return fmt.Errorf("%s: git fetch: %w", name, err)
 	}
@@ -1215,15 +1252,21 @@ func (c *Control) FastForwardParent(repo, ws, name string) error {
 		return fmt.Errorf("%s: acquire ref authority for %s: %w", name, repo, lockErr)
 	}
 	defer release()
-	// The fast-forward refuses to overwrite an untracked file too, but its failure would read as a
-	// moved parent; name the files instead, so the person knows what to move.
-	if collisions := untrackedCollisions(repo, "review/"+name); len(collisions) > 0 {
+	checked := update.CheckedHead
+	if !forkspace.ValidObjectID(checked) || forkspace.GitOut(repo, "rev-parse", "--verify", "refs/heads/review/"+name) != checked {
+		return fmt.Errorf("%s: the fork changed during its checks. Review it and retry the merge", name)
+	}
+	// Name untracked collisions separately from a changed parent.
+	if collisions := untrackedCollisions(repo, checked); len(collisions) > 0 {
 		return fmt.Errorf("%s: the fork adds %s, which %s already has as untracked files — nothing landed; move or delete them, then merge again", name, fileList(collisions), repo)
 	}
-	if err := checkParentOperation(repo, false); err != nil {
+	if !forkspace.ValidObjectID(update.ParentHead) || forkspace.GitOut(repo, "rev-parse", "HEAD") != update.ParentHead {
+		return fmt.Errorf("%s: the parent changed during the merge — nothing landed. Retry to rebase onto the new HEAD", name)
+	}
+	if err := checkParentOperation(repo, update.ParentRef, false); err != nil {
 		return err
 	}
-	if err := forkspace.GitRun(repo, "merge", "--ff-only", "review/"+name); err != nil {
+	if err := forkspace.GitRun(repo, "merge", "--ff-only", checked); err != nil {
 		return fmt.Errorf("%s: the parent advanced during the merge — nothing landed; re-run to rebase onto the new HEAD", name)
 	}
 	return nil
@@ -1343,9 +1386,18 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 	if !yes && !ui.CanAsk() {
 		return 2, mergeNeedsConfirmation()
 	}
+	parentRef, err := mergeParentRef(repo)
+	if err != nil {
+		return 1, err
+	}
 	plan, err := gate()
 	if err != nil {
 		return -1, err
+	}
+	if plan.parentRef == "" {
+		plan.parentRef = parentRef
+	} else if err := matchMergeParentRef(parentRef, plan.parentRef); err != nil {
+		return 1, err
 	}
 	if all {
 		return c.forkMergeAll(repo, names, plan, force, yes)
@@ -1369,7 +1421,7 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 	ahead := forkspace.GitOut(repo, "rev-list", "--count", forkLogRange(repo, ref))
 	ins, del := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", forkDiffRange(repo, ref)))
 	aheadN, _ := strconv.Atoi(ahead)
-	ui.Note("Merge fork %s into %s", name, gitBranch(repo))
+	ui.Note("Merge fork %s into %s", name, strings.TrimPrefix(plan.parentRef, "refs/heads/"))
 	ui.Note("  %s · +%d −%d", ui.Count(aheadN, "commit"), ins, del)
 	if s := c.host.costLine(ws); s != "" {
 		ui.Note("  Reported cost: %s", s)
@@ -1480,7 +1532,14 @@ func (c *Control) forkMergeAll(repo string, names []string, plan gatePlan, force
 			eligible = append(eligible, n)
 		}
 	}
-	ui.Note("Process %s for merge into %s", ui.Count(len(eligible), "fork"), gitBranch(repo))
+	if plan.parentRef == "" {
+		ref, err := mergeParentRef(repo)
+		if err != nil {
+			return 1, err
+		}
+		plan.parentRef = ref
+	}
+	ui.Note("Process %s for merge into %s", ui.Count(len(eligible), "fork"), strings.TrimPrefix(plan.parentRef, "refs/heads/"))
 	for _, n := range eligible {
 		ui.Note("  %s", n)
 	}

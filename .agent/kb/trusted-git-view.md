@@ -495,9 +495,16 @@ An ordinary fork checks before starting work and again under ref authority
 after its gate. A reviewed task that pauses there keeps its approved journal
 for retry. When the branch already contains the commit, recovery can finish
 bookkeeping without another fast-forward.
-This read takes no lock and cannot reserve the checkout against a later edit.
+An ordinary merge pins its full branch ref (or detached HEAD) for the
+command, including mixed batches. Each fork uses its own parent commit
+and the commit sent to its checks. Both fast-forwards verify the fetched
+ref and pass the exact object ID to Git. An older pending task journal
+without a branch adopts the selected destination on its first retry.
+These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24. A merge keeps the chosen branch across checks and verifies the fetched commit. An earlier commit on the same branch no longer passes by ancestry alone.
 
 - 2026-12-24. Signing and both ordinary fork fast-forwards wait for a paused parent operation even with an unchanged branch and index.
 
