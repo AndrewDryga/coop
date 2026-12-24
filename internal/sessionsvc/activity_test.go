@@ -805,3 +805,142 @@ func TestSessionActivityRedactsRunbookValuesBeforeTruncation(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityMasksStructuredRunbookTextBeforePreviews(t *testing.T) {
+	store, sess := newActivityTestStore(t)
+	activity := newSessionActivity(store, sess, "turn-redact", sess.Workspace)
+	send := func(kind, text string) {
+		t.Helper()
+		frame, err := json.Marshal(map[string]any{"update": map[string]any{
+			"sessionUpdate": kind, "content": map[string]string{"type": "text", "text": text},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := string(frame)
+		if kind == "agent_message_chunk" {
+			activity.observePublicMessage(frame, func(json.RawMessage) bool { return true })
+		} else {
+			activity.observe(frame)
+		}
+		if string(frame) != original {
+			t.Fatal("changed provider frame")
+		}
+	}
+	send("agent_message_chunk", `deploy {"input_`)
+	send("agent_message_chunk", `values":{"code":"orchard"}} ready`)
+	prefix := `deploy {"input_`
+	send("agent_thought_chunk", strings.Repeat(" ", sessionActivityThoughtBytes-len(prefix))+prefix)
+	send("agent_thought_chunk", `values":["orchard"]} ready`)
+	plan, err := json.Marshal([]map[string]string{{"status": "pending", "content": `deploy {"input_values":"orchard` + strings.Repeat("z", sessionActivityPlanBytes) + `"} ready`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity.observePlan(plan)
+	activity.close(context.Background())
+	events, err := store.ListEvents(context.Background(), sess.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[session.EventType]bool{}
+	for _, event := range events {
+		switch event.Type {
+		case session.EventModelThought, session.EventModelProgress, session.EventModelPlan:
+			data := string(event.Payload)
+			if strings.Contains(data, "orchard") || !strings.Contains(data, "deploy") || !strings.Contains(data, "[REDACTED]") || !strings.Contains(data, "ready") {
+				t.Errorf("unsafe or clipped %s", event.Type)
+			}
+			seen[event.Type] = true
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("missing events: %v", seen)
+	}
+}
+
+func TestActivityElidesOversizedStructuredThoughtUntilNextAction(t *testing.T) {
+	store, sess := newActivityTestStore(t)
+	activity := newSessionActivity(store, sess, "turn-bound", sess.Workspace)
+	for _, text := range []string{`{"input_values":"`, strings.Repeat("z", sessionActivityProgressBytes), `orchard"}`} {
+		content, err := json.Marshal(map[string]string{"type": "text", "text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		activity.observeThought(content)
+	}
+	activity.observePlan(json.RawMessage(`[{"content":"Check deployment"}]`))
+	activity.observeThought(json.RawMessage(`{"type":"text","text":"Ready"}`))
+	activity.close(context.Background())
+	events := activityEvents(t, store, sess.ID)
+	if len(events) != 3 || events[0].Type != session.EventActivityElided || events[1].Type != session.EventModelPlan || events[2].Type != session.EventModelThought || activityPayload(t, events[2])["text"] != "Ready" {
+		t.Fatalf("unexpected activity: %v", eventTypes(events))
+	}
+}
+
+func TestActivityPreservesLongMarkdownThought(t *testing.T) {
+	store, sess := newActivityTestStore(t)
+	activity := newSessionActivity(store, sess, "turn-utf8", sess.Workspace)
+	chunks := []string{"Read [notes](notes.md). ", strings.Repeat("表", 1811), strings.Repeat("✍", 1411), " Verified the release."}
+	for _, text := range chunks {
+		raw, err := json.Marshal(map[string]string{"type": "text", "text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		activity.observeThought(raw)
+	}
+	activity.close(context.Background())
+	var got strings.Builder
+	for _, event := range activityEvents(t, store, sess.ID) {
+		text, ok := activityPayload(t, event)["text"].(string)
+		if event.Type != session.EventModelThought || !ok || len(text) > sessionActivityThoughtBytes {
+			t.Fatalf("unexpected event %s (%d bytes)", event.Type, len(text))
+		}
+		got.WriteString(text)
+	}
+	if got.String() != strings.Join(chunks, "") {
+		t.Fatal("summary changed across UTF-8 boundaries")
+	}
+}
+
+func TestActivityRetainsOversizedPlainThoughtPreview(t *testing.T) {
+	store, sess := newActivityTestStore(t)
+	activity := newSessionActivity(store, sess, "turn-plain", sess.Workspace)
+	content, err := json.Marshal(map[string]string{"type": "text", "text": strings.Repeat("表", sessionActivityProgressBytes)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	activity.observeThought(content)
+	activity.close(context.Background())
+	events := activityEvents(t, store, sess.ID)
+	if len(events) != 1 || events[0].Type != session.EventModelThought {
+		t.Fatal("missing preview")
+	}
+	want := strings.Repeat("表", sessionActivityThoughtBytes/len("表")) + "…"
+	if activityPayload(t, events[0])["text"] != want {
+		t.Fatal("incorrect preview")
+	}
+}
+
+func TestActivityKeepsWorkerRedactionInputsTogether(t *testing.T) {
+	for _, what := range []string{"checkout", "token"} {
+		t.Run(what, func(t *testing.T) {
+			store, sess := newActivityTestStore(t)
+			activity := newSessionActivity(store, sess, "turn-worker", sess.Workspace)
+			value := sess.Workspace + "/src/file"
+			if what == "token" {
+				value = "ghp_" + strings.Repeat("aB7C", 9)
+			}
+			text := strings.Repeat("x", sessionActivityThoughtBytes-6) + " " + value
+			raw, err := json.Marshal(map[string]string{"type": "text", "text": text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			activity.observeThought(raw)
+			activity.close(context.Background())
+			events := activityEvents(t, store, sess.ID)
+			if len(events) != 1 || events[0].Type != session.EventModelThought || activityPayload(t, events[0])["text"] != text {
+				t.Fatal("worker cannot inspect full field")
+			}
+		})
+	}
+}

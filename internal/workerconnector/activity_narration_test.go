@@ -363,3 +363,32 @@ func TestPublicActivityRedactsPermissionTitlesOnReplay(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicActivityMasksStructuredModelTextOnReplay(t *testing.T) {
+	for _, kind := range []string{"model.progress", "model.thought", "model.plan"} {
+		for _, msg := range []string{`deploy {"input_values":{"code":"orchard"}} ready`, `deploy {"input_values":{"code":"orchard`} {
+			body := map[string]any{"text": msg}
+			if kind == "model.plan" {
+				body = map[string]any{"entries": []map[string]string{{"content": msg, "status": "pending"}, {"content": "Verify deployment", "status": "pending"}}}
+			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, err := json.Marshal([]workerproto.SessionEvent{{Type: kind, Payload: raw}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := publicEventPage(req)
+			if err != nil || strings.Contains(string(page), "orchard") || !strings.Contains(string(page), kind) {
+				t.Errorf("unsafe %s page: %v", kind, err)
+			}
+			if strings.HasSuffix(msg, "ready") && !strings.Contains(string(page), "ready") {
+				t.Errorf("lost public %s suffix", kind)
+			}
+			if kind == "model.plan" && !strings.Contains(string(page), "Verify deployment") {
+				t.Error("lost public plan entry")
+			}
+		}
+	}
+}

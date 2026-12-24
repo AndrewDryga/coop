@@ -119,6 +119,7 @@ type sessionActivity struct {
 	pending          []session.AppendEventRequest
 	tools            map[string]*sessionActivityTool
 	thought          []byte
+	thoughtOverflow  bool
 	progress         []byte
 	progressOverflow bool
 	budget           int
@@ -467,8 +468,27 @@ func (a *sessionActivity) observeThought(content json.RawMessage) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.flushProgressLocked()
+	// A JSON key or value can straddle the usual summary boundary.
+	// Keep possible objects together until the action they precede.
+	if a.thoughtOverflow {
+		return
+	}
+	if len(a.thought)+len(text) > sessionActivityProgressBytes {
+		if !bytes.ContainsAny(a.thought, "{[") && !strings.ContainsAny(text, "{[") {
+			// Keep the original preview for a large, plain provider frame.
+			a.thought = append(a.thought, boundedActivityText(text, sessionActivityThoughtBytes)...)
+			a.enqueueLocked(session.EventModelThought, map[string]any{
+				"text": boundedActivityText(strings.TrimSpace(string(a.thought)), sessionActivityThoughtBytes),
+			})
+			a.thought = nil
+			return
+		}
+		a.thoughtOverflow = true
+		a.thought = nil
+		return
+	}
 	a.thought = append(a.thought, text...)
-	if len(a.thought) >= sessionActivityThoughtBytes {
+	if len(a.thought) >= sessionActivityThoughtBytes && !bytes.ContainsAny(a.thought, "{[") {
 		a.flushThoughtLocked()
 	}
 }
@@ -490,14 +510,14 @@ func (a *sessionActivity) observePlan(entries json.RawMessage) {
 	}
 	steps := make([]map[string]string, 0, len(parsed))
 	for _, entry := range parsed {
-		content := boundedActivityText(entry.Content, sessionActivityPlanBytes)
+		content := boundedActivityText(secretscan.RedactToolText(entry.Content), sessionActivityPlanBytes)
 		if content == "" {
 			continue
 		}
 		steps = append(steps, map[string]string{
 			"content":  content,
-			"status":   boundedActivityText(entry.Status, 32),
-			"priority": boundedActivityText(entry.Priority, 32),
+			"status":   boundedActivityText(secretscan.RedactToolText(entry.Status), 32),
+			"priority": boundedActivityText(secretscan.RedactToolText(entry.Priority), 32),
 		})
 	}
 	if len(steps) == 0 {
@@ -664,14 +684,35 @@ func encodeActivityPayload(payload any) ([]byte, error) {
 
 func (a *sessionActivity) flushThoughtLocked() {
 	a.flushProgressLocked()
-	text := strings.TrimSpace(string(a.thought))
-	a.thought = nil
-	if text == "" {
+	if a.thoughtOverflow {
+		a.thoughtOverflow = false
+		a.enqueueLocked(session.EventActivityElided, map[string]any{
+			"dropped": 1, "reason": "thought exceeded the complete-message limit",
+		})
 		return
 	}
-	a.enqueueLocked(session.EventModelThought, map[string]any{
-		"text": boundedActivityText(text, sessionActivityThoughtBytes),
-	})
+	text := secretscan.RedactToolText(strings.TrimSpace(string(a.thought)))
+	a.thought = nil
+	// Split only after masking. A Markdown link can also keep the buffer
+	// open, and clipping the combined message would lose ordinary prose.
+	text = strings.ReplaceAll(text, "\x00", "�")
+	// The worker removes host paths and withholds credential matches per
+	// event. Never put half of one in a different event from the rest.
+	if len(text) > sessionActivityThoughtBytes {
+		root := strings.TrimRight(a.checkoutRoot, "/")
+		if (root != "" && strings.Contains(text, root)) || len(secretscan.ScanSecrets(text)) > 0 {
+			a.enqueueLocked(session.EventModelThought, map[string]any{"text": text})
+			return
+		}
+	}
+	for len(text) > 0 {
+		end := min(len(text), sessionActivityThoughtBytes)
+		for end < len(text) && !utf8.RuneStart(text[end]) {
+			end--
+		}
+		a.enqueueLocked(session.EventModelThought, map[string]any{"text": text[:end]})
+		text = text[end:]
+	}
 }
 
 // Explicit provider commentary is public progress. Final/unknown/private phases
@@ -710,9 +751,9 @@ func (a *sessionActivity) observePublicMessage(raw json.RawMessage, public func(
 }
 
 func (a *sessionActivity) flushProgressLocked() {
-	text := strings.ToValidUTF8(string(a.progress), "�")
+	text := secretscan.RedactToolText(strings.ToValidUTF8(string(a.progress), "�"))
 	a.progress = nil
-	if a.progressOverflow {
+	if a.progressOverflow || len(text) > sessionActivityProgressBytes {
 		a.progressOverflow = false
 		a.enqueueLocked(session.EventActivityElided, map[string]any{
 			"dropped": 1, "reason": "public progress exceeded the complete-message limit",

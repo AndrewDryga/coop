@@ -2194,12 +2194,13 @@ that turn&#39;s activity events:</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Tool events replace each structured <code>input_values</code> field with <code>&#34;[REDACTED]&#34;</code> before
-saving previews. This includes JSON objects and arrays in tool titles, arguments and
-text results, even when a log label or other text surrounds the JSON.
-For deeply nested or oversized JSON strings, the event may omit the whole string.
-The worker applies the same rule when forwarding older tool and permission events. It
-withholds a partial preview if a value cannot be safely removed. The tool still receives
+<p>Session activity replaces structured <code>input_values</code> fields with <code>&#34;[REDACTED]&#34;</code> before
+saving previews. This covers JSON in tool titles, arguments, results, plans, progress
+and thought summaries, even when other text surrounds the JSON. A message can span
+several chunks. When the app cannot safely separate a private value from the rest of
+the message, it can omit the whole string. The worker repeats this check before
+forwarding older activity and permission events and withholds unsafe partial previews.
+The tool still receives
 its original arguments. Treat free text as sensitive if a tool repeats an input there.</p>
 <p>When the provider reports it, <code>terminal_exit</code> contains the command&#39;s numeric <code>exit_code</code>, its
 termination <code>signal</code> or both. These fields are separate from the output, so truncating an output

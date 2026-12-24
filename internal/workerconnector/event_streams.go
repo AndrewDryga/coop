@@ -310,7 +310,8 @@ func terminalSessionEvent(kind string) bool {
 // context is independently validated and never carries the checkout root.
 func publicActivityPayload(kind string, raw json.RawMessage) (json.RawMessage, bool) {
 	// Replayed events can predate redaction in the session store.
-	if kind == "tool.started" || kind == "tool.completed" || kind == "permission.decided" {
+	switch kind {
+	case "tool.started", "tool.completed", "permission.decided", "model.plan", "model.progress", "model.thought":
 		raw = secretscan.RedactToolInputs(raw)
 	}
 	var value map[string]any

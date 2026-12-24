@@ -220,6 +220,8 @@ The traps the code does not make obvious:
 
 ## Changelog
 
+- 2026-12-24. Redact structured inputs after assembling progress and thought chunks and before clipping plan entries. Repeat on legacy model event replay. An isolated suffix from an already split legacy value has no field name to identify it.
+
 - 2026-12-24. Session activity also masks structured runbook inputs after joining terminal deltas, including a value cut off by the output limit.
 - 2026-12-24 — Apply the [[acp-trace-redaction]] input filter to quoted JSON. Withhold private previews even if the string ends during an escape.
 - 2026-12-23 — Tool activity masks structured `input_values` before storing a preview. The connector repeats that projection for older events and the ACP trace masks the same fields in its private copy. This does not recognize values repeated in free text. Keep the trace private.
