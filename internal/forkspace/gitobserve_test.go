@@ -303,3 +303,54 @@ func TestReviewBaseTracksIntentBeforeFirstCommit(t *testing.T) {
 		t.Fatal("missed the change from intent to a staged empty file")
 	}
 }
+
+func TestReviewBaseFollowsOperationInOneWorktree(t *testing.T) {
+	repo, run := viewTestRepo(t)
+	work := filepath.Join(t.TempDir(), "work")
+	run("worktree", "add", "--detach", work, "HEAD")
+	dir, _, err := gitDirsOf(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(repo string) string {
+		t.Helper()
+		got, err := ObserveReviewBase(t.Context(), repo, []string{"tracked.txt"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	main, base := read(repo), read(work)
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge/git-rebase-todo", "rebase-apply/next", "sequencer/todo", "BISECT_START"} {
+		t.Run(name, func(t *testing.T) {
+			file := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(filepath.Join(dir, strings.Split(name, "/")[0]))
+			last := base
+			for _, data := range []string{"one", "two"} {
+				if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+				got := read(work)
+				if got == last || got != read(work) || main != read(repo) {
+					t.Fatal("approval did not follow just the active worktree")
+				}
+				last = got
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("missing", file); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ObserveReviewBase(t.Context(), work, []string{"tracked.txt"}, nil, false); err == nil {
+				t.Fatal("accepted linked operation state")
+			}
+		})
+	}
+	if read(work) != base {
+		t.Fatal("ending the operation changed the base")
+	}
+}

@@ -252,6 +252,10 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 	if err := copyObservationIndex(ctx, view); err != nil {
 		return "", err
 	}
+	operation, err := reviewOperation(view.gitDir)
+	if err != nil {
+		return "", err
+	}
 	sum := sha256.New()
 	enc := json.NewEncoder(sum)
 	for _, dir := range []string{view.gitDir, view.commonDir} {
@@ -306,6 +310,11 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 	// A commit on this branch need only invalidate the review when it
 	// changes a reviewed path. HEAD itself still binds the branch name.
 	_ = enc.Encode(len(tip) > 0)
+	// MERGE_HEAD names the incoming commit. The same merge restarted
+	// against a new parent can otherwise reuse the original review.
+	if operation != nil {
+		_ = enc.Encode([]any{"operation", operation, tip})
+	}
 	// Our commands ignore replacements. A host tool can see different
 	// contents under an unchanged object ID. Bind logical replacements
 	// only, so packing refs and creating unrelated tags stay invisible.
@@ -348,8 +357,75 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 			_ = enc.Encode(hash.Sum(nil))
 		}
 	}
+	after, err := reviewOperation(view.gitDir)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(operation, after) {
+		return "", errors.New("the Git operation changed during review")
+	}
 	if _, err := root.Lstat(filepath.Join(rel, "index.lock")); !errors.Is(err, os.ErrNotExist) {
 		return "", errors.New("the Git index is busy")
 	}
 	return hex.EncodeToString(sum.Sum(nil)), ctx.Err()
+}
+
+// A host-file approval can be part of resolving a conflict. Keep that
+// possible, but require a fresh decision if the operation state changes.
+// Only the current worktree owns these files. No instruction text is shown,
+// interpreted, or passed to Git.
+func reviewOperation(dir string) ([]byte, error) {
+	root, err := safefile.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	sum := sha256.New()
+	enc := json.NewEncoder(sum)
+	active := false
+	record := func(folder *os.File, name string) error {
+		data, err := safefile.ReadRegular(folder, name, gitRebaseTodoLimit)
+		if err != nil {
+			return err
+		}
+		digest := sha256.Sum256(data)
+		return enc.Encode([]any{name, digest})
+	}
+	for _, name := range slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START"}) {
+		_, err := safefile.LstatMode(root, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		active = true
+		var files []string
+		switch name {
+		case "sequencer":
+			files = []string{"head", "abort-safety", "todo", "opts"}
+		case "rebase-merge", "rebase-apply":
+			files = []string{"head-name", "onto", "orig-head", "stopped-sha", "git-rebase-todo", "msgnum", "next", "last", "applying", "original-commit"}
+		default:
+			if err := record(root, name); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		sub, err := safefile.OpenDir(root, name)
+		if err != nil {
+			return nil, err
+		}
+		defer sub.Close()
+		_ = enc.Encode(name)
+		for _, file := range files {
+			if err := record(sub, file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
+	}
+	if !active {
+		return nil, nil
+	}
+	return sum.Sum(nil), nil
 }

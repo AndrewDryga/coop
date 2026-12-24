@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // gitNamedIn reads what the host's Git settings name in repo, from a census as a launch does and
@@ -1074,5 +1075,92 @@ func TestLinkedHookReviewPastSampleLinks(t *testing.T) {
 	review := hostFileReview(t, repo)
 	if result, err := review.Publish(t.Context()); err != nil || !slices.Equal(result.Published, []string{target}) {
 		t.Fatalf("publish linked hook: %+v, %v, %+v", result, err, review.Changes)
+	}
+}
+
+func TestHostFileApprovalFollowsPausedMerge(t *testing.T) {
+	for _, phase := range []string{"preview", "renamed"} {
+		t.Run(phase, func(t *testing.T) {
+			pinHome(t)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			repo, git := gitSettingsProject(t)
+			git("switch", "-qc", "topic")
+			putHostFile(t, repo, "outside", "topic\n", 0644)
+			git("add", "outside")
+			git("commit", "-qm", "unrelated change")
+			git("switch", "-q", "main")
+			box := gitProposals(t, repo)
+			putHostFile(t, box.Source(), ".mcp.json", reviewedServer, 0644)
+			box.close()
+			r := hostFileReview(t, repo)
+			if len(r.Applicable()) != 1 {
+				t.Fatal(r.Changes)
+			}
+			pause := func() { git("merge", "--no-commit", "--no-ff", "topic") }
+			if phase == "preview" {
+				pause()
+			} else {
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "renamed" {
+						pause()
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+			}
+			if _, err := r.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("old review reached a different Git operation: %v", err)
+			}
+			hostFilePublishStep = nil
+			if _, err := os.Lstat(filepath.Join(repo, ".mcp.json")); !os.IsNotExist(err) {
+				t.Fatalf("published while the checkout changed: %v", err)
+			}
+			current := hostFileReview(t, repo)
+			if len(current.Applicable()) != 1 || current.Digest() == r.Digest() {
+				t.Fatal("cannot review during merge")
+			}
+			if phase == "preview" {
+				// Same incoming commit and branch, with a newer parent.
+				git("merge", "--abort")
+				git("commit", "-qm", "new parent", "--allow-empty")
+				pause()
+				if _, err := current.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+					t.Fatalf("stale merge approval: %v", err)
+				}
+				git("merge", "--abort")
+				putHostFile(t, repo, "outside", "main\n", 0644)
+				git("add", "outside")
+				git("commit", "-qm", "conflict")
+				if _, err := gitrepo.RunPrinted(t, repo, "git merge --no-commit topic"); err == nil {
+					t.Fatal("wanted a conflict")
+				}
+				current = hostFileReview(t, repo)
+			}
+			stages := func() string {
+				t.Helper()
+				out, err := forkspace.ObserveStaged(t.Context(), repo, false, "outside")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			before := stages()
+			if phase == "preview" && (!strings.Contains(before, " 2\toutside") || !strings.Contains(before, " 3\toutside")) {
+				t.Fatalf("missing conflict stages: %q", before)
+			}
+			if len(current.Applicable()) != 1 {
+				t.Fatal(current.Changes)
+			}
+			if _, err := current.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if stages() != before {
+				t.Fatal("changed unrelated merge stages")
+			}
+			git("merge", "--abort")
+			if hostFileBody(t, filepath.Join(repo, ".mcp.json")) != reviewedServer {
+				t.Fatal("lost approved settings")
+			}
+		})
 	}
 }

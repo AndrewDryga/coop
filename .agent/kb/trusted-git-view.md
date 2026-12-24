@@ -494,6 +494,12 @@ This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
 
+- 2026-12-24 — A project startup approval follows the current worktree's merge, rebase,
+  cherry-pick, revert, sequencer and bisect markers. Only during an operation does it bind
+  the exact parent commit too. A fresh decision can resolve a conflict. No Git operation
+  file is changed by the review. These checks bind state, so repeating an identical
+  operation with identical inputs may reproduce the same digest.
+
 - 2026-12-24 — Keep transient snapshots under the reserved view root and parse local Git,
   submodule and hook configuration from stdin. A shared temporary folder receives no copies.
 - 2026-12-24 — Bind replacement refs to a pending review. Reject special files in the
