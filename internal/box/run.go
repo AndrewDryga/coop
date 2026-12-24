@@ -1537,14 +1537,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		daemonMemory = admission.docker.Info().MemTotal
 		scratchBytes = gateTmpfsBytes(cfg.Memory, daemonMemory)
 	}
-	if dockerGate != nil && filesystemBinding == nil {
-		// Unfiltered runs only know the chosen daemon and the lifetime
-		// of their context after filesystem admission.
-		capacity := rt.Capacity
-		if admission != nil && admission.docker != nil {
-			capacity = admission.docker.Capacity
-		}
-		dockerGate.planScratch(nativeCtx, scratchBytes, capacity)
+	if dockerGate != nil && filesystemBinding == nil && admission != nil && admission.docker != nil {
+		dockerGate.planScratch(nativeCtx, scratchBytes, admission.docker.Capacity)
 	}
 	var fallback *mountAdmission
 	secretCount, mountProtected := 0, false
@@ -3192,7 +3186,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		// bound client. Size both mounts and the relay for that daemon.
 		machine := owner.docker.Capacity(nativeCtx)
 		daemonMemory = machine.Memory
-		cfg = spec.bindNativeLimits(nativeCtx, cfg, p.Box, dockerGate, machine)
+		cfg = spec.bindDockerLimits(nativeCtx, cfg, p.Box, dockerGate, machine)
 		spec.nativeNamespace = owner.ref.ID
 		// The broker owns the box's network, so the ports were published on it, not by appendPublish,
 		// and it joins the uses: networks.
@@ -3229,7 +3223,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.ExtraArgs = append(spec.ExtraArgs, "--entrypoint", spec.Cmd[0])
 		spec.Cmd = spec.Cmd[1:]
 	}
-	noticeProjectLimits(cfg, p.Box, spec)
 	limits := boxLimits(cfg, rt, daemonMemory)
 	args := assembleArgs(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, networkName, envFile, limits...)
 	optionEnd := len(args) - len(spec.Cmd) - 1
@@ -3303,10 +3296,20 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	} else if spec.native == nil {
 		// A native box starts on its owner's bound daemon, recorded above; this one starts through
 		// the runtime CLI, on whichever daemon the current Docker context selects by now.
-		if err := recordDaemonAtStart(spec.Ctx, rt, artifacts.runDir); err != nil {
+		machine, err := recordDaemonAtStart(spec.Ctx, rt, artifacts.runDir)
+		if err != nil {
 			return finish(-1, err)
 		}
+		if rt.IsDocker() {
+			before := appendGateTmpfs(limits, spec.gateTmpfs)
+			cfg = spec.bindDockerLimits(nativeCtx, cfg, p.Box, dockerGate, machine)
+			after := appendGateTmpfs(boxLimits(cfg, rt, machine.Memory), spec.gateTmpfs)
+			if err := replaceDockerLimits(finalOptions, before, after); err != nil {
+				return finish(-1, err)
+			}
+		}
 	}
+	noticeProjectLimits(cfg, p.Box, spec)
 	// The launch boundary: everything above is host work, everything below is the provider's.
 	// A caller that clocks the provider starts counting HERE, never from Run's entry — an early
 	// return above launched nothing, so it signals nothing.
@@ -5076,16 +5079,13 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	if spec.ControllerJob && spec.Preset != nil && spec.SessionOutputRoot != "" {
 		args = append(args, "-e", "COOP_PRESET_REPORT_ROOT="+filepath.Join(workdir, ".coop-output"))
 	}
-	args = append(args, limits...) // resource/privilege caps (docker; nil elsewhere)
+	args = appendGateTmpfs(append(args, limits...), spec.gateTmpfs)
 	args = append(args, RenderMounts(mounts, decoy, decoyDir)...)
 	if spec.gateSlotFile != "" {
 		args = append(args, "-v", spec.gateSlotFile+":"+GateSlotPath+":ro")
 	}
 	if spec.hostFilesDir != "" {
 		args = append(args, "--mount", networkMount("bind", spec.hostFilesDir, HostFilesPath, false))
-	}
-	if spec.gateTmpfs != "" {
-		args = append(args, "--tmpfs", spec.gateTmpfs)
 	}
 	if spec.gitSettingsDir != "" && spec.gitLauncherFile != "" {
 		args = append(args, gitSettingsArgs(spec.gitSettingsDir, spec.gitLauncherFile, workdir)...)

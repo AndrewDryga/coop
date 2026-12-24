@@ -686,7 +686,7 @@ func TestRunRecordsTheDaemonItsBoxStartsOn(t *testing.T) {
 				// one at the box's start answers per case, and the box reports its run folder's record.
 				shim := filepath.Join(t.TempDir(), "docker")
 				script := "#!/bin/sh\ncase \"$1\" in\n" +
-					"info) [ \"$2 $3\" = '--format {{.ID}}' ] || exit 0\n" +
+					"info) case \"$2 $3\" in '--format {{.ID}}'|'--format {{.ID}} {{.NCPU}} {{.MemTotal}}') ;; *) exit 0 ;; esac\n" +
 					"\tif [ -e " + strconv.Quote(probed) + " ]; then " + tc.atStart + "; else : > " + strconv.Quote(probed) + "; echo daemon-a; fi ;;\n" +
 					"run) for f in " + strconv.Quote(filepath.Join(cfg.ConfigDir, "runfiles")) + "/coop-run-*/" + runDaemonFile + "; do\n" +
 					"\tif [ ! -e \"$f\" ]; then echo no record; elif [ -s \"$f\" ]; then cat \"$f\"; else echo named none; fi\n" +
@@ -784,5 +784,51 @@ func TestReapRunfilesRescuesInterruptedPersonalEdits(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "personal-recovery-"+leaf, "draft", "work")); err != nil || string(data) != "draft" {
 		t.Fatalf("lost personal copy %q: %v", data, err)
+	}
+}
+
+// A plain Docker run with mount protection has neither a bound kernel
+// controller nor a native namespace owner to size its private mounts.
+func TestMountLaunchUsesDaemonCapacity(t *testing.T) {
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "docker")
+	args := filepath.Join(dir, "options")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	script := `#!/bin/sh
+cd ` + strconv.Quote(dir) + ` || exit 1
+case "$1" in
+  info)
+    if test -e probed; then
+      machine='small 1 1073741824'
+    else
+      machine='large 12 17179869184'
+      touch probed
+    fi
+    case "$3" in
+      '{{.ID}} {{.NCPU}} {{.MemTotal}}') echo "$machine" ;;
+      '{{.ID}}') echo "${machine%% *}" ;;
+    esac ;;
+  run)
+    cat ` + strconv.Quote(filepath.Join(cfg.ConfigDir, "runfiles")) + `/coop-run-*/` + runDaemonFile + ` > recorded || exit 1
+    echo "$*" > options ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(shim, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	spec := RunSpec{Image: "i", Repo: t.TempDir(), Workdir: "/workspace", Cmd: []string{"true"}, Batch: true, Quiet: true}
+	if code, err := Run(cfg, runtime.Runtime{Name: shim}, spec); code != 0 || err != nil {
+		t.Fatalf("mount box exit %d, %v", code, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "recorded")); err != nil || string(got) != "small\n" {
+		t.Fatalf("daemon at launch = %q, %v", got, err)
+	}
+	got, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "--shm-size 804257792 ") || !strings.Contains(string(got), "--tmpfs "+gateTmpfsOption(1<<20)+" ") {
+		t.Fatal("mount box did not use the 1 GiB daemon's memory")
 	}
 }

@@ -436,9 +436,9 @@ func holdWhilePresent(root, trace, name, event string) error {
 }
 
 // daemonIDProbe is a box launch's daemon probe, which also asks which daemon answered
-// (runtime.DaemonID): the run records it for the daily temp sweep.
+// for the daily temp sweep. The final probe also asks for the size of the machine.
 func daemonIDProbe(args []string) bool {
-	return len(args) == 3 && args[0] == "info" && args[1] == "--format" && args[2] == "{{.ID}}"
+	return len(args) == 3 && args[0] == "info" && args[1] == "--format" && (args[2] == "{{.ID}}" || args[2] == "{{.ID}} {{.NCPU}} {{.MemTotal}}")
 }
 
 func parseRuntimeForProvider(root, image string, args []string, provider string, providerHomes ...string) (runtimeCommand, error) {

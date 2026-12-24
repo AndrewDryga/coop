@@ -324,6 +324,7 @@ func TestParseRuntimeSupportsOnlyExplicitLifecycleProbes(t *testing.T) {
 		{[]string{"--version"}, "version"},
 		{[]string{"info"}, "info"},
 		{[]string{"info", "--format", "{{.ID}}"}, "daemon-id"},
+		{[]string{"info", "--format", "{{.ID}} {{.NCPU}} {{.MemTotal}}"}, "daemon-id"},
 		{[]string{"image", "inspect", "fixture-image"}, "inspect"},
 		{[]string{"ps", "-q", "-a", "--filter", "label=coop=box"}, "ps"},
 		// The box survey's one listing: every container carrying the coop label, whatever its kind.

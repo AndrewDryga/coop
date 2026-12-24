@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-20
+updated: 2026-12-24
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -289,13 +289,13 @@ Traps:
   it never is there.
 - The scripted fixture must accept the survey's bare `label=coop` filter (`parsePS`: a key with no
   value matches the label's presence) or the sweep silently fails in every E2E.
-- A launch's daemon probe is `info --format {{.ID}}` (`DaemonID`), not bare `info`, and a box that
-  starts through the CLI makes it twice, at setup and just before the start, so a direct box run is
-  four runtime invocations in the scripted E2Es. The scripted fixture accepts exactly that form
-  (`daemonIDProbe`), holds host setup on it and prints an ID. An answer without an ID falls back to
-  bare `info` (a CLI may print a blank one for a daemon it cannot reach), so a fixture that printed
-  none would add a call per probe. Every other caller keeps `EnsureDaemon`'s bare `info`: test
-  fakes answer `info --format` with a platform.
+- A direct launch asks Docker for `{{.ID}}` during setup and
+  `{{.ID}} {{.NCPU}} {{.MemTotal}}` just before the start. `LaunchMachine`
+  uses the latter to size both temporary memory mounts and the gate lease
+  on the same daemon the run records. A bound client uses its own inventory.
+  `daemonIDProbe` in the scripted fixture accepts both formats. It prints an
+  ID even when it supplies no capacity. An empty ID makes the launcher call
+  bare `info` to distinguish a stopped daemon, adding an invocation.
 - A fork's boxes are scoped to the FORK's workspace, not the parent repo, so `coop fork <name>` from
   the parent never sweeps them; the fork's own loop start does, and `coop fork stop` still owns the
   exact-owner reap.
@@ -315,6 +315,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+
+- 2026-12-24 — Read capacity with the final CLI daemon ID after setup. Direct process counts stay unchanged.
 - 2026-12-20 — dropped the `coop-broker-` temp prefix: the broker folder lives in the run's folder
   (task 2026-12-20-legacy-box-leftovers-that-strand-no-data).
 - 2026-12-20 — `legacyLabelsAreLocal` renamed `hostlessRecordsAreLocal`: current filtered runs still

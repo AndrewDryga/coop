@@ -201,18 +201,15 @@ func recordRunDaemon(runDir, daemon string) error {
 // The one race left, a switch between this probe and the start, is the same whether the record
 // changed or not; dropping a changed record instead would keep a killed run's credentials forever.
 // A probe that names no daemon records none, so the folder is kept.
-func recordDaemonAtStart(ctx context.Context, rt runtime.Runtime, runDir string) error {
-	if runDir == "" {
-		return nil
-	}
+func recordDaemonAtStart(ctx context.Context, rt runtime.Runtime, runDir string) (runtime.Machine, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	daemon, err := rt.DaemonID(ctx)
+	machine, err := rt.LaunchMachine(ctx)
 	if err != nil {
-		daemon = ""
+		machine = runtime.Machine{}
 	}
-	return recordRunDaemon(runDir, daemon)
+	return machine, recordRunDaemon(runDir, machine.ID)
 }
 
 // runJudge holds what a pass knows when it judges a run folder: the daemon it pinned and listed

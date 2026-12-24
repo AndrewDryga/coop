@@ -82,8 +82,14 @@ scratch. A request larger than the entire machine gets the worker's three-quarte
 request including exactly the installed amount stays unchanged, as does a host override. If inventory is unavailable, keep the original
 limits. `sessionsvc` separately reserves worker capacity against its aggregate budget.
 Neither the inventory nor the reservation measures free space under `/tmp`.
+For a direct Docker CLI launch with mount protection, size both memory mounts
+and the lease from the final daemon probe. The Docker context can change while
+services start. Only the generated resource values can change at this point.
+A bound native or kernel client uses its own inventory instead.
 
 ## Changelog
+
+- 2026-12-24 — Refit direct Docker boxes at the final daemon probe. Fill both temporary memory mounts while a sibling writes.
 
 - 2026-12-24 — Use the existing worker CPU budget for impossible project requests. A one-core machine keeps a quarter core available outside this box.
 

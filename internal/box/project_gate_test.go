@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -407,14 +408,14 @@ func TestNativeScratchUsesNamespaceOwner(t *testing.T) {
 		})
 		s := RunSpec{gateTmpfs: gateTmpfs(tc.memory)}
 		m := coopruntime.Machine{ID: "owner", Memory: tc.vm}
-		s.bindNativeLimits(ctx, &config.Config{Memory: tc.memory}, project.Box{}, g, m)
+		s.bindDockerLimits(ctx, &config.Config{Memory: tc.memory}, project.Box{}, g, m)
 		if s.gateTmpfs != gateTmpfsOption(tc.size) || g.scratchBytes != tc.size || g.machine() != m {
 			t.Fatalf("mount %s and lease %d on %+v differ from plan", s.gateTmpfs, g.scratchBytes, g.machine())
 		}
 		requestGate(t, ctx, g, tc.want).stop()
 	}
 	var noHelper RunSpec
-	noHelper.bindNativeLimits(ctx, &config.Config{}, project.Box{}, nil, coopruntime.Machine{Memory: 1 << 30})
+	noHelper.bindDockerLimits(ctx, &config.Config{}, project.Box{}, nil, coopruntime.Machine{Memory: 1 << 30})
 	if noHelper.gateTmpfs != "" {
 		t.Fatal("added an unrequested mount")
 	}
@@ -423,7 +424,7 @@ func TestNativeScratchUsesNamespaceOwner(t *testing.T) {
 func TestNativeLimitsFitTheOwnerBeforeMounts(t *testing.T) {
 	s := RunSpec{Quiet: true, gateTmpfs: gateTmpfs("16g")}
 	asked := &config.Config{Memory: "16g", CPUs: "8"}
-	cfg := s.bindNativeLimits(t.Context(), asked, project.Box{Memory: "16g", CPUs: "8"}, nil, coopruntime.Machine{Memory: 4 << 30, CPUs: 2})
+	cfg := s.bindDockerLimits(t.Context(), asked, project.Box{Memory: "16g", CPUs: "8"}, nil, coopruntime.Machine{Memory: 4 << 30, CPUs: 2})
 	if cfg.Memory != "3221225472" || cfg.CPUs != "1.5" || s.gateTmpfs != gateTmpfsOption(768<<20) ||
 		sharedMemoryBytes(cfg.Memory, 4<<30) != 768<<20 || asked.Memory != "16g" {
 		t.Fatalf("bound limits: %s %s %s", cfg.Memory, cfg.CPUs, s.gateTmpfs)
@@ -435,28 +436,56 @@ func TestNativeLimitsRestoreTheRequestWhenOwnerHasRoom(t *testing.T) {
 	s := RunSpec{Quiet: true, gateTmpfs: gateTmpfs("8g")}
 	b := project.Box{Memory: "8g", CPUs: "4"}
 	g := newProjectGate(t.TempDir())
-	first := s.bindNativeLimits(ctx, &config.Config{Memory: b.Memory, CPUs: b.CPUs}, b, g,
+	first := s.bindDockerLimits(ctx, &config.Config{Memory: b.Memory, CPUs: b.CPUs}, b, g,
 		coopruntime.Machine{ID: "initial", Memory: 4 << 30, CPUs: 2})
 	if first.Memory != "3221225472" || first.CPUs != "1.5" {
 		t.Fatal("first machine did not reduce both limits")
 	}
 	owner := coopruntime.Machine{ID: "owner", Memory: 12 << 30, CPUs: 8}
 	for _, partial := range []coopruntime.Machine{{CPUs: owner.CPUs}, {Memory: owner.Memory}} {
-		cfg := s.bindNativeLimits(ctx, first, b, g, partial)
+		cfg := s.bindDockerLimits(ctx, first, b, g, partial)
 		if partial.Memory == 0 && (cfg.Memory != first.Memory || cfg.CPUs != b.CPUs) ||
 			partial.CPUs == 0 && (cfg.CPUs != first.CPUs || cfg.Memory != b.Memory) {
 			t.Fatalf("partial machine %+v: %s, %s", partial, cfg.Memory, cfg.CPUs)
 		}
 	}
-	final := s.bindNativeLimits(ctx, first, b, g, owner)
+	final := s.bindDockerLimits(ctx, first, b, g, owner)
 	if final.Memory != b.Memory || final.CPUs != b.CPUs || s.gateTmpfs != gateTmpfsOption(2<<30) ||
 		sharedMemoryBytes(final.Memory, owner.Memory) != 2<<30 || g.scratchBytes != 2<<30 || g.machine() != owner {
 		t.Fatalf("bound limits %s %s, mount %s, lease %d on %+v", final.Memory, final.CPUs, s.gateTmpfs, g.scratchBytes, g.machine())
 	}
 	requestGate(t, ctx, g, 'G').stop()
 	first.SetRuntimeLimits("1", "2g", "20")
-	limited := s.bindNativeLimits(ctx, first, b, g, owner)
+	limited := s.bindDockerLimits(ctx, first, b, g, owner)
 	if limited.Memory != "2g" || limited.CPUs != "1" || g.scratchBytes != gateTmpfsBytes("2g", owner.Memory) {
 		t.Fatal("owner replaced a controller grant")
+	}
+}
+
+func TestReplaceDockerLimits(t *testing.T) {
+	cfg := &config.Config{NoNewPrivileges: true, Pids: "128"}
+	rt := coopruntime.Runtime{Name: "docker"}
+	optionsFor := func(total int64) []string {
+		return appendGateTmpfs(boxLimits(cfg, rt, total), gateTmpfsOption(gateTmpfsBytes("", total)))
+	}
+	before, after := optionsFor(12<<30), optionsFor(1<<30)
+	options := append([]string{"--init", "-e", "TERM"}, before...)
+	options = append(options, "--shm-size", "256m")
+	if err := replaceDockerLimits(options, before, after); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(options[3:len(options)-2], after) || !slices.Equal(options[len(options)-2:], []string{"--shm-size", "256m"}) {
+		t.Fatalf("unexpected refit %q", options)
+	}
+	for i, value := range map[int]string{0: "--other", 1: "other", len(after) - 1: "/other:rw,size=1m"} {
+		bad := slices.Clone(after)
+		bad[i] = value
+		opts := slices.Clone(before)
+		if err := replaceDockerLimits(opts, before, bad); err == nil || !slices.Equal(opts, before) {
+			t.Fatalf("accepted or partly applied change %d", i)
+		}
+	}
+	if err := replaceDockerLimits(options, before, after); err == nil {
+		t.Fatal("replaced unexpected limits")
 	}
 }

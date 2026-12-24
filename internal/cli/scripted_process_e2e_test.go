@@ -331,7 +331,7 @@ func assertDirectRuntimeInvocations(t *testing.T, trace []*processTrace, shape t
 	}
 	// Named again just before the box starts: the CLI starts it on whichever daemon the current
 	// Docker context selects by then.
-	wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}}"})
+	wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}} {{.NCPU}} {{.MemTotal}}"})
 	run := len(wantPrefix)
 	if len(got) != run+1+len(wantSuffix) || !reflect.DeepEqual(got[:run], wantPrefix) || len(got[run]) == 0 || got[run][0] != "run" ||
 		!reflect.DeepEqual(got[run+1:], wantSuffix) {

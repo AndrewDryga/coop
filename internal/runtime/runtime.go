@@ -230,27 +230,56 @@ func DaemonSelection() string {
 // an endpoint cannot. It is "" for a runtime with no daemon to probe (Apple's container), or for a
 // daemon that is up and gives no ID.
 func (r Runtime) DaemonID(ctx context.Context) (string, error) {
+	m, err := r.daemonInfo(ctx, false)
+	return m.ID, err
+}
+
+// LaunchMachine asks for the selected daemon's capacity in the same
+// probe that identifies it for cleanup. A bound Docker client's own
+// inventory takes precedence over this CLI observation.
+func (r Runtime) LaunchMachine(ctx context.Context) (Machine, error) {
+	return r.daemonInfo(ctx, true)
+}
+
+func (r Runtime) daemonInfo(ctx context.Context, capacity bool) (Machine, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return Machine{}, err
 	}
 	if r.kind() != runtimeDocker {
-		return "", nil
+		return Machine{}, nil
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, daemonProbeTimeout)
 	defer cancel()
-	out, err := contextCommand(probeCtx, r.Name, "info", "--format", "{{.ID}}").Output()
+	format := "{{.ID}}"
+	if capacity {
+		format += " {{.NCPU}} {{.MemTotal}}"
+	}
+	out, err := contextCommand(probeCtx, r.Name, "info", "--format", format).Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return Machine{}, ctx.Err()
 		}
-		return "", daemonDown()
+		return Machine{}, daemonDown()
 	}
-	if id := strings.TrimSpace(string(out)); dockerToken(id, 128) {
-		return id, ctx.Err()
+	id := strings.TrimSpace(string(out))
+	if capacity {
+		if fields := strings.Split(id, " "); len(fields) == 3 && dockerToken(fields[0], 128) {
+			m := Machine{ID: fields[0]}
+			if n, err := strconv.ParseUint(fields[1], 10, 31); err == nil {
+				m.CPUs = int(n)
+			}
+			if n, err := strconv.ParseUint(fields[2], 10, 63); err == nil {
+				m.Memory = int64(n)
+			}
+			return m, ctx.Err()
+		}
+	}
+	if dockerToken(id, 128) {
+		return Machine{ID: id}, ctx.Err()
 	}
 	// A CLI may format the info of a daemon it cannot reach as a blank line and exit 0, so without an
 	// ID the plain probe decides whether the daemon is up.
-	return "", r.EnsureDaemonContext(ctx)
+	return Machine{}, r.EnsureDaemonContext(ctx)
 }
 
 // IsDocker reports whether this runtime is Docker's own CLI, named or given as a path such as

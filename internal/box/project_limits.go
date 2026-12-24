@@ -3,7 +3,9 @@ package box
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -67,9 +69,9 @@ func noticeProjectLimits(cfg *config.Config, b project.Box, spec RunSpec) {
 	}
 }
 
-// The native broker can bind a different Docker daemon after the
-// project policy was applied. Reuse its inventory without a new probe.
-func (s *RunSpec) bindNativeLimits(ctx context.Context, cfg *config.Config, b project.Box, gate *projectGate, machine runtime.Machine) *config.Config {
+// The native owner or final CLI probe can select a different daemon
+// after project policy was applied. Reuse that inventory for the lease.
+func (s *RunSpec) bindDockerLimits(ctx context.Context, cfg *config.Config, b project.Box, gate *projectGate, machine runtime.Machine) *config.Config {
 	capacity := func(context.Context) runtime.Machine { return machine }
 	cfg = fitProjectLimits(cfg, b, *s, capacity)
 	if s.gateTmpfs != "" {
@@ -99,4 +101,46 @@ func verifyControllerServiceLimits(ctx context.Context, value runtime.DockerCont
 		return errors.New("controller service has no memory limit")
 	}
 	return value.CheckLimits([]string{"--memory", cfg.Memory, "--pids-limit", cfg.Pids})
+}
+
+func appendGateTmpfs(args []string, option string) []string {
+	if option != "" {
+		return append(args, "--tmpfs", option)
+	}
+	return args
+}
+
+// The CLI chooses its Docker context after the launch locks and mount
+// checks. Refit only the generated resource values in place. They precede
+// operator arguments, which may legitimately override them.
+func replaceDockerLimits(options, before, after []string) error {
+	if slices.Equal(before, after) {
+		return nil
+	}
+	bad := errors.New("cannot match the launcher's Docker limits")
+	if len(before) == 0 || len(before) != len(after) || len(before)%2 != 0 {
+		return bad
+	}
+	start := slices.Index(options, before[0])
+	if start < 0 || len(options)-start < len(before) || !slices.Equal(options[start:start+len(before)], before) {
+		return bad
+	}
+	for i := 0; i < len(before); i += 2 {
+		if before[i] != after[i] {
+			return bad
+		}
+		switch before[i] {
+		case "--memory", "--cpus", "--shm-size":
+		case "--tmpfs":
+			if !strings.HasPrefix(after[i+1], GateTmpPath+":"+gateTmpfsOptions+",size=") {
+				return bad
+			}
+		default:
+			if before[i+1] != after[i+1] {
+				return bad
+			}
+		}
+	}
+	copy(options[start:], after)
+	return nil
 }

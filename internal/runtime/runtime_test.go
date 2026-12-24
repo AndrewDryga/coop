@@ -1290,3 +1290,30 @@ func TestDetectLeavesTimeForAppleWhileDockerStarts(t *testing.T) {
 		t.Fatalf("override: %v, %v", rt, err)
 	}
 }
+
+func TestLaunchMachine(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want Machine
+	}{
+		{"small 1 1073741824", Machine{ID: "small", CPUs: 1, Memory: 1 << 30}},
+		{"partial x 1073741824", Machine{ID: "partial", Memory: 1 << 30}},
+		{"partial 12 -1", Machine{ID: "partial", CPUs: 12}},
+		{"huge 18446744073709551615 18446744073709551615", Machine{ID: "huge"}},
+		{"id-only", Machine{ID: "id-only"}},
+		{"no value", Machine{}},
+		{"", Machine{}},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			docker := filepath.Join(t.TempDir(), "docker")
+			script := "#!/bin/sh\ncase \"$*\" in\n'info --format {{.ID}} {{.NCPU}} {{.MemTotal}}') echo '" + tc.line + "' ;;\ninfo) exit 0 ;;\n*) exit 99 ;;\nesac\n"
+			if err := os.WriteFile(docker, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			got, err := (Runtime{Name: docker}).LaunchMachine(t.Context())
+			if err != nil || got != tc.want {
+				t.Fatalf("launch probe = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
