@@ -306,6 +306,19 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 	// A commit on this branch need only invalidate the review when it
 	// changes a reviewed path. HEAD itself still binds the branch name.
 	_ = enc.Encode(len(tip) > 0)
+	// Our commands ignore replacements. A host tool can see different
+	// contents under an unchanged object ID. Bind logical replacements
+	// only, so packing refs and creating unrelated tags stay invisible.
+	replacements := sha256.New()
+	list := TrustedGitCommand(ctx, repo, env, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/replace/")
+	list.Stdout = replacements
+	if err := list.Run(); err != nil {
+		return "", err
+	}
+	empty := sha256.Sum256(nil)
+	if digest := replacements.Sum(nil); !bytes.Equal(digest, empty[:]) {
+		_ = enc.Encode([]any{"replacements", digest})
+	}
 	prefix := ":(literal)"
 	if fold {
 		prefix = ":(literal,icase)"

@@ -285,6 +285,7 @@ lines in a row are text the box may have written, so only that line is a command
 
 | Row | Listed when |
 | --- | --- |
+| `refs/replace/` | A new or changed replacement can make Git on your computer read different content for the same object ID. co:op ignores replacements in its own Git commands. |
 | a tag or another ref | It existed at the start and is gone or points elsewhere. |
 | a branch | It is gone, or its earlier tip is no longer in its history, as after an amend or a reset. New commits on a branch are not listed. |
 | `HEAD` | It was detached at the start and its commit is no longer in the history of what is checked out. |
@@ -294,7 +295,7 @@ lines in a row are text the box may have written, so only that line is a command
 | `.git/modules/<name>` | A Git folder is new there. |
 | `rebase`, `am`, `merge`, `cherry-pick`, `revert` | The operation is unfinished and was not there at the start, or its state changed. A rebase whose list holds `exec` lines says how many `git rebase --continue` would run, shows the first and has `git rebase --abort` under it. |
 
-A ref that is new is not listed. Remote-tracking refs that only moved forward, as a fetch moves
+Other new refs are omitted. Remote-tracking refs that only moved forward, as a fetch moves
 them, are a count in a list that has other ref rows, and no list by themselves. After 20 rows of a
 kind the rest are a count. The owner of the change can be the box, another session or you: the
 list says what changed in that time, and not who changed it.
@@ -557,7 +558,8 @@ panel under "Files that run on this computer", with their own two buttons. This 
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.
 
-If you switch branches, change sparse checkout or stage a different version of a reviewed
+If you switch branches, change sparse checkout, add or change a Git replacement,
+or stage a different version of a reviewed
 file or a program it names, check the updated review before applying it. This includes
 staging an empty file you previously marked with `git add -N`. Unrelated edits,
 staging and commits on the same branch can continue. If Git is updating the index, let

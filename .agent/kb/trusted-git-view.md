@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -476,6 +476,11 @@ case names the same file, so a delete of `Main` removes `main` (`same_file_name`
 pair). `finish` carries HEAD back only when the real HEAD did not move, so a caller that needs
 the switch to have happened reads HEAD afterwards.
 
+The view ignores replacements when it reads objects. A host program can still use them.
+`ObserveReviewBase` binds the sorted logical replacement names, IDs and symbolic
+targets in the same snapshot. Packing refs and adding unrelated tags keep the review
+valid. Omitting an empty set keeps existing approvals valid in an ordinary repository.
+
 ### Publication during a Git operation
 
 `CheckGitPublication` inspects the worktree's own Git directory. A clean
@@ -486,6 +491,9 @@ Setup checks again after signing and before applying its staged delta.
 This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
+- 2026-12-24 — Bind replacement refs to a pending review. Reject special files in the
+  existing store walk, including linked worktree logs. Git versions differ on whether
+  a named pipe under refs is skipped or blocks the read.
 
 - 2026-12-23 — Keep session index export private and distinguish intent-to-add in approvals.
 

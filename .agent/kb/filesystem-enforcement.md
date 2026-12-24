@@ -219,8 +219,8 @@ get wrong:
   differs after it ended (internal/forkspace/gitfacts.go): `box.Run` beside `prepareGitSettings`
   with the same condition, the loop around each work attempt (`RunSpec.GitChangesByCaller`, set
   only on work-mode boxes, keeps `box.Run` from printing a second list; review, rebase and
-  preflight boxes print their own). Facts that are easy to get wrong: **a FIFO at
-  `.git/refs/heads/x` or `.git/logs/refs/stash` holds `for-each-ref` and `log -g` forever**, so
+  preflight boxes print their own). Facts that are easy to get wrong: the trusted view rejects special files in
+  refs and logs. If a file changes during the read, Git can still wait for a writer, so
   every Git call of a capture or a comparison shares one 3 s context (`gitFactsLimit`) and a
   stopped comparison prints nothing, since a killed command answers like one that found nothing;
   the command is printed on its own line and `·` and Unicode spaces are escaped in box-written
@@ -230,7 +230,8 @@ get wrong:
   exits 0 with no output for a log that is a folder); refs are read with one
   `for-each-ref` through the trusted view, and `%(HEAD)` marks the checked-out branch, so no
   `symbolic-ref` call is needed; a symbolic ref (`origin/HEAD`) is compared by the ref it names,
-  or every fetch would list it; `refs/stash` is compared by its reflog entries, because a new
+  or every fetch would list it. Replacements also report new names and changes to the resolved
+  object ID because a host tool can interpret the same commit differently. `refs/stash` is compared by its reflog entries, because a new
   stash moves it; the restore command quotes a ref name a shell would read (`refs/tags/$(id)` is
   a valid name); files in `.git` are read through `os.Root` with `O_NONBLOCK` and a size limit,
   since the box can make any of them a link or a FIFO; the index is listed for gitlinks only when
@@ -1195,6 +1196,7 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-24 — Report new Git replacements and reject special files before reading refs or logs.
 - 2026-12-24 — Reserve both Git object source lists, including existing module stores in linked worktrees.
 - 2026-12-24 — Retain a map of interrupted file publications, recheck the group and preserve outside deletions.
 - 2026-12-23 — Allow visible linked configs and retain Git settings on uncertain cancellation.

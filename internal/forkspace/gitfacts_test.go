@@ -372,8 +372,8 @@ func TestGitChangeRowKeepsBoxTextInItsField(t *testing.T) {
 	}
 }
 
-// A box can put a FIFO where Git reads a ref or the stash's log, and Git waits on it for good.
-// The capture and the comparison give up at their limit with no report.
+// Git versions differ on whether to ignore special refs or wait for a writer.
+// Refuse these stores before starting Git so the comparison never reports partial facts.
 func TestGitFactsDoNotWaitOnAFIFO(t *testing.T) {
 	limit := gitFactsLimit
 	gitFactsLimit = time.Second
@@ -415,7 +415,7 @@ func TestGitFactsDoNotWaitOnAFIFO(t *testing.T) {
 				}
 			})
 			within(t, "the capture", func() {
-				if again, err := CaptureGitFacts(repo); again != nil || err == nil {
+				if again, err := CaptureGitFacts(repo); again != nil || err == nil || !strings.Contains(err.Error(), "special file") {
 					t.Errorf("CaptureGitFacts = %v, %v, want no facts and an error", again, err)
 				}
 			})
@@ -463,5 +463,71 @@ func TestGitModuleFactsStopAtAFullFolder(t *testing.T) {
 	defer git.Close()
 	if found := gitModuleFacts(git); found != nil {
 		t.Errorf("gitModuleFacts = %d folders, want nil for a list that may be cut short", len(found))
+	}
+}
+
+func TestGitFactsReplacementRefsAndReview(t *testing.T) {
+	repo := factsRepo(t)
+	read := func() string {
+		t.Helper()
+		digest, err := ObserveReviewBase(t.Context(), repo, []string{"one"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	a := factsID(t, repo, "HEAD:one")
+	b := factsID(t, repo, "HEAD:two")
+	name := "refs/replace/" + a
+	original := read()
+	f := factsCapture(t, repo)
+	gitIn(t, repo, "branch", "other")
+	gitIn(t, repo, "tag", "v2")
+	if original != read() || len(f.Changes()) != 0 {
+		t.Fatal("new tags or branches invalidated review")
+	}
+	gitIn(t, repo, "replace", a, b)
+	added := read()
+	if added == original {
+		t.Error("new replacement left the approval valid")
+	}
+	if rows := f.Changes(); len(rows) != 1 || rows[0].Name != name || rows[0].Fix != "" || !strings.Contains(rows[0].What, shortID(b)) {
+		t.Errorf("new replacement: %+v", rows)
+	}
+	f = factsCapture(t, repo)
+	gitIn(t, repo, "pack-refs", "--all")
+	if got := read(); got != added || len(f.Changes()) != 0 {
+		t.Error("packing changed the review")
+	}
+	factsCommit(t, repo, "third")
+	if read() != added {
+		t.Error("unrelated commit invalidated review")
+	}
+	out, err := ObserveGit(t.Context(), repo, "cat-file", "blob", a)
+	if err != nil || string(out) != "one" {
+		t.Fatalf("trusted view: %q %v", out, err)
+	}
+	c := factsID(t, repo, "HEAD:third")
+	gitIn(t, repo, "replace", "-f", a, c)
+	if read() == added || len(f.Changes()) != 1 {
+		t.Error("missed a retargeted replacement")
+	}
+	f = factsCapture(t, repo)
+	gitIn(t, repo, "replace", "-d", a)
+	if read() != original || len(f.Changes()) != 1 {
+		t.Error("missed a removed replacement")
+	}
+	// A symbolic ref can point to the same object through a different ref.
+	gitIn(t, repo, "symbolic-ref", name, "refs/heads/topic")
+	symbolic := read()
+	gitIn(t, repo, "symbolic-ref", name, "refs/heads/other")
+	if symbolic == read() {
+		t.Error("missed a changed symbolic destination")
+	}
+	f = factsCapture(t, repo)
+	prior := read()
+	gitIn(t, repo, "update-ref", "refs/heads/other", "HEAD")
+	if rows := f.Changes(); prior == read() || len(rows) != 1 || rows[0].Name != name || rows[0].Fix != "" {
+		t.Errorf("symbolic replacement changed target: %+v", rows)
 	}
 }

@@ -144,8 +144,8 @@ func CaptureGitFacts(repo string) (*GitFacts, error) {
 
 // Changes lists what differs from the capture now: refs that are gone or moved, stash entries that
 // were dropped, submodule pointer files that changed, Git folders that are new under .git/modules,
-// and an unfinished operation that is new or changed. A ref that is new is not listed, and neither
-// is a branch that only moved forward. Nil facts, a repository Git can no longer read
+// and an unfinished operation that is new or changed. New refs other than replacements are omitted, as
+// are branches that only moved forward. Nil facts, a repository Git can no longer read
 // and an unchanged one all give no rows.
 func (f *GitFacts) Changes() []GitChange {
 	if f == nil {
@@ -177,6 +177,13 @@ func (f *GitFacts) refChanges() []GitChange {
 	for name := range f.refs {
 		names = append(names, name)
 	}
+	// New branches and tags are ordinary work. A replacement changes
+	// how Git on the host interprets an object that already exists.
+	for name := range now {
+		if _, seen := f.refs[name]; !seen && strings.HasPrefix(name, "refs/replace/") {
+			names = append(names, name)
+		}
+	}
 	sort.Strings(names)
 	type lost struct {
 		change GitChange
@@ -188,10 +195,12 @@ func (f *GitFacts) refChanges() []GitChange {
 	forwarded, rewritten, unchecked := 0, 0, 0
 	checks := gitAncestorChecks
 	for _, name := range names {
-		was := f.refs[name]
+		was, existed := f.refs[name]
 		is, kept := now[name]
 		restore := "git update-ref " + shellWord(name) + " " + was.id
 		switch {
+		case !existed:
+			changed = append(changed, lost{GitChange{Name: name, What: "new replacement " + shortID(is.id)}, ""})
 		case name == "refs/stash":
 			// A new stash moves it and loses nothing: the entries are compared below.
 		case strings.HasPrefix(name, "refs/remotes/"):
@@ -213,6 +222,9 @@ func (f *GitFacts) refChanges() []GitChange {
 			}
 		case was.symref != "":
 			if is.symref == was.symref {
+				if strings.HasPrefix(name, "refs/replace/") && is.id != was.id {
+					changed = append(changed, lost{GitChange{Name: name, What: "replacement changed from " + shortID(was.id) + " to " + shortID(is.id), Detail: "via " + is.symref}, ""})
+				}
 				break
 			}
 			change := GitChange{Name: name, What: "link changed", Detail: "was: " + was.symref}

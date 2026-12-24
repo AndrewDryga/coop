@@ -647,7 +647,7 @@ func checkStoreLinks(gitDir, commonDir string) error {
 		trees = append(trees, filepath.Join(commonDir, tree))
 	}
 	if gitDir != commonDir {
-		trees = append(trees, filepath.Join(gitDir, "refs"))
+		trees = append(trees, filepath.Join(gitDir, "refs"), filepath.Join(gitDir, "logs"))
 	}
 	for _, root := range trees {
 		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -659,6 +659,10 @@ func checkStoreLinks(gitDir, commonDir string) error {
 			}
 			if entry.Type()&fs.ModeSymlink != 0 {
 				return storeLinkError(path)
+			}
+			// Git can block opening a pipe in place of a ref or log.
+			if !entry.IsDir() && !entry.Type().IsRegular() {
+				return fmt.Errorf("cannot use a special file in the Git store at %q", path)
 			}
 			return nil
 		})

@@ -445,6 +445,10 @@ lines in a row are text the box may have written, so only that line is a command
 </thead>
 <tbody>
 <tr>
+<td><code>refs/replace/</code></td>
+<td>A new or changed replacement can make Git on your computer read different content for the same object ID. co:op ignores replacements in its own Git commands.</td>
+</tr>
+<tr>
 <td>a tag or another ref</td>
 <td>It existed at the start and is gone or points elsewhere.</td>
 </tr>
@@ -478,7 +482,7 @@ lines in a row are text the box may have written, so only that line is a command
 </tr>
 </tbody>
 </table></div></div>
-<p>A ref that is new is not listed. Remote-tracking refs that only moved forward, as a fetch moves
+<p>Other new refs are omitted. Remote-tracking refs that only moved forward, as a fetch moves
 them, are a count in a list that has other ref rows, and no list by themselves. After 20 rows of a
 kind the rest are a count. The owner of the change can be the box, another session or you: the
 list says what changed in that time, and not who changed it.</p>
@@ -853,7 +857,8 @@ Apply these file changes to this project? [y/N]
 panel under &#34;Files that run on this computer&#34;, with their own two buttons. This question is separate
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.</p>
-<p>If you switch branches, change sparse checkout or stage a different version of a reviewed
+<p>If you switch branches, change sparse checkout, add or change a Git replacement,
+or stage a different version of a reviewed
 file or a program it names, check the updated review before applying it. This includes
 staging an empty file you previously marked with <code>git add -N</code>. Unrelated edits,
 staging and commits on the same branch can continue. If Git is updating the index, let

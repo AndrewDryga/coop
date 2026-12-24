@@ -634,7 +634,7 @@ func TestHostFilesRefuseAGitProposalUnderAnotherSpelling(t *testing.T) {
 }
 
 func TestHostFilesPinCheckout(t *testing.T) {
-	for _, change := range []string{"branch", "staged", "flag", "intent", "sparse", "common sparse", "worktree config", "during publish", "after rename", "editor", "busy", "related commit", "unrelated", "dismiss"} {
+	for _, change := range []string{"branch", "replacement", "staged", "flag", "intent", "sparse", "common sparse", "worktree config", "during publish", "after rename", "editor", "busy", "related commit", "unrelated", "dismiss"} {
 		t.Run(change, func(t *testing.T) {
 			pinHome(t)
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -656,6 +656,8 @@ func TestHostFilesPinCheckout(t *testing.T) {
 				t.Fatalf("missing checkout: %+v", r)
 			}
 			switch change {
+			case "replacement":
+				git("replace", "HEAD", "HEAD^")
 			case "branch":
 				git("switch", "-qc", "same-content")
 			case "staged":
