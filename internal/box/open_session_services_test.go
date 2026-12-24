@@ -515,3 +515,29 @@ func TestSessionJoinsPinApprovedServiceImages(t *testing.T) {
 		t.Error("unrelated service required a restart")
 	}
 }
+
+func TestServiceJoinFollowsOutsideWorktrees(t *testing.T) {
+	pinHome(t)
+	repo, git := gitSettingsProject(t)
+	compose := filepath.Join(repo, "compose.yml")
+	const data = "services:\n  app:\n    image: app:1\n    volumes: [.:/work]\n  db:\n    image: db:1\n    volumes: [./src:/src]\n"
+	writeRepoFile(t, compose, data)
+	writeRepoFile(t, filepath.Join(repo, "src/main"), "one")
+	label := func(service string) string {
+		return testDockerDefinition(t, repo, compose, []byte(data), []string{service})
+	}
+	app, db := label("app"), label("db")
+	git("worktree", "add", "-q", "--detach", filepath.Join(repo, "scratch"))
+	if label("app") != app {
+		t.Error("in-project worktree restarted the service")
+	}
+	git("worktree", "add", "-q", "--detach", filepath.Join(t.TempDir(), "side"))
+	current := label("app")
+	if current == app || label("db") != db {
+		t.Error("only the service with the Git mount needs the new rule")
+	}
+	writeRepoFile(t, filepath.Join(repo, ".git/worktrees/side/MERGE_MSG"), "message")
+	if label("app") != current {
+		t.Error("host operation restarted the service")
+	}
+}

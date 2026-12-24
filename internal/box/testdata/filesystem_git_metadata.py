@@ -116,6 +116,9 @@ write(".git/modules/lib/refs/box-ref", b"0" * 40 + b"\n")
 os.unlink(".git/modules/lib/refs/box-ref")
 denied(write, ".git/worktrees/side/commondir", b"../../../other\n")
 denied(write, ".git/worktrees/side/config.worktree", planted)
+for name in ["gitdir", "HEAD", "MERGE_MSG"]:
+    denied(write, ".git/worktrees/side/" + name)
+denied(os.mkdir, ".git/worktrees/side/sequencer")
 print("Git metadata is read-only")
 
 # Through the launcher the same commands work: the setting lands in the box's private folder, where

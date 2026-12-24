@@ -370,6 +370,10 @@ them:</p>
 <td>cannot be renamed or replaced</td>
 </tr>
 <tr>
+<td><code>gitdir</code>, <code>HEAD</code>, index and pending merge, rebase and sequencer files for linked worktrees outside the project</td>
+<td>read-only, including names that do not exist yet</td>
+</tr>
+<tr>
 <td>the <code>.git</code> file of a project that is a linked worktree or a submodule</td>
 <td>read-only</td>
 </tr>
@@ -430,8 +434,10 @@ file is a link. co:op checks the main project first, up to 16 settings files in 
 four levels of includes. It lists files it could not check when the box starts.</p>
 <p>The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box&#39;s next start.
-A kept service is not started again when you add a linked worktree, so it has no rule for that
-worktree&#39;s <code>commondir</code> until it is next replaced.</p>
+When a service mounts the repository, adding a linked worktree outside the project can restart
+the service on the next join. Editing a merge message in that worktree keeps the service running.
+A new worktree inside the project does not trigger a restart by itself. Its <code>commondir</code> stays
+writable in an older service until the service is replaced.</p>
 <p>These cases are not covered, and plain Git on the host can still run what the box wrote:</p>
 <ul>
 <li>Under mount protection the box can write all of these paths. A box that starts under it says so.

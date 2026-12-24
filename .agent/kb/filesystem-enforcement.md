@@ -159,7 +159,10 @@ The trusted Git view (trusted-git-view.md) protects co:op's own commands; this p
 In a main folder (`.git`, and each folder under `.git/modules/` that holds `objects` and `refs`
 folders): `config`, `config.worktree` and `commondir` are `ReadOnly`; `hooks`, `info`, `remotes`
 and `branches` are `Frozen`. In a linked worktree's folder (`.git/worktrees/*`): `commondir` and
-`config.worktree` only, since it shares the main folder's hooks and info. A root `.git` that is
+`config.worktree`. For a registration outside this project, freeze the backlink, index, HEAD
+and operation names including absent names. Require matching pointers in both directions to
+recognize a local checkout. Freezing the entire registration prevents even main-checkout
+`git gc` from creating `HEAD.lock` during reflog expiry. A root `.git` that is
 not a folder (the project is a linked worktree or submodule) is `ReadOnly`. Facts that are easy to
 get wrong:
 
@@ -193,9 +196,10 @@ get wrong:
 - **Git metadata counts in `digest()` by path and flags, not by file identity** (version 2,
   2026-12-23). The digest decides whether a kept service is replaced. Host Git replaces `config`
   whenever it saves a setting, so with that identity in it a database restarted after
-  `git push -u` on the host. Names under `.git/worktrees/` are left out of the digest, so `git worktree add`
-  on the host restarts nothing. The cost: a kept service has no rule for the `commondir` of a
-  worktree made after it was admitted. A new submodule Git folder (`.git/modules/*`) does count:
+  `git push -u` on the host. Scratch worktrees under the project stay out of the digest.
+  A new outside worktree changes it. A Docker session with a Git bind includes those
+  registrations on fast joins too. Editing a pending message or starting a rebase in
+  an existing outside checkout leaves its rules intact. A new submodule Git folder (`.git/modules/*`) does count:
   it is rare and has a `config` and hooks of its own.
 - **On their own the rules break only commands that save a setting** (`git config`, `git remote
   add`, `git branch -u`, `git submodule init`, `git sparse-checkout set`; `push -u` succeeds and
@@ -1268,6 +1272,9 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Protect pending operations in outside worktrees and recheck registrations
+  on service reuse. Leave reflog maintenance available to the main checkout.
 
 - 2026-12-24 — Keep the shared controller cleanup active when running
   private folder, isolated cache and Docker gate tests individually.

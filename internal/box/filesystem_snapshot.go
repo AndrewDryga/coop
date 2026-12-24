@@ -74,27 +74,29 @@ func (s *filesystemSnapshot) digest() (string, error) {
 	// What lies in a frozen folder is covered by the folder's rule and left out, so a new hook
 	// file changes nothing.
 	policy := s.policy
-	var host, frozen []fsfilter.Entry
+	var host []fsfilter.Entry
+	frozen := map[string]bool{}
 	policy.Entries = slices.DeleteFunc(slices.Clone(policy.Entries), func(entry fsfilter.Entry) bool {
 		if !gitMetadataEntry(entry) && (entry.Flags&fsfilter.Secret != 0 || !s.hostFiles[s.objects[entry.Path].id]) {
 			return false
 		}
 		host = append(host, entry)
 		if entry.Flags&fsfilter.Frozen != 0 {
-			frozen = append(frozen, entry)
+			frozen[entry.Path] = true
 		}
 		return true
 	})
-	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool {
-		return slices.ContainsFunc(frozen, func(folder fsfilter.Entry) bool { return strings.HasPrefix(entry.Path, folder.Path+"/") })
-	})
 	// A name that is reserved and one that exists under the same rule are one rule to a service.
 	host = append(host, policy.Reserved...)
-	// Agents and editors add and remove linked worktrees all day, and each has its own names under
-	// .git/worktrees. A database must not restart for every one, so those names are left out: a
-	// kept service has no rule for the commondir of a worktree made after it was admitted.
+	// Scratch worktrees come and go. Count frozen per-worktree state
+	// and initialized modules, so reuse cannot miss a new outside checkout.
 	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool {
-		return strings.HasPrefix(entry.Path, ".git/worktrees/") && !strings.Contains(entry.Path, "/modules/")
+		for dir := path.Dir(entry.Path); dir != "."; dir = path.Dir(dir) {
+			if frozen[dir] {
+				return true
+			}
+		}
+		return strings.HasPrefix(entry.Path, ".git/worktrees/") && !strings.Contains(entry.Path, "/modules/") && entry.Flags&fsfilter.Frozen == 0
 	})
 	slices.SortStableFunc(host, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	policy.Reserved = nil
@@ -663,6 +665,16 @@ var (
 	// What makes a folder under modules a submodule's Git folder. The box cannot rename or remove
 	// either one there, so it cannot hide that folder from the next launch.
 	gitFolderMarks = []string{"objects", "refs"}
+	// Keep the registration and unfinished work together. Git gc takes
+	// HEAD.lock and expires reflogs across *all* worktrees, even when
+	// run in the main checkout, so the whole directory cannot be frozen.
+	outsideWorktreeState = []string{
+		"gitdir", "HEAD", "index", "ORIG_HEAD", "AUTO_MERGE", "SQUASH_MSG",
+		"rebase-merge", "rebase-apply", "REBASE_HEAD", "sequencer",
+		"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_AUTOSTASH",
+		"CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "BISECT_LOG",
+		"BISECT_EXPECTED_REV", "BISECT_NAMES", "BISECT_TERMS", "BISECT_ANCESTORS_OK",
+	}
 )
 
 // gitMetadata classifies the project's own Git folder and the Git folders in it: one per submodule
@@ -695,7 +707,7 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		files = []string{"commondir"}
 		dirs = []string{"hooks", "remotes", "branches"}
 	}
-	const main, worktree = 1, 2
+	const main, worktree, outside = 1, 2, 3
 	folders := map[string]int{".git": main}
 	order := []string{".git"}
 	frozen := map[string]bool{}
@@ -716,6 +728,8 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 			// Each file in a frozen folder is labelled too, so a hard link to it that already
 			// exists elsewhere in the project is no way to write it.
 			flags[rel] = fsfilter.Frozen
+		case kind == outside && slices.Contains(outsideWorktreeState, name):
+			flags[rel] = fsfilter.Frozen
 		case kind != 0 && slices.Contains(files, name):
 			flags[rel] = fsfilter.ReadOnly
 		case kind == main && slices.Contains(dirs, name):
@@ -733,6 +747,9 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		switch {
 		case path.Base(parent) == "worktrees" && folders[path.Dir(parent)] == main:
 			folders[rel] = worktree
+			if inventory.gateCheckout == nil && t.outsideWorktree(rel) {
+				folders[rel] = outside
+			}
 			order = append(order, rel)
 		case modules[parent] && !frozen[rel] && isDir(rel+"/objects") && isDir(rel+"/refs"):
 			folders[rel] = main
@@ -752,6 +769,9 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		if rel := folder + "/commondir"; inventory.objects[rel].mode&os.ModeSymlink != 0 {
 			r.privateGitFile(t, rel)
 		}
+		if folders[folder] == outside {
+			reserve(folder, outsideWorktreeState, fsfilter.Frozen)
+		}
 		if folders[folder] == main {
 			reserve(folder, dirs, fsfilter.Frozen)
 			if inventory.gateCheckout != nil {
@@ -766,6 +786,50 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 			}
 		}
 	}
+}
+
+// An outside worktree shares the object database, but its HEAD,
+// index and pending operations belong to a checkout the box cannot
+// use. Read only the registration, never the external checkout.
+func (t *hostFileTree) outsideWorktree(dir string) bool {
+	name, exists := t.child(dir, "gitdir")
+	if !exists {
+		return false
+	}
+	file, ok := t.worktreePointer(name, "")
+	if !ok || path.Base(file) != ".git" {
+		return true
+	}
+	back, ok := t.worktreePointer(file, "gitdir: ")
+	return !ok || back != dir
+}
+
+func (t *hostFileTree) worktreePointer(name, prefix string) (string, bool) {
+	data, err := readSmallFile(t.root, name)
+	if err != nil {
+		return "", false
+	}
+	target, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+	if !ok || target == "" {
+		return "", false
+	}
+	rel := path.Dir(name) + "/" + target
+	if filepath.IsAbs(target) {
+		rel, ok = checkoutSuffix(t.root, target)
+		if !ok && strings.HasPrefix(t.root, "/private/") {
+			// Git on macOS may have recorded /tmp for /private/tmp.
+			// Only accept the alias if it really names this project.
+			if suffix, inside := checkoutSuffix(strings.TrimPrefix(t.root, "/private"), target); inside {
+				real, err := filepath.EvalSymlinks(strings.TrimPrefix(t.root, "/private"))
+				rel, ok = suffix, err == nil && real == t.root
+			}
+		}
+		if !ok {
+			return "", false
+		}
+	}
+	at := t.resolve(rel)
+	return at.final, at.ok && len(at.links) == 0 && len(at.missing) == 0
 }
 
 // The contents of a store pointer are never settings proposals.

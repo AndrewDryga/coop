@@ -1824,7 +1824,7 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	metadata := func() map[string]string {
 		t.Helper()
 		state := map[string]string{}
-		for _, name := range []string{".git/config", ".git/hooks", ".git/info", ".git/modules/lib", ".git/modules/lib/hooks", ".git/worktrees/side/commondir", ".git/config.worktree", ".git/commondir", ".git/remotes", ".git/branches", ".git/objects/info/alternates", ".git/objects/info/http-alternates", ".git/modules/lib/objects/info/alternates"} {
+		for _, name := range []string{".git/config", ".git/hooks", ".git/info", ".git/modules/lib", ".git/modules/lib/hooks", ".git/worktrees/side/commondir", ".git/worktrees/side/gitdir", ".git/worktrees/side/HEAD", ".git/worktrees/side/MERGE_MSG", ".git/worktrees/side/sequencer", ".git/config.worktree", ".git/commondir", ".git/remotes", ".git/branches", ".git/objects/info/alternates", ".git/objects/info/http-alternates", ".git/modules/lib/objects/info/alternates"} {
 			info, err := os.Lstat(filepath.Join(repo, name))
 			switch {
 			case errors.Is(err, os.ErrNotExist):

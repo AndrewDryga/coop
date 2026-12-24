@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"go.yaml.in/yaml/v3"
 )
@@ -203,6 +204,26 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 	fmt.Fprint(h, base)
 	if bound {
 		h.Write(plan.rules[:])
+		// Fast joins skip the full guard admission. Bind the outside
+		// registrations without scanning indexes or Git objects.
+		if slices.ContainsFunc(services, func(name string) bool { return plan.gitBinds[name] }) {
+			root, err := resolveExisting(repo)
+			if err != nil {
+				return "", err
+			}
+			tree := hostFileTree{root: root}
+			if tree.mode(".git").IsDir() {
+				left := fsfilter.MaxPaths
+				for _, dir := range tree.gitChildren(".git/worktrees", &left) {
+					if tree.mode(dir).IsDir() && tree.outsideWorktree(dir) {
+						fmt.Fprintf(h, "\noutside %q", dir)
+					}
+				}
+				if left < 0 {
+					return "", errors.New("cannot verify linked worktrees for service reuse")
+				}
+			}
+		}
 	}
 	for _, name := range slices.Sorted(slices.Values(services)) {
 		if slices.Contains(pinned, name) {

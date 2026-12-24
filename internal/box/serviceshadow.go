@@ -58,6 +58,7 @@ type shadowPlans struct {
 
 type shadowPlan struct {
 	rules             [sha256.Size]byte
+	gitBinds          map[string]bool
 	decoys            map[string][]serviceDecoy
 	hidden, uncovered []string
 	err               error
@@ -231,6 +232,12 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 				continue // a source that does not exist yet has nothing to hide
 			}
 			_, writable := serviceVolumeTargetAccess(entry)
+			if rel == "." || rel == ".git" || strings.HasPrefix(filepath.ToSlash(rel), ".git/") {
+				if plan.gitBinds == nil {
+					plan.gitBinds = map[string]bool{}
+				}
+				plan.gitBinds[name] = true
+			}
 			// Even an empty bind can receive a new name under the launch rules.
 			if rel == "." && !loaded {
 				if _, _, err := classify(".", true); err != nil {

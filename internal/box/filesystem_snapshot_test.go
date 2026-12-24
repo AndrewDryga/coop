@@ -967,3 +967,56 @@ func TestFilesystemGitObjectLists(t *testing.T) {
 		t.Errorf("changed mapping destination: %v", err)
 	}
 }
+
+func TestFilesystemSnapshotKeepsOutsideWorktreesPrivate(t *testing.T) {
+	pinHome(t)
+	repo, git := gitSettingsProject(t)
+	capture := func() (string, map[string]uint32) {
+		t.Helper()
+		s, entries, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+		sum, err := s.digest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum, entries
+	}
+	git("worktree", "add", "-q", "--detach", filepath.Join(repo, "inside"))
+	before, entries := capture()
+	if entries[".git/worktrees/inside/HEAD"] != 0 {
+		t.Fatal("cannot commit in a local worktree")
+	}
+	side := filepath.Join(t.TempDir(), "side")
+	git("worktree", "add", "-q", "--detach", side)
+	const admin = ".git/worktrees/side"
+	after, entries := capture()
+	if before == after {
+		t.Error("a kept service would miss the outside worktree")
+	}
+	for _, name := range []string{admin + "/gitdir", admin + "/HEAD", admin + "/index"} {
+		if entries[name]&fsfilter.Frozen == 0 {
+			t.Errorf("outside worktree metadata %s = %d", name, entries[name])
+		}
+	}
+	putHostFile(t, repo, admin+"/sequencer/todo", "first\n", 0600)
+	if sum, got := capture(); sum != after || got[admin+"/sequencer/todo"]&fsfilter.Frozen == 0 {
+		t.Error("host operation must remain private without restarting the service")
+	}
+	if err := os.Link(filepath.Join(repo, admin, "sequencer/todo"), filepath.Join(repo, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(filepath.Join(repo, admin), filepath.Join(side, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, admin+"/gitdir", relative+"\n", 0600)
+	if _, got := capture(); got["alias"]&fsfilter.Frozen == 0 {
+		t.Error("relative backlink or existing hard link lost protection")
+	}
+	putHostFile(t, repo, admin+"/gitdir", "../../../inside/.git\n", 0600)
+	putHostFile(t, repo, ".git/worktrees/inside/gitdir", "../../../inside/.git\n", 0600)
+	putHostFile(t, repo, "inside/.git", "gitdir: ../.git/worktrees/inside\n", 0600)
+	_, got := capture()
+	if got[admin+"/HEAD"]&fsfilter.Frozen == 0 || got[".git/worktrees/inside/HEAD"] != 0 {
+		t.Error("relative pointers must agree on the same worktree")
+	}
+}

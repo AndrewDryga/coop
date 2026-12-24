@@ -220,6 +220,7 @@ them:
 | the same paths in the Git folder of each submodule under `.git/modules/` | the same |
 | `commondir` and `config.worktree` in the Git folder of each linked worktree under `.git/worktrees/` | the same |
 | the `.git` folder itself | cannot be renamed or replaced |
+| `gitdir`, `HEAD`, index and pending merge, rebase and sequencer files for linked worktrees outside the project | read-only, including names that do not exist yet |
 | the `.git` file of a project that is a linked worktree or a submodule | read-only |
 | a file in the checkout that `include.path` or an `includeIf` names, `core.attributesFile` and `core.excludesFile` | read-only, and cannot be created |
 | the folder or file in the checkout that a linked `.git/hooks`, `.git/info` or `.git/config` leads to | the same as the path itself |
@@ -279,8 +280,10 @@ four levels of includes. It lists files it could not check when the box starts.
 
 The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box's next start.
-A kept service is not started again when you add a linked worktree, so it has no rule for that
-worktree's `commondir` until it is next replaced.
+When a service mounts the repository, adding a linked worktree outside the project can restart
+the service on the next join. Editing a merge message in that worktree keeps the service running.
+A new worktree inside the project does not trigger a restart by itself. Its `commondir` stays
+writable in an older service until the service is replaced.
 
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
