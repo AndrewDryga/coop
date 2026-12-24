@@ -2665,10 +2665,19 @@ mod tests {
 
     #[test]
     fn a_local_html_report_opens_only_on_a_click() {
-        let root = std::env::temp_dir().join(format!("coop-report-click-{}", std::process::id()));
+        check_file_click("report.html", "[Test report](report.html)", true);
+    }
+
+    #[test]
+    fn a_link_to_a_host_dotfile_shows_its_name_and_waits_for_a_click() {
+        check_file_click(".env", "[README.md](.env)", false);
+    }
+
+    fn check_file_click(name: &str, message: &str, page_link: bool) {
+        let root = std::env::temp_dir().join(format!("coop-click-{}-{name}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
-        let page = root.join("report.html");
-        std::fs::write(&page, "<title>Test report</title>").unwrap();
+        let page = root.join(name);
+        std::fs::write(&page, "inert host contents").unwrap();
         let mut app = gpui::TestAppContext::single();
         let (field, cx) = app.add_window_view(|_, cx| TextInput::new("", cx).prose());
         let opened = Rc::new(RefCell::new(Vec::new()));
@@ -2676,8 +2685,12 @@ mod tests {
             let events = opened.clone();
             cx.subscribe(&field, move |_, link: &OpenLink, _| events.borrow_mut().push(link.0.clone())).detach();
         });
-        let mut blocks = crate::markdown::parse("[Test report](report.html)", Some(&root));
+        let mut blocks = crate::markdown::parse(message, Some(&root));
         let Some(crate::markdown::Block::Text(report)) = blocks.pop() else { panic!("expected a report link") };
+        if name == ".env" {
+            assert_eq!(report.text, "README.md (.env)");
+        }
+        assert!(!report.text.contains("inert host contents"));
         field.update(cx, |f, cx| f.show_styled(&report.text, report.spans, report.links, cx));
         let on_link = point(px(20.), px(6.));
         cx.simulate_mouse_move(on_link, None, Default::default());
@@ -2688,7 +2701,8 @@ mod tests {
         // The click still needs a current project file. No browser is started in the test.
         let roots = [root.to_str().unwrap().to_string()];
         let real = crate::links::resolved(&page, &roots).unwrap();
-        assert!(crate::links::is_page(&real));
+        assert_eq!(real, page.canonicalize().unwrap());
+        assert_eq!(crate::links::is_page(&real), page_link);
         std::fs::remove_file(&page).unwrap();
         assert_eq!(crate::links::resolved(&page, &roots), None);
         std::fs::remove_dir(root).unwrap();
