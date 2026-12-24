@@ -101,6 +101,14 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 		}
 	}()
 	err := cmd.Wait()
+	if err != nil && cmd.ProcessState != nil && cmd.ProcessState.Exited() && len(env) > 0 && strings.HasPrefix(env[0], "TMPDIR=/tmp/coop-gate-run.") {
+		var fs syscall.Statfs_t
+		if syscall.Statfs("/tmp", &fs) == nil {
+			if free := uint64(fs.Bavail) * uint64(fs.Bsize); free < tmpMin {
+				fmt.Fprintf(stderr, "gateslot: %d MiB free in /tmp. If the build ran out of space, free space or set TMPDIR to a larger folder.\n", free>>20)
+			}
+		}
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {

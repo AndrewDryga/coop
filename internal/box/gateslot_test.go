@@ -765,3 +765,49 @@ exit 17`
 		})
 	}
 }
+
+func TestGateSlotReportsTightDiskOnlyOnFailure(t *testing.T) {
+	for _, client := range []string{"shell", "apple"} {
+		t.Run(client, func(t *testing.T) {
+			var command func(string, string) *exec.Cmd
+			if client == "apple" {
+				node, err := exec.LookPath("node")
+				if err != nil {
+					t.Skip("Apple gate client requires Node")
+				}
+				script := filepath.Join(t.TempDir(), "gate.js")
+				// Only the free-space reading is synthetic. The command and cleanup run normally.
+				source := strings.Replace(appleGateScript, "const fs = require('node:fs');",
+					"const fs = require('node:fs');\nfs.statfsSync = () => ({bavail: 256, bsize: 4096});", 1)
+				if err := os.WriteFile(script, []byte(source), 0600); err != nil {
+					t.Fatal(err)
+				}
+				command = func(tmp, code string) *exec.Cmd {
+					cmd := exec.Command(node, script, "sh", "-c", "exit "+code)
+					cmd.Env = envWithout([]string{"TMPDIR", "GOTMPDIR", "COOP_GATE_SLOT_HELD", "COOP_BOX"}, "COOP_BOX=1", "COOP_GATE_SLOT_HELD=1", "TMPDIR="+tmp)
+					return cmd
+				}
+			} else {
+				helper := gateTmpHelperWithFree(t, t.TempDir(), 512<<10)
+				bin := t.TempDir()
+				if err := os.WriteFile(filepath.Join(bin, "df"), []byte("#!/bin/sh\nprintf 'header\\nfs 0 0 1024 0 /tmp\\n'\n"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+				command = func(tmp, code string) *exec.Cmd {
+					return gateTmpCommand(helper, []string{"COOP_BOX=1", "TMPDIR=" + tmp}, "sh", "-c", "exit "+code)
+				}
+			}
+			for _, tc := range []struct {
+				tmp  string
+				code int
+				warn bool
+			}{{"", 17, true}, {"", 0, false}, {t.TempDir(), 17, false}} {
+				out, err := command(tc.tmp, strconv.Itoa(tc.code)).CombinedOutput()
+				if endedWith(err) != tc.code || strings.Contains(string(out), "1 MiB free in /tmp") != tc.warn {
+					t.Fatalf("%+v: %q, %v", tc, out, err)
+				}
+			}
+		})
+	}
+}

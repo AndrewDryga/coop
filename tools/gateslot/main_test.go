@@ -468,3 +468,20 @@ func TestGateUsesPrivateDiskWhenMemoryIsTight(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskSpaceNotePreservesTheGateResult(t *testing.T) {
+	t.Setenv("COOP_BOX", "1")
+	for _, tc := range []struct {
+		tmp  string
+		code int
+		warn bool
+	}{{"", 17, true}, {"", 0, false}, {t.TempDir(), 17, false}} {
+		t.Setenv("TMPDIR", tc.tmp)
+		var note bytes.Buffer
+		// Request more than any disk can provide. Never fill a real one.
+		code := gate(t.TempDir(), t.TempDir(), ^uint64(0), 1, time.Millisecond, &note, []string{"sh", "-c", fmt.Sprintf("exit %d", tc.code)})
+		if code != tc.code || strings.Contains(note.String(), "MiB free in /tmp") != tc.warn {
+			t.Fatalf("%+v: %q, exit %d", tc, note.String(), code)
+		}
+	}
+}

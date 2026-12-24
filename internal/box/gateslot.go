@@ -192,6 +192,16 @@ gate_tmp() {
 # gate takes this script's place.
 run_gate() {
 	if [ -n "$locked" ]; then "$@" 7<&-; else "$@"; fi
+	result=$?
+	if [ "$result" -ne 0 ] && [ "$result" -lt 128 ]; then
+		case "$run" in
+			/tmp/coop-gate-run.*)
+				df -Pk /tmp 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ && $4 < 4194304 {
+					printf "coop-gate-slot: %d MiB free in /tmp. If the build ran out of space, free space or set TMPDIR to a larger folder.\n", int($4/1024)
+				}' >&2 ;;
+		esac
+	fi
+	return "$result"
 }
 launch() { gate_tmp; [ -n "$run" ] || exec "$@"; run_gate "$@"; exit $?; }
 [ -z "${COOP_GATE_SLOT_HELD-}" ] || launch "$@"

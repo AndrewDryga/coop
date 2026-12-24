@@ -33,6 +33,7 @@ function stop(signal) {
 }
 
 function run(lease) {
+  let diskScratch = false;
   // Docker still takes the shared flock for compatibility with existing boxes.
   if (docker) {
     process.env.COOP_HOST_GATE_DEADLINE = String(Math.ceil((started + slotWait) / 1000));
@@ -45,6 +46,7 @@ function run(lease) {
   if (typeof dockerGate === 'undefined' && process.env.COOP_BOX === '1' && !process.env.TMPDIR) {
     try {
       const scratch = fs.mkdtempSync('/tmp/coop-gate-run.');
+      diskScratch = true;
       process.env.TMPDIR = scratch;
       process.env.GOTMPDIR ||= scratch;
       process.once('exit', () => {
@@ -66,6 +68,13 @@ function run(lease) {
   child.once('exit', function finished(code, sig) {
     if (docker && stopping && signalGroup(0)) return setTimeout(finished, 40, code, sig);
     if (lease) lease.destroy();
+    if (diskScratch && code && !lostLease) {
+      try {
+        const {bavail, bsize} = fs.statfsSync('/tmp');
+        const free = Math.floor(bavail * bsize / 1048576);
+        if (free < 4096) console.error(`coop-gate-slot: ${free} MiB free in /tmp. If the build ran out of space, free space or set TMPDIR to a larger folder.`);
+      } catch { /* A diagnostic must never change the exit status. */ }
+    }
     process.exit(lostLease ? 1 : (code ?? 128 + signals[sig]));
   });
 }

@@ -77,7 +77,9 @@ On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a qua
 rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell helper waits for a slot, then uses a private
 `run.XXXXXX` there when 4 GiB is free. With less space, or on Apple, a gate with no `TMPDIR`
 gets a private `/tmp/coop-gate-run.*` on disk. Both helpers keep a supplied `GOTMPDIR`.
-The owner removes its folder on ordinary exit. Only the box teardown reclaims abandoned
+After a failed gate using that fallback, the helpers report how much space remains
+when less than the gate budget is free on the guest disk. The original exit status
+is preserved. The owner removes its folder on ordinary exit. Only the box teardown reclaims abandoned
 disk directories. No helper sweeps the shared system temporary directory. A box's `/tmp` is on OrbStack's VM disk, where an fsync takes several times what
 it takes on the host, and Go's race tests sync many small files. A gate that already has a `TMPDIR`
 keeps it, and Go's folder with it. The exit trap does not run when dash is killed by a signal, and a
@@ -107,6 +109,8 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-24. Check free guest disk space after a failed gate using disk scratch. Successful gates and custom temporary folders stay quiet.
 
 - 2026-12-24 — Bound gate scratch on boxes smaller than 2 GiB. Full gates still get a private disk folder when the memory mount is too small.
 
