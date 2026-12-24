@@ -21,6 +21,9 @@ Git view. Keep the branch and dirty state separate from the head commit so concu
 task completion still works. Compare staged object IDs, unmerged stages, changed
 gitlink tips, link text and unstaged contents. After the 1 GiB cumulative read budget,
 conservatively invalidate on changes to file identity, size, mode, mtime or ctime.
+Clear assume-unchanged and present skip-worktree flags on the private copy only.
+Keep intentionally absent sparse entries absent. Include replacement refs. During a
+paused operation bind its instructions and HEAD, even across concurrent completions.
 The host index, including a split index, must stay byte-for-byte unchanged.
 
 Reviews emit exactly one bounded `AUDIT EVIDENCE` line per named subject and a terminal
@@ -239,6 +242,7 @@ A pending review on the task keeps its own pair, or refuses without one.
 The move snapshots task.md too, and a failure restores the feedback record with everything else.
 
 ## Changelog
+- 2026-12-24 — Bind review verdicts to flagged edits, replacements and paused operations.
 
 - 2026-12-24 — Invalidate stale reviews even when the same paths remain staged or dirty.
 - 2026-12-18 — another task's repeated trailer after a reopened task's commit no longer stops it

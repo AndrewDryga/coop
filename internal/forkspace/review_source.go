@@ -1,6 +1,7 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -22,11 +23,23 @@ func ObserveReviewSource(ctx context.Context, repo string) (head, branch, edits 
 	ctx, cancel := context.WithTimeout(ctx, gitStallLimit)
 	defer cancel()
 	args := []string{"status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--no-ahead-behind", "--untracked-files=no"}
-	cmd, cleanup, err := snapshotCommand(ctx, repo, observeIndex, args...)
+	view, err := fsckGitView(ctx, repo)
 	if err != nil {
 		return "", "", "", err
 	}
-	defer cleanup()
+	defer os.RemoveAll(view.dir)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return "", "", "", err
+	}
+	operation, err := reviewOperation(view.gitDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := view.revealLocalChanges(ctx); err != nil {
+		return "", "", "", err
+	}
+	env := view.observationEnv(IndependentGitEnv())
+	cmd := TrustedGitCommand(ctx, repo, env, args...)
 	data, err := gitCommandOutput(cmd, args...)
 	if err != nil {
 		return "", "", "", err
@@ -56,11 +69,32 @@ func ObserveReviewSource(ctx context.Context, repo string) (head, branch, edits 
 	if !ValidObjectID(head) || branch == "" {
 		return "", "", "", errors.New("could not resolve review source HEAD")
 	}
-	if data == "" {
-		return head, branch, "", nil
+	if data != "" {
+		edits, err = reviewEdits(ctx, repo, data, gitStoreFileLimit)
+		if err != nil {
+			return "", "", "", err
+		}
 	}
-	edits, err = reviewEdits(ctx, repo, data, gitStoreFileLimit)
-	return head, branch, edits, err
+	// A paused operation is tied to its current parent, even when a
+	// concurrently completed task could otherwise advance the branch.
+	after, err := reviewOperation(view.gitDir)
+	if err != nil {
+		return "", "", "", err
+	}
+	if !bytes.Equal(operation, after) {
+		return "", "", "", errors.New("the Git operation changed during review")
+	}
+	if operation != nil {
+		edits += fmt.Sprintf("\x00operation %s %x", head, operation)
+	}
+	replacements, err := replacementDigest(ctx, repo, env)
+	if err != nil {
+		return "", "", "", err
+	}
+	if replacements != sha256.Sum256(nil) {
+		edits += fmt.Sprintf("\x00replacements %x", replacements)
+	}
+	return head, branch, edits, ctx.Err()
 }
 
 // Porcelain v2 includes the staged objects, including unmerged stages, but

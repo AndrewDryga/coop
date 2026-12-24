@@ -122,3 +122,56 @@ func TestReviewEditsBounds(t *testing.T) {
 		t.Fatalf("cancel: %v", err)
 	}
 }
+
+func TestObserveReviewSourceBindsHiddenEdits(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			repo, git := viewTestRepo(t)
+			git("update-index", "--split-index")
+			git("update-index", flag, "tracked.txt")
+			read := func() string {
+				t.Helper()
+				data, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			index := read()
+			observe := func() string {
+				t.Helper()
+				_, _, value, err := ObserveReviewSource(t.Context(), repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return value
+			}
+			if observe() != "" {
+				t.Fatal("clean checkout reported changes")
+			}
+			file := filepath.Join(repo, "tracked.txt")
+			if flag == "--skip-worktree" {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+				if observe() != "" {
+					t.Fatal("missing sparse entry reported as deleted")
+				}
+			}
+			var last string
+			for _, content := range []string{"first!\n", "other!\n"} {
+				if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				current := observe()
+				if current == last || !strings.Contains(current, "tracked.txt") {
+					t.Fatalf("missed change under %s", flag)
+				}
+				last = current
+			}
+			if read() != index {
+				t.Fatal("observation rewrote the split index")
+			}
+		})
+	}
+}

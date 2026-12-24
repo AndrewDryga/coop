@@ -976,3 +976,52 @@ func TestReviewSourceSnapshotBindsExistingChanges(t *testing.T) {
 		t.Fatalf("unrelated concurrent completion: %v", err)
 	}
 }
+
+func TestReviewSourceSnapshotBindsPausedMergeAndReplacementRefs(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	git("commit", "--allow-empty", "-qm", "next")
+	snapshot := func() reviewSourceSnapshot {
+		t.Helper()
+		state, err := snapshotReviewSource(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	reject := func(before reviewSourceSnapshot) {
+		t.Helper()
+		_, err := validateReviewSourceAfterConcurrent(repo, before, []string{"other-task"}, "", loopcfg.ReviewWritesTasks)
+		if !errors.Is(err, errReviewSourceChanged) {
+			t.Fatalf("review survived a change during concurrent completion: %v", err)
+		}
+	}
+	clean := snapshot()
+	git("tag", "unrelated")
+	if err := validateReviewSource(repo, clean); err != nil {
+		t.Fatal(err)
+	}
+	git("replace", "HEAD", "HEAD^")
+	reject(clean)
+	git("pack-refs", "--all")
+	reject(clean)
+	git("replace", "-d", "HEAD")
+	save := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, ".git", name), []byte(value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("MERGE_HEAD", forkspace.GitOut(repo, "rev-parse", "HEAD^"))
+	save("MERGE_MSG", "first")
+	reject(clean)
+	paused := snapshot()
+	if err := validateReviewSource(repo, paused); err != nil {
+		t.Fatal(err)
+	}
+	save("MERGE_MSG", "later")
+	reject(paused)
+	paused = snapshot()
+	git("update-ref", "HEAD", "HEAD^")
+	reject(paused)
+}
