@@ -27,13 +27,19 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 	}
 	m := capacity(ctx)
 	next := *cfg
-	if n, err := strconv.ParseFloat(cfg.CPUs, 64); cpus && err == nil && m.CPUs > 0 && n > float64(m.CPUs) {
-		next.CPUs = strconv.FormatFloat(float64(runtime.CPUBudgetMillis(m.CPUs))/1000, 'f', -1, 64)
-		if !spec.Quiet && !spec.Batch {
-			ui.Note("Using %s of %d CPUs to leave room for the host. The project requested %s.", next.CPUs, m.CPUs, cfg.CPUs)
-		}
+	// A previous daemon may have reduced either ceiling. Refit each
+	// dimension from the project request once its owner reports capacity.
+	// Keep the previous limit for an unknown dimension.
+	if cpus && m.CPUs > 0 {
+		next.CPUs = b.CPUs
 	}
-	if n, ok := boxlimit.MemoryBytes(cfg.Memory); memory && ok && m.Memory > 0 && n > m.Memory {
+	if memory && m.Memory > 0 {
+		next.Memory = b.Memory
+	}
+	if n, err := strconv.ParseFloat(next.CPUs, 64); cpus && err == nil && m.CPUs > 0 && n > float64(m.CPUs) {
+		next.CPUs = strconv.FormatFloat(float64(runtime.CPUBudgetMillis(m.CPUs))/1000, 'f', -1, 64)
+	}
+	if n, ok := boxlimit.MemoryBytes(next.Memory); memory && ok && m.Memory > 0 && n > m.Memory {
 		// A substitute for an impossible request should leave room for the
 		// host. Use whole MiB so the limit survives guest page rounding.
 		budget := runtime.MemoryBudget(m.Memory)
@@ -41,11 +47,24 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 			budget = budget >> 20 << 20
 		}
 		next.Memory = strconv.FormatInt(budget, 10)
-		if !spec.Quiet && !spec.Batch {
-			ui.Note("Using %s of %s to leave memory for the host. The project requested %s.", ui.Bytes(uint64(budget)), ui.Bytes(uint64(m.Memory)), cfg.Memory)
-		}
 	}
 	return &next
+}
+
+// Report once, after binding. The first capacity estimate may have
+// reduced a request the actual Docker daemon can run unchanged.
+func noticeProjectLimits(cfg *config.Config, b project.Box, spec RunSpec) {
+	if spec.Quiet || spec.Batch {
+		return
+	}
+	if b.CPUs != "" && !cfg.Explicit("COOP_CPUS") && cfg.CPUs != b.CPUs {
+		ui.Note("Using %s CPUs to leave room for the host. The project requested %s.", cfg.CPUs, b.CPUs)
+	}
+	if b.Memory != "" && !cfg.Explicit("COOP_MEMORY") && cfg.Memory != b.Memory {
+		if n, ok := boxlimit.MemoryBytes(cfg.Memory); ok {
+			ui.Note("Using %s to leave memory for the host. The project requested %s.", ui.Bytes(uint64(n)), b.Memory)
+		}
+	}
 }
 
 // The native broker can bind a different Docker daemon after the

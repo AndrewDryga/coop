@@ -2,7 +2,7 @@
 name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
-sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
+sources: [internal/box/project_limits.go, .agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
 updated: 2026-12-24
 ---
 
@@ -91,6 +91,10 @@ reported memory only when it can fit a check. A direct fork check needs 4 GiB.
 An agent can also run a 2 GiB local check. This is a scheduling allowance.
 The kernel only charges actual writes. Project gates with the same private
 runfiles root and daemon share a pool. A nonblocking guard serializes grants.
+When a launch binds a different Docker daemon, fit each known dimension from
+the original project request. An unknown CPU count or memory size keeps the
+previous limit. Explicit operator and controller values always win.
+
 A locked file per ticket reserves space until EOF. A controller crash releases
 the lock and the next grant reaps the file. No guest path or claim sets the
 budget. The Docker helper recognizes both `G` (use the guest checks) and `D`
@@ -133,6 +137,8 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-24. Restore supported project ceilings when Docker binds a larger owner.
 
 - 2026-12-24. Rebind automatic memory mounts and the gate reservation when the native namespace owner selects Docker.
 - 2026-12-24. Size both automatic memory mounts from the bound daemon before launch. Keep explicit tuning and disk fallback.

@@ -2654,6 +2654,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := appendInstructionNote(noteMounts, usesNote(usesEnv, filtered.uses)); err != nil {
 			return finish(-1, err)
 		}
+		noticeProjectLimits(cfg, p.Box, spec)
 		options := assembleOptions(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP,
 			mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, "", envFile, boxLimits(cfg, rt, daemonMemory)...)
 		options, capturedEnv, err := captureRequiredMCPEnv(options, requiredMCPEnv, artifacts)
@@ -3218,6 +3219,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.ExtraArgs = append(spec.ExtraArgs, "--entrypoint", spec.Cmd[0])
 		spec.Cmd = spec.Cmd[1:]
 	}
+	noticeProjectLimits(cfg, p.Box, spec)
 	limits := boxLimits(cfg, rt, daemonMemory)
 	args := assembleArgs(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, networkName, envFile, limits...)
 	optionEnd := len(args) - len(spec.Cmd) - 1

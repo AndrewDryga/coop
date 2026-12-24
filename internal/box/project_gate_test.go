@@ -429,3 +429,34 @@ func TestNativeLimitsFitTheOwnerBeforeMounts(t *testing.T) {
 		t.Fatalf("bound limits: %s %s %s", cfg.Memory, cfg.CPUs, s.gateTmpfs)
 	}
 }
+
+func TestNativeLimitsRestoreTheRequestWhenOwnerHasRoom(t *testing.T) {
+	ctx := t.Context()
+	s := RunSpec{Quiet: true, gateTmpfs: gateTmpfs("8g")}
+	b := project.Box{Memory: "8g", CPUs: "4"}
+	g := newProjectGate(t.TempDir())
+	first := s.bindNativeLimits(ctx, &config.Config{Memory: b.Memory, CPUs: b.CPUs}, b, g,
+		coopruntime.Machine{ID: "initial", Memory: 4 << 30, CPUs: 2})
+	if first.Memory != "3221225472" || first.CPUs != "1.5" {
+		t.Fatal("first machine did not reduce both limits")
+	}
+	owner := coopruntime.Machine{ID: "owner", Memory: 12 << 30, CPUs: 8}
+	for _, partial := range []coopruntime.Machine{{CPUs: owner.CPUs}, {Memory: owner.Memory}} {
+		cfg := s.bindNativeLimits(ctx, first, b, g, partial)
+		if partial.Memory == 0 && (cfg.Memory != first.Memory || cfg.CPUs != b.CPUs) ||
+			partial.CPUs == 0 && (cfg.CPUs != first.CPUs || cfg.Memory != b.Memory) {
+			t.Fatalf("partial machine %+v: %s, %s", partial, cfg.Memory, cfg.CPUs)
+		}
+	}
+	final := s.bindNativeLimits(ctx, first, b, g, owner)
+	if final.Memory != b.Memory || final.CPUs != b.CPUs || s.gateTmpfs != gateTmpfsOption(2<<30) ||
+		sharedMemoryBytes(final.Memory, owner.Memory) != 2<<30 || g.scratchBytes != 2<<30 || g.machine() != owner {
+		t.Fatalf("bound limits %s %s, mount %s, lease %d on %+v", final.Memory, final.CPUs, s.gateTmpfs, g.scratchBytes, g.machine())
+	}
+	requestGate(t, ctx, g, 'G').stop()
+	first.SetRuntimeLimits("1", "2g", "20")
+	limited := s.bindNativeLimits(ctx, first, b, g, owner)
+	if limited.Memory != "2g" || limited.CPUs != "1" || g.scratchBytes != gateTmpfsBytes("2g", owner.Memory) {
+		t.Fatal("owner replaced a controller grant")
+	}
+}
