@@ -2097,19 +2097,18 @@ Usage: coop approve [--case-exposure] [--json]
   as it is now, is listed with the reason and left out.
 
 OPTIONS
-  --share-file <path> let new boxes read and change one Git-ignored hidden file
-  --unshare-file <path>
-                      remove that exception for new boxes
-  --case-exposure     additionally review file exposure with mount protection
-  --json              print the review and its digest as JSON; saves nothing
-  --digest <digest>   with --yes, save the review only if it has this digest
-  --yes               answer yes without a terminal; needs --digest
-  --use-accounts      with --digest and --yes, approve the accounts
-                      selected by project presets and loop settings
-  --share-folders     with --digest and --yes, accept the private folder
-                      changes shown in the review
-  --host-keys         with --digest, print the box.ssh host keys the review
-                      reads after the yes as JSON; saves nothing
+  --share-file <path>    let new boxes read and edit one Git-ignored hidden file
+  --unshare-file <path>  remove that exception for new boxes
+  --case-exposure        additionally review file exposure with mount protection
+  --json                 print the review and its digest as JSON; saves nothing
+  --digest <digest>      with --yes, save the review only if it has this digest
+  --yes                  answer yes without a terminal; needs --digest
+  --use-accounts         with --digest and --yes, approve the accounts
+                         selected by project presets and loop settings
+  --share-folders        with --digest and --yes, accept the private folder
+                         changes shown in the review
+  --host-keys            with --digest, print the box.ssh host keys the review
+                         reads after the yes as JSON; saves nothing
 
   Use --case-exposure only when a launch refuses hidden files that stay
   readable under another letter case. Approval applies to those paths and
