@@ -326,7 +326,8 @@ an accepted proposal is not evidence that its diagnosis is correct.
 Two checks reach the channel from a real box, and both need a built image: `coop doctor`'s task
 section, skipped when doctor falls back to its alpine stand-in (CI's doctor job has no `coop build`),
 and `make task-channel-e2e` (`TestTaskChannelLiveInARealBox`: completes its own task, is refused a
-held one, finds no coop binary), which fails, never skips, without a runtime or this checkout's
+held one, finds no coop binary and checks that a late write through an open file cannot change
+the archive), which fails, never skips, without a runtime or this checkout's
 `coop-box:<definition>` image ([[box-base-image-tags]]). CI runs it once a day on main
 (`.github/workflows/task-channel.yml`, also by hand): it builds co:op, builds the shared image from
 an empty folder so the repository's own Dockerfile is not picked, then runs the target. The owner
@@ -342,6 +343,8 @@ The host checks the exact run volume and its read-only mount. Compose refuses th
 reserved names. The filtered helper uses the qualified client image.
 
 ## Changelog
+
+- 2026-12-24. The live completion test checks the archive in the box and again after host finalization with an old output file still open at the move.
 
 - 2026-12-24. Tasks and gate sessions share `ServeWithGate`. Tests read the same answer provenance as the CLI and loop.
 - 2026-12-23 — Give assigned fork workers a read-only outbox with live host proposal updates.

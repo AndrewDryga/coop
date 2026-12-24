@@ -114,6 +114,7 @@ test ! -w "$task/task.md"
 test ! -w "$task/state.md"
 test ! -w /workspace/.agent/tasks/10_in_progress/theirs/log.md
 for output in tmp artifacts screenshots; do echo kept > "$task/$output/fixture"; done
+exec 3>>"$task/artifacts/fixture"
 command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 {
   echo '{"jsonrpc":"2.0","id":"list","method":"tools/list"}'
@@ -128,6 +129,11 @@ done=/workspace/.agent/tasks/99_done/mine
 test -f "$done/task.md"
 test -f "$done/tmp/fixture"
 test ! -e "$task/task.md"
+# A descriptor from before the host move can still reach its private copy.
+# A late write must never change the completed task.
+if echo late >&3; then echo private-write-accepted; else echo private-write-refused; fi
+exec 3>&-
+test ! -w "$done/artifacts/fixture"
 for output in artifacts screenshots; do test "$(cat "$done/$output/fixture")" = kept; done
 echo archive-visible`
 	var out, errOut strings.Builder
@@ -143,6 +149,14 @@ echo archive-visible`
 		t.Fatalf("supervised task exit=%d: %v\n%s\n%s", code, runErr, errOut.String(), out.String())
 	}
 	got := out.String()
+	switch {
+	case strings.Contains(got, "private-write-accepted"):
+		t.Log("the old descriptor still wrote to the private copy after the host move")
+	case strings.Contains(got, "private-write-refused"):
+		t.Log("the runtime refused the old descriptor after the host move")
+	default:
+		t.Fatal("missing late write result")
+	}
 	if strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
 		t.Fatalf("box did not see the socket, or coop leaked in:\n%s", got)
 	}
@@ -164,13 +178,15 @@ echo archive-visible`
 		"state.md":            "Recorded the result",
 		"log.md":              "Verified the task output.",
 		"task.md":             "[x] one",
-		"artifacts/fixture":   "kept",
 		"screenshots/fixture": "kept",
 	} {
 		body, err := os.ReadFile(filepath.Join(archived, file))
 		if err != nil || !strings.Contains(string(body), want) {
 			t.Errorf("%s lacks %s: %v", file, want, err)
 		}
+	}
+	if body, err := os.ReadFile(filepath.Join(archived, "artifacts", "fixture")); err != nil || string(body) != "kept\n" {
+		t.Errorf("finalized artifact changed after completion: %q, %v", body, err)
 	}
 	if _, err := os.Lstat(filepath.Join(archived, "tmp")); !os.IsNotExist(err) {
 		t.Errorf("tmp still present: %v", err)
