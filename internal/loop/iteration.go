@@ -109,6 +109,7 @@ func (c *Control) runIteration(ctx context.Context, repo, img, agent, forkName s
 }
 
 type iterationRecovery struct {
+	rebaseCheck *RebaseSpec
 	// reviewBase is the commit the assigned task started from. A work attempt's box gets it as
 	// COOP_REVIEW_BASE, so a changed-files check still covers the task once its work is committed.
 	reviewBase         string
@@ -329,7 +330,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 	if lead != "" && c.peerLedger {
 		extraArgs = append(extraArgs, "-e", "COOP_RUN_ID="+c.runID)
 	}
-	code, err = c.runBox(box.RunSpec{
+	code, err = c.runAttemptBox(box.RunSpec{
 		Image: img, Repo: repo, Cmd: cmd, Agent: agent, Batch: true, LoopPresentation: !recovery.reuseServices, Quiet: recovery.reuseServices, ForkName: forkName, ForkOwner: c.forkOwner, ForkGeneration: c.forkGeneration, ConsultLead: lead, Peers: attemptPeers, Preset: attemptPreset, RunID: c.runID, AssignedTask: stampedTask, TaskTools: taskTools, FormatCorrection: recovery.formatCorrection, ReuseServices: recovery.reuseServices,
 		// The loop compares across a task's whole work attempt, corrections included, and lists
 		// the changes under the task. Every other box of a run prints its own list.
@@ -350,7 +351,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 		OnRuntimeLaunch: armWatchdog,
 		// A format-correction box mounts no project, so only the box that does the work counts.
 		OnFilesystemReport: c.workBoxReport(windowMode, recovery),
-	})
+	}, recovery.rebaseCheck)
 	if watchdog != nil {
 		watchdog.stop() // nothing may fire once the box run returned
 	}

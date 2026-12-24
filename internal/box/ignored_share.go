@@ -87,7 +87,10 @@ func SharedHiddenFiles(repo string) []string {
 }
 
 func sharedIgnoredFiles(repo string) []string {
-	paths := SharedHiddenFiles(repo)
+	return regularIgnoredFiles(repo, SharedHiddenFiles(repo))
+}
+
+func regularIgnoredFiles(repo string, paths []string) []string {
 	if len(paths) == 0 {
 		return nil
 	}

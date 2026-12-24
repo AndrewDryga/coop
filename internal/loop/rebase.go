@@ -9,6 +9,8 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/forkctl"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ladder"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -78,7 +80,11 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 		target := p.rot.Active()
 		start, headBefore := time.Now(), forkspace.GitOut(p.repo, "rev-parse", "HEAD")
 		cmd, streaming, agentCommand := p.iterCmd(agent, forkRebasePrompt(rebase))
-		code, _, res, classification, windows, runErr := c.runIteration(ctx, p.repo, p.img, agent, p.forkName, cmd, streaming, agentCommand, p.hosts, completionWindowReview, nil, nil, false, p.sink, p.peers, "rebase", "", nil)
+		var mode iterationRecovery
+		if rebase.CheckOnly {
+			mode.rebaseCheck = &rebase
+		}
+		code, _, res, classification, windows, runErr := c.runIterationWithMode(ctx, p.repo, p.img, agent, p.forkName, cmd, streaming, agentCommand, p.hosts, completionWindowReview, nil, nil, false, p.sink, p.peers, "rebase", "", nil, mode)
 		if stopsTheRun(runErr) {
 			return 1, errors.Join(runErr, windows.Close())
 		}
@@ -137,4 +143,50 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 			return 1, ui.Reported(errors.Join(runErr, errors.New(strings.ToLower(what)+" pass failed")))
 		}
 	}
+}
+
+// A rebase may write the fork. Its later check-only pass may not. Every
+// retry gets a new checkout, even if a previous provider left changes.
+func (c *Control) runRebaseCheck(spec box.RunSpec, check RebaseSpec) (code int, err error) {
+	refuse := func(cause error) (int, error) {
+		return -1, &box.LaunchRefused{Err: fmt.Errorf("cannot verify the disposable rebase check: %w", cause)}
+	}
+	verify := func(path string) error {
+		return forkctl.VerifyRebasedTree(path, check.Branch, check.CheckHead)
+	}
+	if err := verify(spec.Repo); err != nil {
+		return refuse(err)
+	}
+	gate, attempt, err := box.NewRebaseGateCheckout(c.cfg, spec, check.CheckHead)
+	if err != nil {
+		return refuse(err)
+	}
+	defer func() {
+		if closeErr := gate.Close(); closeErr != nil {
+			code, err = refuse(errors.Join(err, closeErr))
+		}
+	}()
+	if err := verify(gate.Dir()); err != nil {
+		return refuse(err)
+	}
+	if err := verify(spec.Repo); err != nil {
+		return refuse(err)
+	}
+	if c.boxRun != nil {
+		code, err = c.boxRun(attempt)
+	} else {
+		code, err = gate.Run(c.cfg, c.rt, attempt)
+	}
+	if stopErr := gate.Validate(); stopErr != nil {
+		return refuse(errors.Join(err, stopErr))
+	}
+	if changed := verify(spec.Repo); changed != nil {
+		return refuse(errors.Join(err, changed))
+	}
+	if code == 0 && err == nil {
+		if changed := verify(gate.Dir()); changed != nil {
+			return refuse(errors.New("the check modified tracked files, Git state or the checked branch. Write build outputs only to untracked paths and retry"))
+		}
+	}
+	return code, err
 }

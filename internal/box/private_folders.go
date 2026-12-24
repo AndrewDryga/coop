@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,7 +40,8 @@ func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Moun
 	if err != nil || !lasting {
 		return nil, err
 	}
-	review, err := ReviewPrivateFolders(spec.Repo, folders)
+	workspace := spec.executionWorkspace()
+	review, err := ReviewPrivateFolders(workspace, folders)
 	if err != nil {
 		return nil, err
 	}
@@ -50,13 +52,16 @@ func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Moun
 			return nil, fmt.Errorf("run coop approve to review the private folders first: %w", err)
 		}
 	}
+	if g := spec.gateCheckout; g != nil && g.fork != "" && !slices.Equal(g.private, review.effective()) {
+		return nil, errors.New("private folder policy changed while preparing the rebase check")
+	}
 	mounts := make([]Mount, 0, len(folders))
 	hidden := NewShadowDecider(spec.Repo)
 	for _, folder := range folders {
 		if err := preparePrivateFolder(spec.Repo, folder, hidden); err != nil {
 			return nil, err
 		}
-		mounts = append(mounts, Mount{Kind: Private, Source: privateVolume(spec.Repo, folder, generation), Target: workdir + "/" + folder, RO: spec.RepoReadOnly})
+		mounts = append(mounts, Mount{Kind: Private, Source: privateVolume(workspace, folder, generation), Target: workdir + "/" + folder, RO: spec.RepoReadOnly})
 	}
 	ctx := spec.Ctx
 	if ctx == nil {
@@ -75,11 +80,12 @@ func lastingCheckout(spec RunSpec) (forkspace.Generation, bool, error) {
 		return "", false, nil
 	}
 	policy := projectPolicyRepo(spec)
-	parent, identity, err := storageBinding(spec.Repo, canonicalWorkspace(spec.Repo))
+	workspace := spec.executionWorkspace()
+	parent, identity, err := storageBinding(workspace, canonicalWorkspace(workspace))
 	if err != nil {
 		return "", false, err
 	}
-	same := SameFolder(spec.Repo, policy)
+	same := SameFolder(workspace, policy)
 	if identity == nil {
 		return "", same, nil
 	}

@@ -1,0 +1,232 @@
+package box
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/safefile"
+)
+
+// NewRebaseGateCheckout keeps the fork's execution identity, policy, guest
+// path and queue snapshots. Only the new working tree can reach the check.
+func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
+	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+	parent, ws := spec.ActivityRepo, spec.Repo
+	if parent == "" || !forkspace.ValidExistingName(id.Name) || !forkspace.ValidGeneration(id.Generation) ||
+		ws != forkspace.Workspace(parent, id.Name) || spec.PolicyRepo != "" || !slices.Equal(spec.LoopQueues, spec.RepoReadOnlyPaths) {
+		return nil, RunSpec{}, errors.New("missing fork check identity or queue snapshot")
+	}
+	if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
+		return nil, RunSpec{}, err
+	}
+	isolated, err := forkspace.IsolatedGeneration(parent, id)
+	if err != nil {
+		return nil, RunSpec{}, err
+	}
+	queues := make([]string, len(spec.LoopQueues))
+	for i, root := range spec.LoopQueues {
+		rel, err := filepath.Rel(ws, root)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return nil, RunSpec{}, errors.New("check queue outside fork")
+		}
+		queues[i] = rel
+	}
+	var private, withheld []string
+	if _, lasting, err := lastingCheckout(spec); err != nil {
+		return nil, RunSpec{}, err
+	} else if lasting {
+		p, err := project.Load(ws)
+		if err != nil {
+			return nil, RunSpec{}, err
+		}
+		review, err := ReviewPrivateFolders(ws, p.Box.Private)
+		if err != nil {
+			return nil, RunSpec{}, err
+		}
+		private = review.effective()
+	}
+	shares := &checkShares{source: ws}
+	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
+		return copyRebaseCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares)
+	})
+	if err != nil {
+		return nil, RunSpec{}, err
+	}
+	g.fork, g.identity, g.preview = ws, id, !isolated
+	g.withheld, g.private, g.shares = withheld, private, shares
+	shares.dir = g.dir
+	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
+	for i, rel := range queues {
+		queues[i] = filepath.Join(g.dir, rel)
+	}
+	spec.LoopQueues = queues
+	if !g.accepts(spec) {
+		return nil, RunSpec{}, errors.Join(errors.New("invalid fork check role"), g.Close())
+	}
+	return g, spec, nil
+}
+
+func (spec RunSpec) executionWorkspace() string {
+	if g := spec.gateCheckout; g != nil && g.fork != "" {
+		return g.fork
+	}
+	return spec.Repo
+}
+
+// Capture policy before cloning changes every inode. In particular, an alias
+// of a secret must not become public just because it now has its own inode.
+func copyRebaseCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares) error {
+	views := make([]string, len(queues))
+	for i, rel := range queues {
+		views[i] = filepath.Join(source, rel)
+	}
+	snap, err := captureFilesystemSnapshot(source, ignoredProfile(source), nil, nil, views...)
+	if err != nil {
+		return err
+	}
+	root, err := safefile.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	shares.paths = slices.Clone(snap.shared)
+	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
+	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
+	for rel := range snap.secretPaths() {
+		skip[key(rel)] = true
+	}
+	for _, rel := range private {
+		skip[key(rel)] = true
+	}
+	queue := map[string]bool{}
+	for _, rel := range queues {
+		skip[key(rel)] = true
+		queue[key(rel)] = true
+	}
+	covered := func(rel string) bool {
+		for name := key(rel); name != "." && name != "/"; name = filepath.Dir(name) {
+			if skip[name] || filepath.Base(name) == ".git" {
+				return true
+			}
+		}
+		return false
+	}
+	omitted := func(rel string) bool {
+		if !covered(rel) {
+			return false
+		}
+		*withheld = append(*withheld, rel)
+		return true
+	}
+	if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
+		return err
+	}
+	links, err := forkspace.Gitlinks(ctx, dst, head)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(snap.objects)) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if name == "." {
+			continue
+		}
+		entry := snap.objects[name]
+		target := filepath.Join(dst, name)
+		if covered(name) {
+			if queue[key(name)] && entry.mode.IsDir() {
+				if err := os.Mkdir(target, 0700); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		switch {
+		case entry.mode.IsDir():
+			if err := os.Mkdir(target, 0700); err != nil {
+				return err
+			}
+			// Leave empty gitlinks uninitialized. Each populated module
+			// gets its own store, never a pointer into the original fork.
+			if commit := links[name]; commit != "" {
+				if _, populated := snap.objects[name+"/.git"]; populated {
+					if len(links) > 1024 || strings.Count(name, "/") > 128 {
+						return errors.New("too many nested check modules")
+					}
+					child, err := forkspace.SubmoduleDirectory(source, name)
+					if err != nil {
+						return err
+					}
+					if err := forkspace.CopyCheckGit(ctx, child, target, commit, func(path string) bool { return omitted(filepath.Join(name, path)) }); err != nil {
+						return err
+					}
+					children, err := forkspace.Gitlinks(ctx, target, commit)
+					if err != nil {
+						return err
+					}
+					for rel, id := range children {
+						links[filepath.Join(name, rel)] = id
+					}
+				}
+			}
+		case entry.mode.IsRegular():
+			err := forkspace.CopyCheckFile(root, name, target, func(info os.FileInfo) bool {
+				id, ok := identityOf(info)
+				return ok && id == entry.id
+			})
+			if err != nil {
+				return fmt.Errorf("copy check input %q: %w", name, err)
+			}
+		case entry.mode&os.ModeSymlink != 0:
+			if err := copyCheckLink(root, name, target); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("cannot copy special check input %q", name)
+		}
+	}
+	return snap.revalidateFull()
+}
+
+func copyCheckLink(root *os.File, name, target string) error {
+	parent := filepath.Dir(name)
+	dir := root
+	if parent != "." {
+		child, err := safefile.OpenDir(root, parent)
+		if err != nil {
+			return err
+		}
+		defer child.Close()
+		dir = child
+	}
+	value, err := safefile.ReadLink(dir, filepath.Base(name))
+	if err != nil {
+		return err
+	}
+	return os.Symlink(value, target)
+}
+
+// The source's approval anchor stays outside the check. Only paths granted
+// both at capture and admission, still regular files in both trees, qualify.
+type checkShares struct {
+	source, dir string
+	paths       []string
+}
+
+func (s *checkShares) forRoot(root string) []string {
+	if s == nil || s.dir != root {
+		return sharedIgnoredFiles(root)
+	}
+	return regularIgnoredFiles(root, slices.DeleteFunc(sharedIgnoredFiles(s.source), func(rel string) bool { return !slices.Contains(s.paths, rel) }))
+}

@@ -18,13 +18,16 @@ import (
 // checks run. The source candidate is never mounted as this copy. A path,
 // a fork identity or an isolated launch alone does not establish ownership.
 type GateCheckout struct {
-	mu             sync.Mutex
-	parent, dir    string
-	preview        bool
-	root, git      *os.File
-	stopServices   func() error
-	serviceBinding [3]string
-	retain         bool
+	withheld, private []string
+	shares            *checkShares
+	mu                sync.Mutex
+	parent, dir, fork string
+	identity          forkspace.Identity
+	preview           bool
+	root, git         *os.File
+	stopServices      func() error
+	serviceBinding    [3]string
+	retain            bool
 }
 
 // NewGateCheckout pins the fresh directory before populate builds the
@@ -70,7 +73,16 @@ func NewReviewGateCheckout(cfg *config.Config, parent, fork, candidate string, p
 }
 
 func (g *GateCheckout) accepts(spec RunSpec) bool {
-	if g.parent == "" || spec.Repo != g.dir || spec.PolicyRepo != g.parent || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
+	if g.parent == "" || spec.Repo != g.dir || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
+		return false
+	}
+	if g.fork != "" {
+		return !spec.Review && spec.Batch && spec.TaskTools == nil && spec.PolicyRepo == g.fork &&
+			spec.ActivityKind == forkspace.ExecutionForkLoop && spec.ActivityRepo == g.parent &&
+			spec.ForkName == g.identity.Name && spec.ForkGeneration == string(g.identity.Generation) &&
+			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
+	}
+	if spec.PolicyRepo != g.parent {
 		return false
 	}
 	if g.preview {
@@ -83,13 +95,14 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 // Ordinary review keeps its regular caches. The parent mount exclusion
 // applies to both the check and its services, independently of cache policy.
 type gateMountScope struct {
-	parent  string
-	preview bool
+	shares       *checkShares
+	parent, fork string
+	preview      bool
 }
 
 func (spec RunSpec) gateMounts() gateMountScope {
 	if g := spec.gateCheckout; g != nil {
-		return gateMountScope{parent: g.parent, preview: g.preview}
+		return gateMountScope{parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
 	}
 	return gateMountScope{parent: spec.IsolatedParent}
 }
@@ -115,6 +128,11 @@ func gateDirectoryMatches(path string, pinned *os.File) bool {
 func (g *GateCheckout) checkRoots() error {
 	if g.retain {
 		return fmt.Errorf("cleanup unconfirmed, retained disposable checkout at %s", g.dir)
+	}
+	if g.fork != "" {
+		if err := forkspace.ValidateGenerationWorkspace(g.parent, g.identity); err != nil {
+			return err
+		}
 	}
 	if !gateDirectoryMatches(g.dir, g.root) || !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
 		return errors.New("disposable check directory or Git store changed")

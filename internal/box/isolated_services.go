@@ -19,7 +19,7 @@ func validateIsolatedServiceVolumes(ctx context.Context, rt runtime.Runtime, wor
 	spec := RunSpec{Repo: workspace}
 	scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
 	spec.IsolatedParent = scope.parent
-	allow := authorityMountAllowlist{previewService: scope.preview}
+	allow := authorityMountAllowlist{serviceScope: scope}
 	parents, err := isolatedMountParents(spec)
 	if err != nil || len(parents) == 0 {
 		return err

@@ -15,6 +15,7 @@ import (
 // coordinator owns the result; workers only read directory metadata. Policy is
 // evaluated afterwards in lexical order, so scheduling cannot change origins.
 type filesystemInventory struct {
+	shares  *checkShares
 	objects map[string]filesystemObject
 	paths   []string
 	// hostRules is claudeHostFiles' answer for this census, once asked.

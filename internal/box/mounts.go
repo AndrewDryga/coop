@@ -140,6 +140,7 @@ func rootWorktreePointer(repo, rel string) (worktreeMount, bool) {
 // take minutes while services start. A new ignored file, a changed rule or
 // a revoked share must be reflected before the workload gets the bind.
 type mountAdmission struct {
+	shares                   *checkShares
 	pointer                  worktreeMount
 	config                   gitConfigMount
 	spellings                spellingBudget
@@ -163,7 +164,11 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 		return nil, invalidMountRoot(repo)
 	}
 	profile := ignoredProfile(repo)
-	shared := sharedIgnoredFiles(repo)
+	var source *checkShares
+	if a != nil {
+		source = a.shares
+	}
+	shared := source.forRoot(repo)
 	ignored, ignoreErr := ignoredHidden(repo, nil, profile, shared, taskViews...)
 	if ignoreErr != nil {
 		return nil, ignoreErr
@@ -476,7 +481,7 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 	if err := a.root.check(a.repo); err != nil {
 		return err
 	}
-	var current mountAdmission
+	current := mountAdmission{shares: a.shares}
 	var before rememberedHidden
 	var record hiddenFilesRecord
 	covers, err := current.walk(a.repo, a.workdir, true, func(hidden []Mount, _ []string) (rememberedHidden, error) {
@@ -510,7 +515,7 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 		if err := a.root.check(a.repo); err != nil {
 			return err
 		}
-		if !slices.Equal(a.shared, sharedIgnoredFiles(a.repo)) || !maps.Equal(before, loadHiddenFiles(a.repo)) {
+		if !slices.Equal(a.shared, a.shares.forRoot(a.repo)) || !maps.Equal(before, loadHiddenFiles(a.repo)) {
 			return changed
 		}
 		if maps.Equal(before, record.origins(a.repo)) {

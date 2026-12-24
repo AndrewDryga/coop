@@ -1,0 +1,171 @@
+package box
+
+import (
+	"context"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
+)
+
+func rebaseFixture(t *testing.T) (RunSpec, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	host, git := gitrepo.New(t)
+	host, err := filepath.EvalSymlinks(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(dir, name, text string) {
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(host, "source", "original")
+	put(host, ".env.tracked", "tracked secret")
+	put(host, ".coopignore", "invisible\n")
+	put(host, "invisible", "hidden")
+	put(host, ".agent/project.yaml", "box:\n  private: [dependencies]\n")
+	put(host, ".gitignore", "build/\n.local\n.shared\n.agent/tasks/\ndependencies/\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	ws, err := forkspace.Setup(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := forkspace.EnsureGenerationLocked(host, "beta")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(ws, ".agent/tasks/README.md", "original tasks")
+	put(ws, "build/tool", "dependency")
+	put(ws, ".local", "private")
+	put(ws, ".shared", "approved")
+	put(ws, "dependencies/external", "host data")
+	if err := ReviewIgnoredFileShare(t.Context(), ws, ".shared", true, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	put(ws, ".env", "secret")
+	if err := os.Link(filepath.Join(ws, ".env"), filepath.Join(ws, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("build/tool", filepath.Join(ws, "tool")); err != nil {
+		t.Fatal(err)
+	}
+	queues := []string{filepath.Join(ws, ".agent/tasks")}
+	return RunSpec{Ctx: t.Context(), Repo: ws, ActivityRepo: host, ActivityKind: forkspace.ExecutionForkLoop, ForkName: id.Name, ForkGeneration: string(id.Generation), ForkOwner: "test", Batch: true, LoopQueues: queues, RepoReadOnlyPaths: queues, Quiet: true}, forkspace.GitOut(ws, "rev-parse", "HEAD")
+}
+
+func TestRebaseGateCheckout(t *testing.T) {
+	pinHome(t)
+	spec, head := rebaseFixture(t)
+	spec.Cache = true
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	g, attempt, err := NewRebaseGateCheckout(cfg, spec, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	attempt.gateCheckout = g
+	if attempt.Repo == spec.Repo || attempt.PolicyRepo != spec.Repo || attempt.Workdir != spec.Repo || attempt.LoopQueues[0] != filepath.Join(g.dir, ".agent/tasks") || attempt.RepoReadOnlyPaths[0] != spec.LoopQueues[0] {
+		t.Fatal("lost original policy, workdir or queues")
+	}
+	roots, err := isolatedMountParents(attempt)
+	if err != nil || !slices.Contains(roots, spec.ActivityRepo) || !slices.Contains(roots, spec.Repo) {
+		t.Fatalf("unprotected source %v %v", roots, err)
+	}
+	for _, rel := range []string{".env", "alias", ".local", "invisible", ".env.tracked", "dependencies/external", forkspace.GenerationMarkerName, ".agent/tasks/README.md"} {
+		if _, err := os.Lstat(filepath.Join(g.dir, rel)); !os.IsNotExist(err) {
+			t.Errorf("unexpected %s: %v", rel, err)
+		}
+	}
+	if status := forkspace.GitOut(g.dir, "status", "--porcelain", "--untracked-files=no"); status != "" {
+		t.Fatalf("withheld file looks deleted: %q", status)
+	}
+	for _, rel := range []string{"tool", "source"} {
+		file := filepath.Join(g.dir, rel)
+		before, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("change"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := os.ReadFile(filepath.Join(spec.Repo, rel)); err != nil || string(now) != string(before) {
+			t.Errorf("source %q changed: %q %v", rel, now, err)
+		}
+	}
+	ctx := context.WithValue(t.Context(), isolatedServiceParentKey{}, attempt.gateMounts())
+	view, err := captureRememberedFilesystemSnapshot(ctx, g.dir, ignoredProfile(g.dir), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.gateCheckout != nil || view.secretPaths()[".shared"] || !slices.Contains(view.shared, ".shared") {
+		t.Fatal("service lost its grant or inherited foreground Git access")
+	}
+	if err := view.revalidateFull(); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{spec.ActivityRepo, spec.Repo} {
+		data := []byte("services:\n  db:\n    volumes: ['" + dir + ":/incoming:ro']\n")
+		if err := validateIsolatedServiceVolumes(ctx, runtime.Runtime{}, g.dir, filepath.Join(g.dir, "compose.yaml"), "owner", data); err == nil {
+			t.Errorf("allowed service source %s", dir)
+		}
+	}
+	mounts, err := privateFolderMounts(attempt, []string{"dependencies"}, attempt.Workdir)
+	if err != nil || len(mounts) != 1 || mounts[0].Source != privateVolume(spec.Repo, "dependencies", g.identity.Generation) {
+		t.Fatalf("private volume %v %v", mounts, err)
+	}
+	attempt.ForkGeneration = "other"
+	if _, err := isolatedMountParents(attempt); err == nil {
+		t.Error("accepted a different generation")
+	}
+}
+
+func TestRebaseGateModules(t *testing.T) {
+	pinHome(t)
+	child, childGit := gitrepo.New(t)
+	if err := os.WriteFile(filepath.Join(child, "file"), []byte("module"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	childGit("add", "file")
+	childGit("commit", "-qm", "module")
+	host, git := gitrepo.New(t)
+	for _, name := range []string{"populated", "empty"} {
+		git("-c", "protocol.file.allow=always", "submodule", "add", "-q", child, name)
+	}
+	git("commit", "-qam", "modules")
+	git("submodule", "deinit", "-q", "--", "empty")
+	dst := t.TempDir()
+	var withheld []string
+	if err := copyRebaseCheckout(t.Context(), host, dst, forkspace.GitOut(host, "rev-parse", "HEAD"), nil, nil, &withheld, &checkShares{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "empty", ".git")); !os.IsNotExist(err) {
+		t.Fatalf("empty module initialized: %v", err)
+	}
+	if err := forkspace.ValidateIndependentGit(filepath.Join(dst, "populated")); err != nil {
+		t.Fatal(err)
+	}
+	if got := forkspace.GitOut(filepath.Join(dst, "populated"), "show", ":file"); got != "module" {
+		t.Fatalf("lost module: %q", got)
+	}
+}

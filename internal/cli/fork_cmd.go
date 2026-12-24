@@ -2243,6 +2243,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 	}
 	reported := ""
 	spec.Rebase.CheckOnly = true
+	spec.Rebase.CheckHead = head
 	spec.Rebase.Report = func(checks string) { reported = checks }
 	if code, err := a.forkLoopPass(spec); err != nil || code != 0 {
 		return code, err

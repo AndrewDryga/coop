@@ -107,3 +107,58 @@ test "$(cat docs/file)" = docs`)
 		}
 	}
 }
+
+func TestFilesystemRebaseGateRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head := rebaseFixture(t)
+			g, attempt, err := NewRebaseGateCheckout(cfg, spec, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			var output bytes.Buffer
+			var actual string
+			attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
+			attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+			attempt.Cmd = []string{"sh", "-ec", `test "$PWD" = "$1"
+test "$(git branch --show-current)" = beta
+test ! -s .env.tracked && test ! -s invisible
+test "$(cat .shared)" = approved
+test -x tool
+test "$(cat tool)" = dependency
+test "$(cat .agent/tasks/README.md)" = "original tasks"
+if echo nope > .agent/tasks/README.md; then exit 2; fi
+test ! -s .env && test ! -s alias && test ! -s .local
+echo changed > tool
+echo changed > source
+git add source
+git config --local check.test isolated
+test "$(git config check.test)" = isolated`, "check", spec.Repo}
+			code, err := g.Run(cfg, fixtureRuntime(t, cfg), attempt)
+			if err != nil || code != 0 || actual != backend {
+				t.Fatalf("protection %q, exit %d: %v\n%s", actual, code, err, output.String())
+			}
+			for rel, want := range map[string]string{"source": "original", "tool": "dependency", ".agent/tasks/README.md": "original tasks"} {
+				data, err := os.ReadFile(filepath.Join(spec.Repo, rel))
+				if err != nil || string(data) != want {
+					t.Fatalf("%s changed: %q %v", rel, data, err)
+				}
+			}
+		})
+	}
+}

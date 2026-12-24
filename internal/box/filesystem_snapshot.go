@@ -25,7 +25,13 @@ import (
 func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
 	err = withHiddenFilesLock(ctx, root, func() error {
 		var captureErr error
-		snapshot, captureErr = captureRootSnapshot(root, profile, grants, nil, gateCheckoutForRoot(ctx, root), taskViews...)
+		gate := gateCheckoutForRoot(ctx, root)
+		scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
+		shares := scope.shares
+		if gate != nil {
+			shares = gate.shares
+		}
+		snapshot, captureErr = captureRootSnapshot(root, profile, grants, nil, gate, shares, taskViews...)
 		if captureErr != nil {
 			return captureErr
 		}
@@ -127,6 +133,7 @@ type filesystemObject struct {
 }
 
 type filesystemSnapshot struct {
+	shares       *checkShares
 	gateCheckout *GateCheckout
 	taskViews    []string
 	shared       []string
@@ -185,10 +192,10 @@ func (s *filesystemSnapshot) secretPaths() map[string]bool {
 // directories: an already-existing hardlink outside a hidden directory must
 // inherit its protection. A later trusted-host reclassification needs admission.
 func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
-	return captureRootSnapshot(root, profile, grants, retained, nil, taskViews...)
+	return captureRootSnapshot(root, profile, grants, retained, nil, nil, taskViews...)
 }
 
-func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, gate *GateCheckout, taskViews ...string) (*filesystemSnapshot, error) {
+func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, gate *GateCheckout, shares *checkShares, taskViews ...string) (*filesystemSnapshot, error) {
 	if gate != nil {
 		if root != gate.dir {
 			return nil, errors.New("wrong root for the private checkout")
@@ -197,7 +204,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 			return nil, err
 		}
 	}
-	s := &filesystemSnapshot{gateCheckout: gate, root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
+	s := &filesystemSnapshot{gateCheckout: gate, shares: shares, root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
 	before := loadHiddenFiles(root)
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
@@ -206,7 +213,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 	if err != nil {
 		return nil, err
 	}
-	inventory.gateCheckout = gate
+	inventory.gateCheckout, inventory.shares = gate, shares
 	s.objects = inventory.objects
 	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
 	if err != nil {
@@ -288,7 +295,7 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
-	inventory.shared = sharedIgnoredFiles(root)
+	inventory.shared = inventory.shares.forRoot(root)
 	ignored, err := ignoredHidden(root, inventory, profile, inventory.shared, taskViews...)
 	if err != nil {
 		return nil, err
@@ -501,7 +508,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		}
 		inventory.objects[rel] = object
 	}
-	inventory.gateCheckout = s.gateCheckout
+	inventory.gateCheckout, inventory.shares = s.gateCheckout, s.shares
 	flags, err := filesystemNamedFlags(s.root, inventory, s.origins, s.policy.Profile, s.taskViews...)
 	if err != nil {
 		return err
@@ -534,7 +541,7 @@ func (s *filesystemSnapshot) revalidate() error {
 }
 
 func (s *filesystemSnapshot) revalidateFull() error {
-	next, err := captureRootSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.gateCheckout, s.taskViews...)
+	next, err := captureRootSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.gateCheckout, s.shares, s.taskViews...)
 	if err != nil {
 		return err
 	}

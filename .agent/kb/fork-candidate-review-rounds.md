@@ -2,7 +2,7 @@
 name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
-sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go]
+sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/forkspace/check_copy.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go]
 updated: 2026-12-24
 ---
 
@@ -93,7 +93,15 @@ them the reviewer failed every rebased round as stale. A finished rebase no pass
 person rebased by hand, often after the merge-commit refusal, or the pass reported nothing) gets one
 check-only pass per request and rebased commit per run (`RebaseSpec.CheckOnly`, `forkRebaseCheckPrompt`,
 `checkForkRebaseTree`): its agent runs the merge gate and `git diff --check` and changes nothing; the
-host rechecks the branch, commit, staging, tracked contents, populated submodules
+agent works in a new disposable checkout on each attempt. Keep the original
+fork as the execution and policy identity and mount read-only queue snapshots.
+Copy the working bytes, index and reachable history separately. Omit hidden
+files and their aliases before cloning changes file identities. Only mark
+the deliberately absent tracked files skipped in the private index. The
+normal review status check still sees any file created there. Keep the
+fork's approved private volumes. Exclude both source checkouts from extra
+mounts and services. After service cleanup, the host checks both copies
+for the branch, commit, staging, tracked contents, populated submodules
 and operation markers. A hidden edit cannot qualify a check or trigger another
 writable rebase. The host refuses the result if HEAD, the tree or a clean finished rebase moved (only dirty tracked files: the
 refusal blames a gate that writes them, since every rerun ends the same), and keeps its lines bound
@@ -297,6 +305,7 @@ that carries it (strict decoding).
 
 ## Changelog
 
+- 2026-12-24 — Give each check-only attempt a disposable checkout and keep writable rebases on the fork.
 - 2026-12-24 — Keep rebase checks and skipped-commit reports with the exact request their pass read.
 
 - 2026-12-24 — Recheck the finished rebase with the merge gate's tracked-file,

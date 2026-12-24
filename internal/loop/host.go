@@ -195,6 +195,10 @@ func admitRepair(grantsServices func() (bool, error), admit func() (*box.Capture
 // a convention: the frozen capture and the report hook are attached in ONE place,
 // and so is the start record coop eval reads.
 func (c *Control) runBox(spec box.RunSpec) (int, error) {
+	return c.runAttemptBox(spec, nil)
+}
+
+func (c *Control) runAttemptBox(spec box.RunSpec, check *RebaseSpec) (int, error) {
 	spec.CapturedEgress = c.capture
 	if spec.FormatCorrection && c.repairCapture != nil {
 		spec.CapturedEgress = c.repairCapture
@@ -210,6 +214,9 @@ func (c *Control) runBox(spec box.RunSpec) (int, error) {
 				launch()
 			}
 		}
+	}
+	if check != nil {
+		return c.runRebaseCheck(spec, *check)
 	}
 	if c.boxRun != nil {
 		return c.boxRun(spec)
@@ -344,5 +351,6 @@ type RebaseSpec struct {
 	Gate         string
 	Changed      bool
 	CheckOnly    bool
+	CheckHead    string // exact commit pinned by the host for a check-only pass
 	Report       func(checks string)
 }

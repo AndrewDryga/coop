@@ -51,6 +51,7 @@ func serviceShadowPlan(repo, composeFile string, data []byte) (decoys map[string
 // again. It lives exactly as long as that start or review: the plan must follow the bytes and the
 // files on disk at that moment, so it is never kept across operations. A nil one computes afresh.
 type shadowPlans struct {
+	shares    *checkShares
 	mu        sync.Mutex
 	plans     map[string]shadowPlan
 	approvals map[string]ServiceApproval
@@ -58,6 +59,7 @@ type shadowPlans struct {
 }
 
 type shadowPlan struct {
+	shares            *checkShares
 	rules             [sha256.Size]byte
 	gitBinds          map[string]bool
 	decoys            map[string][]serviceDecoy
@@ -70,7 +72,8 @@ type shadowPlansKey struct{}
 // withShadowPlans gives one start a new, empty plan cache: a start reads the disk as it is now,
 // never a plan an earlier step of the launch made.
 func withShadowPlans(ctx context.Context) context.Context {
-	return context.WithValue(ctx, shadowPlansKey{}, &shadowPlans{})
+	scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
+	return context.WithValue(ctx, shadowPlansKey{}, &shadowPlans{shares: scope.shares})
 }
 
 func shadowPlansFrom(ctx context.Context) *shadowPlans {
@@ -118,6 +121,9 @@ func (p *shadowPlans) lookup(repo, file string, data []byte) shadowPlan {
 		shadowPlanWalked()
 	}
 	var found shadowPlan
+	if p != nil {
+		found.shares = p.shares
+	}
 	found.decoys, found.hidden, found.uncovered, found.err = found.walk(repo, file, data)
 	if p != nil {
 		if p.plans == nil {
@@ -168,7 +174,7 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 	loaded := false
 	classify := func(rel string, dir bool) (secret, private bool, err error) {
 		if !loaded {
-			ignored, err = ignoredHidden(realRepo, nil, profile, sharedIgnoredFiles(realRepo))
+			ignored, err = ignoredHidden(realRepo, nil, profile, plan.shares.forRoot(realRepo))
 			if err != nil {
 				return false, false, err
 			}

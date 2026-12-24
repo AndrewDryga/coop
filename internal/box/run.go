@@ -928,7 +928,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if homeCtx == nil {
 					homeCtx = context.Background()
 				}
-				home, err = PrepareNativeHome(homeCtx, cfg, name, cfg.ActiveProfile(name), spec.Repo,
+				home, err = PrepareNativeHome(homeCtx, cfg, name, cfg.ActiveProfile(name), spec.executionWorkspace(),
 					spec.ShareACPSessions && name == runPrimary(spec))
 				if err != nil {
 					return -1, err
@@ -1399,7 +1399,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return errors.New("sandbox activity requires a clean absolute canonical project repo")
 		}
 		activity := forkspace.ExecutionSpec{
-			Kind: spec.ActivityKind, Role: spec.ActivityRole, Workspace: spec.Repo,
+			Kind: spec.ActivityKind, Role: spec.ActivityRole, Workspace: spec.executionWorkspace(),
 			Task: spec.ActivityTask, SourceID: spec.ActivitySource,
 			ReservationOwner:   spec.ActivityReservationOwner,
 			ReservationStoreID: spec.SessionStoreID,
@@ -1570,7 +1570,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = appleGuard.withHiddenFileCovers(mounts)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
-		fallback = &mountAdmission{}
+		fallback = &mountAdmission{shares: spec.gateMounts().shares}
 		mounts, caseExposed, err = fallback.prepare(cfg, spec.Repo, workdir, shares, assignedTaskViews(spec)...)
 		if err != nil {
 			return -1, filesystemReport.fallbackError(err)
@@ -1705,6 +1705,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	// Read on the host, where the hidden files are readable. A list Git cannot give is said in the
 	// agents' note (hiddenTrackedNote); it never stops a launch that protection already admitted.
+	if g := spec.gateCheckout; g != nil && len(g.withheld) != 0 {
+		hiddenPaths = append(hiddenPaths, g.withheld...)
+	}
 	hiddenTracked, hiddenTrackedErr := trackedHiddenPaths(spec.Repo, hiddenPaths)
 	if env := hiddenTrackedEnv(hiddenTracked, hiddenTrackedErr); env != "" {
 		spec.ExtraArgs = append(spec.ExtraArgs, "-e", env)
@@ -1750,7 +1753,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		})
 	}
 	if !spec.Login && !spec.RepoReadOnly && len(spec.RepoReadOnlyPaths) > 0 {
-		protected, snapshots, err := repoReadOnlyPathMounts(spec.Repo, workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
+		protected, snapshots, err := repoReadOnlyPathMounts(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
 		if err != nil {
 			return -1, err
 		}
@@ -1758,7 +1761,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		tmpDirs = append(tmpDirs, snapshots...)
 	}
 	if rt.AppleReady() {
-		if err := applePrivateFolders(cfg.LocalDir, spec.Repo, privateMounts); err != nil {
+		if err := applePrivateFolders(cfg.LocalDir, spec.executionWorkspace(), privateMounts); err != nil {
 			return -1, err
 		}
 	}
@@ -2663,7 +2666,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	if !rt.AppleReady() {
-		if err := ensurePrivateVolumes(stepCtx, rt, helperDocker, spec.helperImage(""), spec.Repo, workdir, privateMounts); err != nil {
+		if err := ensurePrivateVolumes(stepCtx, rt, helperDocker, spec.helperImage(""), spec.executionWorkspace(), workdir, privateMounts); err != nil {
 			return finish(-1, err)
 		}
 	}
@@ -2889,8 +2892,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return finish(-1, err)
 			}
-			disposable := serviceOwner == ""
-			if disposable {
+			disposable := serviceOwner == "" || spec.gateCheckout != nil
+			if serviceOwner == "" {
 				serviceOwner = "filtered-" + newAppleLaunchID()
 			}
 			projectName := ComposeProjectFor(spec.Repo, serviceOwner)
@@ -2917,6 +2920,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			defer func() {
 				if appleServices != nil {
 					cleanupErr := appleServices.cleanup()
+					if cleanupErr != nil && spec.gateCheckout != nil {
+						spec.gateCheckout.retain = true
+					}
 					teardownErr = errors.Join(teardownErr, cleanupErr)
 					result = errors.Join(result, cleanupErr, appleServices.meter.Close())
 				}
@@ -3183,7 +3189,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			}
 		}
 		if len(privateMounts) > 0 || spec.isolatedPool != "" {
-			owner := spec.Repo
+			owner := spec.executionWorkspace()
 			if spec.isolatedPool != "" {
 				owner = spec.cacheOwner
 			}
@@ -5287,7 +5293,8 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 		}
 		return isolated(spec.IsolatedParent, spec.Repo, "", "")
 	case spec.Repo != "":
-		parent, identity, err := storageBinding(spec.Repo, canonicalWorkspace(spec.Repo))
+		workspace := spec.executionWorkspace()
+		parent, identity, err := storageBinding(workspace, canonicalWorkspace(workspace))
 		if err != nil {
 			return "", "", "", err
 		}
@@ -5297,9 +5304,9 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 				return "", "", "", err
 			}
 			if isIsolated {
-				return isolated(parent, spec.Repo, identity.Generation, "")
+				return isolated(parent, workspace, identity.Generation, "")
 			}
-			if spec.PolicyRepo == "" || SameFolder(spec.PolicyRepo, spec.Repo) {
+			if spec.PolicyRepo == "" || SameFolder(spec.PolicyRepo, workspace) {
 				root = parent
 			}
 		}

@@ -1,0 +1,123 @@
+package forkspace
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/AndrewDryga/coop/internal/safefile"
+)
+
+// CopyCheckGit builds a new store for a check, without visiting loose files in
+// the live object directory, sharing writable objects or running a checkout.
+// Keep the exact index (including sparse paths), refs and shallow boundary.
+// The caller supplies actual working files and discards dst on any error.
+func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(string) bool) error {
+	if !ValidObjectID(head) {
+		return errors.New("invalid check commit")
+	}
+	view, err := pinnedSourceView(ctx, source)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(view.dir)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return err
+	}
+	env := view.observationEnv(pinnedTransferEnv())
+	if err := TrustedGitCommand(ctx, source, env, "update-index", "--no-split-index", "--no-fsmonitor", "--no-untracked-cache", "--force-write-index").Run(); err != nil {
+		return fmt.Errorf("normalize check index: %w", err)
+	}
+	// Never materialize a withheld tracked path, even briefly. Mark only
+	// those paths absent in this disposable index. ReviewStatusCommand
+	// will expose a later write there even if skip-worktree remains set.
+	if withheld != nil {
+		var paths bytes.Buffer
+		list := TrustedGitCommand(ctx, source, env, "ls-files", "-z")
+		if err := VisitGitRecords(list, func(name string) error {
+			if withheld(name) {
+				if paths.Len()+len(name)+1 > 16<<20 {
+					return errors.New("too many withheld check paths")
+				}
+				paths.WriteString(name)
+				paths.WriteByte(0)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if paths.Len() > 0 {
+			update := TrustedGitCommand(ctx, source, env, "update-index", "--skip-worktree", "-z", "--stdin")
+			update.Stdin = &paths
+			if err := update.Run(); err != nil {
+				return fmt.Errorf("mark hidden check inputs: %w", err)
+			}
+		}
+	}
+	metadata := filepath.Join(dst, ".git")
+	if err := os.Mkdir(metadata, 0700); err != nil {
+		return err
+	}
+	packs := filepath.Join(metadata, "objects", "pack")
+	if err := os.MkdirAll(packs, 0700); err != nil {
+		return err
+	}
+	// The snapshot links to the original objects for observation only.
+	// Pack into the new store and drop that link before copying its refs.
+	pack := TrustedGitCommand(ctx, source, env, "pack-objects", "--quiet", "--revs", "--all", "--indexed-objects", "--window=0", "--delta-base-offset", filepath.Join(packs, "pack"))
+	if err := pack.Run(); err != nil {
+		return errors.Join(ctx.Err(), fmt.Errorf("pack check history: %w", err))
+	}
+	if err := os.Remove(filepath.Join(view.dir, "objects")); err != nil {
+		return err
+	}
+	if err := os.CopyFS(metadata, os.DirFS(view.dir)); err != nil {
+		return err
+	}
+	if err := ValidateIndependentGit(dst); err != nil {
+		return err
+	}
+	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
+		return errors.Join(errors.New("check checkout no longer at the expected commit"), err)
+	}
+	return nil
+}
+
+// CopyCheckFile clones an already admitted regular file to an unpublished
+// directory. A failed clone may fall back to a bounded copy, never a hardlink.
+func CopyCheckFile(root *os.File, rel, dst string, admitted func(os.FileInfo) bool) error {
+	src, err := safefile.OpenRegular(root, rel)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	before, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if !admitted(before) {
+		return errors.New("check input replaced")
+	}
+	if err := cloneWritableFile(src, dst); err != nil {
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(out, src, before.Size())
+		if err := errors.Join(err, out.Close()); err != nil {
+			return err
+		}
+	}
+	after, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || before.Mode() != after.Mode() {
+		return errors.New("check input changed")
+	}
+	return os.Chmod(dst, before.Mode().Perm())
+}

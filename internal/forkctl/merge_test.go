@@ -902,7 +902,7 @@ func TestTaskCandidateMergeConflictLeavesNoLandJournal(t *testing.T) {
 		}
 	}
 	if onto, ok, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || !ok || onto.Onto != parent {
-		t.Fatalf("rebase request after the conflict = %q, %v, %v; want the parent's %s", onto, ok, err, parent)
+		t.Fatalf("rebase request after the conflict = %+v, %v, %v; want the parent's %s", onto, ok, err, parent)
 	}
 	if pending, err := ForkHasPendingLand(repo, identity); err != nil || pending {
 		t.Fatalf("land journal after a clean conflict: pending=%v err=%v", pending, err)
