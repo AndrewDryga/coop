@@ -1,6 +1,7 @@
 package forkctl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,7 +47,12 @@ func mergeCommitsCause(merges []string) string {
 // commits into the parent; the parent's commit is fetched into the fork here so the rebase it names
 // can run.
 func (c *Control) refuseReviewedMergeCommits(repo, name string, candidate tasks.ForkCandidate) error {
-	merges, err := tasks.MergeCommitsOutside(repo, "HEAD", candidate.Head)
+	branch := gitBranch(repo)
+	onto, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return fmt.Errorf("%s: read the parent commit: %w", name, err)
+	}
+	merges, err := tasks.MergeCommitsOutside(repo, onto, candidate.Head)
 	if err != nil {
 		return fmt.Errorf("%s: check its reviewed commits for merge commits: %w", name, err)
 	}
@@ -54,11 +60,13 @@ func (c *Control) refuseReviewedMergeCommits(repo, name string, candidate tasks.
 		return nil
 	}
 	ws := forkspace.Workspace(repo, name)
-	onto := forkspace.GitOut(repo, "rev-parse", "HEAD")
-	if err := forkspace.GitRun(ws, "fetch", "--quiet", repo, "HEAD"); err != nil {
+	if err := forkspace.GitFetchPinnedContext(context.Background(), repo, ws, onto); err != nil {
 		return fmt.Errorf("%s: fetching the parent into the fork: %w", name, err)
 	}
-	if err := tasks.RequestForkCandidateRebaseLocked(repo, candidate, onto, gitBranch(repo), tasks.RebaseCauseMerges); err != nil {
+	if branch == "" || gitBranch(repo) != branch || forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}") != onto {
+		return fmt.Errorf("%s: the parent changed while checking merge commits, retry the merge", name)
+	}
+	if err := tasks.RequestForkCandidateRebaseLocked(repo, candidate, onto, branch, tasks.RebaseCauseMerges); err != nil {
 		return err
 	}
 	return MergeCommitsError(ws, name, onto, merges, " Nothing was merged.")
@@ -99,7 +107,7 @@ func RefuseCandidateMergeCommits(repo string, identity forkspace.Identity, head 
 		if base = forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}"); base == "" {
 			return nil // a parent with no commit yet has nothing a merge could hide below
 		}
-		if err := forkspace.GitRun(ws, "fetch", "--quiet", repo, "HEAD"); err != nil {
+		if err := forkspace.GitFetchPinnedContext(context.Background(), repo, ws, base); err != nil {
 			return fmt.Errorf("fork %s: fetching the parent into the fork to check its commits: %w", name, err)
 		}
 	}

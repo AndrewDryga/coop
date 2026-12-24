@@ -448,15 +448,31 @@ func TestForkMergeConflictIsRebasedAndReviewedAgain(t *testing.T) {
 	}
 }
 
+func TestForkRebaseRequiresTheRecordedParentBranch(t *testing.T) {
+	f := setUpConflictingForks(t)
+	if out, err := gitCommand(f.repo, "branch", "-m", "main", "renamed").CombinedOutput(); err != nil {
+		t.Fatalf("rename: %v: %s", err, out)
+	}
+	if code, out, err := f.loop(t); code == 0 || err == nil || !strings.Contains(err.Error(), "refs/heads/main") || len(f.passes.rebases) != 0 {
+		t.Fatalf("missing rebase branch = (%d, %v), %d passes\n%s", code, err, len(f.passes.rebases), out)
+	}
+}
+
 // main moves on after the conflict: the rebase pass rebases onto where main is when it starts, not
 // the commit the merge met, so the review covers the work from the base it lands on. After that round
 // is published, main conflicts with it again, and the new merge's request replaces the old one.
 func TestForkRebaseFollowsTheBranchAndASecondConflictReplacesTheRequest(t *testing.T) {
 	f := setUpConflictingForks(t)
 	moved := commitOnMain(t, f.repo, "other.txt", "main moved on\n")
+	if out, err := gitCommand(f.repo, "tag", "parent-only", moved).CombinedOutput(); err != nil {
+		t.Fatalf("tag: %v: %s", err, out)
+	}
 	f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
 	if code, out, err := f.loop(t); code != 0 || err != nil {
 		t.Fatalf("loop after main moved = (%d, %v)\n%s", code, err, out)
+	}
+	if tag := forkspace.GitOut(f.ws, "tag", "-l", "parent-only"); tag != "" {
+		t.Errorf("rebase imported parent tag %s", tag)
 	}
 	if len(f.passes.rebases) != 1 || f.passes.rebases[0].Onto != moved || f.passes.rebases[0].ParentBranch != "main" {
 		t.Fatalf("rebase pass = %+v; want it onto main's newest %s, not the merge's %s", f.passes.rebases, moved, f.parent)

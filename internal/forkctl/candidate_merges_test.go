@@ -48,12 +48,27 @@ func hiddenByMerge(t *testing.T, ws, id string) {
 func TestReviewedCandidateWithAMergeCommitIsNotLanded(t *testing.T) {
 	repo, ws, _, identity, c := prepareForkTaskCandidateHistory(t, "task-merge-hidden", false, hiddenByMerge, nil)
 	parent := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	git(t, repo, "tag", "parent-only", parent)
+	fetchHead := filepath.Join(ws, ".git", "FETCH_HEAD")
+	if err := os.WriteFile(fetchHead, []byte("pending fetch\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkTransfer := func() {
+		t.Helper()
+		if data, err := os.ReadFile(fetchHead); err != nil || string(data) != "pending fetch\n" {
+			t.Errorf("overwrote fork FETCH_HEAD: %q, %v", data, err)
+		}
+		if got := forkspace.GitOut(ws, "tag", "-l", "parent-only"); got != "" {
+			t.Errorf("imported parent tag %s", got)
+		}
+	}
 	var block *ui.UsageError
 	landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false)
 	if landed || !errors.As(err, &block) || block.Headline != "Fork "+identity.Name+"'s commits include a merge commit" ||
 		!strings.Contains(err.Error(), " rebase "+parent+" && coop fork "+identity.Name+" --loop") || !strings.Contains(err.Error(), "Nothing was merged.") {
 		t.Fatalf("merge of a candidate with a merge commit = (%v, %v); want the git rebase a person runs", landed, err)
 	}
+	checkTransfer()
 	// No agent straightens a merge, so ls names the same rebase rather than a conflict for the loop.
 	if s := c.gatherForkStatus(repo, identity.Name, tasks.ReadProjectSnapshot(repo, nil)); s.stateCell() != "changed" ||
 		s.driftLine() != "Changed: its commits include a merge commit; coop fork merge "+identity.Name+" names the git rebase that straightens them" {
@@ -77,6 +92,7 @@ func TestReviewedCandidateWithAMergeCommitIsNotLanded(t *testing.T) {
 	if err := RefuseCandidateMergeCommits(repo, identity, forkspace.GitOut(ws, "rev-parse", "HEAD")); err == nil {
 		t.Fatal("a review round could be frozen over the merge commit")
 	}
+	checkTransfer()
 	git(t, ws, "rebase", "-q", rebase.Onto)
 	if got := CheckRebase(ws, identity.Name, rebase.Onto); got != RebaseFinished {
 		t.Fatalf("straightened history = %v, want finished", got)

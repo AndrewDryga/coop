@@ -2106,14 +2106,21 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	if rebase.Branch != "" && rebase.Branch != "HEAD" {
 		ref = "refs/heads/" + rebase.Branch
 	}
-	if onto := forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); onto != "" && onto != rebase.Onto {
+	onto, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		return 1, fmt.Errorf("fork %s: cannot resolve the rebase target %s: %w", name, ref, err)
+	}
+	if !forkspace.ValidObjectID(onto) {
+		return 1, fmt.Errorf("fork %s: invalid rebase target %s", name, ref)
+	}
+	if onto != rebase.Onto {
 		if err := tasks.RefreshForkCandidateRebase(repo, candidate, onto, rebase.Branch); err != nil {
 			return 1, fmt.Errorf("fork %s: move its rebase to where %s is now: %w", name, rebase.Branch, err)
 		}
 		rebase.Onto = onto
 	}
 	// The parent's commit has to be in the fork's repository for the box to rebase onto it.
-	if err := forkspace.GitRun(ws, "fetch", "--quiet", repo, ref); err != nil {
+	if err := forkspace.GitFetchPinnedContext(context.Background(), repo, ws, rebase.Onto); err != nil {
 		return 1, fmt.Errorf("fork %s: fetching the parent into the fork: %w", name, err)
 	}
 	// A merge commit the branch holds is refused whatever the agent does with it, so no agent runs

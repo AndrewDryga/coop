@@ -857,8 +857,7 @@ func inspectSessionChangesPageAtParent(
 	// The parent may have advanced since this fork was cloned. Import only the exact trusted
 	// parent commit into the fork object database, without updating FETCH_HEAD or any ref, so the
 	// cross-repository divergence calculation does not turn a normal parent advance into "bad object".
-	if _, _, err := runSessionWorkspaceGit(workspace, sessionWorkspaceGitOutputLimit,
-		"fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--", repo, parentHead); err != nil {
+	if err := fetchSessionParent(repo, workspace, parentHead); err != nil {
 		return WorkspaceChanges{}, fmt.Errorf("read current parent for comparison: %w", err)
 	}
 	ahead, behind, err := sessionWorkspaceCounts(workspace, "rev-list", "--left-right", "--count", parentHead+"..."+forkHead)
@@ -1335,12 +1334,19 @@ func discardSessionWorkspaceLocked(plan WorkspaceDiscardPlan) error {
 	return applySessionWorkspaceDiscardLocked(plan, validated)
 }
 
+func fetchSessionParent(repo, workspace, commit string) error {
+	err := forkspace.GitFetchPinnedContext(context.Background(), repo, workspace, commit)
+	if err != nil && len(err.Error()) > sessionWorkspaceErrorLimit {
+		return errors.New("could not fetch the selected parent commit (Git error output exceeded the session limit)")
+	}
+	return err
+}
+
 func sessionWorkspaceUnmergedFromParent(repo, workspace, parentHead string) (bool, error) {
 	if !forkspace.ValidObjectID(parentHead) {
 		return false, errors.New("parent commit is invalid")
 	}
-	if _, _, err := runSessionWorkspaceGit(workspace, sessionWorkspaceGitOutputLimit,
-		"fetch", "--quiet", "--no-write-fetch-head", "--no-tags", "--", repo, parentHead); err != nil {
+	if err := fetchSessionParent(repo, workspace, parentHead); err != nil {
 		return false, fmt.Errorf("fetch parent commit: %w", err)
 	}
 	head, err := sessionWorkspaceCommit(workspace, "HEAD")

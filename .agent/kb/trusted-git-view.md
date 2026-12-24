@@ -558,6 +558,10 @@ These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
 
+- 2026-12-24 — Ordinary fork rebases and session comparisons fetch the exact selected parent
+  through a private source view. Resolve a recorded branch again before refreshing a rebase.
+  A deleted branch must not reuse the previous commit. Preserve unrelated tags and FETCH_HEAD.
+
 - 2026-12-24 — Protect unfinished Git operations in forks and submodules through merge recovery and removal.
 
 - 2026-12-24 — Check the first setup install and recovery under the same lock. Retain the original split base.

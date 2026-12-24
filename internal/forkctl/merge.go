@@ -1066,7 +1066,7 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 	// Every git command here runs on an agent-controlled tree (the fork ws AND the parent repo,
 	// whose .git the agent could have poisoned), so all go through the hardened helpers — a planted
 	// .git/hooks/* or malicious .git/config must not execute on the host (forkspace.GitHardening).
-	if err := forkspace.GitRun(ws, "fetch", "--quiet", repo); err != nil {
+	if err := forkspace.GitFetchPinnedContext(context.Background(), repo, ws, head); err != nil {
 		return fmt.Errorf("%s: fetching parent into the fork: %w", name, err)
 	}
 	// Rebase the fork's branch by NAME, not whatever the agent left checked out, so the branch we
