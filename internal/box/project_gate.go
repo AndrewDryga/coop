@@ -83,8 +83,8 @@ func (g *projectGate) serveStream(ctx context.Context, conn io.ReadWriter) error
 // The two project slots protect a cache. Different projects still draw from
 // the same VM. Hold a separate lease for the maximum size of this box's
 // memory mount. A failed reservation only changes the temporary directory.
-func (g *projectGate) planScratch(ctx context.Context, memory string, capacity func(context.Context) runtime.Machine) {
-	g.scratchBytes = gateTmpfsBytes(memory)
+func (g *projectGate) planScratch(ctx context.Context, size int64, capacity func(context.Context) runtime.Machine) {
+	g.scratchBytes = size
 	g.machine = sync.OnceValue(func() runtime.Machine { return capacity(ctx) })
 }
 

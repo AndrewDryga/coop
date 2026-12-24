@@ -74,7 +74,12 @@ RAM and both charge writes to the same memory limit. Filtered launches check the
 reported byte count before starting the agent.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
-rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell helper waits for a slot, then uses a private
+rounded down to whole MiB with a 1 MiB minimum, up to 4g with no limit).
+With no explicit limit and a bound Docker daemon, the two automatic mounts
+share at most three quarters of the reported VM memory. Reserve up to 1 GiB
+for `/dev/shm` and leave at least 1 MiB per mount. Without a bound daemon,
+use the existing defaults and check capacity when the gate asks for a lease.
+The shell helper waits for a slot, then uses a private
 `run.XXXXXX` there when 4 GiB is free. Both helpers also check the box's remaining
 memory on cgroup v1 or v2 and the Linux VM's MemAvailable when reported.
 Only the cgroup usage needs the inactive file cache discount. For managed
@@ -126,6 +131,7 @@ doesn't use them, so they were removed after running it.
 
 ## Changelog
 
+- 2026-12-24. Size both automatic memory mounts from the bound daemon before launch. Keep explicit tuning and disk fallback.
 - 2026-12-24. Reserve scratch for direct fork gates only at the shell helper’s 4 GiB minimum.
 
 - 2026-12-24. A memory mount below the local check minimum now takes a disk grant.

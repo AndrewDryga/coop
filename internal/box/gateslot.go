@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // IsolatedSlotsPath is a read-only bind containing only the project's two
@@ -61,12 +62,22 @@ const GateSlotPath = "/usr/local/bin/coop-gate-slot"
 // size /dev/shm from the entire VM. Keep room for browsers without reserving
 // memory. As with gate scratch, actual use counts towards the box limit.
 func SharedMemorySize(memory string) string {
-	size := int64(1 << 30)
+	return strconv.FormatInt(sharedMemoryBytes(memory, 0), 10)
+}
+
+func sharedMemoryBytes(memory string, daemonMemory int64) int64 {
+	size := defaultSharedMemory
 	if limit, ok := boxlimit.MemoryBytes(memory); ok && limit > 0 {
 		size = min(limit, max(64<<20, limit/4), 4<<30)
+	} else if daemonMemory > 0 {
+		// Even the smallest gate mount needs one MiB. Docker interprets
+		// zero as a request for its own default.
+		size = min(size, max(1<<20, (runtime.MemoryBudget(daemonMemory)-(1<<20))>>20<<20))
 	}
-	return strconv.FormatInt(size, 10)
+	return size
 }
+
+const defaultSharedMemory = int64(1 << 30)
 
 // GateTmpPath is the folder a gate keeps its temp files in. A Docker box that carries coop-gate-slot
 // mounts it as memory (gateTmpfs), because a box's /tmp sits on the runtime's disk: on OrbStack an
@@ -81,19 +92,26 @@ const gateTmpfsOptions = "rw,exec,nosuid,nodev"
 
 // gateTmpfsBytes sizes the mount and its host lease. memory is the box's limit (COOP_MEMORY), empty for
 // none. Files count against the limit, so even small boxes get only a quarter.
-// The helper falls back to disk for builds. A box with no limit gets 4g: coop's own full gate peaked at
+// The helper falls back to disk for builds. A box with no limit gets up to 4g: coop's own full gate peaked at
 // 2.6 GiB there (2026-11-29), and its fork merge gate runs in this folder. A tmpfs holds memory
 // only for the files in it, so the size is a cap, not a reservation.
-func gateTmpfsBytes(memory string) int64 {
+func gateTmpfsBytes(memory string, daemonMemory int64) int64 {
 	size := int64(4 << 30)
 	if limit, ok := boxlimit.MemoryBytes(memory); ok && limit > 0 {
-		size = max(limit/4, 1<<20) // never round to size=0 (unlimited)
+		size = limit / 4
+	} else if daemonMemory > 0 {
+		// A disk grant redirects the helper but leaves the mount writable.
+		// Leave space for /dev/shm even if both mounts fill at once.
+		size = min(size, runtime.MemoryBudget(daemonMemory)-defaultSharedMemory)
 	}
-	return size >> 20 << 20
+	return max(size, 1<<20) >> 20 << 20 // zero would mean unlimited
 }
 
 func gateTmpfs(memory string) string {
-	size := gateTmpfsBytes(memory)
+	return gateTmpfsOption(gateTmpfsBytes(memory, 0))
+}
+
+func gateTmpfsOption(size int64) string {
 	unit, shift := "m", 20
 	if size%(1<<30) == 0 {
 		unit, shift = "g", 30
@@ -101,8 +119,8 @@ func gateTmpfs(memory string) string {
 	return GateTmpPath + ":" + gateTmpfsOptions + ",size=" + strconv.FormatInt(size>>shift, 10) + unit
 }
 
-// IsGateTmpfs reports whether value is the --tmpfs value a box with that memory limit gets, size
-// included. A filtered box may ask for no other tmpfs.
+// IsGateTmpfs checks the default plan without a bound daemon's capacity.
+// A filtered launch also uses the memory reported by its own Docker daemon.
 func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) }
 
 // GateSlotScript runs a command under a project slot. Ordinary boxes use

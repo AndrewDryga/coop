@@ -386,11 +386,11 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 			directoryRoots = append(directoryRoots, canonical)
 		}
 	}
-	if shm != "" && shm != SharedMemorySize(memory) {
+	if shm != "" && shm != strconv.FormatInt(sharedMemoryBytes(memory, f.daemonMemory), 10) {
 		return errors.New("restricted workload shared memory size differs from the plan")
 	}
 	// One tmpfs at most, and exactly the one coop plans for this box, size included.
-	if len(tmpfs) > 1 || len(tmpfs) == 1 && !IsGateTmpfs(tmpfs[0], memory) {
+	if len(tmpfs) > 1 || len(tmpfs) == 1 && tmpfs[0] != gateTmpfsOption(gateTmpfsBytes(memory, f.daemonMemory)) {
 		return errors.New("restricted workload tmpfs is not the gate's temp folder")
 	}
 	if err := f.store.CheckExposure(exposed); err != nil {

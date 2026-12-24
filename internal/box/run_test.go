@@ -3651,7 +3651,7 @@ func TestBoxLimits(t *testing.T) {
 	cfg := &config.Config{Pids: "4096", Memory: "4g", CPUs: "2", NoNewPrivileges: true}
 	for _, name := range []string{"docker", "/usr/local/bin/docker", "/opt/homebrew/bin/docker"} {
 		rt := runtime.Runtime{Name: name}
-		got := boxLimits(cfg, rt)
+		got := boxLimits(cfg, rt, 0)
 		for _, want := range [][]string{
 			{"--security-opt", "no-new-privileges"}, {"--pids-limit", "4096"},
 			{"--memory", "4g"}, {"--shm-size", "1073741824"}, {"--cpus", "2"}, {"--cap-drop", "ALL"},
@@ -3662,17 +3662,17 @@ func TestBoxLimits(t *testing.T) {
 		}
 	}
 	fraction := &config.Config{Memory: "67108864.999999999"}
-	if got := boxLimits(fraction, runtime.Runtime{Name: "docker"}); !containsSeq(got, []string{"--memory", "67108864"}) {
+	if got := boxLimits(fraction, runtime.Runtime{Name: "docker"}, 0); !containsSeq(got, []string{"--memory", "67108864"}) {
 		t.Errorf("fractional memory rounded beyond the ceiling: %v", got)
 	}
 	// Apple `container` (and any non-OCI/unknown runtime) gets none — its CLI differs.
-	if got := boxLimits(cfg, runtime.Runtime{Name: "container"}); got != nil {
+	if got := boxLimits(cfg, runtime.Runtime{Name: "container"}, 0); got != nil {
 		t.Errorf("container runtime should get no docker flags, got %v", got)
 	}
 	// Off switches drop the resource/privilege flags, but --cap-drop ALL is unconditional (the
 	// agent workloads need no capabilities). Shared memory is still private and bounded.
 	off := &config.Config{Pids: "unlimited", NoNewPrivileges: false}
-	if got := boxLimits(off, runtime.Runtime{Name: "docker"}); !slices.Equal(got, []string{"--cap-drop", "ALL", "--shm-size", "1073741824"}) {
+	if got := boxLimits(off, runtime.Runtime{Name: "docker"}, 0); !slices.Equal(got, []string{"--cap-drop", "ALL", "--shm-size", "1073741824"}) {
 		t.Errorf("with optional limits off, want capability drop and private shared memory, got %v", got)
 	}
 }
@@ -5039,7 +5039,7 @@ func TestFitProjectLimits(t *testing.T) {
 		asked.CPUs != "2.000000001" || asked.Memory != "2g" || base.CPUs != "" {
 		t.Fatalf("wrong limits or mutated input: %v %v %v", fitted.CPUs, fitted.Memory, asked.Memory)
 	}
-	args := strings.Join(boxLimits(fitted, runtime.Runtime{Name: "docker"}), " ")
+	args := strings.Join(boxLimits(fitted, runtime.Runtime{Name: "docker"}, 0), " ")
 	if !strings.Contains(args, "--memory 1207959552") || !strings.Contains(args, "--cpus 1.5") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1152m")) {
 		t.Fatalf("runtime plan: %s", args)
 	}

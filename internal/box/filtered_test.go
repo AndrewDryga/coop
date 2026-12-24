@@ -1341,6 +1341,32 @@ func TestFilteredMountsTakeOnlyThePlannedGateTmpfs(t *testing.T) {
 	}
 }
 
+func TestFilteredMountsUseBoundDaemonMemory(t *testing.T) {
+	f, _ := filteredFixture(t)
+	f.daemonMemory = 4 << 30
+	opts := []string{"--shm-size", "1073741824", "--tmpfs", GateTmpPath + ":rw,exec,nosuid,nodev,size=2g"}
+	if err := f.validateMounts(opts, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	opts[3] = gateTmpfs("")
+	if err := f.validateMounts(opts, nil, nil); err == nil {
+		t.Fatal("accepted the larger unbound mount on a small daemon")
+	}
+	f.daemonMemory = 1 << 30
+	opts[3] = GateTmpPath + ":rw,exec,nosuid,nodev,size=1m"
+	if err := f.validateMounts(opts, nil, nil); err == nil {
+		t.Fatal("accepted a full GiB of shared memory on a 1 GiB daemon")
+	}
+	opts[1] = "804257792" // 767 MiB
+	if err := f.validateMounts(opts, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	limits := boxLimits(&config.Config{}, runtime.Runtime{Name: "docker"}, f.daemonMemory)
+	if !containsSeq(limits, opts[:2]) {
+		t.Fatalf("wrong shared memory limit: %q", limits)
+	}
+}
+
 func TestFilteredPublicLaunchRequiresCaptureAndRejectsExtraArgs(t *testing.T) {
 	for _, test := range []struct {
 		mode    string

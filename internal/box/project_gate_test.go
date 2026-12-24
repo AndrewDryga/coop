@@ -92,7 +92,7 @@ func TestProjectGateScratchBudget(t *testing.T) {
 	root := t.TempDir()
 	gate := func(pool, daemon, limit string) *projectGate {
 		g := newProjectGate(filepath.Join(root, pool))
-		g.planScratch(t.Context(), limit, func(context.Context) coopruntime.Machine {
+		g.planScratch(t.Context(), gateTmpfsBytes(limit, 12<<30), func(context.Context) coopruntime.Machine {
 			return coopruntime.Machine{ID: daemon, Memory: 12 << 30}
 		})
 		return g
@@ -117,13 +117,39 @@ func TestProjectGateScratchBudget(t *testing.T) {
 	requestGate(t, t.Context(), gate("small", "two", "8g"), 'G')
 }
 
+func TestProjectGateAutomaticMountBudget(t *testing.T) {
+	root := t.TempDir()
+	for _, test := range []struct {
+		vm, want int64
+		direct   bool
+		grant    byte
+	}{
+		{0, 4 << 30, false, 'D'}, {1 << 30, 1 << 20, false, 'D'},
+		{3 << 30, 1280 << 20, false, 'D'}, {4 << 30, 2 << 30, true, 'D'},
+		{4 << 30, 2 << 30, false, 'G'}, {12 << 30, 4 << 30, true, 'G'},
+	} {
+		g := newProjectGate(root)
+		g.directGate = test.direct
+		g.planScratch(t.Context(), gateTmpfsBytes("", test.vm), func(context.Context) coopruntime.Machine {
+			return coopruntime.Machine{ID: "small", Memory: test.vm}
+		})
+		if g.scratchBytes != test.want || gateTmpfsBytes("8g", test.vm) != 2<<30 {
+			t.Fatalf("daemon %d: scratch %d, want %d with explicit tuning unchanged", test.vm, g.scratchBytes, test.want)
+		}
+		if shm := sharedMemoryBytes("", test.vm); test.vm > 0 && shm+g.scratchBytes > coopruntime.MemoryBudget(test.vm) {
+			t.Fatalf("combined mounts %d + %d exceed budget on daemon %d", shm, g.scratchBytes, test.vm)
+		}
+		requestGate(t, t.Context(), g, test.grant).stop()
+	}
+}
+
 func TestProjectGateScratchBelowLocalMinimum(t *testing.T) {
 	root := t.TempDir()
 	grant := func(pool, memory string, direct bool, want byte) {
 		t.Helper()
 		g := newProjectGate(filepath.Join(root, pool))
 		g.directGate = direct
-		g.planScratch(t.Context(), memory, func(context.Context) coopruntime.Machine {
+		g.planScratch(t.Context(), gateTmpfsBytes(memory, 8<<30), func(context.Context) coopruntime.Machine {
 			return coopruntime.Machine{ID: "one", Memory: 8 << 30}
 		})
 		requestGate(t, t.Context(), g, want)
@@ -144,7 +170,7 @@ func TestProjectGateConcurrentScratch(t *testing.T) {
 	grants := make(chan byte, 8)
 	for i := range cap(grants) {
 		g := newProjectGate(filepath.Join(root, strconv.Itoa(i)))
-		g.planScratch(t.Context(), "", testGateMachine)
+		g.planScratch(t.Context(), gateTmpfsBytes("", 8<<30), testGateMachine)
 		ticket := new(gateTicket)
 		t.Cleanup(ticket.close)
 		go func() {
@@ -186,7 +212,7 @@ func TestProjectGateControllerExit(t *testing.T) {
 		if err := g.try(t.Context(), dir, &queued); err != nil || queued.file == nil || queued.slot != nil {
 			t.Fatalf("queued: %v", err)
 		}
-		g.planScratch(t.Context(), "", testGateMachine)
+		g.planScratch(t.Context(), gateTmpfsBytes("", 8<<30), testGateMachine)
 		if g.grant(t.Context(), &active) != 'G' {
 			t.Fatal("expected memory before controller exit")
 		}
@@ -222,10 +248,10 @@ func TestProjectGateControllerExit(t *testing.T) {
 		t.Fatalf("controller did not start: %q %v %v", ready, err, cmd.Wait())
 	}
 	other := newProjectGate(filepath.Join(filepath.Dir(cache), "other"))
-	other.planScratch(t.Context(), "", testGateMachine)
+	other.planScratch(t.Context(), gateTmpfsBytes("", 8<<30), testGateMachine)
 	requestGate(t, t.Context(), other, 'D').stop()
 	next := newProjectGate(cache)
-	next.planScratch(t.Context(), "", testGateMachine)
+	next.planScratch(t.Context(), gateTmpfsBytes("", 8<<30), testGateMachine)
 	sibling := requestGate(t, t.Context(), next, 'W')
 	_ = in.Close()
 	if err := cmd.Wait(); err != nil {

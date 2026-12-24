@@ -237,6 +237,10 @@ func TestDiskScratchLiveInARealBox(t *testing.T) {
 	const hold = `set -eu
 test -S /coop/tasks/gate.sock
 test "$COOP_GATE_SLOT_HELD" = 1
+for mount in /tmp/coop-gate /dev/shm; do
+  test "$(stat -f -c %T "$mount")" = tmpfs
+  test "$(( $(stat -f -c %b "$mount") * $(stat -f -c %S "$mount") ))" = 201326592
+done
 case "$TMPDIR" in /tmp/coop-gate-run.*) ;; *) echo "unexpected scratch $TMPDIR"; exit 4;; esac
 fs=$(stat -f -c %T "$TMPDIR")
 test "$fs" != tmpfs && test "$fs" != ramfs || exit 5

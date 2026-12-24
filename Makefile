@@ -301,7 +301,7 @@ GATE_GOCACHE ?= $(HOME)/.cache/coop-gate/go-build
 # Both keep the gate's temp files in a coop box's memory folder (box.GateTmpPath), as the box's
 # coop-gate-slot does: on the box's disk an fsync is slow, and internal/tasks' tests took 163 s
 # there and 54 s in memory (2026-11-29, loop box image). The folder is a quarter of a box's memory
-# limit, 4g with none, and each gate uses it only when that much of it is free as it starts: the full
+# limit, up to 4g with none. Each gate checks free space before using it. The full
 # gate's suites peaked at 2.6 GiB (12 cores; Go's build folder and the tests' must share one disk,
 # so both go there), and check-local at 686 MiB, twice over for a worker and its delegate. With less
 # free the gate runs on disk, which is slower. Under coop-gate-slot, which already chose the folder,

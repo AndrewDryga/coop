@@ -1428,6 +1428,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	// The relay runs in a separate container. Only managed clients and
 	// launches already using the task socket are known to have Node.
+	// Use the same size for the mount and the host lease. Only a bound
+	// daemon supplies a trustworthy capacity without another probe.
+	var daemonMemory int64
+	if filtered != nil {
+		daemonMemory = filtered.daemonMemory
+	}
+	scratchBytes := gateTmpfsBytes(cfg.Memory, daemonMemory)
 	var dockerGate *projectGate
 	if spec.Cache && !spec.Login && rt.IsDocker() && !spec.ControllerJob && cfg.ImageOverride == "" &&
 		(spec.TaskTools != nil || IsManagedBase(spec.Image) || IsToolchainImage(spec.Image) && IsManagedBase(cfg.BaseImage) || filtered != nil && filtered.record.ClientImage != "") {
@@ -1446,7 +1453,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		dockerGate.directGate = requiresGateRelay(spec)
 		if filesystemBinding != nil {
 			// The filtered helper may start alongside admission.
-			dockerGate.planScratch(nativeCtx, cfg.Memory, filesystemBinding.Capacity)
+			dockerGate.planScratch(nativeCtx, scratchBytes, filesystemBinding.Capacity)
 		}
 		if spec.taskVolume == "" {
 			spec.taskVolume = NewTaskChannelVolume()
@@ -1516,6 +1523,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err != nil {
 		return -1, err
 	}
+	if filtered == nil && admission != nil && admission.docker != nil {
+		daemonMemory = admission.docker.Info().MemTotal
+		scratchBytes = gateTmpfsBytes(cfg.Memory, daemonMemory)
+	}
 	if dockerGate != nil && filesystemBinding == nil {
 		// Unfiltered runs only know the chosen daemon and the lifetime
 		// of their context after filesystem admission.
@@ -1523,7 +1534,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if admission != nil && admission.docker != nil {
 			capacity = admission.docker.Capacity
 		}
-		dockerGate.planScratch(nativeCtx, cfg.Memory, capacity)
+		dockerGate.planScratch(nativeCtx, scratchBytes, capacity)
 	}
 	secretCount, mountProtected := 0, false
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
@@ -2118,7 +2129,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		spec.gateSlotFile = slot
 		if rt.SupportsRunLimits() {
-			spec.gateTmpfs = gateTmpfs(cfg.Memory)
+			spec.gateTmpfs = gateTmpfsOption(scratchBytes)
 		}
 	}
 	if spec.gitSettingsDir != "" {
@@ -2627,7 +2638,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, err)
 		}
 		options := assembleOptions(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP,
-			mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, "", envFile, boxLimits(cfg, rt)...)
+			mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, "", envFile, boxLimits(cfg, rt, daemonMemory)...)
 		options, capturedEnv, err := captureRequiredMCPEnv(options, requiredMCPEnv, artifacts)
 		if err != nil {
 			return finish(-1, err)
@@ -3180,7 +3191,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		spec.ExtraArgs = append(spec.ExtraArgs, "--entrypoint", spec.Cmd[0])
 		spec.Cmd = spec.Cmd[1:]
 	}
-	limits := boxLimits(cfg, rt)
+	limits := boxLimits(cfg, rt, daemonMemory)
 	args := assembleArgs(cfg, rt.SupportsInit(), spec, mounts, decoy.Name(), decoyDir, workdir, mode, rawMCP, mcpMounts, consultMounts, gitMounts, instructionMounts, synthMounts, networkName, envFile, limits...)
 	optionEnd := len(args) - len(spec.Cmd) - 1
 	options, capturedEnv, err := captureRequiredMCPEnv(args[:optionEnd], requiredMCPEnv, artifacts)
@@ -4632,7 +4643,7 @@ func noticeKeptNoNewPrivileges(cfg *config.Config, spec RunSpec) {
 // Apple's `container` CLI differs, so they're skipped there (its hardening is
 // tracked separately). All are config-driven (COOP_PIDS/MEMORY/CPUS,
 // COOP_NO_NEW_PRIVILEGES).
-func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
+func boxLimits(cfg *config.Config, rt runtime.Runtime, daemonMemory int64) []string {
 	if !rt.SupportsRunLimits() && !rt.AppleReady() {
 		return nil
 	}
@@ -4668,7 +4679,7 @@ func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
 		}
 		a = append(a, "--memory", memory)
 	}
-	a = append(a, "--shm-size", SharedMemorySize(cfg.Memory))
+	a = append(a, "--shm-size", strconv.FormatInt(sharedMemoryBytes(cfg.Memory, daemonMemory), 10))
 	if cfg.CPUs != "" {
 		a = append(a, "--cpus", cfg.CPUs)
 	}

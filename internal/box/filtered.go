@@ -116,6 +116,7 @@ func capturedSessionWorkspace(capture *CapturedEgress, spec RunSpec, runRepo str
 }
 
 type filteredExecution struct {
+	daemonMemory        int64        // same bound daemon that will create and inspect the agent
 	finishPersonal      func() error // saves edits only after removal of every consumer
 	agentIdentity       agentIdentity
 	store               *networkstate.Store
@@ -367,7 +368,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 			ui.Detail("waiting for Docker to start this box (%s so far)", elapsed.Round(time.Second))
 		}
 	}
-	f := &filteredExecution{store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, sshVolume: spec.ssh.volumeName(), sshDestinations: spec.ssh.destinations(), authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
+	f := &filteredExecution{daemonMemory: docker.Info().MemTotal, store: capture.Store, docker: docker, policy: policy, agentIdentity: boxAgentIdentity(), ids: map[string]string{}, taskVolume: spec.taskVolume, sshVolume: spec.ssh.volumeName(), sshDestinations: spec.ssh.destinations(), authMarkers: authMarkers, authoritySpec: spec, authorityConfig: cfg, sections: sections}
 	f.native = spec.native
 	if brokerPlan != nil {
 		f.broker = &credentialBrokerRun{plan: brokerPlan}
