@@ -530,8 +530,8 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 task-channel-e2e: ## In-box task claims, completion, handoff and concurrent gate access (needs the coop-box image)
 	@go test -tags boxruntimee2e -run '^Test(TaskChannel(LiveInARealBox|PrivateHandoff|InteractiveClaims)|DockerGateSiblingProgress)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
-private-folders-e2e: ## Check box.private persistence and offline cache isolation across forks (needs Docker and the coop-box image)
-	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
+private-folders-e2e: ## Check private folders, offline caches and concurrent disk scratch (needs Docker Compose and the coop-box image)
+	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache|DiskScratch)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved key through a run's socket, and nothing else reaches it (needs Docker; builds the gateway image)
 	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/

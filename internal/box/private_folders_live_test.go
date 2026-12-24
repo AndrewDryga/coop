@@ -29,21 +29,9 @@ func TestPrivateFoldersLiveInARealBox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no runtime: %v", err)
 	}
-	// Kernel protection leaves its controller running for the next launch. This test's state, which
-	// records it, is its own, so no later launch would reuse it: it goes with the test.
-	t.Cleanup(func() {
-		state, err := filesystemControllerState()
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		entries, _ := os.ReadDir(state)
-		for _, entry := range entries {
-			if r, recorded, err := scannedFilesystemController(filepath.Join(state, entry.Name())); err == nil && recorded {
-				_ = rt.Silent("rm", "-f", r.Container.Name)
-			}
-		}
-	})
+	if rt.IsDocker() {
+		PrepareTaskFilesystemState(t)
+	}
 	for _, kernel := range []bool{true, false} {
 		name := "mounts"
 		if kernel {

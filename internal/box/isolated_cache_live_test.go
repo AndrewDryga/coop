@@ -26,6 +26,9 @@ func TestIsolatedCacheLiveInARealBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if rt.IsDocker() {
+		PrepareTaskFilesystemState(t)
+	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true, BaseImage: ManagedBaseRepository}
 	PrepareRuntimeState(t, rt, cfg)
 	ResolveBaseImage(cfg)

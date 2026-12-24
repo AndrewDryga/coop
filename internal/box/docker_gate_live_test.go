@@ -3,15 +3,18 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -28,6 +31,7 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 	if !rt.IsDocker() {
 		t.Skip("Docker helper channel")
 	}
+	PrepareTaskFilesystemState(t)
 	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true, BaseImage: ManagedBaseRepository}
 	PrepareRuntimeState(t, rt, cfg)
 	ResolveBaseImage(cfg)
@@ -161,4 +165,131 @@ touch release-second
 		t.Fatal(err)
 	}
 	t.Log("two idle slots, later sibling first, 4 MiB task reply under relay limits, nested gate exit 17, original waiter resumed")
+}
+
+// A small box cannot put its build in RAM. Hold two disk-backed checks
+// across a service probe, then reuse a warm cache and fail the last check.
+func TestDiskScratchLiveInARealBox(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rt.IsDocker() {
+		t.Skip("Docker project gate")
+	}
+	PrepareTaskFilesystemState(t)
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true,
+		BaseImage: ManagedBaseRepository, Memory: "768m", Pids: "192", CPUs: "1", NoNewPrivileges: true}
+	ResolveBaseImage(cfg)
+	if !ImageExists(rt, cfg.BaseImage) {
+		t.Fatalf("build %s first", cfg.BaseImage)
+	}
+	srv, file := writeCompose(t, fmt.Sprintf(`services:
+  probe:
+    image: %q
+    entrypoint: [sh, -ec]
+    command: ["cat /proc/sys/kernel/random/uuid >/tmp/generation; exec sleep 300"]
+    healthcheck: {test: [CMD, test, -s, /tmp/generation], interval: 1s, retries: 10}
+`, cfg.BaseImage))
+	var output bytes.Buffer
+	t.Cleanup(func() {
+		if err := DownServicesFile(rt, srv, file, false, &output, &output); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := UpServicesReviewed(rt, srv, file, nil, &output, &output); err != nil {
+		t.Fatalf("start service: %v %s", err, output.String())
+	}
+	probe := func() string { return composeExec(t, rt, srv, file, "", "cat /tmp/generation") }
+	generation := probe()
+	if len(generation) != 36 {
+		t.Fatalf("missing service generation: %q", generation)
+	}
+
+	build, _ := gitrepo.NewCommitted(t)
+	parent, _ := gitrepo.NewCommitted(t)
+	build, parent = realPath(t, build), realPath(t, parent)
+	gate := testProjectGate(t, cfg, parent, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
+	spec := func(repo string) RunSpec {
+		return RunSpec{Ctx: ctx, Image: cfg.BaseImage, Repo: repo, Workdir: "/workspace", Cache: true, Batch: true, Quiet: true}
+	}
+	install, review := spec(build), spec(gate.Dir())
+	review.Review = true
+	review.PolicyRepo, review.ActivityRepo, review.ActivityKind = parent, parent, forkspace.ExecutionReview
+	for _, s := range []RunSpec{install, review} {
+		cache, _, err := projectCacheVolume(s)
+		if err != nil || cache == "" || rt.Silent("volume", "inspect", cache) {
+			t.Fatalf("expected a fresh cache: %v", err)
+		}
+		t.Cleanup(func() {
+			if rt.Silent("volume", "inspect", cache) {
+				if err := rt.RemoveVolume(context.Background(), cache); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	const hold = `set -eu
+test -S /coop/tasks/gate.sock
+test "$COOP_GATE_SLOT_HELD" = 1
+case "$TMPDIR" in /tmp/coop-gate-run.*) ;; *) echo "unexpected scratch $TMPDIR"; exit 4;; esac
+fs=$(stat -f -c %T "$TMPDIR")
+test "$fs" != tmpfs && test "$fs" != ramfs || exit 5
+printf '%s\n' "$TMPDIR" > /workspace/where
+dd if=/dev/zero of="$TMPDIR/block" bs=1M count=4 2>/dev/null
+touch /workspace/ready
+while [ ! -e /workspace/go ]; do sleep .1; done
+test -s "$TMPDIR/block"
+`
+	review.Cmd = []string{GateSlotPath, "sh", "-ec", hold + `git status --porcelain >/dev/null
+git diff --quiet HEAD --
+touch reviewed`}
+	putHostFile(t, build, "install", hold+offlineInstall, 0644)
+	install.Cmd = []string{"sh", "-ec", `
+coop-gate-slot sh -ec 'sh /workspace/install seed; touch /workspace/built'
+test ! -e "$(cat where)"
+code=0
+coop-gate-slot sh -ec 'sh /workspace/install warm; touch /workspace/reused; exit 17' || code=$?
+test "$code" = 17
+test ! -e "$(cat where)"
+test -e reused`}
+	run := func(s RunSpec, launch func(*config.Config, runtime.Runtime, RunSpec) (int, error)) {
+		c := *cfg
+		workers.Go(func() {
+			var out bytes.Buffer
+			s.Stdout, s.Stderr = &out, &out
+			if code, err := launch(&c, rt, s); err != nil || code != 0 {
+				t.Errorf("review=%t exit=%d: %v %.1400s", s.Review, code, err, out.String())
+				cancel()
+			}
+		})
+	}
+	run(install, Run)
+	run(review, gate.Run)
+	exists := func(dir, name string) bool { _, err := os.Stat(filepath.Join(dir, name)); return err == nil }
+	for !exists(build, "ready") || !exists(gate.Dir(), "ready") {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("checks did not overlap: %v", ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if probe() != generation {
+		t.Fatal("service restarted during overlap")
+	}
+	for _, dir := range []string{build, gate.Dir()} {
+		putHostFile(t, dir, "go", "", 0644)
+	}
+	workers.Wait()
+	if !exists(build, "built") || !exists(build, "reused") || !exists(gate.Dir(), "reviewed") || exists(parent, "reviewed") {
+		t.Fatal("lost build result or review escaped its private checkout")
+	}
+	if probe() != generation {
+		t.Fatal("service restarted after build")
+	}
 }
