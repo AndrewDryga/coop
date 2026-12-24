@@ -570,3 +570,77 @@ func TestRetiredAssignmentRefusesLateToolCalls(t *testing.T) {
 		t.Fatalf("log after retirement: %s %v", data, err)
 	}
 }
+
+func TestAssignmentFollowsMovesButRefusesAReplacementDuringCompletion(t *testing.T) {
+	for _, replace := range []string{"folder", "queue", "neither"} {
+		t.Run(replace, func(t *testing.T) {
+			root := queue(t, map[string]string{"mine": tasks.StateTodo})
+			workspace := filepath.Dir(filepath.Dir(root))
+			a, err := tasks.AssignLoopTaskOnly([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+			if err != nil || a.Lease == nil {
+				t.Fatalf("assign: %v", err)
+			}
+			defer a.Lease.Release()
+			finishChecklist(t, root, "mine")
+			secretCalls := 0
+			server, err := New(Authority{Workspace: workspace, QueueRoots: []string{root}, Assigned: "mine",
+				CheckAssignment: a.Lease.CheckAssignment,
+				RequestSecret:   func(string, string) (string, error) { secretCalls++; return "pending", nil },
+				ValidateAssignedCompletion: func(CompletionClaim) error {
+					if replace == "neither" {
+						return nil
+					}
+					path := a.Task.Item.Dir
+					if replace == "queue" {
+						path = root
+					}
+					if err := os.Rename(path, path+".previous"); err != nil {
+						return err
+					}
+					return os.CopyFS(path, os.DirFS(path+".previous"))
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Retire()
+			session := newSession(t, server)
+			session.mustCall("tasks_append_log", map[string]any{"id": "mine", "entry": "Earlier work."})
+			args := map[string]any{"id": "mine", "unrun_checks": []string{}}
+			if replace == "neither" {
+				session.mustCall("tasks_complete", args)
+				if err := a.Lease.CheckAssignment(root, "mine", tasks.StateDone); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Lease.Release(); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.Lease.CheckAssignment(root, "mine", tasks.StateDone); err == nil {
+					t.Fatal("released assignment still valid")
+				}
+				return
+			}
+			for _, call := range []struct {
+				name string
+				args map[string]any
+			}{
+				{"tasks_complete", args},
+				{"tasks_append_log", map[string]any{"id": "mine", "entry": "Late change."}},
+				{"secrets_request", map[string]any{"name": "TOKEN", "reason": "Check assignment."}},
+			} {
+				if got := session.mustRefuse(call.name, call.args); !strings.Contains(got, "changed during this attempt") {
+					t.Fatalf("%s: %s", call.name, got)
+				}
+			}
+			body, err := os.ReadFile(filepath.Join(a.Task.Item.Dir, "log.md"))
+			if err != nil || strings.Contains(string(body), "Late change.") || secretCalls != 0 {
+				t.Fatalf("changed replacement or requested secret: %s, %v, calls %d", body, err, secretCalls)
+			}
+			if err := tasks.MoveTaskDir(root, a.Task.Item, tasks.StateDone); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Lease.MarkCompleted(filepath.Join(root, tasks.StateDone, "mine")); err == nil || !strings.Contains(err.Error(), "changed during this attempt") {
+				t.Fatalf("completion receipt: %v", err)
+			}
+		})
+	}
+}

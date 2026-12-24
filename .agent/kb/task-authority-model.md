@@ -3,7 +3,7 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
@@ -41,6 +41,14 @@ means a loop moved the task and stopped before co:op accepted it, so the row say
 before co:op accepted it · finish it: coop loop" until the next loop's start settles it
 (`unacceptedCompletion` in `internal/tasks/cmd.go`, `ReconcileInterruptedCompletions`). No record
 keeps that loop's own command before the acceptance, so the row names plain `coop loop`.
+
+A loop lease keeps both its queue and its task open while the worker runs. The
+handles follow an ordinary state change. If someone replaces either folder,
+the same name cannot inherit that assignment. CheckAssignment checks the
+pinned queue and the current path independently. After the worker retires,
+the loop checks before cleanup and compares the completion receipt to the
+held folder. This check lasts one attempt. The durable records still govern
+restart and fork ownership.
 
 Authority 1 (owner) is deliberately NOT a process lock, because `coop tasks claim` exits
 immediately — there is no process left to hold anything. A human's ownership has to outlive the
@@ -206,6 +214,7 @@ names the task and `coop fork rm <fork> --force`. A box's task tools refuse it i
 host command.
 
 ## Changelog
+- 2026-12-23 — Kept loop assignments bound to their acquired folders through terminal validation and receipt publication.
 - 2026-12-12 — a task folder without its identity file counts as replaced in a fork discard (`assignedFolderReplaced`): the inode-only fallback failed on Linux, which reuses a deleted folder's inode
 - 2026-12-12 — `coop fork rm --force` ends an assignment into a whole queue deleted and not added again (`evalSymlinksOfGone`, `currentTaskOrGoneQueue`) (task 2026-12-12-let-coop-fork-rm-finish-when-the-fork-s-whole-ta). Checked lease.go and discard.go.
 - 2026-12-12 — the owning fork's loop stop on an assignment of a deleted or replaced folder names the task and `coop fork rm <fork> --force` (`ownEarlierFolderRefusal`) (task 2026-12-12-name-the-next-command-when-a-fork-s-own-leftover). Checked assignment.go.

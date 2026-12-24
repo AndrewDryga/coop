@@ -4998,6 +4998,21 @@ type TaskAssignment struct {
 	Busy    TaskLeaseSummary
 }
 
+// The lease owns the queue/id lock. Keep the actual directories open as well,
+// so a removed directory cannot lend its inode number to a new assignment.
+func readyAssignment(candidate QueuedTask, lease *TaskLease, counts TaskCounts, busy TaskLeaseSummary) (TaskAssignment, error) {
+	queue, err := openQueueRoot(candidate.Root)
+	if err != nil {
+		return TaskAssignment{}, errors.Join(err, lease.Release())
+	}
+	task, err := openProjectedTask(queue, candidate.Item.State, candidate.Item.ID)
+	if err != nil {
+		return TaskAssignment{}, errors.Join(err, queue.Close(), lease.Release())
+	}
+	lease.assignedQueue, lease.assignedTask = queue, task
+	return TaskAssignment{Counts: counts, Task: candidate, Lease: lease, Outcome: assignmentReady, Busy: busy}, nil
+}
+
 const maxLeaseRescans = 3
 
 // skipOwnedCandidate reports whether id carries a durable human-claim record (TaskOwnerRecord) — if
@@ -5143,9 +5158,7 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 				}
 				continue
 			}
-			return TaskAssignment{
-				Counts: counts, Task: candidate, Lease: lease, Outcome: assignmentReady, Busy: busy,
-			}, nil
+			return readyAssignment(candidate, lease, counts, busy)
 		}
 		if changed {
 			continue
@@ -5224,9 +5237,7 @@ func AssignLoopTaskOnly(hosts []string, owner TaskLeaseOwner, onlyID string) (Ta
 			candidate.Item.Dir = filepath.Join(candidate.Root, StateInProgress, candidate.Item.ID)
 			counts.Todo--
 			counts.Doing++
-			return TaskAssignment{
-				Counts: counts, Task: candidate, Lease: lease, Outcome: assignmentReady, Busy: busy,
-			}, nil
+			return readyAssignment(candidate, lease, counts, busy)
 		}
 		if changed {
 			continue

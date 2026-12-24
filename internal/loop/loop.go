@@ -1204,6 +1204,7 @@ reviewAgain:
 			}
 			taskTools, toolsErr := taskmcp.New(taskmcp.Authority{
 				Workspace: repo, QueueRoots: hosts, Assigned: assigned.Item.ID, AssignedRoot: assigned.Root, ProposalOutbox: c.proposalOutboxPath(repo),
+				CheckAssignment: lease.CheckAssignment,
 				RequestSecret: func(name, reason string) (string, error) {
 					state, err := box.RequestSecret(c.cfg, repo, assigned.Item.ID, name, reason)
 					return string(state), err
@@ -1352,6 +1353,16 @@ reviewAgain:
 			// provider-writable metadata or reachable history. The flock stays held through validation,
 			// recovery notes, and accepted-state cleanup so no second controller sees a half-transition.
 			completedTasks, unowned, completionScanErr := windows.AuditDoneCandidates(assigned)
+			currentTask, present, checkErr := tasks.CurrentTask(assigned.Root, assigned.Item.ID)
+			if checkErr == nil && !present {
+				checkErr = fmt.Errorf("assigned task %s disappeared during the attempt", assigned.Item.ID)
+			}
+			if checkErr == nil {
+				checkErr = lease.CheckAssignment(assigned.Root, assigned.Item.ID, currentTask.State)
+			}
+			if checkErr != nil {
+				return 1, errors.Join(checkErr, completionScanErr, lease.Release(), windows.Abandon())
+			}
 			if completionScanErr != nil {
 				return 1, errors.Join(
 					fmt.Errorf("scan task completions: %w", completionScanErr),
@@ -1844,17 +1855,35 @@ reviewAgain:
 			// close their own crash boundaries. The audit restored unowned moves; their rejection
 			// does not undo this task's independently verified completion.
 			if assignedCompletion != nil {
+				checkFolder := func() error {
+					return lease.CheckAssignment(assigned.Root, assigned.Item.ID, tasks.StateDone)
+				}
+				restore := func() error {
+					if err := checkFolder(); err != nil {
+						return err
+					}
+					return tasks.RestoreUnrecordedCompletion(*assignedCompletion)
+				}
+				if err := checkFolder(); err != nil {
+					releaseErr := errors.Join(lease.Release(), windows.Abandon())
+					refRelease()
+					return 1, errors.Join(err, releaseErr)
+				}
 				if len(unowned) > 0 {
 					note := fmt.Sprintf("Completion rejected for unleased task(s) %s; restored to in progress. Continuing with %s.", strings.Join(unowned, ", "), assigned.Item.ID)
 					if err := tasks.AppendTaskLogStrict(assignedCompletion.Item.Dir, note); err != nil {
-						restoreErr := tasks.RestoreUnrecordedCompletion(*assignedCompletion)
+						restoreErr := restore()
 						releaseErr := errors.Join(lease.Release(), windows.Abandon())
 						refRelease()
 						return 1, errors.Join(err, restoreErr, releaseErr)
 					}
 					ui.Warn("%s", note)
 				}
-				if cleanupErr := tasks.FinalizeQueuedCompletion(*assignedCompletion); cleanupErr != nil {
+				cleanupErr := checkFolder()
+				if cleanupErr == nil {
+					cleanupErr = tasks.FinalizeQueuedCompletion(*assignedCompletion)
+				}
+				if cleanupErr != nil {
 					releaseErr := errors.Join(lease.Release(), windows.Abandon())
 					refRelease()
 					return 1, errors.Join(fmt.Errorf("%w — completion was not accepted; fix the obstruction and re-run `coop loop`", cleanupErr), releaseErr)
@@ -1866,7 +1895,7 @@ reviewAgain:
 					receiptErr = lease.MarkCompleted(assignedCompletion.Item.Dir)
 				}
 				if receiptErr != nil {
-					restoreErr := tasks.RestoreUnrecordedCompletion(*assignedCompletion)
+					restoreErr := restore()
 					clearErr := lease.ClearCompleted()
 					releaseErr := errors.Join(lease.Release(), windows.Abandon())
 					refRelease()

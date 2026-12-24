@@ -3,10 +3,12 @@
 package box_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -15,13 +17,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
-// TestTaskChannelLiveInARealBox is the real proof: a coop-box container reaches its task queue
-// through the channel — lists the tools, completes its own task, and is refused on a held one —
-// under --network none, with no coop binary and no host socket. It needs a built coop-box image
-// and a container runtime, so it rides the boxruntimee2e tag like the other live box tests.
-// `make task-channel-e2e` runs only this test, so a missing runtime or image fails it: a skip
-// would let the target pass having run nothing.
-func TestTaskChannelLiveInARealBox(t *testing.T) {
+func taskChannelFixture(t *testing.T) (*config.Config, runtime.Runtime, string, string) {
+	t.Helper()
 	t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 	// The Docker binding makes its client folder in Coop's runfiles; a config root of the test's own
 	// keeps it out of the developer's.
@@ -36,7 +33,6 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 	if !box.ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
 	}
-	image := cfg.BaseImage
 
 	repo := t.TempDir()
 	queue := filepath.Join(repo, ".agent", "tasks")
@@ -62,6 +58,18 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return cfg, rt, repo, queue
+}
+
+// TestTaskChannelLiveInARealBox is the real proof: a coop-box container reaches its task queue
+// through the channel — lists the tools, completes its own task, and is refused on a held one —
+// under --network none, with no coop binary and no host socket. It needs a built coop-box image
+// and a container runtime, so it rides the boxruntimee2e tag like the other live box tests.
+// A missing runtime or image fails the target. A skip
+// would let the target pass having run nothing.
+func TestTaskChannelLiveInARealBox(t *testing.T) {
+	cfg, rt, repo, queue := taskChannelFixture(t)
+	image := cfg.BaseImage
 	// The loop holds the assignment until it has retired the channel and
 	// finalized the archive. A different live worker owns the second task.
 	var assigned *tasks.TaskLease
@@ -163,4 +171,166 @@ echo archive-visible`
 	if held, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "theirs", "log.md")); err != nil || string(held) != "# Log — theirs\n" {
 		t.Fatalf("other task log missing or changed: %v", err)
 	}
+}
+
+// TestTaskChannelPrivateHandoff qualifies the mount layout separately from the
+// ordinary live channel. These are tiny fixture copies. Never copy a real
+// project archive, or give two assignments the same writable directory.
+func TestTaskChannelPrivateHandoff(t *testing.T) {
+	cfg, rt, repo, queue := taskChannelFixture(t)
+	image := cfg.BaseImage
+	type run struct {
+		cfg     config.Config
+		lease   *tasks.TaskLease
+		server  *taskmcp.Server
+		outputs string
+		mounts  []string
+	}
+	item := func() tasks.Item {
+		got, ok, err := tasks.CurrentTask(queue, "mine")
+		if !ok || err != nil || got.State != tasks.StateInProgress {
+			t.Fatalf("item: %v %v", got, err)
+		}
+		return got
+	}
+	begin := func(id string) *run {
+		assignment, err := tasks.AssignLoopTaskOnly([]string{queue}, tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+		lease := assignment.Lease
+		if err != nil || lease == nil {
+			t.Fatalf("assign %s: %v", id, err)
+		}
+		t.Cleanup(func() {
+			if err := lease.Release(); err != nil {
+				t.Error(err)
+			}
+		})
+		view := filepath.Join(t.TempDir(), "queue")
+		if err := os.CopyFS(view, os.DirFS(queue)); err != nil {
+			t.Fatal(err)
+		}
+		r := &run{cfg: *cfg, lease: lease, outputs: t.TempDir()}
+		r.mounts = []string{"-v", view + ":/workspace/.agent/tasks:ro"}
+		for _, name := range []string{"artifacts", "screenshots", "tmp"} {
+			out := filepath.Join(r.outputs, name)
+			rel := filepath.Join(tasks.StateInProgress, "mine", name)
+			if err := os.Mkdir(out, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(view, rel), 0755); err != nil {
+				t.Fatal(err)
+			}
+			r.mounts = append(r.mounts, "-v", out+":/workspace/.agent/tasks/"+rel+":rw")
+		}
+		r.server, err = taskmcp.New(taskmcp.Authority{CheckAssignment: lease.CheckAssignment, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.server.Retire)
+		return r
+	}
+	launch := func(r *run, script string) error {
+		var out, stderr strings.Builder
+		const pre = `set -eu
+task=/workspace/.agent/tasks/10_in_progress/mine
+test -r "$task/task.md"
+test ! -w "$task/task.md"
+test ! -w "$task/log.md"
+test ! -w /workspace/.agent/tasks/10_in_progress/theirs/log.md
+wait_for(){
+   for i in $(seq 1 1200); do if test -f "/workspace/$1"; then return; fi; sleep .05; done
+   echo "timeout $1" >&2; exit 1
+}
+`
+		code, err := box.Run(&r.cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
+			SuperviseDescendants: true, ExtraArgs: r.mounts, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: r.server})
+		if err != nil || code != 0 {
+			return fmt.Errorf("box run %d %v %s %s", code, err, stderr.String(), out.String())
+		}
+		return nil
+	}
+	old := begin("before")
+	oldResult := make(chan error, 1)
+	go func() {
+		oldResult <- launch(old, `
+echo '{"jsonrpc":"2.0","id":"old","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Earlier work."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+echo earlier > "$task/artifacts/evidence"
+exec 3>>"$task/artifacts/evidence"
+touch /workspace/ready
+wait_for replacement
+echo '{"jsonrpc":"2.0","id":"retired","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Too late."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | grep -q 'session has ended'
+echo late >&3
+exec 3>&-
+echo old > "$task/tmp/after"
+touch /workspace/late
+`)
+	}()
+	joined := false
+	defer func() {
+		if !joined {
+			_ = os.WriteFile(filepath.Join(repo, "replacement"), nil, 0600)
+			if err := <-oldResult; err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	limit := time.Now().Add(60 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(repo, "ready")); err == nil {
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("first assignment timed out")
+		}
+		select {
+		case err := <-oldResult:
+			joined = true
+			t.Fatalf("first worker exited before handoff: %v", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+	if l, _, err := tasks.TryTaskLease(queue, item(), tasks.TaskLeaseOwner{RunID: "after", PID: os.Getpid(), Provider: "codex", Target: "codex"}); err != nil || l != nil {
+		if l != nil {
+			l.Release()
+		}
+		t.Fatalf("second assignment should wait till release: %v", err)
+	}
+	old.server.Retire()
+	if err := old.lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	next := begin("after")
+	if err := launch(next, `
+grep -q 'Earlier work.' "$task/log.md"
+test ! -e "$task/artifacts/evidence"
+echo current > "$task/artifacts/evidence"
+touch /workspace/replacement
+wait_for late
+test ! -e "$task/tmp/after"
+test "$(cat "$task/artifacts/evidence")" = current
+echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"New assignment."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+`); err != nil {
+		t.Fatal(err)
+	}
+	err := <-oldResult
+	joined = true
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.server.Retire()
+	next.lease.Quiesce()
+	for path, want := range map[string]string{
+		filepath.Join(old.outputs, "artifacts", "evidence"):  "earlier\nlate\n",
+		filepath.Join(next.outputs, "artifacts", "evidence"): "current\n",
+		filepath.Join(old.outputs, "tmp", "after"):           "old\n",
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil || string(b) != want {
+			t.Fatalf("%s: %q, %v", path, b, err)
+		}
+	}
+	body, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, "mine", "log.md"))
+	if err != nil || !strings.Contains(string(body), "Earlier work.") || !strings.Contains(string(body), "New assignment.") || strings.Contains(string(body), "Too late.") {
+		t.Fatalf("handoff log: %v %q", err, body)
+	}
+	t.Log("host denied overlapping owner, retired first channel and reassigned same task; second box read the earlier progress, late output and an old open file remained private")
 }

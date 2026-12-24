@@ -62,6 +62,9 @@ type Authority struct {
 	// AssignedRoot identifies the exact leased queue in a multi-project workspace.
 	// Single-queue callers may omit it.
 	AssignedRoot string
+	// CheckAssignment compares the current folders with the loop's open handles.
+	// A standalone channel probe has no loop lease.
+	CheckAssignment func(root, id, state string) error
 	// ValidateAssignedCompletion checks the launching iteration's immutable commit boundary
 	// before the assigned folder moves. It gives the live agent a chance to repair a missing
 	// commit; the host's complete post-exit audit still decides whether completion is accepted.

@@ -133,11 +133,12 @@ type TaskLease struct {
 	Reopen     *AuditReopenRecord
 	hostCommit string // set only by completeTrustedTask for a host close
 
-	releaseOnce sync.Once
-	quiesceOnce sync.Once
-	releaseErr  error
-	stop        chan struct{}
-	done        chan struct{}
+	assignedQueue, assignedTask *os.Root // loop workers only, until Release
+	releaseOnce                 sync.Once
+	quiesceOnce                 sync.Once
+	releaseErr                  error
+	stop                        chan struct{}
+	done                        chan struct{}
 }
 
 func (l *TaskLease) startHeartbeat() {
@@ -218,8 +219,55 @@ func (l *TaskLease) answerFeedback() {
 	_ = markTaskFeedbackAnswered(l.root, l.id, time.Now())
 }
 
+func sameRootInfo(root *os.Root, info os.FileInfo) bool {
+	held, err := root.Stat(".")
+	return err == nil && os.SameFile(held, info)
+}
+
+// CheckAssignment follows real task moves, including a block, wait or completion.
+// The same id in a replacement queue or folder needs a fresh assignment.
+func (l *TaskLease) CheckAssignment(root, id, state string) error {
+	if root != l.root || id != l.id || l.assignedQueue == nil {
+		return fmt.Errorf("task %s has no matching loop assignment", id)
+	}
+	queue, err := openQueueRoot(root)
+	if err != nil {
+		return err
+	}
+	defer queue.Close()
+	// A call may still pin the old queue after a host rename. Check the
+	// live name independently, using its metadata only, never for writes.
+	live, liveErr := os.Lstat(root)
+	pinned, pinErr := queue.Stat(".")
+	if pinErr != nil || !sameRootInfo(l.assignedQueue, pinned) || liveErr != nil || !sameRootInfo(l.assignedQueue, live) {
+		return fmt.Errorf("the leased queue for task %s changed during this attempt", id)
+	}
+	task, err := openProjectedTask(queue, state, id)
+	if err != nil {
+		return err
+	}
+	defer task.Close()
+	current, err := task.Stat(".")
+	if err != nil || !sameRootInfo(l.assignedTask, current) {
+		return fmt.Errorf("the assigned folder for task %s changed during this attempt", id)
+	}
+	return nil
+}
+
 func (l *TaskLease) completionReceipt(taskDir string) (leaseCompletionReceipt, error) {
-	receipt, err := completionReceiptFor(taskDir)
+	info, err := lstatTaskPath(taskDir)
+	if err != nil {
+		return leaseCompletionReceipt{}, err
+	}
+	if l.assignedTask != nil {
+		if err := l.CheckAssignment(l.root, l.id, StateDone); err != nil {
+			return leaseCompletionReceipt{}, err
+		}
+		if !sameRootInfo(l.assignedTask, info) {
+			return leaseCompletionReceipt{}, fmt.Errorf("completion folder changed for task %s", l.id)
+		}
+	}
+	receipt, err := completionDirectoryReceipt(taskDir, info)
 	if err != nil {
 		return leaseCompletionReceipt{}, err
 	}
@@ -252,7 +300,10 @@ func (l *TaskLease) Release() error {
 		last := l.meta
 		last.HeartbeatAt = l.now()
 		_ = writeLeaseHolderRecord(l.root, l.id, last)
-		l.releaseErr = errors.Join(
+		if l.assignedTask != nil {
+			l.releaseErr = errors.Join(l.assignedTask.Close(), l.assignedQueue.Close())
+		}
+		l.releaseErr = errors.Join(l.releaseErr,
 			removeLeaseAuthorityMetadata(l.root, l.id),
 			unlockLeaseFile(l.authority),
 		)
@@ -468,6 +519,10 @@ func completionReceiptFor(taskDir string) (leaseCompletionReceipt, error) {
 	if err != nil {
 		return leaseCompletionReceipt{}, err
 	}
+	return completionDirectoryReceipt(taskDir, info)
+}
+
+func completionDirectoryReceipt(taskDir string, info os.FileInfo) (leaseCompletionReceipt, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ok {
 		return leaseCompletionReceipt{}, fmt.Errorf("task completion path %q is not a real directory", taskDir)

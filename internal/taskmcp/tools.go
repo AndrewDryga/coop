@@ -523,6 +523,11 @@ func (s *Server) locate(id string) (located, *toolResult) {
 		if id == s.authority.Assigned && hits[0].root != s.authority.AssignedRoot {
 			return located{}, refusal(fmt.Sprintf("the assigned task %s is no longer in its leased queue", id))
 		}
+		if id == s.authority.Assigned && s.authority.CheckAssignment != nil {
+			if err := s.authority.CheckAssignment(hits[0].root, id, hits[0].item.State); err != nil {
+				return located{}, refusal(err.Error())
+			}
+		}
 		return hits[0], nil
 	case 0:
 		return located{}, refusal(fmt.Sprintf("no task with id %q in the queue — tasks_list shows every id", id))
@@ -1119,6 +1124,11 @@ func (s *Server) requestSecret(_ context.Context, args json.RawMessage) *toolRes
 	}
 	if s.authority.RequestSecret == nil {
 		return refusal("this run cannot ask for a secret; tell the person which secret the work needs and stop there")
+	}
+	if s.authority.CheckAssignment != nil {
+		if _, r := s.locate(s.authority.Assigned); r != nil {
+			return r
+		}
 	}
 	state, err := s.authority.RequestSecret(in.Name, in.Reason)
 	if err != nil {

@@ -528,7 +528,7 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 task-channel-e2e: ## The in-box task channel: a real box completes its own task and is refused a held one (needs the coop-box image)
-	@go test -tags boxruntimee2e -run '^TestTaskChannelLiveInARealBox$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestTaskChannel(LiveInARealBox|PrivateHandoff)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 private-folders-e2e: ## Check box.private persistence and offline cache isolation across forks (needs Docker and the coop-box image)
 	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
