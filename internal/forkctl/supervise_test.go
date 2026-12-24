@@ -73,14 +73,12 @@ func TestDetachStartFailureLeavesNoRecord(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	name := "perf"
 	forkFolder(t, repo, name)
-	if err := os.MkdirAll(forkspace.StateDir(repo), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	identity := bindTestFork(t, repo, name)
 	if err := os.Mkdir(forkspace.LogPath(repo, name), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a := &Control{cfg: &config.Config{RepoOverride: repo}}
-	if code, err := a.DetachForkLoop(repo, name, "codex", nil, "", "", "", "", nil, nil, "", detachIdentity(name)); code != -1 || err == nil {
+	if code, err := a.DetachForkLoop(repo, name, "codex", nil, "", "", "", "", nil, nil, "", identity); code != -1 || !errors.Is(err, forkspace.ErrNotAStateFile) {
 		t.Fatalf("detach with unwritable log target = (%d, %v), want startup failure", code, err)
 	}
 	if pathExists(forkspace.PidPath(repo, name)) {
@@ -92,16 +90,16 @@ func TestDetachStartFailureLeavesNoRecord(t *testing.T) {
 // points at a file outside the forks tree. A detached start and stop refuse it plainly, with how to
 // remove it, write no record, and leave the file the link points at as it was.
 func TestForkStartAndStopRefuseALinkAtTheLockOrLog(t *testing.T) {
-	start := func(repo string) (int, error) {
-		return (&Control{cfg: &config.Config{}}).DetachForkLoop(repo, "perf", "claude", nil, "", "", "", "", nil, nil, "", detachIdentity("perf"))
+	start := func(repo string, identity forkspace.Identity) (int, error) {
+		return (&Control{cfg: &config.Config{}}).DetachForkLoop(repo, "perf", "claude", nil, "", "", "", "", nil, nil, "", identity)
 	}
-	stop := func(repo string) (int, error) {
+	stop := func(repo string, _ forkspace.Identity) (int, error) {
 		return (&Control{cfg: &config.Config{RepoOverride: repo}}).ForkStop([]string{"perf"})
 	}
 	lock := func(repo string) string { return forkspace.LockPath(repo, "perf") }
 	for _, tc := range []struct {
 		name string
-		run  func(repo string) (int, error)
+		run  func(repo string, identity forkspace.Identity) (int, error)
 		path func(repo string) string
 		want string // %[1]s is the planted path, %[2]s the command that removes it
 	}{
@@ -117,8 +115,14 @@ func TestForkStartAndStopRefuseALinkAtTheLockOrLog(t *testing.T) {
 			// its worker there instead of re-executing the test binary.
 			repo := filepath.Join(t.TempDir(), "proj")
 			forkFolder(t, repo, "perf")
-			if err := forkspace.EnsureStateDir(repo); err != nil {
-				t.Fatal(err)
+			// Binding a generation also creates its lock. Leave that slot free for lock tests.
+			identity := detachIdentity("perf")
+			if tc.path(repo) == lock(repo) {
+				if err := forkspace.EnsureStateDir(repo); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				identity = bindTestFork(t, repo, "perf")
 			}
 			outside := filepath.Join(t.TempDir(), "user-file")
 			if err := os.WriteFile(outside, []byte("keep\n"), 0o644); err != nil {
@@ -131,7 +135,7 @@ func TestForkStartAndStopRefuseALinkAtTheLockOrLog(t *testing.T) {
 			if err := os.Symlink(outside, path); err != nil {
 				t.Fatal(err)
 			}
-			code, err := tc.run(repo)
+			code, err := tc.run(repo, identity)
 			if want := fmt.Sprintf(tc.want, path, ui.ShellLine([]string{"rm", "--", path})); code != -1 || err == nil || err.Error() != want {
 				t.Fatalf("%s over a link = (%d, %v), want (-1, %s)", tc.name, code, err, want)
 			}
