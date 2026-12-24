@@ -3,7 +3,10 @@
 package box
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/applevm"
@@ -35,4 +38,26 @@ func PrepareRuntimeState(t *testing.T, rt runtime.Runtime, cfg *config.Config) {
 	if err := applevm.SeedTestBoot(os.Getenv("COOP_TEST_APPLE_BOOT"), cfg.LocalDir); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func composeExec(t *testing.T, rt runtime.Runtime, repo, source, owner, command string) string {
+	t.Helper()
+	if rt.AppleReady() {
+		var stdout, stderr bytes.Buffer
+		code, err := rt.Run(nil, &stdout, &stderr, "exec", ComposeProjectFor(repo, owner)+"-probe", "sh", "-c", command)
+		if err != nil || code != 0 {
+			t.Fatalf("Apple service exec: %v (%d) %s", err, code, stderr.String())
+		}
+		return strings.TrimSpace(stdout.String())
+	}
+	args := []string{
+		"compose", "-p", ComposeProjectFor(repo, owner),
+		"--project-directory", filepath.Dir(source), "--env-file", os.DevNull, "-f", source,
+		"exec", "-T", "probe", "sh", "-c", command,
+	}
+	var stdout, stderr bytes.Buffer
+	if err := runCompose(rt, &stdout, &stderr, "exec", args); err != nil {
+		t.Fatalf("compose exec for owner %q: %v: %s", owner, err, stderr.String())
+	}
+	return strings.TrimSpace(stdout.String())
 }

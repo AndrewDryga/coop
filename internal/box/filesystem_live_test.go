@@ -3179,9 +3179,12 @@ if (echo '# test' >>settings/module) 2>/dev/null; then exit 3; fi
 cmp settings/module /coop/host-files/settings/module
 printf '\n[project]\n\tlabel = reviewed\n' >>/coop/host-files/settings/module`
 	var output bytes.Buffer
-	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script}})
-	if err != nil || code != 0 {
-		t.Fatalf("linked module settings: %d %v\n%s", code, err, output.String())
+	var report FilesystemReport
+	spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script}}
+	spec.OnFilesystemReport = func(r FilesystemReport) { report = r }
+	code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
+	if err != nil || code != 0 || report.Backend != "bpf" {
+		t.Fatalf("linked module settings with %s: %d %v\n%s", report.Backend, code, err, output.String())
 	}
 	if readFile(t, file) != before || !strings.Contains(readFile(t, filepath.Join(repo, "group/lib/lib.go")), "// edited") {
 		t.Fatal("lost live edit or changed the host setting without review")
@@ -3297,4 +3300,138 @@ try: assert Path(".vscode/tasks.json").read_bytes()==b""
 except PermissionError: pass
 `)
 	check(".vscode/tasks.json", "shared")
+}
+
+// Mounts shadow individual files already on disk. The kernel test above
+// additionally requires protection of names introduced during the run.
+func TestFilesystemIgnoredHiddenMountsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker mount qualification")
+	}
+	liveServiceState(t)
+	root, git := gitrepo.New(t)
+	repo := realPath(t, root)
+	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n", 0644)
+	const settings = ".vscode/settings.json"
+	const tasks = ".vscode/tasks.json"
+	const sibling = ".vscode/env.json"
+	putHostFile(t, repo, settings, "first", 0644)
+	putHostFile(t, repo, tasks, "host", 0644)
+	putHostFile(t, repo, sibling, "private", 0644)
+	git("add", "-f", ".gitignore", settings)
+	git("commit", "-qm", "first")
+	git("switch", "-qc", "second")
+	putHostFile(t, repo, settings, "second", 0644)
+	git("commit", "-qam", "second")
+	git("switch", "-q", "main")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", Memory: "512m", Pids: "128", CPUs: "1"}
+	launch := func(script, want string) {
+		t.Helper()
+		var out bytes.Buffer
+		var report FilesystemReport
+		spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &out, Stderr: &out,
+			OnFilesystemReport: func(r FilesystemReport) { report = r },
+			Cmd: []string{"sh", "-ec", `test ! -s .vscode/env.json
+if (echo no >.vscode/env.json) 2>/dev/null; then exit 4; fi
+` + script}}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
+		if err != nil || code != 0 || report.Backend != "mounts" {
+			t.Fatalf("ignored files under %s: %d %v %s\n%s", report.Backend, code, err, report.Reason, out.String())
+		}
+		for name, body := range map[string]string{settings: "first", tasks: want, sibling: "private"} {
+			if readFile(t, filepath.Join(repo, name)) != body {
+				t.Errorf("unexpected host file %s", name)
+			}
+		}
+	}
+	const hidden = `test ! -s .vscode/tasks.json
+if (echo no >.vscode/tasks.json) 2>/dev/null; then exit 5; fi
+`
+	launch(hidden+`printf edit >.vscode/tmp
+mv .vscode/tmp .vscode/settings.json
+git diff -- .vscode/settings.json | grep -F '+edit'
+git restore -- .vscode/settings.json
+git switch second
+test "$(cat .vscode/settings.json)" = second
+state=$(git status --porcelain)
+test -z "$state"
+git switch main
+test "$(cat .vscode/settings.json)" = first
+state=$(git status --porcelain)
+test -z "$state"`, "host")
+	share := func(value bool) {
+		t.Helper()
+		if err := ReviewIgnoredFileShare(t.Context(), repo, tasks, value, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	share(true)
+	launch(`test "$(cat .vscode/tasks.json)" = host
+printf shared >.vscode/tasks.json`, "shared")
+	share(false)
+	launch(hidden, "shared")
+}
+
+func TestFilesystemIgnoredHiddenServiceRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local runtime qualification")
+	}
+	liveServiceState(t)
+	root, git := gitrepo.New(t)
+	repo := realPath(t, root)
+	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n", 0644)
+	putHostFile(t, repo, ".vscode/settings.json", "tracked", 0644)
+	const tasks = ".vscode/tasks.json"
+	putHostFile(t, repo, tasks, "host", 0644)
+	putHostFile(t, repo, ".vscode/env.json", "private", 0644)
+	git("add", "-f", ".gitignore", ".vscode/settings.json")
+	git("commit", "-qm", "tracked settings")
+	file := filepath.Join(repo, "compose.yml")
+	data, err := yaml.Marshal(map[string]any{"services": map[string]any{"probe": map[string]any{
+		"image": image, "volumes": []string{".:/workspace:ro"}, "working_dir": "/workspace",
+		"command": []string{"sleep", "300"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rt := fixtureRuntime(t, &config.Config{})
+	defer func() {
+		if err := DownServicesFile(rt, repo, file, false, io.Discard, io.Discard); err != nil {
+			t.Error(err)
+		}
+	}()
+	// Keep the service definition unchanged across grant and revocation.
+	start := func(want string) {
+		t.Helper()
+		var output bytes.Buffer
+		if _, err := UpServicesReviewed(rt, repo, file, nil, &output, &output); err != nil {
+			t.Fatalf("service start: %v\n%s", err, output.String())
+		}
+		got := composeExec(t, rt, repo, file, "", `python3 - <<'PY'
+from pathlib import Path
+def read(name):
+    try: return (Path('/workspace/.vscode') / name).read_text() or 'hidden'
+    except PermissionError: return 'hidden'
+print(read('settings.json'), read('env.json'), read('tasks.json'))
+PY`)
+		if got != "tracked hidden "+want {
+			t.Fatalf("service saw %q, want tracked hidden %s", got, want)
+		}
+	}
+	start("hidden")
+	for _, share := range []bool{true, false} {
+		if err := ReviewIgnoredFileShare(t.Context(), repo, tasks, share, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if share {
+			start("host")
+		} else {
+			start("hidden")
+		}
+	}
 }

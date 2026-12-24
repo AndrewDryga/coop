@@ -1200,7 +1200,10 @@ replacement, changed policy or revoked grant invalidates it.
 A checkout tracks each service definition and its static peer addresses. A marked session also
 requires the full session definition. Failed starts remove only VMs created by that launch.
 Run `make apple-filesystem-e2e` on a prepared Apple machine for service access, restart, grant,
-policy-copy, join and mixed-service failure cases. Docker helper and cgroup probes belong to
+policy-copy, join and mixed-service failure cases. It also exercises independent gate
+checkouts, existing sparse selections, linked module settings and ignored-file sharing.
+The Docker suite forces mount-only coverage for existing ignored editor files. The separate
+kernel case also covers names created after admission. Docker helper and cgroup probes belong to
 `make filesystem-runtime-e2e`.
 
 ## Verification
@@ -1241,6 +1244,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Added an explicit mount-only sharing check and expanded Apple qualification.
 
 - 2026-12-24 — Follow worktree settings includes through shared and missing files, with
   stale-origin refusal and a live module test.
