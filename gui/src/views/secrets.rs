@@ -1210,6 +1210,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
 /// beside a server's panel: a key goes to the field that has the keyboard, never to the other form.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum ValueIn {
+    Login,
     Mcp,
     Add,
     Form,
@@ -1264,6 +1265,7 @@ pub(super) fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Statefu
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.secret_key(place, event, cx)))
         // Enter is the window's "open" key everywhere else: here it saves.
         .on_action(cx.listener(move |this, _: &crate::OpenStep, _, cx| match place {
+            ValueIn::Login => this.save_login(cx),
             ValueIn::Mcp => this.save_mcp(cx),
             ValueIn::Add => this.save_secret_add(cx),
             ValueIn::Form => this.save_secret(cx),
@@ -2220,6 +2222,7 @@ impl Shell {
 
     pub(crate) fn secret_key(&mut self, place: ValueIn, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let open = match place {
+            ValueIn::Login => self.login.as_mut().filter(|f| !f.busy).map(|f| (&mut f.key, &mut f.error)),
             ValueIn::Mcp => self.loadout.mcp.as_mut().filter(|f| !f.busy).map(|f| f.token_typed()),
             ValueIn::Add => self.secret_add.as_mut().filter(|a| !a.busy).map(|a| (&mut a.value, &mut a.error)),
             ValueIn::Form => self.secret_form.as_mut().filter(|f| !f.busy).map(|f| (&mut f.value, &mut f.error)),

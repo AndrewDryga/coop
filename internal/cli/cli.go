@@ -609,6 +609,10 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return 0, nil
 	case "__desktop-loadout":
 		return a.cmdDesktopLoadout(rest)
+	case "__desktop-approval-files":
+		return a.cmdDesktopApprovalFiles(rest)
+	case "__desktop-login":
+		return a.cmdDesktopLogin(rest, os.Stdin)
 	case "__desktop-mcp":
 		return a.cmdDesktopMCP(rest, os.Stdin)
 	case "__desktop-presets":

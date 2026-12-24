@@ -2,6 +2,7 @@ package box
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,17 @@ func TestAntigravityPrivateConversationHome(t *testing.T) {
 			body, _ := json.Marshal(review.Changes)
 			if strings.Contains(string(body), "private-value") {
 				t.Fatal("preference value displayed")
+			}
+			files, err := ReadApprovalFileText(cfg, repo, review.Digest())
+			if err != nil || len(files) != 1 || files[0].Path != review.Changes[0].Path {
+				t.Fatalf("changed lines: %+v %v", files, err)
+			}
+			body, _ = json.Marshal(files)
+			if text := string(body); strings.Contains(text, "private-value") || !strings.Contains(text, "unreviewed") || !strings.Contains(text, HiddenValue) {
+				t.Fatalf("changed lines: %s", text)
+			}
+			if _, err := ReadApprovalFileText(cfg, repo, "another"); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("lines of another review: %v", err)
 			}
 			if _, err := review.Publish(t.Context()); err != nil {
 				t.Fatal(err)

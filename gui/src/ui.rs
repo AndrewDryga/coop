@@ -46,9 +46,9 @@ pub enum Page {
 impl Page {
     pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Loadout, Page::Network, Page::Boxes, Page::Accounts];
 
-    /// Whether the page has the side panels of the Network page: Loadout has its forms.
+    /// Whether the page has the side panels of the Network page: Loadout and Accounts have their forms.
     pub fn holds_panels(self) -> bool {
-        matches!(self, Page::Network | Page::Loadout)
+        matches!(self, Page::Network | Page::Loadout | Page::Accounts)
     }
 
     pub fn title(self) -> &'static str {
@@ -528,6 +528,11 @@ impl Console {
         }
     }
 
+    /// It is a sign-in, `coop login …`: ending one loses nothing.
+    fn signs_in(&self) -> bool {
+        self.title.starts_with("coop login ")
+    }
+
     fn waiting_for_output(&self, w: &World, text: &live::ConsoleText) -> bool {
         if self.follows || self.pid <= 0 || text.exit.is_some() || !text.last_output.is_some_and(|t| t.elapsed().as_secs() >= 90) {
             return false;
@@ -969,6 +974,10 @@ pub struct Shell {
     /// The review as it was drawn before its yes finished: beside the Loadout page the panel
     /// keeps that shape until it closes or moves to the next project.
     pub approval_kept: std::cell::RefCell<Option<(String, crate::approve::Review)>>,
+    /// What the request leaves as it is, unfolded in the panel.
+    pub approval_same: bool,
+    /// The proposed files whose lines are folded, or unfolded when there are too many to start open.
+    pub approval_folds: std::collections::HashSet<String>,
     /// The projects one save of a secret changed whose access requests wait: each takes the
     /// panel beside the Loadout page once the one before it is approved.
     pub approval_next: Vec<String>,
@@ -1803,16 +1812,14 @@ pub struct Shell {
     /// failed is not built again until that reason changes or a person builds it.
     box_tried: std::collections::HashSet<(String, String)>,
     pub console_input: gpui::Entity<crate::input::TextInput>,
-    /// The name for one more account of an agent, and the agent it is for while it is asked.
+    /// The sign-in form of the Accounts page while it is open, and its text fields.
+    pub login: Option<views::accounts::LoginForm>,
+    pub login_opened: u64,
     pub account_name: gpui::Entity<crate::input::TextInput>,
-    pub adding_account: Option<String>,
-    /// The Accounts form for an inference server of the person's own: its address, and whether it
-    /// asks for a key. `adding_server` is whether the form is open.
     pub server_url: gpui::Entity<crate::input::TextInput>,
     pub server_name: gpui::Entity<crate::input::TextInput>,
     /// What narrows a long model menu, such as OpenRouter's several hundred.
     pub model_query: gpui::Entity<crate::input::TextInput>,
-    pub adding_server: bool,
     /// What the console printed, as text that can be selected and copied.
     console_text: gpui::Entity<crate::input::TextInput>,
     pub(super) output_fields: RefCell<HashMap<&'static str, gpui::Entity<crate::input::TextInput>>>,
@@ -2076,17 +2083,17 @@ impl Shell {
             this.drawer_escaped |= *nudge == crate::input::Nudge::Escape;
         })
         .detach();
-        let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
+        let account_name = cx.new(|cx| crate::input::TextInput::new("work", cx).bare());
         let blocked_port = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
         let secret_name = cx.new(|cx| crate::input::TextInput::new("Name, such as GH_TOKEN", cx));
         cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
-        cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
+        cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.save_login(cx)).detach();
         let server_name = cx.new(|cx| crate::input::TextInput::new("lab", cx).bare());
         let model_query = cx.new(|cx| crate::input::TextInput::new("Find a model", cx).bare());
         cx.observe(&model_query, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&server_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_server(cx)).detach();
+        cx.subscribe(&server_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.save_login(cx)).detach();
         let server_url = cx.new(|cx| crate::input::TextInput::new("https://llm.example.com/v1", cx).bare());
-        cx.subscribe(&server_url, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_server(cx)).detach();
+        cx.subscribe(&server_url, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.save_login(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         cx.subscribe(&console_text, |this: &mut Shell, _, link: &crate::input::OpenLink, cx| this.open_web_link(&link.0, cx)).detach();
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
@@ -2543,6 +2550,8 @@ impl Shell {
             recent_closed: Vec::new(),
             approval_hold: None,
             approval_kept: Default::default(),
+            approval_same: false,
+            approval_folds: Default::default(),
             approval_next: Vec::new(),
             box_tells: Vec::new(),
             approval_watch: Default::default(),
@@ -2713,11 +2722,11 @@ impl Shell {
             box_tried: Default::default(),
             console_input,
             account_name,
-            adding_account: None,
+            login: None,
+            login_opened: 0,
             server_url,
             server_name,
             model_query,
-            adding_server: false,
             console_text,
             output_fields: RefCell::new(HashMap::new()),
             console_scroll: ScrollHandle::new(),
@@ -4509,6 +4518,11 @@ impl Shell {
 
     /// Signs in to an agent in a panel, where its questions and its code can be read.
     pub fn sign_in(&mut self, agent: &str, cx: &mut Context<Self>) {
+        // A hosted server signs in with a key, which its form takes: no command has to ask for it.
+        let (name, account) = agent.split_once('@').unwrap_or((agent, ""));
+        if name == "openrouter" {
+            return self.open_login(views::accounts::LoginKind::OpenRouter, Some(account), cx);
+        }
         let home = std::env::var("HOME").unwrap_or_default();
         self.sign_in_console(agent, &home, cx);
     }
@@ -4516,19 +4530,8 @@ impl Shell {
     /// Runs `coop login` for an agent, or for `agent@account`, in a tab. A sign-in that worked
     /// closes its tab and says so; one that failed keeps the tab open, with what it printed.
     pub fn sign_in_console(&mut self, target: &str, dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
-        self.sign_in_with(target, &[], dir, cx)
-    }
-
-    /// The same tab for a sign-in with flags, such as a server address. A key is typed at coop's
-    /// own prompt in the tab, which shows none of it: the app never holds one.
-    pub fn sign_in_with(&mut self, target: &str, flags: &[String], dir: &str, cx: &mut Context<Self>) -> Option<Arc<Console>> {
-        let name = match target.split('@').next().unwrap_or(target) {
-            "openrouter" => "OpenRouter".to_string(),
-            "local" => "Local server".to_string(),
-            _ if !flags.is_empty() => target.to_string(),
-            agent => crate::setup::agent_name(agent),
-        };
-        let argv: Vec<String> = ["coop", "login", target].into_iter().map(String::from).chain(flags.iter().cloned()).collect();
+        let name = crate::setup::agent_name(target.split('@').next().unwrap_or(target));
+        let argv: Vec<String> = ["coop", "login", target].into_iter().map(String::from).collect();
         if self.mode == Mode::Demo {
             // The same tab opens, with no command behind it: nothing signs in on simulated data.
             let mut text = live::ConsoleText::default();
@@ -5894,7 +5897,7 @@ impl Shell {
                     .min_w(px(0.))
                     .pl(px(theme::SPACE_12))
                     // A close button at the end sits nearer the edge than text does.
-                    .pr(px(if exit.is_some() || console.follows { theme::SPACE_8 } else { theme::SPACE_12 }))
+                    .pr(px(theme::SPACE_8))
                     .flex()
                     .flex_shrink(1.)
                     .items_center()
@@ -5915,27 +5918,42 @@ impl Shell {
                             // Cut short, its full name shows with its state.
                             .clipped_as(label, format!("{} · {says}", console.label)),
                     )
-                    // A finished command's tab, or one that only follows a log, closes from the tab.
-                    .when(exit.is_some() || console.follows, |d| {
+                    // Every tab closes from the tab. Closing a command that runs ends it, which asks
+                    // once more except for a sign-in, where nothing is lost.
+                    .child({
                         let gone = console.clone();
-                        d.child(
-                            tab_close(("console-tab-close", i), false)
-                                .tipped(if exit.is_none() {
+                        let runs = exit.is_none() && !console.follows;
+                        let key = format!("console-tab\t{}\t{}", console.label, console.pid);
+                        let armed = runs && self.delete_waits(&key);
+                        let login = console.signs_in();
+                            tab_close(("console-tab-close", i), armed)
+                                .tipped(if armed {
+                                    "Press again to stop"
+                                } else if runs && login {
+                                    "Cancels the sign-in and closes the tab. Nothing is saved."
+                                } else if runs {
+                                    "Stops this command and closes the tab."
+                                } else if exit.is_none() {
                                     "Closes the tab. What it follows keeps running."
                                 } else {
                                     "Closes the tab."
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
+                                    // It may have ended since this was drawn: then nothing is left to stop.
+                                    let still = runs && gone.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none();
+                                    if still && !login && !this.delete_waits(&key) {
+                                        return this.arm(key.clone(), cx);
+                                    }
+                                    this.delete_armed = None;
                                     // A finished command stays in the list of background work.
-                                    if gone.follows {
+                                    if gone.follows || still {
                                         this.remove_console(&gone);
                                     } else {
                                         this.hide_console(&gone);
                                     }
                                     cx.notify();
-                                })),
-                        )
+                                }))
                     })
                     // The open tab is lit along its bottom edge.
                     .child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).bg(if open {
@@ -6322,18 +6340,15 @@ impl Shell {
                                 }),
                         )
                         .child(state)
-                        .when(stalled, |d| {
+                        // Every command can be ended from here. A sign-in is only cancelled: its tab goes too.
+                        .when(running && !console.follows && console.stops.is_none(), |d| {
                             let command = console.clone();
+                            let login = console.signs_in();
                             d.child(
-                                button("cancel-quiet-command", "Stop", false)
-                                    .tipped("Stops this command. Check its output before starting again.")
+                                button("cancel-quiet-command", if login { "Cancel" } else { "Stop" }, false)
+                                    .tipped(if login { "Ends this sign-in and closes the tab. Nothing is saved." } else { "Stops this command and closes the tab." })
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        let still_waiting = {
-                                            let w = this.live.world.lock().unwrap_or_else(|e| e.into_inner());
-                                            let text = command.text.lock().unwrap_or_else(|e| e.into_inner());
-                                            command.waiting_for_output(&w, &text)
-                                        };
-                                        if still_waiting && this.consoles.iter().any(|c| Arc::ptr_eq(c, &command)) {
+                                        if this.consoles.iter().any(|c| Arc::ptr_eq(c, &command)) {
                                             this.remove_console(&command);
                                             cx.notify();
                                         }
@@ -10259,6 +10274,7 @@ impl Shell {
         self.secret_form = None;
         self.secret_add = None;
         self.loadout.clear();
+        self.login = None;
         self.project_form = None;
         self.blocked_fork = None;
         self.blocked_info = None;
@@ -10993,6 +11009,8 @@ impl Shell {
     /// Reads the open request with `coop approve --json`, so the panel shows coop's own review of
     /// it. Nothing is approved until the person answers; see `approve.rs`.
     pub fn review_approval(&mut self, cx: &mut Context<Self>) {
+        self.approval_folds.clear();
+        self.approval_same = false;
         self.declined = None;
         self.approve = None;
         let Some(project) = self.approval.clone() else { return };
@@ -12210,6 +12228,8 @@ impl Shell {
             cx.notify();
         } else if self.sheet.take().is_some() {
             cx.notify();
+        } else if self.login.is_some() {
+            self.close_login(cx)
         } else if self.loadout.panel() && self.run_menu.is_none() {
             self.close_loadout(cx)
         } else if self.secret_add.is_some() {
@@ -13495,7 +13515,6 @@ impl Shell {
             .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && !views::network::approval_open(self, w), |d| {
                 d.children(views::network::header_action(self, w, cx))
             })
-            .when(self.page == Page::Loadout && side == 0., |d| d.child(views::loadout::header_tools(self, cx)))
             // One project's preview, on its Overview.
             .when(self.page == Page::Overview && side == 0., |d| {
                 d.children(self.scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| p.dev_server).map(|p| views::preview::control(self, w, p, None, cx)))
@@ -13780,6 +13799,10 @@ impl Render for Shell {
         let bare = self.bare(w);
         let onboarding = (bare || self.setup.is_some() || self.new_project.is_some()) && !self.diagnostics.open;
         let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
+        // The form was opened without a window: its first field gets the keyboard as it is drawn.
+        if let Some(first) = self.login.as_mut().and_then(|f| f.first.take()) {
+            window.focus(&first, cx);
+        }
         let show_network = self.page.holds_panels() && !onboarding && !self.activity.open;
         if self.page == Page::Network && show_network && (!full || self.record.is_some()) {
             views::network::sync_lists(self, w);
@@ -13985,6 +14008,7 @@ impl Render for Shell {
                 d.children(views::network::approval_panel(self, w, cx).filter(|_| !covered).map(|panel| self.detail_panel("approval-panel", modal, window, cx).child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| self.detail_panel("blocked-panel", modal, window, cx).child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| self.detail_panel("record-panel", modal, window, cx).child(panel)))
+                    .children(views::accounts::login_panel(self, w, cx).map(|panel| self.detail_panel("login-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::mcp_panel(self, w, cx).map(|panel| self.detail_panel("mcp-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::ssh_panel(self, w, cx).map(|panel| self.detail_panel("ssh-panel", modal, window, cx).child(panel)))
                     .children(views::skills::panel(self, w, window, cx).map(|panel| self.detail_panel("skill-panel", modal, window, cx).child(panel)))

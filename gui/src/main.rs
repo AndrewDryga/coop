@@ -989,7 +989,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["document", "loadout", "box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["document", "login", "loadout", "box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1395,6 +1395,17 @@ fn main() {
                         (add.projects, add.rows, add.focus) = (vec![project.to_string()], vec![("GET", url), ("POST", more)], Some(cx.focus_handle()));
                         shell.secret_add = Some(add);
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
+                    }
+                    // "login:<agent|openrouter|server>": the sign-in form beside the Accounts page.
+                    // "login:tab": the console tab of an agent's own sign-in.
+                    ("login", "tab") if mode == Mode::Demo => drop(shell.sign_in_console("grok@work", "/tmp", cx)),
+                    ("login", what) if mode == Mode::Demo => {
+                        let kind = match what {
+                            "openrouter" => views::accounts::LoginKind::OpenRouter,
+                            "server" => views::accounts::LoginKind::Server,
+                            agent => views::accounts::LoginKind::Agent(agent.to_string()),
+                        };
+                        shell.open_login(kind, None, cx);
                     }
                     // "loadout:<what>": the Loadout page with servers and secrets (demo only). <what> is
                     // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form",
@@ -2833,9 +2844,13 @@ fn main() {
                                 shell.open_approval(project, cx);
                                 let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
                                     "host_files": {"personal_kind":"settings","digest":"demo-settings","changes":[
-                                        {"path":"home/config/config.json","path_display":"home/config/config.json","operation":"create","mode":"0600",
+                                        {"path":"home/config/config.json","path_display":"home/config/config.json","operation":"modify","mode":"0600",
                                          "origin":"antigravity editor sessions (all accounts)","location":"/Users/sam/.config/coop/agents/antigravity/config.json",
-                                         "diff":[{"kind":"note","text":"Plugins"}]}]}});
+                                         "diff":[{"kind":"note","text":"Plugins, MCP servers"},{"kind":"context","text":"{"},
+                                             {"kind":"remove","text":"  \"plugins\": {}"},{"kind":"add","text":"  \"plugins\": {"},
+                                             {"kind":"add","text":"    \"swarm\": { \"enabled\": true }"},{"kind":"add","text":"  },"},
+                                             {"kind":"add","text":"  \"mcpServers\": {"},{"kind":"add","text":"    \"ledger\": { \"command\": \"npx\", \"args\": [\"-y\", \"@acme/ledger-mcp\"], \"token\": \"••••••\" }"},
+                                             {"kind":"add","text":"  }"},{"kind":"context","text":"}"}]}]}});
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("approval-roles", project) => {

@@ -623,6 +623,10 @@ func TestClaudeMarketplaceReview(t *testing.T) {
 	if strings.Contains(string(display), "private-value") {
 		t.Fatal("plugin contents exposed")
 	}
+	files, err := ReadApprovalFileText(cfg, repo, r.Digest())
+	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0].Path, "plugins/installed.json") || files[0].Operation != "create" || files[0].Change != r.Changes[0].Path {
+		t.Fatalf("plugin files: %+v %v", files, err)
+	}
 	if _, err := r.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}

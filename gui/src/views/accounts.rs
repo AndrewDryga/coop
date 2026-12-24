@@ -3,7 +3,11 @@ use gpui::{Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*,
 use crate::model::*;
 use crate::theme;
 use crate::ui::*;
-use gpui::{Focusable, Window};
+use gpui::Focusable;
+
+use super::loadout::{field, hint, part};
+use super::secrets::{SecretValue, ValueIn, ValueOf, fault_line, value_field};
+use crate::loadout::{self, Body, Saved};
 
 fn limit_row(l: &Limit) -> Div {
     let used = l.used.filter(|_| l.resets.is_none_or(|at| at > std::time::SystemTime::now()));
@@ -339,7 +343,6 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         // A server's account is listed under the servers, by the server's name.
         let own: Vec<Account> = p.map(|p| p.accounts.iter().filter(|a| a.server.is_none()).cloned().collect()).unwrap_or_default();
         let accounts: &[Account] = &own;
-        let adding = shell.adding_account.as_deref() == Some(agent.as_str());
         let lit = if accounts.is_empty() { theme::muted() } else { theme::text() };
         let head = div()
             .h(px(30.))
@@ -373,25 +376,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .tipped(format!("Runs  coop login {agent}  in a tab below."))
                     .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&agent, cx))),
             )
-        } else if adding {
-            let agent = agent.clone();
-            head.child(div().flex_none().type_base().text_color(theme::body()).child(format!("Name this {name} account")))
-                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).type_base())
-                .child(
-                    button(("add-account-go", ix), "Sign in", true)
-                        .tipped(format!("Runs  coop login {agent}@<name>  in a tab below."))
-                        .on_click(cx.listener(|this, _, _, cx| this.add_account(cx))),
-                )
-                .child(button(("add-account-cancel", ix), "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.adding_account = None;
-                    cx.notify();
-                })))
         } else {
             let agent = agent.clone();
             head.child(
                 button(("add-account", ix), "Add an account", false)
                     .tipped(format!("Signs in to another {name} account, under a name you give it."))
-                    .on_click(cx.listener(move |this, _, window, cx| this.name_account(&agent, window, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_login(LoginKind::Agent(agent.clone()), None, cx))),
             )
         };
         div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).when(!accounts.is_empty(), |d| {
@@ -424,8 +414,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .scrolled(&shell.scroll("accounts"))
 }
 
-/// The other inference servers: OpenRouter, or any server that speaks the OpenAI API. Both buttons
-/// run `coop login` in a tab, where coop asks for the key at a prompt that shows none of it.
+/// The other inference servers: OpenRouter, or any server that speaks the OpenAI API.
 fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) -> Div {
     // The signed-in servers, each a card under its own name.
     let held: Vec<(String, &Account)> =
@@ -490,74 +479,18 @@ fn servers(shell: &Shell, w: &World, columns: usize, cx: &mut Context<Shell>) ->
         .child(div().flex_1())
         .child(
             button("server-openrouter", "Add OpenRouter", false)
-                .tipped("Runs any OpenRouter model with your own key.\nRuns  coop login openrouter  in a tab below, which asks for the key.")
-                .on_click(cx.listener(|this, _, _, cx| this.sign_in("openrouter", cx))),
+                .tipped("Runs any OpenRouter model with your own key")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let more = this.live.world.lock().is_ok_and(|w| w.providers.iter().flat_map(|p| &p.accounts).any(|a| a.server.as_deref() == Some("openrouter")));
+                    this.open_login(LoginKind::OpenRouter, (!more).then_some(""), cx)
+                })),
         )
-        .when(!shell.adding_server, |d| {
-            d.child(
-                button("server-other", "Add a server", false)
-                    .tipped("Runs Codex on any server that speaks the OpenAI API, such as one on this computer.")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.adding_server = true;
-                        this.adding_account = None;
-                        this.server_name.update(cx, |i, cx| i.set_text("", cx));
-                        this.server_url.update(cx, |i, cx| i.set_text("", cx));
-                        let focus = this.server_name.read(cx).focus_handle(cx);
-                        window.focus(&focus, cx);
-                        cx.notify();
-                    })),
-            )
-        });
-    let caption = |text: &'static str| div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
-    let field = |text: &'static str, input: &gpui::Entity<crate::input::TextInput>| {
-        div().flex().flex_col().gap(px(theme::SPACE_6)).child(caption(text)).child(crate::controls::text_field(input).h(px(32.)).type_base())
-    };
-    let form = shell.adding_server.then(|| {
-        panel()
-            .w(px(460.))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .p(px(theme::SPACE_16))
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_16))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(theme::SPACE_4))
-                            .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Add a server"))
-                            .child(div().type_base().text_color(theme::muted()).child("Any server that speaks the OpenAI API. Codex runs on it.")),
-                    )
-                    .child(field("Name", &shell.server_name))
-                    .child(field("Address", &shell.server_url))
-                    .child(div().type_sm().text_color(theme::muted()).child("co:op asks for its key in a tab below and keeps it on this Mac. Leave the answer empty when it needs none.")),
-            )
-            .child(
-                div()
-                    .px(px(theme::SPACE_16))
-                    .py(px(theme::SPACE_12))
-                    .border_t_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(theme::SPACE_8))
-                    .child(button("server-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.adding_server = false;
-                        cx.notify();
-                    })))
-                    .child(
-                        button("server-go", "Sign in", true)
-                            .tipped("Runs  coop login <name> <address>  in a tab below.")
-                            .on_click(cx.listener(|this, _, _, cx| this.add_server(cx))),
-                    ),
-            )
-    });
-    div().flex().flex_col().gap(px(theme::SPACE_24)).children(groups).child(div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).children(form))
+        .child(
+            button("server-other", "Add a server", false)
+                .tipped("Runs Codex on any server that speaks the OpenAI API, such as one on this Mac")
+                .on_click(cx.listener(|this, _, _, cx| this.open_login(LoginKind::Server, None, cx))),
+        );
+    div().flex().flex_col().gap(px(theme::SPACE_24)).children(groups).child(div().flex().flex_col().gap(px(theme::SPACE_12)).child(head))
 }
 
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.
@@ -573,45 +506,206 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
 }
 
 impl Shell {
-    /// Asks for the name of one more account of an agent.
-    pub fn name_account(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.adding_account = Some(agent.to_string());
-        self.adding_server = false;
-        self.account_name.update(cx, |i, cx| i.set_text("", cx));
-        let focus = self.account_name.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+    /// Opens the sign-in form beside the Accounts page. `name` is the account when it is
+    /// known already: "" for a server's first one.
+    pub fn open_login(&mut self, kind: LoginKind, name: Option<&str>, cx: &mut Context<Self>) {
+        self.clear_network_panel();
+        if self.page != Page::Accounts {
+            self.go(Page::Accounts, cx);
+        }
+        let named = name.is_some();
+        let name = name.unwrap_or_default();
+        self.account_name.update(cx, |i, cx| i.set_text(name, cx));
+        self.server_name.update(cx, |i, cx| i.set_text("", cx));
+        self.server_url.update(cx, |i, cx| i.set_text("", cx));
+        let key = cx.focus_handle();
+        let first = match kind {
+            LoginKind::Agent(_) => self.account_name.read(cx).focus_handle(cx),
+            LoginKind::OpenRouter if named => key.clone(),
+            LoginKind::OpenRouter => self.account_name.read(cx).focus_handle(cx),
+            LoginKind::Server => self.server_name.read(cx).focus_handle(cx),
+        };
+        self.login_opened += 1;
+        self.login = Some(LoginForm { kind, named, key: SecretValue::default(), focus: key, first: Some(first), busy: false, error: None, opened: self.login_opened });
         cx.notify();
     }
 
-    /// Signs in to the account that was named. coop keeps a name of letters, digits, "-" and "_".
-    pub fn add_account(&mut self, cx: &mut Context<Self>) {
-        let Some(agent) = self.adding_account.clone() else { return };
-        let name = self.account_name.read(cx).text().trim().to_string();
-        if name.is_empty() {
-            return self.warn("Give the account a name, such as work.", cx);
-        }
-        if !account_name_ok(&name) {
-            return self.warn("An account name has letters, digits, - and _ only, and does not start with -.", cx);
-        }
-        self.adding_account = None;
-        self.sign_in(&format!("{agent}@{name}"), cx);
+    pub fn close_login(&mut self, cx: &mut Context<Self>) {
+        self.login = None;
+        cx.notify();
     }
 
-    /// Signs in to the server the form names: `coop login <name> <url>`.
-    /// coop checks the address itself and says in the tab why it refuses one.
-    pub fn add_server(&mut self, cx: &mut Context<Self>) {
-        let name = self.server_name.read(cx).text().trim().to_string();
-        let url = self.server_url.read(cx).text().trim().to_string();
-        if name.is_empty() || !account_name_ok(&name) {
-            return self.warn("Give the server a name of letters, digits, - and _, such as lab.", cx);
+    /// Signs in with what the form holds. An agent signs in through the browser, in a tab of the
+    /// console; a server only needs its key, which goes to coop on standard input.
+    pub fn save_login(&mut self, cx: &mut Context<Self>) {
+        let why = {
+            let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            login_wait(self, &w, cx)
+        };
+        if why.is_some() {
+            return;
         }
-        if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return self.warn("Give the server’s address, such as https://llm.example.com/v1.", cx);
+        let Some(form) = self.login.as_mut().filter(|f| !f.busy) else { return };
+        let account = self.account_name.read(cx).text().trim().to_string();
+        let (name, label, url) = match &form.kind {
+            LoginKind::Agent(agent) => {
+                let target = format!("{agent}@{account}");
+                self.login = None;
+                return self.sign_in(&target, cx);
+            }
+            LoginKind::OpenRouter => ("openrouter".to_string(), account, String::new()),
+            LoginKind::Server => (self.server_name.read(cx).text().trim().to_string(), String::new(), self.server_url.read(cx).text().trim().to_string()),
+        };
+        if self.mode == Mode::Demo {
+            self.login = None;
+            return self.say("The demo changes nothing", cx);
         }
-        self.adding_server = false;
-        let home = std::env::var("HOME").unwrap_or_default();
-        self.sign_in_with(&name, &[url], &home, cx);
+        let shown = if form.kind == LoginKind::OpenRouter { "OpenRouter".to_string() } else { name.clone() };
+        let body = Body::with_token(&serde_json::json!({"name": name, "label": label, "url": url}), form.key.text());
+        let opened = form.opened;
+        (form.busy, form.error) = (true, None);
+        cx.spawn(async move |this, cx| {
+            let saved = cx.background_executor().spawn(async move { loadout::saved(loadout::ask("__desktop-login", "server", None, Some(body))) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let form = this.login.as_mut().filter(|f| f.opened == opened);
+                match (saved, form) {
+                    (Saved::Done, form) => {
+                        if form.is_some() {
+                            this.login = None;
+                        }
+                        this.live.poke.store(true, std::sync::atomic::Ordering::Relaxed);
+                        this.say(format!("Signed in to {shown}"), cx);
+                    }
+                    (Saved::Refused(why), Some(form)) => (form.busy, form.error) = (false, Some(why)),
+                    (Saved::Refused(why), None) => this.warn(why, cx),
+                    (Saved::Changed, Some(form)) => form.busy = false,
+                    (Saved::Changed, None) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
+}
+
+/// What the sign-in form is for.
+#[derive(Clone, PartialEq, Debug)]
+pub enum LoginKind {
+    /// One more account of this agent.
+    Agent(String),
+    OpenRouter,
+    /// A server that speaks the OpenAI API.
+    Server,
+}
+
+pub struct LoginForm {
+    kind: LoginKind,
+    /// The account's name is known already, or it is the first one and needs none.
+    named: bool,
+    pub key: SecretValue,
+    focus: gpui::FocusHandle,
+    /// The field the keyboard goes to once the form is drawn.
+    pub first: Option<gpui::FocusHandle>,
+    pub busy: bool,
+    pub error: Option<String>,
+    opened: u64,
+}
+
+/// What is wrong with a name as typed, or None. An empty one is no fault yet.
+fn name_fault(name: &str, taken: bool) -> Option<&'static str> {
+    match name {
+        "" => None,
+        _ if !account_name_ok(name) => Some("Use letters, digits, - and _"),
+        _ if taken => Some("This name is taken"),
+        _ => None,
+    }
+}
+
+fn address_fault(url: &str) -> Option<&'static str> {
+    let starts = ["https://", "http://"].iter().any(|s| url.starts_with(s) || s.starts_with(url));
+    (!url.is_empty() && (!starts || url.chars().any(|c| c.is_whitespace() || c.is_control()))).then_some("Use a full address, such as https://llm.example.com/v1")
+}
+
+/// Whether another account holds the name in the form.
+fn login_taken(form: &LoginForm, w: &World, name: &str) -> bool {
+    let mut held = w.providers.iter().flat_map(|p| p.accounts.iter().map(move |a| (p, a)));
+    match &form.kind {
+        LoginKind::Agent(agent) => held.any(|(p, a)| a.server.is_none() && a.name == name && (p.name.eq_ignore_ascii_case(agent) || p.name.eq_ignore_ascii_case(&crate::setup::agent_name(agent)))),
+        // A known account that signs in again keeps its name.
+        LoginKind::OpenRouter => !form.named && held.any(|(_, a)| a.server.as_deref() == Some("openrouter") && a.name.rsplit('@').next() == Some(name)),
+        LoginKind::Server => held.any(|(_, a)| a.server.as_deref() == Some(name)),
+    }
+}
+
+/// Why the form cannot be sent yet, or None.
+fn login_wait(shell: &Shell, w: &World, cx: &gpui::App) -> Option<&'static str> {
+    let form = shell.login.as_ref()?;
+    let (account, server) = (shell.account_name.read(cx).text(), shell.server_name.read(cx).text());
+    let url = shell.server_url.read(cx).text();
+    let (account, server, url) = (account.trim(), server.trim(), url.trim());
+    match form.kind {
+        LoginKind::Agent(_) if account.is_empty() => Some("Give the account a name"),
+        LoginKind::Agent(_) => name_fault(account, login_taken(form, w, account)),
+        LoginKind::OpenRouter if !form.named && account.is_empty() => Some("Give the account a name"),
+        LoginKind::OpenRouter if !form.named && name_fault(account, login_taken(form, w, account)).is_some() => name_fault(account, login_taken(form, w, account)),
+        LoginKind::OpenRouter => form.key.is_empty().then_some("Paste the key"),
+        LoginKind::Server if server.is_empty() => Some("Give the server a name"),
+        LoginKind::Server if name_fault(server, login_taken(form, w, server)).is_some() => name_fault(server, login_taken(form, w, server)),
+        LoginKind::Server if !["https://", "http://"].iter().any(|s| url.strip_prefix(s).is_some_and(|rest| !rest.is_empty())) => Some("Give the server’s address"),
+        LoginKind::Server => address_fault(url),
+    }
+}
+
+/// The sign-in form, beside the Accounts page.
+pub fn login_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let form = shell.login.as_ref()?;
+    let close = crate::controls::icon_button("close-login", Glyph::Close, "Closes the form. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.close_login(cx)));
+    let text = |input: &gpui::Entity<crate::input::TextInput>| input.read(cx).text().trim().to_string();
+    let (account, server, url) = (text(&shell.account_name), text(&shell.server_name), text(&shell.server_url));
+    let named = |title: &'static str, input: &gpui::Entity<crate::input::TextInput>, fault: Option<&'static str>| part(title, field(input, fault.is_some())).children(fault.map(fault_line));
+    let key = |empty: &'static str, cx: &mut Context<Shell>| {
+        part("API key", value_field(ValueOf { of: ValueIn::Login, value: &form.key, sent: 0, focus: &form.focus, empty, bad: false }, cx)).child(hint("Kept on this Mac. No sandbox gets it."))
+    };
+    let body = super::loadout::body_frame(shell, "login-body");
+    let (kind, title, body) = match &form.kind {
+        LoginKind::Agent(agent) => {
+            let name = crate::setup::agent_name(agent);
+            let body = body.child(named("Account name", &shell.account_name, name_fault(&account, login_taken(form, w, &account)))).child(hint(format!("{name} opens your browser to sign in.")));
+            ("Account".to_string(), format!("Add a {name} account"), body)
+        }
+        LoginKind::OpenRouter => {
+            let fault = name_fault(&account, login_taken(form, w, &account));
+            let body = body.when(!form.named, |d| d.child(named("Account name", &shell.account_name, fault))).child(key("Paste it from openrouter.ai/keys", cx));
+            ("Account".to_string(), "Sign in to OpenRouter".to_string(), body)
+        }
+        LoginKind::Server => {
+            let body = body
+                .child(named("Name", &shell.server_name, name_fault(&server, login_taken(form, w, &server))))
+                .child(named("Address", &shell.server_url, address_fault(&url)))
+                .child(key("Leave empty if it needs none", cx));
+            ("Server".to_string(), "Add a server".to_string(), body)
+        }
+    };
+    let body = body.when_some(form.error.clone(), |d, error| d.child(crate::pieces::notice(Tone::Warn, "Not signed in", error)));
+    let save = match (form.busy, login_wait(shell, w, cx)) {
+        (true, _) => ButtonSize::LARGE.busy("login-go", "Signing in…"),
+        (_, Some(why)) => ButtonSize::LARGE.idle("login-go", "Sign in", why),
+        _ => ButtonSize::LARGE.button("login-go", "Sign in", true).on_click(cx.listener(|this, _, _, cx| this.save_login(cx))),
+    };
+    let foot = div()
+        .flex_none()
+        .px(px(theme::SPACE_20))
+        .py(px(theme::SPACE_16))
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(theme::SPACE_8))
+        .border_t_1()
+        .border_color(theme::rule())
+        .child(ButtonSize::LARGE.button("login-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_login(cx))))
+        .child(save);
+    Some(super::network::review_frame(("New", theme::muted()), kind, None, close, title, body, Some(foot)))
 }
 
 #[cfg(test)]

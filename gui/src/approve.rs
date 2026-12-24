@@ -183,6 +183,8 @@ pub struct Review {
     pub unread: bool,
     pub service_rules: bool,
     pub parts: Vec<Part>,
+    /// The network access a first approval gives, which no earlier approval holds.
+    pub first_mode: Option<String>,
     /// Questions already answered, with the answer.
     pub answered: Vec<(String, bool)>,
     /// The question that waits for the person's answer.
@@ -224,7 +226,7 @@ const RULES_QUESTION: &str = "Add these rules and approve them for new runs and 
 /// coop's question when only file access waits (netCaseExposurePrompt, internal/cli/net_approve.go).
 const FILES_QUESTION: &str = "Remember this file access for future runs and service starts using mount protection?";
 /// What approving file access does, under its paths.
-const FILES_NOTE: &str = "This applies only where co:op hides files with mount protection, such as on Apple Container. It cannot cover every spelling of these names there, so a box could read them under another letter case. With eBPF protection they stay hidden. Approving accepts this for new runs and service starts.";
+const FILES_NOTE: &str = "Where co:op hides files with mount protection, such as on Apple Container, a box could read these under another letter case. With eBPF protection they stay hidden. Approving accepts this for new runs and service starts.";
 /// The flag of coop's file-access review.
 pub const FILES_FLAG: &str = "--case-exposure";
 const USES_QUESTION: &str = "Approve these dependencies for coop up and new runs?";
@@ -587,7 +589,7 @@ impl Session {
         });
     }
 
-    /// One press for all the panel lists: the personal files by their own digest, then the access by
+    /// One press for all the panel lists: the proposed files by their own digest, then the access by
     /// its own. The access waits while the files' answer fails, so nothing is half done unseen.
     pub fn answer_all(self: &Arc<Session>, yes: bool) {
         {
@@ -596,7 +598,7 @@ impl Session {
                 return;
             }
             // A question after the yes, such as a server's host key, is about the access alone.
-            let listed = !state.said_yes && state.done.is_none() && state.doc.as_ref().is_some_and(|doc| lists_personal(doc) && !host_files_digest(doc).is_empty());
+            let listed = !state.said_yes && state.done.is_none() && state.doc.as_ref().is_some_and(|doc| !host_files_digest(doc).is_empty());
             let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
             if !listed || changes.is_empty() || (yes && changes.iter().all(|c| c.left_out)) {
                 drop(state);
@@ -692,6 +694,7 @@ impl Session {
         let Some(doc) = &state.doc else { return review };
         review.service_rules = doc["service_rules"].is_object();
         review.parts = parts(doc, review.settings.as_ref());
+        review.first_mode = first_mode(doc);
         review.port_services = port_services(doc);
         let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !pending(doc) {
@@ -758,8 +761,75 @@ impl Session {
 /// it. Its rules reach private addresses, subnets and project services as well as public sites.
 pub const MODE_TITLE: &str = "Network access";
 
+/// The section that holds coop's own sentence for why it asks.
+pub const WHY_TITLE: &str = "Why approval is needed";
+
 /// Where coop writes the rules it adds, relative to the project.
 pub const PROJECT_FILE: &str = ".agent/project.yaml";
+
+/// What a network mode allows, in one sentence.
+fn mode_words(mode: &str) -> String {
+    match mode {
+        "filtered" => "Filtered: only approved network traffic is allowed.".to_string(),
+        "open" => "Open: the box may reach any address.".to_string(),
+        "none" | "offline" => "Offline: the box has no network.".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn first_mode(doc: &Value) -> Option<String> {
+    let after = doc.get("approve").filter(|a| a.is_object())?;
+    doc.get("approved").is_none_or(Value::is_null).then(|| text(after, "mode")).filter(|m| !m.is_empty()).map(|m| mode_words(&m))
+}
+
+/// Rows about one thing: a site, a secret with its requests, or a server with its key.
+#[derive(Clone)]
+pub struct Item {
+    pub head: Row,
+    pub details: Vec<Row>,
+}
+
+impl Part {
+    /// The things this section lists, and its sentences about all of them.
+    pub fn items(&self) -> (Vec<Item>, Vec<String>) {
+        let (mut items, mut notes) = (Vec::<Item>::new(), Vec::new());
+        for row in &self.rows {
+            // "name · command": a command may end in a full stop, and is never a sentence of coop's.
+            if row.mark == ' ' && row.depth == 0 && row.text.ends_with('.') && !row.text.contains(" · ") && row.text.split(' ').count() > 3 {
+                notes.push(row.text.clone());
+            } else if let Some(item) = items.last_mut().filter(|_| row.depth > 0) {
+                item.details.push(row.clone());
+            } else {
+                items.push(Item { head: row.clone(), details: Vec::new() });
+            }
+        }
+        (items, notes)
+    }
+
+    /// This section as what a yes changes and what it leaves as it is. Only the sections coop
+    /// compares with the last approval have a second half; every other row is part of the request.
+    pub fn split(&self) -> (Part, Part) {
+        let compared = matches!(self.title.as_str(), MODE_TITLE | "Network rules" | "Secrets" | "SSH");
+        let (items, notes) = self.items();
+        let (changed, same): (Vec<_>, Vec<_>) = items.into_iter().partition(|item| {
+            !compared
+                || item.head.mark != ' '
+                || item.details.iter().any(|d| d.mark != ' ')
+                // A server coop leaves out, or whose keys it asks about after the yes.
+                || (self.title == "SSH" && !item.details.is_empty())
+        });
+        let part = |items: Vec<Item>, notes: Vec<String>| Part {
+            title: self.title.clone(),
+            legend: self.legend.clone(),
+            rows: notes
+                .into_iter()
+                .map(|text| Row { mark: ' ', depth: 0, text })
+                .chain(items.into_iter().flat_map(|i| std::iter::once(i.head).chain(i.details)))
+                .collect(),
+        };
+        if changed.is_empty() && compared { (part(changed, Vec::new()), part(same, notes)) } else { (part(changed, notes), part(same, Vec::new())) }
+    }
+}
 
 fn digest(doc: &Value) -> String {
     doc.get("digest").and_then(Value::as_str).unwrap_or("").to_string()
@@ -786,8 +856,37 @@ fn host_files_args(doc: &Value, yes: bool) -> Option<Vec<String>> {
     (!digest.is_empty()).then(|| ["approve", "--host-files-digest", &digest, if yes { "--yes" } else { "--no" }].map(String::from).to_vec())
 }
 
-/// Whether the files are a short list of an agent's own settings or plugins, which the panel's own
-/// Approve and Decline answer with the access.
+/// Each change with the lines coop read for it. A plugin folder is one change with many files, and
+/// each file gets a place of its own. A change whose lines could not be read says so.
+fn with_lines(changes: &[Value], read: Option<&Value>) -> Vec<Value> {
+    let files = read.map(|r| list(r, "files").to_vec()).unwrap_or_default();
+    let mut out = Vec::new();
+    for change in changes {
+        let mut own = files.iter().filter(|f| f["change"].is_string() && f["change"] == change["path"]).peekable();
+        if own.peek().is_none() {
+            let mut change = change.clone();
+            if text(&change, "refused").is_empty() {
+                let mut rows = list(&change, "diff").to_vec();
+                rows.push(serde_json::json!({"kind": "note", "text": "co:op could not show the changed lines. Open the file to read them."}));
+                change["diff"] = Value::Array(rows);
+            }
+            out.push(change);
+            continue;
+        }
+        for file in own {
+            let mut one = change.clone();
+            let mut rows = if file["path"] == change["path_display"] { list(change, "diff").to_vec() } else { Vec::new() };
+            rows.extend(list(file, "diff").iter().cloned());
+            one["diff"] = Value::Array(rows);
+            one["path_display"] = file["path"].clone();
+            one["operation"] = file["operation"].clone();
+            out.push(one);
+        }
+    }
+    out
+}
+
+/// Whether the files are an agent's own settings or plugins, whose text the review leaves out.
 fn lists_personal(doc: &Value) -> bool {
     matches!(doc["host_files"]["personal_kind"].as_str(), Some("settings" | "plugins"))
 }
@@ -805,14 +904,10 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
             let strings = |k: &str| list(c, k).iter().filter_map(Value::as_str).map(drawn).collect::<Vec<_>>();
             let (refused, conflict) = (text(c, "refused"), text(c, "conflict"));
             let mut rows = Vec::new();
-            // Settings and plugins are a short list: their heading says what runs them and whose they are.
-            let listed = lists_personal(doc);
-            if !listed {
-                let trigger = text(c, "trigger");
-                if !trigger.is_empty() {
-                    rows.push(row(' ', 0, trigger));
-                }
-                rows.push(row(' ', 1, format!("from {}", text(c, "origin"))));
+            // The section's own sentence says what runs an agent's files, and whose they are.
+            let trigger = text(c, "trigger");
+            if !trigger.is_empty() && !files["personal_kind"].is_string() {
+                rows.push(row(' ', 0, trigger));
             }
             if files["personal_kind"].is_string() && text(c, "operation") == "create" && text(c, "mode") == "0700" {
                 rows.push(row(' ', 1, "Executable by the owner (0700)".into()));
@@ -1093,12 +1188,29 @@ impl Session {
                 if self.files {
                     note_files(&self.dir, files_asked(&doc));
                 }
-                Ok(doc)
+                Ok(self.with_changed_lines(doc))
             }
             Ok((false, stdout, stderr)) => Err(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
                 .unwrap_or_else(|| "coop approve --json failed.".into())),
             Err(err) => Err(format!("Could not run coop: {err}")),
         }
+    }
+
+    /// An agent's own settings and plugins come without their text, which can hold keys. Their
+    /// changed lines are read apart, for this digest, with every key hidden, and kept only here.
+    fn with_changed_lines(&self, mut doc: Value) -> Value {
+        let digest = host_files_digest(&doc);
+        if digest.is_empty() || !lists_personal(&doc) {
+            return doc;
+        }
+        let read = match self.coop(&["__desktop-approval-files", &digest]) {
+            Ok((true, stdout, _)) => serde_json::from_str::<Value>(&stdout).ok(),
+            _ => None,
+        };
+        if let Some(changes) = doc["host_files"]["changes"].as_array_mut() {
+            *changes = with_lines(changes, read.as_ref());
+        }
+        doc
     }
 
     /// `coop approve` with `rest`, for this session's review.
@@ -1211,6 +1323,24 @@ pub fn destination_line(place: &str, ports: &[impl ToString], proto: &str) -> St
     line
 }
 
+/// What differs in two approvals of one server besides its address: your key and the server's own.
+fn ssh_key_changes(old: &Value, new: &Value) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (field, name) in [("use_key", "your key"), ("host_key", "server key")] {
+        let (was, now) = (text(old, field), text(new, field));
+        if was != now {
+            let row = |mark: char, value: String| (!value.is_empty()).then(|| Row { mark, depth: 1, text: format!("{name} {value}") });
+            rows.extend(row('-', was));
+            rows.extend(row('+', now));
+        }
+    }
+    let keys = |v: &Value| list(v, "host_keys").to_vec();
+    for (mark, one, other) in [('-', keys(old), keys(new)), ('+', keys(new), keys(old))] {
+        rows.extend(one.iter().filter(|k| !other.contains(k)).filter_map(Value::as_str).map(|k| Row { mark, depth: 1, text: format!("server key {}", drawn(k)) }));
+    }
+    rows
+}
+
 /// The review's sections from `coop approve --json`: what a yes saves (`approve`) against what it
 /// replaces (`approved`), then the file access it approves, as coop prints it for display.
 fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
@@ -1226,16 +1356,11 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
     // below when the review lists what a yes adds.
     let plain_why = why.ends_with("not approved yet.");
     if !why.is_empty() {
-        parts.push(Part { title: "Why approval is needed".into(), legend: String::new(), rows: vec![Row { mark: ' ', depth: 0, text: why }] });
+        parts.push(Part { title: WHY_TITLE.into(), legend: String::new(), rows: vec![Row { mark: ' ', depth: 0, text: why }] });
     }
     if !after.is_null() {
         let mode = |v: &Value| v.get("mode").and_then(Value::as_str).unwrap_or("").to_string();
-        let said = |m: &str| match m {
-            "filtered" => "Filtered: only approved network traffic is allowed.".to_string(),
-            "open" => "Open: the box may reach any address.".to_string(),
-            "none" | "offline" => "Offline: the box has no network.".to_string(),
-            other => other.to_string(),
-        };
+        let said = mode_words;
         let mut rows = Vec::new();
         if !before.is_null() && mode(before) != mode(after) {
             rows.push(Row { mark: '-', depth: 0, text: said(&mode(before)) });
@@ -1291,15 +1416,15 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             let moved = !before.is_null() && was.contains_key(name) && was_optional.contains(name) != now_optional.contains(name);
             // The project file no longer lists it: said as a removal, never as a changed secret.
             if !now.contains_key(name) && !now_optional.contains(name) {
-                rows.push(Row { mark: '-', depth: 0, text: format!("{name} will no longer be used for:") });
+                rows.push(Row { mark: '-', depth: 0, text: name.clone() });
                 rows.extend(old.iter().map(|l| Row { mark: '-', depth: 1, text: l.clone() }));
                 continue;
             }
             let said = match (moved, now_optional.contains(name)) {
-                (true, true) => format!("{name} (now optional) may be used for:"),
-                (true, false) => format!("{name} (now required) may be used for:"),
-                (false, true) => format!("{name} (optional) may be used for:"),
-                (false, false) => format!("{name} may be used for:"),
+                (true, true) => format!("{name} (now optional)"),
+                (true, false) => format!("{name} (now required)"),
+                (false, true) => format!("{name} (optional)"),
+                (false, false) => name.clone(),
             };
             rows.push(Row { mark: if moved { '+' } else { ' ' }, depth: 0, text: said });
             rows.extend(new.iter().map(|l| Row { mark: if old.contains(l) { ' ' } else { '+' }, depth: 1, text: l.clone() }));
@@ -1321,11 +1446,17 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         };
         // A host asked about after the yes is listed once, with those questions, never as removed.
         let asked: Vec<String> = list(doc, "ssh_after_yes").iter().map(address).collect();
-        let listed = |v: &Value| list(v, "ssh").into_iter().filter(|g| !asked.contains(&address(g))).map(|g| host(&g)).collect::<Vec<_>>();
+        let listed = |v: &Value| list(v, "ssh").iter().filter(|g| !asked.contains(&address(g))).map(|g| (host(g), g.clone())).collect::<Vec<_>>();
         let (was, now) = (listed(before), listed(after));
-        let mut rows: Vec<Row> =
-            now.iter().map(|h| Row { mark: if was.contains(h) { ' ' } else { '+' }, depth: 0, text: h.clone() }).collect();
-        rows.extend(was.iter().filter(|h| !now.contains(h)).map(|h| Row { mark: '-', depth: 0, text: h.clone() }));
+        let mut rows = Vec::new();
+        for (name, grant) in &now {
+            let old = was.iter().find(|(h, _)| h == name).map(|(_, g)| g);
+            // The same address with another key is another access: both keys show.
+            let moved = old.map(|old| ssh_key_changes(old, grant)).unwrap_or_default();
+            rows.push(Row { mark: if old.is_none() || !moved.is_empty() { '+' } else { ' ' }, depth: 0, text: name.clone() });
+            rows.extend(moved);
+        }
+        rows.extend(was.iter().filter(|(h, _)| !now.iter().any(|(n, _)| n == h)).map(|(h, _)| Row { mark: '-', depth: 0, text: h.clone() }));
         for entry in list(doc, "ssh_after_yes") {
             let changed = entry.get("changed").and_then(Value::as_bool).unwrap_or(false);
             rows.push(Row { mark: if changed { '+' } else { ' ' }, depth: 0, text: host(&entry) });
@@ -1348,7 +1479,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             rows.push(Row {
                 mark: ' ',
                 depth: 0,
-                text: "A sign-in opens a whole session: a shell on the server and its network reach (ssh -D, -L, -W, ProxyJump). Every server with the same host key is covered too.".into(),
+                text: "A sign-in gives a full shell on the server and everything the server can reach. Every server with the same host key is covered too.".into(),
             });
         }
         parts.push(Part { title: "SSH".into(), legend: "+ new, − removed".into(), rows });
@@ -1721,9 +1852,9 @@ mod tests {
         let rules: Vec<&str> = part("Network rules").rows.iter().map(|r| r.text.as_str()).collect();
         assert!(rules.contains(&"icmp://192.0.2.1 · type echo-request · code 0"), "{rules:?}");
         let secrets: Vec<(char, &str)> = part("Secrets").rows.iter().map(|r| (r.mark, r.text.as_str())).collect();
-        assert!(secrets.contains(&(' ', "API_KEY may be used for:")));
+        assert!(secrets.contains(&(' ', "API_KEY")));
         // It was required and a yes makes it optional: the row says what changed.
-        assert!(secrets.contains(&('+', "EXTRA (now optional) may be used for:")), "{secrets:?}");
+        assert!(secrets.contains(&('+', "EXTRA (now optional)")), "{secrets:?}");
         // A review with neither has neither part.
         let plain = parts_of_plain();
         assert!(!plain.iter().any(|p| p.title == "Why approval is needed" || p.title == "Service definitions"));
@@ -2183,7 +2314,7 @@ esac
             (' ', 1, "key ED25519 SHA256:client  ~/.ssh/id_ed25519".to_string()),
             (' ', 1, "host keys are read from the server after you approve".to_string()),
         ]);
-        assert!(rows.last().unwrap().2.starts_with("A sign-in opens a whole session"));
+        assert!(rows.last().unwrap().2.starts_with("A sign-in gives a full shell"));
         // No host key is read, and nothing asked about it, before the yes.
         assert!(review.parts.iter().all(|p| p.title != "SSH host keys"));
     }
@@ -2408,20 +2539,19 @@ esac
         assert_eq!((hook.path.as_str(), hook.operation.as_str(), hook.left_out), (".claude/hooks/format.sh", "create", false));
         assert_eq!(shown(hook), [
             (' ', 0, "Claude Code runs it when a hook in this project's settings names it.".to_string()),
-            (' ', 1, "from claude box 9bd0430a27d4f3e9, task add-a-format-hook, started 2026-12-22 10:04".to_string()),
             ('+', 0, "#!/bin/sh".to_string()),
             ('+', 0, "exec npx --no-install prettier --write \"$CLAUDE_PROJECT_DIR/src\"".to_string()),
         ]);
         assert!(refused.left_out && refused.rows.iter().all(|r| r.mark != '+' && r.mark != '-'));
-        assert_eq!(shown(refused)[2..], [
+        assert_eq!(shown(refused)[1..], [
             ('!', 0, "Not applied: the file is not text, so its change cannot be shown.".to_string()),
             (' ', 1, "proposal in ~/.local/state/coop/host-files/5f0c/boxes/9bd0430a27d4f3e9/files".to_string()),
         ]);
         let rows = shown(settings);
-        assert_eq!(rows[2], ('!', 0, "These settings also run tools/lint.sh, which running boxes can still write.".to_string()));
+        assert_eq!(rows[1], ('!', 0, "These settings also run tools/lint.sh, which running boxes can still write.".to_string()));
         // Lines both versions hold keep the fixed font whatever they end with; a gap is marked.
-        assert_eq!(rows[3], ('$', 0, "{".to_string()));
-        assert_eq!(rows[5], ('-', 0, "    \"PostToolUse\": []".to_string()));
+        assert_eq!(rows[2], ('$', 0, "{".to_string()));
+        assert_eq!(rows[4], ('-', 0, "    \"PostToolUse\": []".to_string()));
         assert!(rows.contains(&('$', 0, "⋯".to_string())));
         assert_eq!(rows.iter().filter(|r| r.0 == '+').count(), 4);
         // A conflict, an unread command, a removed file and a note each have their row.
@@ -2433,9 +2563,9 @@ esac
         ]}});
         let files = Session::simulated("p", Some(doc)).review().host_files.unwrap();
         assert_eq!(files.applicable, 2);
-        assert_eq!(shown(&files.changes[0])[1], ('!', 0, "Cannot be applied: the file changed on this computer after the box started.".to_string()));
-        assert_eq!(shown(&files.changes[1])[1], (' ', 0, "The file is removed from the project.".to_string()));
-        assert_eq!(shown(&files.changes[2])[1..], [
+        assert_eq!(shown(&files.changes[0])[0], ('!', 0, "Cannot be applied: the file changed on this computer after the box started.".to_string()));
+        assert_eq!(shown(&files.changes[1])[0], (' ', 0, "The file is removed from the project.".to_string()));
+        assert_eq!(shown(&files.changes[2])[0..], [
             ('!', 0, "co:op could not read this command to its end: eval \"$HOOK\"".to_string()),
             ('+', 0, "    x".to_string()),
             (' ', 1, "no line break at the end of the file".to_string()),
@@ -2582,14 +2712,13 @@ esac
         let files = Session::simulated("p", Some(doc)).review().host_files.unwrap();
         let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.text.clone())).collect::<Vec<_>>();
         assert_eq!(files.changes[0].path, ".claude/hooks/a\\u200Bb.sh");
-        assert_eq!(shown(&files.changes[0])[2..], [('-', "    true \\u202E# x".to_string()), ('+', "    café 漢字 ❤\u{FE0F}".to_string()), ('$', "done\\u000D".to_string())]);
+        assert_eq!(shown(&files.changes[0])[1..], [('-', "    true \\u202E# x".to_string()), ('+', "    café 漢字 ❤\u{FE0F}".to_string()), ('$', "done\\u000D".to_string())]);
         let raw = &files.changes[1];
-        assert_eq!(raw.path, "x\\u202E.sh");
+        assert_eq!((raw.path.as_str(), raw.origin.as_str()), ("x\\u202E.sh", "box\\u001B[2J"));
         assert_eq!(
             shown(raw),
             [
                 (' ', "runs\\u2066".to_string()),
-                (' ', "from box\\u001B[2J".to_string()),
                 ('!', "Not applied: no\\u200F.".to_string()),
                 ('!', "Cannot be applied: link\\u202E.".to_string()),
                 (' ', "proposal in /state\\uFEFF".to_string()),
@@ -2683,4 +2812,58 @@ esac
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn a_review_shows_what_changes_apart_from_what_stays() {
+        let row = |mark, depth, text: &str| Row { mark, depth, text: text.into() };
+        let part = Part {
+            title: "Secrets".into(),
+            legend: String::new(),
+            rows: vec![row(' ', 0, "OLD"), row(' ', 1, "https://a.example"), row(' ', 0, "NEW"), row('+', 1, "https://b.example"), row('-', 0, "GONE"), row('-', 1, "https://c.example"), row(' ', 0, "A sentence about all of them.")],
+        };
+        let (changed, same) = part.split();
+        let heads = |p: &Part| p.items().0.iter().map(|i| i.head.text.clone()).collect::<Vec<_>>();
+        assert_eq!((heads(&changed), heads(&same)), (vec!["NEW".to_string(), "GONE".into()], vec!["OLD".to_string()]));
+        assert_eq!((changed.items().1.len(), same.items().1.len()), (1, 0));
+        // Nothing is lost between the two halves.
+        assert_eq!(changed.rows.len() + same.rows.len(), part.rows.len());
+        // A section coop compares with nothing is all request, and so is a server it left out.
+        let mcp = Part { title: "MCP servers".into(), rows: vec![row(' ', 0, "db · npx db")], ..Default::default() };
+        assert_eq!((mcp.split().0.rows.len(), mcp.split().1.rows.len()), (1, 0));
+        let dot = Part { title: "MCP servers".into(), rows: vec![row(' ', 0, "fs · npx -y server-filesystem ."), row(' ', 1, "env A=1")], ..Default::default() };
+        assert_eq!((dot.items().0.len(), dot.items().0[0].details.len(), dot.items().1.len()), (1, 1, 0));
+        // The same server with another key is a change, with both keys.
+        let grant = |key: &str| json!({"mode": "filtered", "ssh": [{"host": "a", "port": 22, "user": "git", "use_key": key, "host_keys": ["ssh-ed25519 AAAA"]}]});
+        let moved = parts(&json!({"approved": grant("SHA256:one"), "approve": grant("SHA256:two")}), None);
+        let moved = moved.iter().find(|p| p.title == "SSH").unwrap().split().0;
+        assert_eq!(moved.rows.iter().filter(|r| r.mark != ' ').map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(),
+            [('+', "git@a:22"), ('-', "your key SHA256:one"), ('+', "your key SHA256:two")]);
+        let ssh = Part { title: "SSH".into(), rows: vec![row(' ', 0, "Left out: a:22"), row(' ', 1, "no key"), row(' ', 0, "b:22")], ..Default::default() };
+        assert_eq!((ssh.split().0.rows.len(), ssh.split().1.rows.len()), (2, 1));
+    }
+
+    #[test]
+    fn a_first_approval_names_the_network_access_it_gives() {
+        let first = json!({"pending": true, "digest": "d", "approved": null, "approve": {"mode": "open"}});
+        assert_eq!(first_mode(&first).as_deref(), Some("Open: the box may reach any address."));
+        assert_eq!(first_mode(&json!({"approved": {"mode": "open"}, "approve": {"mode": "open"}})), None);
+        assert_eq!(first_mode(&json!({"pending": true, "mcp": {}})), None);
+    }
+
+    #[test]
+    fn an_agents_own_files_get_their_changed_lines_and_a_folder_one_place_a_file() {
+        let changes = [
+            json!({"path": "home/config.json", "path_display": "home/config.json", "operation": "modify", "diff": [{"kind": "note", "text": "MCP servers"}]}),
+            json!({"path": "home/plugins", "path_display": "home/plugins", "operation": "create", "diff": [{"kind": "note", "text": "2 files in this folder"}]}),
+            json!({"path": "home/lost.json", "path_display": "home/lost.json", "operation": "create"}),
+        ];
+        let read = json!({"files": [
+            {"change": "home/config.json", "path": "home/config.json", "operation": "modify", "diff": [{"kind": "add", "text": "x"}]},
+            {"change": "home/plugins", "path": "home/plugins/a", "operation": "create", "diff": []},
+            {"change": "home/plugins", "path": "home/plugins/b", "operation": "delete", "diff": []}]});
+        let out = with_lines(&changes, Some(&read));
+        assert_eq!(out.iter().map(|c| text(c, "path_display")).collect::<Vec<_>>(), ["home/config.json", "home/plugins/a", "home/plugins/b", "home/lost.json"]);
+        assert_eq!((out[0]["diff"].as_array().unwrap().len(), text(&out[2], "operation")), (2, "delete".to_string()));
+        assert!(out[3]["diff"].to_string().contains("could not show"));
+        assert_eq!(with_lines(&changes, None).len(), 3);
+    }
 }

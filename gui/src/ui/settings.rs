@@ -216,7 +216,7 @@ impl Shell {
             && self.message_files.is_empty()
             && self.fork_tags.is_empty()
             && self.subtask_editing.is_none()
-            && self.adding_account.is_none()
+            && self.login.is_none()
             && !self.op_running()
             && !self.presets.saving()
             && self.pulling.is_empty()

@@ -46,6 +46,8 @@ type serverLogin struct {
 	label  string // a second key of a hosted server, as in openrouter@work
 	url    string // the address typed for a server of the person's own; "" keeps the saved one
 	models []string
+	form   bool   // from the desktop app's form, which brings the key with it
+	key    []byte // what that form holds; "" for a server that needs none
 }
 
 // splitServerLogin reads coop login's arguments as a server sign-in. ok is false when they name an
@@ -174,7 +176,10 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 		}
 		// A saved server changes only where a person can see it and type its key: a script with
 		// no terminal can neither move it to another address nor drop its key.
-		if saved != nil && askKey && !backendKeyIsTerminal() {
+		if login.form && saved != nil {
+			return refuse(fmt.Sprintf("A server named %q is saved already", login.name), "Choose another name, or remove that server first.")
+		}
+		if saved != nil && askKey && !login.form && !backendKeyIsTerminal() {
 			return refuse(`"coop login" needs an interactive terminal to change a saved server`, "Run it directly in your terminal.")
 		}
 		if saved != nil && saved.Endpoint != endpoint {
@@ -188,15 +193,19 @@ func (a *app) loginServer(login serverLogin) (int, error) {
 	var key []byte
 	// A key is only ever typed. A server of the person's own that needs none gets an empty answer,
 	// and a sign-in with no terminal saves none.
-	if askKey && (hosted || backendKeyIsTerminal()) {
-		if !backendKeyIsTerminal() {
+	if askKey && (login.form || hosted || backendKeyIsTerminal()) {
+		if !login.form && !backendKeyIsTerminal() {
 			return refuse(`"coop login" needs an interactive terminal for a key`, "Run it directly in your terminal and paste the key at the prompt.")
 		}
 		if !hosted {
 			prompt = "Key for " + endpoint + " (empty for none): "
 		}
 		var err error
-		key, err = readBackendKey(prompt)
+		if login.form {
+			key = login.key
+		} else {
+			key, err = readBackendKey(prompt)
+		}
 		if errors.Is(err, ui.ErrCancelled) {
 			ui.Note("\nCancelled. Nothing was saved.")
 			return interruptedStatus, nil

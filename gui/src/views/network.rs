@@ -1554,113 +1554,181 @@ fn review_row(row: &crate::approve::Row) -> Div {
         )
 }
 
-/// A count of added or removed rows, as a small colored figure.
-/// One part of a review: its title, its counts of additions and removals, and its rows.
-fn review_part(part: &crate::approve::Part) -> Div {
-    let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
-    div()
-        .mt(px(theme::SPACE_16))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(
-                    div()
-                        .type_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::muted())
-                        .child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }),
-                )
-                .child(div().flex_1())
-                .children(change_count("+", plus, theme::success()))
-                .children(change_count("−", minus, theme::danger())),
-        )
-        .child(
-            panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(part.rows.iter().map(review_row)),
-        )
+/// A site as a person reads it: `tls://github.com:443` is `github.com`. Any other port or protocol
+/// is part of what a yes allows, so it stays as it is.
+fn plain_site(text: &str) -> String {
+    match text.strip_prefix("tls://").and_then(|t| t.strip_suffix(":443")) {
+        Some(site) if !site.contains(':') => site.to_string(),
+        _ => text.replacen("tcp://service ", "", 1),
+    }
 }
 
-/// One file a box proposes to change on this computer: its path, what happens to it, then what
-/// runs it, who proposes it and every changed line.
-fn host_file_change(change: &crate::approve::FileChange) -> Div {
-    let (plus, minus) = (change.rows.iter().filter(|r| r.mark == '+').count(), change.rows.iter().filter(|r| r.mark == '-').count());
-    let what = match change.operation.as_str() {
-        "create" => "new file",
-        "modify" => "changed",
-        "delete" => "removed",
-        "mode" => "permissions",
-        other => other,
+/// The sign of an added or a removed thing, and the space it takes where a section has any.
+fn change_sign(mark: char) -> Div {
+    let (glyph, color) = match mark {
+        '+' => (Some("+"), theme::success()),
+        '-' => (Some("−"), theme::danger()),
+        '!' => (Some("!"), theme::danger()),
+        _ => (None, theme::muted()),
     };
-    div()
-        .mt(px(theme::SPACE_16))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(crate::pieces::mono(change.path.clone()).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).whole())
-                .child(div().flex_none().type_sm().text_color(theme::muted()).child(what.to_string()))
-                .when(change.left_out, |d| d.child(div().flex_none().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::danger()).child("not applied")))
-                .child(div().flex_1())
-                .children(change_count("+", plus, theme::success()))
-                .children(change_count("−", minus, theme::danger())),
-        )
-        .child(
-            panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(change.rows.iter().map(review_row)),
-        )
+    div().w(px(theme::SPACE_16)).flex_none().type_md().font_weight(FontWeight::SEMIBOLD).text_color(color).children(glyph)
 }
 
-/// Personal settings files or a plugin folder as one short list: a row says the name, whether it
-/// is new, what kinds of settings it holds, and opens the whole text here. Values are never listed.
-fn personal_list(files: &crate::approve::HostFiles, folder: bool, cx: &mut Context<Shell>) -> Div {
-    panel().mt(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().children(files.changes.iter().enumerate().map(|(i, change)| {
-        let name = change.path.rsplit('/').next().unwrap_or_default().to_string();
-        let what = match change.operation.as_str() {
-            "create" => "new",
-            "delete" => "removed",
-            "mode" => "permissions",
-            _ => "changed",
-        };
-        let (warns, says): (Vec<_>, Vec<_>) = change.rows.iter().partition(|r| r.mark == '!');
-        let says = says.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" · ");
-        let (path, label, does) = match folder {
-            true => (change.location.clone(), "Show in Finder", "Shows the folder in Finder. Read its files before you keep them."),
-            false => (change.location.clone(), "Read", "Shows the file. It is your own settings file, outside the project, so Git and Review do not have it."),
+/// One section of a review: its title and its things, a line between each two. A thing has its
+/// name in the first line and what belongs to it below, such as a secret's requests.
+fn review_part(part: &crate::approve::Part) -> Div {
+    review_part_as(part, true)
+}
+
+/// `titled`: false when it is the only section and the panel's headline already names it.
+fn review_part_as(part: &crate::approve::Part, titled: bool) -> Div {
+    let (items, notes) = part.items();
+    let signs = part.rows.iter().any(|r| r.mark != ' ');
+    let gone = |mark: char| mark == '-';
+    let detail = |row: &crate::approve::Row| {
+        let prose = !row.text.contains("://") && row.text.ends_with('.') && row.text.split(' ').count() > 3;
+        let color = match row.mark {
+            '!' => theme::danger(),
+            '+' => theme::body(),
+            _ => theme::muted(),
         };
         div()
-            .px(px(theme::SPACE_12))
-            .py(px(theme::SPACE_8))
-            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .flex()
-            .items_center()
-            .gap(px(theme::SPACE_12))
+            .items_start()
+            .when(signs, |d| d.child(change_sign(row.mark)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .id(("personal-file", i))
-                            .flex()
-                            .items_center()
-                            .gap(px(theme::SPACE_8))
-                            .child(crate::pieces::mono(name).font_weight(FontWeight::MEDIUM).text_color(theme::text()))
-                            .child(div().flex_none().type_sm().text_color(theme::muted()).child(what))
-                            .tipped(change.path.clone()),
-                    )
-                    .when(!says.is_empty(), |d| d.child(div().type_sm().text_color(theme::muted()).child(says)))
-                    .children(warns.iter().map(|r| div().type_sm().text_color(theme::danger()).child(r.text.clone()))),
+                    .type_sm()
+                    .when(!prose, |d| d.font_family(MONO))
+                    .text_color(color)
+                    .when(gone(row.mark), |d| d.line_through())
+                    .child(row.text.clone()),
             )
-            .when(!change.location.is_empty(), |d| {
-                d.child(ButtonSize::REGULAR.button(("personal-read", i), label, false).flex_none().tipped(does).on_click(cx.listener(move |this, _, _, cx| {
-                    match folder {
-                        true => this.reveal(&path, cx),
-                        false => this.read_private(&path, cx),
-                    }
-                })))
-            })
+    };
+    div()
+        .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_16 }))
+        .children(titled.then(|| div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() })))
+        .children(notes.into_iter().map(|note| div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(note)))
+        .when(!items.is_empty(), |d| {
+            d.child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(items.iter().enumerate().map(|(i, item)| {
+                // "db · npx db-mcp": the name, then what it runs. "Share  build": what, then where.
+                let text = plain_site(&item.head.text);
+                let (name, runs) = text.split_once(" · ").map_or((text.clone(), None), |(name, runs)| (name.to_string(), Some(runs.to_string())));
+                let pair = name.split_once("  ").map(|(what, of)| (what.trim().to_string(), of.trim().to_string()));
+                let line = div().flex_1().min_w_0().font_family(MONO).type_base().text_color(if gone(item.head.mark) { theme::muted() } else { theme::text() });
+                div()
+                    .px(px(theme::SPACE_12))
+                    .py(px(theme::SPACE_8))
+                    .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_4))
+                    .child(div().flex().items_start().when(signs, |d| d.child(change_sign(item.head.mark))).map(|d| match pair {
+                        Some((what, of)) => d.child(div().w(px(120.)).flex_none().type_base().text_color(theme::muted()).child(what)).child(line.child(of)),
+                        None => d.child(line.when(gone(item.head.mark), |d| d.line_through()).child(name)),
+                    }))
+                    .children(runs.map(|runs| detail(&crate::approve::Row { mark: ' ', depth: 1, text: runs })))
+                    .children(item.details.iter().map(detail))
+            })))
+        })
+}
+
+/// The lines of one file's change, as Review draws them: a number while the place in the file is
+/// known, the sign, and the whole line however long it is, since a yes writes all of it.
+fn change_lines(rows: &[crate::approve::Row]) -> Div {
+    let numbered = !rows.iter().any(|r| r.text == "⋯");
+    let (mut old, mut new) = (0u32, 0u32);
+    div().py(px(theme::SPACE_4)).flex().flex_col().children(rows.iter().map(|row| {
+        let (sign, color, tint) = match row.mark {
+            '+' => ("+", theme::success(), Some(alpha(theme::success(), 0.09))),
+            '-' => ("−", theme::danger(), Some(alpha(theme::danger(), 0.08))),
+            _ => ("", theme::muted(), None),
+        };
+        let at = match row.mark {
+            '+' => {
+                new += 1;
+                new
+            }
+            '-' => {
+                old += 1;
+                old
+            }
+            _ => {
+                old += 1;
+                new += 1;
+                new
+            }
+        };
+        div()
+            .flex()
+            .items_start()
+            .font_family(MONO)
+            .type_sm()
+            .line_height(px(theme::LINE_LG)) // shares a diff row's height with a wrapped line
+            .when_some(tint, |d, tint| d.bg(tint))
+            .when(numbered, |d| d.child(div().w(px(36.)).flex_none().pr(px(theme::SPACE_8)).text_align(gpui::TextAlign::Right).text_color(theme::faint()).child(at.to_string())))
+            .child(div().w(px(theme::SPACE_16)).pl(px(theme::SPACE_4)).flex_none().text_color(color).child(sign))
+            .child(div().flex_1().min_w_0().pr(px(theme::SPACE_8)).text_color(if row.mark == '$' { theme::muted() } else { theme::text() }).child(row.text.clone()))
     }))
+}
+
+/// Past this many lines in all the files, each file starts folded, so the list of files comes first.
+const OPEN_LINES: usize = 400;
+
+/// One file of the request: its name and what happens to it, what a person must know about it,
+/// then its changed lines. A press on the name folds the lines.
+fn file_change(shell: &Shell, at: usize, change: &crate::approve::FileChange, long: bool, private: bool, cx: &mut Context<Shell>) -> Div {
+    let (lines, says): (Vec<_>, Vec<_>) = change.rows.iter().cloned().partition(|r| matches!(r.mark, '+' | '-' | '$'));
+    let count = |mark: char| lines.iter().filter(|r| r.mark == mark).count();
+    let what = match change.operation.as_str() {
+        "create" => "new",
+        "delete" => "removed",
+        "mode" => "permissions",
+        _ => "changed",
+    };
+    let open = !lines.is_empty() && shell.approval_folds.contains(&change.path) == long;
+    let (path, location) = (change.path.clone(), change.location.clone());
+    let head = div().id(("approval-file", at));
+    let head = if lines.is_empty() { head } else { crate::controls::row(head).tipped(if open { "Hides the lines" } else { "Shows the lines" }) };
+    let head = head
+        .px(px(theme::SPACE_12))
+        .h(px(36.))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .when(!lines.is_empty(), |d| {
+            d.child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted())).hover(|s| s.bg(theme::wash_hover())).on_click(cx.listener(move |this, _, _, cx| {
+                if !this.approval_folds.remove(&path) {
+                    this.approval_folds.insert(path.clone());
+                }
+                cx.notify();
+            }))
+        })
+        .child(crate::pieces::mono(change.path.clone()).min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).whole())
+        .child(div().flex_none().type_sm().text_color(theme::muted()).child(what))
+        .when(change.left_out, |d| d.child(div().flex_none().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::danger()).child("not applied")))
+        .child(div().flex_1())
+        .children(change_count("+", count('+'), theme::success()))
+        .children(change_count("−", count('-'), theme::danger()))
+        .when(private && !location.is_empty(), |d| {
+            d.child(icon_button(("personal-read", at), Glyph::File, "Opens the whole file, with its keys. It is your own settings file, outside the project.").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.read_private(&location, cx)
+            })))
+        });
+    panel()
+        .mt(px(theme::SPACE_8))
+        .bg(theme::bg())
+        .overflow_hidden()
+        .child(head)
+        .when(!says.is_empty(), |d| {
+            d.child(div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_4)).children(
+                says.iter().map(|r| div().type_sm().text_color(if r.mark == '!' { theme::danger() } else { theme::muted() }).child(r.text.clone())),
+            ))
+        })
+        .when(open, |d| d.child(div().border_t_1().border_color(theme::rule()).child(change_lines(&lines))))
 }
 
 /// The agent and the account in "codex account work". An editor's sessions share one copy, which
@@ -1670,10 +1738,6 @@ fn personal_origin(origin: &str) -> (String, String) {
     let mut letters = origin.split(' ').next().unwrap_or_default().chars();
     let agent = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_else(|| "agent".into());
     (agent, account)
-}
-
-fn personal_listed(files: &crate::approve::HostFiles) -> bool {
-    matches!(files.personal_kind.as_str(), "settings" | "plugins")
 }
 
 /// The two answers to the proposed files alone.
@@ -1686,12 +1750,7 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             }
         })
     }
-    let (no, keep) = if personal_listed(files) { ("Decline", "Approve") } else { ("Decline files", "Apply files") };
-    let apply = match files.applicable {
-        _ if personal_listed(files) => keep.to_string(),
-        1 => "Apply 1 file".to_string(),
-        n => format!("Apply {n} files"),
-    };
+    let (no, apply) = ("Decline", "Approve");
     let decline = match files.busy {
         Some(true) => ButtonSize::LARGE.idle("host-files-no", no, "co:op is applying the files"),
         Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
@@ -1703,16 +1762,16 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         // The changes were swapped in under the button: the person says they read them first.
         None if files.moved => ButtonSize::LARGE
             .button("host-files-yes", "I read the new changes", false)
-            .tipped("Shows the Apply button for the changes listed now.")
+            .tipped("Shows the Approve button for the changes listed now.")
             .on_click(cx.listener(|this: &mut Shell, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.read_host_files_again();
                 }
                 cx.notify();
             })),
-        Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Applying…"),
+        Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Approving…"),
         Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
-        None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", keep, "co:op cannot apply any of these changes. Each one says why"),
+        None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op cannot apply any of these changes. Each one says why"),
         None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
             .tipped(if !files.personal_kind.is_empty() {
                 "Saves the files shown here for future sessions. Network access stays as it is."
@@ -1730,49 +1789,37 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         .child(crate::controls::placed(yes, "host-files-yes"))
 }
 
-/// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
-/// a review of its own under the access review, with its own two buttons. They answer with the
-/// files' own digest. `answered_below`: the panel's foot answers them, so they show no buttons.
-fn host_files_section(files: &crate::approve::HostFiles, answered_below: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let listed = personal_listed(files);
-    let (heading, detail) = if listed {
-        let (agent, account) = files.changes.first().map(|c| personal_origin(&c.origin)).unwrap_or_default();
-        let whose = if matches!(account.as_str(), "" | "default") { "A session".to_string() } else { format!("A session with the account {account}") };
-        let (what, can) = match files.personal_kind.as_str() {
-            "settings" => ("settings", "Settings can start commands and MCP servers."),
-            _ => ("plugins", "Plugins can add commands, tools and hooks."),
-        };
-        let heading = if files.changes.is_empty() { format!("Personal {what}") } else { format!("New {agent} {what}") };
-        (SharedString::from(heading), SharedString::from(format!("{whose} changed them. Approve to use them in future sessions of this project. {can}")))
-    } else {
-    let (heading, detail) = if files.personal_kind == "skills" {
-        (
-            "Personal skills for future sessions",
-            "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.",
-        )
-    } else if files.personal_kind == "rules" {
-        (
-            "Personal rules for future sessions",
-            "These rules can change which instructions an agent follows or which commands it can run without asking.",
-        )
-    } else if files.personal_kind == "hooks" {
-        (
-            "Personal hooks for future sessions",
-            "Claude can run these files automatically in future sessions. Check the whole folder before applying.",
-        )
-    } else if files.personal_kind == "commands" {
-        (
-            "Personal commands for future sessions",
-            "Apply these changes to make the commands available in the sessions shown below. Your project files stay as they are.",
-        )
-    } else if files.personal_kind == "roles" {
-        ("Personal roles for future sessions", "Apply these changes to use the roles in the sessions shown below. Your project files stay as they are.")
-    } else {
-        (crate::approve::HOST_FILES_TITLE, "A box proposes these changes. Nothing changes in the project until you apply them.")
+/// What the proposed files are, and what a yes to them does.
+fn host_files_words(files: &crate::approve::HostFiles) -> (String, String) {
+    let (agent, account) = files.changes.first().map(|c| personal_origin(&c.origin)).unwrap_or_default();
+    let (what, can) = match files.personal_kind.as_str() {
+        "settings" => ("settings", "Settings can start commands and MCP servers."),
+        "plugins" => ("plugins", "Plugins can add commands, tools and hooks."),
+        "skills" => ("skills", "Skills tell the agent how to do a task, and can hold scripts."),
+        "rules" => ("rules", "Rules tell the agent what to do and which commands run without asking."),
+        "hooks" => ("hooks", "Claude runs hooks by itself."),
+        "commands" => ("commands", "Commands are prompts you start with a slash."),
+        "roles" => ("roles", "Roles are helpers the agent can call."),
+        _ => return (crate::approve::HOST_FILES_TITLE.into(), "A box asks to write these files into the project. They run on this computer, outside the sandbox.".into()),
     };
-    (heading.into(), detail.into())
-    };
-    let folder = files.personal_kind == "plugins";
+    if files.changes.is_empty() {
+        return (format!("Personal {what}"), String::new());
+    }
+    let whose = if matches!(account.as_str(), "" | "default") { "A session".to_string() } else { format!("A session with the account {account}") };
+    (format!("{agent} {what}"), format!("{whose} changed them for future sessions of this project. {can}"))
+}
+
+/// The files boxes propose to change on this computer, or an agent's own for its future sessions,
+/// each with its changed lines. They answer with their own digest. `answered_below`: the panel's
+/// foot answers them, so they show no buttons.
+fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered_below: bool, titled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let (heading, detail) = host_files_words(files);
+    let long = files.changes.iter().map(|c| c.rows.len()).sum::<usize>() > OPEN_LINES;
+    let personal = !files.personal_kind.is_empty();
+    // Which box asks, once for all of its files. An agent's own files name their account above.
+    let mut from: Vec<&str> = files.changes.iter().map(|c| c.origin.as_str()).filter(|o| !personal && !o.is_empty()).collect();
+    from.dedup();
+    let folder = files.changes.first().map(|c| c.location.clone()).filter(|l| files.personal_kind == "plugins" && !l.is_empty());
     let buttons = (!files.changes.is_empty() && !answered_below).then(|| host_files_buttons(files, cx).mt(px(theme::SPACE_16)));
     let result = files.after.first().map(|first| match files.ok {
         Some(false) => notice(Tone::Fail, "Nothing was applied", files.after.join("\n")).mt(px(theme::SPACE_12)),
@@ -1793,28 +1840,106 @@ fn host_files_section(files: &crate::approve::HostFiles, answered_below: bool, c
     });
     div()
         .id("host-files")
-        .mt(px(theme::SPACE_24))
-        .pt(px(theme::SPACE_16))
-        .border_t_1()
-        .border_color(theme::rule())
-        .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(heading))
-        .when(!files.changes.is_empty(), |d| {
-            d.child(
-                div()
-                    .mt(px(theme::SPACE_4))
-                    .type_md()
-                    .text_color(theme::muted())
-                    .child(detail),
-            )
-        })
+        .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_12 }))
+        .child(
+            div().flex().items_center().when(titled, |d| d.child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(heading))).child(div().flex_1()).when_some(folder, |d, folder| {
+                d.child(ButtonSize::SMALL.button("personal-folder", "Show in Finder", false).tipped("Shows the plugins folder in Finder.").on_click(cx.listener(move |this, _, _, cx| this.reveal(&folder, cx))))
+            }),
+        )
+        .when(!files.changes.is_empty() && !detail.is_empty(), |d| d.child(div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(detail)))
+        .children(from.into_iter().map(|from| div().mt(px(theme::SPACE_4)).type_sm().text_color(theme::muted()).child(format!("From {from}"))))
         .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
-        .map(|d| match listed {
-            true if files.changes.is_empty() => d,
-            true => d.child(personal_list(files, folder, cx)),
-            false => d.children(files.changes.iter().map(host_file_change)),
-        })
+        .child(div().mt(px(theme::SPACE_4)).children(files.changes.iter().enumerate().map(|(i, change)| file_change(shell, i, change, long, files.personal_kind == "settings", cx))))
         .children(result)
         .children(buttons)
+}
+
+/// The decision in one line: what a yes to this review allows.
+fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]) -> String {
+    let files = review.host_files.as_ref().filter(|f| !f.changes.is_empty());
+    let parts: Vec<_> = changed.iter().filter(|p| p.rows.iter().any(|r| r.mark != '!') && !p.items().0.is_empty()).collect();
+    let several = parts.len() + usize::from(files.is_some());
+    if several > 1 {
+        return format!("Approve {several} changes?");
+    }
+    if let Some(files) = files {
+        return match files.personal_kind.as_str() {
+            "" => "Let a box change these files?".into(),
+            _ => format!("Use the new {}?", host_files_words(files).0),
+        };
+    }
+    let Some(part) = parts.first() else { return "Review project access".into() };
+    let items = part.items().0;
+    let all = |mark: char| items.iter().all(|i| i.head.mark == mark);
+    let n = |one: &str, many: &str| if items.len() == 1 { format!("1 {one}") } else { format!("{} {many}", items.len()) };
+    match part.title.as_str() {
+        crate::approve::MODE_TITLE => "Change the network access?".into(),
+        "Network rules" if all('+') => format!("Allow {}?", n("new site", "new sites")),
+        "Network rules" if all('-') => format!("Remove {}?", n("site", "sites")),
+        "Network rules" => "Change which sites agents can reach?".into(),
+        "Secrets" if all('-') => format!("Stop using {}?", n("secret", "secrets")),
+        "Secrets" if items.len() == 1 && items[0].details.iter().all(|d| d.mark == '+') => format!("Let agents use {}?", items[0].head.text),
+        "Secrets" => format!("Change {}?", n("secret", "secrets")),
+        "SSH" if all('-') => format!("Stop access to {}?", n("server", "servers")),
+        "SSH" if all('+') && items.iter().all(|i| i.details.iter().all(|d| d.mark == ' ')) => format!("Let agents sign in to {}?", n("server", "servers")),
+        "SSH" => "Change SSH access?".into(),
+        "File access" => format!("Accept the risk for {}?", n("file", "files")),
+        "Dependencies" => format!("Start {} with this one?", n("other project", "other projects")),
+        "MCP servers" => format!("Use {}?", n("MCP server", "MCP servers")),
+        "Project accounts" => "Use these accounts?".into(),
+        "Private folders" => "Share these folders?".into(),
+        "Service definitions" => format!("Accept {}?", n("changed service", "changed services")),
+        title if title.starts_with("Rules to add") => format!("Let agents reach {}?", n("service", "services")),
+        _ => "Review project access".into(),
+    }
+}
+
+/// What a yes leaves as it is, folded to one line that sums it up. The network settings are in
+/// here too: they can be changed, and are no part of the request.
+fn same_part(shell: &Shell, settings: Option<Div>, mode: &str, same: &[crate::approve::Part], cx: &mut Context<Shell>) -> Div {
+    let mut sum: Vec<String> = Vec::new();
+    match mode {
+        "" => {}
+        "open" => sum.push("Open network".into()),
+        "offline" => sum.push("Offline".into()),
+        _ => sum.push("Filtered network".into()),
+    }
+    for part in same {
+        let n = part.items().0.len();
+        match part.title.as_str() {
+            _ if n == 0 => {}
+            "Network rules" => sum.push(if n == 1 { "1 site".into() } else { format!("{n} sites") }),
+            "Secrets" => sum.push(if n == 1 { "1 secret".into() } else { format!("{n} secrets") }),
+            "SSH" => sum.push(if n == 1 { "1 server".into() } else { format!("{n} servers") }),
+            _ => {}
+        }
+    }
+    let open = shell.approval_same;
+    let line = crate::controls::row(div().id("approval-same"));
+    let line = line
+        .tipped("The access this request does not change, and the network settings.")
+        .h(px(theme::HEIGHT_REGULAR))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .type_base()
+        .text_color(theme::muted())
+        .hover(|s| s.text_color(theme::text()))
+        .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
+        .child("Stays the same")
+        .child(div().flex_1())
+        .child(div().min_w_0().type_sm().clipped(sum.join(" · ")))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.approval_same = !this.approval_same;
+            cx.notify();
+        }));
+    div()
+        .mt(px(theme::SPACE_24))
+        .pt(px(theme::SPACE_8))
+        .border_t_1()
+        .border_color(theme::rule())
+        .child(line)
+        .when(open, |d| d.children(settings).children(same.iter().filter(|p| !p.rows.is_empty()).map(review_part)))
 }
 
 /// A review beside the page: its status and project, a close button, its headline, then its body
@@ -1929,7 +2054,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return shell.blocked.is_some();
     }
-    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some() || shell.secret_add.is_some() || shell.loadout.panel()
+    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some() || shell.secret_add.is_some() || shell.login.is_some() || shell.loadout.panel()
 }
 
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.
@@ -2033,19 +2158,33 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     }
     let preview = review.settings_preview();
-    // An agent's own settings and plugins take no buttons of their own: the foot's two answer them,
-    // with the access when that waits too.
-    let personal = review.host_files.as_ref().filter(|f| personal_listed(f) && !f.changes.is_empty() && preview.is_none());
+    // Proposed files take no buttons of their own: the foot's two answer them, with the access when
+    // that waits too. Only a review the console must answer leaves the files theirs.
+    let personal = review.host_files.as_ref().filter(|f| !f.changes.is_empty() && preview.is_none());
     let first_question = review.question.is_some() && review.answered.is_empty() && !review.asks && review.needs_terminal.is_none();
     let files_below = personal.is_some() && review.done.is_none() && (first_question || review.settled);
     // Files a box proposes to change on this computer wait, and nothing else does.
     let files_wait = review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty()) && review.settled && preview.is_none() && review.done.is_none();
+    // While a request waits, what it changes comes first and the rest is folded below it.
+    let asking = preview.is_none() && !(review.settled && !files_wait) && (review.loaded || !review.parts.is_empty()) && !review.unread;
+    let why = review.parts.iter().find(|p| asking && p.title == crate::approve::WHY_TITLE).map(|p| p.rows.iter().map(|r| r.text.clone()).collect::<Vec<_>>().join(" "));
+    let (mut changed, mut same): (Vec<_>, Vec<_>) =
+        if asking { review.parts.iter().filter(|p| p.title != crate::approve::WHY_TITLE).map(|p| p.split()).unzip() } else { (review.parts.clone(), Vec::new()) };
+    if files_wait {
+        same.append(&mut current);
+    }
+    if let Some(mode) = review.first_mode.as_ref().filter(|_| asking) {
+        let rows = vec![crate::approve::Row { mark: '+', depth: 0, text: mode.trim_end_matches('.').to_string() }];
+        changed.retain(|p| p.title != crate::approve::MODE_TITLE);
+        same.retain(|p| p.title != crate::approve::MODE_TITLE);
+        changed.insert(0, crate::approve::Part { title: crate::approve::MODE_TITLE.into(), legend: String::new(), rows });
+    }
+    // One section needs no title: the headline is already about it.
+    let alone = asking && fork.is_none() && review.done.is_none() && !review.service_rules && changed.iter().filter(|p| !p.rows.is_empty()).count() + usize::from(review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty())) == 1;
     let headline = if let Some(fork) = &fork {
         format!("Network access · {fork}")
-    } else if files_wait {
-        "Review proposed file changes".into()
-    } else if review.files_only {
-        "Review file access".into()
+    } else if review.settings.as_ref().is_none_or(|s| !s.changed()) && asking && review.done.is_none() && (files_wait || !review.service_rules) && (files_wait || changed.iter().any(|p| !p.rows.is_empty())) {
+        asked_words(&review, &changed)
     } else if shell.approval_files && review.settled {
         "File access".into()
     } else if review.service_rules {
@@ -2074,6 +2213,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         _ => ("Needs approval", theme::attention()),
     };
 
+    let mode = review.settings.as_ref().map(|s| s.mode.clone()).or(reading.map(str::to_string)).unwrap_or_default();
+    let mut settings = match (&review.settings, reading) {
+        (Some(settings), _) => Some(network_settings(&settings.mode, settings.services, settings_lock(&review), cx)),
+        (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project’s settings"), cx)),
+        (None, None) => None,
+    };
     let body = div()
         .id("approval-body")
         .flex_1()
@@ -2081,17 +2226,15 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .overflow_y_scroll()
         .px(px(theme::SPACE_20))
         .pb(px(theme::SPACE_20))
-        .children(match (&review.settings, reading) {
-            (Some(settings), _) => Some(network_settings(&settings.mode, settings.services, settings_lock(&review), cx)),
-            (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project’s settings"), cx)),
-            (None, None) => None,
-        })
+        .children(why.map(|why| div().mt(px(theme::SPACE_16)).type_base().text_color(theme::muted()).child(why)))
+        .children((!asking).then(|| settings.take()).flatten())
         .children(preview.filter(|s| s.changed()).map(settings_preview))
-        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
-        .children(current.iter().filter(|_| !files_wait).map(review_part))
-        .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(files, files_below, cx)))
+        .children(changed.iter().filter(|p| !p.rows.is_empty()).map(|p| review_part_as(p, !alone)))
+        .children(current.iter().map(review_part))
+        .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(shell, files, files_below, !alone, cx)))
         .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
+        .when(asking && (settings.is_some() || same.iter().any(|p| !p.rows.is_empty())), |d| d.child(same_part(shell, settings.take(), if review.first_mode.is_some() { "" } else { &mode }, &same, cx)))
         .scrolled(&shell.scroll("approval-body"));
 
     let foot =

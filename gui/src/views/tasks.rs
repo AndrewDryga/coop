@@ -6931,10 +6931,18 @@ fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
                     (true, TroubleNext::Retry) => "co:op keeps trying. Your messages go out once it is ready.".to_string(),
                     _ => reason,
                 };
-                Trouble { title, says, raw: format!("⚠ {raw}").replace('\\', ""), next }
+                Trouble { title, says, raw: failure_only(raw), next }
             })
             .collect(),
     )
+}
+
+/// The failure itself, for "Copy details": coop's notice also says when it tries again, what the
+/// network allows and which commands to run, for editors that have no pages for those.
+fn failure_only(raw: &str) -> String {
+    let raw = raw.replace('\\', "").replace("**", "");
+    let ends = ["co:op tries again when", "Nothing is published", "Network access is", "Run this "]; // text: matched
+    raw.split("\n\n").map(str::trim).take_while(|p| !ends.iter().any(|e| p.starts_with(e))).collect::<Vec<_>>().join("\n\n")
 }
 
 fn setting_refused(text: &str) -> Option<(String, String)> {
@@ -7688,6 +7696,9 @@ pub fn said(
                     // coop writes these for every editor, with its commands and its reasons in full.
                     // Here each is a title, one sentence and a button; the rest is in "Copy details".
                     let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
+                    // A box that could not start is a problem only until this session's box runs. A
+                    // notice left from before the app was opened again tells what happened then.
+                    let holds = thread.spec.argv.is_empty() || thread.box_problem().is_some();
                     let last = troubles.len() - 1;
                     div()
                         .flex()
@@ -7695,7 +7706,7 @@ pub fn said(
                         .gap(px(theme::SPACE_8))
                         .children(troubles.into_iter().enumerate().map(|(n, t)| {
                             // The agent's own notice under it says the session stopped, with the button.
-                            if !newest || t.next == TroubleNext::Told {
+                            if !newest || t.next == TroubleNext::Told || (t.next == TroubleNext::Retry && t.title.starts_with("The box ") && !holds) {
                                 return quiet_line(Glyph::Warning, t.title).into_any_element();
                             }
                             let mut raw = t.raw;
@@ -11861,7 +11872,7 @@ mod trouble_tests {
         assert_eq!(both.len(), 2);
         assert_eq!((both[0].title.as_str(), both[0].says.as_str(), both[0].next), ("The box could not start", "Docker did not start the box.", TroubleNext::Retry));
         assert!(both[0].raw.contains("exit status 1") && both[0].raw.contains("tries again later"));
-        assert_eq!((both[1].next, both[1].raw.starts_with("⚠ **This session")), (TroubleNext::Told, true));
+        assert_eq!((both[1].next, both[1].raw.is_empty()), (TroubleNext::Told, false));
         let logged = troubles_in("⚠ **co:op could not start this project's box.**\n\nThe reason is in the agent log. co:op tries again.").unwrap();
         assert_eq!(logged[0].says, "co:op keeps trying. Your messages go out once it is ready.");
         let file = troubles_in("⚠ **This project's \\.agent/project.yaml has a problem.**\n\nLine 4 is not valid.\n\nRun this on your Mac:\n\n```\ncoop net\n```").unwrap();

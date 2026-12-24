@@ -69,8 +69,6 @@ impl Kind {
 pub struct State {
     /// The table under the tiles. None shows what waits and what was refused.
     pub tab: Option<Kind>,
-    /// The tiles count seven days instead of 24 hours.
-    pub week: bool,
     pub mcp: Option<McpForm>,
     pub ssh: Option<SshForm>,
     pub skill: Option<super::skills::SkillForm>,
@@ -244,9 +242,9 @@ fn line_of<'a>(all: impl Iterator<Item = &'a Hours>, week: bool, now: u64) -> Li
     line
 }
 
-/// A server's use in the window, in a few words, and what was refused.
-fn use_words(all: &[&Hours], last: Option<SystemTime>, week: bool) -> (String, u64) {
-    let line = line_of(all.iter().copied(), week, hour_of(SystemTime::now()));
+/// A server's use in the last seven days, which the chart above its table shows, in a few words, and what was refused.
+fn use_words(all: &[&Hours], last: Option<SystemTime>) -> (String, u64) {
+    let line = line_of(all.iter().copied(), true, hour_of(SystemTime::now()));
     let text = match (line.uses, last) {
         (0, None) => "Not used yet".to_string(),
         (0, Some(at)) => fmt_ago(at),
@@ -410,9 +408,8 @@ struct Refused {
     at: SystemTime,
 }
 
-fn refusals(w: &World, only: Option<&str>, week: bool) -> Vec<Refused> {
-    let (steps, hours) = window_of(week);
-    let oldest = SystemTime::now() - Duration::from_secs(steps * hours * 3600);
+fn refusals(w: &World, only: Option<&str>) -> Vec<Refused> {
+    let oldest = SystemTime::now() - Duration::from_secs(24 * 3600);
     let folder = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
     let mut all: Vec<Refused> = Vec::new();
     for r in w.loadout.refused.iter().filter(|r| folder.is_none_or(|f| is_project(&w.loadout, f, &r.project))) {
@@ -484,19 +481,6 @@ fn signs_in(host: &SshHost) -> String {
     if host.user.is_empty() { host.shown() } else { format!("{}@{}", host.user, host.shown()) }
 }
 
-/// The window's controls at the right of the page's title.
-pub fn header_tools(shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let week = shell.loadout.week;
-    let range = |id: &'static str, text: &'static str, on: bool, to: bool| {
-        segment(id, text, on).on_click(cx.listener(move |this, _, _, cx| {
-            this.loadout.week = to;
-            cx.notify();
-        }))
-    };
-    let ranges = [range("loadout-day", "24 hours", !week, false), range("loadout-week", "7 days", week, true)];
-    div().flex().items_center().gap(px(theme::SPACE_12)).child(segmented(ranges))
-}
-
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let beside = super::network::has_side_panel(shell, w) && super::network::panel_fits(window);
     let body = match shell.loadout.tab {
@@ -520,29 +504,76 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(tiles(shell, w, beside, cx))
         .when(!w.loadout.skills_error.is_empty(), |d| d.child(notice(Tone::Warn, "Your skills could not be read", w.loadout.skills_error.clone())))
         .when(!w.loadout.error.is_empty(), |d| d.child(notice(Tone::Warn, "Your servers could not be read", w.loadout.error.clone())))
+        .children(shell.loadout.tab.and_then(|kind| week_chart(w, shell.scope.project.as_deref(), kind)))
         .child(body)
         .scrolled(&shell.scroll("loadout"))
 }
 
+/// What co:op counted of one kind: the last 24 hours, or seven days.
+fn kind_line(w: &World, only: Option<&str>, kind: Kind, week: bool) -> Line {
+    let now = hour_of(SystemTime::now());
+    match kind {
+        Kind::Mcp => line_of(mcp_uses(w, only).into_iter().map(|(_, h)| h), week, now),
+        Kind::Secrets => line_of(secrets::uses(w, only).into_iter().map(|(_, h)| h), week, now),
+        Kind::Ssh => line_of(ssh_uses(w, only).into_iter().map(|u| u.hours.as_slice()), week, now),
+        // co:op cannot see an agent open a skill.
+        Kind::Skills => Line::default(),
+    }
+}
+
+fn line_words(kind: Kind, line: &Line) -> String {
+    let (one, many) = match kind {
+        Kind::Mcp => ("request", "requests"),
+        Kind::Ssh => ("sign-in", "sign-ins"),
+        _ => ("use", "uses"),
+    };
+    let used = if line.uses == 1 { format!("1 {one}") } else { format!("{} {many}", fmt_count(line.uses)) };
+    if line.refused > 0 { format!("{used} · {} refused", fmt_count(line.refused)) } else { used }
+}
+
+/// Seven days of the open table's use, above it. Nothing while there was none.
+fn week_chart(w: &World, only: Option<&str>, kind: Kind) -> Option<Div> {
+    let line = kind_line(w, only, kind, true);
+    let words = line_words(kind, &line);
+    let end = |text: &'static str| div().type_xs().text_color(theme::faint()).child(text);
+    (line.uses + line.refused > 0).then(|| {
+        panel()
+            .flex_none()
+            .px(px(theme::SPACE_16))
+            .py(px(theme::SPACE_12))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_8))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("Last 7 days"))
+                    .child(num(words).type_sm().text_color(theme::muted())),
+            )
+            .child(div().h(px(120.)).w_full().child(crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full()))
+            .child(div().flex().justify_between().child(end("7 days ago")).child(end("Now")))
+    })
+}
+
 fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
-    let week = shell.loadout.week;
-    let now = hour_of(SystemTime::now());
     let waiting = waits(w, only);
     let read = w.loadout.loaded;
     div().flex_none().flex().gap(px(theme::SPACE_12)).children(Kind::ALL.map(|kind| {
-        let (count, line, one, many) = match kind {
+        let count = match kind {
             Kind::Mcp => {
                 let count = match scoped(shell, w) {
                     Some(p) => w.loadout.servers.iter().filter(|s| on_for(s, p)).count() + p.mcp.len(),
                     None => w.loadout.servers.len() + w.loadout.projects.iter().map(|p| p.mcp.len()).sum::<usize>(),
                 };
-                (count, line_of(mcp_uses(w, only).into_iter().map(|(_, h)| h), week, now), "request", "requests")
+                count
             }
-            Kind::Skills => (super::skills::count(w, scoped(shell, w)), Line::default(), "", ""),
-            Kind::Secrets => (secrets::count(w, only), line_of(secrets::uses(w, only).into_iter().map(|(_, h)| h), week, now), "use", "uses"),
-            Kind::Ssh => (ssh_rows(&w.loadout, scoped(shell, w)).len(), line_of(ssh_uses(w, only).into_iter().map(|u| u.hours.as_slice()), week, now), "sign-in", "sign-ins"),
+            Kind::Skills => super::skills::count(w, scoped(shell, w)),
+            Kind::Secrets => secrets::count(w, only),
+            Kind::Ssh => ssh_rows(&w.loadout, scoped(shell, w)).len(),
         };
+        let line = kind_line(w, only, kind, false);
         let on = shell.loadout.tab == Some(kind);
         let needs = waiting.iter().filter(|n| n.kind == kind).count();
         let known = read || kind == Kind::Secrets;
@@ -555,8 +586,7 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             // co:op cannot see an agent open a skill, so the tile says where they come from.
             Kind::Skills => super::skills::sources(w, scoped(shell, w)),
             _ => {
-                let used = if line.uses == 1 { format!("1 {one}") } else { format!("{} {many}", fmt_count(line.uses)) };
-                if line.refused > 0 { format!("{used} · {} refused", fmt_count(line.refused)) } else { used }
+                line_words(kind, &line)
             }
         };
         let chart = (kind != Kind::Skills).then(|| crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full());
@@ -619,7 +649,7 @@ pub(super) fn project_tags(names: &[String], wide: bool) -> Div {
 fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
     let waiting = waits(w, only);
-    let refused = refusals(w, only, shell.loadout.week);
+    let refused = refusals(w, only);
     let head = |title: &'static str, count: usize, color: gpui::Hsla| {
         div()
             .h(px(theme::PANEL_HEAD))
@@ -778,7 +808,6 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let l = &w.loadout;
     let project = scoped(shell, w);
     let one = shell.scope.project.is_some();
-    let week = shell.loadout.week;
     let users = |s: &McpServer| -> Vec<String> {
         if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() }
     };
@@ -794,7 +823,7 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         let label = project_label(w, &p.folder);
         let open = label.clone();
         let (words, refused) = match l.mcp_use(&format!("{}#{name}", p.name)) {
-            Some(u) => use_words(&[&u.hours], u.last, week),
+            Some(u) => use_words(&[&u.hours], u.last),
             None => ("Not counted: runs in the box".to_string(), 0),
         };
         table_row(("mcp-own", i))
@@ -815,7 +844,7 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         let open = s.name.clone();
         let (words, refused) = match (s.counted, l.mcp_use(&s.name)) {
             (false, _) => (if s.url.is_empty() { "Not counted: runs in the box" } else { "Not counted" }.to_string(), 0),
-            (true, Some(u)) => use_words(&[&u.hours], u.last, week),
+            (true, Some(u)) => use_words(&[&u.hours], u.last),
             (true, None) => ("Not used yet".to_string(), 0),
         };
         let names = users(s);
@@ -892,7 +921,6 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
 fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let l = &w.loadout;
     let project = scoped(shell, w);
-    let week = shell.loadout.week;
     let mut found = ssh_rows(l, project);
     let labels = |r: &SshRow| r.projects.iter().map(|p| project_label(w, &p.folder)).collect::<Vec<_>>();
     found.sort_by_key(|r| r.waits.is_none());
@@ -900,7 +928,7 @@ fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let rows = found.iter().enumerate().map(|(i, r)| {
         let address = r.host.address();
         let used: Vec<&Use> = l.ssh.iter().filter(|(folder, server, _)| *server == address && r.projects.iter().any(|p| p.folder == *folder || p.name == *folder)).map(|(_, _, u)| u).collect();
-        let (words, refused) = use_words(&used.iter().map(|u| u.hours.as_slice()).collect::<Vec<_>>(), used.iter().filter_map(|u| u.last).max(), week);
+        let (words, refused) = use_words(&used.iter().map(|u| u.hours.as_slice()).collect::<Vec<_>>(), used.iter().filter_map(|u| u.last).max());
         let names = labels(r);
         let others: Vec<String> = names.iter().filter(|n| shell.scope.project.as_ref() != Some(*n)).cloned().collect();
         let review = r.waits.map(|p| project_label(w, &p.folder)).map(|name| {
@@ -988,7 +1016,7 @@ pub(super) fn foot(delete: Option<(bool, String)>, save: (String, &'static str),
     foot_with(delete, save, busy, cx)
 }
 
-fn foot_with(delete: Option<(bool, String)>, save: Stateful<Div>, busy: bool, cx: &mut Context<Shell>) -> Div {
+pub(super) fn foot_with(delete: Option<(bool, String)>, save: Stateful<Div>, busy: bool, cx: &mut Context<Shell>) -> Div {
     let delete = delete.map(|(armed, says)| match armed {
         true => div()
             .flex()
@@ -1059,7 +1087,8 @@ pub(super) fn project_chips(shell: &Shell, chosen: Vec<(String, String)>, offers
 }
 
 /// Who gets a server or a skill: all projects, or the chosen ones. `but` is a project not offered.
-pub(super) fn sharing_part(shell: &Shell, w: &World, (all, projects): (bool, &[String]), but: &str, open: bool, cx: &mut Context<Shell>) -> Div {
+/// The switch has a line of its own: beside the chips it would stand out of line once they wrap.
+pub(super) fn sharing_part(shell: &Shell, w: &World, title: &'static str, (all, projects): (bool, &[String]), but: &str, open: bool, cx: &mut Context<Shell>) -> Div {
     let share = |id: &'static str, text: &'static str, to: bool| {
         segment(id, text, all == to).when(open, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
@@ -1078,12 +1107,8 @@ pub(super) fn sharing_part(shell: &Shell, w: &World, (all, projects): (bool, &[S
             offers.push((p.name.clone(), project_label(w, &p.folder)));
         }
     }
-    let who = match all {
-        true => div().type_base().text_color(theme::muted()).child("Every project on this Mac"),
-        false => project_chips(shell, chosen, offers, open, cx),
-    };
-    let row = div().flex().items_start().gap(px(theme::SPACE_8));
-    part("Projects", row.child(who.flex_1().min_w_0().min_h(px(theme::HEIGHT_SMALL))).child(shares))
+    let who = (!all).then(|| project_chips(shell, chosen, offers, open, cx));
+    part(title, div().flex().flex_col().gap(px(theme::SPACE_8)).child(div().flex().child(shares)).children(who))
 }
 
 fn host_of(url: &str) -> String {
@@ -1434,7 +1459,7 @@ pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
             false => d.child(part("Address", field(&form.address, address_says.is_some())).children(address_says.map(fault_line))),
         })
         .children(token)
-        .child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx))
+        .child(sharing_part(shell, w, "Projects", (form.all, &form.projects), "", open, cx))
         .children(tools)
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let delete = form.was.as_ref().map(|_| (form.armed, "Takes this server and its token off this Mac. Agents stop getting it at their next start.".to_string()));

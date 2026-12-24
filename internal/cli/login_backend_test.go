@@ -376,3 +376,41 @@ func TestEveryBackendModelKeepsModelsThatShortenAlike(t *testing.T) {
 		t.Errorf("everyBackendModel = %v, want %v", got, want)
 	}
 }
+
+// The desktop form brings the key on standard input. It signs in without a terminal, never repeats
+// the key, and cannot move a saved server to another address.
+func TestDesktopLoginSignsInWithTheFormsKey(t *testing.T) {
+	cfg := serverConfig(t)
+	asked := stubBackendLogin(t, "typed-at-a-terminal", []string{"org/mini"}, nil)
+	backendKeyIsTerminal = func() bool { return false }
+	oldTTY := secretSaveHasTerminal
+	secretSaveHasTerminal = func() bool { return false }
+	t.Cleanup(func() { secretSaveHasTerminal = oldTTY })
+	run := func(form string) string {
+		t.Helper()
+		return captureStdout(t, func() {
+			if _, err := (&app{cfg: cfg}).cmdDesktopLogin([]string{"server"}, strings.NewReader(form)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	out := run(`{"name":"openrouter","label":"","url":"","token":" form-secret\n"}`)
+	if !strings.Contains(out, `"saved":true`) || strings.Contains(out, "form-secret") {
+		t.Fatalf("answer: %s", out)
+	}
+	if want := []string{"list https://openrouter.ai/api/v1 form-secret"}; !slices.Equal(*asked, want) {
+		t.Errorf("asked %q, want %q", *asked, want)
+	}
+	if out = run(`{"name":"openrouter","label":"","url":"","token":" "}`); !strings.Contains(out, "No key was entered") {
+		t.Errorf("an empty key: %s", out)
+	}
+	if out = run(`{"name":"lab","label":"","url":"https://llm.example.com/v1","token":""}`); !strings.Contains(out, `"saved":true`) {
+		t.Errorf("a server without a key: %s", out)
+	}
+	if out = run(`{"name":"lab","label":"","url":"https://other.example.com/v1","token":"k"}`); !strings.Contains(out, "saved already") {
+		t.Errorf("a moved server: %s", out)
+	}
+	if backend, _ := box.AccountBackendKnown(cfg, agents.ServerProvider, "lab"); backend == nil || backend.Endpoint != "https://llm.example.com/v1" {
+		t.Errorf("the saved server moved: %+v", backend)
+	}
+}

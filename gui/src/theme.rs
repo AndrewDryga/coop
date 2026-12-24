@@ -1004,7 +1004,7 @@ pub(crate) mod tests {
         "note_row", "branch_menu", "branch_delete_ask", "branch_info", "branch_label", "worktree_title", "preview_heading", "card",
         "detail", "row",
         // Host names, addresses, ports and services.
-        "diagram", "blocked_panel", "record_panel", "review_row", "service_ports", "settings_preview", "table_row", "throughput",
+        "diagram", "blocked_panel", "record_panel", "review_row", "review_part_as", "change_lines", "service_ports", "settings_preview", "table_row", "throughput",
         "open_button", "running_list",
     ];
 

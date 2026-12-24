@@ -61,7 +61,6 @@ pub struct SkillForm {
     /// The instructions show as they are typed, not as they read.
     raw: bool,
     /// The projects for a copy of a project's own skill are being chosen.
-    sharing: bool,
     opened: u64,
 }
 
@@ -348,7 +347,7 @@ impl SkillForm {
             _ if self.text.as_ref().is_none_or(|t| !t.error.is_empty()) => Some("The skill could not be read"),
             _ if self.texts_changed(cx) => Some("Save your changes first"),
             _ if taken(l, &self.name.read(cx).text()) => Some("You already share a skill by this name"),
-            _ if self.sharing && !self.all && self.projects.is_empty() => Some("Choose who else gets it"),
+            _ if !self.all && self.projects.is_empty() => Some("Choose who else gets it"),
             _ => None,
         }
     }
@@ -538,7 +537,7 @@ pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
             false => {
                 // One copy serves them all, so an edit here is an edit everywhere.
                 let many = form.was.is_some() && (form.all || form.projects.len() > 1);
-                d.child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx).when(many, |d| d.child(hint("They share one copy: what you change here changes for all of them."))))
+                d.child(sharing_part(shell, w, "Projects", (form.all, &form.projects), "", open, cx).when(many, |d| d.child(hint("They share one copy: what you change here changes for all of them."))))
             }
         })
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
@@ -549,30 +548,18 @@ pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
     Some(review_frame(state, "Skill".to_string(), None, close, title, body, Some(foot)))
 }
 
-/// A project's own skill given to other projects: one button, then who gets the copy.
+/// A project's own skill given to other projects as a copy: who gets it, and the button that does it.
 fn share_copy(shell: &Shell, w: &World, form: &SkillForm, open: bool, cx: &mut Context<Shell>) -> Div {
-    let why = form.share_why_not(&w.loadout, cx);
-    if !form.sharing {
-        let button = match why {
-            Some(why) => ButtonSize::REGULAR.idle("skill-share", "Share with other projects", why),
-            None => ButtonSize::REGULAR
-                .button("skill-share", "Share with other projects", false)
-                .tipped("Copies this skill to this Mac and lets you choose who gets the copy")
-                .on_click(cx.listener(|this, _, _, cx| this.set_sharing(true, cx))),
-        };
-        return div().flex().child(button);
-    }
     let but = form.was.as_ref().and_then(|was| was.projects.first()).cloned().unwrap_or_default();
-    let share = match (form.busy, why) {
+    let share = match (form.busy, form.share_why_not(&w.loadout, cx)) {
         (true, _) => ButtonSize::REGULAR.busy("skill-share-go", "Sharing…"),
-        (_, Some(why)) => ButtonSize::REGULAR.idle("skill-share-go", "Share", why),
-        _ => ButtonSize::REGULAR.button("skill-share-go", "Share", false).on_click(cx.listener(|this, _, _, cx| this.share_skill(cx))),
+        (_, Some(why)) => ButtonSize::REGULAR.idle("skill-share-go", "Share a copy", why),
+        _ => ButtonSize::REGULAR
+            .button("skill-share-go", "Share a copy", false)
+            .tipped("Copies this skill to this Mac for the projects you chose")
+            .on_click(cx.listener(|this, _, _, cx| this.share_skill(cx))),
     };
-    sharing_part(shell, w, (form.all, &form.projects), &but, open, cx).child(
-        div().pt(px(theme::SPACE_4)).flex().gap(px(theme::SPACE_8)).child(share).child(
-            ButtonSize::REGULAR.ghost("skill-share-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.set_sharing(false, cx))),
-        ),
-    )
+    sharing_part(shell, w, "Share with", (form.all, &form.projects), &but, open, cx).child(div().pt(px(theme::SPACE_4)).flex().child(share))
 }
 
 /// Why a found skill cannot be ticked.
@@ -678,7 +665,7 @@ pub fn import_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let body = body_frame(shell, "skill-import-body")
         .child(place)
         .children(found)
-        .when(some, |d| d.child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx)))
+        .when(some, |d| d.child(sharing_part(shell, w, "Projects", (form.all, &form.projects), "", open, cx)))
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, if some { "Not imported" } else { "No skills found" }, error)));
     let why = match () {
         _ if !some => Some("Find the skills first".into()),
@@ -741,7 +728,6 @@ impl Shell {
             armed: false,
             newer: Newer::No,
             raw: was.is_none(),
-            sharing: false,
             opened: opening(),
             was,
         });
@@ -796,14 +782,6 @@ impl Shell {
         if let Some(form) = self.loadout.skill.as_mut() {
             form.raw = raw;
         }
-        cx.notify();
-    }
-
-    fn set_sharing(&mut self, sharing: bool, cx: &mut Context<Self>) {
-        if let Some(form) = self.loadout.skill.as_mut() {
-            (form.sharing, form.all, form.projects) = (sharing, false, Vec::new());
-        }
-        self.run_menu = None;
         cx.notify();
     }
 
@@ -925,7 +903,7 @@ impl Shell {
 
     fn share_skill(&mut self, cx: &mut Context<Self>) {
         let l = self.loadout_now();
-        let Some(form) = self.loadout.skill.as_ref().filter(|f| f.own() && f.sharing && !f.busy && f.share_why_not(&l, cx).is_none()) else { return };
+        let Some(form) = self.loadout.skill.as_ref().filter(|f| f.own() && !f.busy && f.share_why_not(&l, cx).is_none()) else { return };
         let name = form.name.read(cx).text().trim().to_string();
         let shown = form.text.as_ref().map(|t| t.digest.clone());
         let body = json!({"digest": form.digest, "folder": form.folder, "name": name, "shown": shown, "all": form.all, "projects": if form.all { Vec::new() } else { form.projects.clone() }});
