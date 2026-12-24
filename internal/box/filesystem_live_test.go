@@ -3501,14 +3501,17 @@ func TestFilesystemRelativeModuleInputsRuntime(t *testing.T) {
 	source, child := gitrepo.New(t)
 	putHostFile(t, source, "rules", "*.foo coop-fixture=first\n", 0644)
 	putHostFile(t, source, "other", "first\n", 0644)
-	child("add", "rules", "other")
+	putHostFile(t, source, "hooks/notice", "first\n", 0644)
+	child("add", "rules", "other", "hooks")
 	child("commit", "-qm", "first")
 	child("branch", "earlier")
 	child("rm", "-q", "other")
+	putHostFile(t, source, "hooks/notice", "second\n", 0644)
 	putHostFile(t, source, "rules", "*.foo coop-fixture=second\n", 0644)
 	child("commit", "-qam", "second")
 	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "group/lib")
 	git("commit", "-qm", "with module")
+	git("config", "core.hooksPath", "group/lib/hooks")
 	git("-C", "group/lib", "config", "include.path", "../../../../settings/common")
 	putHostFile(t, repo, "settings/common", "[core]\n\texcludesFile = local.ignore\n\tattributesFile = other/nested\n\tattributesFile = rules\n", 0644)
 	putHostFile(t, repo, "group/lib/local.ignore", "local.*\n", 0644)
@@ -3520,6 +3523,7 @@ git check-ignore -q local.fixture
 if (echo '# edit' >>local.ignore) 2>/dev/null; then exit 8; fi
 cmp local.ignore /coop/host-files/group/lib/local.ignore
 check() {
+  grep -Fx "$1" hooks/notice
   grep -Fx "*.foo coop-fixture=$1" rules
   git check-attr coop-fixture -- file.foo | grep -Fx "file.foo: coop-fixture: $1"
   test -z "$(git status --porcelain)"
@@ -3530,14 +3534,18 @@ check first
 grep -Fx first other
 git switch --detach HEAD@{1}
 check second
-test ! -e other`
+test ! -e other
+echo edited >hooks/notice`
 	spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script}}
 	spec.OnFilesystemReport = func(r FilesystemReport) { report = r }
 	code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
 	if err != nil || code != 0 || report.Backend != "bpf" {
 		t.Fatalf("module settings with %s: %d %v\n%s", report.Backend, code, err, output.String())
 	}
-	git("-C", "group/lib", "diff", "--quiet")
+	if readFile(t, filepath.Join(repo, "group/lib/hooks/notice")) != "edited\n" {
+		t.Fatal("an edit to a tracked hook folder disappeared with the private copy")
+	}
+	git("-C", "group/lib", "diff", "--quiet", "--", "rules", "other")
 	if readFile(t, filepath.Join(repo, "group/lib/local.ignore")) != "local.*\n" {
 		t.Fatal("host ignore rules changed")
 	}

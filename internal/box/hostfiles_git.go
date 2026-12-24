@@ -58,7 +58,8 @@ func gitFolderKind(kind string) bool {
 
 // gitTargets is what Git's settings name inside a project, as they spell it: no link is followed.
 type gitTargets struct {
-	linkedConfig []byte // only for the host history check, never mounted or saved
+	worktrees    []string // linked checkout registrations for hooks above a worktree
+	linkedConfig []byte   // only for the host history check, never mounted or saved
 	targets      []hostGitPath
 	hooks        []string // candidates for a private generated copy, never an approval target
 	// unread says what of the settings could not be read; what that part names is not protected.
@@ -234,17 +235,25 @@ func (t *hostFileTree) gitInputBase(store string) string {
 		}
 		base = path.Dir(file)
 	} else {
-		cfg := t.resolve(store + "/config")
-		if !cfg.ok || len(cfg.missing) != 0 || !t.mode(cfg.final).IsRegular() {
-			return ""
-		}
-		data, err := readSmallFile(t.root, cfg.final)
-		if err != nil {
-			return ""
-		}
-		values, err := listGitConfigBytes("", data)
+		values := t.registrationConfig(store + "/config")
 		paths := values["core.worktree"]
-		if err != nil || len(paths) != 1 {
+		// Sparse checkout moves core.worktree into config.worktree.
+		// A stray file with the extension disabled has no authority.
+		if enabled := values["extensions.worktreeconfig"]; len(enabled) == 1 {
+			switch strings.ToLower(enabled[0]) {
+			case "true", "on", "yes", "1":
+				if cfg, exists := t.child(store, "config.worktree"); exists {
+					local := t.registrationConfig(cfg)
+					if local == nil {
+						return ""
+					}
+					if override := local["core.worktree"]; len(override) != 0 {
+						paths = override
+					}
+				}
+			}
+		}
+		if len(paths) != 1 {
 			return ""
 		}
 		rel, ok := gitPathInside(t.root, paths[0], store)
@@ -262,6 +271,22 @@ func (t *hostFileTree) gitInputBase(store string) string {
 		return ""
 	}
 	return base
+}
+
+func (t *hostFileTree) registrationConfig(name string) gitConfigValues {
+	cfg := t.resolve(name)
+	if !cfg.ok || len(cfg.missing) != 0 || !t.mode(cfg.final).IsRegular() {
+		return nil
+	}
+	data, err := readSmallFile(t.root, cfg.final)
+	if err != nil {
+		return nil
+	}
+	values, err := listGitConfigBytes("", data)
+	if err != nil {
+		return nil
+	}
+	return values
 }
 
 // A single common file may name the same relative input in many
@@ -396,6 +421,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		}
 	}
 	stores, linked := t.linkedGitInputs(git, add, unread)
+	out.worktrees = linked[git]
 	history, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	worktrees := gitInputWorktrees{

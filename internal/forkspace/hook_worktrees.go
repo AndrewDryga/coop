@@ -20,6 +20,14 @@ func SetupGitEnv() []string {
 	})
 }
 
+// UsesGitStore checks that the checkout resolves to the expected
+// administration directory and has a usable HEAD and object store.
+// Matching registration files alone do not establish ownership.
+func UsesGitStore(root, store string) bool {
+	git, common, err := gitDirsOf(root)
+	return err == nil && sameFile(git, store) && gitCanUse(git, common)
+}
+
 // HookWorktrees lists the checkouts affected by a repository-local relative
 // core.hooksPath. A backlink on its own never identifies a checkout to read.
 func HookWorktrees(root string) ([]string, error) {

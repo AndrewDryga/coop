@@ -551,9 +551,14 @@ Facts that are easy to get wrong:
 - **A tracked included file has the checkout cost above** in the box: `git checkout` across a
   commit that changes `.gitconfig` exits 0 with `unable to unlink old`, leaves it as modified, and
   `git checkout -f` back restores the tree (measured in the live test).
-- Limits include forks, mount protection, a submodule's `config`, files named by global,
-  XDG or system config, other worktrees' relative attributes and excludes, and files
-  first included after the box started.
+- A project hook path may resolve into a registered child. Check the child index
+  and history before covering it. Verify both pointers and a usable store. A
+  reciprocal pair of text files alone cannot opt a generated folder out. Sparse
+  modules can move `core.worktree` to `config.worktree`. A copy above a linked
+  worktree would divert the entire checkout, so check up to 16 registrations.
+- Limits include forks, mount protection, paths configured only as child hook
+  folders, files named by global, XDG or system config, and files first included
+  after the box started.
 
 Proof: `TestReadGitTargets*`, `TestFilesystemSnapshotProtectsWhatGitSettingsName`,
 `TestFilesystemSnapshotWithGitSettingsThatCannotBeRead`,
@@ -1289,6 +1294,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Keep child-owned tracked hooks live, including sparse modules and worktrees below a hooks folder.
 
 - 2026-12-24 — Bind relative exclude and attribute paths to their own registered checkout and check its history.
 

@@ -346,3 +346,71 @@ func TestGeneratedHookFoldersUseDiskSpelling(t *testing.T) {
 		t.Fatalf("folders %q, notes %q", got, notes)
 	}
 }
+
+func TestGeneratedHookFoldersRespectChildHistory(t *testing.T) {
+	for _, kind := range []string{"worktree", "module", "sparse module"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, git := hooksRepo(t)
+			if kind == "worktree" {
+				git("worktree", "add", "-q", "--detach", "local/child")
+			} else {
+				source, _ := gitrepo.NewCommitted(t)
+				git("-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", "lib", source, "local/child")
+				git("commit", "-qm", "module")
+				if kind == "sparse module" {
+					git("-C", "local/child", "sparse-checkout", "set", "--cone", "hooks")
+				}
+			}
+			const child = "local/child"
+			git("config", "core.hooksPath", child+"/hooks")
+			putHostFile(t, repo, child+"/hooks/notice", "tracked\n", 0644)
+			git("-C", child, "add", "hooks")
+			check := func() {
+				t.Helper()
+				var notes []string
+				if got := mountHookFolders(repo, &notes); len(got) != 0 {
+					t.Errorf("mount hid tracked files in %q, notes %v", got, notes)
+				}
+				s, flags, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+				if len(s.hookFolders) != 0 || flags[child+"/hooks/notice"]&fsfilter.Frozen != 0 {
+					t.Errorf("kernel hid tracked files in %q, notes %v", s.hookFolders, s.gitUnread)
+				}
+			}
+			check()
+			git("-C", child, "commit", "-qm", "tracked in child")
+			git("-C", child, "branch", "hooks-history")
+			git("-C", child, "switch", "-q", "--detach", "HEAD^")
+			putHostFile(t, repo, child+"/hooks/notice", "local\n", 0644)
+			check()
+			if err := os.Symlink(child+"/hooks", filepath.Join(repo, "alias")); err != nil {
+				t.Fatal(err)
+			}
+			git("config", "core.hooksPath", "alias")
+			check()
+			putHostFile(t, repo, child+"/hooks/.git", "gitdir: not-a-store\n", 0644)
+			check()
+			git("config", "core.hooksPath", child)
+			check()
+			git("config", "core.hooksPath", "local")
+			check()
+			git("config", "core.hooksPath", child+"/generated")
+			putHostFile(t, repo, child+"/generated/notice", "generated\n", 0644)
+			var notes []string
+			if got := mountHookFolders(repo, &notes); !slices.Equal(got, []string{child + "/generated"}) {
+				t.Errorf("untracked folder %q, notes %v", got, notes)
+			}
+		})
+	}
+}
+
+func TestGeneratedHookFoldersIgnoreIncompleteRegistration(t *testing.T) {
+	repo, git := hooksRepo(t)
+	git("config", "core.hooksPath", "generated")
+	putHostFile(t, repo, "generated/.git", "gitdir: ../.git/worktrees/empty\n", 0644)
+	putHostFile(t, repo, ".git/worktrees/empty/gitdir", "../../../generated/.git\n", 0644)
+	putHostFile(t, repo, "generated/notice", "local\n", 0644)
+	var notes []string
+	if got := mountHookFolders(repo, &notes); !slices.Equal(got, []string{"generated"}) {
+		t.Fatalf("incomplete registration removed private hooks copy %v, %v", got, notes)
+	}
+}

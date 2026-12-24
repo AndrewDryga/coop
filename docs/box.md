@@ -318,10 +318,6 @@ These cases are not covered, and plain Git on the host can still run what the bo
 - A project file included by your global or system Git configuration. co:op checks
   the [global hooks path](#git-hooks-in-the-checkout) separately. It does not protect
   every file that your personal Git configuration includes.
-- Files included by a submodule’s `config` file and the destination of that file if it is
-  a link. This is separate from `config.worktree`. Git may rewrite `core.worktree` during
-  `git submodule update` even for an initialized module. If the box reports permission denied
-  on that file, the update did not finish.
 - An unfinished rebase the box leaves in `.git` can hold `exec` steps. `git status` says that a
   rebase is in progress; `git rebase --abort` runs none of it, `git rebase --continue` does.
 
@@ -445,7 +441,13 @@ ends. Your own `npm install` on the host writes your folder as before.
 
 co:op checks the hooks folder from Git's local or global settings and up to 16 folders named
 in the project's Git settings, including worktree settings and files included from this checkout.
-It also checks `.husky/_` when the checkout has a `.husky` folder. In a fresh clone
+When the project's hooks path points into a registered worktree or initialized submodule,
+co:op checks that checkout's index and history too. This keeps edits to tracked hooks
+out of a temporary copy. co:op also checks up to 16 linked worktrees before copying
+a folder that could contain one. A hooks path configured only in a submodule is
+outside this check.
+
+co:op also checks `.husky/_` when the checkout has a `.husky` folder. In a fresh clone
 Husky has not set `core.hooksPath` yet, so co:op makes an empty `.husky/_` when the box starts.
 Git does not list an empty folder.
 

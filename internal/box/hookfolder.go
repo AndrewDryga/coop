@@ -72,6 +72,7 @@ func generatedHookFolders(t *hostFileTree, named gitTargets, unread *[]string) [
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	seen := make(map[string]bool)
+	var children []string
 	fold := t.profile.Fold || foldsCase(filepath.Join(t.root, ".git"))
 	for _, name := range append(hookFolderNames(t.root), named.hooks...) {
 		at := t.resolve(name)
@@ -92,6 +93,12 @@ func generatedHookFolders(t *hostFileTree, named gitTargets, unread *[]string) [
 		}
 		seen[at.final] = true
 		tracked, err := forkspace.HookFolderTracked(ctx, t.root, at.final, named.linkedConfig, fold)
+		if err == nil && !tracked {
+			if children == nil {
+				children = t.linkedHookCheckouts(ctx, named.worktrees)
+			}
+			tracked, err = t.childHookTracked(ctx, at.final, children, fold)
+		}
 		if err != nil {
 			*unread = append(*unread, at.final+" stays shared because Git could not check its history: "+err.Error())
 		} else if !tracked {
@@ -103,6 +110,61 @@ func generatedHookFolders(t *hostFileTree, named gitTargets, unread *[]string) [
 	return slices.DeleteFunc(out, func(rel string) bool {
 		return slices.ContainsFunc(out, func(above string) bool { return strings.HasPrefix(rel, above+"/") })
 	})
+}
+
+// A submodule below the folder is already a gitlink in the parent
+// index. A linked worktree can be completely absent from that index.
+func (t *hostFileTree) linkedHookCheckouts(ctx context.Context, worktrees []string) []string {
+	children := []string{}
+	for i, store := range worktrees {
+		if i == maxGitIncludeFiles || ctx.Err() != nil {
+			break
+		}
+		if child := t.gitInputBase(store); child != "" && t.usesGitStore(child, store) {
+			children = append(children, child)
+		}
+	}
+	return children
+}
+
+// A project can point core.hooksPath into another checkout, including
+// through a symlink. The parent's index has no entries under a gitlink.
+// Covering source there silently diverts edits and checkouts into the
+// disposable copy. Only consider registered stores with a return pointer.
+func (t *hostFileTree) childHookTracked(ctx context.Context, rel string, children []string, fold bool) (bool, error) {
+	for _, child := range children {
+		if rel == child || strings.HasPrefix(child, rel+"/") {
+			return true, nil
+		}
+	}
+	left := maxGitIncludeFiles
+	for dir := rel; dir != "."; dir = path.Dir(dir) {
+		file, ok := t.child(dir, ".git")
+		if !ok || !t.mode(file).IsRegular() {
+			continue
+		}
+		if left == 0 || ctx.Err() != nil {
+			break
+		}
+		left--
+		store, ok := t.worktreePointer(file, "gitdir: ")
+		if !ok || !(strings.HasPrefix(store, ".git/modules/") || strings.HasPrefix(store, ".git/worktrees/")) {
+			continue
+		}
+		if t.gitInputBase(store) != dir || !t.usesGitStore(dir, store) {
+			continue
+		}
+		if dir == rel {
+			return true, nil // never mount a copy over a checkout
+		}
+		root := filepath.Join(t.root, filepath.FromSlash(dir))
+		return forkspace.GitInputTracked(ctx, root, strings.TrimPrefix(rel, dir+"/"), fold)
+	}
+	return false, nil
+}
+
+func (t *hostFileTree) usesGitStore(dir, store string) bool {
+	return forkspace.UsesGitStore(filepath.Join(t.root, dir), filepath.Join(t.root, store))
 }
 
 // The mount backend has no inventory. A Linux mount uses the actual name,
