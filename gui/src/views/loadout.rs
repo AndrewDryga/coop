@@ -29,8 +29,8 @@ const KEY_MENU: &str = "loadout-key";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Presets,
-    Mcp,
     Skills,
+    Mcp,
     Secrets,
     Ssh,
 }
@@ -45,7 +45,7 @@ impl Kind {
         }
     }
 
-    const ALL: [Kind; 5] = [Kind::Presets, Kind::Mcp, Kind::Skills, Kind::Secrets, Kind::Ssh];
+    const ALL: [Kind; 5] = [Kind::Presets, Kind::Skills, Kind::Mcp, Kind::Secrets, Kind::Ssh];
 
     fn title(self) -> &'static str {
         match self {
@@ -53,7 +53,7 @@ impl Kind {
             Kind::Mcp => "MCP servers",
             Kind::Skills => "Skills",
             Kind::Secrets => "Secrets",
-            Kind::Ssh => "SSH servers",
+            Kind::Ssh => "SSH keys",
         }
     }
 
@@ -985,7 +985,7 @@ fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     if rows.is_empty() && l.loaded {
         let add = blank_button("ssh-add-first", "Add an SSH server", true).on_click(cx.listener(|this, _, _, cx| this.open_ssh(None, cx)));
         return blank_page(
-            none_yet(shell, "SSH servers"),
+            none_yet(shell, "SSH keys"),
             "Agents sign in to the servers you add with your key, and the key never enters the sandbox. Each project asks for your approval before its agents can sign in.",
             [add],
         );
