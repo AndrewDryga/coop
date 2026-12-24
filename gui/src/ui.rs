@@ -7248,17 +7248,11 @@ impl Shell {
     /// is dropped when another conversation is open by then.
     pub fn choose_files_for(&mut self, to: u8, cx: &mut Context<Self>) {
         let folder = self.message_folder(to);
-        let asked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| {
+        self.pick_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) }, cx, move |this, paths, cx| {
                     if this.message_folder(to) == folder {
                         this.attach_files(paths, to, cx);
                     }
                 });
-            }
-        })
-        .detach();
     }
 
     pub fn attach_files(&mut self, paths: Vec<std::path::PathBuf>, to: u8, cx: &mut Context<Self>) {
@@ -11247,20 +11241,29 @@ impl Shell {
         }
     }
 
+    /// The system's dialog for choosing files or folders. macOS refuses it to an app whose own files
+    /// were replaced while it runs, after holding the window for seconds: then it is not asked.
+    pub fn pick_paths(&mut self, options: gpui::PathPromptOptions, cx: &mut Context<Self>, chosen: impl FnOnce(&mut Self, Vec<std::path::PathBuf>, &mut Context<Self>) + 'static) {
+        if live::replaced_on_disk() {
+            return self.warn("co:op was updated while it was open. Quit and open it again to choose files.", cx);
+        }
+        let asked = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = asked.await {
+                let _ = this.update(cx, |this, cx| chosen(this, paths, cx));
+            }
+        })
+        .detach();
+    }
+
     /// Asks for a folder to add to the list of projects.
     pub fn choose_project(&mut self, cx: &mut Context<Self>) {
-        let asked = cx.prompt_for_paths(gpui::PathPromptOptions {
+        self.pick_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: true,
             prompt: Some("Add project".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| this.add_projects(paths, cx));
-            }
-        })
-        .detach();
+        }, cx, move |this, paths, cx| this.add_projects(paths, cx));
     }
 
     /// Adds folders to the list of projects: ones chosen in the dialog, or dropped on the list.
@@ -13984,7 +13987,7 @@ impl Render for Shell {
                     .children(views::network::record_panel(self, w, cx).map(|panel| self.detail_panel("record-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::mcp_panel(self, w, cx).map(|panel| self.detail_panel("mcp-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::ssh_panel(self, w, cx).map(|panel| self.detail_panel("ssh-panel", modal, window, cx).child(panel)))
-                    .children(views::skills::panel(self, w, cx).map(|panel| self.detail_panel("skill-panel", modal, window, cx).child(panel)))
+                    .children(views::skills::panel(self, w, window, cx).map(|panel| self.detail_panel("skill-panel", modal, window, cx).child(panel)))
                     .children(views::skills::import_panel(self, w, cx).map(|panel| self.detail_panel("skill-import-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| self.detail_panel("secret-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::add_panel(self, w, cx).map(|panel| self.detail_panel("secret-add-panel", modal, window, cx).child(panel)))

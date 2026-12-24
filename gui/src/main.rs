@@ -1029,6 +1029,7 @@ fn reduce_motion() -> bool {
 }
 
 fn main() {
+    live::replaced_on_disk(); // notes the program this process started from
     // `--approve-probe <dir> <y|n|wait-y|wait-n>` checks the approval session against a real coop, with no window.
     let probe: Vec<String> = std::env::args().collect();
     if probe.get(1).map(String::as_str) == Some("--approve-probe") {
@@ -1397,7 +1398,7 @@ fn main() {
                     }
                     // "loadout:<what>": the Loadout page with servers and secrets (demo only). <what> is
                     // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form",
-                    // "ssh-new", "skills", "skills-one", "skill-form", "skill-own", "skill-new" or "skill-import".
+                    // "ssh-new", "skills", "skills-one", "skill-form", "skill-edit", "skill-own", "skill-new" or "skill-import".
                     ("loadout", what) if mode == Mode::Demo => {
                         shell.shared().update(|w| {
                             demo::secrets(w, "atlas-api");

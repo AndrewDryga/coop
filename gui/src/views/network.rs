@@ -1626,7 +1626,7 @@ fn personal_list(files: &crate::approve::HostFiles, folder: bool, cx: &mut Conte
         let says = says.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" · ");
         let (path, label, does) = match folder {
             true => (change.location.clone(), "Show in Finder", "Shows the folder in Finder. Read its files before you keep them."),
-            false => (change.location.clone(), "Read", "Opens the whole file here. It may hold keys or tokens."),
+            false => (change.location.clone(), "Read", "Shows the file. It is your own settings file, outside the project, so Git and Review do not have it."),
         };
         div()
             .px(px(theme::SPACE_12))
@@ -1672,10 +1672,12 @@ fn personal_origin(origin: &str) -> (String, String) {
     (agent, account)
 }
 
-/// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
-/// a review of its own under the access review, with its own two buttons. They answer with the
-/// files' own digest, so approving access applies no file and applying files approves no access.
-fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn personal_listed(files: &crate::approve::HostFiles) -> bool {
+    matches!(files.personal_kind.as_str(), "settings" | "plugins")
+}
+
+/// The two answers to the proposed files alone.
+fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>) -> Div {
     fn press(yes: bool, cx: &mut Context<Shell>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
         cx.listener(move |this: &mut Shell, e: &gpui::ClickEvent, _, cx| {
             // The second click of a double-click would answer the review read after this one.
@@ -1684,7 +1686,55 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             }
         })
     }
-    let listed = matches!(files.personal_kind.as_str(), "settings" | "plugins");
+    let (no, keep) = if personal_listed(files) { ("Decline", "Approve") } else { ("Decline files", "Apply files") };
+    let apply = match files.applicable {
+        _ if personal_listed(files) => keep.to_string(),
+        1 => "Apply 1 file".to_string(),
+        n => format!("Apply {n} files"),
+    };
+    let decline = match files.busy {
+        Some(true) => ButtonSize::LARGE.idle("host-files-no", no, "co:op is applying the files"),
+        Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
+        None => ButtonSize::LARGE.button("host-files-no", no, false)
+            .tipped("Applies none of these changes and does not ask about them again. The proposal itself is kept.")
+            .on_click(press(false, cx)),
+    };
+    let yes = match files.busy {
+        // The changes were swapped in under the button: the person says they read them first.
+        None if files.moved => ButtonSize::LARGE
+            .button("host-files-yes", "I read the new changes", false)
+            .tipped("Shows the Apply button for the changes listed now.")
+            .on_click(cx.listener(|this: &mut Shell, _, _, cx| {
+                if let Some(session) = &this.approve {
+                    session.read_host_files_again();
+                }
+                cx.notify();
+            })),
+        Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Applying…"),
+        Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
+        None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", keep, "co:op cannot apply any of these changes. Each one says why"),
+        None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
+            .tipped(if !files.personal_kind.is_empty() {
+                "Saves the files shown here for future sessions. Network access stays as it is."
+            } else {
+                "Writes exactly the changes shown into the project. Network access is answered apart."
+            })
+            .on_click(press(true, cx)),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .child(div().flex_1())
+        .child(crate::controls::placed(decline, "host-files-no"))
+        .child(crate::controls::placed(yes, "host-files-yes"))
+}
+
+/// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
+/// a review of its own under the access review, with its own two buttons. They answer with the
+/// files' own digest. `answered_below`: the panel's foot answers them, so they show no buttons.
+fn host_files_section(files: &crate::approve::HostFiles, answered_below: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let listed = personal_listed(files);
     let (heading, detail) = if listed {
         let (agent, account) = files.changes.first().map(|c| personal_origin(&c.origin)).unwrap_or_default();
         let whose = if matches!(account.as_str(), "" | "default") { "A session".to_string() } else { format!("A session with the account {account}") };
@@ -1692,8 +1742,8 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             "settings" => ("settings", "Settings can start commands and MCP servers."),
             _ => ("plugins", "Plugins can add commands, tools and hooks."),
         };
-        let heading = if files.changes.is_empty() { format!("Personal {what}") } else { format!("Keep these {agent} {what}?") };
-        (SharedString::from(heading), SharedString::from(format!("{whose} changed them. If you keep them, future sessions in this project use them. {can}")))
+        let heading = if files.changes.is_empty() { format!("Personal {what}") } else { format!("New {agent} {what}") };
+        (SharedString::from(heading), SharedString::from(format!("{whose} changed them. Approve to use them in future sessions of this project. {can}")))
     } else {
     let (heading, detail) = if files.personal_kind == "skills" {
         (
@@ -1723,51 +1773,7 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
     (heading.into(), detail.into())
     };
     let folder = files.personal_kind == "plugins";
-    let (no, keep) = if listed { ("Don’t keep", "Keep") } else { ("Decline files", "Apply files") };
-    let apply = match files.applicable {
-        _ if listed => keep.to_string(),
-        1 => "Apply 1 file".to_string(),
-        n => format!("Apply {n} files"),
-    };
-    let buttons = (!files.changes.is_empty()).then(|| {
-        let decline = match files.busy {
-            Some(true) => ButtonSize::LARGE.idle("host-files-no", no, "co:op is applying the files"),
-            Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
-            None => ButtonSize::LARGE.button("host-files-no", no, false)
-                .tipped("Applies none of these changes and does not ask about them again. The proposal itself is kept.")
-                .on_click(press(false, cx)),
-        };
-        let yes = match files.busy {
-            // The changes were swapped in under the button: the person says they read them first.
-            None if files.moved => ButtonSize::LARGE
-                .button("host-files-yes", "I read the new changes", false)
-                .tipped("Shows the Apply button for the changes listed now.")
-                .on_click(cx.listener(|this: &mut Shell, _, _, cx| {
-                    if let Some(session) = &this.approve {
-                        session.read_host_files_again();
-                    }
-                    cx.notify();
-                })),
-            Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Applying…"),
-            Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
-            None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", keep, "co:op cannot apply any of these changes. Each one says why"),
-            None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
-                .tipped(if !files.personal_kind.is_empty() {
-                    "Saves the files shown here for future sessions. Network access stays as it is."
-                } else {
-                    "Writes exactly the changes shown into the project. Network access is answered apart."
-                })
-                .on_click(press(true, cx)),
-        };
-        div()
-            .mt(px(theme::SPACE_16))
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8))
-            .child(div().flex_1())
-            .child(crate::controls::placed(decline, "host-files-no"))
-            .child(crate::controls::placed(yes, "host-files-yes"))
-    });
+    let buttons = (!files.changes.is_empty() && !answered_below).then(|| host_files_buttons(files, cx).mt(px(theme::SPACE_16)));
     let result = files.after.first().map(|first| match files.ok {
         Some(false) => notice(Tone::Fail, "Nothing was applied", files.after.join("\n")).mt(px(theme::SPACE_12)),
         _ => div()
@@ -2027,6 +2033,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     }
     let preview = review.settings_preview();
+    // An agent's own settings and plugins take no buttons of their own: the foot's two answer them,
+    // with the access when that waits too.
+    let personal = review.host_files.as_ref().filter(|f| personal_listed(f) && !f.changes.is_empty() && preview.is_none());
+    let first_question = review.question.is_some() && review.answered.is_empty() && !review.asks && review.needs_terminal.is_none();
+    let files_below = personal.is_some() && review.done.is_none() && (first_question || review.settled);
     // Files a box proposes to change on this computer wait, and nothing else does.
     let files_wait = review.host_files.as_ref().is_some_and(|f| !f.changes.is_empty()) && review.settled && preview.is_none() && review.done.is_none();
     let headline = if let Some(fork) = &fork {
@@ -2078,7 +2089,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .children(current.iter().filter(|_| !files_wait).map(review_part))
-        .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(files, cx)))
+        .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(files, files_below, cx)))
         .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
@@ -2098,7 +2109,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
     // A settled review with nothing saved earlier has nothing to say below the settings: no foot.
-    let quiet = preview.is_none() && review.question.is_none() && review.done.is_none() && review.settled && review.earlier.is_empty();
+    let quiet = !files_below && preview.is_none() && review.question.is_none() && review.done.is_none() && review.settled && review.earlier.is_empty();
     let foot = match (preview, &review.question, review.done) {
         (Some(_), _, _) if let Some(working) = review.working => {
             foot.child(div().flex().justify_end().child(ButtonSize::LARGE.busy("save-settings", working)))
@@ -2134,6 +2145,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     }),
             )
         }
+        // Only the files wait, or the answer to them and to the access is on its way.
+        _ if let Some(files) = personal.filter(|f| files_below && (review.settled || f.busy.is_some() || f.moved)) => foot.child(host_files_buttons(files, cx)),
         (_, None, None) if review.settled => foot,
         // No rule coop can add: the person edits the project's file, or turns the services off.
         (_, None, None) if !review.by_hand.is_empty() => {
@@ -3078,7 +3091,7 @@ impl Shell {
 
     pub fn answer_approval(&mut self, yes: bool, cx: &mut Context<Self>) {
         if let Some(session) = &self.approve {
-            session.answer(yes);
+            session.answer_all(yes);
         }
         self.watch_approval(cx); // a simulated answer is settled at once
         cx.notify();

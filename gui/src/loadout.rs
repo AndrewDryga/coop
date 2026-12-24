@@ -63,9 +63,8 @@ pub struct SshHost {
     pub key: String,
     pub host_key: String,
     pub approved: bool,
-    /// The key and the server's identity the approval holds.
+    /// The key the approval holds.
     pub use_key: String,
-    pub identity: Vec<String>,
 }
 
 impl SshHost {
@@ -226,7 +225,6 @@ pub fn parse(out: &str) -> Option<Loadout> {
                 host_key: text(h, "host_key"),
                 approved: h["approved"] == true,
                 use_key: text(h, "use_key"),
-                identity: words(h, "identity"),
             })
             .collect(),
         mcp: list(p, "mcp").iter().map(|s| (text(s, "name"), text(s, "program"))).collect(),

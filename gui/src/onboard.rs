@@ -2584,24 +2584,18 @@ impl Shell {
 
     /// Asks the system's folder picker where the project goes. Only a folder chosen there is used.
     pub fn new_project_choose(&mut self, cx: &mut Context<Self>) {
-        let asked = cx.prompt_for_paths(gpui::PathPromptOptions {
+        self.pick_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some("Choose".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| {
+        }, cx, move |this, paths, cx| {
                     let Some(form) = this.new_project.as_mut() else { return };
                     if let Some(dir) = paths.into_iter().next().filter(|p| p.is_dir()) {
                         (form.parent, form.error) = (Some(dir.to_string_lossy().into_owned()), None);
                     }
                     cx.notify();
                 });
-            }
-        })
-        .detach();
     }
 
     /// Makes the project's folder, then opens its setup with the repository to create. An empty

@@ -2811,6 +2811,7 @@ fn checks_tab(
     review: Option<&ForkReview>,
     into: &str,
     looping: bool,
+    fix_in_header: bool,
     cx: &mut Context<Shell>,
 ) -> Div {
     // Asked before the run's state is held below: asking takes the same lock.
@@ -3084,7 +3085,12 @@ fn checks_tab(
         let buttons = match (&editor, checks.is_empty()) {
             (Some(_), _) => None,
             (None, true) => Some(actions().child(edit("Add checks", cx)).child(in_row(super::project_settings::ask_button("ask-checks", shell, &project.name, ButtonSize::REGULAR, cx)))),
-            (None, false) => Some(actions().child(edit("Edit", cx)).children(run_checks.take().map(in_row))),
+            (None, false) => Some(
+                actions()
+                    .children(fix.as_ref().filter(|_| !fix_in_header).map(|failed| in_row(fix_button("check-fix", shell, &project.name, f, failed, false, cx))))
+                    .child(edit("Edit", cx))
+                    .children(run_checks.take().map(in_row)),
+            ),
         };
         let (editing, fields) = editor.unzip();
         steps = steps.child(row("gate".into(), state, "Project checks".into(), None, says, buttons, false).children(editing));
@@ -3094,9 +3100,6 @@ fn checks_tab(
         } else if !checks.is_empty() {
             let mut lines = div().flex().flex_col().pl(px(inset - theme::SPACE_8)).pr(px(theme::SPACE_8)).pb(px(theme::SPACE_8));
             for (i, c) in checks.iter().enumerate() {
-                // The check that failed on what the fork is now can go to the fork's agent from its line.
-                let fix = fix.as_ref().filter(|x| c.state == StepState::Failed && x.name == c.title());
-                let fix = fix.map(|failed| in_row(fix_button("check-fix", shell, &project.name, f, failed, false, cx)));
                 let (key, opens) = (format!("check:{i}"), printed(c));
                 let on = picked == key && (opens || c.state == StepState::Failed);
                 let short = match c.state {
@@ -3137,7 +3140,6 @@ fn checks_tab(
                                 .clipped(c.command.clone()),
                         )
                         .child(div().flex_1())
-                        .children(fix)
                         .child(div().flex_none().type_sm().text_color(if c.state == StepState::Failed { theme::danger() } else { theme::muted() }).child(short))
                         .child(div().size(px(theme::ICON_SM)).flex_none().when(opens, |d| {
                             d.child(icon(Glyph::GoTo, theme::ICON_SM, if on { theme::text() } else { theme::glyph_idle() }))
@@ -4442,7 +4444,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, cx),
         (Tab::Output, _, _) => fork_output(shell, w, project, f, cx),
-        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
+        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, fix_face, cx),
         (_, None, _) => shell.loading_state("Reading the fork…"),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Commits, Some(r), _) => fork_commits(shell, project, f, r, cx),

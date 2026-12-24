@@ -30,6 +30,8 @@ type desktopProjectSettings struct {
 	// values the person's own settings put in place of the project's.
 	GateSet bool     `json:"gate_set,omitempty"`
 	Own     []string `json:"own,omitempty"`
+	// Secrets are the variables box.secrets sets, with the stand-in value agents see. Never the value.
+	Secrets []box.SecretStandIn `json:"secrets,omitempty"`
 }
 
 type desktopProjectResult struct {
@@ -60,6 +62,8 @@ func (a *app) cmdDesktopProject(args []string, stdin io.Reader) (int, error) {
 				out.Own = append(out.Own, own[1])
 			}
 		}
+		// The form works without them: what is wrong with a secret shows on its own page.
+		out.Secrets, _ = box.SecretStandIns(a.cfg, repo)
 		return 0, json.NewEncoder(os.Stdout).Encode(out)
 	}
 	if args[0] != "checks" && args[0] != "box" {

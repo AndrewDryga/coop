@@ -6,15 +6,18 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/sshagent"
 	"github.com/AndrewDryga/coop/internal/ui"
+	"golang.org/x/crypto/ssh"
 )
 
 // The desktop app's MCP and SSH forms. Everything a form holds arrives on standard input, since a
@@ -107,56 +110,83 @@ func (a *app) cmdDesktopSSH(args []string, stdin io.Reader) (int, error) {
 	if len(args) == 1 && args[0] == "keys" {
 		keys, err := sshagent.AgentKeys()
 		answer := struct {
-			Keys  []desktopSSHKey `json:"keys"`
-			Error string          `json:"error,omitempty"`
-		}{Keys: []desktopSSHKey{}}
+			Keys []desktopSSHKey `json:"keys"`
+			// Files are the private keys in ~/.ssh the agent does not hold, for the ssh-add command.
+			Files []string `json:"files"`
+			Error string   `json:"error,omitempty"`
+		}{Keys: []desktopSSHKey{}, Files: []string{}}
 		if err != nil {
 			answer.Error = "co:op could not reach your SSH agent."
 		}
 		for _, key := range keys {
 			answer.Keys = append(answer.Keys, desktopSSHKey(key))
 		}
+		if home, homeErr := os.UserHomeDir(); homeErr == nil {
+			answer.Files = append(answer.Files, sshagent.KeyFiles(filepath.Join(home, ".ssh"), keys)...)
+		}
 		return 0, json.NewEncoder(os.Stdout).Encode(answer)
 	}
 	if len(args) != 1 || args[0] != "save" && args[0] != "test" {
 		return 1, errors.New("expected keys, save or test")
 	}
-	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
-	if err != nil {
-		return 1, err
-	}
 	var form desktopSSHForm
 	if err := loadoutForm("config", stdin, desktopProjectLimit, &form); err != nil {
 		return 2, err
-	}
-	if args[0] == "test" {
-		return loadoutSaved(a.testSSH(repo, form.Was), scaffold.ErrSettingsChanged)
-	}
-	if form.Was == "" && form.Host == nil {
-		return 1, errors.New("the form names no server")
 	}
 	var host *project.SSHHost
 	if form.Host != nil {
 		host = &project.SSHHost{Host: strings.ToLower(form.Host.Host), Port: form.Host.Port, User: form.Host.User, Key: form.Host.Key, HostKey: form.Host.HostKey}
 	}
+	if args[0] == "test" {
+		if host == nil {
+			return 1, errors.New("the form names no server")
+		}
+		return loadoutSaved(testSSH(context.Background(), *host), scaffold.ErrSettingsChanged)
+	}
+	if form.Was == "" && host == nil {
+		return 1, errors.New("the form names no server")
+	}
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return 1, err
+	}
 	return loadoutSaved(scaffold.SetProjectSSH(repo, form.Digest, form.Was, host), scaffold.ErrSettingsChanged)
 }
 
-func (a *app) testSSH(repo, address string) error {
-	settings, err := scaffold.ReadProjectSettings(repo)
-	if err != nil {
+// testSSH signs in once to the server a form names, before anything lists it: with the chosen key, as
+// the chosen user. The server's identity is read first and must not contradict ~/.ssh/known_hosts.
+// It pins nothing: the approval reads the identity again and asks the person to trust it.
+func testSSH(ctx context.Context, host project.SSHHost) error {
+	target, err := project.ParseSSHTarget(host.Address())
+	switch {
+	case err != nil:
 		return err
+	case !project.ValidSSHUser(host.User):
+		return errors.New("use the name you sign in as, such as git")
+	case !project.ValidSSHFingerprint(host.Key):
+		return errors.New("choose a key first")
 	}
-	hosts, err := box.ProjectSSHHosts(a.cfg, repo, settings.SSH)
-	if err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	reader := &sshApproval{scan: sshScanHostKeys, known: sshKnownHosts, lookup: sshLookupHost}
+	hosts, knownErr, err := reader.readHostKeys(ctx, []box.SSHPlanEntry{{Request: networkstate.SSHGrant{Host: target.Host, Port: target.Port, HostKey: host.HostKey}}})
+	switch {
+	case err != nil:
+		return errors.New("the server did not answer in time")
+	case knownErr != nil:
+		return errors.New("co:op could not read your ~/.ssh/known_hosts")
+	case hosts[0].problem != "":
+		return errors.New(hosts[0].problem)
 	}
-	for _, host := range hosts {
-		if host.Address() == address {
-			return host.SignIn(context.Background())
+	var pinned []ssh.PublicKey
+	for _, offered := range hosts[0].offered {
+		switch offered.known.State {
+		case sshagent.KnownDifferent, sshagent.KnownRevoked:
+			return errors.New("this server is not the one in your ~/.ssh/known_hosts. Ask its owner before you go on")
 		}
+		pinned = append(pinned, offered.key)
 	}
-	return errors.New("the project does not list this server")
+	return sshagent.SignIn(ctx, target.Host, target.Port, host.User, host.Key, pinned)
 }
 
 // splitWords splits a command line into its words the way a shell reads quotes and backslashes. It

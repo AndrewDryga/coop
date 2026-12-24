@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +75,37 @@ func DistinctKeys(keys []*agent.Key) []AgentKey {
 	return out
 }
 
+// KeyFiles is the names of the private keys in dir whose public half beside them is no key the agent
+// holds. It reads only the .pub files.
+func KeyFiles(dir string, held []AgentKey) []string {
+	var out []string
+	names, _ := filepath.Glob(filepath.Join(dir, "*.pub"))
+	for _, name := range names {
+		private := strings.TrimSuffix(name, ".pub")
+		if info, err := os.Stat(private); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		file, err := os.Open(name)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(file, 16<<10))
+		file.Close()
+		public, _, _, _, parseErr := ssh.ParseAuthorizedKey(data)
+		if err != nil || parseErr != nil {
+			continue
+		}
+		if _, isCert := public.(*ssh.Certificate); isCert {
+			continue
+		}
+		fingerprint := ssh.FingerprintSHA256(public)
+		if !slices.ContainsFunc(held, func(k AgentKey) bool { return k.Fingerprint == fingerprint }) {
+			out = append(out, filepath.Base(private))
+		}
+	}
+	return out
+}
+
 // KeyTypeName is a key type in the words ssh-add -l prints, such as ED25519 or ECDSA-SK.
 func KeyTypeName(algorithm string) string {
 	switch {
@@ -124,7 +157,7 @@ func SignIn(ctx context.Context, host string, port int, user, fingerprint string
 		return ssh.FingerprintSHA256(public) != fingerprint
 	})
 	if len(signers) == 0 {
-		return errors.New("your SSH agent does not hold the approved key; add it with ssh-add")
+		return errors.New("your SSH agent does not hold this key; add it with ssh-add")
 	}
 	var algorithms []string
 	for _, key := range pinned {
@@ -135,7 +168,7 @@ func SignIn(ctx context.Context, host string, port int, user, fingerprint string
 		}
 	}
 	if len(algorithms) == 0 {
-		return errors.New("the approval holds no identity of this server")
+		return errors.New("the server showed no identity co:op can use")
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(port))
 	conn, err := dialer.DialContext(ctx, "tcp", address)
@@ -157,7 +190,7 @@ func SignIn(ctx context.Context, host string, port int, user, fingerprint string
 	})
 	switch {
 	case other:
-		return errors.New("the server has another identity than the one you approved")
+		return errors.New("the server showed another identity than the one co:op expects")
 	case err != nil && ctx.Err() != nil:
 		return errors.New("the server did not finish the sign-in in time")
 	case err != nil && strings.Contains(err.Error(), "unable to authenticate"):

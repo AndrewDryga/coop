@@ -10072,20 +10072,13 @@ impl Shell {
     /// Asks which files to attach.
     pub fn choose_files(&mut self, cx: &mut Context<Self>) {
         let target = (self.creating, self.draft_opened, self.create_destination.clone(), self.task.clone());
-        let asked =
-            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| {
+        self.pick_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) }, cx, move |this, paths, cx| {
                     if target == (this.creating, this.draft_opened, this.create_destination.clone(), this.task.clone()) {
                         this.attach(paths, cx);
                     } else {
                         this.warn("The destination changed. Choose the attachments again.", cx);
                     }
                 });
-            }
-        })
-        .detach();
     }
 
     /// The form's main button investigates: Context, Acceptance or Approach is still empty, so

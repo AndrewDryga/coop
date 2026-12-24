@@ -315,6 +315,36 @@ pub(super) fn frame(field: &Entity<TextInput>, bad: bool) -> Div {
     crate::input::framed(div().h(px(30.)).px(px(theme::SPACE_8)).flex().items_center().rounded(px(theme::RADIUS_8)).bg(theme::bg()).border_1(), field, rest)
 }
 
+/// The variables box.secrets sets, locked: the name and the stand-in value agents see.
+fn secret_rows(form: &ProjectForm) -> Vec<Div> {
+    let text = |v: &Value| crate::model::plain_line(v.as_str().unwrap_or(""));
+    let all = form.was["secrets"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let cell = || div().h(px(30.)).px(px(theme::SPACE_8)).flex().flex_1().min_w_0().items_center().rounded(px(theme::RADIUS_8)).border_1().border_color(theme::rule());
+    all.iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let (name, value) = (text(&s["name"]), text(&s["value"]));
+            let shown = if value.is_empty() { "No value saved yet".to_string() } else { value };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(cell().child(div().min_w_0().type_base().text_color(theme::muted()).clipped(name)))
+                .child(cell().child(crate::pieces::mono(shown).min_w_0().truncate().text_color(theme::muted())))
+                .child(
+                    div()
+                        .id(("project-secret", i))
+                        .w(px(24.))
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .child(icon(Glyph::SignIn, theme::ICON_SM, theme::muted()))
+                        .tipped("A secret. Agents see this stand-in, and co:op puts in the real value outside the box."),
+                )
+        })
+        .collect()
+}
+
 /// The name and value rows. The last row is empty: typing in it adds the next one.
 fn pair_rows(form: &ProjectForm, cx: &Context<Shell>) -> Div {
     let open = !form.busy && !form.digest.is_empty();
@@ -335,7 +365,7 @@ fn pair_rows(form: &ProjectForm, cx: &Context<Shell>) -> Div {
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .child(frame(&row.name, bad_name).w(px(130.)).flex_none().child(div().flex_1().min_w_0().child(row.name.clone())))
+                        .child(frame(&row.name, bad_name).map(|d| if form.place == Place::Box { d.flex_1().min_w_0() } else { d.w(px(130.)).flex_none() }).child(div().flex_1().min_w_0().child(row.name.clone())))
                         .child(
                             frame(&row.value, bad_value).flex_1().min_w_0().child(div().flex_1().min_w_0().font_family(MONO).type_sm().child(row.value.clone())),
                         )
@@ -356,7 +386,8 @@ fn pair_rows(form: &ProjectForm, cx: &Context<Shell>) -> Div {
                 .children(fault.map(|(_, why)| div().type_sm().text_color(theme::danger()).child(why)))
         })
         .collect();
-    div().flex().flex_col().gap(px(theme::SPACE_8)).children(rows)
+    let secrets = if form.place == Place::Box { secret_rows(form) } else { Vec::new() };
+    div().flex().flex_col().gap(px(theme::SPACE_8)).children(secrets).children(rows)
 }
 
 fn cancel_button(size: ButtonSize, cx: &Context<Shell>) -> Stateful<Div> {
@@ -525,7 +556,7 @@ fn box_fields(form: &ProjectForm, body: Stateful<Div>, cx: &mut Context<Shell>) 
                 .gap(px(theme::SPACE_6))
                 .child(field_label("Environment variables"))
                 .child(pair_rows(form, cx))
-                .child(hint("Agents can read these. Keep tokens in Loadout, under Secrets.")),
+                .child(hint("Agents can read these. Add tokens in Loadout, under Secrets.")),
         )
 }
 
@@ -575,7 +606,7 @@ impl Shell {
                 w.project(project).map(|p| p.checks.iter().map(|c| json!({"name": c.name, "command": c.command})).collect()).unwrap_or_default()
             };
             return self.fill_project_form(
-                json!({"digest": "demo", "checks": checks, "box": {"memory": "12g", "cpus": "6", "pids": "", "egress": "filtered", "env": {"LOG_LEVEL": "debug", "DATABASE_URL": "postgres://db:5432/atlas_test"}}}),
+                json!({"digest": "demo", "checks": checks, "secrets": [{"name": "GH_TOKEN", "value": "coop_decoy_GH_TOKEN_5b1f0c7e9a2d4486b3f1e07c"}, {"name": "SENTRY_AUTH_TOKEN", "value": ""}], "box": {"memory": "12g", "cpus": "6", "pids": "", "egress": "filtered", "env": {"LOG_LEVEL": "debug", "DATABASE_URL": "postgres://db:5432/atlas_test"}}}),
                 None,
                 cx,
             );

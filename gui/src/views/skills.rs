@@ -405,7 +405,9 @@ fn file_chips(form: &SkillForm, open: bool, cx: &mut Context<Shell>) -> Div {
     div().flex().flex_wrap().items_center().gap(px(theme::SPACE_6)).children(chips).children(add)
 }
 
-pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+pub fn panel(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Option<Div> {
+    // The instructions take what the other fields leave of the panel, read or edited.
+    let room = px((f32::from(window.viewport_size().height) - 545.).max(240.));
     let form = shell.loadout.skill.as_ref()?;
     let l = &w.loadout;
     let close = icon_button("close-loadout", Glyph::Close, "Closes the form. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.close_loadout(cx)));
@@ -492,7 +494,10 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
                 segment("skill-view-raw", "Edit", form.raw).on_click(cx.listener(|this, _, _, cx| this.show_skill_raw(true, cx))),
             ]);
             let instructions = match form.raw {
-                true => crate::voice::inside(form.body.clone(), crate::voice::tools(shell, 14, cx)),
+                true => {
+                    form.body.update(cx, |field, cx| field.set_room(room, cx));
+                    crate::voice::inside(form.body.clone(), crate::voice::tools(shell, 14, cx))
+                }
                 false => {
                     let text = form.body.read(cx).text();
                     let page = match text.trim().is_empty() {
@@ -502,7 +507,7 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
                     div().child(
                         div()
                             .id("skill-page")
-                            .max_h(px(520.))
+                            .h(room)
                             .overflow_y_scroll()
                             .p(px(theme::SPACE_16))
                             .rounded(px(theme::RADIUS_8))
@@ -530,7 +535,11 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let body = body
         .map(|d| match own {
             true => d.child(share_copy(shell, w, form, open, cx)),
-            false => d.child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx)),
+            false => {
+                // One copy serves them all, so an edit here is an edit everywhere.
+                let many = form.was.is_some() && (form.all || form.projects.len() > 1);
+                d.child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx).when(many, |d| d.child(hint("They share one copy: what you change here changes for all of them."))))
+            }
         })
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let delete = form.was.as_ref().filter(|_| !own).map(|_| (form.armed, "Takes this skill off this Mac. Agents stop getting it at their next start.".to_string()));
@@ -783,7 +792,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn show_skill_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
+    pub(super) fn show_skill_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
         if let Some(form) = self.loadout.skill.as_mut() {
             form.raw = raw;
         }
@@ -837,10 +846,7 @@ impl Shell {
 
     fn choose_skill_files(&mut self, cx: &mut Context<Self>) {
         let Some(opened) = self.loadout.skill.as_ref().map(|f| f.opened) else { return };
-        let asked = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add".into()) });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = asked.await {
-                let _ = this.update(cx, |this, cx| {
+        self.pick_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Add".into()) }, cx, move |this, paths, cx| {
                     if let Some(form) = this.loadout.skill.as_mut().filter(|f| f.opened == opened) {
                         for path in paths {
                             // The newest choice of a name wins, as it does over the skill's own file.
@@ -850,9 +856,6 @@ impl Shell {
                     }
                     cx.notify();
                 });
-            }
-        })
-        .detach();
     }
 
     /// Sends the open skill form to coop. `said` is told once it is done.

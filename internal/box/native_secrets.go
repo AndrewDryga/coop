@@ -243,6 +243,38 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 	return attached, missing, nil
 }
 
+// SecretStandIn is a variable a project's box.secrets sets and the value agents see in the box. The
+// value is empty while no real one is saved here, because the box then does not set the variable.
+type SecretStandIn struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// SecretStandIns is the stand-in of every secret the project at repo lists.
+func SecretStandIns(cfg *config.Config, repo string) ([]SecretStandIn, error) {
+	review, err := ReviewSecrets(cfg, repo)
+	if err != nil || len(review.Secrets) == 0 {
+		return nil, err
+	}
+	canonical, err := canonicalProjectDir(repo)
+	if err != nil {
+		return nil, err
+	}
+	store, err := readSecretStore(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var out []SecretStandIn
+	for _, entry := range review.Secrets {
+		one := SecretStandIn{Name: entry.Name}
+		if entry.Saved && store != nil {
+			one.Value = store.secretDecoy(canonical, entry.Name)
+		}
+		out = append(out, one)
+	}
+	return out, nil
+}
+
 // missingSecretsNote is the section the agent's instructions get when optional secrets are not saved
 // on this machine, so it reports the missing key instead of debugging the app's failure.
 func missingSecretsNote(missing []missingSecret) string {

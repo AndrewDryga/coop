@@ -4,10 +4,10 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
-- **Desktop: approving an agent’s personal settings is one plain question.** Each file is a row that says what kinds of settings it holds, with a button that opens it. A new empty file is no longer asked about, in the app or in `coop approve`.
+- **Desktop: approving an agent’s personal settings is one plain question.** Each file is a row that says what kinds of settings it holds, with a button that opens it. One Approve or Decline answers for the files and the project’s access together. A new empty file is no longer asked about, in the app or in `coop approve`.
 - **Desktop: a box that could not start is one short message.** It says why in a sentence, with Try again and Copy details. Other editors still get co:op’s full message.
-- **Desktop: box settings are only about the box.** The process limit shows its default of 4096, and network access is set only on the Network page.
-- **Desktop: Loadout, one page for what agents are given.** It replaces Secrets and adds MCP servers, skills and SSH servers. Each tile shows a count, its use over 24 hours or 7 days, and what was refused; a press opens its table. Add, change and delete servers there, see an MCP server’s tools when you open it, and choose which projects get each one.
+- **Desktop: box settings are only about the box.** The process limit shows its default of 4096, and network access is set only on the Network page. The project’s secrets show beside its variables, locked, with the stand-in value the box gets.
+- **Desktop: Loadout, one page for what agents are given.** It replaces Secrets and adds MCP servers, skills and SSH servers. Each tile shows a count, its use over 24 hours or 7 days, and what was refused; a press opens its table. Add, change and delete servers there, see an MCP server’s tools when you open it, and choose which projects get each one. A new SSH server is saved after its sign-in test passes.
 - **Desktop: an agent can ask for an MCP server.** Its message shows a card with the server’s name, address and reason, and a field for a token. Only you can add it. The agent’s box then starts again with the server, and the agent is told.
 - **Desktop: the Network chart marks MCP requests and SSH sign-ins.** Secrets, MCP servers and SSH servers each have their own colour. Point at a mark to see which server or secret it was.
 - **Desktop: Settings has pages and a search, and edits presets.** General, Presets, Keyboard and Dictation. Presets lists your own and each project’s: choose the agent, model, effort and rights of the lead and each helper, write when to call a helper and its instructions, and add, copy, rename or delete a preset. Comments in the files stay.
@@ -16,7 +16,7 @@
 - **Desktop: read Markdown files in the app.** A Markdown file an agent leaves with a task opens as a page, with tables, code and links. Mermaid flowcharts and sequence diagrams are drawn there and in chat; other diagrams show as code.
 - **Give an MCP server only to the projects you choose.** `coop mcp projects <server> <folder>...` limits a server from your shared MCP file. Other projects get neither the server nor its token. Servers you don’t limit still go to every project.
 - **Desktop: edit a project’s checks in the app.** Review shows them as one “Project checks” row with a line per check. Edit changes them in place, and “Edit checks” in a project’s menu opens the same fields in a side panel. With no checks yet, add them yourself or have an agent set them up.
-- **Desktop: change box settings in Boxes.** The button beside a project’s name sets memory, CPU cores, processes, network access and environment variables. Wider network access still waits for your approval.
+- **Desktop: change box settings in Boxes.** The button beside a project’s name sets memory, CPU cores, processes and environment variables.
 - **The loop repairs a badly formatted review in projects with service rules.** The repair refused to start when the approved network rules named a Compose service.
 - **Temporary image tags do not pile up with Apple’s container tool.** A co:op killed while it started a box left its tags for good. They now go after a day.
 - **AI commit messages work with Apple’s container tool.** Drafting one crashed when the project’s network was restricted. The loop’s repair of a badly formatted review ran the same way and is fixed too.

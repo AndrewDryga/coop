@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,5 +93,21 @@ func TestSignInUsesOnlyTheApprovedKeyAndServer(t *testing.T) {
 	}
 	if tried.Load() != 0 {
 		t.Error("another key of the agent was offered")
+	}
+}
+
+func TestKeyFilesLeavesOutHeldKeys(t *testing.T) {
+	dir, held, free := t.TempDir(), newKey(t), newKey(t)
+	for name, data := range map[string]string{
+		"held": "x", "held.pub": string(ssh.MarshalAuthorizedKey(held.PublicKey())),
+		"free": "x", "free.pub": string(ssh.MarshalAuthorizedKey(free.PublicKey())),
+		"alone.pub": string(ssh.MarshalAuthorizedKey(free.PublicKey())), "bad": "x", "bad.pub": "no key",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := KeyFiles(dir, []AgentKey{{Fingerprint: fp(held.PublicKey())}}); !slices.Equal(got, []string{"free"}) {
+		t.Errorf("files = %q", got)
 	}
 }

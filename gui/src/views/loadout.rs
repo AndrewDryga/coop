@@ -192,10 +192,14 @@ pub struct SshForm {
     projects: Vec<String>,
     /// The keys of the person's SSH agent, as (fingerprint, type, comment). None while coop reads them.
     keys: Option<Result<Vec<(String, String, String)>, String>>,
+    /// The private keys in ~/.ssh the agent does not hold, by file name.
+    files: Vec<String>,
     busy: bool,
     error: Option<String>,
     armed: bool,
     tested: Tested,
+    /// The server as it was typed when `tested` was asked for.
+    tested_for: Option<SshHost>,
     opened: u64,
 }
 
@@ -287,9 +291,8 @@ struct SshRow<'a> {
     projects: Vec<&'a ProjectLoadout>,
     /// The first of them whose access request holds the server back.
     waits: Option<&'a ProjectLoadout>,
-    /// The key and identity of an approval, for the form.
+    /// The key an approval holds, for a file that names none.
     use_key: &'a str,
-    identity: &'a [String],
 }
 
 fn ssh_rows<'a>(l: &'a Loadout, only: Option<&ProjectLoadout>) -> Vec<SshRow<'a>> {
@@ -300,13 +303,13 @@ fn ssh_rows<'a>(l: &'a Loadout, only: Option<&ProjectLoadout>) -> Vec<SshRow<'a>
             let row = match rows.iter_mut().position(|mut r| same(&&mut r)) {
                 Some(at) => &mut rows[at],
                 None => {
-                    rows.push(SshRow { host, projects: Vec::new(), waits: None, use_key: "", identity: &[] });
+                    rows.push(SshRow { host, projects: Vec::new(), waits: None, use_key: "" });
                     rows.last_mut().expect("a row was just added")
                 }
             };
             row.projects.push(project);
             if host.approved {
-                (row.use_key, row.identity) = (&host.use_key, &host.identity);
+                row.use_key = &host.use_key;
             } else {
                 row.waits = row.waits.or(Some(project));
             }
@@ -977,6 +980,15 @@ pub(super) fn body_frame(shell: &Shell, id: &'static str) -> Stateful<Div> {
 /// Delete at the left, which asks once more in place; Cancel and Save at the right.
 pub(super) fn foot(delete: Option<(bool, String)>, save: (String, &'static str), busy: bool, why_not: Option<SharedString>, cx: &mut Context<Shell>) -> Div {
     let (save, saving) = save;
+    let save = match (busy, why_not) {
+        (true, _) => ButtonSize::LARGE.busy("loadout-save", saving),
+        (_, Some(why)) => ButtonSize::LARGE.idle("loadout-save", save, why),
+        _ => ButtonSize::LARGE.button("loadout-save", save, true).on_click(cx.listener(|this, _, _, cx| this.save_loadout(cx))),
+    };
+    foot_with(delete, save, busy, cx)
+}
+
+fn foot_with(delete: Option<(bool, String)>, save: Stateful<Div>, busy: bool, cx: &mut Context<Shell>) -> Div {
     let delete = delete.map(|(armed, says)| match armed {
         true => div()
             .flex()
@@ -992,11 +1004,6 @@ pub(super) fn foot(delete: Option<(bool, String)>, save: (String, &'static str),
             ButtonSize::LARGE.button("loadout-delete", "Delete", false).text_color(theme::danger()).tipped(format!("{says} Asks once more first.")).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(true, cx))),
         ),
     });
-    let save = match (busy, why_not) {
-        (true, _) => ButtonSize::LARGE.busy("loadout-save", saving),
-        (_, Some(why)) => ButtonSize::LARGE.idle("loadout-save", save, why),
-        _ => ButtonSize::LARGE.button("loadout-save", save, true).on_click(cx.listener(|this, _, _, cx| this.save_loadout(cx))),
-    };
     div()
         .flex_none()
         .px(px(theme::SPACE_20))
@@ -1071,8 +1078,12 @@ pub(super) fn sharing_part(shell: &Shell, w: &World, (all, projects): (bool, &[S
             offers.push((p.name.clone(), project_label(w, &p.folder)));
         }
     }
-    let chips = (!all).then(|| project_chips(shell, chosen, offers, open, cx));
-    beside_title("Projects", shares).children(chips)
+    let who = match all {
+        true => div().type_base().text_color(theme::muted()).child("Every project on this Mac"),
+        false => project_chips(shell, chosen, offers, open, cx),
+    };
+    let row = div().flex().items_start().gap(px(theme::SPACE_8));
+    part("Projects", row.child(who.flex_1().min_w_0().min_h(px(theme::HEIGHT_SMALL))).child(shares))
 }
 
 fn host_of(url: &str) -> String {
@@ -1460,16 +1471,36 @@ impl SshForm {
         self.was.as_ref().is_none_or(|was| (&was.host, was.port, &was.user, &was.key) != (&new.host, new.port, &new.user, &new.key))
     }
 
-    fn why_not(&self, cx: &gpui::App) -> Option<&'static str> {
+    /// What the last test said of the server as it is typed now.
+    fn seen(&self, cx: &gpui::App) -> &Tested {
+        if self.tested_for.as_ref() == Some(&self.typed(cx)) { &self.tested } else { &Tested::No }
+    }
+
+    /// Whether Save waits for a sign-in that worked: with a new server, and one whose sign-in changed.
+    fn needs_test(&self, cx: &gpui::App) -> bool {
+        self.entry_changed(cx) && *self.seen(cx) != Tested::SignedIn
+    }
+
+    /// What the form still lacks for a test.
+    fn missing(&self, cx: &gpui::App) -> Option<&'static str> {
         let host = self.host.read(cx).text();
         match () {
             _ if host.trim().is_empty() => Some("Add the server’s host"),
             _ if ssh_host_fault(&host).is_some() => Some("Fix the host first"),
             _ if self.port(cx).is_none() => Some("Fix the port first"),
+            _ if self.user.read(cx).text().trim().is_empty() => Some("Add the user to sign in as"),
+            _ if self.key.is_empty() => Some("Choose a key first"),
+            _ => None,
+        }
+    }
+
+    fn why_not(&self, cx: &gpui::App) -> Option<&'static str> {
+        self.missing(cx).or_else(|| match () {
+            _ if self.needs_test(cx) => Some("Test the server first"),
             _ if self.projects.is_empty() => Some("Choose at least one project, or delete the server"),
             _ if !self.entry_changed(cx) && self.changes(cx).is_empty() => Some("Nothing has changed"),
             _ => None,
-        }
+        })
     }
 
     fn changes(&self, cx: &gpui::App) -> Vec<(String, Value)> {
@@ -1527,9 +1558,15 @@ fn ssh_host_fault(host: &str) -> Option<&'static str> {
     let host = host.trim();
     match () {
         _ if host.contains('@') => Some("Put the user in its own field"),
-        _ if host.contains("://") || host.contains('/') || host.contains(char::is_whitespace) => Some("Use a host name or an IP address"),
+        _ if host.contains("://") || host.contains('/') || host.contains(char::is_whitespace) => Some("Use a host name, such as staging.example.com"),
+        _ if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok() => Some("Use the server’s host name, not its address"),
         _ => None,
     }
+}
+
+/// A file name that needs no quoting in a shell: the only kind shown in a command to copy.
+fn plain_file(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 fn short_print(print: &str) -> String {
@@ -1554,71 +1591,74 @@ pub fn ssh_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         None => short_print(print),
     };
     let picking = shell.run_menu == Some(KEY_MENU);
-    let key = div()
-        .relative()
-        .flex()
-        .child(
-            ButtonSize::REGULAR
-                .chevron()
-                .button("ssh-key", if form.key.is_empty() { "Choose when I approve it".to_string() } else { key_name(&form.key) }, false)
-                .when(picking, |d| d.bg(theme::wash_control_hover()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_menu = if this.run_menu == Some(KEY_MENU) { None } else { Some(KEY_MENU) };
-                    cx.notify();
-                })),
-        )
-        .when(picking && open, |d| {
-            let choices = std::iter::once((String::new(), "Choose when I approve it".to_string())).chain(keys.iter().map(|(print, _, _)| (print.clone(), key_name(print))));
-            let mut card = menu_card("menu-loadout-key", 320., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
-            for (n, (print, text)) in choices.enumerate() {
-                card = card.child(menu_row(("ssh-key-choice", n), None, text, None, print == form.key).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(form) = this.loadout.ssh.as_mut() {
-                        form.key = print.clone();
-                    }
-                    this.shut_run_menu(cx);
-                })));
-            }
-            d.child(gpui::deferred(card).with_priority(2))
-        });
-    let key_says = match &form.keys {
-        Some(Err(why)) => why.clone(),
-        Some(Ok(keys)) if keys.is_empty() => "Your SSH agent holds no key. Add one with ssh-add.".to_string(),
-        _ => "From your SSH agent. The key stays on this Mac.".to_string(),
-    };
-    let row = form.was.as_ref().and_then(|was| ssh_rows(l, None).into_iter().find(|r| r.host.address() == was.address() && r.host.user == was.user && form.held.had.iter().any(|(f, _)| r.projects.iter().any(|p| p.folder == *f))));
-    let moved = form.was.as_ref().is_some_and(|was| was.host != form.host.read(cx).text().trim() || Some(was.port) != form.port(cx));
-    let identity = row.as_ref().filter(|_| !moved).map(|r| r.identity).unwrap_or(&[]);
-    let identity = match identity.is_empty() {
-        true => hint("co:op shows you the server’s identity when you approve it."),
-        false => div()
-            .p(px(theme::SPACE_12))
+    let label = if form.key.is_empty() { "Choose a key".to_string() } else { key_name(&form.key) };
+    let key = match (&form.keys, keys.is_empty()) {
+        (None, _) => div().flex().child(ButtonSize::REGULAR.idle("ssh-key", label, "Reading the keys in your SSH agent")),
+        (_, true) if form.key.is_empty() => div().type_base().text_color(theme::muted()).child(match &form.keys {
+            Some(Err(why)) => why.clone(),
+            _ => "Your SSH agent holds no key yet.".to_string(),
+        }),
+        _ => div()
+            .relative()
             .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_6))
+            .child(ButtonSize::REGULAR.chevron().button("ssh-key", label, false).when(picking, |d| d.bg(theme::wash_control_hover())).on_click(cx.listener(|this, _, _, cx| {
+                this.run_menu = if this.run_menu == Some(KEY_MENU) { None } else { Some(KEY_MENU) };
+                cx.notify();
+            })))
+            .when(picking && open, |d| {
+                let mut card = menu_card("menu-loadout-key", 320., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
+                for (n, (print, _, _)) in keys.iter().enumerate() {
+                    let print = print.clone();
+                    card = card.child(menu_row(("ssh-key-choice", n), None, key_name(&print), None, print == form.key).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.loadout.ssh.as_mut() {
+                            form.key = print.clone();
+                        }
+                        this.shut_run_menu(cx);
+                    })));
+                }
+                d.child(gpui::deferred(card).with_priority(2))
+            }),
+    };
+    // What adds a key the agent does not hold, ready to paste into a terminal.
+    let commands: Vec<String> = match form.files.is_empty() {
+        false => form.files.iter().take(3).map(|f| format!("ssh-add ~/.ssh/{f}")).collect(),
+        true if form.keys.is_some() && keys.is_empty() => vec!["ssh-keygen -t ed25519 && ssh-add".to_string()],
+        true => Vec::new(),
+    };
+    let key_says = (!commands.is_empty()).then(|| match (keys.is_empty(), form.files.is_empty()) {
+        (true, true) => "Make one in a terminal. It shows up here by itself.",
+        (true, false) => "Add one in a terminal. It shows up here by itself.",
+        _ => "To use another key, add it in a terminal:",
+    });
+    let commands = commands.into_iter().enumerate().map(|(n, command)| {
+        let copied = command.clone();
+        div()
+            .h(px(theme::HEIGHT_REGULAR))
+            .pl(px(theme::SPACE_12))
+            .pr(px(theme::SPACE_4))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
             .rounded(px(theme::RADIUS_8))
             .bg(theme::inset())
             .border_1()
             .border_color(theme::rule())
-            .children(identity.iter().map(|print| mono(short_print(print)).type_sm().text_color(theme::text())))
-            .child(good("You approved this identity")),
-    };
+            .child(mono(command).flex_1().min_w_0().truncate().text_color(theme::body()))
+            .child(
+                crate::controls::small_icon_button(("ssh-add-copy", n))
+                    .tipped("Copy the command")
+                    .child(icon(Glyph::Copy, theme::ICON_SM, theme::muted()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy(&copied, cx))),
+            )
+    });
+    let key = part("Your key", key).children(key_says.map(hint)).children(commands);
+    let row = form.was.as_ref().and_then(|was| ssh_rows(l, None).into_iter().find(|r| r.host.address() == was.address() && r.host.user == was.user && form.held.had.iter().any(|(f, _)| r.projects.iter().any(|p| p.folder == *f))));
     let chosen: Vec<(String, String)> = form.projects.iter().map(|p| (p.clone(), project_label(w, p))).collect();
     let offers = l.projects.iter().filter(|p| p.error.is_empty() && !form.projects.contains(&p.folder)).map(|p| (p.folder.clone(), project_label(w, &p.folder))).collect();
     let chips = project_chips(shell, chosen, offers, open, cx);
     let waits = row.as_ref().is_some_and(|r| r.waits.is_some());
-    let test = match () {
-        _ if form.tested == Tested::Running => ButtonSize::SMALL.busy("ssh-test", "Testing…"),
-        _ if form.was.is_none() || form.entry_changed(cx) => ButtonSize::SMALL.idle("ssh-test", "Test", "Save the server first"),
-        _ if waits => ButtonSize::SMALL.idle("ssh-test", "Test", "Approve the server first"),
-        _ if form.user.read(cx).text().trim().is_empty() => ButtonSize::SMALL.idle("ssh-test", "Test", "Add the user to sign in as first"),
-        _ => ButtonSize::SMALL.button("ssh-test", "Test", false).tipped("Signs in from this Mac with your key, runs nothing and signs out").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx))),
-    };
-    let seen = if form.entry_changed(cx) { &Tested::No } else { &form.tested };
-    let tested = match seen {
+    let tested = match form.seen(cx) {
         Tested::SignedIn => Some(good(format!("Signed in as {}", form.user.read(cx).text().trim()))),
-        _ => None,
-    };
-    let failed = match seen {
         Tested::Failed(why) => Some(notice(Tone::Warn, "Could not sign in", why.clone())),
         _ => None,
     };
@@ -1632,11 +1672,9 @@ pub fn ssh_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
                 .child(part("Port", field(&form.port, bad_port)).flex_none().w(px(88.)).children(bad_port.then(|| fault_line("Use 1 to 65535")))),
         )
         .child(part("User", field(&form.user, false)))
-        .child(part("Your key", key).child(hint(key_says)))
-        .child(part("Server’s identity", identity))
-        .child(part("Projects", chips).child(hint("Each project’s file lists the server and asks for your approval.")))
-        .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(test).children(tested))
-        .children(failed)
+        .child(key)
+        .child(part("Projects", chips))
+        .children(tested)
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let count = form.held.had.len();
     let delete = form.was.as_ref().map(|_| (form.armed, format!("Takes this server out of {}.", if count == 1 { "1 project’s file".to_string() } else { format!("{count} projects’ files") })));
@@ -1646,7 +1684,19 @@ pub fn ssh_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         _ => ("Ready", theme::success()),
     };
     let title = form.was.as_ref().map_or("Add an SSH server".to_string(), |was| was.shown());
-    let foot = foot(delete, ("Save".to_string(), "Saving…"), form.busy, form.why_not(cx).map(Into::into), cx);
+    // One button: Test until the server let this key in, then Save. With nothing to save it tests again.
+    let nothing = !form.entry_changed(cx) && form.changes(cx).is_empty() && !form.projects.is_empty() && *form.seen(cx) != Tested::SignedIn;
+    let foot = if *form.seen(cx) == Tested::Running {
+        foot_with(delete, ButtonSize::LARGE.busy("ssh-test", "Testing…"), false, cx)
+    } else if !form.busy && (form.needs_test(cx) || nothing) {
+        let test = match form.missing(cx) {
+            Some(why) => ButtonSize::LARGE.idle("ssh-test", "Test", why),
+            None => ButtonSize::LARGE.button("ssh-test", "Test", true).tipped("Signs in from this Mac with your key, runs nothing and signs out").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx))),
+        };
+        foot_with(delete, test, false, cx)
+    } else {
+        foot(delete, ("Save".to_string(), "Saving…"), form.busy, form.why_not(cx).map(Into::into), cx)
+    };
     Some(review_frame(state, "SSH server".to_string(), None, close, title, body, Some(foot)))
 }
 
@@ -1723,27 +1773,44 @@ impl Shell {
             error: None,
             armed: false,
             tested: Tested::No,
+            tested_for: None,
+            files: Vec::new(),
             opened,
         });
         cx.notify();
         if self.mode == Mode::Demo {
             let form = self.loadout.ssh.as_mut().expect("the form was just opened");
             form.keys = Some(Ok(vec![("SHA256:demoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemoKey0".into(), "ED25519".into(), "you@macbook".into())]));
+            form.files = vec!["id_work".into()];
             return;
         }
+        // Read again while the form is open: a key added with ssh-add shows up by itself.
         cx.spawn(async move |this, cx| {
-            let answer = cx.background_executor().spawn(async { loadout::ask("__desktop-ssh", "keys", None, None) }).await.unwrap_or_default();
-            let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-            let keys = match (answer["keys"].as_array(), text(&answer["error"])) {
-                (Some(keys), why) if why.is_empty() => Ok(keys.iter().map(|k| (text(&k["fingerprint"]), text(&k["type"]), text(&k["comment"]))).collect()),
-                (_, why) => Err(if why.is_empty() { "co:op could not reach your SSH agent.".to_string() } else { why }),
-            };
-            let _ = this.update(cx, |this, cx| {
-                if let Some(form) = this.loadout.ssh.as_mut().filter(|f| f.opened == opened) {
-                    form.keys = Some(keys);
-                    cx.notify();
+            loop {
+                let answer = cx.background_executor().spawn(async { loadout::ask("__desktop-ssh", "keys", None, None) }).await.unwrap_or_default();
+                let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+                let keys = match (answer["keys"].as_array(), text(&answer["error"])) {
+                    (Some(keys), why) if why.is_empty() => Ok(keys.iter().map(|k| (text(&k["fingerprint"]), text(&k["type"]), text(&k["comment"]))).collect::<Vec<_>>()),
+                    (_, why) => Err(if why.is_empty() { "co:op could not reach your SSH agent.".to_string() } else { why }),
+                };
+                let files: Vec<String> = answer["files"].as_array().map(|all| all.iter().map(text).filter(|f| plain_file(f)).collect()).unwrap_or_default();
+                let open = this.update(cx, |this, cx| {
+                    let Some(form) = this.loadout.ssh.as_mut().filter(|f| f.opened == opened) else { return false };
+                    if form.keys.as_ref() != Some(&keys) || form.files != files {
+                        // The only key there is needs no choosing.
+                        if let (true, Ok([one])) = (form.key.is_empty(), keys.as_ref().map(Vec::as_slice)) {
+                            form.key = one.0.clone();
+                        }
+                        (form.keys, form.files) = (Some(keys), files);
+                        cx.notify();
+                    }
+                    true
+                });
+                if !open.unwrap_or(false) {
+                    return;
                 }
-            });
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+            }
         })
         .detach();
     }
@@ -2201,16 +2268,19 @@ impl Shell {
             return self.say("The demo connects to nothing", cx);
         }
         let Some(opened) = self.loadout_opened() else { return };
-        let (command, dir, body) = match (self.loadout.mcp.as_mut().filter(|f| !f.inline), self.loadout.ssh.as_mut()) {
+        let (command, dir, body): (_, Option<String>, _) = match (self.loadout.mcp.as_mut().filter(|f| !f.inline), self.loadout.ssh.as_mut()) {
             (Some(form), _) => {
                 (form.tested, form.test, form.tested_for) = (Tested::Running, form.test + 1, form.address.read(cx).text());
                 ("__desktop-mcp", None, form.body(cx))
             }
             (_, Some(form)) => {
-                let Some(was) = form.was.as_ref() else { return };
-                let (dir, body) = (form.held.had.first().map(|(folder, _)| folder.clone()), Body::new(&json!({"was": was.address()})));
-                form.tested = Tested::Running;
-                ("__desktop-ssh", dir, body)
+                if form.missing(cx).is_some() || form.tested == Tested::Running {
+                    return;
+                }
+                let host = form.typed(cx);
+                let body = Body::new(&json!({"host": {"host": host.host, "port": host.port, "user": host.user, "key": host.key, "host_key": host.host_key}}));
+                (form.tested, form.tested_for) = (Tested::Running, Some(host));
+                ("__desktop-ssh", None, body)
             }
             _ => return,
         };
@@ -2222,7 +2292,7 @@ impl Shell {
                 match loadout::saved(answer) {
                     Saved::Done => Tested::SignedIn,
                     Saved::Refused(why) => Tested::Failed(why),
-                    Saved::Changed => Tested::Failed("The project’s file changed. Open the server again.".into()),
+                    Saved::Changed => Tested::Failed("The server changed. Test it again.".into()),
                 }
             };
             let _ = this.update(cx, |this, cx| {
@@ -2255,6 +2325,10 @@ impl Shell {
         match what {
             "one" | "skills-one" => self.set_scope(Some("atlas-api".into()), None, cx),
             "skill-form" => self.open_skill(Some(("release", None)), cx),
+            "skill-edit" => {
+                self.open_skill(Some(("release", None)), cx);
+                self.show_skill_raw(true, cx);
+            }
             "skill-own" => {
                 let folder = self.project_folder("atlas-api").unwrap_or_default();
                 self.open_skill(Some(("api-style", Some(&folder))), cx);
@@ -2361,7 +2435,7 @@ mod tests {
     fn faults_say_what_to_change() {
         assert!(mcp_name_fault("a b", false).is_some() && mcp_name_fault("sentry", true).is_some() && mcp_name_fault("sentry-2", false).is_none());
         assert!(address_fault("mcp.example.com").is_some() && address_fault("https://mcp.example.com").is_none() && address_fault("htt").is_none());
-        assert!(ssh_host_fault("root@host").is_some() && ssh_host_fault("10.0.0.1").is_none());
+        assert!(ssh_host_fault("root@host").is_some() && ssh_host_fault("10.0.0.1").is_some() && ssh_host_fault("web.example.com").is_none());
         assert_eq!(host_of("https://MCP.example.com/mcp?x"), "mcp.example.com");
     }
 

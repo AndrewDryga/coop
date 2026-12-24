@@ -3417,7 +3417,6 @@ pub fn loadout(w: &mut World, project: &str) {
         user: "deploy".into(),
         key: "SHA256:demoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemoKey0".into(),
         approved: true,
-        identity: vec!["SHA256:demoHostDemoHostDemoHostDemoHostDemoHostDe".into()],
         ..Default::default()
     };
     let mac = SshHost { host: "mac.acme.dev".into(), port: 2222, user: "ci".into(), ..Default::default() };

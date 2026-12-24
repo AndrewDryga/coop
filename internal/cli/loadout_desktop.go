@@ -67,14 +67,13 @@ type desktopLoadoutProject struct {
 }
 
 type desktopSSHHost struct {
-	Host     string   `json:"host"`
-	Port     int      `json:"port"`
-	User     string   `json:"user,omitempty"`
-	Key      string   `json:"key,omitempty"`
-	HostKey  string   `json:"host_key,omitempty"`
-	Approved bool     `json:"approved"`
-	UseKey   string   `json:"use_key,omitempty"`
-	Identity []string `json:"identity,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	User     string `json:"user,omitempty"`
+	Key      string `json:"key,omitempty"`
+	HostKey  string `json:"host_key,omitempty"`
+	Approved bool   `json:"approved"`
+	UseKey   string `json:"use_key,omitempty"`
 }
 
 type desktopProjectMCP struct {
@@ -169,7 +168,7 @@ func (a *app) loadoutProject(folder string, shared []string) desktopLoadoutProje
 	}
 	for _, host := range hosts {
 		out.SSH = append(out.SSH, desktopSSHHost{Host: host.Host, Port: host.Port, User: host.User, Key: host.Key, HostKey: host.HostKey,
-			Approved: host.Approved, UseKey: host.UseKey, Identity: host.Identity})
+			Approved: host.Approved, UseKey: host.UseKey})
 	}
 	p, err := project.Load(folder)
 	if err != nil {

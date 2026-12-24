@@ -83,6 +83,8 @@ struct State {
     simulated_keys: Option<Value>,
     /// The answer to the proposed host files that coop is applying now.
     files_answer: Option<bool>,
+    /// The same press also answers the access review, once coop did what it said of the files.
+    files_then_access: bool,
     /// What coop said after the last answer to them, and whether it did what was asked.
     files_after: Vec<String>,
     files_ok: Option<bool>,
@@ -580,7 +582,45 @@ impl Session {
                     None => state.doc = Some(next),
                 }
             }
+            drop(state);
+            shared.access_after_files(yes);
         });
+    }
+
+    /// One press for all the panel lists: the personal files by their own digest, then the access by
+    /// its own. The access waits while the files' answer fails, so nothing is half done unseen.
+    pub fn answer_all(self: &Arc<Session>, yes: bool) {
+        {
+            let mut state = self.lock();
+            if state.files_answer.is_some() {
+                return;
+            }
+            // A question after the yes, such as a server's host key, is about the access alone.
+            let listed = !state.said_yes && state.done.is_none() && state.doc.as_ref().is_some_and(|doc| lists_personal(doc) && !host_files_digest(doc).is_empty());
+            let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
+            if !listed || changes.is_empty() || (yes && changes.iter().all(|c| c.left_out)) {
+                drop(state);
+                return self.answer(yes);
+            }
+            if yes && state.files_moved {
+                return;
+            }
+            state.files_then_access = true;
+        }
+        self.answer_host_files(yes);
+        if self.dir.is_empty() {
+            self.access_after_files(yes);
+        }
+    }
+
+    fn access_after_files(self: &Arc<Session>, yes: bool) {
+        let go = {
+            let mut state = self.lock();
+            std::mem::take(&mut state.files_then_access) && state.files_ok == Some(true)
+        };
+        if go {
+            self.answer(yes);
+        }
     }
 
     /// The person read the proposed files that replaced the ones they had read: Apply works again.
@@ -746,6 +786,12 @@ fn host_files_args(doc: &Value, yes: bool) -> Option<Vec<String>> {
     (!digest.is_empty()).then(|| ["approve", "--host-files-digest", &digest, if yes { "--yes" } else { "--no" }].map(String::from).to_vec())
 }
 
+/// Whether the files are a short list of an agent's own settings or plugins, which the panel's own
+/// Approve and Decline answer with the access.
+fn lists_personal(doc: &Value) -> bool {
+    matches!(doc["host_files"]["personal_kind"].as_str(), Some("settings" | "plugins"))
+}
+
 /// Each proposed change as the panel draws it: what runs the file, who proposes it, why coop
 /// leaves it out when it does, and every changed line with the marks the other parts use.
 fn host_files_changes(doc: &Value) -> Vec<FileChange> {
@@ -760,7 +806,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
             let (refused, conflict) = (text(c, "refused"), text(c, "conflict"));
             let mut rows = Vec::new();
             // Settings and plugins are a short list: their heading says what runs them and whose they are.
-            let listed = matches!(files["personal_kind"].as_str(), Some("settings" | "plugins"));
+            let listed = lists_personal(doc);
             if !listed {
                 let trigger = text(c, "trigger");
                 if !trigger.is_empty() {
@@ -2596,6 +2642,25 @@ esac
     /// The review read after a yes to the access holds other proposed files than the ones drawn.
     /// They are not applied by a press meant for the old ones: the section says they changed, and
     /// Apply does nothing until the person says they read them.
+    #[test]
+    fn one_answer_covers_the_access_and_the_personal_files() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "access",
+            "network": {"mode": "filtered", "rules_added": ["tls://example.com:443"]},
+            "host_files": {"personal_kind": "settings", "digest": "files", "changes": [
+                {"path": "home/config.json", "path_display": "home/config.json", "operation": "create", "origin": "codex account work", "diff": []}]}});
+        for yes in [true, false] {
+            let session = Session::simulated("p", Some(doc.clone()));
+            session.answer_all(yes);
+            assert_eq!(session.host_files_args(), ["approve", "--host-files-digest", "files", if yes { "--yes" } else { "--no" }]);
+            assert_eq!((session.done(), session.declined()), (Some(yes), !yes));
+        }
+        // Files that changed under the button are answered by nothing.
+        let session = Session::simulated("p", Some(doc));
+        session.lock().files_moved = true;
+        session.answer_all(true);
+        assert_eq!((session.done(), session.host_files_args().len()), (None, 0));
+    }
+
     #[test]
     fn proposed_files_swapped_in_by_an_access_answer_wait_for_a_new_look() {
         let (dir, program) = fake_moving_coop("files-moved");

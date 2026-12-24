@@ -156,6 +156,19 @@ pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (St
 }
 
 /// How far each running update's rebase is, by checkout: the commit it replays and how many.
+/// Whether another file now stands where this process's program was when it started.
+pub fn replaced_on_disk() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    static STARTED: std::sync::OnceLock<Option<(PathBuf, u64, u64)>> = std::sync::OnceLock::new();
+    let file = |path: &Path| std::fs::metadata(path).map(|m| (m.dev(), m.ino())).ok();
+    let started = STARTED.get_or_init(|| {
+        let path = std::env::current_exe().ok()?;
+        let (dev, ino) = file(&path)?;
+        Some((path, dev, ino))
+    });
+    started.as_ref().is_some_and(|(path, dev, ino)| file(path) != Some((*dev, *ino)))
+}
+
 static PULL_PROGRESS: Mutex<BTreeMap<String, (usize, usize)>> = Mutex::new(BTreeMap::new());
 
 /// The rebase step of the update running in `dir`, once git reported one.

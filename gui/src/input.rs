@@ -310,6 +310,7 @@ impl TextInput {
             tab_adds: false,
             tall: false,
             long: false,
+            room: None,
             foot: false,
             sends: false,
             undone: Vec::new(),
@@ -716,6 +717,14 @@ impl TextInput {
         }
     }
 
+    /// The height a long field takes, for one that shares its place with a page of the same size.
+    pub fn set_room(&mut self, room: Pixels, cx: &mut Context<Self>) {
+        if self.room != Some(room) {
+            self.room = Some(room);
+            cx.notify();
+        }
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         // A reused composer may now belong to a different task, project or review.
         self.undone.clear();
@@ -863,6 +872,7 @@ pub struct TextInput {
     tab_adds: bool,
     tall: bool,
     long: bool,
+    room: Option<Pixels>,
     /// Room under the text for the microphone drawn in the area's bottom left corner.
     foot: bool,
     sends: bool,
@@ -1916,7 +1926,11 @@ impl Element for TextElement {
 
         let cursor_pos = line.x_for_index(cursor);
         let width = (bounds.size.width - px(2.)).max(px(0.));
-        let scroll_x = input.scroll_x.min((line.width - width).max(px(0.))).min(cursor_pos).max(cursor_pos - width);
+        // A field nobody types in shows how its text starts.
+        let scroll_x = match input.focus_handle.is_focused(window) {
+            true => input.scroll_x.min((line.width - width).max(px(0.))).min(cursor_pos).max(cursor_pos - width),
+            false => px(0.),
+        };
         let left = bounds.left() - scroll_x;
         let inset = px(1.5);
         let (selection, cursor) = if selected_range.is_empty() {
@@ -2305,7 +2319,7 @@ impl Render for TextInput {
                 if self.invalid { d.border_color(crate::theme::danger()) } else if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             .when(self.tall, |d| d.min_h(px(84.)))
-            .when(self.long, |d| d.min_h(px(180.)))
+            .when(self.long, |d| d.min_h(self.room.unwrap_or(px(180.))))
             .when(self.reader, |d| d.items_start())
             .when(self.long || self.reader && !self.prose, |d| d.font_family(crate::theme::MONO))
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
@@ -2346,7 +2360,11 @@ impl Render for TextInput {
                         .min_w_0()
                         .ml(px(-CARET_ROOM))
                         .pl(px(CARET_ROOM))
-                        .max_h(px(if self.long { 320. } else { 160. }))
+                        .max_h(match (self.room, self.long) {
+                            (Some(room), _) => room - px(2. * crate::theme::SPACE_8 + 2.),
+                            (_, true) => px(320.),
+                            _ => px(160.),
+                        })
                         .overflow_y_scroll()
                         .child(text)
                         .scrolled(&self.viewport)

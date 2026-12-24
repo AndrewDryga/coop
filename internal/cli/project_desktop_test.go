@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/box"
 )
 
 // The app reads the settings, sends a change back with the digest it drew, and is told when the
@@ -27,6 +29,15 @@ func TestDesktopProjectSettings(t *testing.T) {
 	var now desktopProjectSettings
 	if err := json.Unmarshal([]byte(out), &now); err != nil || now.Digest == "" || now.Checks == nil {
 		t.Fatalf("show = %q, %v", out, err)
+	}
+	if len(now.Secrets) == 0 || now.Secrets[0].Name != "API_KEY" || now.Secrets[0].Value != "" {
+		t.Fatalf("a secret nobody saved = %+v", now.Secrets)
+	}
+	if _, err := box.SaveSecret(a.cfg, repo, "API_KEY", []string{"api.example.com"}, []byte(desktopSecretValue), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := run("", "show"); strings.Contains(out, desktopSecretValue) || !strings.Contains(out, `"value":"`+"coop") {
+		t.Fatalf("a saved secret = %s", out)
 	}
 	change := `{"digest":"` + now.Digest + `","checks":[{"name":"lint","command":"make lint"}]}`
 	if code, out := run(change, "checks"); code != 0 || !strings.Contains(out, `"saved":true`) {
