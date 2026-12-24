@@ -3,6 +3,7 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -85,6 +86,47 @@ func TestWorkerQueueVisibilityAndRefresh(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(view, path)); !os.IsNotExist(err) {
 			t.Fatalf("stale %s %v", path, err)
 		}
+	}
+}
+
+// A queue copy leaves hidden files out, and a cover for one of them has no mount point there: Docker
+// refused to start any box whose task folders held a secret-looking file.
+func TestQueueCopyDropsCoversOfFilesItLeavesOut(t *testing.T) {
+	repo := t.TempDir()
+	queue := filepath.Join(repo, ".agent/tasks")
+	for _, name := range []string{
+		"99_done/old/task.md", "99_done/old/artifacts/run/ca.pem", "99_done/old/artifacts/.coopignore",
+		"00_todo/next/task.md", "00_todo/next/.env", "10_in_progress/mine/task.md", "10_in_progress/mine/artifacts/.env",
+		"10_in_progress/mine/artifacts/.coopignore", "10_in_progress/mine/artifacts/secrets/key.pem",
+	} {
+		writeCopyFixture(t, filepath.Join(queue, name), "private.txt\n")
+	}
+	writeCopyFixture(t, filepath.Join(repo, ".env"), "x")
+	at := func(name string) string { return filepath.Join("/workspace/.agent/tasks", name) }
+	mounts := []Mount{
+		{Kind: Bind, Source: repo, Target: "/workspace"},
+		{Kind: Decoy, Target: "/workspace/.env"},
+		{Kind: Decoy, Target: at("99_done/old/artifacts/run/ca.pem")},
+		{Kind: Policy, Target: at("99_done/old/artifacts/.coopignore")},
+		{Kind: Decoy, Target: at("00_todo/next/.env")},
+		{Kind: Decoy, Target: at("10_in_progress/mine/artifacts/.env")},
+		{Kind: DirDecoy, Target: at("10_in_progress/mine/artifacts/gone")},
+		{Kind: Policy, Target: at("10_in_progress/mine/artifacts/.coopignore")},
+	}
+	files, err := prepareWorkerTaskFiles(RunSpec{Repo: repo, TaskTools: &workerQueueStub{root: queue}}, "/workspace", t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, m := range withoutAbsentCovers(mounts, files.mounts) {
+		kept = append(kept, m.Target)
+	}
+	want := []string{"/workspace", "/workspace/.env", at("10_in_progress/mine/artifacts/.coopignore")}
+	if !slices.Equal(kept, want) {
+		t.Fatalf("kept %v, want %v", kept, want)
+	}
+	if len(mounts) != 8 || mounts[2].Target != at("99_done/old/artifacts/run/ca.pem") {
+		t.Fatalf("changed the caller's plan: %v", mounts)
 	}
 }
 

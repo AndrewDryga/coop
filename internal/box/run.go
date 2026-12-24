@@ -1642,7 +1642,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, fmt.Errorf("prepare assigned task files: %w", err)
 	}
 	if worker != nil {
-		mounts = append(mounts, worker.mounts...)
+		mounts = append(withoutAbsentCovers(mounts, worker.mounts), worker.mounts...)
 		tmpDirs = append(tmpDirs, worker.snapshots...)
 		tmpDirs = append(tmpDirs, worker.draft)
 		pendingPersonal[worker.draft] = true
@@ -1665,7 +1665,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err != nil {
 			return -1, err
 		}
-		mounts = append(mounts, protected...)
+		mounts = append(withoutAbsentCovers(mounts, protected), protected...)
 		tmpDirs = append(tmpDirs, snapshots...)
 	}
 	if rt.AppleReady() {

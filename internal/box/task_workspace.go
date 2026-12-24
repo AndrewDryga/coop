@@ -313,6 +313,28 @@ func taskViewRefresh(repo, rel, view, id string, views []Mount, roots []string, 
 	}
 }
 
+// withoutAbsentCovers drops each cover whose path is missing from the private copy mounted over its
+// folder. The copy leaves hidden files out, so there is nothing to cover, and a container runtime
+// cannot create the missing mount point in a read-only copy: the box would not start.
+func withoutAbsentCovers(mounts, copies []Mount) []Mount {
+	return slices.DeleteFunc(slices.Clone(mounts), func(m Mount) bool {
+		if m.Kind != Decoy && m.Kind != DirDecoy && m.Kind != Policy {
+			return false
+		}
+		source, deepest := "", ""
+		for _, c := range copies {
+			if rel, ok := strings.CutPrefix(m.Target, c.Target+"/"); ok && len(c.Target) > len(deepest) {
+				source, deepest = filepath.Join(c.Source, rel), c.Target
+			}
+		}
+		if deepest == "" {
+			return false
+		}
+		_, err := os.Lstat(source)
+		return errors.Is(err, os.ErrNotExist)
+	})
+}
+
 // Refresh live notes only. A large archive or another task's build should
 // never be copied again for a list, a proposal or a progress update.
 func refreshQueueNotes(sources *repositorySources, repo, queue, view, assigned string, hidden func(string, string) bool) error {
