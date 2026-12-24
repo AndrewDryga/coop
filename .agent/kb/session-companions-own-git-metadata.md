@@ -2,8 +2,8 @@
 name: session-companions-own-git-metadata
 description: companion boxes mount only the pinned workspace, so each snapshot must own usable Git metadata rather than point back to its source checkout
 subsystem: sessions
-sources: [internal/sessionsvc/companion.go, internal/sessionsvc/companion_snapshot.go, internal/sessionsvc/primary_snapshot.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/companion_snapshot_gc.go, internal/sessionsvc/job_tree.go, internal/forkspace/git.go, internal/forkspace/lfs.go, internal/forkspace/lfs_status.go, internal/sessionsvc/service.go, internal/cli/fork_cmd.go, internal/box/run.go, internal/sessionsvc/companion_gc.go]
-updated: 2026-11-18
+sources: [internal/forkspace/gitobserve.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/sessionsvc/companion_snapshot.go, internal/sessionsvc/primary_snapshot.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/companion_snapshot_gc.go, internal/sessionsvc/job_tree.go, internal/forkspace/git.go, internal/forkspace/lfs.go, internal/forkspace/lfs_status.go, internal/sessionsvc/service.go, internal/cli/fork_cmd.go, internal/box/run.go, internal/sessionsvc/companion_gc.go]
+updated: 2026-12-24
 ---
 
 # Session companions own their Git metadata
@@ -65,6 +65,9 @@ Pointer and attribute reads use the private metadata, so source replacement refs
 cannot change the verdict. Hashing observes request cancellation. Malformed pointers, changed bytes
 or modes, non-regular files, and every other status record remain dirty. Shared streaming status
 normalization removes verified LFS records before the caller's retained-output bound is applied.
+Workspace inspections and discard checks use one new index snapshot per status stream.
+The LFS attribute and pointer reads share its environment. Opening a second view can mix
+a record from one index with attributes staged after status started.
 
 Private-index commands must run directly with the freshly created host-owned metadata/config.
 Passing their environment into `GitCommandWithEnv` would replace that index with the model's real
@@ -120,6 +123,8 @@ No filesystem reflink support is required: private state on both Btrfs and ext4 
 and the existing allocated-block accountant counts each payload once.
 
 ## Changelog
+
+- 2026-12-24 — keep streamed workspace status and cached LFS attributes on one staging snapshot, including the split base.
 - 2026-11-18 — the warm-snapshot budget counts only unreferenced snapshots and evicts oldest first until under it (task 2026-11-17-count-only-unused-snapshots-against-a-worker-s-w).
 - 2026-11-18 — the full verification runs once per reuse and once per reclaim; the projection and the planned move check identity and links only (task 2026-11-17-verify-a-companion-s-ownership-once-per-step-und).
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K5-5; checked with grep).

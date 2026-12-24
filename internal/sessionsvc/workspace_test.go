@@ -1030,3 +1030,56 @@ func pinnedWorkspace(t *testing.T, repo, name string) os.FileInfo {
 	}
 	return info
 }
+
+type statusChangeWriter struct {
+	body   strings.Builder
+	change func()
+}
+
+func (w *statusChangeWriter) Write(record []byte) (int, error) {
+	if w.change != nil {
+		w.change()
+		w.change = nil
+	}
+	return w.body.Write(record)
+}
+
+func TestSessionWorkspaceStatusPinsLFSAttributes(t *testing.T) {
+	for _, original := range []bool{false, true} {
+		t.Run(fmt.Sprintf("original=%v", original), func(t *testing.T) {
+			repo, git := gitrepo.New(t)
+			const payload = "local file contents\n"
+			writeSessionLFSSource(t, repo, []byte(payload))
+			set := func(lfs bool) {
+				attr := "*.bin -filter\n"
+				if lfs {
+					attr = "*.bin filter=lfs\n"
+				}
+				sessionWorkspaceWrite(t, filepath.Join(repo, ".gitattributes"), attr)
+				git("add", ".gitattributes")
+			}
+			set(original)
+			first := filepath.Join(repo, "a.txt")
+			sessionWorkspaceWrite(t, first, "before\n")
+			git("add", "a.txt", "asset.bin")
+			git("commit", "-qm", "baseline")
+			git("update-index", "--split-index")
+			sessionWorkspaceWrite(t, first, "edited first\n")
+			sessionWorkspaceWrite(t, filepath.Join(repo, "asset.bin"), payload)
+			writer := &statusChangeWriter{change: func() { set(!original) }}
+			if err := streamSessionWorkspaceStatus(t.Context(), repo, writer); err != nil {
+				t.Fatal(err)
+			}
+			status := writer.body.String()
+			if !strings.Contains(status, " a.txt\x00") || strings.Contains(status, " asset.bin\x00") == original {
+				t.Fatalf("mixed staged attributes with the original status: %q", status)
+			}
+			// A later inspection must see the owner's new choice.
+			next, truncated, err := sessionWorkspaceStatusContext(t.Context(), repo)
+			if err != nil || truncated || !strings.Contains(string(next), " .gitattributes\x00") ||
+				strings.Contains(string(next), " asset.bin\x00") != original {
+				t.Fatalf("next status: %q, truncated %v, %v", next, truncated, err)
+			}
+		})
+	}
+}

@@ -91,7 +91,19 @@ const (
 	observeIndex
 )
 
-func snapshotCommand(ctx context.Context, repository string, mode observationMode, args ...string) (_ *exec.Cmd, _ func(), err error) {
+// StatusSnapshotCommand pins the staged entries and attributes together.
+// Use the returned command's environment for the companion reads in
+// RunLFSStatus and call cleanup once the stream and those reads have ended.
+func StatusSnapshotCommand(ctx context.Context, repository string, env []string) (*exec.Cmd, func(), error) {
+	return snapshotCommandWithEnv(ctx, repository, observeWorktree, env,
+		"status", "--porcelain=v2", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
+}
+
+func snapshotCommand(ctx context.Context, repository string, mode observationMode, args ...string) (*exec.Cmd, func(), error) {
+	return snapshotCommandWithEnv(ctx, repository, mode, IndependentGitEnv(), args...)
+}
+
+func snapshotCommandWithEnv(ctx context.Context, repository string, mode observationMode, env []string, args ...string) (_ *exec.Cmd, _ func(), err error) {
 	view, err := fsckGitView(ctx, repository)
 	if err != nil {
 		return nil, nil, err
@@ -130,7 +142,7 @@ func snapshotCommand(ctx context.Context, repository string, mode observationMod
 			}
 		}
 	}
-	cmd := TrustedGitCommand(ctx, repository, view.observationEnv(IndependentGitEnv()), args...)
+	cmd := TrustedGitCommand(ctx, repository, view.observationEnv(env), args...)
 	return cmd, cleanup, nil
 }
 

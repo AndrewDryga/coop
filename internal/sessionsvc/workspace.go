@@ -234,14 +234,13 @@ func sessionWorkspaceStatusContext(ctx context.Context, workspace string) ([]byt
 }
 
 func streamSessionWorkspaceStatus(ctx context.Context, workspace string, output io.Writer) error {
-	env := sessionCompanionCheckoutGitEnv()
-	command, err := forkspace.GitCommandWithEnv(ctx, workspace, env,
-		"status", "--porcelain=v2", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
+	command, cleanup, err := forkspace.StatusSnapshotCommand(ctx, workspace, sessionCompanionCheckoutGitEnv())
 	if err != nil {
 		return err
 	}
+	defer cleanup()
 	return forkspace.RunLFSStatus(ctx, workspace, command, output, func(limit int, args ...string) ([]byte, error) {
-		output, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, workspace, limit, env, args...)
+		output, truncated, err := runSessionPrivateGitContext(ctx, workspace, limit, command.Env, args...)
 		if truncated {
 			return nil, errors.New("LFS status read exceeds its bound")
 		}
