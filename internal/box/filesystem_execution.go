@@ -292,7 +292,11 @@ func (a *filesystemAdmission) verify(ctx context.Context, ref runtime.DockerRef,
 	if err != nil || !present {
 		return errors.Join(errors.New("filesystem workload observation unavailable"), err)
 	}
-	if err := verifyDockerLimits(value, options); err != nil {
+	if a.record.Service != "" {
+		if err := verifyControllerServiceLimits(ctx, value); err != nil {
+			return err
+		}
+	} else if err := verifyDockerLimits(value, options); err != nil {
 		return err
 	}
 	nnp := slices.Contains(value.SecurityOpt, "no-new-privileges") || slices.Contains(value.SecurityOpt, "no-new-privileges=true") || slices.Contains(value.SecurityOpt, "no-new-privileges:true")

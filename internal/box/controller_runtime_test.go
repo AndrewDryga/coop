@@ -363,6 +363,35 @@ func TestControllerServiceCatalogUsesOnlyDeclaredTCPPorts(t *testing.T) {
 	}
 }
 
+func TestControllerServiceLimitsMatchTheGrant(t *testing.T) {
+	parent := &config.Config{CPUs: "1.001", Memory: "2g", Pids: "129"}
+	grant := ControllerRuntime{Runtime: &workerproto.JobRuntime{ServiceMemoryBytes: 590558003}}
+	ctx := context.WithValue(t.Context(), controllerServicesKey{}, grant.serviceConfig(parent))
+	v := runtime.DockerContainer{Memory: 590558003, NanoCpus: 1001000000, PidsLimit: 129}
+	if err := verifyControllerServiceLimits(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	v.NanoCpus = 1001000064 // Docker Compose 5.5.0 reports this for 1.001 CPUs.
+	if err := verifyControllerServiceLimits(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyControllerServiceLimits(t.Context(), runtime.DockerContainer{}); err != nil {
+		t.Fatal("ordinary Compose settings", err)
+	}
+	for name, change := range map[string]func(*runtime.DockerContainer){
+		"missing":    func(c *runtime.DockerContainer) { c.Memory = 0 },
+		"box budget": func(c *runtime.DockerContainer) { c.Memory = 2 << 30 },
+		"cpus":       func(c *runtime.DockerContainer) { c.NanoCpus++ },
+		"processes":  func(c *runtime.DockerContainer) { c.PidsLimit = -1 },
+	} {
+		bad := v
+		change(&bad)
+		if verifyControllerServiceLimits(ctx, bad) == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestServiceCapLeavesTheBoxBudgetAlone(t *testing.T) {
 	cfg := &config.Config{Memory: "2952790016", CPUs: "0.5", Pids: "4096"}
 	grant := ControllerRuntime{Runtime: &workerproto.JobRuntime{MaxServices: 5, ServiceMemoryBytes: 590558003}}

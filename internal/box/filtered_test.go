@@ -1401,6 +1401,21 @@ func TestFilteredWrongSharedMemoryStopsBeforeStart(t *testing.T) {
 	}
 }
 
+func TestDockerGateScratchMatchesThePlan(t *testing.T) {
+	opts := []string{"--tmpfs", gateTmpfs("512m")}
+	_, constraints, _ := strings.Cut(opts[1], ":")
+	v := runtime.DockerContainer{Tmpfs: map[string]string{GateTmpPath: constraints}}
+	if err := verifyDockerLimits(v, opts); err != nil {
+		t.Fatal(err)
+	}
+	for _, tmpfs := range []map[string]string{nil, {GateTmpPath: "rw"}, {"/tmp": constraints}} {
+		v.Tmpfs = tmpfs
+		if verifyDockerLimits(v, opts) == nil {
+			t.Fatal("accepted different scratch mount", tmpfs)
+		}
+	}
+}
+
 func TestFilteredResourceOptions(t *testing.T) {
 	v := runtime.DockerContainer{Memory: 1536 << 20, NanoCpus: 123456789, PidsLimit: 123, ShmSize: 64 << 20}
 	options := []string{"--init", "-w", "--cpus", "--memory", "1.5g", "-it", "--shm-size", "67108864", "--cpus", ".123456789", "--pids-limit", "123",

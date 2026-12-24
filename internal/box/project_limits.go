@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -76,6 +77,11 @@ func verifyDockerLimits(value runtime.DockerContainer, options []string) error {
 			if n, err := strconv.ParseInt(options[i], 10, 64); err != nil || n <= 0 || n != value.PidsLimit {
 				return errors.New("restricted workload --pids-limit differs from the plan")
 			}
+		case "--tmpfs":
+			dest, constraints, ok := strings.Cut(options[i], ":")
+			if dest == GateTmpPath && (!ok || constraints == "" || value.Tmpfs[dest] != constraints) {
+				return errors.New("restricted workload gate scratch differs from the plan")
+			}
 		case "--shm-size":
 			if value.ShmSize <= 0 || strconv.FormatInt(value.ShmSize, 10) != options[i] {
 				return errors.New("restricted workload /dev/shm size differs from the plan")
@@ -83,4 +89,23 @@ func verifyDockerLimits(value runtime.DockerContainer, options []string) error {
 		}
 	}
 	return nil
+}
+
+// Controller jobs set limits on each service, independently of the box.
+// Ordinary project services keep their own Compose settings.
+func verifyControllerServiceLimits(ctx context.Context, value runtime.DockerContainer) error {
+	cfg, _ := ctx.Value(controllerServicesKey{}).(*config.Config)
+	if cfg == nil {
+		return nil
+	}
+	// Compose can multiply a single-precision CPU count by 1e9 before
+	// sending it to Docker. Accept only the exact or that converted value.
+	n, ok := boxlimit.NanoCPUs(cfg.CPUs)
+	if !ok || n <= 0 || value.NanoCpus != n && value.NanoCpus != int64(float32(float64(n)/1e9)*1e9) {
+		return errors.New("controller service CPU limit differs from the plan")
+	}
+	if value.Memory <= 0 {
+		return errors.New("controller service has no memory limit")
+	}
+	return verifyDockerLimits(value, []string{"--memory", cfg.Memory, "--pids-limit", cfg.Pids})
 }
