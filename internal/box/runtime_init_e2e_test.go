@@ -87,6 +87,7 @@ exit "$result"`
 			want := (m.Memory - m.Memory/4) >> 20 << 20
 			var output strings.Builder
 			command := fmt.Sprintf(`if test -f /sys/fs/cgroup/memory.max; then
+  test "$(cat /sys/fs/cgroup/pids.max)" = 128
   test "$(cat /sys/fs/cgroup/memory.max)" = %d
   awk '4 * $1 == 3 * %d * $2 { ok=1 } END { exit !ok }' /sys/fs/cgroup/cpu.max
 else
@@ -95,11 +96,14 @@ else
   test "$(cat cpu.cfs_quota_us)" = "$((3 * %d * $(cat cpu.cfs_period_us) / 4))"
 fi`, want, m.CPUs, want, m.CPUs)
 			settings := *cfg
-			code, err := Run(&settings, rt, RunSpec{Ctx: t.Context(), Image: image, Repo: project, Workdir: "/workspace", Batch: true, Quiet: true, Cmd: []string{"sh", "-exc", command}, Stderr: &output})
+			settings.NoNewPrivileges, settings.Pids = true, "128"
+			var report FilesystemReport
+			code, err := Run(&settings, rt, RunSpec{Ctx: t.Context(), Image: image, Repo: project,
+				OnFilesystemReport: func(r FilesystemReport) { report = r }, Workdir: "/workspace", Batch: true, Quiet: true, Cmd: []string{"sh", "-exc", command}, Stderr: &output})
 			if err != nil || code != 0 {
 				t.Fatalf("capacity check exit %d, %v\n%s", code, err, output.String())
 			}
-			t.Logf("verified %.2f of %d CPUs and %d of %d bytes", float64(m.CPUs)*0.75, m.CPUs, want, m.Memory)
+			t.Logf("%s verified %.2f of %d CPUs and %d of %d bytes", report.Backend, float64(m.CPUs)*0.75, m.CPUs, want, m.Memory)
 		})
 		t.Run("limited boxes keep separate scratch", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)

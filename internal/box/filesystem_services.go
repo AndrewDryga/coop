@@ -177,7 +177,7 @@ func reuseLockedServiceFilesystem(ctx context.Context, rt runtime.Runtime, dir s
 			}
 		}()
 	}
-	if err := a.verify(ctx, ref, image); err != nil {
+	if err := a.verify(ctx, ref, image, nil); err != nil {
 		return nil, err
 	}
 	keep = true
@@ -627,7 +627,7 @@ func (s *serviceFilesystemStart) create(ctx context.Context, rt runtime.Runtime,
 		if err := a.consumer(ref); err != nil {
 			return err
 		}
-		if err := a.verify(ctx, ref, a.workloadImage); err != nil {
+		if err := a.verify(ctx, ref, a.workloadImage, nil); err != nil {
 			return err
 		}
 	}

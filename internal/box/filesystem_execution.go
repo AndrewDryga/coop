@@ -287,10 +287,13 @@ func (a *filesystemAdmission) guarded(ctx context.Context, image string, command
 	return options, []string{"guard", fsfilter.ControlPath + "/manifest.json"}, nil
 }
 
-func (a *filesystemAdmission) verify(ctx context.Context, ref runtime.DockerRef, image string) error {
+func (a *filesystemAdmission) verify(ctx context.Context, ref runtime.DockerRef, image string, options []string) error {
 	value, present, err := a.docker.InspectContainer(ctx, ref)
 	if err != nil || !present {
 		return errors.Join(errors.New("filesystem workload observation unavailable"), err)
+	}
+	if err := verifyDockerLimits(value, options); err != nil {
+		return err
 	}
 	nnp := slices.Contains(value.SecurityOpt, "no-new-privileges") || slices.Contains(value.SecurityOpt, "no-new-privileges=true") || slices.Contains(value.SecurityOpt, "no-new-privileges:true")
 	if value.Image != image || value.CgroupParent != a.record.cgroupParent() || !slices.Equal(value.Entrypoint, []string{fsfilter.ControlPath + "/guard"}) || !slices.Equal(value.Cmd, []string{"guard", fsfilter.ControlPath + "/manifest.json"}) || value.Privileged || len(value.CapAdd) != 0 || a.record.Service == "" && !slices.Contains(value.CapDrop, "ALL") || !nnp || value.PidMode != "" || value.UsernsMode != "" || value.CgroupnsMode != "" && value.CgroupnsMode != "private" {
@@ -336,7 +339,7 @@ func (a *filesystemAdmission) run(ctx context.Context, image string, command, op
 	if err != nil {
 		return -1, refusedBoxCreate(err)
 	}
-	if err := a.verify(ctx, ref, image); err != nil {
+	if err := a.verify(ctx, ref, image, options); err != nil {
 		return -1, err
 	}
 	a.uses.join(ctx, a.docker, ref)

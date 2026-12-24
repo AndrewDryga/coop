@@ -1405,14 +1405,14 @@ func TestFilteredResourceOptions(t *testing.T) {
 	v := runtime.DockerContainer{Memory: 1536 << 20, NanoCpus: 123456789, PidsLimit: 123, ShmSize: 64 << 20}
 	options := []string{"--init", "-w", "--cpus", "--memory", "1.5g", "-it", "--shm-size", "67108864", "--cpus", ".123456789", "--pids-limit", "123",
 		"--no-healthcheck", "--cgroup-parent", "coop", "--entrypoint", "/coop/fs", "--mount", "type=bind,source=/example,target=/coop/fs"}
-	if err := verifyFilteredLimits(v, options); err != nil {
+	if err := verifyDockerLimits(v, options); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyFilteredLimits(v, []string{"--init"}); err != nil {
+	if err := verifyDockerLimits(v, []string{"--init"}); err != nil {
 		t.Fatal("unrequested limits", err)
 	}
 	for _, bad := range [][]string{{"--cpus"}, {"--cpus", ".1234567891"}, {"--memory", ".1"}, {"--pids-limit", "0"}} {
-		if verifyFilteredLimits(runtime.DockerContainer{}, bad) == nil {
+		if verifyDockerLimits(runtime.DockerContainer{}, bad) == nil {
 			t.Fatal("accepted invalid plan", bad)
 		}
 	}

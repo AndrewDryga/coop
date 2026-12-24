@@ -57,6 +57,9 @@ lives, and a dead owner denies everything. Since
 in the project showed up in editors and cost a container start. `coop doctor` runs the
 kernel-only checks instead (below). Unsupported runtimes keep spelling mounts and existing case-exposure
 approval. A failed cleanup is never permission to fall back: unresolved custody stops the launch.
+A kernel-protected Docker box checks requested memory, process, CPU and shared memory
+limits on the created container before attaching, including offline launches. Compose
+service creation has its own options. The check uses the box plan only for boxes.
 Filtered Docker launches enter filesystem admission with a verified workload ID.
 `filesystemLaunchImage` reads startup settings by that ID and retries a 404 once on the same
 daemon. A second miss stops the launch. Treating it as a pullable tag used to send long secret
@@ -1209,6 +1212,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24. Check kernel workload limits in the existing inspection before starting the agent.
 
 - 2026-12-24. Keep proposed helpers with conflicted settings, including aliases after an unreadable program.
 
