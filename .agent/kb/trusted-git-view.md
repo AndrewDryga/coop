@@ -490,9 +490,16 @@ index can belong to a paused merge. A sequencer can pause between commits.
 The real operation markers, bisect start and index lock count even when a
 private view omits them. A linked checkout does not block its siblings.
 Setup checks again after signing and before applying its staged delta.
+Signing checks before requesting a key and just before moving the branch.
+An ordinary fork checks before starting work and again under ref authority
+after its gate. A reviewed task that pauses there keeps its approved journal
+for retry. When the branch already contains the commit, recovery can finish
+bookkeeping without another fast-forward.
 This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
+
+- 2026-12-24. Signing and both ordinary fork fast-forwards wait for a paused parent operation even with an unchanged branch and index.
 
 - 2026-12-24. Setup mirrors and the temporary index use the private Git snapshot root. Signed setup checks staged paths again after signing.
 

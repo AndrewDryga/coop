@@ -819,8 +819,14 @@ func TestMergeOneReplaysCrashAfterParentFastForward(t *testing.T) {
 	if item.State != tasks.StateInProgress {
 		t.Fatalf("canonical task finalized before journal replay: %s", item.State)
 	}
-	c.afterLandFastForward = nil
+	// Recovery needs no new fast-forward, even if the owner started a merge.
+	marker := filepath.Join(repo, ".git", "MERGE_HEAD")
+	writeTaskFile(t, marker, forkspace.GitOut(repo, "rev-parse", "HEAD")+"\n")
+	c.afterLandFastForward = func() error { return errors.New("repeated the fast-forward") }
 	landed, err = mergeOneForTest(t, c, repo, "", identity.Name, false)
+	if !pathExists(marker) {
+		t.Fatal("replay cleared the owner's merge")
+	}
 	if err != nil || !landed {
 		t.Fatalf("replayed merge = (%v, %v)", landed, err)
 	}
@@ -3440,6 +3446,66 @@ func TestForkMergeDeclinedExitsOne(t *testing.T) {
 			}
 			if !pathExists(ws) {
 				t.Errorf("the fork is gone\n%s", stderr)
+			}
+		})
+	}
+}
+
+func TestForkMergeWaitsForParentOperation(t *testing.T) {
+	for _, kind := range []string{"ordinary", "task"} {
+		t.Run(kind, func(t *testing.T) {
+			var repo, root string
+			var c *Control
+			name := "parent-operation"
+			if kind == "task" {
+				var identity forkspace.Identity
+				repo, _, root, identity, c = prepareForkTaskCandidate(t, name)
+				name = identity.Name
+			} else {
+				repo = initRepo(t)
+				c = &Control{cfg: &config.Config{}}
+				ws, err := forkspace.Setup(repo, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				isolatedTestCommit(t, ws, "feature.txt", "fork work\n")
+			}
+
+			before := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git(t, repo, "checkout", "-qb", "side")
+			git(t, repo, "commit", "-q", "--allow-empty", "-m", "side work")
+			git(t, repo, "checkout", "-q", "-")
+			c.gateOK = func(_, _, _ string) bool {
+				// This pauses a real merge while leaving HEAD and the index unchanged.
+				git(t, repo, "merge", "--no-ff", "--no-commit", "side")
+				return true
+			}
+			landed, err := mergeOneForTest(t, c, repo, "gate-img", name, false)
+			if landed || err == nil || !strings.Contains(err.Error(), "git status") {
+				t.Fatalf("merge with paused parent = %v, %v", landed, err)
+			}
+			if forkspace.GitOut(repo, "rev-parse", "HEAD") != before || pathExists(filepath.Join(repo, "feature.txt")) {
+				t.Fatal("fork changed the parent during a merge")
+			}
+			if kind == "task" {
+				if item, _ := mustCurrentTask(t, root, "canonical-task"); item.State != tasks.StateInProgress {
+					t.Fatalf("task finalized during parent merge: %s", item.State)
+				}
+			}
+			git(t, repo, "merge", "--abort")
+			c.gateOK = func(_, _, _ string) bool {
+				if kind == "task" {
+					t.Fatal("repeated the approved gate")
+				}
+				return true
+			}
+			if landed, err := mergeOneForTest(t, c, repo, "gate-img", name, false); err != nil || !landed || !pathExists(filepath.Join(repo, "feature.txt")) {
+				t.Fatalf("retry after abort = %v, %v", landed, err)
+			}
+			if kind == "task" {
+				if item, _ := mustCurrentTask(t, root, "canonical-task"); item.State != tasks.StateDone {
+					t.Fatalf("task state after retry: %s", item.State)
+				}
 			}
 		})
 	}

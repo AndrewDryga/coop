@@ -1146,3 +1146,39 @@ func TestSignUnpushedKeepsAuthorAndMessage(t *testing.T) {
 		t.Errorf("signed copy's parent = %s, want %s", got, base)
 	}
 }
+
+func TestSigningLeavesPausedMergeAlone(t *testing.T) {
+	for _, when := range []string{"before signing", "while signing"} {
+		t.Run(when, func(t *testing.T) {
+			repo, git := signingRepo(t)
+			git("commit", "-q", "--allow-empty", "-m", "base")
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git("checkout", "-qb", "side")
+			git("commit", "-q", "--allow-empty", "-m", "side work")
+			git("checkout", "-q", "main")
+			git("commit", "-q", "--allow-empty", "-m", "unsigned")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			merge := func() { git("merge", "--no-ff", "--no-commit", "side") }
+			a := &app{cfg: &config.Config{}}
+			if when == "before signing" {
+				merge()
+				a.beforeSignRefUpdate = func(string, string, string, string) {
+					t.Fatal("signed despite a paused merge")
+				}
+			} else {
+				a.beforeSignRefUpdate = func(string, string, string, string) { merge() }
+			}
+			if n, err := a.signRange(repo, base, when == "before signing"); n != 0 || err == nil || !strings.Contains(err.Error(), "merge") || !strings.Contains(err.Error(), "coop sign") {
+				t.Fatalf("signing with a paused merge = %d, %v", n, err)
+			}
+			if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("moved branch to %s during a merge", got)
+			}
+			git("merge", "--abort")
+			a.beforeSignRefUpdate = nil
+			if n, err := a.signUnpushed(repo, base); n != 1 || err != nil || !hasSignature(repo, "HEAD") {
+				t.Fatalf("signing after abort = %d, %v", n, err)
+			}
+		})
+	}
+}

@@ -395,6 +395,10 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 				release()
 				return intent, false, errors.New("fetched fork ref does not match approved rebased HEAD")
 			}
+			if err := checkParentOperation(repo, true); err != nil {
+				release()
+				return intent, false, err
+			}
 			if err := forkspace.GitRun(repo, "merge", "--ff-only", "review/"+name); err != nil {
 				release()
 				return intent, false, fmt.Errorf("%s: parent fast-forward failed; nothing landed", name)

@@ -143,6 +143,19 @@ func refusePushedRewrite(repo, branchRef string, roots []string) error {
 	return nil
 }
 
+// A merge can start without moving the branch or changing the index.
+// Check before asking for a key and again after the signer returns.
+func checkSigningTarget(repo, branchRef string, roots []string) error {
+	if err := refusePushedRewrite(repo, branchRef, roots); err != nil {
+		return err
+	}
+	if err := forkspace.CheckGitPublication(repo); err != nil {
+		return ui.CommandFailed("Could not sign these commits", sentence(ui.SafeInline(firstLine(err))),
+			[2]string{"", "Check git status and finish any pending Git operation, then run coop sign again."})
+	}
+	return nil
+}
+
 // pushedCommitRefusal names the unsigned commit the upstream already has. `coop sign` with no
 // --from starts at the upstream, so it signs what is left without touching pushed history.
 func pushedCommitRefusal(commit, upstream string) error {
@@ -193,7 +206,7 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	if err != nil || len(plan.commits) == 0 {
 		return 0, err
 	}
-	if err := refusePushedRewrite(repo, branchRef, plan.roots); err != nil {
+	if err := checkSigningTarget(repo, branchRef, plan.roots); err != nil {
 		return 0, err
 	}
 
@@ -242,7 +255,7 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	}
 	// Signing took seconds, or minutes at a pinentry prompt, and a push in that window must not
 	// be rewritten either: read the upstream again under the lock, just before the swap.
-	if err := refusePushedRewrite(repo, branchRef, plan.roots); err != nil {
+	if err := checkSigningTarget(repo, branchRef, plan.roots); err != nil {
 		return 0, err
 	}
 	if err := forkspace.GitRefCommand(context.Background(), repo, "update-ref", "-m", forkspace.ResignReflogMessage, branchRef, newHead, oldHead).Run(); err != nil {

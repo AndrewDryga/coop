@@ -853,6 +853,9 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return mergeOutcome{skipped: true}, nil
 		}
 	}
+	if err := checkParentOperation(repo, false); err != nil {
+		return mergeOutcome{}, err
+	}
 	warns, scanErr := PolicyScan(repo, ref)
 	reviewIt := [2]string{"Review it:", "coop fork review " + name}
 	if scanErr != nil && !force {
@@ -1182,6 +1185,19 @@ func recoverInterruptedRebase(repo, ws, name string) error {
 	return nil
 }
 
+// The private Git view used for a fast-forward may omit the parent's
+// paused operation. Check the actual worktree, including after the gate.
+func checkParentOperation(repo string, journaled bool) error {
+	err := forkspace.CheckGitPublication(repo)
+	if err != nil {
+		if refusal := parentRefusal(err, journaled); refusal != nil {
+			return refusal
+		}
+		return fmt.Errorf("check git status and wait for Git to finish before merging again: %w", err)
+	}
+	return nil
+}
+
 // FastForwardParent fetches the rebased candidate back into the parent and advances the parent
 // branch by a fast-forward-ONLY merge. --ff-only IS the compare-and-swap: it succeeds only while the
 // parent is still the commit the fork was rebased onto, so a concurrent commit during the gate makes
@@ -1203,6 +1219,9 @@ func (c *Control) FastForwardParent(repo, ws, name string) error {
 	// moved parent; name the files instead, so the person knows what to move.
 	if collisions := untrackedCollisions(repo, "review/"+name); len(collisions) > 0 {
 		return fmt.Errorf("%s: the fork adds %s, which %s already has as untracked files — nothing landed; move or delete them, then merge again", name, fileList(collisions), repo)
+	}
+	if err := checkParentOperation(repo, false); err != nil {
+		return err
 	}
 	if err := forkspace.GitRun(repo, "merge", "--ff-only", "review/"+name); err != nil {
 		return fmt.Errorf("%s: the parent advanced during the merge — nothing landed; re-run to rebase onto the new HEAD", name)
