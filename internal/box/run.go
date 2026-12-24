@@ -2102,6 +2102,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	tmpDirs = append(tmpDirs, synthDirs...)
+	library := librarySkills(cfg, spec, policyRepo)
+	for _, mount := range synthMounts {
+		library.add(mount.host, "")
+	}
 	if spec.Homes {
 		homeMounts, homeDirs, err := synthHomeFallbackMounts(spec.Repo, cfg.HomeInBox, artifacts.parent, workflowAgents, privateRoots...)
 		if err != nil {
@@ -2160,10 +2164,19 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if err := seedPersonalFiles(dir, snapshot.Files); err != nil {
 					return -1, err
 				}
+				var shared []string
+				if folder.kind == "skills" {
+					shared = library.add(dir, name)
+				}
 				synthMounts = append(synthMounts, extraMount{dir, target})
 				pendingPersonal[dir] = true
 				personalSaves = append(personalSaves, func() error {
-					return folder.finish(snapshot, dir, &retainArtifacts)
+					// The library's copies are not the person's edits of this account's skills.
+					var left error
+					for _, name := range shared {
+						left = errors.Join(left, removeSkillCopy(filepath.Join(dir, name)))
+					}
+					return errors.Join(left, folder.finish(snapshot, dir, &retainArtifacts))
 				})
 			}
 		}

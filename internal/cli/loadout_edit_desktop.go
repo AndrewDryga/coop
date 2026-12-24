@@ -49,11 +49,11 @@ type desktopSSHKey struct {
 	Comment     string `json:"comment"`
 }
 
-func loadoutForm(command string, stdin io.Reader, form any) error {
+func loadoutForm(command string, stdin io.Reader, limit int64, form any) error {
 	if secretSaveHasTerminal() {
 		return &ui.UsageError{Headline: "This command is not for a terminal", Cause: "Change it in the desktop app, or in its file.", Rows: [][2]string{{"Help:", "coop help " + command}}}
 	}
-	decoder := json.NewDecoder(io.LimitReader(stdin, desktopProjectLimit))
+	decoder := json.NewDecoder(io.LimitReader(stdin, limit))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(form) != nil {
 		return errors.New("the form could not be read")
@@ -77,7 +77,7 @@ func (a *app) cmdDesktopMCP(args []string, stdin io.Reader) (int, error) {
 		return 1, errors.New("expected save, delete or test")
 	}
 	var form desktopMCPForm
-	if err := loadoutForm("mcp", stdin, &form); err != nil {
+	if err := loadoutForm("mcp", stdin, desktopProjectLimit, &form); err != nil {
 		return 2, err
 	}
 	switch args[0] {
@@ -126,7 +126,7 @@ func (a *app) cmdDesktopSSH(args []string, stdin io.Reader) (int, error) {
 		return 1, err
 	}
 	var form desktopSSHForm
-	if err := loadoutForm("config", stdin, &form); err != nil {
+	if err := loadoutForm("config", stdin, desktopProjectLimit, &form); err != nil {
 		return 2, err
 	}
 	if args[0] == "test" {

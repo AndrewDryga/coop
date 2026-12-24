@@ -14,6 +14,7 @@ pub mod project_settings;
 pub mod pull_request;
 pub mod review;
 pub mod secrets;
+pub mod skills;
 pub mod setup;
 pub mod switcher;
 pub mod tasks;

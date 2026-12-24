@@ -952,6 +952,27 @@ uses that file and not the shared one. Edit it to change one repository, or the 
 `INSTRUCTIONS.md` to change every repository without such a file. co:op leaves an empty file
 there after the first run; it doesn't count.
 
+### Share skills between projects
+
+Keep a skill once and give it to the projects you choose. In the desktop app, open **Loadout** and
+press **Skills**:
+
+- **Add** writes a new skill: its name, when agents should use it, the instructions and any other files.
+- **Import from URL** finds the skills in a public GitHub repository or folder, or at an `https://`
+  link to one `SKILL.md`. Read each one, scripts included, before you import it: agents follow this text.
+- Give a skill to all projects or to chosen ones. With one project selected, each row has a switch.
+- Open a skill from a project's own repository to share a copy of it with other projects.
+
+An imported skill stays at the commit you read. **Check for update** shows the newer version, and
+nothing changes until you press **Update**. An update replaces any edits you made to the skill.
+
+Agents get a copy of the skill at their next start. An agent can change that copy, but the change ends with
+the box. When a project or one of your accepted [personal skills](#personal-roles-and-skills) has a skill
+of the same name, agents use that one. co:op never runs a skill's scripts on your computer.
+
+co:op keeps the skills in `~/.config/coop/skills.json`, outside every box. If the file can't be
+read, the box starts without them and co:op prints a warning.
+
 ### Skills and the .agent/ folder
 
 `coop init` creates an agent directory (`.claude/`, `.codex/`, `.agents/` for Antigravity,

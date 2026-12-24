@@ -611,6 +611,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdDesktopLoadout(rest)
 	case "__desktop-mcp":
 		return a.cmdDesktopMCP(rest, os.Stdin)
+	case "__desktop-skills":
+		return a.cmdDesktopSkills(rest, os.Stdin)
 	case "__desktop-ssh":
 		return a.cmdDesktopSSH(rest, os.Stdin)
 	case "__desktop-secrets":

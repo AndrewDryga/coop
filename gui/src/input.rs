@@ -309,6 +309,7 @@ impl TextInput {
             area: false,
             tab_adds: false,
             tall: false,
+            long: false,
             foot: false,
             sends: false,
             undone: Vec::new(),
@@ -369,6 +370,12 @@ impl TextInput {
     /// An area that starts a few lines tall.
     pub fn tall(mut self) -> Self {
         self.tall = true;
+        self
+    }
+
+    /// An area for a whole document: taller before it scrolls, in the fixed-width face.
+    pub fn long(mut self) -> Self {
+        (self.area, self.long) = (true, true);
         self
     }
 
@@ -855,6 +862,7 @@ pub struct TextInput {
     /// A field that adds one item at a time: Tab adds what is typed, like Enter, and stays.
     tab_adds: bool,
     tall: bool,
+    long: bool,
     /// Room under the text for the microphone drawn in the area's bottom left corner.
     foot: bool,
     sends: bool,
@@ -2297,8 +2305,9 @@ impl Render for TextInput {
                 if self.invalid { d.border_color(crate::theme::danger()) } else if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             .when(self.tall, |d| d.min_h(px(84.)))
+            .when(self.long, |d| d.min_h(px(180.)))
             .when(self.reader, |d| d.items_start())
-            .when(self.reader && !self.prose, |d| d.font_family(crate::theme::MONO))
+            .when(self.long || self.reader && !self.prose, |d| d.font_family(crate::theme::MONO))
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
             .when(self.area && !self.reader && !self.bare, |d| {
                 let d = d.items_start().px(px(crate::theme::SPACE_12)).py(px(crate::theme::SPACE_8)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
@@ -2337,7 +2346,7 @@ impl Render for TextInput {
                         .min_w_0()
                         .ml(px(-CARET_ROOM))
                         .pl(px(CARET_ROOM))
-                        .max_h(px(160.))
+                        .max_h(px(if self.long { 320. } else { 160. }))
                         .overflow_y_scroll()
                         .child(text)
                         .scrolled(&self.viewport)

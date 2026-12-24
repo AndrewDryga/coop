@@ -9052,6 +9052,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the Loadout page opens each table and form, and Escape leaves the form and then the table",
         opened == wanted.map(Some) && left == [Some((false, Some(Kind::Ssh))), Some((false, None))],
     );
+    // A skill opens with its text, a project's own one to read and share, and the import with what
+    // it found; the switch of a row gives the skill to the project.
+    let mut skills = Vec::new();
+    for step in ["skills", "skill-form", "skill-own", "skill-new", "skill-import"] {
+        let _ = window.update(cx, |s, _, cx| {
+            s.clear_network_panel();
+            s.loadout_step(step, cx);
+        });
+        send(cx, vec![]);
+        skills.push(window.update(cx, |s, _, _| (s.loadout.tab == Some(Kind::Skills), s.loadout.skill.is_some(), s.loadout.import.is_some())).ok());
+        let _ = window.update(cx, |s, _, cx| if s.loadout.panel() { s.dismiss(cx) });
+        skills.push(window.update(cx, |s, _, _| (s.loadout.tab == Some(Kind::Skills), s.loadout.panel(), false)).ok());
+    }
+    let (none, form, import) = ((true, false, false), (true, true, false), (true, false, true));
+    check("the Skills table opens a skill, a project's own one, a new one and the import, and Escape leaves each", skills == [none, none, form, none, form, none, form, none, import, none].map(Some));
     // A secret's form can be open in the chat drawer beside a server's panel: a key goes to the
     // field that has the keyboard, and never into the other form.
     let typed = window.update(cx, |s, window, cx| {

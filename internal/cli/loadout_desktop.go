@@ -37,6 +37,11 @@ type desktopLoadout struct {
 	ServersDigest string                  `json:"servers_digest"`
 	ServersError  string                  `json:"servers_error,omitempty"`
 	Projects      []desktopLoadoutProject `json:"projects"`
+	// Skills are the library's, then the ones each project keeps. SkillsError is why the library
+	// could not be read.
+	Skills       []desktopSkill `json:"skills"`
+	SkillsDigest string         `json:"skills_digest"`
+	SkillsError  string         `json:"skills_error,omitempty"`
 }
 
 type desktopMCPServer struct {
@@ -136,6 +141,9 @@ func (a *app) cmdDesktopLoadout(args []string) (int, error) {
 	out.Projects = []desktopLoadoutProject{}
 	for _, folder := range args {
 		out.Projects = append(out.Projects, a.loadoutProject(folder, shared))
+	}
+	if out.Skills, out.SkillsDigest, err = a.desktopSkills(out.Projects); err != nil {
+		out.SkillsError = sentence(err.Error())
 	}
 	return 0, json.NewEncoder(os.Stdout).Encode(out)
 }

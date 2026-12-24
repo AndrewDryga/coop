@@ -808,8 +808,8 @@ pub(super) fn fault_line(text: &'static str) -> Div {
     div().type_sm().text_color(theme::danger()).child(text)
 }
 
-pub(super) fn label(text: &'static str) -> Div {
-    div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text)
+pub(super) fn label(text: impl Into<gpui::SharedString>) -> Div {
+    div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text.into())
 }
 
 fn code(text: impl Into<gpui::SharedString>) -> Div {

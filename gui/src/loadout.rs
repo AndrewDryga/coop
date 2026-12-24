@@ -1,6 +1,7 @@
 //! What agents are given besides their project: MCP servers and SSH servers, with what co:op counted
-//! of their use. `coop __desktop-loadout` prints all of it; the forms go back to `coop __desktop-mcp`
-//! and `coop __desktop-ssh` on standard input, since a token has no place in an argument.
+//! of their use, and skills. `coop __desktop-loadout` prints all of it; the forms go back to
+//! `coop __desktop-mcp`, `-ssh` and `-skills` on standard input, since a token has no place in an
+//! argument.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -70,6 +71,50 @@ impl SshHost {
     }
 }
 
+/// A skill of the person's library, or one a project keeps in its own repository.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Skill {
+    pub name: String,
+    pub when: String,
+    /// The site it was imported from, the commit and the page that shows it there.
+    pub from: String,
+    pub commit: String,
+    pub link: String,
+    pub all: bool,
+    pub projects: Vec<String>,
+    /// The one project in `projects` keeps it in its repository.
+    pub own: bool,
+}
+
+/// One more file of a skill.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct SkillFile {
+    pub path: String,
+    pub script: bool,
+    /// None when it is no text.
+    pub text: Option<String>,
+    pub hidden: bool,
+}
+
+/// A whole skill as a person reads it.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct SkillText {
+    /// Its folder at the address it was found at.
+    pub path: String,
+    pub name: String,
+    pub when: String,
+    pub body: String,
+    /// Its SKILL.md as it is.
+    pub text: String,
+    pub files: Vec<SkillFile>,
+    pub digest: String,
+    /// `text` has characters a person cannot see.
+    pub hidden: bool,
+    /// Changed here since it was imported.
+    pub edited: bool,
+    pub error: String,
+}
+
 /// What one project's own file asks for.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct ProjectLoadout {
@@ -106,6 +151,9 @@ pub struct Loadout {
     pub ssh: Vec<(String, String, Use)>,
     pub refused: Vec<SshRefusal>,
     pub projects: Vec<ProjectLoadout>,
+    pub skills: Vec<Skill>,
+    pub skills_digest: String,
+    pub skills_error: String,
 }
 
 impl Loadout {
@@ -197,7 +245,47 @@ pub fn parse(out: &str) -> Option<Loadout> {
             })
             .collect(),
         projects: projects.collect(),
+        skills: list(&v, "skills")
+            .iter()
+            .map(|s| Skill {
+                name: text(s, "name"),
+                when: text(s, "when"),
+                from: text(s, "from"),
+                commit: text(s, "commit"),
+                link: text(s, "link"),
+                all: s["all"] == true,
+                projects: words(s, "projects"),
+                own: s["own"] == true,
+            })
+            .collect(),
+        skills_digest: text(&v, "skills_digest"),
+        skills_error: text(&v, "skills_error"),
     })
+}
+
+/// The skills `coop __desktop-skills` read or found, with the commit they are at, or why not.
+pub fn skill_texts(answer: Option<Value>) -> Result<(String, Vec<SkillText>), String> {
+    let v = answer.unwrap_or_default();
+    let why = text(&v, "error");
+    if !why.is_empty() || !v["skills"].is_array() {
+        return Err(if why.is_empty() { "co:op could not read this.".into() } else { why.chars().take(300).collect() });
+    }
+    let skills = list(&v, "skills").iter().map(|s| SkillText {
+        path: text(s, "path"),
+        name: text(s, "name"),
+        when: text(s, "when"),
+        body: text(s, "body"),
+        text: text(s, "text"),
+        files: list(s, "files")
+            .iter()
+            .map(|f| SkillFile { path: text(f, "path"), script: f["script"] == true, text: (f["plain"] == true).then(|| text(f, "text")), hidden: f["hidden"] == true })
+            .collect(),
+        digest: text(s, "digest"),
+        hidden: s["hidden"] == true,
+        edited: s["edited"] == true,
+        error: text(s, "error"),
+    });
+    Ok((text(&v, "commit"), skills.collect()))
 }
 
 /// A form's bytes on their way to coop. They can hold a token, so they are overwritten when dropped
@@ -292,6 +380,17 @@ mod tests {
         assert_eq!((p.ssh[0].shown().as_str(), p.mcp[0].1.as_str(), p.mcp_waits), ("h:2222", "npx db", true));
         assert_eq!(l.refused[0].count, 2);
         assert!(parse("{}").is_none() && parse("no").is_none());
+    }
+
+    #[test]
+    fn reads_skills_and_why_there_are_none() {
+        let l = parse(r#"{"version":1,"skills":[{"name":"release","when":"Cut one","from":"github.com/acme/s","commit":"4f2a","all":true,"projects":[]},{"name":"style","own":true,"projects":["/p/a"]}],"skills_digest":"k"}"#).unwrap();
+        assert_eq!((l.skills[0].all, l.skills[1].own, l.skills_digest.as_str()), (true, true, "k"));
+        let (commit, found) = skill_texts(serde_json::from_str(r#"{"commit":"4f2a","skills":[{"path":"a","name":"a","text":"T","files":[{"path":"x.sh","script":true,"plain":true,"text":"run"},{"path":"x.png"}],"digest":"d"}]}"#).ok()).unwrap();
+        assert_eq!((commit.as_str(), found[0].files[0].script, found[0].files[0].text.as_deref(), found[0].digest.as_str()), ("4f2a", true, Some("run"), "d"));
+        assert_eq!(found[0].files[1].text, None);
+        assert_eq!(skill_texts(Some(serde_json::json!({"skills": [], "error": "Gone."}))), Err("Gone.".into()));
+        assert!(skill_texts(None).is_err());
     }
 
     #[test]

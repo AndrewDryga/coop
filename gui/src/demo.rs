@@ -3401,6 +3401,16 @@ pub fn loadout(w: &mut World, project: &str) {
     let other = folders.iter().find(|f| **f != mine).cloned().unwrap_or_default();
     let web = |name: &str, url: &str, token: Token, all: bool, projects: Vec<String>| McpServer { name: name.into(), url: url.into(), token, counted: true, testable: true, all, projects, ..Default::default() };
     let program = |name: &str, program: &str, projects: Vec<String>| McpServer { name: name.into(), program: program.into(), projects, ..Default::default() };
+    let imported = |name: &str, when: &str, all: bool, projects: Vec<String>| Skill {
+        name: name.into(),
+        when: when.into(),
+        from: "github.com/acme/agent-skills".into(),
+        commit: "4f2a91c03b7de5a8c1f60924be7d3a5f18c2e640".into(),
+        link: "https://github.com/acme/agent-skills".into(),
+        all,
+        projects,
+        own: false,
+    };
     let staging = SshHost {
         host: "staging.acme.dev".into(),
         port: 22,
@@ -3431,8 +3441,43 @@ pub fn loadout(w: &mut World, project: &str) {
         ssh: vec![(mine.clone(), "staging.acme.dev:22".into(), used(&[(18, 1, 0), (9, 3, 0), (5, 0, 1), (1, 1, 0)])), (other.clone(), "mac.acme.dev:2222".into(), used(&[(10, 1, 0)]))],
         refused: vec![SshRefusal { project: mine.clone(), what: "root@staging.acme.dev".into(), reason: "Only deploy is approved.".into(), count: 1, last: Some(hour(5)) }],
         projects: projects.collect(),
+        skills: vec![
+            imported("release", "Cut, tag or publish a release", false, vec![mine.clone(), other.clone()]),
+            imported("code-review", "Review a change before it lands", true, Vec::new()),
+            Skill { name: "db-migration".into(), when: "Write a migration that can be rolled back".into(), projects: vec![other.clone()], ..Default::default() },
+            Skill { name: "api-style".into(), when: "House rules for this API".into(), projects: vec![mine.clone()], own: true, ..Default::default() },
+        ],
         ..Default::default()
     });
+}
+
+/// A made-up skill's text, for the demo.
+pub fn skill_text(name: &str) -> crate::loadout::SkillText {
+    use crate::loadout::*;
+    let when = match name {
+        "release" => "Cut, tag or publish a release",
+        "code-review" => "Review a change before it lands",
+        "incident-notes" => "Write up an outage",
+        "changelog" => "Write the entry for a change people will notice",
+        "db-migration" => "Write a migration that can be rolled back",
+        _ => "House rules for this API",
+    };
+    let body = "1. Check that main is clean and CI is green.\n2. Pick the version from the changelog.\n3. Tag the commit and run the release checks.\n4. Ask before you push the tag.\n\nNever move a tag that is already public.\n";
+    let file = |path: &str, script: bool, text: &str| SkillFile { path: path.into(), script, text: Some(text.into()), hidden: false };
+    SkillText {
+        path: name.into(),
+        name: name.into(),
+        when: when.into(),
+        body: body.into(),
+        text: format!("---\ndescription: {when}\n---\n{body}"),
+        files: if matches!(name, "release" | "changelog") { vec![file("checklist.md", false, "- CI is green\n- The changelog is dated\n"), file("notes.sh", true, "#!/bin/sh\ngit log --oneline\n")] } else { Vec::new() },
+        digest: "demo".into(),
+        ..Default::default()
+    }
+}
+
+pub fn found_skills() -> Vec<crate::loadout::SkillText> {
+    vec![skill_text("changelog"), skill_text("code-review"), skill_text("incident-notes")]
 }
 
 pub fn approve(w: &mut World, project: &str) {

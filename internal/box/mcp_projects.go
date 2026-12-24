@@ -45,34 +45,9 @@ func mcpProjectsPath(cfg *config.Config) string { return filepath.Join(cfg.BoxHo
 // error, so a launch never gives a project a server the person took from it.
 func readMCPProjects(cfg *config.Config) (map[string][]string, error) {
 	path := mcpProjectsPath(cfg)
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer file.Close()
-	if info, err := file.Stat(); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(file, maxMCPProjectsBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxMCPProjectsBytes {
-		return nil, fmt.Errorf("%s is larger than 1 MiB", path)
-	}
-	if err := mcp.RejectDuplicateJSONKeys(data); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
 	var record mcpProjectsRecord
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&record); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+	if data, err := readSharingRecord(path, maxMCPProjectsBytes, &record); err != nil || data == nil {
+		return nil, err
 	}
 	if record.Version != mcpProjectsVersion {
 		return nil, fmt.Errorf("%s: version %d is not one this co:op reads", path, record.Version)
@@ -89,6 +64,58 @@ func readMCPProjects(cfg *config.Config) (map[string][]string, error) {
 	return record.Servers, nil
 }
 
+// readSharingRecord reads a record of what the person shares between projects into v, and returns its
+// bytes; without a file they are nil. Anything it does not expect is an error.
+func readSharingRecord(path string, limit int64, v any) ([]byte, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d MiB", path, limit>>20)
+	}
+	if err := mcp.RejectDuplicateJSONKeys(data); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// sharedProjects is folders as records name projects: sorted, each once.
+func sharedProjects(what string, folders []string) ([]string, error) {
+	projects := []string{}
+	for _, folder := range folders {
+		project, err := secretProject(folder)
+		if err != nil {
+			return nil, fmt.Errorf("%s is not a folder on this computer", folder)
+		}
+		projects = append(projects, project)
+	}
+	slices.Sort(projects)
+	projects = slices.Compact(projects)
+	if len(projects) > maxMCPProjects {
+		return nil, fmt.Errorf("%s can be given to at most %d projects by name", what, maxMCPProjects)
+	}
+	return projects, nil
+}
+
 // SetMCPServerProjects gives a shared server to the projects in folders and to no other, or with all
 // to every project.
 func SetMCPServerProjects(cfg *config.Config, name string, all bool, folders []string) error {
@@ -99,18 +126,9 @@ func SetMCPServerProjects(cfg *config.Config, name string, all bool, folders []s
 	if !slices.Contains(known, name) {
 		return fmt.Errorf("no MCP server named %q is in %s", name, cfg.MCPFile)
 	}
-	projects := []string{}
-	for _, folder := range folders {
-		project, err := secretProject(folder)
-		if err != nil {
-			return fmt.Errorf("%s is not a folder on this computer", folder)
-		}
-		projects = append(projects, project)
-	}
-	slices.Sort(projects)
-	projects = slices.Compact(projects)
-	if len(projects) > maxMCPProjects {
-		return fmt.Errorf("an MCP server can be given to at most %d projects by name", maxMCPProjects)
+	projects, err := sharedProjects("an MCP server", folders)
+	if err != nil {
+		return err
 	}
 	return changeMCPProjects(cfg, func(servers map[string][]string) {
 		if all {

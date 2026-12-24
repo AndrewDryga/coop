@@ -108,19 +108,11 @@ type MCPServerChange struct {
 // reads, since a box gets every variable that belongs to no server, then the server itself, and last
 // its projects and its token. A server whose token is missing does not start.
 func SaveMCPServer(cfg *config.Config, change MCPServerChange) error {
-	projects := []string{}
+	projects := []string{} // never null, which would read as no entry
 	if !change.All {
-		for _, folder := range change.Projects {
-			project, err := secretProject(folder)
-			if err != nil {
-				return fmt.Errorf("%s is not a folder on this computer", folder)
-			}
-			projects = append(projects, project)
-		}
-		slices.Sort(projects)
-		projects = slices.Compact(projects)
-		if len(projects) > maxMCPProjects {
-			return fmt.Errorf("an MCP server can be given to at most %d projects by name", maxMCPProjects)
+		var err error
+		if projects, err = sharedProjects("an MCP server", change.Projects); err != nil {
+			return err
 		}
 	}
 	token := strings.TrimSpace(change.Token)

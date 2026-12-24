@@ -50,8 +50,9 @@ glyphs! {
     Unattributed => "circle-dashed", "Traffic no rule or run accounts for.";
     Boxes => "box", "Boxes, and services in them.";
     Accounts => "accounts", "Accounts.";
-    Loadout => "backpack", "What agents are given to work with: MCP servers, secrets, SSH servers.";
+    Loadout => "backpack", "What agents are given to work with: MCP servers, skills, secrets, SSH servers.";
     McpServer => "plug", "An MCP server.";
+    Skill => "book-open", "A skill: instructions agents open when they need them.";
     Server => "server", "A server agents sign in to over SSH.";
     AllProjects => "layers", "All projects.";
     Preset => "blocks", "A preset of agents.";

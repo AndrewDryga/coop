@@ -145,6 +145,7 @@
 <li class="reference-subsection"><a href="#delegates">Delegates</a></li>
 <li><a href="#instructions">Instructions</a></li>
 <li class="reference-subsection"><a href="#instructions-that-follow-you">Instructions that follow you</a></li>
+<li class="reference-subsection"><a href="#share-skills-between-projects">Share skills between projects</a></li>
 <li class="reference-subsection"><a href="#skills-and-the-agent-folder">Skills and the .agent/ folder</a></li>
 <li class="reference-subsection"><a href="#claude-settings-and-hooks">Claude settings and hooks</a></li>
 </ul></nav>
@@ -1163,6 +1164,23 @@ conventions:</p>
 uses that file and not the shared one. Edit it to change one repository, or the shared
 <code>INSTRUCTIONS.md</code> to change every repository without such a file. co:op leaves an empty file
 there after the first run; it doesn&#39;t count.</p>
+<h3 id="share-skills-between-projects">Share skills between projects</h3>
+<p>Keep a skill once and give it to the projects you choose. In the desktop app, open <strong>Loadout</strong> and
+press <strong>Skills</strong>:</p>
+<ul>
+<li><strong>Add</strong> writes a new skill: its name, when agents should use it, the instructions and any other files.</li>
+<li><strong>Import from URL</strong> finds the skills in a public GitHub repository or folder, or at an <code>https://</code>
+link to one <code>SKILL.md</code>. Read each one, scripts included, before you import it: agents follow this text.</li>
+<li>Give a skill to all projects or to chosen ones. With one project selected, each row has a switch.</li>
+<li>Open a skill from a project&#39;s own repository to share a copy of it with other projects.</li>
+</ul>
+<p>An imported skill stays at the commit you read. <strong>Check for update</strong> shows the newer version, and
+nothing changes until you press <strong>Update</strong>. An update replaces any edits you made to the skill.</p>
+<p>Agents get a copy of the skill at their next start. An agent can change that copy, but the change ends with
+the box. When a project or one of your accepted <a href="#personal-roles-and-skills">personal skills</a> has a skill
+of the same name, agents use that one. co:op never runs a skill&#39;s scripts on your computer.</p>
+<p>co:op keeps the skills in <code>~/.config/coop/skills.json</code>, outside every box. If the file can&#39;t be
+read, the box starts without them and co:op prints a warning.</p>
 <h3 id="skills-and-the-agent-folder">Skills and the .agent/ folder</h3>
 <p><code>coop init</code> creates an agent directory (<code>.claude/</code>, <code>.codex/</code>, <code>.agents/</code> for Antigravity,
 <code>.grok/</code>) only for each agent you&#39;re signed in to, on any account. To choose them, pass <code>--agents</code>:</p>

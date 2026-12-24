@@ -500,3 +500,7 @@ this one has it.
 - 2026-12-12 — Removed `cli -> shadowpath`. The list of known projects moved to `internal/box`
   (`box.KnownProjects`), because `uses:` resolution in box looks for a producer among them; box
   already imports shadowpath.
+
+- 2026-12-23 — +1 package and +2 edges: the `skills` leaf (read and write a `SKILL.md`, fetch skills from a
+  web address at an exact version) imports nothing internal; `box -> skills` keeps the person's library and
+  copies it into launches, `cli -> skills` answers the desktop app.

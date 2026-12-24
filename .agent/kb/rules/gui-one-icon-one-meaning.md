@@ -64,6 +64,7 @@ and up, `merge` at 11 only in the Merging button beside its word, and `bot@worki
 | several files at once (a discard of several files) | `files` |
 | a preset of agents | `blocks` |
 | an MCP server | `plug` |
+| a skill | `book-open` |
 | an SSH server | `server` |
 | a native role (a subagent inside the lead's own CLI) | `corner-down-right` |
 | collapse a drawer to its tab below | `panel-bottom-close` |
@@ -231,3 +232,5 @@ variant for its meaning.
 - 2026-12-23 — Loadout replaces Secrets in the rail (task 2026-12-23-desktop-loadout-page): `backpack`
   for the page, because sliders already mean Options; `plug` for an MCP server and `server` for an
   SSH server. The key stays one secret.
+- 2026-12-23 — `book-open` for a skill, on the Loadout page's Skills tile
+  (task 2026-12-23-share-skills-between-projects-and-import-them-fr).

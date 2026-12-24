@@ -10213,7 +10213,7 @@ impl Shell {
         self.blocked = None;
         self.secret_form = None;
         self.secret_add = None;
-        (self.loadout.mcp, self.loadout.ssh) = (None, None);
+        self.loadout.clear();
         self.project_form = None;
         self.blocked_fork = None;
         self.blocked_info = None;
@@ -13925,6 +13925,8 @@ impl Render for Shell {
                     .children(views::network::record_panel(self, w, cx).map(|panel| self.detail_panel("record-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::mcp_panel(self, w, cx).map(|panel| self.detail_panel("mcp-panel", modal, window, cx).child(panel)))
                     .children(views::loadout::ssh_panel(self, w, cx).map(|panel| self.detail_panel("ssh-panel", modal, window, cx).child(panel)))
+                    .children(views::skills::panel(self, w, cx).map(|panel| self.detail_panel("skill-panel", modal, window, cx).child(panel)))
+                    .children(views::skills::import_panel(self, w, cx).map(|panel| self.detail_panel("skill-import-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| self.detail_panel("secret-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::add_panel(self, w, cx).map(|panel| self.detail_panel("secret-add-panel", modal, window, cx).child(panel)))
             })

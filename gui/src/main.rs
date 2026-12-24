@@ -1395,7 +1395,8 @@ fn main() {
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
                     }
                     // "loadout:<what>": the Loadout page with servers and secrets (demo only). <what> is
-                    // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form" or "ssh-new".
+                    // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form",
+                    // "ssh-new", "skills", "skills-one", "skill-form", "skill-own", "skill-new" or "skill-import".
                     ("loadout", what) if mode == Mode::Demo => {
                         shell.shared().update(|w| {
                             demo::secrets(w, "atlas-api");
