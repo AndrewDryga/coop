@@ -2,8 +2,8 @@
 name: review-host-owned-verdicts
 description: reviews report bounded evidence; co:op alone applies validated task lifecycle changes
 subsystem: box
-sources: [internal/tasks/reopen.go, internal/tasks/feedback.go, internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-12-18
+sources: [internal/forkspace/review_source.go, internal/tasks/reopen.go, internal/tasks/feedback.go, internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
+updated: 2026-12-24
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -15,6 +15,13 @@ process outside the loop, so it is returned to in progress without failing the r
 [[signoff-scope-is-run-anchored]]). That holds only under `writes: tasks`, where the whole
 repository is read-only: under `writes: repo` the box's own project services bind the real
 workspace and could reach a queue, so such a review keeps the strict audit (`QueueSealed`).
+
+Review source checks read HEAD, the branch and tracked status from the same private
+Git view. Keep the branch and dirty state separate from the head commit so concurrent
+task completion still works. Compare staged object IDs, unmerged stages, changed
+gitlink tips, link text and unstaged contents. After the 1 GiB cumulative read budget,
+conservatively invalidate on changes to file identity, size, mode, mtime or ctime.
+The host index, including a split index, must stay byte-for-byte unchanged.
 
 Reviews emit exactly one bounded `AUDIT EVIDENCE` line per named subject and a terminal
 `REVIEW COMPLETE` receipt. The findings field's no-findings grammar is exact: bare `none`
@@ -232,6 +239,8 @@ A pending review on the task keeps its own pair, or refuses without one.
 The move snapshots task.md too, and a failure restores the feedback record with everything else.
 
 ## Changelog
+
+- 2026-12-24 — Invalidate stale reviews even when the same paths remain staged or dirty.
 - 2026-12-18 — another task's repeated trailer after a reopened task's commit no longer stops it
   closing (task 2026-12-18-let-a-reopened-task-close-when-a-later-commit-re).
 - 2026-12-18 — a person's reopen takes a task two commits bind, on that pair (task

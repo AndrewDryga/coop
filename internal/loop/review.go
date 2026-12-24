@@ -448,19 +448,15 @@ type reviewSubjectSnapshot struct {
 }
 
 type reviewSourceSnapshot struct {
-	head, trackedState string
+	head, branch, trackedState string
 }
 
 func snapshotReviewSource(repo string) (reviewSourceSnapshot, error) {
-	head, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD")
-	if err != nil || head == "" {
-		return reviewSourceSnapshot{}, errors.New("could not resolve review source HEAD")
-	}
-	state, err := forkspace.GitOutErr(repo, "status", "--porcelain=v1", "--untracked-files=no")
+	head, branch, state, err := forkspace.ObserveReviewSource(context.Background(), repo)
 	if err != nil {
 		return reviewSourceSnapshot{}, fmt.Errorf("could not inspect review source: %w", err)
 	}
-	return reviewSourceSnapshot{head: head, trackedState: state}, nil
+	return reviewSourceSnapshot{head: head, branch: branch, trackedState: state}, nil
 }
 
 func validateReviewSource(repo string, snapshot reviewSourceSnapshot) error {
@@ -481,7 +477,7 @@ func validateReviewSourceAfterConcurrent(repo string, snapshot reviewSourceSnaps
 		return nil, err
 	}
 	switch {
-	case current.trackedState != snapshot.trackedState:
+	case current.branch != snapshot.branch || current.trackedState != snapshot.trackedState:
 		return nil, errReviewSourceChanged
 	case current.head == snapshot.head:
 		return nil, nil
@@ -659,7 +655,7 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 	if pendingReview != nil {
 		runBase = pendingReview.BaseHead
 	}
-	start, headBefore := time.Now(), forkspace.GitOut(repo, "rev-parse", "HEAD")
+	start, headBefore := time.Now(), sourceSnapshot.head
 	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, pendingReview, writes, sink, peers, wake, observe)
 	run.output = normalizeReviewVerdictOutput(run.output)
 	// checkSource audits the checkout the review left and records the commits it added as its own.
@@ -769,7 +765,7 @@ func (c *Control) runCandidateReviewVerdict(ctx context.Context, repo, img strin
 	if err != nil {
 		return reviewRunResult{target: rev.Active()}, fmt.Errorf("%w: snapshot candidate review source: %v", tasks.ErrCompletionWindowSetup, err)
 	}
-	start, headBefore := time.Now(), forkspace.GitOut(repo, "rev-parse", "HEAD")
+	start, headBefore := time.Now(), sourceSnapshot.head
 	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, nil, loopcfg.ReviewWritesTasks, sink, peers, wake, observe)
 	run.output = normalizeReviewVerdictOutput(run.output)
 	apply := func() error {

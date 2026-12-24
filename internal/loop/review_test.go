@@ -919,3 +919,60 @@ func TestReviewBookkeepingReadsTheQueueAFixedNumberOfTimes(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewSourceSnapshotBindsExistingChanges(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	const file = "line\nwith spaces "
+	save := func(value string) {
+		if err := os.WriteFile(filepath.Join(repo, file), []byte(value), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("base")
+	git("add", "--", file)
+	git("commit", "-qm", "base")
+	git("branch", "other")
+	git("update-index", "--split-index")
+	save("stage one")
+	git("add", "--", file)
+	save("work one")
+	snapshot := func() reviewSourceSnapshot {
+		s, err := snapshotReviewSource(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	index := func() string {
+		data, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	prior := index()
+	before := snapshot()
+	if err := validateReviewSource(repo, before); err != nil || index() != prior {
+		t.Fatalf("observing split index changed it or failed: %v", err)
+	}
+	reject := func(what string) {
+		if err := validateReviewSource(repo, before); !errors.Is(err, errReviewSourceChanged) {
+			t.Errorf("%s: stale review preserved, error %v", what, err)
+		}
+	}
+	save("stage two")
+	git("add", "--", file)
+	save("work one")
+	reject("new object with the same staged and unstaged status")
+	before = snapshot()
+	save("work two")
+	reject("changed bytes on the same modified path")
+	before = snapshot()
+	git("switch", "other")
+	reject("same commit on another branch")
+	before = snapshot()
+	git("commit", "--allow-empty", "-qm", "task finished", "--only")
+	if _, err := validateReviewSourceAfterConcurrent(repo, before, []string{"other-task"}, "", loopcfg.ReviewWritesTasks); err != nil {
+		t.Fatalf("unrelated concurrent completion: %v", err)
+	}
+}
