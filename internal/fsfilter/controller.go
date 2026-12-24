@@ -72,13 +72,15 @@ func AdmissionSlicePath(controller, parent string) string {
 func sliceStem(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
 func (b ControllerBirth) Validate() error {
-	if (b.Version != 1 && b.Version!=2) || !ValidController(b.Root) || !ValidBootID(b.BootID) || b.CgroupInode == 0 || b.CgroupDevice == 0 || b.PinDirectoryInode == 0 || b.PinDirectoryDevice == 0 {
+	if (b.Version != 1 && b.Version != 2) || !ValidController(b.Root) || !ValidBootID(b.BootID) || b.CgroupInode == 0 || b.CgroupDevice == 0 || b.PinDirectoryInode == 0 || b.PinDirectoryDevice == 0 {
 		return errors.New("invalid filesystem controller birth")
 	}
 	maps := []string{"scope", "dispatch", "owners", "runes", "work", "objects", "paths", "devices", "config", "objects_template", "paths_template", "devices_template", "config_template"}
 	// Retain the original receipt format for retiring controllers from earlier builds.
- if b.Version==2{maps=append(maps,"spelling")}
- programs := []string{"admit_owner", "release_owner", "hierarchy_root"}
+	if b.Version == 2 {
+		maps = append(maps, "spelling")
+	}
+	programs := []string{"admit_owner", "release_owner", "hierarchy_root"}
 	for name := range guards() {
 		programs = append(programs, name)
 	}
