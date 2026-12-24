@@ -564,6 +564,10 @@ files stay unchanged, and co:op always removes the temporary copy. You can combi
 `--stat` or `--tool`, but not with `--open`, because an editor can return before you close its
 window.
 
+If co:op reports that your temporary folder is visible to an agent, set `TMPDIR` to
+a folder outside the project, the fork and co:op's settings folders, then retry.
+co:op checks where the folder points before it creates the review copy.
+
 When the rebase of a fork's reviewed commits conflicts, the review prints the same next step as a
 refused merge, and `coop fork ls` shows the fork as `conflicts with your branch`. See
 [When forks conflict](#when-forks-conflict). co:op knows that conflict only for the commits the

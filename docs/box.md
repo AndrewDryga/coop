@@ -24,15 +24,24 @@ Review [what your tools may run](#your-checkout-and-git) before using them on th
 
 | What you share | What that lets the agent do |
 |---|---|
-| A [provider folder](agents.md#where-agent-settings-live) | Resume a session and change settings that a later session may load. Editor sessions for the repository keep that folder when you switch accounts. |
-| A task queue | Read task text. A loop worker's task tools change progress on its assigned task while the assignment is active. The working folder also contains editable task files. Use [`coop tasks unblock`](loop.md#when-a-task-needs-your-decision) to record your answer outside the checkout. |
+| A [provider folder](agents.md#where-agent-settings-live) | Resume a conversation and propose changes to [personal settings](agents.md#personal-agent-settings), roles and skills. Use `coop approve` to review those changes. Editor sessions keep their settings when you switch accounts. |
+| The [task queue](loop.md) | Built-in workers and interactive agents read the queue and use task tools to update it. Each assignment gets private copies of `tmp/`, `screenshots/` and `artifacts/`. Use [`coop tasks unblock`](loop.md#when-a-task-needs-your-decision) to record your answer. |
 | [Network access](networking.md#network-modes) | Send data to destinations the mode allows. With open access the agent can choose the destination. |
 | An [API secret](secrets.md#api-secrets) | Make the requests you approved. The box sees a stand-in and co:op supplies the token for matching requests. An approved write can change real data. Check the method and path in `coop approve`. |
 
 co:op trusts your computer, the runtime and programs running as you. A program with your file
 access can change your settings outside the box. On Docker, [containers share a Linux
 kernel](https://docs.docker.com/learn/content/what-is-a-container/). A flaw in that kernel can
-affect other boxes on the same system.
+affect other boxes on the same system. [CPU and memory limits](configuration.md)
+apply to individual boxes. Several boxes can still compete for resources, including disk
+space for [temporary build files](loop.md).
+
+If you want to review changes before they reach your checkout, start an
+[isolated fork](forks.md#isolated-write-forks). In a shared checkout, an editor or
+another host tool may load a change while the box is still running. The
+[Git summary](#what-changed-in-git-while-a-box-ran) appears when the box exits.
+Check which [filesystem protection](secrets.md#how-hiding-works) the box uses.
+The read-only Git and agent settings listed below depend on kernel protection.
 
 ## The project's cache volume
 
@@ -180,8 +189,9 @@ them:
 | a file in the checkout that `include.path` or an `includeIf` names, `core.attributesFile` and `core.excludesFile` | read-only, and cannot be created |
 | the folder or file in the checkout that a linked `.git/hooks`, `.git/info` or `.git/config` leads to | the same as the path itself |
 
-Commits, merges, rebases, fetches, pushes, tags, stashes and `git worktree add` work as before,
-because none of them writes these paths.
+You can commit, merge, rebase, fetch, push, tag, stash and add worktrees in the box.
+If a checkout needs to replace a protected file, check the result before you continue.
+Git can update other files even when it reports an error on the protected one.
 
 Commands that save a setting work in the box too: `git config`, `git remote add`, `git remote
 set-url`, `git branch -u`, `git push -u`, `git submodule init`, and a new branch that records its
@@ -246,9 +256,9 @@ These cases are not covered, and plain Git on the host can still run what the bo
   [Git hooks in the checkout](#git-hooks-in-the-checkout) for the hooks Git does not track.
 - An included file or a link target in a fork's checkout, or one first named after the box started. A box that was running when you added the include keeps the rules it
   started with until it restarts.
-- What your own Git settings outside the checkout name. co:op reads no global, XDG or system Git
-  config, so a file in the checkout that `~/.gitconfig` includes, by an absolute path or one that
-  starts with `~/`, stays writable in a box. So does a relative path there.
+- A project file included by your global or system Git configuration. co:op checks
+  the [global hooks path](#git-hooks-in-the-checkout) separately. It does not protect
+  every file that your personal Git configuration includes.
 - Files included by a linked worktree’s or submodule’s own settings, and the destination of
   a submodule’s linked `config` file. Git may rewrite `core.worktree` during
   `git submodule update` even for an initialized module. If the box reports permission denied
@@ -406,8 +416,7 @@ Not covered:
   Otherwise the files Git writes there land in the temporary copy.
 - What a generated hook runs in turn. Husky's hooks run the tracked file of the same name in
   `.husky`, and that file runs your scripts.
-- A folder that `core.hooksPath` names through an included settings file, a fork's checkout, and
-  a file in the folder that co:op hides as a secret, which the copy leaves out.
+- A fork's checkout, or files hidden as secrets. The copy omits those files.
 - A box that was running when you first ran `npm install` on the host keeps the rules it started
   with.
 
@@ -567,12 +576,16 @@ panel under "Files that run on this computer", with their own two buttons. This 
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.
 
-If you switch branches, change sparse checkout, add or change a Git replacement,
-or stage a different version of a reviewed
-file or a program it names, check the updated review before applying it. This includes
-staging an empty file you previously marked with `git add -N`. Unrelated edits,
-staging and commits on the same branch can continue. If Git is updating the index, let
-that operation finish and reopen the review.
+Reopen the review if you switch branches, change sparse checkout or replacement refs,
+or stage a different version of a reviewed file or a program it names. This includes
+staging an empty file you previously marked with `git add -N`. Unrelated edits and
+staging can continue.
+
+If a merge, rebase, cherry-pick, revert or bisect starts or ends, review the change
+again. You can approve a file while resolving a conflict. During a Git operation the
+review also checks the current commit. Outside an operation, an unrelated commit
+on the same branch leaves the review valid. If Git is writing the index, let it
+finish and reopen the review.
 
 A task that must change one of these files, such as a hook script, goes the same way: the agent
 writes the new version under `/coop/host-files/` and says so in its report. A commit made in the

@@ -676,6 +676,9 @@ exits 1 when the checks fail or the rebase conflicts. Your repo&#39;s and the fo
 files stay unchanged, and co:op always removes the temporary copy. You can combine <code>--gate</code> with
 <code>--stat</code> or <code>--tool</code>, but not with <code>--open</code>, because an editor can return before you close its
 window.</p>
+<p>If co:op reports that your temporary folder is visible to an agent, set <code>TMPDIR</code> to
+a folder outside the project, the fork and co:op&#39;s settings folders, then retry.
+co:op checks where the folder points before it creates the review copy.</p>
 <p>When the rebase of a fork&#39;s reviewed commits conflicts, the review prints the same next step as a
 refused merge, and <code>coop fork ls</code> shows the fork as <code>conflicts with your branch</code>. See
 <a href="#when-forks-conflict">When forks conflict</a>. co:op knows that conflict only for the commits the

@@ -175,11 +175,11 @@ Review <a href="#your-checkout-and-git">what your tools may run</a> before using
 <tbody>
 <tr>
 <td>A <a href="agents.html#where-agent-settings-live">provider folder</a></td>
-<td>Resume a session and change settings that a later session may load. Editor sessions for the repository keep that folder when you switch accounts.</td>
+<td>Resume a conversation and propose changes to <a href="agents.html#personal-agent-settings">personal settings</a>, roles and skills. Use <code>coop approve</code> to review those changes. Editor sessions keep their settings when you switch accounts.</td>
 </tr>
 <tr>
-<td>A task queue</td>
-<td>Read task text. A loop worker&#39;s task tools change progress on its assigned task while the assignment is active. The working folder also contains editable task files. Use <a href="loop.html#when-a-task-needs-your-decision"><code>coop tasks unblock</code></a> to record your answer outside the checkout.</td>
+<td>The <a href="loop.html">task queue</a></td>
+<td>Built-in workers and interactive agents read the queue and use task tools to update it. Each assignment gets private copies of <code>tmp/</code>, <code>screenshots/</code> and <code>artifacts/</code>. Use <a href="loop.html#when-a-task-needs-your-decision"><code>coop tasks unblock</code></a> to record your answer.</td>
 </tr>
 <tr>
 <td><a href="networking.html#network-modes">Network access</a></td>
@@ -194,7 +194,15 @@ Review <a href="#your-checkout-and-git">what your tools may run</a> before using
 <p>co:op trusts your computer, the runtime and programs running as you. A program with your file
 access can change your settings outside the box. On Docker, <a href="https://docs.docker.com/learn/content/what-is-a-container/" target="_blank" rel="nofollow noopener">containers share a Linux
 kernel</a>. A flaw in that kernel can
-affect other boxes on the same system.</p>
+affect other boxes on the same system. <a href="configuration.html">CPU and memory limits</a>
+apply to individual boxes. Several boxes can still compete for resources, including disk
+space for <a href="loop.html">temporary build files</a>.</p>
+<p>If you want to review changes before they reach your checkout, start an
+<a href="forks.html#isolated-write-forks">isolated fork</a>. In a shared checkout, an editor or
+another host tool may load a change while the box is still running. The
+<a href="#what-changed-in-git-while-a-box-ran">Git summary</a> appears when the box exits.
+Check which <a href="secrets.html#how-hiding-works">filesystem protection</a> the box uses.
+The read-only Git and agent settings listed below depend on kernel protection.</p>
 </section><section class="doc-section reference-section" id="the-projects-cache-volume"><h2>The project&#39;s cache volume</h2>
 <p>Each project has its own <code>~/.cache</code> volume, which keeps downloads between runs, so one project&#39;s
 box cannot change the modules another project&#39;s box uses. An ordinary fork shares its project&#39;s cache.
@@ -347,8 +355,9 @@ them:</p>
 </tr>
 </tbody>
 </table></div></div>
-<p>Commits, merges, rebases, fetches, pushes, tags, stashes and <code>git worktree add</code> work as before,
-because none of them writes these paths.</p>
+<p>You can commit, merge, rebase, fetch, push, tag, stash and add worktrees in the box.
+If a checkout needs to replace a protected file, check the result before you continue.
+Git can update other files even when it reports an error on the protected one.</p>
 <p>Commands that save a setting work in the box too: <code>git config</code>, <code>git remote add</code>, <code>git remote set-url</code>, <code>git branch -u</code>, <code>git push -u</code>, <code>git submodule init</code>, and a new branch that records its
 upstream. The <code>git</code> command on the box&#39;s <code>PATH</code> saves these changes in a private copy
 of <code>.git/config</code>. Your host settings stay in place.</p>
@@ -405,9 +414,9 @@ next <code>make</code> runs a <code>Makefile</code> it changed. See
 <a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a> for the hooks Git does not track.</li>
 <li>An included file or a link target in a fork&#39;s checkout, or one first named after the box started. A box that was running when you added the include keeps the rules it
 started with until it restarts.</li>
-<li>What your own Git settings outside the checkout name. co:op reads no global, XDG or system Git
-config, so a file in the checkout that <code>~/.gitconfig</code> includes, by an absolute path or one that
-starts with <code>~/</code>, stays writable in a box. So does a relative path there.</li>
+<li>A project file included by your global or system Git configuration. co:op checks
+the <a href="#git-hooks-in-the-checkout">global hooks path</a> separately. It does not protect
+every file that your personal Git configuration includes.</li>
 <li>Files included by a linked worktree’s or submodule’s own settings, and the destination of
 a submodule’s linked <code>config</code> file. Git may rewrite <code>core.worktree</code> during
 <code>git submodule update</code> even for an initialized module. If the box reports permission denied
@@ -622,8 +631,7 @@ Restart the box before checking out newly fetched history that starts tracking a
 Otherwise the files Git writes there land in the temporary copy.</li>
 <li>What a generated hook runs in turn. Husky&#39;s hooks run the tracked file of the same name in
 <code>.husky</code>, and that file runs your scripts.</li>
-<li>A folder that <code>core.hooksPath</code> names through an included settings file, a fork&#39;s checkout, and
-a file in the folder that co:op hides as a secret, which the copy leaves out.</li>
+<li>A fork&#39;s checkout, or files hidden as secrets. The copy omits those files.</li>
 <li>A box that was running when you first ran <code>npm install</code> on the host keeps the rules it started
 with.</li>
 </ul>
@@ -865,12 +873,15 @@ Apply these file changes to this project? [y/N]
 panel under &#34;Files that run on this computer&#34;, with their own two buttons. This question is separate
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.</p>
-<p>If you switch branches, change sparse checkout, add or change a Git replacement,
-or stage a different version of a reviewed
-file or a program it names, check the updated review before applying it. This includes
-staging an empty file you previously marked with <code>git add -N</code>. Unrelated edits,
-staging and commits on the same branch can continue. If Git is updating the index, let
-that operation finish and reopen the review.</p>
+<p>Reopen the review if you switch branches, change sparse checkout or replacement refs,
+or stage a different version of a reviewed file or a program it names. This includes
+staging an empty file you previously marked with <code>git add -N</code>. Unrelated edits and
+staging can continue.</p>
+<p>If a merge, rebase, cherry-pick, revert or bisect starts or ends, review the change
+again. You can approve a file while resolving a conflict. During a Git operation the
+review also checks the current commit. Outside an operation, an unrelated commit
+on the same branch leaves the review valid. If Git is writing the index, let it
+finish and reopen the review.</p>
 <p>A task that must change one of these files, such as a hook script, goes the same way: the agent
 writes the new version under <code>/coop/host-files/</code> and says so in its report. A commit made in the
 box cannot include the file, so in <code>coop loop</code> the task&#39;s commit comes without that change. Apply
