@@ -195,7 +195,14 @@ func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, ru
 		args = append(args, "--label", LabelServes+"="+serves)
 	}
 	if rt.SupportsRunLimits() {
-		args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges")
+		// Only the socket volume needs persistent writes. A client can send
+		// 4 MiB frames, and several clients can share one relay. Bound that
+		// work separately from the build and keep frames out of Docker logs.
+		args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+			"--memory", "512m", "--pids-limit", "64", "--no-healthcheck", "--log-driver", "none")
+	}
+	if rt.SupportsRestrictedFilesystem() {
+		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m")
 	}
 	args = append(args, "-v", volume+":"+taskchannel.BoxSocketDir, "-v", script+":/coop/mux.js:ro",
 		"--entrypoint", "node", image, "/coop/mux.js", socket)

@@ -139,7 +139,7 @@ func fakeChannelRuntime(t *testing.T, sock string) (runtime.Runtime, string) {
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls.log")
-	script := filepath.Join(dir, "fake-runtime")
+	script := filepath.Join(dir, "docker")
 	body := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$*\" >> " + log + "\n" +
 		"case \"$1 $2\" in\n" +
@@ -186,7 +186,9 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 			runLine = line
 		}
 	}
-	for _, want := range []string{"--rm -i --network none --user root --name " + volume, "--label coop=task-channel", "--label coop.run=run-1", "--label coop.serves=exec-1", "-v " + volume + ":/coop/tasks", ":/coop/mux.js:ro --entrypoint node coop-box /coop/mux.js /coop/tasks/mcp.sock"} {
+	for _, want := range []string{"--rm -i --network none --user root --name " + volume, "--label coop=task-channel", "--label coop.run=run-1", "--label coop.serves=exec-1",
+		"--memory 512m", "--pids-limit 64", "--read-only", "--tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m",
+		"--no-healthcheck", "--log-driver none", "-v " + volume + ":/coop/tasks", ":/coop/mux.js:ro --entrypoint node coop-box /coop/mux.js /coop/tasks/mcp.sock"} {
 		if !strings.Contains(runLine, want) {
 			t.Fatalf("helper run line lacks %q: %s", want, runLine)
 		}

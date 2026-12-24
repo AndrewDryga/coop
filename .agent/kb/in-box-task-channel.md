@@ -164,7 +164,10 @@ there is no `host.docker.internal`. So the listener runs where the box's kernel 
 - `internal/box/taskchannel.go` creates a run-private NAMED VOLUME and starts a HELPER container from
   the box's own image (`--network none`, `--user root` inside its own namespace, `--cap-drop ALL`),
   running `node /coop/mux.js` (`internal/taskchannel/mux.js`). It listens on `/coop/tasks/mcp.sock`
-  on the volume. A socket created by a LIVE container on a shared named volume IS connectable from
+  on the volume. The Docker relay has a read-only root, 16 MiB for /tmp, a 512 MiB memory
+  ceiling and a 64 PID limit. Docker logging and the image health check are off. The attached
+  stream carries private messages and the host still collects the bounded diagnostic tail.
+  A socket created by a LIVE container on a shared named volume IS connectable from
   another container mounting that volume — the transport rests on that fact.
 - The box mounts the same volume READ-ONLY at `/coop/tasks` and its MCP clients connect with
   `socat STDIO UNIX-CONNECT:/coop/tasks/mcp.sock` (socat ships in the image). Read-only is fine:
@@ -350,6 +353,8 @@ then follows a member task through a block and a relayed answer. The handoff and
 restart checks compare saved outputs on the host after the private copies close.
 
 ## Changelog
+
+- 2026-12-24 — Bound the Docker relay separately from the job and keep its socket volume writable.
 
 - 2026-12-24. Check protection selection, session restart and member queue moves in the live suite.
 

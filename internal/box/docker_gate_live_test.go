@@ -53,10 +53,19 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 			}
 		}
 	})
+	docker, err := runtime.InspectDocker(ctx, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	channel := NewTaskChannelVolume()
 	launch := func(server TaskToolServer, cmd string) <-chan error {
 		done := make(chan error, 1)
 		s, c := spec, *cfg
 		s.TaskTools = server
+		if server != nil {
+			s.TaskChannelVolume = channel
+		}
 		s.Cmd = []string{"sh", "-ec", cmd}
 		var output strings.Builder
 		s.Stdout, s.Stderr = &output, &output
@@ -121,12 +130,28 @@ coop-gate-slot -- coop-gate-slot sh -ec 'test "$COOP_GATE_SLOT_HELD" = 1; test !
 cmd=$!
 until grep -q Waiting /tmp/queued; do kill -0 "$cmd"; sleep .1; done
 printf 'one\nstill here\n' | socat STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | grep 'still here'
+# The relay accepts an entire 4 MiB line while a gate lease waits.
+node -e 'process.stdout.write("x".repeat(4*1024*1024)+"\n")' |
+ socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock |
+ node -e 'const input = require("fs").readFileSync(0, "utf8"); if (JSON.parse(input).echo !== "x".repeat(4*1024*1024)) process.exit(1)'
+touch relay-ready
+until test -f relay-checked; do sleep .1; done
 touch release-first
 code=0
 wait "$cmd" || code=$?
 test "$code" = 17
 touch release-second
 `)
+	wait("relay-ready", second)
+	helper, present, err := docker.InspectContainer(ctx, runtime.DockerRef{Name: channel, Labels: map[string]string{LabelKey: LabelTaskChannel}})
+	if err != nil || !present || !helper.State.Running {
+		t.Errorf("task relay unavailable: present=%t err=%v", present, err)
+	} else if helper.Memory != 512<<20 || helper.PidsLimit != 64 || !helper.ReadonlyRootfs || !strings.Contains(helper.Tmpfs["/tmp"], "size=16m") {
+		t.Errorf("relay limits memory=%d pids=%d readonly=%t tmp=%q", helper.Memory, helper.PidsLimit, helper.ReadonlyRootfs, helper.Tmpfs["/tmp"])
+	}
+	if err := os.WriteFile(filepath.Join(repo, "relay-checked"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, done := range []<-chan error{second, first} {
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -135,5 +160,5 @@ touch release-second
 	if _, err := os.Stat(filepath.Join(repo, "last")); err != nil {
 		t.Fatal(err)
 	}
-	t.Log("two idle slots, later sibling first, task channel live, nested gate exit 17, original waiter resumed")
+	t.Log("two idle slots, later sibling first, 4 MiB task reply under relay limits, nested gate exit 17, original waiter resumed")
 }
