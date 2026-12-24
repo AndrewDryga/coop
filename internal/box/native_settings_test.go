@@ -1,6 +1,7 @@
 package box
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 func TestPersonalSettingsSelectedOnce(t *testing.T) {
@@ -25,7 +27,7 @@ func TestPersonalSettingsSelectedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		c = c.WithNativeHomes(map[string]string{"codex": home})
-		launch, err := selectNativeSettings(c, RunSpec{Repo: repo, Agent: "codex", ShareACPSessions: editor}, "codex", agent.(agents.ReviewedSettings), false)
+		launch, _, err := selectNativeSettings(c, RunSpec{Repo: repo, Agent: "codex", ShareACPSessions: editor}, "codex", agent.(agents.ReviewedSettings), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +127,7 @@ func TestPersonalSettingsSelectedOnce(t *testing.T) {
 	if err := os.Symlink("other.toml", path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selectNativeSettings(reset, RunSpec{Repo: repo, Agent: "codex"}, "codex", agent.(agents.ReviewedSettings), false); err == nil {
+	if _, _, err := selectNativeSettings(reset, RunSpec{Repo: repo, Agent: "codex"}, "codex", agent.(agents.ReviewedSettings), false); err == nil {
 		t.Fatal("settings mount accepted a link")
 	}
 }
@@ -155,5 +157,152 @@ func TestPersonalSettingsRetainNativeSizeLimit(t *testing.T) {
 	r, err = ReviewApprovalFiles(cfg, repo)
 	if err != nil || !r.Pending() || len(r.Applicable()) != 0 {
 		t.Fatalf("oversize: %v %+v", err, r)
+	}
+}
+
+func TestGrokEditableSettings(t *testing.T) {
+	ctx := t.Context()
+	repo := t.TempDir()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
+	seedCanonicalFixture(t, cfg, "grok", "default")
+	home, err := PrepareNativeHome(ctx, cfg, "grok", "default", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = cfg.WithNativeHomes(map[string]string{"grok": home})
+	spec := RunSpec{Repo: repo, Homes: true, AgentCommand: true, Agent: "grok"}
+	spec.native, err = planNativeAccounts(ctx, cfg, runtime.Runtime{}, spec, true)
+	if err != nil || spec.native == nil {
+		t.Fatal(err)
+	}
+	a, _ := agents.Get("grok")
+	adapter := a.(agents.EditableSettings)
+	h, err := selectedPersonalFolder(cfg, spec, "grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = h.settings()
+	selectHome := func() (*config.Config, personalSnapshot) {
+		t.Helper()
+		c, s, err := selectNativeSettings(cfg, spec, "grok", adapter, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, s
+	}
+	launch := func(s personalSnapshot) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := h.prepareEditable(&spec, adapter, dir, s); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "auth.json")); err != nil {
+			t.Fatal("missing public marker", err)
+		}
+		return dir
+	}
+	write := func(dir, leaf, value string) {
+		t.Helper()
+		if err := config.WriteFileAtomicMode(filepath.Join(dir, leaf), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review := func() HostFilesReview {
+		t.Helper()
+		r, err := ReviewApprovalFiles(cfg, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	const body = "model=\"personal\"\n[mcp_servers.sample]\ncommand=\"private-value\"\n"
+	c, s := selectHome()
+	if review().Pending() {
+		t.Fatal("startup requested approval without an edit")
+	}
+	first, other := launch(s), launch(s)
+	var retain bool
+	write(first, "config.toml", body)
+	if err := h.finishEditable(spec.native, s, first, false, &retain); err != nil {
+		t.Fatal(err)
+	}
+	r := review()
+	if r.PersonalKind() != "settings" || len(r.Applicable()) != 1 {
+		t.Fatalf("unexpected review %+v", r)
+	}
+	if out, err := json.Marshal(r); err != nil || strings.Contains(string(out), "private-value") {
+		t.Fatal("settings in review", err)
+	}
+	raw := r.personal.id + ".raw"
+	write(h.dir, raw, "changed")
+	if _, err := r.Publish(ctx); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("changed review copy: %v", err)
+	}
+	write(h.dir, raw, body)
+	if _, err := review().Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "kept-"+raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, names := PersonalMCPNames(c); slices.Contains(names, "sample") {
+		t.Fatal("approval affected a running session")
+	}
+	write(other, "config.toml", "model=\"other\"")
+	if err := h.finishEditable(spec.native, s, other, false, &retain); err != nil {
+		t.Fatal(err)
+	}
+	if r := review(); len(r.Changes) != 1 || r.Changes[0].Conflict == "" {
+		t.Fatalf("missing concurrent conflict %+v", r)
+	}
+	if _, err := review().Dismiss(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c, s = selectHome()
+	if _, names := PersonalMCPNames(c); !slices.Contains(names, "sample") {
+		t.Fatal("missing approved personal MCP")
+	}
+	shared := launch(s)
+	write(shared, "config.toml", "generated")
+	if err := h.finishEditable(spec.native, s, shared, true, &retain); err != nil || review().Pending() {
+		t.Fatal("generated config became a proposal", err)
+	}
+	local := launch(s)
+	write(local, "auth.json", "unexpected")
+	if err := h.finishEditable(spec.native, s, local, false, &retain); err == nil || review().Pending() {
+		t.Fatal("unexpected local sign-in not preserved separately")
+	}
+	copies, _ := filepath.Glob(filepath.Join(h.dir, "personal-recovery-*", "auth.json"))
+	if len(copies) != 1 {
+		t.Fatal(copies)
+	}
+	if data, err := os.ReadFile(copies[0]); err != nil || string(data) != "unexpected" {
+		t.Fatal("lost recovery copy", err)
+	}
+	dir := launch(s)
+	if err := os.Remove(filepath.Join(dir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.finishEditable(spec.native, s, dir, false, &retain); err != nil {
+		t.Fatal(err)
+	}
+	if r := review(); len(r.Applicable()) != 1 || r.Changes[0].Operation != "delete" {
+		t.Fatal("deletion not proposed")
+	}
+	if _, err := review().Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, fresh := selectHome(); len(fresh.Files) != 0 || review().Pending() {
+		t.Fatal("deletion did not persist")
+	}
+	history := filepath.Join(home, "sessions")
+	if err := os.Remove(history); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), history); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.prepareEditable(&spec, adapter, t.TempDir(), s); err == nil {
+		t.Fatal("linked history accepted")
 	}
 }

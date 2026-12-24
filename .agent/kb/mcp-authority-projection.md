@@ -102,7 +102,7 @@ profile's own servers stay authoritative); the removal is proven by re-parse and
 textual strip cannot remove (quoted or array table) is refused by name, like the MCP forms.
 Antigravity's `mcp_config.json` is mounted only with shared MCP (`antigravityAgent.MCP`) and has no
 managed block: agy has no such settings. Grok uses its own
-`mcp.GenerateGrok` server writer and gets no managed block: its CLI does not know Codex's keys.
+`mcp.GenerateGrokSnapshot` server writer and gets no managed block: its CLI does not know Codex's keys.
 Grok accepts literal HTTP headers and expands `${VAR}` in header values, so the renderer translates
 `bearer_token_env_var` to Authorization while returning the required name for the private
 environment capture (`captureRequiredMCPEnv`). Grok and Antigravity return every `${VAR}` a header names too
@@ -252,6 +252,7 @@ Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
 
+- 2026-12-23 — pin Grok settings before matching names. A generated overlay never becomes a personal draft.
 - 2026-12-23 — pin approved Codex settings for name checks, native launches and controller jobs.
 - 2026-12-14 — a new fork takes the parent's `mcp:` digest at creation with its uses: record
   (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).

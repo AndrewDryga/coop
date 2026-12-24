@@ -119,6 +119,17 @@ func GenerateCodexControllerJob(mcpFile, existing string) (string, []string, err
 	return generateTOML(mcpFile, existing, nil, codexControllerJobManaged, codexHeaders)
 }
 
+// GenerateGrokSnapshot renders the selected settings without reopening
+// the history home while project servers are being composed.
+func GenerateGrokSnapshot(mcpFile, existing, body string) (string, []string, error) {
+	return generateTOML(mcpFile, existing, &body, managedTOML{}, grokHeaders)
+}
+
+func ValidateGrokSettings(path string, shared bool) error {
+	_, _, err := keepNative(path, nil, shared, nil)
+	return err
+}
+
 // GenerateGrok emits the shared servers in Grok's [mcp_servers.*] shape. Grok reads HTTP headers
 // directly and expands ${VAR} references in them, so bearer_token_env_var becomes an Authorization
 // header while its value stays in the captured runtime environment. No managed block: Grok's

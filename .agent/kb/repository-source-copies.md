@@ -2,7 +2,7 @@
 name: repository-source-copies
 description: skills and fallback copies retain rooted content authority and validate links only after relocation; a lead's own agents are copied without following any link
 subsystem: box
-sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
+sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/native_editable.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
 updated: 2026-12-23
 ---
 
@@ -43,7 +43,7 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-Approved personal roles, skills, rules, commands and Codex settings live beside a provider's mounted home. The owner record, generation and
+Approved personal roles, skills, rules, commands and provider settings live beside a provider's mounted home. The owner record, generation and
 account or editor scope select one approved snapshot. A writable launch copy produces a
 separate draft on exit. Presets include the approved files in a read-only directory with
 generated names winning. The `host_files` panel answers one group at a time. A personal file digest
@@ -91,6 +91,7 @@ an immediate child of a run folder or its filtered `files` folder.
 
 ## Changelog
 
+- 2026-12-23 — give Grok a writable private root with a nested sessions bind. Save only native settings and keep unexpected sign-ins for private recovery.
 - 2026-12-23 — keep Codex settings proposals in the provider home and selected bytes in host custody. See the MCP projection card.
 - 2026-12-23 — Added adapter-declared home rules and commands to the same review and recovery as roles. Keep new folder kinds in sync with runfiles.RescueDrafts and both provider fixture checks.
 

@@ -761,6 +761,15 @@ func (a grokAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []strin
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (grokAgent) NativeMCPFile() string { return "config.toml" }
 
+func (grokAgent) DefaultSettings(string) string { return "" }
+func (grokAgent) SettingsHistoryDir() string    { return "sessions" }
+func (grokAgent) ValidateSettings(path string, shared bool) error {
+	return mcp.ValidateGrokSettings(path, shared)
+}
+func (grokAgent) SettingsChanges(before, after []byte) ([]string, error) {
+	return tomlSettingsChanges(before, after)
+}
+
 // MCP: Grok reads [mcp_servers.*] TOML from ~/.grok/config.toml. Its HTTP servers accept headers
 // with ${VAR} expansion, so GenerateGrok translates shared bearer references and returns the names
 // whose values the box must capture. The user's other settings are preserved and never rewritten.
@@ -772,7 +781,14 @@ func (grokAgent) MCP(cfg *config.Config, _ string) (MCPConfig, error) {
 	if err != nil {
 		return MCPConfig{}, err
 	}
-	gx, requiredEnv, err := mcp.GenerateGrok(cfg.MCPFile, filepath.Join(dir, "config.toml"))
+	var gx string
+	var requiredEnv []string
+	file := filepath.Join(dir, "config.toml")
+	if body, selected := cfg.NativeSettings("grok"); selected {
+		gx, requiredEnv, err = mcp.GenerateGrokSnapshot(cfg.MCPFile, file, body)
+	} else {
+		gx, requiredEnv, err = mcp.GenerateGrok(cfg.MCPFile, file)
+	}
 	if err != nil {
 		return MCPConfig{}, err
 	}

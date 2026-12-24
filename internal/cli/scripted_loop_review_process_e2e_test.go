@@ -1909,7 +1909,7 @@ func assertLoopCorrectionMounts(t *testing.T, layout procharness.Layout, provide
 	t.Helper()
 	repo := processTracePath(layout.Root, layout.Repo)
 	profile := processNativeHome(t, layout, provider, account, layout.Repo)
-	profileTarget := "<container>/home/node/" + agents.HomeDir(provider)
+	profileTarget := processProfileTarget(provider)
 	foundProfile := false
 	for _, mount := range mounts {
 		if mount.Source == repo {
@@ -1977,7 +1977,7 @@ func assertLoopReviewMounts(t *testing.T, layout procharness.Layout, provider, a
 	t.Helper()
 	repo := processTracePath(layout.Root, layout.Repo)
 	profile := processNativeHome(t, layout, provider, account, layout.Repo)
-	profileTarget := "<container>/home/node/" + agents.HomeDir(provider)
+	profileTarget := processProfileTarget(provider)
 	foundRepo, foundProfile := false, false
 	for _, mount := range mounts {
 		switch {

@@ -260,6 +260,10 @@ type RunSpec struct {
 	// DesktopBrief is set by the desktop project agent with a live host publisher.
 	DesktopBrief bool `json:"-"`
 	briefSource  string
+	// editableHomes replaces the selected settings root with a private copy
+	// while keeping only the adapter's history folder persistent.
+	editableHomes map[string]editableHome
+
 	// hostFilesDir is this box's folder for host file proposals, mounted writable at HostFilesPath,
 	// and hostFilesGit the paths Git's settings on the host lead to, which the box's note lists.
 	hostFilesDir string
@@ -986,11 +990,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return -1, fmt.Errorf("choose the project's MCP servers: %w", err)
 		}
 	}
+	launchSettings := make(map[string]personalSnapshot)
 	if spec.Homes && !spec.Login {
 		for _, name := range credentialScope(cfg, spec) {
 			provider, _ := agents.Get(name)
 			if settings, ok := provider.(agents.ReviewedSettings); ok {
-				cfg, err = selectNativeSettings(cfg, spec, name, settings, len(mcpSnapshot) > 0)
+				cfg, launchSettings[name], err = selectNativeSettings(cfg, spec, name, settings, len(mcpSnapshot) > 0)
 				if err != nil {
 					return -1, fmt.Errorf("assemble MCP config for %s: %w", name, err)
 				}
@@ -2111,6 +2116,24 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			selected, err := selectedPersonalFolder(cfg, spec, name)
 			if err != nil {
 				return -1, err
+			}
+			client, _ := agents.Get(name)
+			if adapter, ok := client.(agents.EditableSettings); ok {
+				dir, err := composedCopyDir(spec.Repo, artifacts.parent, runfiles.DraftPrefix("settings", name), privateRoots...)
+				if err != nil {
+					return -1, err
+				}
+				tmpDirs = append(tmpDirs, dir)
+				settings := selected.settings()
+				before := launchSettings[name]
+				if err := settings.prepareEditable(&spec, adapter, dir, before); err != nil {
+					return -1, err
+				}
+				if filtered != nil {
+					filtered.authoritySpec.editableHomes = spec.editableHomes
+				}
+				pendingPersonal[dir] = true
+				personalSaves = append(personalSaves, func() error { return settings.finishEditable(spec.native, before, dir, mcpPresent, &retainArtifacts) })
 			}
 			for _, folder := range selected.folders() {
 				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), folder.sub)

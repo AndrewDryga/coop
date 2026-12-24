@@ -111,8 +111,7 @@ func (h personalFolder) folders() []personalFolder {
 	return all
 }
 
-// A settings file already has a read-only generated mount. Its original is
-// a proposal only, never a directory to overlay on the history home.
+// Settings use a single-file snapshot, separate from history and broker state.
 func (h personalFolder) settings() personalFolder {
 	h.kind, h.sub = "settings", "home"
 	return h
@@ -203,6 +202,19 @@ func readPersonalFile(dir *os.File, name string, limit int) (personalFile, error
 // groups of definitions, so keep their relative names in the private copy.
 func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFile, error) {
 	out := map[string]personalFile{}
+	if h.kind == "settings" {
+		provider, _ := agents.Get(h.owner.Provider)
+		path := provider.(agents.ReviewedSettings).NativeMCPFile()
+		data, err := readPersonalFile(root, path, 4<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[path] = data
+		return out, nil
+	}
 	bundled := ""
 	if h.kind == "skills" {
 		provider, _ := agents.Get(h.owner.Provider)
@@ -369,7 +381,16 @@ func (h personalFolder) save(ctx context.Context, before personalSnapshot, dir s
 		return err
 	}
 	return h.update(ctx, func(root *accountAuthorityRoot, _ personalSnapshot) error {
-		return writeAccountPrivate(root, h.draftPrefix()+randid.Hex(8)+".json", body)
+		id := h.draftPrefix() + randid.Hex(8) + ".json"
+		if h.kind == "settings" {
+			// The exact file a person reads stays outside every mounted home.
+			for _, file := range draft.Files {
+				if err := writeAccountPrivate(root, id+".raw", file.Data); err != nil {
+					return err
+				}
+			}
+		}
+		return writeAccountPrivate(root, id, body)
 	})
 }
 
@@ -476,11 +497,29 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 			if present {
 				provider, _ := agents.Get(h.owner.Provider)
 				a := provider.(agents.ReviewedSettings)
+				location := filepath.Join(h.dir, change.Path)
+				if source.id != "" {
+					if path != a.NativeMCPFile() {
+						return r, ErrHostFilesChanged
+					}
+					location = filepath.Join(h.dir, source.id+".raw")
+					dir, err := safefile.OpenRoot(h.dir)
+					if err != nil {
+						return r, err
+					}
+					raw, err := safefile.ReadRegular(dir, source.id+".raw", 4<<20)
+					dir.Close()
+					if err != nil || !bytes.Equal(raw, data.Data) {
+						change.Refused = "The private review copy changed. Dismiss this draft and save the settings again."
+						r.Changes = append(r.Changes, change)
+						continue
+					}
+				}
 				notes, err := a.SettingsChanges(old.Data, data.Data)
 				if err != nil {
 					change.Refused = "The settings file could not be parsed. Fix the file and review it again."
 				} else {
-					notes = append(notes, "Review the whole file on this computer before applying. It may contain credentials.", filepath.Join(h.dir, change.Path), "SHA-256 "+change.CandidateSHA256)
+					notes = append(notes, "Review the whole file on this computer before applying. It may contain credentials.", location, "SHA-256 "+change.CandidateSHA256)
 					for _, note := range notes {
 						change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: note})
 					}
@@ -678,11 +717,20 @@ func (h personalFolder) retireDraft(dir, id string) error {
 	if !accountNameValid(id) || !strings.HasPrefix(id, h.draftPrefix()) {
 		return errors.New("invalid personal draft name")
 	}
-	err := os.Rename(filepath.Join(dir, id), filepath.Join(dir, "kept-"+id))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	archive := func(name string) error {
+		err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, "kept-"+name))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
-	return err
+	if err := archive(id); err != nil {
+		return err
+	}
+	if h.kind == "settings" {
+		return archive(id + ".raw")
+	}
+	return nil
 }
 
 // Independent drafts can together exceed the listing limit or put a file
@@ -707,26 +755,26 @@ func (h personalFolder) validatePersonalFiles(parent string, files map[string]pe
 
 func personalNames(files map[string]personalFile) []string { return slices.Sorted(maps.Keys(files)) }
 
-func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provider agents.ReviewedSettings, shared bool) (*config.Config, error) {
+func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provider agents.ReviewedSettings, shared bool) (*config.Config, personalSnapshot, error) {
 	h, err := selectedPersonalFolder(cfg, spec, name)
 	if err != nil {
-		return nil, err
+		return nil, personalSnapshot{}, err
 	}
 	snapshot, err := h.settings().read()
 	if err != nil {
-		return nil, err
+		return nil, personalSnapshot{}, err
 	}
 	path := provider.NativeMCPFile()
 	// Preserve the adapter's diagnostics on upgrade. Once the owner has
 	// decided, a broken proposal cannot take the previous settings offline.
 	if len(snapshot.Seen) == 0 && len(snapshot.Files) == 0 {
 		if err := provider.ValidateSettings(filepath.Join(h.dir, "home", path), shared); err != nil {
-			return nil, err
+			return nil, personalSnapshot{}, err
 		}
 	} else if err := checkNativeFileTarget(cfg, name, path, "settings"); err != nil {
-		return nil, err
+		return nil, personalSnapshot{}, err
 	}
-	return cfg.WithNativeSettings(name, string(snapshot.Files[path].Data)), nil
+	return cfg.WithNativeSettings(name, string(snapshot.Files[path].Data)), snapshot, nil
 }
 
 func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (personalFolder, error) {
@@ -793,7 +841,10 @@ func seedPersonalFiles(dir string, files map[string]personalFile) error {
 // The run removes individual temporary directories and then their parent.
 // Neither cleanup may remove the only copy of an unsaved edit.
 func (h personalFolder) finish(before personalSnapshot, dir string, retain *bool) error {
-	err := h.save(context.Background(), before, dir)
+	return h.cleanupPersonal(dir, retain, h.save(context.Background(), before, dir))
+}
+
+func (h personalFolder) cleanupPersonal(dir string, retain *bool, err error) error {
 	if err == nil {
 		return os.RemoveAll(dir)
 	}

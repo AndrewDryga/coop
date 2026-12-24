@@ -382,7 +382,19 @@ func processNativeHome(t *testing.T, layout procharness.Layout, provider, accoun
 	if err != nil {
 		t.Fatal(err)
 	}
-	return processTracePath(layout.Root, home)
+	return processTracePath(layout.Root, filepath.Join(home, processPersistentDir(provider)))
+}
+
+func processPersistentDir(provider string) string {
+	a, _ := agents.Get(provider)
+	if editable, ok := a.(agents.EditableSettings); ok {
+		return editable.SettingsHistoryDir()
+	}
+	return ""
+}
+
+func processProfileTarget(provider string) string {
+	return filepath.Join("<container>/home/node", agents.HomeDir(provider), processPersistentDir(provider))
 }
 
 func assertProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, mounts []processMount) {
@@ -393,7 +405,7 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 	t.Helper()
 	profileSource := processNativeHome(t, layout, provider, account, repo)
 	repoSource := processTracePath(layout.Root, repo)
-	profileTarget := "<container>/home/node/" + agents.HomeDir(provider)
+	profileTarget := processProfileTarget(provider)
 	foundProfile, foundRepo := false, false
 	for _, mount := range mounts {
 		if mount.Named {
@@ -463,6 +475,9 @@ func recordedClientInputs(m processMount, provider string) bool {
 	}
 	base := filepath.Base(m.Source)
 	prefix := "<container>/home/node/" + agents.HomeDir(provider) + "/"
+	if _, ok := adapter.(agents.EditableSettings); ok && m.Target+"/" == prefix {
+		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
+	}
 	if snapshotter, ok := adapter.(agents.ShellSnapshotter); ok && m.Target == prefix+snapshotter.ShellSnapshotDir() {
 		return strings.HasPrefix(base, "coop-shell-"+provider+"-")
 	}

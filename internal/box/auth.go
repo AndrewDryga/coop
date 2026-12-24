@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -94,7 +95,12 @@ func mountedWritables(cfg *config.Config, spec RunSpec) []mountedWritable {
 	for _, name := range scope {
 		home, err := cfg.NativeHome(name)
 		if err == nil {
-			out = append(out, mountedWritable{Host: home, Box: cfg.HomeInBox + "/" + agents.HomeDir(name), Kind: name + " repository native home"})
+			target := cfg.HomeInBox + "/" + agents.HomeDir(name)
+			if draft, ok := spec.editableHomes[name]; ok {
+				out = append(out, mountedWritable{Host: draft.dir, Box: target, Kind: name + " private settings"}, mountedWritable{Host: filepath.Join(home, draft.history), Box: filepath.Join(target, draft.history), Kind: name + " conversation history"})
+				continue
+			}
+			out = append(out, mountedWritable{Host: home, Box: target, Kind: name + " repository native home"})
 		}
 	}
 	return out

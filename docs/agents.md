@@ -59,9 +59,9 @@ a finished turn can be reopened after the box stops or the editor restarts. A se
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.
 
-### Personal Codex settings
+### Personal Codex and Grok settings
 
-To change your personal Codex settings, edit `config.toml` in the provider folder on
+To change your personal Codex or Grok settings, edit `config.toml` in the provider folder on
 this computer and run `coop approve` in the project. The desktop app offers the same
 review. Settings can start commands or MCP servers. Check the file at the path shown
 before applying it. The preview lists the kinds of changes and the file's SHA-256.
@@ -72,6 +72,12 @@ and the project's approved MCP configuration. On upgrade, review existing custom
 settings once. Declining keeps the original on disk. Changing the file during review
 requires a new answer. Native accounts have separate settings. Editor sessions keep
 their settings when you switch accounts.
+
+Grok can also save its settings in a box when there are no shared or project MCP
+servers or task tools. The box uses its own copy. Once it stops, run `coop approve`
+to keep the changes for future sessions. You can resume the conversation immediately.
+When co:op supplies MCP servers, the merged file stays read-only. To change accounts,
+use `coop login grok`.
 
 ### Personal roles and skills
 

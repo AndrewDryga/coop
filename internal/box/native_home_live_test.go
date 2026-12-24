@@ -23,6 +23,7 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 	}
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	liveServiceState(t)
+	t.Run("Grok", checkGrokSettings)
 	for _, acp := range []bool{false, true} {
 		t.Run(fmt.Sprintf("acp=%t", acp), func(t *testing.T) {
 			repo, git := gitrepo.New(t)
@@ -225,4 +226,34 @@ test "$(cat session-marker)" = saved`)
 	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("settled group offered again: %+v %v", review, err)
 	}
+}
+
+// Native Grok replaces its settings atomically. Resume uses only the bound history.
+func checkGrokSettings(t *testing.T) {
+	image := filesystemClientImage()
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "editable settings")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	run := func(script string) {
+		t.Helper()
+		var out bytes.Buffer
+		spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Agent: "grok", Homes: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", "cd /home/node/.grok\n" + script}}
+		if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); code != 0 || err != nil {
+			t.Fatalf("Grok launch exit %d: %v\n%s", code, err, out.String())
+		}
+	}
+	run(`echo saved > sessions/fixture
+ echo 'model = "personal"' > next
+ mv next config.toml`)
+	run(`test "$(cat sessions/fixture)" = saved
+ test ! -e config.toml`)
+	review, err := ReviewApprovalFiles(cfg, repo)
+	if err != nil || review.PersonalKind() != "settings" || len(review.Applicable()) != 1 {
+		t.Fatalf("missing settings: %+v %v", review, err)
+	}
+	if _, err := review.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	run(`test "$(cat sessions/fixture)" = saved
+ grep -q personal config.toml`)
 }

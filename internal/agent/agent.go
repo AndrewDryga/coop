@@ -124,14 +124,20 @@ type NativeMCPFiler interface {
 	NativeMCPFile() string
 }
 
-// ReviewedSettings is a provider whose primary settings file is always
-// rendered into a read-only mount. The writable history home can hold an
-// older copy or a new proposal. Only reviewed bytes feed the renderer.
+// ReviewedSettings selects the primary settings before resolving MCP names.
+// Only reviewed bytes feed the renderer or a launch's editable copy.
 type ReviewedSettings interface {
 	NativeMCPFiler
 	DefaultSettings(workdir string) string
 	ValidateSettings(path string, shared bool) error
 	SettingsChanges(before, after []byte) ([]string, error)
+}
+
+// EditableSettings uses a private home when the client saves settings by
+// replacing the file. Only the named conversation folder is shared.
+type EditableSettings interface {
+	ReviewedSettings
+	SettingsHistoryDir() string
 }
 
 // PersonalInputs declares additional folders of user-authored definitions

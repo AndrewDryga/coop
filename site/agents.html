@@ -110,7 +110,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#where-agent-settings-live">Where agent settings live</a></li>
-<li class="reference-subsection"><a href="#personal-codex-settings">Personal Codex settings</a></li>
+<li class="reference-subsection"><a href="#personal-codex-and-grok-settings">Personal Codex and Grok settings</a></li>
 <li class="reference-subsection"><a href="#personal-roles-and-skills">Personal roles and skills</a></li>
 <li class="reference-subsection"><a href="#resume-a-session">Resume a session</a></li>
 <li><a href="#what-each-run-can-see">What each run can see</a></li>
@@ -272,8 +272,8 @@ the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 a finished turn can be reopened after the box stops or the editor restarts. A session that was
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.</p>
-<h3 id="personal-codex-settings">Personal Codex settings</h3>
-<p>To change your personal Codex settings, edit <code>config.toml</code> in the provider folder on
+<h3 id="personal-codex-and-grok-settings">Personal Codex and Grok settings</h3>
+<p>To change your personal Codex or Grok settings, edit <code>config.toml</code> in the provider folder on
 this computer and run <code>coop approve</code> in the project. The desktop app offers the same
 review. Settings can start commands or MCP servers. Check the file at the path shown
 before applying it. The preview lists the kinds of changes and the file&#39;s SHA-256.
@@ -283,6 +283,11 @@ and the project&#39;s approved MCP configuration. On upgrade, review existing cu
 settings once. Declining keeps the original on disk. Changing the file during review
 requires a new answer. Native accounts have separate settings. Editor sessions keep
 their settings when you switch accounts.</p>
+<p>Grok can also save its settings in a box when there are no shared or project MCP
+servers or task tools. The box uses its own copy. Once it stops, run <code>coop approve</code>
+to keep the changes for future sessions. You can resume the conversation immediately.
+When co:op supplies MCP servers, the merged file stays read-only. To change accounts,
+use <code>coop login grok</code>.</p>
 <h3 id="personal-roles-and-skills">Personal roles and skills</h3>
 <p>Use <code>coop approve</code> in the project to review changes to personal roles and skills
 that an agent loads from its home. The same review covers Codex and Claude rules

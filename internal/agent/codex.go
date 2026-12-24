@@ -1284,6 +1284,10 @@ func (codexAgent) ValidateSettings(path string, shared bool) error {
 // SettingsChanges describes changes without echoing private values, arbitrary
 // key names, comments or command lines into an approval document.
 func (codexAgent) SettingsChanges(before, after []byte) ([]string, error) {
+	return tomlSettingsChanges(before, after)
+}
+
+func tomlSettingsChanges(before, after []byte) ([]string, error) {
 	var old, next map[string]any
 	if err := toml.Unmarshal(before, &old); err != nil {
 		return nil, err

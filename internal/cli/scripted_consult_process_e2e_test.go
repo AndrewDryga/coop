@@ -1112,7 +1112,7 @@ func assertConsultMounts(t *testing.T, suite *directProcessSuite, run *processTr
 		default:
 			for _, provider := range []string{lead, peer} {
 				wantSource := processNativeHome(t, suite.layout, provider, "personal", suite.layout.Repo)
-				if m.Source == wantSource && m.Target == "<container>/home/node/"+agents.HomeDir(provider) && !m.ReadOnly {
+				if m.Source == wantSource && m.Target == processProfileTarget(provider) && !m.ReadOnly {
 					credentials[provider] = true
 				}
 			}
