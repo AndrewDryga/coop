@@ -530,6 +530,8 @@ pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s
 
 ## Changelog
 
+- 2026-12-24. The local filtered HTTP/2 fixture checks each request against the secret connection’s own host and preserves subsequent approved requests.
+
 - 2026-12-24. Check the limits on the created controller, guard and agent before each starts.
 - 2026-12-15 — inspect gateway volumes through the bound Docker socket during setup and cleanup.
 - 2026-12-14 — the daily pass removes recordless gateway helpers of a provably dead supervisor (task

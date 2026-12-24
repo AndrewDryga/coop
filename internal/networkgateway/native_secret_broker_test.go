@@ -959,6 +959,41 @@ func TestNativeRunConfigSeparatesDownloadHostsFromSignInHosts(t *testing.T) {
 	}
 }
 
+func TestFilteredBrokerChecksEachHTTP2Authority(t *testing.T) {
+	var upstream atomic.Int32
+	client := filteredBrokerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		upstream.Add(1)
+		if r.ProtoMajor != 2 || r.Host != "api.github.test" || r.Header.Get("Authorization") != "Bearer "+testSecretValue {
+			t.Error("unexpected upstream protocol, host or authorization")
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	client.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	client.Timeout = 10 * time.Second
+	// Both hosts have a grant. A grant on the other host does not
+	// change the authority of an existing connection.
+	for _, tc := range []struct {
+		host   string
+		status int
+		calls  int32
+	}{
+		{"api.github.test", http.StatusOK, 1},
+		{"assets.github.test", http.StatusMisdirectedRequest, 1},
+		{"api.github.test", http.StatusOK, 2},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.github.test/repos/o/r", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = tc.host
+		req.Header.Set("Authorization", "Bearer "+testSecretDecoy)
+		r, _ := nativeResponse(t, client, req)
+		if r.ProtoMajor != 2 || r.StatusCode != tc.status || upstream.Load() != tc.calls {
+			t.Fatalf("%s got %s status %d after %d upstream calls", tc.host, r.Proto, r.StatusCode, upstream.Load())
+		}
+	}
+}
+
 // Follow redirects in the client so each hop passes through the run's
 // actual broker. Check both the delivered download and which paths the
 // upstream saw. The denied destination must never receive a request.
