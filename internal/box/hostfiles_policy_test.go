@@ -254,7 +254,7 @@ func TestFilesystemSnapshotProtectsClaudeFilesUnderTheDisksSpelling(t *testing.T
 	putHostFile(t, repo, ".Claude/Hooks/gate.sh", "true\n", 0755)
 	putHostFile(t, repo, "Tools/Check.SH", "true\n", 0755)
 	putHostFile(t, repo, ".MCP.json", "{}\n", 0644)
-	_, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{Fold: true, Normalize: true})
+	snapshot, entries, reserved := snapshotFlags(t, repo, fsfilter.Profile{Fold: true, Normalize: true})
 	if entries[".Claude/Settings.json"] != fsfilter.ReadOnly || entries[".Claude/Hooks"] != fsfilter.Frozen || entries[".Claude/Hooks/gate.sh"] != fsfilter.Frozen ||
 		entries["Tools/Check.SH"] != fsfilter.ReadOnly || entries[".MCP.json"] != fsfilter.ReadOnly {
 		t.Errorf("entries = %v", entries)
@@ -263,6 +263,12 @@ func TestFilesystemSnapshotProtectsClaudeFilesUnderTheDisksSpelling(t *testing.T
 		reserved[".claude"] != 0 || reserved[".claude/settings.json"] != 0 || reserved["tools/check.sh"] != 0 || reserved[".mcp.json"] != 0 {
 		t.Errorf("reserved = %v", reserved)
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	box, err := prepareHostFiles(t.Context(), repo, snapshot, "claude", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box.close()
 }
 
 // A protected name that is a link: the box cannot point the link elsewhere, and what it leads to

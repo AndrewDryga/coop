@@ -576,9 +576,12 @@ Files not applied.
   kept  /Users/you/.local/state/coop/host-files/5f0c.../kept/9bd0430a27d4f3e9-20261222T101502/files
 ```
 
-A `names` row lists a script that the proposed settings or `.mcp.json` run and that the running
-boxes can still write. Read that script before you say yes; boxes started after the yes cannot
-write it. A `not read` row is a command in the proposed file that co:op could not read to the end.
+A `names` row identifies a script that was writable when the box started. For local programs
+named directly by Claude, Codex or MCP settings, co:op checks the contents, permissions and
+link destinations again when you approve. A changed program needs a fresh review. If a box or
+service can still edit it, the setting and any related proposals stay pending. You can apply
+unrelated files now and run `coop approve` again after that work finishes. A `not read` row
+identifies a command co:op could not fully resolve. Review that command yourself.
 
 In a terminal each long line of a change is cut at the terminal's width, and every piece starts
 with the line's own `+` or `-`. A character a line cannot show as it is, in a file already in the
@@ -596,9 +599,6 @@ checkout, is printed as its code, such as `\u202E`.
   `bun run` or `uv run`. The tool comes from a package fetched on the spot or from a folder in the
   project that the box can write, such as `node_modules/.bin`, so co:op cannot name the file. The
   launch prints the command only when it may run a file of the project.
-- A box that was already running when you applied a change. It keeps the rules it started with
-  until it restarts, so it can still write a script the applied settings name for the first time.
-  The review's `names` row says which script.
 - A command co:op cannot read to the end, a program on `PATH` and a path outside the project. A
   settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
   files are protected all the same.

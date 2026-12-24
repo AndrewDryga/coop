@@ -220,7 +220,7 @@ func TestHostFileProposalsAreJudgedAgainstTheSeededVersion(t *testing.T) {
 	want := []string{
 		"modify .claude/hooks/big.sh refused", "modify .claude/hooks/binary.sh refused", "delete .claude/hooks/commit-gate.sh",
 		"create .claude/hooks/long-line.sh refused", "create .claude/hooks/many-lines.sh refused", "create .claude/hooks/new.sh",
-		"modify .claude/settings.json", "create .claude/settings.local.json refused", "create .mcp.json", "mode tools/check.sh", "create tools/sign.pem refused",
+		"modify .claude/settings.json conflict", "create .claude/settings.local.json refused", "create .mcp.json", "mode tools/check.sh conflict", "create tools/sign.pem refused",
 	}
 	// Unseeded files are creations whatever is wrong with them.
 	want[0], want[1] = "create .claude/hooks/big.sh refused", "create .claude/hooks/binary.sh refused"
@@ -281,7 +281,7 @@ func TestHostFileProposalsAreJudgedAgainstTheSeededVersion(t *testing.T) {
 	}
 	box.close()
 	for i := range want {
-		want[i] += " ended"
+		want[i] = strings.TrimSuffix(want[i], " conflict") + " ended"
 	}
 	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Equal(got, want) {
 		t.Fatalf("the proposals left with the box: %q", got)
@@ -969,25 +969,29 @@ func TestHostFilesProposedMCPListNamesWhatItRuns(t *testing.T) {
 	box := start()
 	putHostFile(t, box.Source(), ".mcp.json", `{"mcpServers": {"docs": {"command": "node", "args": ["tools/mcp.js"]}, "gate": {"command": "bash", "args": ["tools/check.sh"]}, "pkg": {"command": "npx", "args": ["some-mcp"]}, "watch": {"command": "npx", "args": ["nodemon", "server.js"]}, "lint": {"command": "bun", "args": ["run", "lint"]}, "idx": {"command": "bun", "args": ["run", "index"]}}}`+"\n", 0644)
 	review := hostFileReview(t, repo)
-	if got := hostFileOperations(review); !slices.Equal(got, []string{"create .mcp.json"}) {
+	if got := hostFileOperations(review); !slices.Equal(got, []string{"create .mcp.json conflict"}) {
 		t.Fatalf("changes = %q", got)
 	}
 	// tools/check.sh is named by the settings at the launch, so the box already cannot write it.
 	if c := review.Changes[0]; !slices.Equal(c.Names, []string{"tools/mcp.js"}) || !slices.Equal(c.Unread, []string{"bun run index", "npx nodemon server.js"}) {
 		t.Fatalf("names %q, unread %q", c.Names, c.Unread)
 	}
-	if _, err := review.Publish(t.Context()); err != nil {
-		t.Fatal(err)
+	if result, err := review.Publish(t.Context()); err != nil || len(result.Published) != 0 || !review.Waiting() {
+		t.Fatalf("activated while editable: %+v %v", result, err)
 	}
-	// The script the applied list names can be proposed by the running box from now on, and the
-	// next box starts with it read-only.
-	putHostFile(t, box.Source(), "tools/mcp.js", "// changed\n", 0644)
-	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Equal(got, []string{"create tools/mcp.js conflict"}) {
-		t.Fatalf("a script the list names is not a proposal: %q", got)
+	box.close()
+	review = hostFileReview(t, repo)
+	if result, err := review.Publish(t.Context()); err != nil || len(result.Published) != 1 {
+		t.Fatalf("review after close: %+v %v", result, err)
 	}
 	next := start()
 	manifest, err := readHostFilesManifest(repo, next.home, next.id)
 	if err != nil || !slices.Contains(manifest.Protected, "tools/mcp.js") {
 		t.Fatalf("protected at the next launch: %q, %v", manifest.Protected, err)
 	}
+	putHostFile(t, next.Source(), "tools/mcp.js", "// changed\n", 0644)
+	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Equal(got, []string{"modify tools/mcp.js"}) {
+		t.Fatalf("named script is not reviewable: %q", got)
+	}
+
 }

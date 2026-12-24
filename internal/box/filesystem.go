@@ -31,15 +31,17 @@ var errFilesystemCustodyPending = errors.New("filesystem cleanup requires reconc
 var errFilesystemRecordNoController = errors.New("filesystem custody record names a helper image but no controller, which this build does not read; it is left as it is")
 
 type filesystemRecord struct {
-	Controller                            *filesystemControllerRecord `json:",omitempty"`
-	Version                               int                         `json:"version"`
-	Parent, Endpoint, DaemonID, Image     string
-	Helper                                runtime.DockerRef
-	Consumers                             []runtime.DockerRef
-	Ready                                 *fsfilter.Ready
-	Pending                               string
-	Supervisor, Workspace                 string
-	Services                              bool
+	Controller                        *filesystemControllerRecord `json:",omitempty"`
+	Version                           int                         `json:"version"`
+	Parent, Endpoint, DaemonID, Image string
+	Helper                            runtime.DockerRef
+	Consumers                         []runtime.DockerRef
+	Ready                             *fsfilter.Ready
+	Pending                           string
+	Supervisor, Workspace             string
+	Services                          bool
+	// Only set for services whose resolved mounts cannot write the checkout.
+	ReadOnlyService                       bool `json:",omitempty"`
 	Project, Service, WorkingDir          string
 	HealthTest                            []string
 	ServiceConfigDigest, ProtectionDigest string
@@ -163,7 +165,7 @@ func prepareBoundFilesystemAdmission(ctx context.Context, roots []string, grants
 	}
 	transferred := false
 	defer a.cleanupUntransferred(&result, &transferred)
-	if err := a.persist(); err != nil {
+	if err := a.registerWriter(ctx); err != nil {
 		return nil, err
 	}
 	if err := a.record.validate(); err != nil {

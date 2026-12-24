@@ -512,10 +512,14 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 // separate transactions. The displayed group has its own answer and digest.
 func ReviewApprovalFiles(cfg *config.Config, repo string) (HostFilesReview, error) {
 	normal, err := ReviewHostFiles(repo)
-	if err != nil || normal.Pending() || cfg == nil || cfg.ConfigDir == "" {
+	if err != nil || cfg == nil || cfg.ConfigDir == "" || normal.Pending() && (!normal.Waiting() || len(normal.Applicable()) > 0) {
 		return normal, err
 	}
-	return reviewPersonalFiles(cfg, normal.Repo)
+	personal, err := reviewPersonalFiles(cfg, normal.Repo)
+	if err == nil && !personal.Pending() {
+		return normal, nil
+	}
+	return personal, err
 }
 
 // PendingApprovalFilePaths also covers personal file reviews when no checkout

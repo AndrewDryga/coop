@@ -111,9 +111,11 @@ type hostFilesManifest struct {
 	// Files are the seeded copies. Protected adds the paths outside .claude that were protected at
 	// the launch, such as a script a hook names. Hidden are the protected paths the box may not
 	// read: it gets no copy, and a change it proposes for one is refused.
-	Files     []hostFileBase `json:"files"`
-	Protected []string       `json:"protected,omitempty"`
-	Hidden    []string       `json:"hidden,omitempty"`
+	Files     []hostFileBase   `json:"files"`
+	Profile   fsfilter.Profile `json:"profile"`
+	Guarded   []string         `json:"guarded,omitempty"`
+	Protected []string         `json:"protected,omitempty"`
+	Hidden    []string         `json:"hidden,omitempty"`
 	// Git are the paths Git's settings on the host led to at the launch: a settings file an include
 	// names, an attributes file, the folder a linked .git/hooks leads to, for which the box may
 	// also propose a new file.
@@ -190,7 +192,7 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 			return err
 		}
 		defer root.Close()
-		manifest := hostFilesManifest{Version: hostFilesVersion, Project: repo, Box: box.id, Agent: agent, Task: task, Started: time.Now().UTC().Truncate(time.Second), Files: []hostFileBase{}, Git: snapshot.gitPaths}
+		manifest := hostFilesManifest{Profile: snapshot.policy.Profile, Version: hostFilesVersion, Project: repo, Box: box.id, Agent: agent, Task: task, Started: time.Now().UTC().Truncate(time.Second), Files: []hostFileBase{}, Git: snapshot.gitPaths}
 		if manifest.RootIno, err = projectIdentity(repo); err != nil {
 			return err
 		}
@@ -203,7 +205,15 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 			return err
 		}
 		defer filesRoot.Close()
+		for _, entry := range snapshot.policy.Reserved {
+			if entry.Flags&fsfilter.ReadOnly != 0 {
+				manifest.Guarded = append(manifest.Guarded, entry.Path)
+			}
+		}
 		for _, rel := range snapshot.claudePaths {
+			if snapshot.objects[rel].mode&os.ModeSymlink != 0 {
+				manifest.Guarded = append(manifest.Guarded, rel)
+			}
 			if !snapshot.objects[rel].mode.IsRegular() {
 				continue
 			}
@@ -224,6 +234,20 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 				return err
 			}
 			manifest.Files = append(manifest.Files, base)
+		}
+		// A proposal can be accepted between the launch census and
+		// registration. Never admit a writer with stale helper rules.
+		protected := protectedHelpers(snapshot.policy)
+		tree := hostFileTree{root: repo}
+		for _, target := range currentHookTargets(repo, root) {
+			at := tree.resolve(target)
+			if !at.ok || len(at.missing) == 0 && tree.mode(at.final).IsDir() {
+				continue
+			}
+			name := path.Join(append([]string{at.final}, at.missing...)...)
+			if !protected.coversName(name) || slices.ContainsFunc(at.links, func(link string) bool { return !protected.coversName(link) }) {
+				return errors.New("project startup files changed during admission, retry the launch")
+			}
 		}
 		return writeHostFilesManifest(dir, manifest)
 	})
@@ -450,7 +474,10 @@ type HostFileDiffRow struct {
 
 // HostFileChange is one file a box proposes to change on the host.
 type HostFileChange struct {
-	Path string
+	helpers    []hostHelper
+	heldReason bool
+	held       bool
+	Path       string
 	// Operation is create, modify, delete or mode (the bytes are the same and the permissions differ).
 	Operation string
 	// Trigger says what runs the file on the host, and when.
@@ -483,7 +510,11 @@ func (c HostFileChange) Applicable() bool { return c.Refused == "" && c.Conflict
 // co:op refuses a change follows from the two versions, which the key holds, so the reason is left
 // out and the list of waiting paths needs no diff to know an answered change.
 func (c HostFileChange) key() string {
-	body, _ := json.Marshal([]any{c.Box, c.Path, c.Operation, c.BaseSHA256, c.CandidateSHA256, uint32(c.BaseMode), uint32(c.Mode), c.Conflict})
+	conflict := c.Conflict
+	if c.held && c.heldReason {
+		conflict = ""
+	}
+	body, _ := json.Marshal([]any{c.Box, c.Path, c.Operation, c.BaseSHA256, c.CandidateSHA256, uint32(c.BaseMode), uint32(c.Mode), conflict})
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
@@ -560,6 +591,7 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 	}
 	defer root.Close()
 	dismissed := readDismissedHostFiles(home)
+	var active []hostFilesManifest
 	for _, id := range hostFileBoxIDs(home) {
 		scan, err := scanHostFileBox(root, home, id, detail)
 		if errors.Is(err, errHostFilesNotThisProject) || errors.Is(err, os.ErrNotExist) {
@@ -567,6 +599,9 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 		}
 		if err != nil {
 			return review, err
+		}
+		if scan.running {
+			active = append(active, scan.manifest)
 		}
 		for _, change := range scan.changes {
 			if !slices.Contains(dismissed, change.key()) {
@@ -583,6 +618,8 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 		}
 	}
 	markCompetingHostFiles(review.Changes)
+	holdWritableHelpers(repo, home, review.Changes, active)
+	orderHostHelpers(review.Changes)
 	review.Changes = slices.DeleteFunc(review.Changes, func(change HostFileChange) bool { return slices.Contains(dismissed, change.key()) })
 	slices.SortStableFunc(review.Changes, func(a, b HostFileChange) int {
 		return strings.Compare(a.Path, b.Path)
@@ -825,11 +862,14 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 			default:
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
 				unnamed(&c)
-				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail == hostFilesShown && c.Applicable() {
-					c.Unread, c.Names = commands.Notes(func(rel string) bool {
-						var info unix.Stat_t
-						return unix.Fstatat(int(root.Fd()), filepath.FromSlash(rel), &info, unix.AT_SYMLINK_NOFOLLOW) == nil && info.Mode&unix.S_IFMT != unix.S_IFDIR
-					}), unprotectedTargets(repo, commands.Targets, manifest)
+				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail >= hostFilesJudged && c.Applicable() {
+					c.readHelpers(root, commands, manifest)
+					if detail == hostFilesShown {
+						c.Unread, c.Names = commands.Notes(func(rel string) bool {
+							var info unix.Stat_t
+							return unix.Fstatat(int(root.Fd()), filepath.FromSlash(rel), &info, unix.AT_SYMLINK_NOFOLLOW) == nil && info.Mode&unix.S_IFMT != unix.S_IFDIR
+						}), unprotectedTargets(repo, commands.Targets, manifest)
+					}
 				}
 			}
 			scan.changes = append(scan.changes, c)
@@ -1053,7 +1093,7 @@ func (r HostFilesReview) Digest() string {
 	}
 	keys := []string{}
 	for _, change := range r.Applicable() {
-		keys = append(keys, change.key())
+		keys = append(keys, change.approvalKey())
 	}
 	body, _ := json.Marshal(struct {
 		Repo    string   `json:"repo"`
@@ -1061,6 +1101,12 @@ func (r HostFilesReview) Digest() string {
 	}{r.Repo, keys})
 	sum := sha256.Sum256(append([]byte("coop-host-files-v2\x00"), body...))
 	return hex.EncodeToString(sum[:])
+}
+
+// Waiting reports whether the host must keep a dependent change for a
+// future review, even when an unrelated proposal is answered now.
+func (r HostFilesReview) Waiting() bool {
+	return slices.ContainsFunc(r.Changes, func(c HostFileChange) bool { return c.held })
 }
 
 // Pending is whether a person has changes to look at.
@@ -1345,12 +1391,13 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 		// All of the files or none: a file that fails to go in as reviewed takes the ones written
 		// before it back to the version they had.
 		var written []int
-		for i, change := range changes {
+		for _, i := range orderHostHelpers(changes) {
+			change := changes[i]
 			// Two boxes that proposed the same version of a file are one write.
 			if done[i] || slices.ContainsFunc(written, func(k int) bool { return sameHostFile(changes[k].Path, change.Path) }) {
 				continue
 			}
-			if err := writeHostFile(root, staging, change, staged[i]); err != nil {
+			if err := writeHostFile(root, staging, change, staged[i], changes); err != nil {
 				// The failed write may have changed its own file: one that got a second name
 				// after the rename was removed.
 				if now := readHostFile(root, change.Path); now.exists != previous[i].exists || now.sha256 != previous[i].sha256 || now.mode != previous[i].mode {
@@ -1386,6 +1433,7 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 		for _, k := range written {
 			result.Published = append(result.Published, changes[k].Path)
 		}
+		slices.Sort(result.Published)
 		// The files are in place. What follows is co:op's own record of it; should it stop, the
 		// next review finds each file already holding its proposal and only records it.
 		for _, change := range changes {
@@ -1397,7 +1445,7 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 			}
 		}
 		// What cannot be applied was shown with this review and is not shown again as it is.
-		if err := dismissHostFiles(home, slices.DeleteFunc(r.shown(current), HostFileChange.Applicable)); err != nil {
+		if err := dismissHostFiles(home, slices.DeleteFunc(r.shown(current), func(c HostFileChange) bool { return c.Applicable() || c.held })); err != nil {
 			return err
 		}
 		result.Kept = keepEndedHostFiles(r.Repo, home)
@@ -1480,7 +1528,7 @@ func (s *hostFileStaging) close() {
 }
 
 // writeHostFile applies one change below root without following a link in any part of the path.
-func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte) error {
+func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte, group []HostFileChange) error {
 	switch change.Operation {
 	case "delete":
 		dir, name, err := openParentAt(root, change.Path, false)
@@ -1490,6 +1538,9 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		defer dir.Close()
 		return unix.Unlinkat(int(dir.Fd()), name, 0)
 	case "mode":
+		if err := change.checkHelpers(root, group); err != nil {
+			return err
+		}
 		file, err := safefile.OpenRegular(root, filepath.FromSlash(change.Path))
 		if err != nil {
 			return err
@@ -1501,7 +1552,15 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 	if err != nil {
 		return err
 	}
-	return replaceFileAt(root, stage, change.Path, data, change.Mode, nil, publishStep)
+	return replaceFileAt(root, stage, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
+		if err := publishStep(step, dir, name); err != nil {
+			return err
+		}
+		if step == "staged" {
+			return change.checkHelpers(root, group)
+		}
+		return nil
+	})
 }
 
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")

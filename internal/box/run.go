@@ -1522,6 +1522,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		secretCount = ShadowCount(mounts)
 		mountProtected = true
 	}
+	if mountProtected && spec.Repo != "" && !spec.RepoReadOnly && !spec.Login {
+		writer, err := registerMountWriter(nativeCtx, spec.Repo)
+		if err != nil {
+			return -1, fmt.Errorf("register checkout writer: %w", err)
+		}
+		defer writer.Close()
+	}
 	// A box that cannot write the files Claude Code runs on the host gets a folder to propose
 	// changes in. Mount protection leaves those files writable, so it needs none.
 	var repoSnapshots []*filesystemSnapshot

@@ -421,6 +421,7 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		a.workloadImage = image
 		a.record.Service, a.record.WorkingDir = name, filepath.Dir(file)
 		a.record.Project = project
+		a.record.ReadOnlyService = serviceBindsReadOnly(volumes)
 		control := filepath.Join(a.dir, "control")
 		if !a.reused {
 			a.record.ServiceConfigDigest, a.record.WorkloadImage = identity, image

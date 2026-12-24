@@ -876,9 +876,12 @@ path, and removes it 30 days later:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Changing one of these files from a box code example" tabindex="0"><code class="language-text">Files not applied.
   kept  /Users/you/.local/state/coop/host-files/5f0c.../kept/9bd0430a27d4f3e9-20261222T101502/files
 </code></pre></div>
-<p>A <code>names</code> row lists a script that the proposed settings or <code>.mcp.json</code> run and that the running
-boxes can still write. Read that script before you say yes; boxes started after the yes cannot
-write it. A <code>not read</code> row is a command in the proposed file that co:op could not read to the end.</p>
+<p>A <code>names</code> row identifies a script that was writable when the box started. For local programs
+named directly by Claude, Codex or MCP settings, co:op checks the contents, permissions and
+link destinations again when you approve. A changed program needs a fresh review. If a box or
+service can still edit it, the setting and any related proposals stay pending. You can apply
+unrelated files now and run <code>coop approve</code> again after that work finishes. A <code>not read</code> row
+identifies a command co:op could not fully resolve. Review that command yourself.</p>
 <p>In a terminal each long line of a change is cut at the terminal&#39;s width, and every piece starts
 with the line&#39;s own <code>+</code> or <code>-</code>. A character a line cannot show as it is, in a file already in the
 checkout, is printed as its code, such as <code>\u202E</code>.</p>
@@ -894,9 +897,6 @@ what that script runs is not.</li>
 <code>bun run</code> or <code>uv run</code>. The tool comes from a package fetched on the spot or from a folder in the
 project that the box can write, such as <code>node_modules/.bin</code>, so co:op cannot name the file. The
 launch prints the command only when it may run a file of the project.</li>
-<li>A box that was already running when you applied a change. It keeps the rules it started with
-until it restarts, so it can still write a script the applied settings name for the first time.
-The review&#39;s <code>names</code> row says which script.</li>
 <li>A command co:op cannot read to the end, a program on <code>PATH</code> and a path outside the project. A
 settings file larger than 1 MiB is not read for commands. The hooks folder and the settings
 files are protected all the same.</li>

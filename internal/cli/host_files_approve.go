@@ -231,6 +231,9 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 	writeHostFilesReview(w, ui.For(os.Stderr), review, ui.TermWidth(os.Stderr))
 	if len(review.Applicable()) == 0 {
 		ui.Note("No file can be applied.")
+		if review.Waiting() {
+			return 0, nil
+		}
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(0, result, err)
 	}

@@ -300,7 +300,7 @@ func TestHostFilesProposeAndPublishCodexFiles(t *testing.T) {
 	putHostFile(t, files, ".codex/skills/y/SKILL.md", "ordinary\n", 0644)
 	putHostFile(t, files, ".codex/agents/a.toml", "ordinary\n", 0644)
 	review := hostFileReview(t, repo)
-	want := []string{"modify .codex/config.toml", "create .codex/hooks.json", "modify .codex/hooks/gate.sh", "create .codex/rules/allow.rules"}
+	want := []string{"modify .codex/config.toml conflict", "create .codex/hooks.json", "modify .codex/hooks/gate.sh", "create .codex/rules/allow.rules"}
 	if got := hostFileOperations(review); !slices.Equal(got, want) {
 		t.Fatalf("changes = %q", got)
 	}
@@ -314,7 +314,13 @@ func TestHostFilesProposeAndPublishCodexFiles(t *testing.T) {
 		t.Fatalf("names %q, unread %q", c.Names, c.Unread)
 	}
 	result, err := review.Publish(t.Context())
-	if err != nil || len(result.Published) != 4 {
+	if err != nil || len(result.Published) != 3 || strings.Contains(hostFileBody(t, filepath.Join(repo, ".codex/config.toml")), "tools/new.sh") {
+		t.Fatalf("held setting, independent approvals: %+v, %v", result, err)
+	}
+	box.close()
+	review = hostFileReview(t, repo)
+	result, err = review.Publish(t.Context())
+	if err != nil || !slices.Equal(result.Published, []string{".codex/config.toml"}) {
 		t.Fatalf("result = %+v, %v", result, err)
 	}
 	for rel, body := range map[string]string{".codex/hooks.json": "{}\n", ".codex/rules/allow.rules": "\n", ".codex/hooks/gate.sh": "true # changed\n",
@@ -326,11 +332,20 @@ func TestHostFilesProposeAndPublishCodexFiles(t *testing.T) {
 	if !strings.Contains(hostFileBody(t, filepath.Join(repo, ".codex/config.toml")), "tools/new.sh") {
 		t.Error("the settings were not published")
 	}
-	// The script the applied settings name can be proposed by the running box from now on.
-	putHostFile(t, files, "tools/new.sh", "true # changed\n", 0755)
-	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Equal(got, []string{"create tools/new.sh conflict"}) {
-		t.Fatalf("a script the settings name is not a proposal: %q", got)
+	snapshot, err = captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	next, err := prepareHostFiles(t.Context(), repo, snapshot, "codex", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.close()
+	putHostFile(t, next.Source(), "tools/new.sh", "true # changed\n", 0755)
+	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Equal(got, []string{"modify tools/new.sh"}) {
+		t.Fatalf("script no longer reviewable: %q", got)
+	}
+
 }
 
 // The note a box's agents read names the Codex files next to the Claude Code ones.
