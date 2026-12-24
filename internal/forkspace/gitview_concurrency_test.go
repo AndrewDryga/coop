@@ -76,10 +76,7 @@ func TestGitViewTemporaryFilesAreInvocationOwned(t *testing.T) {
 	for _, failure := range []string{"", "parse", "cancel"} {
 		t.Run("parser-"+failure, func(t *testing.T) {
 			dir := t.TempDir()
-			canary := filepath.Join(dir, "config.copy")
-			if err := os.WriteFile(canary, []byte("other reader owns this\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
 			data := []byte("[user]\nname = reader\n")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -88,7 +85,7 @@ func TestGitViewTemporaryFilesAreInvocationOwned(t *testing.T) {
 			} else if failure == "cancel" {
 				cancel()
 			}
-			entries, err := listGitConfig(ctx, data, dir)
+			entries, err := listGitConfig(ctx, data)
 			if failure == "" && (err != nil || len(entries) != 1 || entries[0] != [2]string{"user.name", "reader"}) {
 				t.Fatalf("parser entries=%v, err=%v", entries, err)
 			} else if failure != "" && err == nil {
@@ -97,12 +94,7 @@ func TestGitViewTemporaryFilesAreInvocationOwned(t *testing.T) {
 			if failure == "cancel" && !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancellation lost: %v", err)
 			}
-			if got, err := os.ReadFile(canary); err != nil || string(got) != "other reader owns this\n" {
-				t.Fatalf("parser changed another invocation's scratch: %q, %v", got, err)
-			}
-			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
-				t.Fatalf("parser leaked scratch: %v, %v", files, err)
-			}
+
 		})
 	}
 	for _, failure := range []bool{false, true} {

@@ -21,7 +21,7 @@ const maxHooksConfig = 1 << 20
 // (GitHardening).
 //
 // The repository's own config wins over the person's global one, as in Git. The repository's
-// config is a file a box can write, so Git reads a copy of its bytes alone (ConfigFile): no
+// config is a file a box can write, so Git reads its bounded bytes on stdin: no
 // include is followed, and a value an include sets is not seen.
 func HooksFolder(repo string) string {
 	value := repoHooksPath(repo)
@@ -80,16 +80,9 @@ func repoHooksPath(repo string) string {
 	if err != nil || len(data) > maxHooksConfig || !bytes.Contains(bytes.ToLower(data), []byte("hookspath")) {
 		return ""
 	}
-	copied, err := os.CreateTemp("", "coop-hooks-*.config")
-	if err != nil {
-		return ""
-	}
-	defer os.Remove(copied.Name())
-	_, err = copied.Write(data)
-	if closeErr := copied.Close(); err != nil || closeErr != nil {
-		return ""
-	}
-	out, err := ConfigFile(copied.Name(), "--path", "--get", "core.hooksPath")
+	cmd := configFileCommand(context.Background(), "-", "--path", "--get", "core.hooksPath")
+	cmd.Stdin = bytes.NewReader(data)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

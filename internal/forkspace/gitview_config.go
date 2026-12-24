@@ -45,8 +45,8 @@ func readGitConfigSource(localConfig string) ([]byte, error) {
 
 // projectGitConfig is the allowlisted projection of config bytes already read: git's own parse
 // of exactly those bytes, so the same bytes always give the same projection.
-func projectGitConfig(ctx context.Context, data []byte, scratchDir string) ([]byte, int, error) {
-	records, err := gitConfigRecords(ctx, data, scratchDir)
+func projectGitConfig(ctx context.Context, data []byte) ([]byte, int, error) {
+	records, err := gitConfigRecords(ctx, data)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -97,41 +97,20 @@ func trustedGitConfigKey(key string) bool {
 
 // listGitConfig parses config bytes with git itself (git config --file … -z --list), so quoting,
 // continuations, and case folding follow git's rules, not a reimplementation. Includes are not
-// followed: --file reads exactly one file.
-func listGitConfig(ctx context.Context, data []byte, scratchDir string) ([][2]string, error) {
-	records, err := gitConfigRecords(ctx, data, scratchDir)
+// followed. Git reads the bounded input from stdin with --no-includes.
+func listGitConfig(ctx context.Context, data []byte) ([][2]string, error) {
+	records, err := gitConfigRecords(ctx, data)
 	return gitConfigEntries(records), err
 }
 
 // Preserve the difference between a bare boolean (true) and an explicit
 // empty value (false) when binding a review to a checkout.
-func gitConfigRecords(ctx context.Context, data []byte, scratchDir string) ([][]byte, error) {
+func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
 	}
-	file, err := os.CreateTemp(scratchDir, "config.copy-*")
-	if err != nil {
-		return nil, err
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	_, writeErr := file.Write(data)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return nil, err
-	}
-	// Even to read one named file, git looks for a repository from the folder it starts in upward,
-	// and opens any HEAD it finds without O_NONBLOCK. Coop's working folder is often a box's
-	// repository, where a FIFO at .git/HEAD would hold this parse, and the view's lock, forever.
-	// So git starts in the coop-owned scratch folder, and the ceiling ends its search there, even
-	// when the view root or the temp folder lies inside a box's repository.
-	ceiling, err := filepath.Abs(filepath.Dir(scratchDir))
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, "git", "config", "--file", path, "-z", "--list")
-	cmd.Dir = scratchDir
-	cmd.Env = append(withoutGitEnv(os.Environ()), "GIT_CEILING_DIRECTORIES="+ceiling,
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd := configFileCommand(ctx, "-", "-z", "--list")
+	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {
 		return nil, errors.Join(ctx.Err(), err) // a cancelled projection is a cancellation, not a verdict on the config
@@ -139,7 +118,7 @@ func gitConfigRecords(ctx context.Context, data []byte, scratchDir string) ([][]
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && len(bytes.TrimSpace(exitErr.Stderr)) > 0 {
-			return nil, fmt.Errorf("read repository config: %w: %s", err, strings.TrimSpace(strings.ReplaceAll(string(exitErr.Stderr), path, "config")))
+			return nil, fmt.Errorf("read repository config: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
 		}
 		return nil, fmt.Errorf("read repository config: %w", err)
 	}

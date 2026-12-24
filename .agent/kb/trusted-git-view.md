@@ -41,7 +41,10 @@ in the view). Views live under `<state>/coop/gitviews/<hash of git dir>`, where 
 `$XDG_STATE_HOME` or `~/.local/state`, beside the network records (`GitViewRoot`;
 `COOP_GITVIEW_ROOT` overrides, and a test binary that leaves it unset is refused; see
 [[test-state-isolation]]). `box.authorityProtection` fences that resolved root from every box
-mount, since host git trusts the config a view holds. The
+mount, since host git trusts the config a view holds. Temporary review and fsck snapshots
+also live under this root. Each snapshot belongs to one invocation and is removed on return.
+After interruption the sweep checks the named PID and kernel start token before reclaiming it.
+An unverified owner keeps the snapshot. For persistent views the
 daily temp sweep calls `SweepGitViews` (`gitview_sweep.go`), which removes a view only when its
 `objects` link names a store that no longer exists: eval, session and temporary repositories left
 theirs behind for good (on one Mac 3,589 were created in the first half of October 2026, and 13,849
@@ -51,8 +54,8 @@ that state, and its repository may be on a disk that is not mounted). An entry t
 directory is never followed, a test binary sweeps only a root it was pointed at, and a process
 whose cached view was swept lays it out again on its next command.
 
-Separate host processes share that persistent view. Config parsing and atomic file publication
-therefore use invocation-private temporary files, closed before reading or renaming and removed
+Separate host processes share that persistent view. Atomic publication therefore uses
+invocation-private temporary files, closed before renaming and removed
 only by their owner. Concurrent first population accepts an existing symlink only when its target
 matches exactly. This supports ordinary concurrent reads of a stable repository; it does not make
 concurrent rebases or branch mutations transactional. Pending-review branch reads retain actual
@@ -99,11 +102,10 @@ view whose first refresh fails is dropped from the cache, or a later command rea
 another path would clear the operation state an earlier coop left in it.
 
 **Git's own repository search.** Git searches for a repository from its working folder upward even
-for `git config --file`, and opens any `HEAD` it finds without `O_NONBLOCK`. The config parse
-(`listGitConfig`) therefore runs with `cmd.Dir` at its scratch folder (the view, or the snapshot)
-and `GIT_CEILING_DIRECTORIES` at that folder's parent: without the first, a FIFO at `.git/HEAD` of
-coop's working folder hung every refresh in the process; without the ceiling, a view root or
-`TMPDIR` inside a box's repository did (`TestGitViewNeverSearchesTheFoldersAroundIt`). The checkout
+for `git config --file`, and may block opening a `HEAD`. Coop feeds bounded local config bytes
+to `git config --file - --no-includes` through stdin. The parser runs from `/` with repository
+discovery disabled, independently of the current directory, view root and `TMPDIR`
+(`TestGitViewNeverSearchesTheFoldersAroundIt`). The checkout
 settings query (`includeTrustedCheckoutConfig`) gets `GIT_DIR` = the resolved git dir instead of
 `-C <worktree>`: `includeIf "gitdir:"` still matches the real repository, and git never climbs
 into the folders above it when it refuses the worktree's `HEAD`. What git itself opens is not
@@ -491,6 +493,9 @@ Setup checks again after signing and before applying its staged delta.
 This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
+
+- 2026-12-24 — Keep transient snapshots under the reserved view root and parse local Git,
+  submodule and hook configuration from stdin. A shared temporary folder receives no copies.
 - 2026-12-24 — Bind replacement refs to a pending review. Reject special files in the
   existing store walk, including linked worktree logs. Git versions differ on whether
   a named pipe under refs is skipped or blocks the read.

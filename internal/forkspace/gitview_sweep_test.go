@@ -2,9 +2,12 @@ package forkspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/testutil/starttoken"
 )
 
 func TestSweepGitViewsRemovesOnlyViewsOfGoneRepositories(t *testing.T) {
@@ -143,5 +146,39 @@ func TestOpenGitViewLaysOutASweptViewAgain(t *testing.T) {
 	}
 	if _, err := os.Readlink(filepath.Join(again.dir, "objects")); err != nil {
 		t.Fatal("the view came back without its objects link", err)
+	}
+}
+
+func TestSweepGitViewsReclaimsOnlyAbandonedSnapshots(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(GitViewRootEnv, root)
+	live, err := gitScratchDir(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := filepath.Join(root, fmt.Sprintf("snapshot-2147483646-%x-1", starttoken.Stale()))
+	unknown := filepath.Join(root, "snapshot-2147483646-00-2")
+	for _, dir := range []string{dead, unknown} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := dead + "2"
+	if err := os.Symlink(live, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(live, filepath.Join(dead, "objects")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := SweepGitViews(); err != nil || n != 1 {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+	if _, err := os.Lstat(dead); !os.IsNotExist(err) {
+		t.Fatalf("abandoned snapshot survived: %v", err)
+	}
+	for _, kept := range []string{live, unknown, link} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Errorf("sweep disturbed %s: %v", kept, err)
+		}
 	}
 }

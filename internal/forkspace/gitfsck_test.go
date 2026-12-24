@@ -23,13 +23,13 @@ func TestGitFsckHealthyMetadata(t *testing.T) {
 		t.Run(format, func(t *testing.T) {
 			t.Setenv("GIT_DEFAULT_HASH", format)
 			repo, run := viewTestRepo(t)
-			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv(GitViewRootEnv, t.TempDir())
 			check := func(path string) {
 				t.Helper()
 				if out, err := fsckRun(t, path); err != nil {
 					t.Fatalf("fsck: %v\n%s", err, out)
 				}
-				if entries, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(entries) != 0 {
+				if entries, err := os.ReadDir(os.Getenv(GitViewRootEnv)); err != nil || len(entries) != 0 {
 					t.Fatalf("fsck left temporary metadata: %v, %v", entries, err)
 				}
 			}
@@ -59,7 +59,7 @@ func TestGitFsckRejectsInvalidHistory(t *testing.T) {
 	for _, damage := range []string{"missing-object", "malformed-ref", "ignored-fsck-error"} {
 		t.Run(damage, func(t *testing.T) {
 			repo, run := viewTestRepo(t)
-			t.Setenv("TMPDIR", t.TempDir())
+			t.Setenv(GitViewRootEnv, t.TempDir())
 			switch damage {
 			case "missing-object":
 				blob := strings.TrimSpace(string(readOut(t, repo, "rev-parse", "HEAD:tracked.txt")))
@@ -86,7 +86,7 @@ func TestGitFsckRejectsInvalidHistory(t *testing.T) {
 			if out, err := fsckRun(t, repo); err == nil {
 				t.Fatalf("fsck accepted %s: %s", damage, out)
 			}
-			if entries, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(entries) != 0 {
+			if entries, err := os.ReadDir(os.Getenv(GitViewRootEnv)); err != nil || len(entries) != 0 {
 				t.Fatalf("rejected history left metadata: %v, %v", entries, err)
 			}
 		})
@@ -109,7 +109,7 @@ func TestGitFsckRejectsUnsafeMetadataAndCleansUp(t *testing.T) {
 			}
 			t.Run(file.name+"/"+kind, func(t *testing.T) {
 				repo, _ := viewTestRepo(t)
-				t.Setenv("TMPDIR", t.TempDir())
+				t.Setenv(GitViewRootEnv, t.TempDir())
 				path := filepath.Join(repo, ".git", file.name)
 				if kind == "symlink" {
 					if err := os.RemoveAll(path); err != nil {
@@ -130,10 +130,46 @@ func TestGitFsckRejectsUnsafeMetadataAndCleansUp(t *testing.T) {
 				if kind == "oversize" && !strings.Contains(err.Error(), "more than the") {
 					t.Fatalf("oversize %s = %v; want it refused for its size before any copy", file.name, err)
 				}
-				if entries, err := os.ReadDir(os.Getenv("TMPDIR")); err != nil || len(entries) != 0 {
+				if entries, err := os.ReadDir(os.Getenv(GitViewRootEnv)); err != nil || len(entries) != 0 {
 					t.Fatalf("failed fsck left metadata: %v, %v", entries, err)
 				}
 			})
 		}
+	}
+}
+
+func TestGitSnapshotUsesProtectedViewRoot(t *testing.T) {
+	repo, run := viewTestRepo(t)
+	run("config", "core.hooksPath", "tools/hooks")
+	root := t.TempDir()
+	t.Setenv(GitViewRootEnv, root)
+	t.Setenv("TMPDIR", repo)
+	view, err := fsckGitView(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(view.dir)
+	if !sameFile(filepath.Dir(view.dir), root) {
+		t.Fatalf("snapshot made outside host Git views: %q", view.dir)
+	}
+	if mode, err := os.Stat(view.dir); err != nil || mode.Mode().Perm()&0077 != 0 {
+		t.Fatalf("snapshot permissions: %v %v", mode, err)
+	}
+	if err := os.RemoveAll(view.dir); err != nil {
+		t.Fatal(err)
+	}
+
+	// A missing temporary directory must not disable hook discovery.
+	t.Setenv("TMPDIR", filepath.Join(repo, "absent"))
+	if got := HooksFolder(repo); got != "tools/hooks" {
+		t.Fatalf("configured hook folder: %q", got)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("left Git inputs: %v, %v", entries, err)
+	}
+
+	t.Setenv(GitViewRootEnv, filepath.Join(repo, "views"))
+	if _, err := fsckGitView(t.Context(), repo); err == nil {
+		t.Fatal("accepted snapshot inside working tree")
 	}
 }

@@ -9,12 +9,12 @@ import (
 	"testing"
 )
 
-func trustedGitConfig(ctx context.Context, localConfig, scratchDir string) ([]byte, error) {
+func trustedGitConfig(ctx context.Context, localConfig string) ([]byte, error) {
 	data, err := readGitConfigSource(localConfig)
 	if err != nil {
 		return nil, err
 	}
-	config, _, err := projectGitConfig(ctx, data, scratchDir)
+	config, _, err := projectGitConfig(ctx, data)
 	return config, err
 }
 
@@ -85,7 +85,7 @@ func TestTrustedGitConfigProjectsOnlyOperationalData(t *testing.T) {
 	if err := os.WriteFile(local, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	projected, err := trustedGitConfig(context.Background(), local, dir)
+	projected, err := trustedGitConfig(context.Background(), local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +128,13 @@ func TestTrustedGitConfigProjectsOnlyOperationalData(t *testing.T) {
 	}
 
 	// A missing local config projects to an empty file; reftable refs fail closed.
-	if projected, err := trustedGitConfig(context.Background(), filepath.Join(dir, "absent"), dir); err != nil || len(projected) != 0 {
+	if projected, err := trustedGitConfig(context.Background(), filepath.Join(dir, "absent")); err != nil || len(projected) != 0 {
 		t.Fatalf("absent config = %q, %v", projected, err)
 	}
 	if err := os.WriteFile(local, []byte("[extensions]\n\trefStorage = reftable\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := trustedGitConfig(context.Background(), local, dir); err == nil || !strings.Contains(err.Error(), "reftable") {
+	if _, err := trustedGitConfig(context.Background(), local); err == nil || !strings.Contains(err.Error(), "reftable") {
 		t.Fatalf("reftable config error = %v; want a refusal", err)
 	}
 }

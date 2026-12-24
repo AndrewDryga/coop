@@ -213,11 +213,17 @@ func GlobalGitConfig(args ...string) string {
 // the person's global and system config stay out, so the file's own contents can name nothing that
 // runs. path must be a file the host owns: a caller copies a box-written file before it reads it.
 func ConfigFile(path string, args ...string) ([]byte, error) {
-	cmd := boundedGitCommand(context.Background(), "", append([]string{"config", "--file", path, "--no-includes"}, args...)...)
+	return configFileCommand(context.Background(), path, args...).Output()
+}
+
+// Reading "-" keeps already bounded bytes off disk. Pin the working folder
+// and disable discovery even when Coop starts inside another repository.
+func configFileCommand(ctx context.Context, path string, args ...string) *exec.Cmd {
+	cmd := boundedGitCommand(ctx, "", append([]string{"config", "--file", path, "--no-includes"}, args...)...)
 	cmd.Dir = "/"
 	cmd.Env = append(withoutGitEnv(os.Environ()), "GIT_DIR="+noGitDir, "GIT_CEILING_DIRECTORIES=/",
 		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
-	return cmd.Output()
+	return cmd
 }
 
 // GlobalGitignorePath is the user's global ignore file as Git finds it: core.excludesfile from the

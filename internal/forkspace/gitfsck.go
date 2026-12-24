@@ -43,7 +43,7 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "coop-gitfsck-")
+	dir, err := gitScratchDir(workTree)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err != nil {
 		return nil, err
 	}
-	records, err := gitConfigRecords(ctx, source, dir)
+	records, err := gitConfigRecords(ctx, source)
 	if err != nil {
 		return nil, err
 	}

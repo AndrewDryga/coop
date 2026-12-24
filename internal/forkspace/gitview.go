@@ -263,6 +263,35 @@ func gitViewRoot() (string, error) {
 	return root, nil
 }
 
+// Transient snapshots carry the same authority as a
+// cached view. The box cannot mount the Git view root. TMPDIR, on the
+// other hand, can be a folder shared with a running box.
+func gitScratchDir(repo string) (string, error) {
+	root, err := GitViewRoot()
+	if err != nil {
+		return "", err
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if within(root, repo) {
+		return "", errors.New("host Git views must be outside the checkout")
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	if within(root, repo) {
+		return "", errors.New("host Git views must be outside the checkout")
+	}
+	pid := os.Getpid()
+	return os.MkdirTemp(root, fmt.Sprintf("snapshot-%d-%x-", pid, ProcStartToken(pid)))
+}
+
 // openGitView brings workTree's view up to date and returns it with the environment that runs git
 // under it, built from base. The environment is built under the view's lock: once the lock is
 // free, a command reaching the same git dir by another path moves the view to that path.
@@ -569,14 +598,8 @@ func checkSubmodule(root, gitDir string) error {
 }
 
 // configuredWorktree reads core.worktree from gitDir's config, or from its config.worktree, which
-// wins as in git: `git sparse-checkout init` moves the setting there. Each file is parsed by git in
-// a scratch folder of its own (listGitConfig explains why).
+// wins as in git: `git sparse-checkout init` moves the setting there.
 func configuredWorktree(gitDir string) (string, error) {
-	scratch, err := os.MkdirTemp("", "coop-submodule-config-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(scratch)
 	worktree := ""
 	for _, name := range []string{"config", "config.worktree"} {
 		data, err := readGitConfigNoFollow(filepath.Join(gitDir, name))
@@ -586,7 +609,7 @@ func configuredWorktree(gitDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		entries, err := listGitConfig(context.Background(), data, scratch)
+		entries, err := listGitConfig(context.Background(), data)
 		if err != nil {
 			return "", err
 		}
@@ -835,7 +858,7 @@ func (v *gitView) refresh(ctx context.Context) error {
 		return err
 	}
 	if !v.projected || !bytes.Equal(source, v.configSource) {
-		config, width, err := projectGitConfig(ctx, source, v.dir)
+		config, width, err := projectGitConfig(ctx, source)
 		if err != nil {
 			return err
 		}
