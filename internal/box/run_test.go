@@ -3661,6 +3661,10 @@ func TestBoxLimits(t *testing.T) {
 			}
 		}
 	}
+	fraction := &config.Config{Memory: "67108864.999999999"}
+	if got := boxLimits(fraction, runtime.Runtime{Name: "docker"}); !containsSeq(got, []string{"--memory", "67108864"}) {
+		t.Errorf("fractional memory rounded beyond the ceiling: %v", got)
+	}
 	// Apple `container` (and any non-OCI/unknown runtime) gets none — its CLI differs.
 	if got := boxLimits(cfg, runtime.Runtime{Name: "container"}); got != nil {
 		t.Errorf("container runtime should get no docker flags, got %v", got)

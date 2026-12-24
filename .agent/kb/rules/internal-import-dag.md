@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,6 +46,8 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+
+- 2026-12-24. The native Docker fixture uses `boxlimit` to report the configured limits in Docker units, including fractional CPUs.
 - 2026-12-23 — Added acpproxy → secretscan so optional traces use the same structured input redaction as session events and controller replay.
 
 - 2026-12-23 — Added the runfiles leaf for recovery of personal drafts. Both box and networkstate

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/gatewayimage"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
@@ -141,7 +142,7 @@ func (f *nativeOnlineFixture) serve(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Id": c.ID, "Name": c.Name, "Image": c.Image, "RestartCount": c.RestartCount, "State": c.State, "Mounts": c.Mounts,
 					"Config":     map[string]any{"User": c.User, "Labels": c.Labels, "Tty": c.Tty, "OpenStdin": c.OpenStdin, "Entrypoint": c.Entrypoint, "Cmd": c.Cmd, "Shell": c.Shell, "Healthcheck": c.Healthcheck},
-					"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs, "ShmSize": c.ShmSize},
+					"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs, "ShmSize": c.ShmSize, "Memory": c.Memory, "PidsLimit": c.PidsLimit, "NanoCpus": c.NanoCpus},
 				})
 				return
 			}
@@ -509,6 +510,12 @@ func nativeOnlineObservation(args []string) (runtime.DockerContainer, []string, 
 		case "--label":
 			key, v, _ := strings.Cut(selected, "=")
 			value.Labels[key] = v
+		case "--memory":
+			value.Memory, _ = boxlimit.MemoryBytes(selected)
+		case "--pids-limit":
+			value.PidsLimit, _ = strconv.ParseInt(selected, 10, 64)
+		case "--cpus":
+			value.NanoCpus, _ = boxlimit.NanoCPUs(selected)
 		case "--shm-size":
 			size, err := strconv.ParseInt(selected, 10, 64)
 			if err != nil || size <= 0 {

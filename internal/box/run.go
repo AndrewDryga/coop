@@ -20,6 +20,7 @@ import (
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/consult"
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -4618,7 +4619,15 @@ func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
 		return append(a, appleVMResources(cfg.Memory, cfg.CPUs)...)
 	}
 	if cfg.Memory != "" {
-		a = append(a, "--memory", cfg.Memory)
+		memory := cfg.Memory
+		// Docker can round a decimal fraction up to the next byte. Send
+		// the same whole-byte ceiling we use for sizing and inspection.
+		if strings.Contains(memory, ".") {
+			if size, ok := boxlimit.MemoryBytes(memory); ok {
+				memory = strconv.FormatInt(size, 10)
+			}
+		}
+		a = append(a, "--memory", memory)
 	}
 	a = append(a, "--shm-size", SharedMemorySize(cfg.Memory))
 	if cfg.CPUs != "" {

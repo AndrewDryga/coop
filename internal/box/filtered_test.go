@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -48,6 +49,7 @@ type filteredDaemonFixture struct {
 	resolverStatus                         *string
 	corruptMount                           string
 	corruptSharedMemory                    bool
+	changeLimits                           func(string, *runtime.DockerContainer)
 	earlyGuardEnd, failStartupPersistence  bool
 	notAttempted, refused                  string // roles whose create was never sent, or Docker refused
 	transientProbes, successfulProbes      int
@@ -442,6 +444,15 @@ func (d *filteredDaemonFixture) CreateContainer(_ context.Context, spec runtime.
 	v := runtime.DockerContainer{ID: id, Name: spec.Ref.Name, Image: spec.Image, Labels: spec.Ref.Labels, RestartPolicy: "no", State: runtime.DockerContainerState{Status: "created"}}
 	for i := 0; i < len(spec.Options); i++ {
 		switch spec.Options[i] {
+		case "--memory":
+			i++
+			v.Memory, _ = boxlimit.MemoryBytes(spec.Options[i])
+		case "--pids-limit":
+			i++
+			v.PidsLimit, _ = strconv.ParseInt(spec.Options[i], 10, 64)
+		case "--cpus":
+			i++
+			v.NanoCpus, _ = boxlimit.NanoCPUs(spec.Options[i])
 		case "--user":
 			i++
 			v.User = spec.Options[i]
@@ -495,6 +506,9 @@ func (d *filteredDaemonFixture) CreateContainer(_ context.Context, spec runtime.
 			dest, constraints, _ := strings.Cut(spec.Options[i], ":")
 			v.Tmpfs[dest] = constraints
 		}
+	}
+	if d.changeLimits != nil {
+		d.changeLimits(role, &v)
 	}
 	if faultSelects(d.ambiguous, role) {
 		if d.lateContainers == nil {
@@ -1384,6 +1398,53 @@ func TestFilteredWrongSharedMemoryStopsBeforeStart(t *testing.T) {
 	}
 	if gone, err := f.cleanup("launch_failed"); err != nil || !gone {
 		t.Fatal("cleanup", gone, err)
+	}
+}
+
+func TestFilteredResourceOptions(t *testing.T) {
+	v := runtime.DockerContainer{Memory: 1536 << 20, NanoCpus: 123456789, PidsLimit: 123, ShmSize: 64 << 20}
+	options := []string{"--init", "-w", "--cpus", "--memory", "1.5g", "-it", "--shm-size", "67108864", "--cpus", ".123456789", "--pids-limit", "123",
+		"--no-healthcheck", "--cgroup-parent", "coop", "--entrypoint", "/coop/fs", "--mount", "type=bind,source=/example,target=/coop/fs"}
+	if err := verifyFilteredLimits(v, options); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyFilteredLimits(v, []string{"--init"}); err != nil {
+		t.Fatal("unrequested limits", err)
+	}
+	for _, bad := range [][]string{{"--cpus"}, {"--cpus", ".1234567891"}, {"--memory", ".1"}, {"--pids-limit", "0"}} {
+		if verifyFilteredLimits(runtime.DockerContainer{}, bad) == nil {
+			t.Fatal("accepted invalid plan", bad)
+		}
+	}
+}
+
+func TestFilteredWrongLimitsStopBeforeStart(t *testing.T) {
+	for _, tc := range []struct {
+		role, limit string
+		change      func(*runtime.DockerContainer)
+	}{
+		{"agent", "memory", func(v *runtime.DockerContainer) { v.Memory = 0 }},
+		{"agent", "cpus", func(v *runtime.DockerContainer) { v.NanoCpus++ }},
+		{"agent", "pids", func(v *runtime.DockerContainer) { v.PidsLimit-- }},
+		{"guard", "memory", func(v *runtime.DockerContainer) { v.Memory *= 2 }},
+		{"controller", "pids", func(v *runtime.DockerContainer) { v.PidsLimit = -1 }},
+	} {
+		t.Run(tc.role+"/"+tc.limit, func(t *testing.T) {
+			f, d := filteredFixture(t)
+			d.changeLimits = func(role string, v *runtime.DockerContainer) {
+				if role == tc.role {
+					tc.change(v)
+				}
+			}
+			options := []string{"--memory", "1.5g", "--shm-size", SharedMemorySize("1.5g"), "--cpus", ".123456789", "--pids-limit", "123"}
+			_, err := f.launch(t.Context(), RunSpec{Cmd: []string{"fixture"}}, options, nil, io.Discard, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), tc.limit) || slices.Contains(d.log, "start:"+tc.role) || slices.Contains(d.log, "start:agent") {
+				t.Fatal("wrong resource limit survived verification", err, d.log)
+			}
+			if gone, err := f.cleanup("launch_failed"); err != nil || !gone {
+				t.Fatal("cleanup", gone, err)
+			}
+		})
 	}
 }
 

@@ -29,7 +29,7 @@ type dockerContainerJSON struct {
 		CapAdd, CapDrop, SecurityOpt                                          []string
 		Privileged, AutoRemove, ReadonlyRootfs                                bool
 		RestartPolicy                                                         struct{ Name string }
-		ShmSize                                                               int64
+		ShmSize, Memory, PidsLimit, NanoCpus                                  int64
 		Tmpfs                                                                 map[string]string
 	}
 }
@@ -74,5 +74,6 @@ func (d *Docker) inspectContainerJSON(ctx context.Context, target string) (Docke
 		CgroupnsMode: h.CgroupnsMode, CgroupParent: h.CgroupParent, CapAdd: h.CapAdd, CapDrop: h.CapDrop,
 		SecurityOpt: h.SecurityOpt, Privileged: h.Privileged, AutoRemove: h.AutoRemove, ReadonlyRootfs: h.ReadonlyRootfs,
 		RestartPolicy: h.RestartPolicy.Name, Tmpfs: h.Tmpfs, ShmSize: h.ShmSize,
+		Memory: h.Memory, PidsLimit: h.PidsLimit, NanoCpus: h.NanoCpus,
 	}, true, nil
 }

@@ -45,12 +45,18 @@ func MemoryBytes(value string) (int64, bool) {
 }
 
 // ValidCPUs checks that --cpus fits a signed count of billionths of a CPU.
-// Parsing the decimal digits directly keeps the last digit at the boundary.
 func ValidCPUs(value string) bool {
+	_, ok := NanoCPUs(value)
+	return ok
+}
+
+// NanoCPUs converts --cpus to the units Docker reports on inspection.
+// Parsing the decimal digits directly keeps the last digit at the boundary.
+func NanoCPUs(value string) (int64, bool) {
 	if !cpuForm.MatchString(value) {
-		return false
+		return 0, false
 	}
 	whole, fraction, _ := strings.Cut(value, ".")
-	_, err := strconv.ParseUint(whole+fraction+"000000000"[len(fraction):], 10, 63)
-	return err == nil
+	n, err := strconv.ParseInt(whole+fraction+"000000000"[len(fraction):], 10, 64)
+	return n, err == nil
 }

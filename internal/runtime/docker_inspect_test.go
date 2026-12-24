@@ -137,12 +137,13 @@ func fixtureContainerAPI(c *DockerContainer) map[string]any {
 	return map[string]any{
 		"Id": c.ID, "Name": c.Name, "Image": c.Image, "RestartCount": c.RestartCount, "State": c.State, "Mounts": c.Mounts,
 		"Config":     map[string]any{"User": c.User, "Labels": c.Labels, "Tty": c.Tty, "OpenStdin": c.OpenStdin, "Entrypoint": c.Entrypoint, "Cmd": c.Cmd, "Shell": c.Shell, "Healthcheck": c.Healthcheck},
-		"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs},
+		"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs, "Memory": c.Memory, "PidsLimit": c.PidsLimit, "NanoCpus": c.NanoCpus, "ShmSize": c.ShmSize},
 	}
 }
 
 func TestDockerInspectUsesBoundAPI(t *testing.T) {
 	c := dockerFixtureContainer()
+	c.Memory, c.PidsLimit, c.NanoCpus, c.ShmSize = 4<<30, 512, 123456789, 64<<20
 	c.CgroupParent = "/coop-fs-test"
 	c.Entrypoint = []string{"/guard"}
 	c.Cmd = []string{"guard", "/manifest"}
@@ -156,7 +157,8 @@ func TestDockerInspectUsesBoundAPI(t *testing.T) {
 	// Inspection must work without a CLI process. Mutations still require it.
 	d.binary = "/unavailable-docker"
 	got, present, err := d.InspectContainer(t.Context(), dockerFixtureRef())
-	if err != nil || !present || got.CgroupParent != c.CgroupParent || got.Entrypoint[0] != "/guard" || got.Tmpfs["/tmp"] != "rw" {
+	if err != nil || !present || got.CgroupParent != c.CgroupParent || got.Entrypoint[0] != "/guard" || got.Tmpfs["/tmp"] != "rw" ||
+		got.Memory != c.Memory || got.PidsLimit != c.PidsLimit || got.NanoCpus != c.NanoCpus || got.ShmSize != c.ShmSize {
 		t.Fatalf("lost bound inspection: %+v %v", got, err)
 	}
 }
