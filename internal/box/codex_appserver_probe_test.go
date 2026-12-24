@@ -1,4 +1,4 @@
-//go:build boxruntimee2e
+//go:build boxruntimee2e || filesystemruntimee2e
 
 package box
 

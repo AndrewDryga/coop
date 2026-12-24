@@ -2038,11 +2038,25 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 
 	}
 
-	// Shell snapshots are generated code. Keep the same history and credentials, but
-	// start every client (including peers and format correction) with a clean folder.
+	// Shell snapshots and model catalogs can supply commands and instructions.
+	// Keep history and credentials, including for peers and format correction.
 	if !spec.Login {
 		for _, name := range configAgents {
 			client, _ := agents.Get(name)
+			if catalog, ok := client.(agents.ModelCacheProvider); ok {
+				files, expired := catalog.ModelCacheFiles()
+				for _, leaf := range files {
+					if err := checkModelCacheTarget(cfg, name, leaf); err != nil {
+						return -1, err
+					}
+					file, err := artifacts.writeFile(artifacts.parent, expired)
+					if err != nil {
+						return -1, fmt.Errorf("prepare model cache for %s: %w", name, err)
+					}
+					tmpFiles = append(tmpFiles, file)
+					synthMounts = append(synthMounts, extraMount{file, path.Join(cfg.HomeInBox, agents.HomeDir(name), leaf)})
+				}
+			}
 			snapshotter, ok := client.(agents.ShellSnapshotter)
 			if !ok {
 				continue

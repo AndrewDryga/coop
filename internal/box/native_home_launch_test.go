@@ -203,3 +203,31 @@ func TestSnapshotFolderRequiresADirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestModelCacheTargetsPreserveOldHome(t *testing.T) {
+	home := t.TempDir()
+	cfg := (&config.Config{}).WithNativeHomes(map[string]string{"codex": home})
+	target := filepath.Join(home, "models_cache.json")
+	if err := os.WriteFile(target, []byte("previous"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(home, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "directory"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, leaf := range []string{"models_cache.json", "absent"} {
+		if err := checkModelCacheTarget(cfg, "codex", leaf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, leaf := range []string{".", "../other", "nested/catalog", "linked", "directory"} {
+		if err := checkModelCacheTarget(cfg, "codex", leaf); err == nil {
+			t.Fatalf("accepted %q", leaf)
+		}
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "previous" {
+		t.Fatalf("legacy cache changed: %v", err)
+	}
+}

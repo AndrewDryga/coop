@@ -136,6 +136,12 @@ type ShellSnapshotter interface {
 	ShellSnapshotDir() string
 }
 
+// ModelCacheProvider declares direct children of the client home which the
+// client updates in place. Each launch starts with a valid, expired entry.
+type ModelCacheProvider interface {
+	ModelCacheFiles() (names []string, expired string)
+}
+
 // HomeDirer is the optional capability for an adapter whose client keeps its home under a folder
 // other than "." + Name(): Antigravity CLI always uses ~/.gemini.
 type HomeDirer interface {

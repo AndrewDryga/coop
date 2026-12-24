@@ -168,8 +168,24 @@ func TestNativeHomeMountKeepsRepositoryIdentityBehindReviewDecoy(t *testing.T) {
 	if err := os.MkdirAll(snapshots, 0700); err != nil {
 		t.Fatal(err)
 	}
+	var caches []string
+	names, expired := modelCacheFixture()
+	for _, leaf := range names {
+		file := filepath.Join(filepath.Dir(snapshots), "coop-mcp-"+leaf)
+		if err := os.WriteFile(file, []byte(expired), 0600); err != nil {
+			t.Fatal(err)
+		}
+		caches = append(caches, "-v", file+":/home/node/.codex/"+leaf)
+	}
 	args := func(source, access, native string) []string {
-		return []string{"run", "-v", source + ":" + repo + access, "-v", native + ":/home/node/.codex", "-v", snapshots + ":/home/node/.codex/shell_snapshots", "-w", repo, "fixture-image", "codex", "exec"}
+		cmd := []string{"run", "-v", source + ":" + repo + access, "-v", native + ":/home/node/.codex", "-v", snapshots + ":/home/node/.codex/shell_snapshots"}
+		cmd = append(cmd, caches...)
+		return append(cmd, "-w", repo, "fixture-image", "codex", "exec")
+	}
+	without := args(repo, ":ro", home)
+	without = slices.Delete(without, 7, 9)
+	if _, err := parseRuntime(root, "fixture-image", without, "codex"); err == nil {
+		t.Fatal("accepted missing model cache")
 	}
 	for _, source := range []string{repo, decoy} {
 		if _, err := parseRuntime(root, "fixture-image", args(source, ":ro", home), "codex"); err != nil {

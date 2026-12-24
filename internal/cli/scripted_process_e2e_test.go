@@ -428,7 +428,7 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
-		if recordedShellSnapshots(mount) || recordedPersonalFolders(mount, provider) {
+		if recordedClientInputs(mount, provider) {
 			continue
 		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
@@ -456,21 +456,28 @@ func processCacheVolume(name string) string {
 	return fmt.Sprintf("%s-%d-%d", name, os.Getuid(), os.Getgid())
 }
 
-func recordedPersonalFolders(m processMount, provider string) bool {
+func recordedClientInputs(m processMount, provider string) bool {
 	adapter, ok := agents.Get(provider)
 	if !ok || m.ReadOnly || !recordedGeneratedMountPath(m.Source) {
 		return false
 	}
 	base := filepath.Base(m.Source)
-	if m.Target == "<container>/home/node/"+agents.HomeDir(provider)+"/skills" {
+	prefix := "<container>/home/node/" + agents.HomeDir(provider) + "/"
+	if snapshotter, ok := adapter.(agents.ShellSnapshotter); ok && m.Target == prefix+snapshotter.ShellSnapshotDir() {
+		return strings.HasPrefix(base, "coop-shell-"+provider+"-")
+	}
+	if catalog, ok := adapter.(agents.ModelCacheProvider); ok && strings.HasPrefix(base, "coop-mcp-") {
+		names, _ := catalog.ModelCacheFiles()
+		for _, leaf := range names {
+			if m.Target == prefix+leaf {
+				return true
+			}
+		}
+	}
+	if m.Target == prefix+"skills" {
 		return adapter.SkillsCapable() && strings.HasPrefix(base, "coop-skills-"+provider+"-")
 	}
 	return m.Target == "<container>/home/node/"+adapter.NativeSubagents().HomeDir && strings.HasPrefix(base, "coop-roles-"+provider+"-")
-}
-
-func recordedShellSnapshots(m processMount) bool {
-	return m.Target == "<container>/home/node/.codex/shell_snapshots" && !m.ReadOnly &&
-		recordedGeneratedMountPath(m.Source) && strings.HasPrefix(filepath.Base(m.Source), "coop-shell-codex-")
 }
 
 func recordedGeneratedMountPath(path string) bool {

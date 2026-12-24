@@ -806,9 +806,17 @@ func validateCachePrivateMount(m mount, dir string) error {
 	return nil
 }
 
+func modelCacheFixture() ([]string, string) {
+	client, _ := agents.Get("codex")
+	return client.(agents.ModelCacheProvider).ModelCacheFiles()
+}
+
 func validateMountPolicy(root string, run runCommand, providerHomes []string) error {
 	repoMounts := 0
 	var codexHomes, snapshots int
+	names, expired := modelCacheFixture()
+	targets := map[string]bool{}
+	sources := map[string]bool{}
 	for _, m := range run.Mounts {
 		if m.Named {
 			// coop's own task channel is the one named volume that is READ-ONLY by design: the
@@ -851,6 +859,22 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			continue
 		}
 		if !m.ReadOnly && personalRoleMount(root, m, providerHomes) {
+			continue
+		}
+		if leaf, ok := strings.CutPrefix(m.Target, "/home/node/.codex/"); ok && slices.Contains(names, leaf) {
+			name, err := generatedFixtureArtifactName(root, m.Source)
+			if err != nil || !strings.HasPrefix(name, "coop-mcp-") || m.ReadOnly || !slices.Contains(providerHomes, "codex") || sources[m.Source] || targets[leaf] {
+				return fmt.Errorf("unexpected model cache mount %q:%q", m.Source, m.Target)
+			}
+			info, err := os.Lstat(m.Source)
+			if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(expired)) {
+				return fmt.Errorf("invalid initial model cache file %q", leaf)
+			}
+			if data, err := os.ReadFile(m.Source); err != nil || string(data) != expired {
+				return fmt.Errorf("model cache %q did not start expired", leaf)
+			}
+			sources[m.Source] = true
+			targets[leaf] = true
 			continue
 		}
 		if m.Target == "/home/node/.codex/shell_snapshots" {
@@ -930,6 +954,9 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		if err := validateGeneratedReadOnlyMount(root, run, m, providerHomes); err != nil {
 			return err
 		}
+	}
+	if len(targets) != codexHomes*len(names) {
+		return fmt.Errorf("run has %d Codex homes and %d private model catalogs", codexHomes, len(targets))
 	}
 	if snapshots != codexHomes || snapshots > 1 {
 		return fmt.Errorf("run has %d Codex homes and %d snapshot folders, want one snapshot folder per mounted home", codexHomes, snapshots)

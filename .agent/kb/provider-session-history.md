@@ -2,7 +2,7 @@
 name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
-sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go, internal/forkspace/generation.go, internal/sessionsvc/acp.go, internal/box/run.go, internal/box/native_home_live_test.go]
+sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go, internal/forkspace/generation.go, internal/sessionsvc/acp.go, internal/box/run.go, internal/box/native_home_live_test.go, internal/box/native_home_launch_test.go, internal/box/codex_appserver_probe_test.go]
 updated: 2026-12-23
 ---
 
@@ -43,8 +43,14 @@ Codex declares `ShellSnapshotDir`. In `Run` the whole credential scope gets a fr
 folder for each client declaring this capability, including peers and format correction.
 Login uses its own staging area. `composedCopyDir` puts these writable folders in the same
 private run files as synthesized skills. Cleanup owns that copy. Reused homes keep their
-original snapshot files out of view under the nested mount. This covers shell snapshots
-only. Other automatic inputs such as model caches still have their own lifetimes.
+original snapshot files out of view under the nested mount.
+
+The [pinned catalog writer](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/models-manager/src/cache.rs)
+updates files in place. `ModelCacheFiles` supplies a valid expired entry for each launch,
+including every [catalog origin](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/models-manager/src/originator.rs).
+Recheck both the list and the write method on upgrades. A client that switches to rename
+would need a different mount. The CLI menu uses a separate cache outside the box.
+`TestFilesystemCodexOfflineModelsRuntime` asks the pinned app-server for its offline choices.
 
 Homes of gone projects: the daily housekeeping pass (`cli.reapTemp`) runs
 `box.SweepGoneProjectHomes`, which removes a `native-homes/<account>/<key>` or `acp-homes/<key>`
@@ -61,6 +67,8 @@ lock, judges again, then `os.RemoveAll`; at most 1000 homes per pass. Homes are 
 synced (docs/configuration.md); a synced home would let one machine delete another's history.
 
 ## Changelog
+
+- 2026-12-23 — gave each native and ACP launch its own Codex model catalogs.
 
 - 2026-12-23 — gave Codex a writable shell snapshot directory per launch.
 

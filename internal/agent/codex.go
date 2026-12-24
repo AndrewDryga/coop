@@ -1550,6 +1550,20 @@ func (codexAgent) BoxEnv(homeInBox string) []string {
 
 func (codexAgent) ShellSnapshotDir() string { return "shell_snapshots" }
 
+// The pinned models-manager writes the catalog in place (cache.rs, save_file).
+// Keep this list in sync with ModelCatalogOriginator in originator.rs. Catalogs
+// can contain instructions, so a later client must not inherit a box's copy.
+func (codexAgent) ModelCacheFiles() ([]string, string) {
+	files := []string{"models_cache.json"}
+	for _, origin := range []string{
+		"codex_work_cca", "codex_work_web", "codex_work_desktop", "codex_work_mobile",
+		"chatgpt_cca", "orbit_cca", "orbit_cca_web", "orbit_cca_desktop", "orbit_cca_mobile",
+	} {
+		files = append(files, "models_cache."+origin+".json")
+	}
+	return files, `{"fetched_at":"1970-01-01T00:00:00Z","models":[]}`
+}
+
 func (codexAgent) HomeFallbacks() []HomeFallback { return nil }
 
 // Provider-specific decoding stays here; capture and safe append share transport mechanics.

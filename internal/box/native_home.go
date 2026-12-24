@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -86,6 +87,30 @@ func checkSnapshotFolder(cfg *config.Config, name, leaf string) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%s needs a directory for shell snapshots. Move the file or link at %s aside and retry", name, dir)
+	}
+	return nil
+}
+
+// Never bind a cache over a link or directory in a reused home. The old
+// entries remain under the mounts, untouched even on an interrupted launch.
+func checkModelCacheTarget(cfg *config.Config, name, leaf string) error {
+	if !filepath.IsLocal(leaf) || leaf == "." || filepath.Base(leaf) != leaf || strings.ContainsAny(leaf, ":,\r\n") {
+		return fmt.Errorf("invalid model cache file for %s", name)
+	}
+	home, err := cfg.NativeHome(name)
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(home, leaf)
+	info, err := os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect model cache for %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s needs a regular file for its model cache. Move the folder or link at %s aside and retry", name, file)
 	}
 	return nil
 }

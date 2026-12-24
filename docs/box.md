@@ -480,6 +480,10 @@ in a new box keeps the conversation and starts with fresh shell state. co:op lea
 from earlier versions on disk and hides them from the new box. If a file or symbolic link
 occupies that folder's place, co:op asks you to move it aside before starting Codex.
 
+Each box also starts with a fresh Codex model cache. Codex can save models for that run.
+A new box can use the models bundled with Codex offline and refresh the list when connected.
+The list in `coop models` keeps its own cache on your computer.
+
 `.codex/rules/` holds the `*.rules` files that let Codex run a command without asking you.
 `.codex/hooks/` is where a project keeps its hook scripts. Codex runs a file from it only when a
 hook names the file.

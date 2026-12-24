@@ -4,6 +4,7 @@ package box
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,6 +33,10 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			snapshots := filepath.Join(home, "shell_snapshots")
+			legacy := filepath.Join(home, "models_cache.json")
+			if err := os.WriteFile(legacy, []byte("old catalog"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			if acp {
 				if err := os.MkdirAll(snapshots, 0700); err != nil {
 					t.Fatal(err)
@@ -42,6 +47,16 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 			}
 			const write = `
 cd /home/node/.codex
+set -- models_cache*.json
+test "$#" = 10
+for catalog in models_cache.json models_cache.codex_work_cca.json models_cache.codex_work_web.json \
+ models_cache.codex_work_desktop.json models_cache.codex_work_mobile.json models_cache.chatgpt_cca.json \
+ models_cache.orbit_cca.json models_cache.orbit_cca_web.json models_cache.orbit_cca_desktop.json models_cache.orbit_cca_mobile.json
+do
+ grep -q 1970 "$catalog"
+ echo current > "$catalog"
+ test "$(cat "$catalog")" = current
+done
 test -d shell_snapshots
 test ! -e shell_snapshots/old
 test ! -e shell_snapshots/current
@@ -57,6 +72,9 @@ test "$(cat shell_snapshots/current)" = launch
 				code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
 				if code != want || err != nil {
 					t.Fatalf("launch exit %d, want %d: %v\n%s", code, want, err, out.String())
+				}
+				if data, err := os.ReadFile(legacy); err != nil || string(data) != "old catalog" {
+					t.Fatalf("original catalog changed: %v", err)
 				}
 				if data, err := os.ReadFile(filepath.Join(snapshots, "old")); acp && (err != nil || string(data) != "preserve") {
 					t.Fatalf("old snapshot changed: %v", err)
@@ -102,4 +120,36 @@ test "$(cat agents/personal.toml)" = helper`, 0)
 			}
 		})
 	}
+}
+
+// Use the installed client with no sign-in or network. A fresh catalog must
+// still allow the user to choose a bundled model.
+func TestFilesystemCodexOfflineModelsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "offline models")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "1g", Pids: "256", CPUs: "1"}
+	var out bytes.Buffer
+	cmd := "codex --version; " + codexAppServerDriver("model/list")
+	spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Agent: "codex", Homes: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", cmd}}
+	code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
+	if code != 0 || err != nil {
+		t.Fatalf("offline launch %d: %v %.500s", code, err, out.String())
+	}
+	for line := range bytes.Lines(out.Bytes()) {
+		var reply struct {
+			ID     int
+			Result struct{ Data []struct{ ID string } }
+		}
+		if json.Unmarshal(line, &reply) == nil && reply.ID == 2 && len(reply.Result.Data) > 0 && reply.Result.Data[0].ID != "" {
+			t.Logf("%s returned %d offline models", bytes.SplitN(out.Bytes(), []byte("\n"), 2)[0], len(reply.Result.Data))
+			return
+		}
+	}
+	t.Fatalf("missing offline model list: %.750s", out.String())
 }
