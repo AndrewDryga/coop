@@ -803,3 +803,119 @@ func TestHostFilesPinStagedHelperLinks(t *testing.T) {
 		t.Fatalf("staged link change: %v", err)
 	}
 }
+
+// The same pathname can remain protected and acquire a different meaning to Git.
+func TestHostFilesBindLinkedGitPurpose(t *testing.T) {
+	for _, when := range []string{"admission", "review", "prepared", "staged", "same target"} {
+		t.Run(when, func(t *testing.T) {
+			repo := linkedHooksFixture(t)
+			change := func() {
+				hooks := filepath.Join(repo, ".git/hooks")
+				if when == "same target" {
+					if err := os.Symlink("../tools/./hooks", hooks+".new"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(hooks+".new", hooks); err != nil {
+						t.Fatal(err)
+					}
+					putHostFile(t, repo, "src/app.js", "saved\n", 0644)
+				} else if err := os.Rename(hooks, filepath.Join(repo, ".git/info")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if when == "admission" {
+				snapshot, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				change()
+				box, err := prepareHostFiles(t.Context(), repo, snapshot, "claude", "")
+				if box != nil {
+					box.close()
+				}
+				if err == nil || !strings.Contains(err.Error(), "Git settings changed") {
+					t.Fatalf("stale Git paths admitted: %v", err)
+				}
+				return
+			}
+			box := gitProposals(t, repo)
+			const rel = "tools/hooks/pre-commit"
+			putHostFile(t, box.Source(), rel, "updated\n", 0755)
+			before := hostFileReview(t, repo)
+			if len(before.Applicable()) != 1 {
+				t.Fatalf("missing initial proposal: %v", before.Changes)
+			}
+			switch when {
+			case "review", "same target":
+				change()
+			default:
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == when {
+						change()
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+			}
+			_, err := before.Publish(t.Context())
+			got := hostFileBody(t, filepath.Join(repo, rel))
+			if when == "same target" {
+				if err != nil || got != "updated\n" || hostFileBody(t, filepath.Join(repo, "src/app.js")) != "saved\n" {
+					t.Fatalf("unrelated save: %q, %v", got, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrHostFilesChanged) || got != "true\n" {
+				t.Fatalf("changed Git role: %q, %v", got, err)
+			}
+			now := hostFileReview(t, repo)
+			if len(now.Changes) != 1 || now.Changes[0].Refused == "" || now.Changes[0].Diff != nil {
+				t.Fatalf("changed Git role was allowed: %v", now.Changes)
+			}
+		})
+	}
+}
+
+func TestHostFilesBindAdditionalGitUses(t *testing.T) {
+	for _, file := range []string{".mcp.json", "tools/hooks/pre-commit"} {
+		t.Run(file, func(t *testing.T) {
+			repo := linkedHooksFixture(t)
+			box := gitProposals(t, repo)
+			putHostFile(t, box.Source(), file, "{}\n", 0644)
+			before := hostFileReview(t, repo)
+			if len(before.Applicable()) != 1 {
+				t.Fatalf("initial review = %v", before.Changes)
+			}
+			putHostFile(t, repo, ".git/config", "[include]\n\tpath = ../.gitconfig\n[core]\n\tattributesFile = "+file+"\n", 0644)
+			if _, err := before.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("new Git use did not invalidate review: %v", err)
+			}
+		})
+	}
+}
+
+func TestHostFilesFoldedGitTargets(t *testing.T) {
+	repo := gitHooksFixture(t, "[include]\n\tpath = ../tools/config\n\tpath = ../tools/missing\n")
+	putHostFile(t, repo, "Tools/config", "[core]\n", 0644)
+	if _, err := os.Stat(filepath.Join(repo, "tools/config")); errors.Is(err, os.ErrNotExist) {
+		t.Skip("case-sensitive filesystem")
+	}
+	snapshot, err := captureFilesystemSnapshot(repo, fsfilter.Profile{Fold: true}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := prepareHostFiles(t.Context(), repo, snapshot, "claude", "")
+	if err != nil || box == nil {
+		t.Fatalf("folded target: %v, %v", box, err)
+	}
+	defer box.close()
+	putHostFile(t, box.Source(), "Tools/config", "[core]\n\tbare = false\n", 0644)
+	putHostFile(t, box.Source(), "Tools/missing", "[core]\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Applicable()) != 2 {
+		t.Fatalf("folded proposals: %v", review.Changes)
+	}
+	if _, err := review.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

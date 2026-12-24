@@ -476,7 +476,10 @@ Facts that are easy to get wrong:
   `create`. Above `hostFilesNamed`, `scanHostFileBox` reads the host's settings again
   (`currentGitPaths`, a `hostFileTree` with no inventory that asks the disk) once per box, and
   only when such a path has a change: a path they no longer lead to is `Refused`
-  (`hostFileUnnamed`). The change is judged first, because `key()` holds the conflict and must be
+  (`hostFileUnnamed`). Admission compares the resolved list under the proposal lock. A review
+  and each individual write require the same resolved name and Git purpose. Replacing a link
+  with another spelling of the same destination still works. A switch from hooks to info
+  requires a fresh proposal. The change is judged first, because `key()` holds the conflict and must be
   the same for the status scan, which reads no settings. `Publish` reviews again under the lock,
   so settings changed after the person read the review give another digest and nothing is written.
 - **Staging is still `.claude/.coop-publish`.** It is reserved `Frozen` in every checkout that is
@@ -1163,6 +1166,7 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-23 — Bind linked Git proposals to their resolved names and use through publication.
 - 2026-12-23 — Bind direct project helpers to settings reviews, including writer coverage, file versions and the order of publication.
 
 - 2026-12-23 — Check generated hooks from included settings under both backends. The index and

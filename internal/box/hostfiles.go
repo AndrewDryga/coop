@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -238,6 +239,10 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 		}
 		// A proposal can be accepted between the launch census and
 		// registration. Never admit a writer with stale helper rules.
+		profile := snapshot.policy.Profile
+		if !maps.Equal(gitUses(snapshot.gitPaths, profile, ""), gitUses(currentGitPaths(repo), profile, "")) {
+			return errors.New("project Git settings changed during admission, retry the launch")
+		}
 		protected := protectedHelpers(snapshot.policy)
 		tree := hostFileTree{root: repo}
 		for _, target := range currentHookTargets(repo, root) {
@@ -482,6 +487,8 @@ type HostFileDiffRow struct {
 
 // HostFileChange is one file a box proposes to change on the host.
 type HostFileChange struct {
+	gitUses    map[hostGitPath]struct{}
+	gitProfile fsfilter.Profile
 	helpers    []hostHelper
 	heldReason bool
 	held       bool
@@ -791,30 +798,30 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 		}
 		return c
 	}
-	// A path the box may propose for only because Git's settings led to it at the launch is
-	// refused once they no longer do: Git on the host does not read the file then, and a yes would
-	// write an ordinary project file. The settings are read once, and only when such a path has
-	// a change that a person is about to be shown or to apply. The change is judged like any
-	// other first: its key holds the conflict and must not depend on how much a reader asks for.
+	// Check every use, even for a file that only the agent's settings
+	// named at launch. A Git include could have been added since then.
+	// Judge first so the conflict key stays the same in the status scan.
 	var gitNow []hostGitPath
 	gitRead := false
-	unnamed := func(c *HostFileChange) {
-		if _, fixed := hostsurface.HostFile(c.Path); fixed || slices.Contains(targets, c.Path) || detail == hostFilesNamed || c.Refused != "" {
+	checkGit := func(c *HostFileChange) {
+		if detail == hostFilesNamed || c.Refused != "" {
 			return
 		}
-		named, counts := gitPathNamed(manifest.Git, c.Path)
-		if !counts {
-			return
-		}
-		if !gitPathSpelledAsHost(root, named, c.Path) {
+		if named, ok := gitPathNamed(manifest.Git, c.Path); ok && !gitPathSpelledAsHost(root, named, c.Path) {
 			c.Refused, c.Applied, c.Diff = "the project spells it "+named.Path+", and under another spelling it would be an ordinary new file: propose it under that name", false, nil
 			return
 		}
 		if !gitRead {
 			gitNow, gitRead = currentGitPaths(repo), true
 		}
-		if _, named := gitPathKind(gitNow, c.Path); !named {
-			c.Refused, c.Applied, c.Diff = hostFileUnnamed, false, nil
+		c.gitProfile = manifest.Profile
+		c.gitUses = gitUses(manifest.Git, manifest.Profile, c.Path)
+		now := gitUses(gitNow, manifest.Profile, c.Path)
+		if !maps.Equal(c.gitUses, now) {
+			c.Refused, c.Applied, c.Diff = "Git now uses a different path or reads this file for a different purpose. Propose the change from a new box.", false, nil
+			if len(now) == 0 {
+				c.Refused = hostFileUnnamed
+			}
 		}
 	}
 	seen := map[string]bool{}
@@ -882,7 +889,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 				c.Refused = "the proposed file " + candidate.problem
 			default:
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
-				unnamed(&c)
+				checkGit(&c)
 				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail >= hostFilesJudged && c.Applicable() {
 					c.readHelpers(root, commands, manifest)
 					if detail == hostFilesShown {
@@ -914,7 +921,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 		c := change(base.Path)
 		c.Operation = "delete"
 		judgeHostFile(&c, readHostFile(root, base.Path), hostFileState{}, detail)
-		unnamed(&c)
+		checkGit(&c)
 		scan.changes = append(scan.changes, c)
 	}
 	return scan, nil
@@ -1414,6 +1421,11 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				return err
 			}
 			if base, err := current.checkoutBase(); err != nil || base != current.checkout {
+				return ErrHostFilesChanged
+			}
+			// An outside editor can change a Git link without touching the
+			// candidate, the index or the reviewed branch.
+			if !maps.Equal(change.gitUses, gitUses(currentGitPaths(r.Repo), change.gitProfile, change.Path)) {
 				return ErrHostFilesChanged
 			}
 			if err := change.checkHelpers(root, changes); err != nil {

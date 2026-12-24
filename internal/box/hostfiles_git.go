@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
 
@@ -294,6 +295,25 @@ func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 func gitPathKind(paths []hostGitPath, rel string) (string, bool) {
 	named, ok := gitPathNamed(paths, rel)
 	return named.Kind, ok
+}
+
+// gitUses compares the inventory's disk spelling with the spelling Git
+// asked for, under this checkout's naming rules. With no file selected
+// admission checks the whole set. During review unrelated changes can pass.
+func gitUses(paths []hostGitPath, profile fsfilter.Profile, file string) map[hostGitPath]struct{} {
+	var uses map[hostGitPath]struct{}
+	file = fsfilter.NormalizeName(file, profile)
+	for _, target := range paths {
+		target.Path = fsfilter.NormalizeName(target.Path, profile)
+		if file != "" && file != target.Path && !(gitFolderKind(target.Kind) && strings.HasPrefix(file, target.Path+"/")) {
+			continue
+		}
+		if uses == nil {
+			uses = make(map[hostGitPath]struct{})
+		}
+		uses[target] = struct{}{}
+	}
+	return uses
 }
 
 // gitPathNamed is the entry of paths that gitPathKind judges rel by.
