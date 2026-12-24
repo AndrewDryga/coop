@@ -1998,33 +1998,44 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 
 	if !spec.Login {
 		for _, name := range configAgents {
-			role, err := selectedRoleHome(cfg, spec, name)
+			selected, err := selectedPersonalFolder(cfg, spec, name)
 			if err != nil {
 				return -1, err
 			}
-			target := path.Join(cfg.HomeInBox, agents.HomeDir(name), role.sub)
-			if slices.ContainsFunc(proleMounts, func(m extraMount) bool { return m.box == target }) {
-				continue
-			}
-			roles, err := role.read()
-			if err != nil {
-				return -1, err
-			}
-			dir, err := composedCopyDir(spec.Repo, artifacts.parent, "coop-roles-"+name+"-", privateRoots...)
-			if err != nil {
-				return -1, err
-			}
-			tmpDirs = append(tmpDirs, dir)
-			if err := seedRoleFiles(dir, roles.Files); err != nil {
-				return -1, err
-			}
-			synthMounts = append(synthMounts, extraMount{dir, target})
-			defer func() {
-				if saveErr := role.finish(roles, dir, &tmpDirs, &retainArtifacts); saveErr != nil {
-					result = errors.Join(result, saveErr)
+			for _, folder := range selected.folders() {
+				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), folder.sub)
+				// A project fallback already owns the whole skills folder. Never
+				// treat project content as an edit to the user's personal files.
+				covers := func(m extraMount) bool { return m.box == target }
+				if slices.ContainsFunc(proleMounts, covers) || slices.ContainsFunc(synthMounts, covers) {
+					continue
 				}
-			}()
+				if folder.kind == "skills" {
+					if err := folder.checkTarget(); err != nil {
+						return -1, err
+					}
+				}
+				snapshot, err := folder.read()
+				if err != nil {
+					return -1, err
+				}
+				dir, err := composedCopyDir(spec.Repo, artifacts.parent, "coop-"+folder.kind+"-"+name+"-", privateRoots...)
+				if err != nil {
+					return -1, err
+				}
+				tmpDirs = append(tmpDirs, dir)
+				if err := seedPersonalFiles(dir, snapshot.Files); err != nil {
+					return -1, err
+				}
+				synthMounts = append(synthMounts, extraMount{dir, target})
+				defer func() {
+					if saveErr := folder.finish(snapshot, dir, &tmpDirs, &retainArtifacts); saveErr != nil {
+						result = errors.Join(result, saveErr)
+					}
+				}()
+			}
 		}
+
 	}
 
 	// Shell snapshots are generated code. Keep the same history and credentials, but
@@ -3563,9 +3574,9 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 				return
 			}
 			var own []genFile
-			nested := map[string][]byte{}
+			nested := map[string]personalFile{}
 			if selected, e := cfg.NativeHome(lead); e == nil && selected == home {
-				h, roleErr := selectedRoleHome(cfg, spec, lead)
+				h, roleErr := selectedPersonalFolder(cfg, spec, lead)
 				if roleErr != nil {
 					err = roleErr
 					return
@@ -3575,9 +3586,9 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 					err = roleErr
 					return
 				}
-				for _, name := range roleNames(roles.Files) {
+				for _, name := range personalNames(roles.Files) {
 					if filepath.Base(name) == name {
-						own = append(own, genFile{name, string(roles.Files[name])})
+						own = append(own, genFile{name, string(roles.Files[name].Data)})
 					} else {
 						nested[name] = roles.Files[name]
 					}
@@ -3591,7 +3602,7 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 				return
 			}
 			tmpDirs = append(tmpDirs, dir)
-			if err = seedRoleFiles(dir, nested); err != nil {
+			if err = seedPersonalFiles(dir, nested); err != nil {
 				return
 			}
 			dst := strings.TrimRight(cfg.HomeInBox, "/") + "/" + strings.Trim(support.HomeDir, "/")

@@ -43,14 +43,19 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-Personal roles live beside a provider's mounted home. The owner record, generation and
+Personal roles and skills live beside a provider's mounted home. The owner record, generation and
 account or editor scope select one approved snapshot. A writable launch copy produces a
 separate draft on exit. Presets include the approved files in a read-only directory with
-generated names winning. The `host_files` panel answers one group at a time. A role digest
+generated names winning. The `host_files` panel answers one group at a time. A personal file digest
 binds even refused entries because an answer also retires them. Under home custody the host
 recomputes the review and atomically saves the answer before retiring the draft. The last
 draft marker covers an interrupted rename. An ordinary project-file answer never publishes
-a role. The originals stay in the old home and remain untrusted until review.
+a personal file. The originals stay in the old home and remain untrusted until review.
+
+A skill directory is one approval unit. Fingerprint file names, executable flags and
+contents together. Refuse the whole skill when any member conflicts or cannot be shown.
+Never import a synthesized project copy or Codex's bundled `.system` files as personal
+changes. Private writable copies are exact runfile mounts for each selected provider.
 
 Loose definitions may come from a writable home that sees only a subset of its own files.
 Each
@@ -76,6 +81,8 @@ each temporary source after Run. Making those copies read-only changes native CL
 it is not an assertion repair. Instruction and MCP mounts have separate read-only contracts.
 
 ## Changelog
+
+- 2026-12-23 — include personal skills and their executable scripts in provider file review.
 
 - 2026-12-23 — isolate personal role copies, legacy review, acceptance and interrupted retirement.
 - 2026-10-17 — the TMPDIR fallback is gone: `composedCopyDir` refuses an empty parent, every test

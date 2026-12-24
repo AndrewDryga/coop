@@ -503,9 +503,9 @@ const (
 // HostFilesReview is the host file changes the boxes of a project propose and a person has not
 // answered.
 type HostFilesReview struct {
-	roles   *roleReview
-	Repo    string
-	Changes []HostFileChange
+	personal *personalReview
+	Repo     string
+	Changes  []HostFileChange
 }
 
 // ReviewHostFiles reads the pending host file changes for repo. Before it does, a copy a box has
@@ -1045,11 +1045,11 @@ func hiddenCharacter(text []byte) (line int, found rune, ok bool) {
 // both versions. A candidate that changes, a host file that changes and a new proposal all give
 // another digest; a change that cannot be applied is not part of it.
 func (r HostFilesReview) Digest() string {
-	// A role answer also retires conflicting and refused definitions. Bind
+	// A personal file answer also retires conflicting and refused definitions. Bind
 	// all entries the owner saw, even when none can be applied.
-	if r.PersonalRoles() {
-		body, _ := json.Marshal([]any{"coop-personal-roles-v1", r.Repo, r.Changes})
-		return roleHash(body, true)
+	if r.PersonalKind() != "" {
+		body, _ := json.Marshal([]any{"coop-personal-files-v1", r.Repo, r.Changes})
+		return personalHash(body, true)
 	}
 	keys := []string{}
 	for _, change := range r.Applicable() {
@@ -1073,8 +1073,8 @@ func (r HostFilesReview) Applicable() []HostFileChange {
 
 // CandidateFolder is where box id keeps its proposed files on this computer.
 func (r HostFilesReview) CandidateFolder(id string) string {
-	if r.roles != nil {
-		return r.roles.home.dir
+	if r.personal != nil {
+		return r.personal.home.dir
 	}
 	home, _ := hostFilesHome(r.Repo)
 	return filepath.Join(home, "boxes", id, "files")
@@ -1216,8 +1216,8 @@ func (r HostFilesReview) shown(current HostFilesReview) []HostFileChange {
 // Dismiss remembers that a person said no to exactly these changes, or was shown the ones that
 // cannot be applied. A running box keeps its proposal; one that has ended has it moved to kept/.
 func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
-	if r.roles != nil {
-		return r.answerRoles(ctx, false)
+	if r.personal != nil {
+		return r.answerPersonalFiles(ctx, false)
 	}
 	var result HostFilesResult
 	home, err := hostFilesHome(r.Repo)
@@ -1260,8 +1260,8 @@ func publishStep(step string, dir *os.File, name string) error {
 // box started from (or already the candidate, after an interrupted run); and only then writes. A
 // change that cannot be applied stays out and stops no other.
 func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
-	if r.roles != nil {
-		return r.answerRoles(ctx, true)
+	if r.personal != nil {
+		return r.answerPersonalFiles(ctx, true)
 	}
 	var result HostFilesResult
 	home, err := hostFilesHome(r.Repo)

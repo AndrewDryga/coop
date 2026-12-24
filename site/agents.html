@@ -110,7 +110,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#where-agent-settings-live">Where agent settings live</a></li>
-<li class="reference-subsection"><a href="#personal-roles">Personal roles</a></li>
+<li class="reference-subsection"><a href="#personal-roles-and-skills">Personal roles and skills</a></li>
 <li class="reference-subsection"><a href="#resume-a-session">Resume a session</a></li>
 <li><a href="#what-each-run-can-see">What each run can see</a></li>
 <li class="reference-subsection"><a href="#blast-radius">Blast radius</a></li>
@@ -271,16 +271,21 @@ the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 a finished turn can be reopened after the box stops or the editor restarts. A session that was
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.</p>
-<h3 id="personal-roles">Personal roles</h3>
-<p>Use <code>coop approve</code> in the project to review changes to the personal roles that an agent
-loads from its home. The desktop approval panel shows the same files. A native session uses
-the roles you accepted for that project, provider and account. Editor sessions keep their own
-roles across account switches.</p>
+<h3 id="personal-roles-and-skills">Personal roles and skills</h3>
+<p>Use <code>coop approve</code> in the project to review changes to personal roles and skills
+that an agent loads from its home. The desktop approval panel shows the same files. A native session uses
+the files you accepted for that project, provider and account. Editor sessions keep their own
+settings across account switches.</p>
 <p>Each box can edit a private copy. When it exits, co:op saves the changes for review. A new
 session starts with the last version you accepted. If two boxes change the same definition,
 accepting one leaves the other for review as a conflict. Generated roles from a preset take
 precedence and their folder remains read-only. Project roles in the checkout stay live.</p>
-<p>On upgrade, co:op leaves existing personal role files in place and shows them for review.
+<p>A skill and its scripts go together. If a file cannot be reviewed in full, co:op leaves
+the whole skill out. Other skills can still be accepted. The review includes changes to
+whether a script can run. Codex installs its bundled skills in a fresh <code>.system</code> folder
+and those files never enter the review. When co:op already supplies a copy of shared
+project skills at the same location, that copy keeps precedence.</p>
+<p>On upgrade, co:op leaves existing personal files in place and shows them for review.
 Declining a version keeps the file and leaves the last accepted definition in use. If the
 project also has pending changes to host files, co:op shows those first. Reopen the review
 to see the next group. Review each group separately. Approving network access never approves

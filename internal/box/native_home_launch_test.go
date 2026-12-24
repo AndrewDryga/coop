@@ -162,7 +162,7 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 			write(filepath.Join(roles, "team", "nested.md"), "nested")
 			write(filepath.Join(roles, generated), "firstlaunch")
 			review, err := ReviewApprovalFiles(cfg, repo)
-			if err != nil || !review.PersonalRoles() || len(review.Applicable()) != 3 {
+			if err != nil || review.PersonalKind() != "roles" || len(review.Applicable()) != 3 {
 				t.Fatalf("review personal helpers: %+v, %v", review, err)
 			}
 			if _, err := review.Publish(t.Context()); err != nil {

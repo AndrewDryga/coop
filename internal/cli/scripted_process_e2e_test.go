@@ -428,7 +428,7 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
-		if recordedShellSnapshots(mount) || recordedPersonalRoles(mount, provider) {
+		if recordedShellSnapshots(mount) || recordedPersonalFolders(mount, provider) {
 			continue
 		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
@@ -456,10 +456,16 @@ func processCacheVolume(name string) string {
 	return fmt.Sprintf("%s-%d-%d", name, os.Getuid(), os.Getgid())
 }
 
-func recordedPersonalRoles(m processMount, provider string) bool {
+func recordedPersonalFolders(m processMount, provider string) bool {
 	adapter, ok := agents.Get(provider)
-	return ok && !m.ReadOnly && m.Target == "<container>/home/node/"+adapter.NativeSubagents().HomeDir &&
-		recordedGeneratedMountPath(m.Source) && strings.HasPrefix(filepath.Base(m.Source), "coop-roles-"+provider+"-")
+	if !ok || m.ReadOnly || !recordedGeneratedMountPath(m.Source) {
+		return false
+	}
+	base := filepath.Base(m.Source)
+	if m.Target == "<container>/home/node/"+agents.HomeDir(provider)+"/skills" {
+		return adapter.SkillsCapable() && strings.HasPrefix(base, "coop-skills-"+provider+"-")
+	}
+	return m.Target == "<container>/home/node/"+adapter.NativeSubagents().HomeDir && strings.HasPrefix(base, "coop-roles-"+provider+"-")
 }
 
 func recordedShellSnapshots(m processMount) bool {

@@ -59,19 +59,25 @@ a finished turn can be reopened after the box stops or the editor restarts. A se
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.
 
-### Personal roles
+### Personal roles and skills
 
-Use `coop approve` in the project to review changes to the personal roles that an agent
-loads from its home. The desktop approval panel shows the same files. A native session uses
-the roles you accepted for that project, provider and account. Editor sessions keep their own
-roles across account switches.
+Use `coop approve` in the project to review changes to personal roles and skills
+that an agent loads from its home. The desktop approval panel shows the same files. A native session uses
+the files you accepted for that project, provider and account. Editor sessions keep their own
+settings across account switches.
 
 Each box can edit a private copy. When it exits, co:op saves the changes for review. A new
 session starts with the last version you accepted. If two boxes change the same definition,
 accepting one leaves the other for review as a conflict. Generated roles from a preset take
 precedence and their folder remains read-only. Project roles in the checkout stay live.
 
-On upgrade, co:op leaves existing personal role files in place and shows them for review.
+A skill and its scripts go together. If a file cannot be reviewed in full, co:op leaves
+the whole skill out. Other skills can still be accepted. The review includes changes to
+whether a script can run. Codex installs its bundled skills in a fresh `.system` folder
+and those files never enter the review. When co:op already supplies a copy of shared
+project skills at the same location, that copy keeps precedence.
+
+On upgrade, co:op leaves existing personal files in place and shows them for review.
 Declining a version keeps the file and leaves the last accepted definition in use. If the
 project also has pending changes to host files, co:op shows those first. Reopen the review
 to see the next group. Review each group separately. Approving network access never approves

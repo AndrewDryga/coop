@@ -151,7 +151,7 @@ impl State {
 #[derive(Clone, Default)]
 pub struct HostFiles {
     /// Accepted definitions go to the provider's private settings for this project.
-    pub personal_roles: bool,
+    pub personal_kind: String,
     pub changes: Vec<FileChange>,
     /// How many of them a yes writes.
     pub applicable: usize,
@@ -602,7 +602,7 @@ impl Session {
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
         if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {
             review.host_files = Some(HostFiles {
-                personal_roles: state.doc.as_ref().is_some_and(|doc| doc["host_files"]["personal_roles"] == true),
+                personal_kind: state.doc.as_ref().map(|doc| text(&doc["host_files"], "personal_kind")).unwrap_or_default(),
                 applicable: changes.iter().filter(|c| !c.left_out).count(),
                 changes,
                 busy: state.files_answer,
@@ -760,6 +760,9 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
                 rows.push(row(' ', 0, trigger));
             }
             rows.push(row(' ', 1, format!("from {}", text(c, "origin"))));
+            if files["personal_kind"].is_string() && text(c, "operation") == "create" && text(c, "mode") == "0700" {
+                rows.push(row(' ', 1, "Executable by the owner (0700)".into()));
+            }
             if !refused.is_empty() {
                 rows.push(row('!', 0, format!("Not applied: {refused}.")));
             }
@@ -780,7 +783,10 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
                 rows.push(row('!', 0, format!("co:op could not read this command to its end: {command}")));
             }
             if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
-                let removed = if files["personal_roles"] == true { "Future sessions stop using this role." } else { "The file is removed from the project." };
+                let removed = match files["personal_kind"].as_str() {
+                    Some("roles" | "skills") => "Future sessions stop using this file.",
+                    _ => "The file is removed from the project.",
+                };
                 rows.push(row(' ', 0, removed.into()));
             }
             for line in list(c, "diff") {
@@ -2308,12 +2314,22 @@ esac
     /// Each proposed change is drawn with what runs it, who proposes it and every changed line; a
     /// change coop refuses says why and is no part of the count a yes applies.
     #[test]
+    fn personal_skill_review_shows_executable_files() {
+        let doc = json!({"host_files":{"personal_kind":"skills","changes":[
+            {"operation":"create", "mode":"0700", "path_display":"skills/check/run.sh"},
+            {"operation":"create", "mode":"0600", "path_display":"skills/check/SKILL.md"}]}});
+        let files = host_files_changes(&doc);
+        assert!(files[0].rows.iter().any(|r| r.text.contains("0700")));
+        assert!(!files[1].rows.iter().any(|r| r.text.contains("0700")));
+    }
+
+    #[test]
     fn personal_roles_require_their_own_file_answer() {
         let mut doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
-        doc["host_files"]["personal_roles"] = json!(true);
+        doc["host_files"]["personal_kind"] = json!("roles");
         let answer = host_files_args(&doc, true).unwrap();
         let files = Session::simulated("p", Some(doc)).review().host_files.expect("personal roles");
-        assert!(files.personal_roles);
+        assert_eq!(files.personal_kind, "roles");
         assert_eq!(answer[1], "--host-files-digest");
     }
 
@@ -2321,7 +2337,7 @@ esac
     fn proposed_host_files_are_shown_change_by_change() {
         let doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
         let files = Session::simulated("p", Some(doc)).review().host_files.expect("the section");
-        assert!(!files.personal_roles);
+        assert!(files.personal_kind.is_empty());
         assert_eq!((files.changes.len(), files.applicable, files.busy, files.ok), (3, 2, None, None));
         let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.depth, r.text.clone())).collect::<Vec<_>>();
         let (hook, refused, settings) = (&files.changes[0], &files.changes[1], &files.changes[2]);

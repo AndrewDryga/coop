@@ -493,7 +493,7 @@ func TestApprovePersonalRoles(t *testing.T) {
 	helper := filepath.Join(home, "agents", "review", "helper.md")
 	writeHostFileFixture(t, helper, "first\n")
 	first, _ := approveJSONRun(t, a)
-	if first.HostFiles == nil || !first.HostFiles.PersonalRoles || len(first.HostFiles.Changes) != 1 ||
+	if first.HostFiles == nil || first.HostFiles.PersonalKind != "roles" || len(first.HostFiles.Changes) != 1 ||
 		first.HostFiles.Changes[0].Path != "agents/review/helper.md" || !strings.Contains(first.HostFiles.Changes[0].Origin, "work") {
 		t.Fatalf("unexpected personal role review: %+v", first.HostFiles)
 	}

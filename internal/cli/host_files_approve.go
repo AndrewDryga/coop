@@ -25,7 +25,7 @@ const (
 
 // approveHostFilesJSON is the host files review in coop approve --json.
 type approveHostFilesJSON struct {
-	PersonalRoles bool `json:"personal_roles,omitempty"`
+	PersonalKind string `json:"personal_kind,omitempty"`
 	// Digest names the changes a yes applies: the ones with no refused and no conflict.
 	// coop approve --host-files-digest <digest> --yes applies them, and --no declines them.
 	Digest  string                `json:"digest"`
@@ -80,7 +80,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{PersonalRoles: review.PersonalRoles(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
@@ -148,8 +148,8 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	}
 	plain := func(s string) string { return s }
 	heading := "Files that run on this computer"
-	if review.PersonalRoles() {
-		heading = "Personal roles for future sessions"
+	if kind := review.PersonalKind(); kind != "" {
+		heading = "Personal " + kind + " for future sessions"
 	}
 	fmt.Fprintln(w, pal.Bold(heading))
 	for _, c := range review.Changes {
@@ -232,8 +232,8 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 		return hostFilesAnswered(0, result, err)
 	}
 	prompt := hostFilesPrompt
-	if review.PersonalRoles() {
-		prompt = "Use these personal roles in future sessions for this project?"
+	if kind := review.PersonalKind(); kind != "" {
+		prompt = "Use these personal " + kind + " in future sessions for this project?"
 	}
 	confirmed := confirm(prompt)
 	if err := ctx.Err(); err != nil {

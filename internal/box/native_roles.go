@@ -22,30 +22,62 @@ import (
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
+type personalFile struct {
+	Data       []byte
+	Executable bool `json:",omitempty"`
+}
+
+// The first role receipts and drafts stored bytes directly. These records
+// predate executable skills, so reading one cannot enable execution.
+func (f *personalFile) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && (data[0] == '"' || bytes.Equal(data, []byte("null"))) {
+		*f = personalFile{}
+		return json.Unmarshal(data, &f.Data)
+	}
+	type record personalFile
+	return json.Unmarshal(data, (*record)(f))
+}
+
+func (f personalFile) mode() os.FileMode {
+	if f.Executable {
+		return 0700
+	}
+	return 0600
+}
+
+func (f personalFile) version(exists bool) string {
+	hash := personalHash(f.Data, exists)
+	if f.Executable {
+		return hash + "+x"
+	}
+	return hash
+}
+
 // Only home/ is mounted. The owner, accepted definitions and saved proposals
 // live beside it. In particular, upgrading never endorses files found in home/.
-type nativeRoles struct {
+type personalSnapshot struct {
 	Owner nativeHomeOwner
-	Files map[string][]byte
+	Files map[string]personalFile
 	// A loose file stays where its author put it, even after a refusal.
 	Seen      map[string]string
 	LastDraft string
 }
 
-type roleDraft struct {
+type personalDraft struct {
 	Owner nativeHomeOwner
 	Base  map[string]string
-	Files map[string][]byte
+	Files map[string]personalFile
 }
 
-type roleHome struct {
+type personalFolder struct {
 	cfg      *config.Config
 	owner    nativeHomeOwner
 	parts    []string
 	dir, sub string
+	kind     string
 }
 
-func personalRoleHome(cfg *config.Config, d historyDomain, provider, account string, editor bool) roleHome {
+func personalRoleFolder(cfg *config.Config, d historyDomain, provider, account string, editor bool) personalFolder {
 	a, _ := agents.Get(provider)
 	sub := strings.TrimPrefix(a.NativeSubagents().HomeDir, agents.HomeDir(provider)+"/")
 	if account == "" {
@@ -56,29 +88,39 @@ func personalRoleHome(cfg *config.Config, d historyDomain, provider, account str
 		account = ""
 		parts = []string{provider, "acp-homes", d.key()}
 	}
-	return roleHome{cfg, d.owner(provider, account, editor), parts, filepath.Join(cfg.ConfigDir, filepath.Join(parts...)), sub}
+	return personalFolder{cfg, d.owner(provider, account, editor), parts, filepath.Join(cfg.ConfigDir, filepath.Join(parts...)), sub, "roles"}
 }
 
-const approvedRoleFile = "approved-roles.json"
+// The two folders use independent accepted versions and draft queues.
+func (h personalFolder) folders() []personalFolder {
+	all := []personalFolder{h}
+	if provider, ok := agents.Get(h.owner.Provider); ok && provider.SkillsCapable() {
+		h.sub, h.kind = "skills", "skills"
+		all = append(all, h)
+	}
+	return all
+}
+func (h personalFolder) approvedFile() string { return "approved-" + h.kind + ".json" }
+func (h personalFolder) draftPrefix() string  { return strings.TrimSuffix(h.kind, "s") + "-draft-" }
 
 // read is also used on the launch path. Atomic replacement lets launches
 // carry on with the last approved version while a person reads a review.
-func (h roleHome) read() (nativeRoles, error) {
-	var roles nativeRoles
-	found, err := config.ReadRecord(filepath.Join(h.dir, approvedRoleFile), &roles)
+func (h personalFolder) read() (personalSnapshot, error) {
+	var snapshot personalSnapshot
+	found, err := config.ReadRecord(filepath.Join(h.dir, h.approvedFile()), &snapshot)
 	if err != nil {
-		return roles, err
+		return snapshot, err
 	}
-	if found && (roles.Owner != h.owner || roles.Files == nil || roles.Seen == nil) {
-		return roles, errors.New("invalid or mismatched personal role record")
+	if found && (snapshot.Owner != h.owner || snapshot.Files == nil || snapshot.Seen == nil) {
+		return snapshot, errors.New("invalid or mismatched personal file record")
 	}
 	if !found {
-		roles = nativeRoles{Owner: h.owner, Files: make(map[string][]byte), Seen: make(map[string]string)}
+		snapshot = personalSnapshot{Owner: h.owner, Files: make(map[string]personalFile), Seen: make(map[string]string)}
 	}
-	return roles, nil
+	return snapshot, nil
 }
 
-func (h roleHome) update(ctx context.Context, f func(*accountAuthorityRoot, nativeRoles) error) error {
+func (h personalFolder) update(ctx context.Context, f func(*accountAuthorityRoot, personalSnapshot) error) error {
 	if !h.owner.ACP {
 		release, err := lockAccountHomes(ctx, HistoryAccountRoot(h.cfg, h.owner.Provider, h.owner.Account), false)
 		if err != nil {
@@ -104,14 +146,14 @@ func (h roleHome) update(ctx context.Context, f func(*accountAuthorityRoot, nati
 	if !ok || owner != h.owner {
 		return ErrHostFilesChanged
 	}
-	roles, err := h.read()
+	snapshot, err := h.read()
 	if err != nil {
 		return err
 	}
-	return f(root, roles)
+	return f(root, snapshot)
 }
 
-func roleHash(data []byte, exists bool) string {
+func personalHash(data []byte, exists bool) string {
 	if !exists {
 		return ""
 	}
@@ -119,31 +161,64 @@ func roleHash(data []byte, exists bool) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func readPersonalFile(dir *os.File, name string) (personalFile, error) {
+	f, err := safefile.OpenRegular(dir, name)
+	if err != nil {
+		return personalFile{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return personalFile{}, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxOwnAgentFileBytes+1))
+	if err != nil {
+		return personalFile{}, err
+	}
+	if len(data) > maxOwnAgentFileBytes {
+		return personalFile{}, errors.New("file exceeds 1 MiB")
+	}
+	return personalFile{Data: data, Executable: info.Mode()&0111 != 0}, nil
+}
+
 // Never interpret a partial listing as a deletion. Role folders can contain
 // groups of definitions, so keep their relative names in the private copy.
-func readRoleFiles(root *os.File) (map[string][]byte, error) {
-	out := map[string][]byte{}
+func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFile, error) {
+	out := map[string]personalFile{}
+	bundled := ""
+	if h.kind == "skills" {
+		provider, _ := agents.Get(h.owner.Provider)
+		if b, ok := provider.(agents.BundledSkills); ok {
+			bundled = b.BundledSkillsDir()
+		}
+	}
 	count, total := 0, 0
 	var visit func(*os.File, string, int) error
 	visit = func(dir *os.File, prefix string, depth int) error {
 		if depth > maxHostFileDepth {
-			return errors.New("personal role folders are too deeply nested")
+			return errors.New("personal provider folders are too deeply nested")
 		}
-		entries, err := dir.ReadDir(maxOwnAgentFiles + 1)
+		// Read one overflow entry as well as the possible bundled folder.
+		entries, err := dir.ReadDir(maxOwnAgentFiles + 2)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		count += len(entries)
-		if count > maxOwnAgentFiles {
-			return fmt.Errorf("more than %d personal role entries", maxOwnAgentFiles)
-		}
 		for _, entry := range entries {
 			name := entry.Name()
+			// Some clients install bundled skills at startup. Refresh them
+			// in the launch copy without offering them as personal changes.
+			if depth == 0 && name == bundled {
+				continue
+			}
+			count++
+			if count > maxOwnAgentFiles {
+				return fmt.Errorf("more than %d personal files", maxOwnAgentFiles)
+			}
 			if !utf8.ValidString(name) {
-				return errors.New("a personal role name is not UTF-8")
+				return errors.New("a personal file name is not UTF-8")
 			}
 			path := filepath.Join(prefix, name)
 			if entry.IsDir() {
@@ -158,13 +233,13 @@ func readRoleFiles(root *os.File) (map[string][]byte, error) {
 				}
 				continue
 			}
-			data, err := safefile.ReadRegular(dir, name, maxOwnAgentFileBytes)
+			data, err := readPersonalFile(dir, name)
 			if err != nil {
-				return fmt.Errorf("read personal role %q: %w", path, err)
+				return fmt.Errorf("read personal file %q: %w", path, err)
 			}
-			total += len(data)
+			total += len(data.Data)
 			if total > 8<<20 {
-				return errors.New("personal roles exceed 8 MiB")
+				return errors.New("personal files exceed 8 MiB")
 			}
 			out[path] = data
 		}
@@ -173,7 +248,7 @@ func readRoleFiles(root *os.File) (map[string][]byte, error) {
 	return out, visit(root, "", 0)
 }
 
-func (h roleHome) loose() (map[string][]byte, error) {
+func (h personalFolder) loose() (map[string]personalFile, error) {
 	root, err := safefile.OpenRoot(filepath.Join(h.dir, "home"))
 	if err != nil {
 		return nil, err
@@ -187,31 +262,65 @@ func (h roleHome) loose() (map[string][]byte, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	return readRoleFiles(dir)
+	return h.readPersonalFiles(dir)
+}
+
+// Roles are individual files. A skill and its supporting scripts form a unit:
+// editing a different script in the same skill invalidates an older proposal.
+func (h personalFolder) group(path string) string {
+	if h.kind == "skills" {
+		name, _, _ := strings.Cut(path, "/")
+		return name
+	}
+	return path
+}
+
+func (h personalFolder) versions(files map[string]personalFile) map[string]string {
+	versions := map[string]string{}
+	if h.kind != "skills" {
+		for path, file := range files {
+			versions[path] = file.version(true)
+		}
+		return versions
+	}
+	groups := map[string]map[string]string{}
+	for path, file := range files {
+		group := h.group(path)
+		if groups[group] == nil {
+			groups[group] = map[string]string{}
+		}
+		groups[group][path] = file.version(true)
+	}
+	for group, entries := range groups {
+		data, _ := json.Marshal(entries)
+		versions[group] = personalHash(data, true)
+	}
+	return versions
 }
 
 // Save only changes from this launch. Each box gets its own proposal, including
 // when another box saved first or the owner approved a newer definition.
-func (h roleHome) save(ctx context.Context, before nativeRoles, dir string) error {
+func (h personalFolder) save(ctx context.Context, before personalSnapshot, dir string) error {
 	root, err := safefile.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	after, err := readRoleFiles(root)
+	after, err := h.readPersonalFiles(root)
 	if err != nil {
 		return err
 	}
-	draft := roleDraft{h.owner, map[string]string{}, map[string][]byte{}}
+	draft := personalDraft{h.owner, map[string]string{}, map[string]personalFile{}}
+	versions := h.versions(before.Files)
 	for path, data := range after {
-		if old, ok := before.Files[path]; !ok || !bytes.Equal(old, data) {
-			draft.Base[path] = roleHash(old, ok)
+		if old, ok := before.Files[path]; !ok || old.Executable != data.Executable || !bytes.Equal(old.Data, data.Data) {
+			draft.Base[path] = versions[h.group(path)]
 			draft.Files[path] = data
 		}
 	}
-	for path, old := range before.Files {
+	for path := range before.Files {
 		if _, ok := after[path]; !ok {
-			draft.Base[path] = roleHash(old, true)
+			draft.Base[path] = versions[h.group(path)]
 		}
 	}
 	if len(draft.Base) == 0 {
@@ -221,27 +330,28 @@ func (h roleHome) save(ctx context.Context, before nativeRoles, dir string) erro
 	if err != nil {
 		return err
 	}
-	return h.update(ctx, func(root *accountAuthorityRoot, _ nativeRoles) error {
-		return writeAccountPrivate(root, "role-draft-"+randid.Hex(8)+".json", body)
+	return h.update(ctx, func(root *accountAuthorityRoot, _ personalSnapshot) error {
+		return writeAccountPrivate(root, h.draftPrefix()+randid.Hex(8)+".json", body)
 	})
 }
 
-type roleReview struct {
-	home  roleHome
+type personalReview struct {
+	seen  map[string]string
+	home  personalFolder
 	id    string
-	draft roleDraft
+	draft personalDraft
 }
 
-func (h roleHome) review(repo string, roles nativeRoles) (HostFilesReview, error) {
+func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFilesReview, error) {
 	r := HostFilesReview{Repo: repo}
-	source := &roleReview{home: h}
+	source := &personalReview{home: h}
 	entries, err := os.ReadDir(h.dir)
 	if err != nil {
 		return r, err
 	}
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "role-draft-") && strings.HasSuffix(e.Name(), ".json") {
-			if e.Name() == roles.LastDraft {
+		if strings.HasPrefix(e.Name(), h.draftPrefix()) && strings.HasSuffix(e.Name(), ".json") {
+			if e.Name() == snapshot.LastDraft {
 				continue
 			}
 			source.id = e.Name()
@@ -255,36 +365,36 @@ func (h roleHome) review(repo string, roles nativeRoles) (HostFilesReview, error
 			break
 		}
 	}
+	versions := h.versions(snapshot.Files)
 	if source.id == "" {
 		files, err := h.loose()
 		if err != nil {
 			// A damaged legacy folder must neither suggest deletions nor block
 			// approval of unrelated access. Preserve every original in place.
-			key := roleHash([]byte(err.Error()), true)
-			if roles.Seen["."] != key {
-				r.roles = source
-				r.Changes = []HostFileChange{{Path: h.sub, Box: "roles-" + roleHash([]byte(h.dir), true), Origin: h.owner.Provider,
-					Operation: "modify", CandidateSHA256: key, Trigger: "Personal roles from an earlier session",
-					Refused: "Could not read the complete folder. Existing roles are unchanged. " + err.Error()}}
+			key := personalHash([]byte(err.Error()), true)
+			if snapshot.Seen["."] != key {
+				r.personal = source
+				r.Changes = []HostFileChange{{Path: h.sub, Box: h.kind + "-" + personalHash([]byte(h.dir), true), Origin: h.owner.Provider,
+					Operation: "modify", CandidateSHA256: key, Trigger: "Personal " + h.kind + " from an earlier session",
+					Refused: "Could not read the complete folder. Existing files are unchanged. " + err.Error()}}
 			}
 			return r, nil
 		}
-		source.draft = roleDraft{h.owner, map[string]string{}, map[string][]byte{}}
+		source.draft = personalDraft{h.owner, map[string]string{}, map[string]personalFile{}}
+		source.seen = h.versions(files)
 		for path, data := range files {
-			if roles.Seen[path] != roleHash(data, true) {
-				old, ok := roles.Files[path]
-				source.draft.Base[path] = roleHash(old, ok)
+			group := h.group(path)
+			old, exists := snapshot.Files[path]
+			if source.seen[group] != snapshot.Seen[group] && data.version(true) != old.version(exists) {
+				source.draft.Base[path] = versions[group]
 				source.draft.Files[path] = data
 			}
 		}
-		for path, seen := range roles.Seen {
-			if path == "." {
-				continue
-			}
-			if _, ok := files[path]; !ok && seen != "" {
-				if old, ok := roles.Files[path]; ok {
-					source.draft.Base[path] = roleHash(old, true)
-				}
+		for path := range snapshot.Files {
+			group := h.group(path)
+			// A loose skill is one complete version, including files it omits.
+			if _, ok := files[path]; !ok && snapshot.Seen[group] != source.seen[group] {
+				source.draft.Base[path] = versions[group]
 			}
 		}
 	}
@@ -292,35 +402,51 @@ func (h roleHome) review(repo string, roles nativeRoles) (HostFilesReview, error
 	if h.owner.ACP {
 		origin = h.owner.Provider + " editor sessions (all accounts)"
 	}
-	id, err := json.Marshal([]any{h.owner, source.id, h.dir})
+	id, err := json.Marshal([]any{h.owner, source.id, h.dir, h.kind, snapshot.Files})
 	if err != nil {
 		return r, err
 	}
-	key := "roles-" + roleHash(id, true)
+	key := h.kind + "-" + personalHash(id, true)
 	for _, path := range slices.Sorted(maps.Keys(source.draft.Base)) {
-		old, exists := roles.Files[path]
+		old, exists := snapshot.Files[path]
 		data, present := source.draft.Files[path]
 		change := HostFileChange{Box: key, Path: filepath.Join(h.sub, path), Origin: origin,
-			Trigger: "Personal role for future " + origin + " in this project", Operation: "modify",
-			BaseSHA256: roleHash(old, exists), CandidateSHA256: roleHash(data, present)}
+			Trigger: "Personal " + h.kind + " for " + origin + " in this project", Operation: "modify",
+			BaseSHA256: personalHash(old.Data, exists), CandidateSHA256: personalHash(data.Data, present)}
 		if exists {
-			change.BaseMode = 0600
+			change.BaseMode = old.mode()
 		} else {
 			change.Operation = "create"
 		}
 		if present {
-			change.Mode = 0600
+			change.Mode = data.mode()
+			if exists && bytes.Equal(data.Data, old.Data) && old.Executable != data.Executable {
+				change.Operation = "mode"
+			}
 		} else {
 			change.Operation = "delete"
 		}
-		if source.draft.Base[path] != change.BaseSHA256 {
+		if source.draft.Base[path] != versions[h.group(path)] {
 			change.Conflict = "another version was accepted after this box started"
 		}
-		change.Diff, change.Refused = hostFileDiff(old, data, &change)
+		change.Diff, change.Refused = hostFileDiff(old.Data, data.Data, &change)
 		r.Changes = append(r.Changes, change)
 	}
+	if h.kind == "skills" {
+		blocked := map[string]bool{}
+		for _, c := range r.Changes {
+			if !c.Applicable() {
+				blocked[h.group(strings.TrimPrefix(c.Path, h.sub+"/"))] = true
+			}
+		}
+		for i, c := range r.Changes {
+			if c.Applicable() && blocked[h.group(strings.TrimPrefix(c.Path, h.sub+"/"))] {
+				r.Changes[i].Conflict = "another file in this skill could not be applied"
+			}
+		}
+	}
 	if r.Pending() {
-		r.roles = source
+		r.personal = source
 	}
 	return r, nil
 }
@@ -332,38 +458,38 @@ func ReviewApprovalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 	if err != nil || normal.Pending() || cfg == nil || cfg.ConfigDir == "" {
 		return normal, err
 	}
-	return reviewPersonalRoles(cfg, normal.Repo)
+	return reviewPersonalFiles(cfg, normal.Repo)
 }
 
-// PendingApprovalFilePaths also covers role-only reviews when no checkout
+// PendingApprovalFilePaths also covers personal file reviews when no checkout
 // files await an answer. Avoid constructing full checkout diffs on status.
 func PendingApprovalFilePaths(cfg *config.Config, repo string) ([]string, error) {
 	paths, err := PendingHostFilePaths(repo)
 	if err != nil || len(paths) != 0 || cfg == nil || cfg.ConfigDir == "" {
 		return paths, err
 	}
-	review, err := reviewPersonalRoles(cfg, hostFilesProject(repo))
+	review, err := reviewPersonalFiles(cfg, hostFilesProject(repo))
 	for _, change := range review.Changes {
 		paths = append(paths, change.Path)
 	}
 	return paths, err
 }
 
-func reviewPersonalRoles(cfg *config.Config, repo string) (HostFilesReview, error) {
+func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, error) {
 	normal := HostFilesReview{Repo: repo}
 	d, err := resolveHistory(repo)
 	if err != nil {
 		return normal, err
 	}
 	for _, provider := range agents.Names() {
-		homes := []roleHome{personalRoleHome(cfg, d, provider, "", true)}
+		homes := []personalFolder{personalRoleFolder(cfg, d, provider, "", true)}
 		accounts, err := os.ReadDir(filepath.Join(cfg.ConfigDir, provider, "native-homes"))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return normal, err
 		}
 		for _, entry := range accounts {
 			if entry.IsDir() && accountNameValid(entry.Name()) {
-				homes = append(homes, personalRoleHome(cfg, d, provider, entry.Name(), false))
+				homes = append(homes, personalRoleFolder(cfg, d, provider, entry.Name(), false))
 			}
 		}
 		for _, h := range homes {
@@ -375,25 +501,32 @@ func reviewPersonalRoles(cfg *config.Config, repo string) (HostFilesReview, erro
 			if !found || owner != h.owner {
 				continue
 			}
-			roles, err := h.read()
-			if err != nil {
-				return normal, err
-			}
-			group, err := h.review(normal.Repo, roles)
-			if err != nil || group.Pending() {
-				return group, err
+			for _, folder := range h.folders() {
+				files, err := folder.read()
+				if err != nil {
+					return normal, err
+				}
+				group, err := folder.review(normal.Repo, files)
+				if err != nil || group.Pending() {
+					return group, err
+				}
 			}
 		}
 	}
 	return normal, nil
 }
 
-func (r HostFilesReview) PersonalRoles() bool { return r.roles != nil }
+func (r HostFilesReview) PersonalKind() string {
+	if r.personal == nil {
+		return ""
+	}
+	return r.personal.home.kind
+}
 
-func (r HostFilesReview) answerRoles(ctx context.Context, yes bool) (HostFilesResult, error) {
-	h := r.roles.home
+func (r HostFilesReview) answerPersonalFiles(ctx context.Context, yes bool) (HostFilesResult, error) {
+	h := r.personal.home
 	var result HostFilesResult
-	err := h.update(ctx, func(root *accountAuthorityRoot, roles nativeRoles) error {
+	err := h.update(ctx, func(root *accountAuthorityRoot, snapshot personalSnapshot) error {
 		d, err := resolveHistory(r.Repo)
 		if err != nil {
 			return err
@@ -401,35 +534,36 @@ func (r HostFilesReview) answerRoles(ctx context.Context, yes bool) (HostFilesRe
 		if d.owner(h.owner.Provider, h.owner.Account, h.owner.ACP) != h.owner {
 			return ErrHostFilesChanged
 		}
-		current, err := h.review(r.Repo, roles)
+		current, err := h.review(r.Repo, snapshot)
 		if err != nil {
 			return err
 		}
 		if !current.Pending() || current.Digest() != r.Digest() {
 			return ErrHostFilesChanged
 		}
-		proposal := current.roles
+		proposal := current.personal
 		for _, c := range current.Changes {
 			if c.Path == h.sub && c.Refused != "" {
-				roles.Seen["."] = c.CandidateSHA256
+				snapshot.Seen["."] = c.CandidateSHA256
 				continue
 			}
 			path := strings.TrimPrefix(c.Path, h.sub+"/")
 			data, present := proposal.draft.Files[path]
 			if proposal.id == "" {
-				if present {
-					roles.Seen[path] = c.CandidateSHA256
+				group := h.group(path)
+				if version, ok := proposal.seen[group]; ok {
+					snapshot.Seen[group] = version
 				} else {
-					delete(roles.Seen, path)
+					delete(snapshot.Seen, group)
 				}
 			}
 			if !yes || !c.Applicable() {
 				continue
 			}
 			if present {
-				roles.Files[path] = data
+				snapshot.Files[path] = data
 			} else {
-				delete(roles.Files, path)
+				delete(snapshot.Files, path)
 			}
 			result.Published = append(result.Published, c.Path)
 		}
@@ -438,28 +572,28 @@ func (r HostFilesReview) answerRoles(ctx context.Context, yes bool) (HostFilesRe
 		}
 		// A crash after committing the last answer can leave its draft in
 		// place. Finish that rename before replacing the recovery marker.
-		if roles.LastDraft != "" {
-			if err := retireRoleDraft(root.path, roles.LastDraft); err != nil {
+		if snapshot.LastDraft != "" {
+			if err := h.retireDraft(root.path, snapshot.LastDraft); err != nil {
 				return err
 			}
 		}
 		if yes {
-			if err := validatePersonalRoles(root.path, roles.Files); err != nil {
+			if err := h.validatePersonalFiles(root.path, snapshot.Files); err != nil {
 				return err
 			}
 		}
-		roles.LastDraft = proposal.id
-		body, err := json.Marshal(roles)
+		snapshot.LastDraft = proposal.id
+		body, err := json.Marshal(snapshot)
 		if err != nil {
 			return err
 		}
-		if err := writeAccountPrivate(root, approvedRoleFile, body); err != nil {
+		if err := writeAccountPrivate(root, h.approvedFile(), body); err != nil {
 			return err
 		}
 		if proposal.id != "" {
 			// The atomic answer above is authoritative even if archival needs a retry.
 			kept := filepath.Join(root.path, "kept-"+proposal.id)
-			if err := retireRoleDraft(root.path, proposal.id); err != nil {
+			if err := h.retireDraft(root.path, proposal.id); err != nil {
 				kept = filepath.Join(root.path, proposal.id)
 			}
 			if len(result.Published) != len(current.Changes) {
@@ -474,9 +608,9 @@ func (r HostFilesReview) answerRoles(ctx context.Context, yes bool) (HostFilesRe
 	return result, nil
 }
 
-func retireRoleDraft(dir, id string) error {
-	if !accountNameValid(id) || !strings.HasPrefix(id, "role-draft-") {
-		return errors.New("invalid role draft name")
+func (h personalFolder) retireDraft(dir, id string) error {
+	if !accountNameValid(id) || !strings.HasPrefix(id, h.draftPrefix()) {
+		return errors.New("invalid personal draft name")
 	}
 	err := os.Rename(filepath.Join(dir, id), filepath.Join(dir, "kept-"+id))
 	if errors.Is(err, os.ErrNotExist) {
@@ -487,13 +621,13 @@ func retireRoleDraft(dir, id string) error {
 
 // Independent drafts can together exceed the listing limit or put a file
 // where another one needs a directory. Check the merged names on this disk.
-func validatePersonalRoles(parent string, files map[string][]byte) error {
-	dir, err := os.MkdirTemp(parent, "check-roles-")
+func (h personalFolder) validatePersonalFiles(parent string, files map[string]personalFile) error {
+	dir, err := os.MkdirTemp(parent, "check-snapshot-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := seedRoleFiles(dir, files); err != nil {
+	if err := seedPersonalFiles(dir, files); err != nil {
 		return err
 	}
 	root, err := safefile.OpenRoot(dir)
@@ -501,53 +635,57 @@ func validatePersonalRoles(parent string, files map[string][]byte) error {
 		return err
 	}
 	defer root.Close()
-	_, err = readRoleFiles(root)
+	_, err = h.readPersonalFiles(root)
 	return err
 }
 
-func roleNames(files map[string][]byte) []string { return slices.Sorted(maps.Keys(files)) }
+func personalNames(files map[string]personalFile) []string { return slices.Sorted(maps.Keys(files)) }
 
-func selectedRoleHome(cfg *config.Config, spec RunSpec, name string) (roleHome, error) {
+func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (personalFolder, error) {
 	d, err := resolveHistory(spec.Repo)
 	if err != nil {
-		return roleHome{}, err
+		return personalFolder{}, err
 	}
-	h := personalRoleHome(cfg, d, name, cfg.ActiveProfile(name), spec.ShareACPSessions && name == runPrimary(spec))
+	h := personalRoleFolder(cfg, d, name, cfg.ActiveProfile(name), spec.ShareACPSessions && name == runPrimary(spec))
 	home, err := cfg.NativeHome(name)
 	if err != nil {
-		return roleHome{}, err
+		return personalFolder{}, err
 	}
 	if home != filepath.Join(h.dir, "home") || !filepath.IsLocal(h.sub) || h.sub == "." {
-		return roleHome{}, errors.New("personal role target does not match the selected home")
+		return personalFolder{}, errors.New("personal folder does not match the selected home")
 	}
+	return h, h.checkTarget()
+}
+func (h personalFolder) checkTarget() error {
+	home := filepath.Join(h.dir, "home")
 	root, err := safefile.OpenRoot(home)
 	if err != nil {
-		return roleHome{}, err
+		return err
 	}
 	defer root.Close()
 	dir, err := safefile.OpenDir(root, h.sub)
 	if err == nil {
 		dir.Close()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return roleHome{}, fmt.Errorf("personal roles need a directory at %s: %w", filepath.Join(home, h.sub), err)
+		return fmt.Errorf("personal %s need a directory at %s: %w", h.kind, filepath.Join(home, h.sub), err)
 	}
-	return h, nil
+	return nil
 }
 
-func seedRoleFiles(dir string, files map[string][]byte) error {
-	for _, path := range roleNames(files) {
+func seedPersonalFiles(dir string, files map[string]personalFile) error {
+	for _, path := range personalNames(files) {
 		if !filepath.IsLocal(path) || filepath.Clean(path) != path || path == "." {
-			return errors.New("invalid personal role path")
+			return errors.New("invalid personal file path")
 		}
 		target := filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, files[path].mode())
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(files[path])
+		_, err = f.Write(files[path].Data)
 		if err = errors.Join(err, f.Close()); err != nil {
 			return err
 		}
@@ -557,7 +695,7 @@ func seedRoleFiles(dir string, files map[string][]byte) error {
 
 // The run removes individual temporary directories and then their parent.
 // Neither cleanup may remove the only copy of an unsaved edit.
-func (h roleHome) finish(before nativeRoles, dir string, dirs *[]string, retain *bool) error {
+func (h personalFolder) finish(before personalSnapshot, dir string, dirs *[]string, retain *bool) error {
 	err := h.save(context.Background(), before, dir)
 	if err == nil {
 		return nil
@@ -568,13 +706,13 @@ func (h roleHome) finish(before nativeRoles, dir string, dirs *[]string, retain 
 		*retain = true
 		*dirs = slices.DeleteFunc(*dirs, func(path string) bool { return path == dir })
 	}
-	return fmt.Errorf("save changes to personal roles for %s: %w. Check the saved files at %s", h.owner.Provider, errors.Join(err, moveErr), kept)
+	return fmt.Errorf("save changes to personal %s for %s: %w. Check the saved files at %s", h.kind, h.owner.Provider, errors.Join(err, moveErr), kept)
 }
 
 // A failed scan must not discard the only edited copy. Move the whole tree
 // outside the launch's cleanup scope without traversing any of its entries.
-func (h roleHome) recover(dir string) (string, error) {
-	id := "role-recovery-" + randid.Hex(8)
+func (h personalFolder) recover(dir string) (string, error) {
+	id := "personal-recovery-" + randid.Hex(8)
 	dest := filepath.Join(h.dir, id)
 	if err := os.Rename(dir, dest); err == nil {
 		return dest, nil
@@ -584,7 +722,10 @@ func (h roleHome) recover(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	parent := filepath.Join(state, "coop", "role-recovery")
+	if !filepath.IsAbs(state) {
+		return "", errors.New("recovery requires an absolute state path")
+	}
+	parent := filepath.Join(state, "coop", "personal-recovery")
 	if err := config.EnsurePrivateDir(parent); err != nil {
 		return "", err
 	}

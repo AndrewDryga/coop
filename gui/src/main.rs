@@ -974,7 +974,7 @@ const TASK_STEPS: &[&str] = &[
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
-    "approval-mcp", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "approval-mcp", "approval-skills", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
     "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
@@ -2781,10 +2781,20 @@ fn main() {
                                 let signing = if how == "key" { model::Signing::Key } else { model::Signing::Never };
                                 shell.demo.update(|w| demo::signing(w, signing));
                             }
+                            ("approval-skills", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
+                                    "host_files": {"personal_kind":"skills","digest":"demo-skills","changes":[
+                                        {"path":"skills/verify/SKILL.md","path_display":"skills/verify/SKILL.md","operation":"create",
+                                         "trigger":"Personal skills for Codex sessions in this project.",
+                                         "origin":"Codex account work","diff":[{"kind":"add","text":"# Verify a ledger entry"},
+                                             {"kind":"add","text":"Check both sides of each transfer."}]}]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
+                            }
                             ("approval-roles", project) => {
                                 shell.open_approval(project, cx);
                                 let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
-                                    "host_files": {"personal_roles":true,"digest":"demo-roles","changes":[
+                                    "host_files": {"personal_kind":"roles","digest":"demo-roles","changes":[
                                         {"path":"agents/reviewer.toml","path_display":"agents/reviewer.toml","operation":"create",
                                          "trigger":"Personal role for future Codex sessions in this project.",
                                          "origin":"Codex account work","diff":[{"kind":"add","text":"name = 'reviewer'"},

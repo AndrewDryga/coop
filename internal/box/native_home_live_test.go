@@ -66,20 +66,40 @@ test "$(cat shell_snapshots/current)" = launch
 				}
 			}
 			run(`echo saved > session-marker
+mkdir -p skills/verify skills/.system
+echo bundled > skills/.system/install
+echo sample > skills/verify/SKILL.md
+echo check > skills/verify/check.sh
+chmod +x skills/verify/check.sh
 echo helper > agents/new
 mv agents/new agents/personal.toml
 exit 17`, 17)
 			run(`test "$(cat session-marker)" = saved
+test ! -e skills/.system/install
+test ! -e skills/verify
 test ! -e agents/personal.toml`, 0)
 			review, err := ReviewApprovalFiles(cfg, repo)
-			if err != nil || !review.PersonalRoles() || len(review.Applicable()) != 1 {
+			if err != nil || review.PersonalKind() != "roles" || len(review.Applicable()) != 1 {
 				t.Fatalf("missing personal role proposal: %+v, %v", review, err)
 			}
 			if _, err := review.Publish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			skills, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil || skills.PersonalKind() != "skills" || len(skills.Applicable()) != 2 {
+				t.Fatalf("unexpected skill proposals: %+v %v", skills, err)
+			}
+			if _, err := skills.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			run(`test "$(cat session-marker)" = saved
+test ! -e skills/.system/install
+test "$(cat skills/verify/SKILL.md)" = sample
+test -x skills/verify/check.sh
 test "$(cat agents/personal.toml)" = helper`, 0)
+			if r, err := ReviewApprovalFiles(cfg, repo); err != nil || r.Pending() {
+				t.Fatalf("unchanged personal inputs surfaced again: %+v, %v", r, err)
+			}
 		})
 	}
 }

@@ -124,6 +124,12 @@ type NativeMCPFiler interface {
 	NativeMCPFile() string
 }
 
+// BundledSkills names the direct child of the skills folder that a client
+// regenerates from its own distribution. It is never a personal proposal.
+type BundledSkills interface {
+	BundledSkillsDir() string
+}
+
 // ShellSnapshotter names a direct child of the client home where the client saves
 // generated shell state. Each launch needs a fresh writable folder there.
 type ShellSnapshotter interface {

@@ -1623,7 +1623,9 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             }
         })
     }
-    let (heading, detail) = if files.personal_roles {
+    let (heading, detail) = if files.personal_kind == "skills" {
+        ("Personal skills for future sessions", "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.")
+    } else if files.personal_kind == "roles" {
         ("Personal roles for future sessions", "Apply these changes to use the roles in the sessions shown below. Your project files stay as they are.")
     } else {
         (crate::approve::HOST_FILES_TITLE, "A box proposes these changes. Nothing changes in the project until you apply them.")
@@ -1655,8 +1657,8 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
             None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", "Apply files", "co:op cannot apply any of these changes. Each one says why"),
             None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
-                .tipped(if files.personal_roles {
-                    "Saves the roles shown here for future sessions. Network access stays as it is."
+                .tipped(if !files.personal_kind.is_empty() {
+                    "Saves the files shown here for future sessions. Network access stays as it is."
                 } else {
                     "Writes exactly the changes shown into the project. Network access is answered apart."
                 })

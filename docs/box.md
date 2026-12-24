@@ -470,7 +470,7 @@ on the host. Under the same protection, the box reads these files and cannot cha
 The other project files stay writable, including `.codex/agents` and `.codex/skills` (even when
 it links to `.agent/skills`).
 
-A provider's [personal roles](agents.md#personal-roles) start from the versions you accepted
+A provider's [personal roles and skills](agents.md#personal-roles-and-skills) start from the versions you accepted
 for this project. Changes made inside the box wait for review after the box exits.
 
 In the box's home, Codex gets a fresh, writable `~/.codex/shell_snapshots` folder each time
