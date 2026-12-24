@@ -339,6 +339,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 		AgentCommand:         agentCommand,
 		SuperviseDescendants: true,
 		RepoReadOnly:         repoReadOnly,
+		LoopQueues:           hosts,
 		RepoReadOnlyPaths:    reviewReadOnlyPaths(windowMode, repoReadOnly, hosts),
 		ReviewSubjects:       reviewSubjects,
 		ExtraArgs:            extraArgs,

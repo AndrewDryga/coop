@@ -256,6 +256,57 @@ func TestIgnoredHiddenPolicyRevalidation(t *testing.T) {
 	}
 }
 
+func TestIgnoredHiddenForkProjection(t *testing.T) {
+	pinHome(t)
+	repo, _ := gitrepo.New(t)
+	const assignment = ".coop/task-executions/generation/assigned/"
+	const queue = assignment + "tasks/"
+	const proposal = assignment + "proposals/"
+	const active = queue + "10_in_progress/mine/"
+	visible := []string{active + "task.md", active + "artifacts/log", proposal + strings.Repeat("1", 32) + ".json"}
+	private := []string{".coop/local", ".coop/task-executions/other/tasks/log", assignment + "local",
+		assignment + "tasks-backup/log", active + ".env", active + "custom"}
+	writeRepoFile(t, filepath.Join(repo, ".git/info/exclude"), ".coop/\n")
+	writeRepoFile(t, filepath.Join(repo, ".coopignore"), active+"custom\n")
+	for _, rel := range append(visible, private...) {
+		writeRepoFile(t, filepath.Join(repo, rel), "example")
+	}
+	server := &workerQueueStub{root: filepath.Join(repo, queue), outbox: filepath.Join(repo, proposal)}
+	queues := []string{server.root, server.outbox}
+	for _, spec := range []RunSpec{{TaskTools: server}, {}, {TaskTools: server, RepoReadOnly: true},
+		{LoopQueues: queues, RepoReadOnly: true}, {LoopQueues: queues}} {
+		views := assignedTaskViews(spec)
+		snap, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil, views...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := snap.revalidate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := snap.revalidateFull(); err != nil {
+			t.Fatal(err)
+		}
+		mounts, err := walkMounts(repo, "/work", false, nil, views...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hidden, decoys := snap.secretPaths(), mountHiddenPaths(mounts, "/work")
+		check := func(name string, want bool) {
+			t.Helper()
+			if hidden[name] != want || covers(decoys, name) != want {
+				t.Errorf("%v %s hidden by snapshot=%v, mounts=%v, want %v", views, name, hidden[name], decoys, want)
+			}
+		}
+		for _, name := range visible {
+			worker := spec.TaskTools != nil && !spec.RepoReadOnly
+			check(name, !worker && (len(spec.LoopQueues) == 0 || strings.HasPrefix(name, proposal)))
+		}
+		for _, name := range private {
+			check(name, true)
+		}
+	}
+}
+
 func TestIgnoredHiddenKeepsBuildOutputsAndQueue(t *testing.T) {
 	pinHome(t)
 	repo, _ := gitrepo.New(t)

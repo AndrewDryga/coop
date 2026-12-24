@@ -22,10 +22,10 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string) (snapshot *filesystemSnapshot, err error) {
+func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
 	err = withHiddenFilesLock(ctx, root, func() error {
 		var captureErr error
-		snapshot, captureErr = captureFilesystemSnapshot(root, profile, grants, nil)
+		snapshot, captureErr = captureFilesystemSnapshot(root, profile, grants, nil, taskViews...)
 		if captureErr != nil {
 			return captureErr
 		}
@@ -125,6 +125,7 @@ type filesystemObject struct {
 }
 
 type filesystemSnapshot struct {
+	taskViews []string
 	root      string
 	policy    fsfilter.Policy
 	objects   map[string]filesystemObject
@@ -179,8 +180,8 @@ func (s *filesystemSnapshot) secretPaths() map[string]bool {
 // captureFilesystemSnapshot uses the existing decider and walks even hidden
 // directories: an already-existing hardlink outside a hidden directory must
 // inherit its protection. A later trusted-host reclassification needs admission.
-func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32) (*filesystemSnapshot, error) {
-	s := &filesystemSnapshot{root: root, policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
+func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
+	s := &filesystemSnapshot{root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
 	before := loadHiddenFiles(root)
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
@@ -190,7 +191,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 		return nil, err
 	}
 	s.objects = inventory.objects
-	flags, err := filesystemNamedFlags(root, inventory, before, profile)
+	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
 	if err != nil {
 		return nil, err
 	}
@@ -265,11 +266,11 @@ func effectivePathFlags(flags uint32) uint32 {
 
 // Classify names in the same order as mount discovery. Identity collection is
 // separate so final validation can reuse the already-pinned object authority.
-func filesystemNamedFlags(root string, inventory *filesystemInventory, before rememberedHidden, profile fsfilter.Profile) (map[string]uint32, error) {
+func filesystemNamedFlags(root string, inventory *filesystemInventory, before rememberedHidden, profile fsfilter.Profile, taskViews ...string) (map[string]uint32, error) {
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
-	ignored, err := ignoredHidden(root, inventory, profile, sharedIgnoredFiles(root))
+	ignored, err := ignoredHidden(root, inventory, profile, sharedIgnoredFiles(root), taskViews...)
 	if err != nil {
 		return nil, err
 	}
@@ -476,7 +477,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		}
 		inventory.objects[rel] = object
 	}
-	flags, err := filesystemNamedFlags(s.root, inventory, s.origins, s.policy.Profile)
+	flags, err := filesystemNamedFlags(s.root, inventory, s.origins, s.policy.Profile, s.taskViews...)
 	if err != nil {
 		return err
 	}
@@ -508,7 +509,7 @@ func (s *filesystemSnapshot) revalidate() error {
 }
 
 func (s *filesystemSnapshot) revalidateFull() error {
-	next, err := captureFilesystemSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected)
+	next, err := captureFilesystemSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.taskViews...)
 	if err != nil {
 		return err
 	}

@@ -247,7 +247,7 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 		}
 	}
 	transferred = true
-	a, err := prepareBoundFilesystemAdmission(ctx, roots, make([][]string, len(roots)), docker, progress)
+	a, err := prepareBoundFilesystemAdmission(ctx, roots, make([][]string, len(roots)), docker, progress, assignedTaskViews(spec)...)
 	if errors.Is(err, errFilesystemUnsupported) && !errors.Is(err, errFilesystemCustodyPending) {
 		reason = err.Error()
 		return nil, nil

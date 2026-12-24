@@ -22,6 +22,27 @@ type workerTaskServer interface {
 	StartOutputs(dir string, check, refresh, showProposal func(string) error) (finish func() error, err error)
 }
 
+// Only a worker with an output lease gets the proposal snapshot. Review,
+// rebase and custom commands retain access to the loop's selected queues.
+func assignedTaskViews(spec RunSpec) []string {
+	if spec.Login {
+		return nil
+	}
+	if server, ok := spec.TaskTools.(workerTaskServer); ok && !spec.RepoReadOnly && !spec.FormatCorrection {
+		roots, root, _, outbox := server.WorkerQueues()
+		if root != "" && slices.Contains(roots, root) {
+			return []string{root, outbox}
+		}
+	}
+	var views []string
+	for _, root := range spec.LoopQueues {
+		if filepath.Base(root) == "tasks" {
+			views = append(views, root)
+		}
+	}
+	return views
+}
+
 type sessionTaskServer interface {
 	SessionQueues() ([]string, error)
 	StartSessionOutputs(prepare func(root, id string) (string, func(string) error, error), refresh func(map[string]string, []string) error) (func() error, error)

@@ -15,6 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // Exercise the Docker fallback deliberately as well as the normal launch.
@@ -62,7 +63,11 @@ func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel 
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
 	}
 
-	repo, err := filepath.EvalSymlinks(t.TempDir())
+	checkout, _ := gitrepo.New(t)
+	if err := os.WriteFile(filepath.Join(checkout, ".git/info/exclude"), []byte(".coop/\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +257,46 @@ func taskChannelPrivateHandoff(t *testing.T, rt runtime.Runtime, kernel bool) {
 	if err := os.Mkdir(outbox, 0755); err != nil {
 		t.Fatal(err)
 	}
+	private := []string{".coop/local", ".coop/task-executions/other/tasks/log", assignment + "/proposals/hidden"}
+	for _, rel := range private {
+		name := filepath.Join(repo, rel)
+		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, rel := range private {
+			if data, err := os.ReadFile(filepath.Join(repo, rel)); err != nil || string(data) != "private" {
+				t.Errorf("unexpected change in %s: %v", rel, err)
+			}
+		}
+	})
 	image := cfg.BaseImage
+	const privacy = `set -eu
+hidden() {
+    if test -n "$(cat "$1" 2>/dev/null || true)"; then echo "read private data: $1" >&2; exit 1; fi
+    if (echo changed >>"$1") 2>/dev/null; then echo "wrote private file: $1" >&2; exit 1; fi
+}
+hidden /workspace/.coop/local
+hidden /workspace/.coop/task-executions/other/tasks/log
+hidden /workspace/` + assignment + `/proposals/hidden
+`
+	for _, review := range []bool{true, false} {
+		cmd := privacy + `grep -q "id: mine" /workspace/` + assignment + `/tasks/10_in_progress/mine/task.md`
+		if review {
+			cmd += "\ntest ! -w /workspace/" + assignment + "/tasks/10_in_progress/mine/task.md"
+		}
+		var stderr strings.Builder
+		code, err := runTaskBox(t, cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace",
+			LoopQueues: []string{queue}, RepoReadOnly: review, Cmd: []string{"sh", "-c", cmd},
+			Batch: true, Quiet: true, Stderr: &stderr})
+		if err != nil || code != 0 {
+			t.Fatalf("fork task visibility (review=%v): %d %v %s", review, code, err, stderr.String())
+		}
+	}
 	type run struct {
 		cfg    config.Config
 		lease  *tasks.TaskLease
@@ -286,8 +330,7 @@ func taskChannelPrivateHandoff(t *testing.T, rt runtime.Runtime, kernel bool) {
 	}
 	launch := func(r *run, script string) error {
 		var out, stderr strings.Builder
-		const pre = `set -eu
-assignment=/workspace/` + assignment + `
+		const pre = privacy + `assignment=/workspace/` + assignment + `
 task=$assignment/tasks/10_in_progress/mine
 test -r "$task/task.md"
 test ! -w "$task/task.md"

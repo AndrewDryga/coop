@@ -16,7 +16,10 @@ and its resolved path must be outside. Keep secret-name, moved-file and `.coopig
 checks and recheck the target at admission even if the link inode is unchanged.
 Task state has dedicated access rules, so `.agent/tasks`
 (artifacts, `tmp/` worktrees and clones) is walked too and can't be skipped. A secret in a task's
-scratch clone is still a secret.
+scratch clone is still a secret. An ordinary fork ignores its whole `.coop/` folder. Only
+the worker's assigned queue and proposal snapshots under `.coop/task-executions/` need
+that same task policy, plus traversal to their mount points. Keep neighboring assignments
+hidden. Explicit secret rules and `.coopignore` still apply within both snapshots.
 
 **What a launch hid stays hidden after a box moves it.** Rules decide by path, and a box can
 `mv config cfg` (out of a `config/*.yml` rule) or move a folder out of a nested `.coopignore`'s
@@ -189,6 +192,10 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+
+- 2026-12-24 — Bound fork projection visibility to the worker's task server. Both mount
+  planning and filesystem revalidation use the same assigned roots. A blanket Git ignore
+  on the fork's private state otherwise hid the worker's own output slots.
 - 2026-12-24 — Checked ignored virtual environments with and without private volumes.
 - 2026-12-24 — Checked the decider and both launch paths. Git ignores are a separate
   admission layer. Existing hidden names still participate in identity and link checks.

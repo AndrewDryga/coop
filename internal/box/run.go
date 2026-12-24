@@ -119,6 +119,9 @@ type RunSpec struct {
 	// RepoReadOnly mounts Repo read-only. Maintenance checks can inspect an isolated candidate
 	// without letting the command alter even that disposable tree.
 	RepoReadOnly bool
+	// LoopQueues names only the queues selected by the host loop. Reviewers
+	// and custom commands may have no worker output lease.
+	LoopQueues []string `json:"-"`
 	// RepoReadOnlyPaths remounts real descendant directories read-only after a writable Repo bind.
 	// Review stages use it for task queues so source-fixing access never grants lifecycle access.
 	RepoReadOnlyPaths []string
@@ -1356,7 +1359,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		var admissionErr error
 		if guard, folders := appleGuardPlan(spec, appleNetwork != nil, mounts); rt.AppleReady() && guard {
-			appleGuard, admissionErr = prepareAppleGuest(nativeCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil)
+			appleGuard, admissionErr = prepareAppleGuest(nativeCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil, assignedTaskViews(spec)...)
 			if admissionErr == nil && !spec.FormatCorrection {
 				filesystemSpec.OnFilesystemReport(FilesystemReport{Backend: "bpf"})
 			}
@@ -1531,7 +1534,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = appleGuard.withHiddenFileCovers(mounts)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
-		mounts, caseExposed, err = launchMounts(cfg, spec.Repo, workdir)
+		mounts, caseExposed, err = launchMounts(cfg, spec.Repo, workdir, assignedTaskViews(spec)...)
 		if err != nil {
 			return -1, filesystemReport.fallbackError(err)
 		}

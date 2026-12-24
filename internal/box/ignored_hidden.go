@@ -26,7 +26,7 @@ func ignoredProfile(repo string) fsfilter.Profile {
 
 // Capture once per inventory. In particular a box editing an ignore file or
 // staging an ignored name cannot change the rules already loaded by its guard.
-func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter.Profile, shared []string) (ignoreMachine, error) {
+func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter.Profile, shared []string, taskViews ...string) (ignoreMachine, error) {
 	var empty ignoreMachine
 	git := filepath.Join(root, ".git")
 	info, err := os.Lstat(git)
@@ -189,6 +189,23 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	for _, expr := range []string{`(?:.*/)?\.git(?:/.*)?`, `(?:.*/)?\.agent(?:/tasks(?:/.*)?|/tmp(?:/(?:app|attachments)(?:/.*)?)?)?`, `\.husky/_(?:/.*)?`} {
 		rules = append(rules, ignoreRule{expr: expr, exception: true})
 	}
+	// Ordinary forks ignore .coop/. Only the assigned queue and proposal
+	// snapshots use task policy instead. Keep unrelated assignments private.
+	var parents []string
+	for _, view := range taskViews {
+		rel, err := filepath.Rel(root, view)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		if len(parts) != 5 || parts[0] != ".coop" || parts[1] != "task-executions" ||
+			(parts[4] != "tasks" && parts[4] != "proposals") {
+			continue
+		}
+		name := fsfilter.NormalizeName(filepath.ToSlash(rel), profile)
+		rules = append(rules, ignoreRule{expr: regexp.QuoteMeta(ignoreBytes(name)) + "(?:/.*)?", exception: true})
+		parents = append(parents, path.Dir(name))
+	}
 	// These public identity markers are deliberately in info/exclude.
 	// Their authority comes from separate host-owned bindings.
 	for _, name := range []string{serviceApprovalMarker, networkstate.ProjectApprovalMarker, forkspace.GenerationMarkerName} {
@@ -218,6 +235,9 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	}
 	for _, name := range tracked {
 		retain(strings.TrimSuffix(name, "/"), strings.HasSuffix(name, "/"))
+	}
+	for _, parent := range parents {
+		retain(parent, true)
 	}
 	for _, name := range shared {
 		retain(name, false)
