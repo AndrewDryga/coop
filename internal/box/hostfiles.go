@@ -268,7 +268,7 @@ func prepareHostFiles(ctx context.Context, repo string, snapshot *filesystemSnap
 func seedHostFile(files *os.File, rel string, state hostFileState) (hostFileBase, error) {
 	// A whole second, so the time reads back the same from every filesystem.
 	stamp := time.Now().Truncate(time.Second)
-	if err := replaceFileAt(files, files, rel, state.data, state.mode, &stamp, nil); err != nil {
+	if err := replaceFileAt(files, files, nil, rel, state.data, state.mode, &stamp, nil); err != nil {
 		return hostFileBase{}, err
 	}
 	return hostFileBase{Path: rel, SHA256: state.sha256, Mode: uint32(state.mode), Size: int64(len(state.data)), ModTime: stamp.UnixNano()}, nil
@@ -549,6 +549,7 @@ const (
 // HostFilesReview is the host file changes the boxes of a project propose and a person has not
 // answered.
 type HostFilesReview struct {
+	parents  hostFileParents
 	checkout string
 	personal *personalReview
 	Repo     string
@@ -625,10 +626,10 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 			}
 		}
 	}
-	// A new or changed file goes into the project through a folder of co:op's own in .claude.
-	if link := linkInPath(root, hostsurface.ClaudeDir); link != "" {
+	// Every write, including rollback of a deletion, needs a safe staging directory.
+	if link := linkInPath(root, publishDir); link != "" {
 		for i, change := range review.Changes {
-			if change.Applicable() && change.Operation != "delete" && change.Operation != "mode" {
+			if change.Applicable() {
 				review.Changes[i].Conflict, review.Changes[i].Diff = hostLinkConflict(link), nil
 			}
 		}
@@ -641,6 +642,9 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 		return strings.Compare(a.Path, b.Path)
 	})
 	if detail >= hostFilesJudged {
+		if err := review.reviewParents(root); err != nil {
+			return review, err
+		}
 		checkout, err := review.checkoutBase()
 		if err != nil {
 			for i, c := range review.Changes {
@@ -1115,6 +1119,10 @@ func (r HostFilesReview) Digest() string {
 		return personalHash(body, true)
 	}
 	keys := []string{}
+	if len(r.parents) > 0 {
+		body, _ := json.Marshal(r.parents)
+		keys = append(keys, "parents:"+string(body))
+	}
 	if r.checkout != "" {
 		keys = append(keys, "checkout:"+r.checkout)
 	}
@@ -1181,21 +1189,25 @@ func previousHostFile(stage string, i int) string {
 // and mode through the staging folder, or gone when it did not exist.
 func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous hostFileState) error {
 	if !previous.exists {
-		dir, name, err := openParentAt(root, rel, false)
-		if err != nil {
-			return err
+		dir, err := staging.parents.walk(root, path.Dir(rel), checkParent)
+		if err != nil || dir == nil {
+			return ErrHostFilesChanged
 		}
 		defer dir.Close()
+		if err := staging.verify(dir, rel); err != nil {
+			return err
+		}
+		name := path.Base(rel)
 		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
 			return err
 		}
-		return nil
+		return staging.verify(dir, rel)
 	}
 	stage, err := staging.open()
 	if err != nil {
 		return err
 	}
-	return replaceFileAt(root, stage, rel, previous.data, previous.mode, nil, nil)
+	return replaceFileAt(root, stage, staging, rel, previous.data, previous.mode, nil, nil)
 }
 
 // ErrHostFilesChanged is a review that is no longer what the person saw.
@@ -1416,9 +1428,16 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 		if err := publishStep("prepared", nil, ""); err != nil {
 			return err
 		}
-		verify := func(change HostFileChange) error {
+		verify := func(change HostFileChange, before bool) error {
 			if err := ctx.Err(); err != nil {
 				return err
+			}
+			if err := current.parents.visit(root, change, checkParent); err != nil {
+				return err
+			}
+			if !before {
+				// The approved write itself may have changed Git configuration.
+				return change.checkHelpers(root, changes)
 			}
 			if base, err := current.checkoutBase(); err != nil || base != current.checkout {
 				return ErrHostFilesChanged
@@ -1436,7 +1455,7 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 			}
 			return ctx.Err()
 		}
-		staging := &hostFileStaging{root: root}
+		staging := &hostFileStaging{root: root, parents: current.parents}
 		defer staging.close()
 		// All of the files or none: a file that fails to go in as reviewed takes the ones written
 		// before it back to the version they had.
@@ -1461,6 +1480,9 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				for _, k := range slices.Backward(written) {
 					rel := changes[k].Path
 					restore := publishStep("restoring", nil, rel)
+					if restore == nil {
+						restore = current.parents.visit(root, HostFileChange{Path: rel}, checkParent)
+					}
 					if restore == nil {
 						now := readHostFile(root, rel)
 						if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && renamed && !now.exists {
@@ -1533,6 +1555,7 @@ func recordPublishedHostFile(repo, home string, change HostFileChange) error {
 // the box could link it under another name, or put its own file under the temporary name, before
 // the rename. The folder is made for one publication and removed after it.
 type hostFileStaging struct {
+	parents    hostFileParents
 	root       *os.File
 	dir        *os.File
 	madeClaude bool
@@ -1542,58 +1565,76 @@ func (s *hostFileStaging) open() (*os.File, error) {
 	if s.dir != nil {
 		return s.dir, nil
 	}
-	claude, err := safefile.OpenDir(s.root, hostsurface.ClaudeDir)
-	if errors.Is(err, os.ErrNotExist) {
-		if err = unix.Mkdirat(int(s.root.Fd()), hostsurface.ClaudeDir, 0755); err == nil {
-			s.madeClaude = true
-			claude, err = safefile.OpenDir(s.root, hostsurface.ClaudeDir)
-		}
-	}
+	missing := s.parents[hostsurface.ClaudeDir] == [2]uint64{}
+	dir, err := s.parents.walk(s.root, publishDir, createParent)
 	if err != nil {
-		return nil, fmt.Errorf("open %s without following a link: %w", hostsurface.ClaudeDir, err)
-	}
-	defer claude.Close()
-	// Left by a publication that was killed: nothing in it is in use.
-	if old, err := safefile.OpenDir(claude, hostFilesStaging); err == nil {
-		names, _ := old.Readdirnames(-1)
-		for _, name := range names {
-			_ = unix.Unlinkat(int(old.Fd()), name, 0)
-		}
-		_ = old.Close()
-	} else if err := unix.Mkdirat(int(claude.Fd()), hostFilesStaging, 0700); err != nil {
 		return nil, err
 	}
-	s.dir, err = safefile.OpenDir(claude, hostFilesStaging)
-	return s.dir, err
+	s.madeClaude = missing
+	s.dir = dir
+	// Keep this descriptor through cleanup. An interrupted publication
+	// may have left files in the reviewed staging directory.
+	names, err := dir.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+	}
+	return dir, nil
 }
 
 func (s *hostFileStaging) close() {
 	if s.dir == nil {
 		return
 	}
-	_ = s.dir.Close()
-	if claude, err := safefile.OpenDir(s.root, hostsurface.ClaudeDir); err == nil {
-		_ = unix.Unlinkat(int(claude.Fd()), hostFilesStaging, unix.AT_REMOVEDIR)
-		_ = claude.Close()
+	defer s.dir.Close()
+	claude, err := s.parents.walk(s.root, hostsurface.ClaudeDir, checkParent)
+	if err != nil || claude == nil {
+		return
 	}
-	if s.madeClaude {
-		_ = unix.Unlinkat(int(s.root.Fd()), hostsurface.ClaudeDir, unix.AT_REMOVEDIR) // only when still empty
+	defer claude.Close()
+	if s.parents.verifyDir(s.root, publishDir, s.dir) != nil {
+		return
+	}
+	_ = unix.Unlinkat(int(claude.Fd()), hostFilesStaging, unix.AT_REMOVEDIR)
+	if s.madeClaude && s.parents.verifyDir(s.root, hostsurface.ClaudeDir, claude) == nil {
+		_ = unix.Unlinkat(int(s.root.Fd()), hostsurface.ClaudeDir, unix.AT_REMOVEDIR)
 	}
 }
 
+func (s *hostFileStaging) verify(dir *os.File, rel string) error {
+	if err := s.parents.verifyDir(s.root, path.Dir(rel), dir); err != nil {
+		return err
+	}
+	if s.dir != nil {
+		return s.parents.verifyDir(s.root, publishDir, s.dir)
+	}
+	return nil
+}
+
 // writeHostFile applies one change below root without following a link in any part of the path.
-func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte, verify func(HostFileChange) error) (bool, error) {
+func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte, verify func(HostFileChange, bool) error) (bool, error) {
 	if change.Operation == "delete" {
-		dir, name, err := openParentAt(root, change.Path, false)
+		dir, err := staging.parents.walk(root, path.Dir(change.Path), checkParent)
+		name := path.Base(change.Path)
+		if err == nil && dir == nil {
+			return false, ErrHostFilesChanged
+		}
 		if err != nil {
 			return false, err
 		}
 		defer dir.Close()
-		if err := verify(change); err != nil {
+		if err := verify(change, true); err != nil {
 			return false, err
 		}
-		err = unix.Unlinkat(int(dir.Fd()), name, 0)
-		return err == nil, err
+		if err := staging.verify(dir, change.Path); err != nil {
+			return false, err
+		}
+		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+			return false, err
+		}
+		return true, staging.verify(dir, change.Path)
 	}
 	// Replace mode-only edits too. Chmod would also change any other
 	// name for the same inode, outside this approval.
@@ -1602,15 +1643,12 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		return false, err
 	}
 	renamed := false
-	err = replaceFileAt(root, stage, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
+	err = replaceFileAt(root, stage, staging, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
 		renamed = step == "renamed"
 		if err := publishStep(step, dir, name); err != nil {
 			return err
 		}
-		if step == "staged" {
-			return verify(change)
-		}
-		return nil
+		return verify(change, !renamed)
 	})
 	return renamed, err
 }
@@ -1622,12 +1660,19 @@ var errHostFileAliased = errors.New("the new file got a second name while it was
 // descriptor stays open across the rename: before it and after it the file must have one name, and
 // after it that name must be rel, or the file is removed and the write fails. modTime, when given,
 // is the time the file gets.
-func replaceFileAt(root, stage *os.File, rel string, data []byte, mode fs.FileMode, modTime *time.Time, step func(step string, dir *os.File, name string) error) error {
-	dir, name, err := openParentAt(root, rel, true)
+func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, data []byte, mode fs.FileMode, modTime *time.Time, step func(step string, dir *os.File, name string) error) error {
+	var dir *os.File
+	var err error
+	if staging == nil {
+		dir, _, err = openParentAt(root, rel, true)
+	} else {
+		dir, err = staging.parents.walk(root, path.Dir(rel), createParent)
+	}
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
+	name := path.Base(rel)
 	temporary := "." + name + ".coop-" + randid.Hex(6)
 	fd, err := unix.Openat(int(stage.Fd()), temporary, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
@@ -1661,12 +1706,22 @@ func replaceFileAt(root, stage *os.File, rel string, data []byte, mode fs.FileMo
 	if err == nil {
 		err = oneName()
 	}
+	if err == nil && staging != nil {
+		err = staging.verify(dir, rel)
+	}
+	if err == nil && !sameNamedFile(stage, temporary, fd) {
+		err = ErrHostFilesChanged
+	}
 	if err != nil {
-		_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		if sameNamedFile(stage, temporary, fd) {
+			_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		}
 		return err
 	}
 	if err := unix.Renameat(int(stage.Fd()), temporary, int(dir.Fd()), name); err != nil {
-		_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		if sameNamedFile(stage, temporary, fd) {
+			_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
+		}
 		return err
 	}
 	if step != nil {
@@ -1675,21 +1730,24 @@ func replaceFileAt(root, stage *os.File, rel string, data []byte, mode fs.FileMo
 	if err == nil {
 		err = oneName()
 	}
-	var written, named unix.Stat_t
-	if err == nil {
-		err = unix.Fstat(fd, &written)
+	if err == nil && staging != nil {
+		err = staging.verify(dir, rel)
 	}
-	if err == nil {
-		err = unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW)
+	if !sameNamedFile(dir, name, fd) {
+		return errHostFileAliased
 	}
-	if err == nil && (written.Dev != named.Dev || written.Ino != named.Ino) {
-		err = errHostFileAliased
-	}
-	if err != nil && unix.Fstat(fd, &written) == nil && unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW) == nil && written.Dev == named.Dev && written.Ino == named.Ino {
+	if err != nil {
 		// Remove only the file we wrote. Another editor may already have replaced it.
 		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
 	}
 	return err
+}
+
+func sameNamedFile(dir *os.File, name string, fd int) bool {
+	var written, named unix.Stat_t
+	return unix.Fstat(fd, &written) == nil &&
+		unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+		written.Dev == named.Dev && written.Ino == named.Ino
 }
 
 // openParentAt opens the folder that holds rel, each part without following a link, and returns

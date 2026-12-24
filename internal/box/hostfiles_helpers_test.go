@@ -15,7 +15,7 @@ import (
 const reviewedServer = `{"mcpServers":{"docs":{"command":"node","args":["tools/review.js"]}}}` + "\n"
 
 func TestHostFilesApprovalBindsHelper(t *testing.T) {
-	for _, op := range []string{"edited", "created", "removed", "mode", "link", "staged", "declined"} {
+	for _, op := range []string{"edited", "created", "removed", "mode", "link", "staged", "renamed", "declined"} {
 		t.Run(op, func(t *testing.T) {
 			repo, start := hostFilesFixture(t)
 			const tool = "tools/review.js"
@@ -55,9 +55,15 @@ func TestHostFilesApprovalBindsHelper(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-			case "staged":
+			case "staged", "renamed":
 				hostFilePublishStep = func(step string, _ *os.File, name string) error {
-					if step == "staged" && strings.Contains(name, "mcp.json") {
+					if step == "renamed" && op == step && name == ".mcp.json" {
+						if err := os.Rename(filepath.Join(repo, "tools"), filepath.Join(repo, "old-tools")); err != nil {
+							t.Fatal(err)
+						}
+						write("// before\n")
+					}
+					if step == "staged" && op == step && strings.Contains(name, "mcp.json") {
 						write("// during\n")
 					}
 					return nil
@@ -81,6 +87,7 @@ func TestHostFilesApprovalBindsHelper(t *testing.T) {
 			if got := hostFileBody(t, filepath.Join(repo, ".mcp.json")); got != "absent" {
 				t.Fatalf("activated %q", got)
 			}
+			hostFilePublishStep = nil // a fresh approval has no concurrent edit
 			current := hostFileReview(t, repo)
 			if current.Digest() == review.Digest() {
 				t.Fatal("helper change not bound to approval")
