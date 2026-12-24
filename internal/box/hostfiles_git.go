@@ -24,7 +24,7 @@ import (
 // Only .git/config and the files it includes inside the project are read. Nothing is run, and no
 // file outside the project is opened.
 //
-// The folder core.hooksPath names is not among them. A tracked one (.githooks from coop init)
+// The folders core.hooksPath names are considered separately. A tracked one (.githooks from coop init)
 // stays writable source: the card filesystem-enforcement.md has what freezing it cost. One Git
 // tracks nothing in (.husky/_ from Husky) is frozen and the box gets a copy of it (hookfolder.go).
 
@@ -50,14 +50,16 @@ func gitFolderKind(kind string) bool {
 
 // gitTargets is what Git's settings name inside a project, as they spell it: no link is followed.
 type gitTargets struct {
-	targets []hostGitPath
+	linkedConfig []byte // only for the host history check, never mounted or saved
+	targets      []hostGitPath
+	hooks        []string // candidates for a private generated copy, never an approval target
 	// unread says what of the settings could not be read; what that part names is not protected.
 	unread []string
 }
 
 // gitSettingsWords are the names of the settings read here. Git spells a setting's name out in
 // the file, so a file with none of these words names nothing, and Git is not started for it.
-var gitSettingsWords = [][]byte{[]byte("include"), []byte("attributesfile"), []byte("excludesfile")}
+var gitSettingsWords = [][]byte{[]byte("include"), []byte("hookspath"), []byte("attributesfile"), []byte("excludesfile")}
 
 // gitSettingsNamed lists the settings in data when it may hold one of gitSettingsWords.
 func gitSettingsNamed(data []byte) (gitConfigValues, error) {
@@ -156,10 +158,26 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			unread(shown + " could not be read")
 			continue
 		}
+		if next.path == git+"/config" && len(at.links) > 0 {
+			out.linkedConfig = data
+		}
 		values, err := gitSettingsNamed(data)
 		if err != nil {
 			unread(shown + " is not a settings file Git can list")
 			continue
+		}
+		// Hooks paths refer to the worktree even in an included file. Keep all
+		// branches' candidates, but bound the number of history checks per launch.
+		for _, value := range values["core.hookspath"] {
+			rel, inside := gitPathInside(t.root, value, ".")
+			if !inside || slices.Contains(out.hooks, rel) {
+				continue
+			}
+			if len(out.hooks) >= maxGitIncludeFiles {
+				unread("more than 16 distinct hook folders are configured. Additional folders were not checked")
+				break
+			}
+			out.hooks = append(out.hooks, rel)
 		}
 		for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
 			for _, value := range values[key] {

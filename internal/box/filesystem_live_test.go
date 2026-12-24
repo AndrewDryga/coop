@@ -3057,3 +3057,49 @@ print("Both brief revisions readable and protected")
 		}
 	}
 }
+
+// A normal save and replacement in a generated hooks folder stay local to
+// one run, including when an included config changes before the next run.
+func TestFilesystemIncludedHookFoldersRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires local filesystem qualification")
+	}
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		t.Run(backend, func(t *testing.T) {
+			repo, git := hooksRepo(t)
+			const settings = "settings/hooks"
+			putHostFile(t, repo, ".gitignore", "generated/\n", 0644)
+			git("config", "include.path", "../"+settings)
+			for _, name := range []string{"first", "second"} {
+				dir := "generated/" + name
+				putHostFile(t, repo, dir+"/notice", "host\n", 0644)
+				putHostFile(t, repo, settings+".next", "[core]\n hooksPath = "+dir+"\n", 0644)
+				if err := os.Rename(filepath.Join(repo, settings+".next"), filepath.Join(repo, settings)); err != nil {
+					t.Fatal(err)
+				}
+				cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+				var out bytes.Buffer
+				var report FilesystemReport
+				const save = `
+test "$(cat "$1/notice")" = host
+echo launch > "$1/temp"
+mv "$1/temp" "$1/notice"
+test "$(cat "$1/notice")" = launch
+echo source > ordinary
+`
+				code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true,
+					Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", save, "save", dir},
+					OnFilesystemReport: func(r FilesystemReport) { report = r }})
+				if err != nil || code != 0 || report.Backend != backend {
+					t.Fatalf("save under %s, backend %s: %d, %v\n%s", dir, report.Backend, code, err, out.String())
+				}
+				if readFile(t, filepath.Join(repo, dir, "notice")) != "host\n" || readFile(t, filepath.Join(repo, "ordinary")) != "source\n" {
+					t.Fatal("generated folder was shared or ordinary edits stopped being live")
+				}
+				t.Logf("%s preserved %s and shared ordinary edits", backend, dir)
+			}
+		})
+	}
+}

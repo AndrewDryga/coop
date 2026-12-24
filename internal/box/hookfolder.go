@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
 
 // Git on the host runs the hooks in the folder core.hooksPath names. When Git tracks that folder
@@ -63,21 +64,34 @@ func hookFolderNames(root string) []string {
 // another branch tracks, and the files Git checks out would then land in the box's copy.
 // makeHuskyHooksFolder makes Husky's, which Husky tells Git to ignore, before the launch reads
 // the project.
-func generatedHookFolders(t *hostFileTree, unread *[]string) []string {
+func generatedHookFolders(t *hostFileTree, named gitTargets, unread *[]string) []string {
 	if git, exists := t.child(".", ".git"); !exists || !(t.mode(git).IsDir() || t.mode(git).IsRegular()) {
 		return nil
 	}
 	var out []string
-	for _, name := range hookFolderNames(t.root) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	seen := make(map[string]bool)
+	fold := t.profile.Fold || foldsCase(filepath.Join(t.root, ".git"))
+	for _, name := range append(hookFolderNames(t.root), named.hooks...) {
 		at := t.resolve(name)
 		if !at.ok || len(at.missing) > 0 || !coverableHookFolder(at.final) || !t.mode(at.final).IsDir() {
 			continue
 		}
+		if t.inventory == nil && fold {
+			actual, err := hookFolderSpelling(t.root, at.final)
+			if err != nil {
+				*unread = append(*unread, at.final+" stays shared because its spelling could not be checked: "+err.Error())
+				continue
+			}
+			at.final = actual
+		}
 		// Asked last, since it starts Git: most projects have no such folder.
-		if slices.Contains(out, at.final) {
+		if seen[at.final] {
 			continue
 		}
-		tracked, err := hookFolderTracked(t.root, at.final)
+		seen[at.final] = true
+		tracked, err := forkspace.HookFolderTracked(ctx, t.root, at.final, named.linkedConfig, fold)
 		if err != nil {
 			*unread = append(*unread, at.final+" stays shared because Git could not check its history: "+err.Error())
 		} else if !tracked {
@@ -91,27 +105,53 @@ func generatedHookFolders(t *hostFileTree, unread *[]string) []string {
 	})
 }
 
+// The mount backend has no inventory. A Linux mount uses the actual name,
+// even if a case-insensitive host accepted another spelling from Git.
+func hookFolderSpelling(repo, rel string) (string, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	profile := fsfilter.Profile{Fold: true, Normalize: true}
+	dir := "."
+	for name := range strings.SplitSeq(rel, "/") {
+		want, err := root.Lstat(path.Join(dir, name))
+		if err != nil {
+			return "", err
+		}
+		if !want.IsDir() {
+			return "", fs.ErrInvalid
+		}
+		names, err := fs.ReadDir(root.FS(), dir)
+		if err != nil {
+			return "", err
+		}
+		key := fsfilter.NormalizeName(name, profile)
+		var found string
+		for _, entry := range names {
+			if !entry.IsDir() || fsfilter.NormalizeName(entry.Name(), profile) != key {
+				continue
+			}
+			if info, err := entry.Info(); err == nil && os.SameFile(want, info) {
+				found = entry.Name()
+				break
+			}
+		}
+		if found == "" {
+			return "", fs.ErrNotExist
+		}
+		dir = path.Join(dir, found)
+	}
+	return dir, nil
+}
+
 // coverableHookFolder reports a project path a copy can be mounted over: not the project's top
 // folder, nothing in Git's own folder (frozen whole already), and a name a mount option can spell.
 func coverableHookFolder(rel string) bool {
 	first, _, _ := strings.Cut(rel, "/")
 	return rel != "." && !strings.EqualFold(first, ".git") &&
 		!strings.ContainsFunc(rel, func(r rune) bool { return r == ':' || r == ',' || r < 0x20 || r == 0x7f })
-}
-
-// An overmount must never swallow files on a branch switch. Check both the live
-// index and all locally reachable history, including branches other than HEAD.
-// Unknown history leaves source shared and the launch reports the gap.
-func hookFolderTracked(root, rel string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	spec := ":(literal)" + rel
-	index, err := forkspace.ObserveGit(ctx, root, "ls-files", "-z", "--", spec)
-	if err != nil || len(index) != 0 {
-		return true, err
-	}
-	history, err := forkspace.ObserveGit(ctx, root, "rev-list", "--all", "--full-history", "-1", "--", spec)
-	return len(history) != 0, err
 }
 
 // makeHuskyHooksFolder makes Husky's hooks folder in a project that has a .husky folder and no
@@ -127,7 +167,9 @@ func makeHuskyHooksFolder(repo string) error {
 	if !at.ok || len(at.links) > 0 || len(at.missing) != 1 || at.final == "." || !t.mode(at.final).IsDir() {
 		return nil
 	}
-	tracked, err := hookFolderTracked(repo, huskyHooksFolder)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tracked, err := forkspace.HookFolderTracked(ctx, repo, huskyHooksFolder, readGitTargets(t).linkedConfig, foldsCase(filepath.Join(repo, ".git")))
 	if err != nil || tracked {
 		return err
 	}
@@ -160,7 +202,10 @@ func mountHookFolders(repo string, unread *[]string) []string {
 	if !hookFoldersApply(repo) {
 		return nil
 	}
-	return generatedHookFolders(&hostFileTree{root: repo, children: map[string]map[string]string{}}, unread)
+	t := &hostFileTree{root: repo, children: map[string]map[string]string{}}
+	named := readGitTargets(t)
+	*unread = append(*unread, named.unread...)
+	return generatedHookFolders(t, named, unread)
 }
 
 // hookFolderCopy is one generated hooks folder and the box's copy of it on the host.

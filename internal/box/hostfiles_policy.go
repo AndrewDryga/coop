@@ -431,7 +431,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 	rules.git = named.resolve(t)
 	// Each existing path is labelled, as in any frozen folder: a hard link to a hook that already
 	// exists elsewhere in the project is then no way to write the host's file.
-	rules.hooks = generatedHookFolders(t, &rules.gitUnread)
+	rules.hooks = generatedHookFolders(t, named, &rules.gitUnread)
 	for _, dir := range rules.hooks {
 		for _, name := range t.subtree(dir) {
 			rules.privateFlags[name] = fsfilter.Frozen

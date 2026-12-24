@@ -1468,7 +1468,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			var unread []string
 			folders = mountHookFolders(spec.Repo, &unread)
 			for _, row := range unread {
-				ui.Note("Git hooks folder could not be isolated: %s", ui.SafeInline(row))
+				ui.Note("Could not check all Git settings: %s", ui.SafeInline(row))
 			}
 			for _, m := range mounts {
 				if rel, inside := strings.CutPrefix(m.Target, workdir+"/"); inside && m.Kind != Bind {

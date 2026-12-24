@@ -2,6 +2,7 @@ package forkspace
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -111,4 +112,47 @@ func BlobAt(repo, rev, path string, limit int64) (data []byte, ok bool) {
 		return nil, false
 	}
 	return []byte(out), true
+}
+
+// HookFolderTracked checks the index and all locally reachable history in
+// one private view. A branch switch must never check out source into a copy
+// that disappears on exit. Neither query needs an excludes file or hooks.
+func HookFolderTracked(ctx context.Context, repo, rel string, linkedConfig []byte, fold bool) (bool, error) {
+	view, err := snapshotGitView(ctx, repo, linkedConfig)
+	if err != nil {
+		return true, err
+	}
+	defer os.RemoveAll(view.dir)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return true, err
+	}
+	spec := ":(literal)" + rel
+	if fold {
+		// The spelling in Git may predate a case-only change on disk.
+		spec = ":(literal,icase)" + rel
+	}
+	for _, args := range [][]string{
+		{"ls-files", "-z", "--", spec},
+		{"rev-list", "--all", "--full-history", "-1", "--", spec},
+	} {
+		var found hookHistoryOutput
+		cmd := TrustedGitCommand(ctx, repo, view.envFrom(IndependentGitEnv()), args...)
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(view.dir, "index"))
+		cmd.Stdout = &found
+		if err := cmd.Run(); err != nil {
+			return true, err
+		}
+		if found {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Only existence matters, even when the folder contains thousands of files.
+type hookHistoryOutput bool
+
+func (w *hookHistoryOutput) Write(data []byte) (int, error) {
+	*w = *w || len(data) != 0
+	return len(data), nil
 }

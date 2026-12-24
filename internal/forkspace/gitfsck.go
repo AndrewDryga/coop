@@ -24,7 +24,13 @@ func RunGitFsck(ctx context.Context, dir string, env []string, stdout, stderr io
 	return cmd.Run()
 }
 
-func fsckGitView(ctx context.Context, workTree string) (_ *gitView, err error) {
+func fsckGitView(ctx context.Context, workTree string) (*gitView, error) {
+	return snapshotGitView(ctx, workTree, nil)
+}
+
+// Only the read-only hook history check can supply a bounded, rooted copy
+// of a linked config. The same allowlist applies before Git reads the view.
+func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) (_ *gitView, err error) {
 	if err := validateIsolatedGitAccess(workTree); err != nil {
 		return nil, err
 	}
@@ -66,6 +72,15 @@ func fsckGitView(ctx context.Context, workTree string) (_ *gitView, err error) {
 		name  string
 		limit int64
 	}{{"packed-refs", gitStoreFileLimit}, {"shallow", gitStoreFileLimit}, {"config", gitConfigLimit}} {
+		if file.name == "config" && linkedConfig != nil {
+			if len(linkedConfig) > gitConfigLimit || gitDir != commonDir || !sameFile(commonDir, filepath.Join(workTree, ".git")) {
+				return nil, errors.New("invalid hook history configuration")
+			}
+			if err := os.WriteFile(filepath.Join(dir, file.name), linkedConfig, 0600); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := copyGitMetadataFile(ctx, common, file.name, filepath.Join(dir, file.name), file.limit); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}

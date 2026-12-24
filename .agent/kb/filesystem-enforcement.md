@@ -507,7 +507,8 @@ no tracked file (Husky's `.husky/_`, generated and ignored) gets a private writa
 box. hookfolder.go:
 
 - **Which folders** (`generatedHookFolders`): the one `forkspace.HooksFolder` returns (the
-  repository's own `core.hooksPath`, else the global one) and `.husky/_`, each resolved with
+  repository's own `core.hooksPath`, else the global one), `.husky/_` and up to 16 candidates
+  from local, worktree and included settings (including conditional branches), each resolved with
   `hostFileTree.resolve` to a real folder inside the project with no link in the result, not
   under `.git`, and with no index entry or reachable history below it. A linked checkout
   qualifies too. A fork does not. A failed Git observation leaves the folder shared with a note.
@@ -1149,6 +1150,10 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-23 — Check generated hooks from included settings under both backends. The index and
+  history queries share a private Git view. For an in-project linked config only this check
+  can supply the bounded settings bytes for the view's usual allowlist.
 
 - 2026-12-23 — preserve concurrent Git settings on normal exit and interrupted launch recovery.
 

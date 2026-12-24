@@ -549,8 +549,9 @@ shows in no diff. A box therefore starts with a copy of the folder as it is on y
 mounted over it at the same path. <code>npm install</code>, commits, checkouts, merges and rebases work in the
 box as before, and Git in the box runs the hooks in the copy. The copy is removed when the box
 ends. Your own <code>npm install</code> on the host writes your folder as before.</p>
-<p>co:op takes two folders as hooks folders: the one <code>core.hooksPath</code> names in <code>.git/config</code> or in
-your global Git config, and <code>.husky/_</code> in a checkout that has a <code>.husky</code> folder. In a fresh clone
+<p>co:op checks the hooks folder from Git&#39;s local or global settings and up to 16 folders named
+in the project&#39;s Git settings, including worktree settings and files included from this checkout.
+It also checks <code>.husky/_</code> when the checkout has a <code>.husky</code> folder. In a fresh clone
 Husky has not set <code>core.hooksPath</code> yet, so co:op makes an empty <code>.husky/_</code> when the box starts.
 Git does not list an empty folder.</p>
 <p>Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box cannot write your folder under another

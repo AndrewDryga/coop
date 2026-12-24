@@ -42,6 +42,26 @@ func ObserveCheckoutBlob(ctx context.Context, repository, object, path string, d
 	return errors.Join(cmd.Run(), ctx.Err())
 }
 
+func copyObservationIndex(ctx context.Context, view *gitView) error {
+	root, err := safefile.OpenRoot(view.gitDir)
+	if err != nil {
+		return err
+	}
+	// The copy keeps git off the box-writable index, so a FIFO there cannot stall it; its limit
+	// keeps a box from making Coop write a terabyte of holes out in full.
+	err = copyGitMetadataFile(ctx, root, "index", filepath.Join(view.dir, "index"), gitStoreFileLimit)
+	var tooLarge *gitFileTooLargeError
+	if errors.As(err, &tooLarge) {
+		// Index version 4 compresses the paths, which git documents as 30-50% smaller on large repositories.
+		err = fmt.Errorf("%w; if it should, `git update-index --index-version 4` in the repository writes a smaller one", err)
+	}
+	err = errors.Join(err, root.Close())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func observationGitCommand(ctx context.Context, repository string, args ...string) (*exec.Cmd, func(), error) {
 	return observationGitCommandWithCheckout(ctx, repository, false, args...)
 }
@@ -62,20 +82,7 @@ func observationGitCommandWithCheckout(ctx context.Context, repository string, c
 			return nil, nil, err
 		}
 	}
-	root, err := safefile.OpenRoot(view.gitDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	// The copy keeps git off the box-writable index, so a FIFO there cannot stall it; its limit
-	// keeps a box from making Coop write a terabyte of holes out in full.
-	err = copyGitMetadataFile(ctx, root, "index", filepath.Join(view.dir, "index"), gitStoreFileLimit)
-	var tooLarge *gitFileTooLargeError
-	if errors.As(err, &tooLarge) {
-		// Index version 4 compresses the paths, which git documents as 30-50% smaller on large repositories.
-		err = fmt.Errorf("%w; if it should, `git update-index --index-version 4` in the repository writes a smaller one", err)
-	}
-	err = errors.Join(err, root.Close())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := copyObservationIndex(ctx, view); err != nil {
 		return nil, nil, err
 	}
 	common, err := safefile.OpenRoot(view.commonDir)

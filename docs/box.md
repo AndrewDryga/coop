@@ -348,8 +348,9 @@ mounted over it at the same path. `npm install`, commits, checkouts, merges and 
 box as before, and Git in the box runs the hooks in the copy. The copy is removed when the box
 ends. Your own `npm install` on the host writes your folder as before.
 
-co:op takes two folders as hooks folders: the one `core.hooksPath` names in `.git/config` or in
-your global Git config, and `.husky/_` in a checkout that has a `.husky` folder. In a fresh clone
+co:op checks the hooks folder from Git's local or global settings and up to 16 folders named
+in the project's Git settings, including worktree settings and files included from this checkout.
+It also checks `.husky/_` when the checkout has a `.husky` folder. In a fresh clone
 Husky has not set `core.hooksPath` yet, so co:op makes an empty `.husky/_` when the box starts.
 Git does not list an empty folder.
 

@@ -285,3 +285,64 @@ func TestFilteredLaunchAcceptsTheHooksFolderCopy(t *testing.T) {
 		t.Fatal("a copy inside the project was accepted")
 	}
 }
+
+func TestGeneratedHookFoldersFollowIncludedSettings(t *testing.T) {
+	repo, git := hooksRepo(t)
+	putHostFile(t, repo, "tracked/pre-commit", "true\n", 0755)
+	git("add", "tracked")
+	git("commit", "-qm", "keep source editable")
+	putHostFile(t, repo, "generated/one/pre-commit", "true\n", 0755)
+	putHostFile(t, repo, "generated/two/pre-commit", "true\n", 0755)
+	if err := os.Symlink("generated", filepath.Join(repo, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, "config/hooks", "[core]\n hooksPath = alias/one\n[includeIf \"onbranch:later\"]\n path = later\n", 0644)
+	putHostFile(t, repo, "config/later", "[core]\n hooksPath = generated/one\n hooksPath = tracked\n", 0644)
+	git("config", "include.path", "../config/hooks")
+	git("config", "extensions.worktreeConfig", "true")
+	putHostFile(t, repo, ".git/config.worktree", "[core]\n hooksPath = generated/two\n", 0644)
+	want := []string{"generated/one", "generated/two"}
+	for _, linked := range []bool{false, true} {
+		if linked {
+			cfg := filepath.Join(repo, ".git", "config")
+			if err := os.Rename(cfg, filepath.Join(repo, "settings")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../settings", cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var notes []string
+		got := mountHookFolders(repo, &notes)
+		if !slices.Equal(got, want) || len(notes) != 0 {
+			t.Fatalf("linked=%t mount folders %q, notes %q", linked, got, notes)
+		}
+		s, flags, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+		if !slices.Equal(s.hookFolders, want) || flags["tracked/pre-commit"] != 0 || flags["generated/one/pre-commit"] != fsfilter.Frozen {
+			t.Fatalf("linked=%t kernel folders %q, notes %q", linked, s.hookFolders, s.gitUnread)
+		}
+	}
+}
+
+func TestGeneratedHookFoldersUseDiskSpelling(t *testing.T) {
+	repo, git := hooksRepo(t)
+	putHostFile(t, repo, "Tools/Tracked/pre-commit", "true\n", 0755)
+	git("add", "Tools/Tracked")
+	git("commit", "-qm", "keep source editable")
+	putHostFile(t, repo, "Tools/Generated/notice", "host\n", 0644)
+	if !foldsCase(filepath.Join(repo, ".git")) {
+		t.Skip("case-sensitive checkout")
+	}
+	// The history, disk and settings can each spell the same name differently.
+	if err := os.Rename(filepath.Join(repo, "Tools/Tracked"), filepath.Join(repo, "Tools/TRACKED")); err != nil {
+		t.Fatal(err)
+	}
+	git("config", "core.hooksPath", "tools/tracked")
+	putHostFile(t, repo, "settings", "[core]\n hooksPath=tools/generated\n hooksPath=Tools/Generated\n", 0644)
+	git("config", "include.path", "../settings")
+	var notes []string
+	got := mountHookFolders(repo, &notes)
+	if !slices.Equal(got, []string{"Tools/Generated"}) || len(notes) != 0 {
+		t.Fatalf("folders %q, notes %q", got, notes)
+	}
+}
