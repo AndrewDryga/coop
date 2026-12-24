@@ -1530,6 +1530,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	if filtered == nil && admission != nil && admission.docker != nil {
+		cfg = fitProjectLimits(cfg, p.Box, spec, admission.docker.Capacity)
 		daemonMemory = admission.docker.Info().MemTotal
 		scratchBytes = gateTmpfsBytes(cfg.Memory, daemonMemory)
 	}
@@ -3176,6 +3177,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if startErr != nil {
 			return finish(-1, startErr)
 		}
+		// On the mount backend the namespace owner may be the first
+		// bound client. Size both mounts and the relay for that daemon.
+		machine := owner.docker.Capacity(nativeCtx)
+		daemonMemory = machine.Memory
+		cfg = spec.bindNativeLimits(nativeCtx, cfg, p.Box, dockerGate, machine)
 		spec.nativeNamespace = owner.ref.ID
 		// The broker owns the box's network, so the ports were published on it, not by appendPublish,
 		// and it joins the uses: networks.

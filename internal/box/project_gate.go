@@ -28,6 +28,7 @@ type projectGate struct {
 	base, launch string
 	waiting      atomic.Bool
 	directGate   bool
+	scratchMu    sync.Mutex
 	scratchBytes int64
 	machine      func() runtime.Machine
 }
@@ -84,23 +85,30 @@ func (g *projectGate) serveStream(ctx context.Context, conn io.ReadWriter) error
 // the same VM. Hold a separate lease for the maximum size of this box's
 // memory mount. A failed reservation only changes the temporary directory.
 func (g *projectGate) planScratch(ctx context.Context, size int64, capacity func(context.Context) runtime.Machine) {
+	g.scratchMu.Lock()
+	defer g.scratchMu.Unlock()
 	g.scratchBytes = size
 	g.machine = sync.OnceValue(func() runtime.Machine { return capacity(ctx) })
 }
 
 func (g *projectGate) grant(ctx context.Context, slot *gateTicket) byte {
-	if g.machine == nil {
+	// A native broker can bind the launch to its Docker daemon after
+	// the relay starts. Take the mount size and capacity as one pair.
+	g.scratchMu.Lock()
+	size, machine := g.scratchBytes, g.machine
+	g.scratchMu.Unlock()
+	if machine == nil {
 		return 'G' // Apple has no memory mount.
 	}
 	// A direct coop-gate-slot invocation chooses a folder before running
 	// the command. Only an interactive box can delegate that choice to
 	// the smaller local check. Both paths still keep the project slot.
-	if g.scratchBytes < 2<<30 || g.directGate && g.scratchBytes < 4<<30 {
+	if size < 2<<30 || g.directGate && size < 4<<30 {
 		return 'D'
 	}
-	m := g.machine()
+	m := machine()
 	left := runtime.MemoryBudget(m.Memory)
-	if m.ID == "" || left < g.scratchBytes {
+	if m.ID == "" || left < size {
 		return 'D'
 	}
 	root := filepath.Join(filepath.Dir(g.base), fmt.Sprintf(".gate-scratch-%x", sha256.Sum256([]byte(m.ID))))
@@ -130,12 +138,12 @@ func (g *projectGate) grant(ctx context.Context, slot *gateTicket) byte {
 		}
 		prefix, _, _ := strings.Cut(entry.Name(), "-")
 		reserved, err := strconv.ParseInt(prefix, 10, 64)
-		if err != nil || reserved <= 0 || reserved > left-g.scratchBytes {
+		if err != nil || reserved <= 0 || reserved > left-size {
 			return 'D'
 		}
 		left -= reserved
 	}
-	path := filepath.Join(root, fmt.Sprintf("%d-%s", g.scratchBytes, randid.Hex(16)))
+	path := filepath.Join(root, fmt.Sprintf("%d-%s", size, randid.Hex(16)))
 	slot.scratch, err = filesystemControllerLock(ctx, path, true, false)
 	if err != nil {
 		return 'D'

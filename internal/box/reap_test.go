@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/nativedocker"
 )
 
 // fakeMounts is a runtime whose boxes mount sources. With daemon set, it is frozen to that daemon
@@ -723,7 +725,8 @@ func TestANativeRunRecordsTheDaemonItsOwnerIsBoundTo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg, spec := setup(t)
 			dir := t.TempDir()
-			fixture := nativeOnlineRuntime(t, filepath.Join(dir, "calls"), filepath.Join(dir, "box-env"))
+			calls := filepath.Join(dir, "calls")
+			fixture := nativedocker.NewWithCapacity(t, calls, filepath.Join(dir, "box-env"), runtime.Machine{Memory: 1 << 30})
 			recorded := filepath.Join(dir, "recorded-daemon")
 			// The fixture's plain `info --format` answers linux/amd64; its bound daemon is fixture-daemon.
 			shim := filepath.Join(t.TempDir(), "docker")
@@ -735,6 +738,19 @@ func TestANativeRunRecordsTheDaemonItsOwnerIsBoundTo(t *testing.T) {
 			}
 			if code, err := Run(cfg, runtime.Runtime{Name: shim}, spec); code != 0 || err != nil {
 				t.Fatalf("native Run = %d, %v; want 0, nil", code, err)
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workload string
+			for line := range strings.SplitSeq(string(data), "\n") {
+				if strings.Contains(line, "--network container:") {
+					workload = line
+				}
+			}
+			if !strings.Contains(workload, "--shm-size 804257792 ") || !strings.Contains(workload, "--tmpfs "+gateTmpfsOption(1<<20)+" ") {
+				t.Fatal("native workload did not use the bound daemon's memory")
 			}
 			if got, err := os.ReadFile(recorded); err != nil || string(got) != "fixture-daemon\n" {
 				t.Fatalf("the native box started with its run folder naming %q (%v), want the bound fixture-daemon", got, err)

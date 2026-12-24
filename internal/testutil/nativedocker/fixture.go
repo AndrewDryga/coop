@@ -35,6 +35,7 @@ type nativeOnlineReply struct{ Output, HoldID, Error string }
 type nativeOnlineFixture struct {
 	mu                      sync.Mutex
 	endpoint, calls, boxEnv string
+	capacity                runtime.Machine
 	serial                  uint64
 	containers              map[string]runtime.DockerContainer
 }
@@ -43,7 +44,12 @@ type nativeOnlineFixture struct {
 // derived from emitted create flags, rather than assuming a safe container.
 func New(t *testing.T, calls, boxEnv string) runtime.Runtime {
 	t.Helper()
-	f := &nativeOnlineFixture{calls: calls, boxEnv: boxEnv, containers: map[string]runtime.DockerContainer{}}
+	return NewWithCapacity(t, calls, boxEnv, runtime.Machine{})
+}
+
+func NewWithCapacity(t *testing.T, calls, boxEnv string, capacity runtime.Machine) runtime.Runtime {
+	t.Helper()
+	f := &nativeOnlineFixture{capacity: capacity, calls: calls, boxEnv: boxEnv, containers: map[string]runtime.DockerContainer{}}
 	endpoint := dockersock.ServeHandler(t, http.HandlerFunc(f.serve))
 	f.mu.Lock()
 	f.endpoint = endpoint
@@ -126,7 +132,7 @@ func (f *nativeOnlineFixture) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Path == "/info" {
-		_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "amd64", ServerVersion: "29.1", KernelVersion: "fixture", SecurityOptions: []string{}})
+		_ = json.NewEncoder(w).Encode(runtime.DockerInfo{MemTotal: f.capacity.Memory, NCPU: f.capacity.CPUs, ID: "fixture-daemon", OSType: "linux", Architecture: "amd64", ServerVersion: "29.1", KernelVersion: "fixture", SecurityOptions: []string{}})
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/images/") && strings.HasSuffix(r.URL.Path, "/json") {

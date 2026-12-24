@@ -48,6 +48,21 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 	return &next
 }
 
+// The native broker can bind a different Docker daemon after the
+// project policy was applied. Reuse its inventory without a new probe.
+func (s *RunSpec) bindNativeLimits(ctx context.Context, cfg *config.Config, b project.Box, gate *projectGate, machine runtime.Machine) *config.Config {
+	capacity := func(context.Context) runtime.Machine { return machine }
+	cfg = fitProjectLimits(cfg, b, *s, capacity)
+	if s.gateTmpfs != "" {
+		size := gateTmpfsBytes(cfg.Memory, machine.Memory)
+		s.gateTmpfs = gateTmpfsOption(size)
+		if gate != nil {
+			gate.planScratch(ctx, size, capacity)
+		}
+	}
+	return cfg
+}
+
 // Controller jobs set limits on each service, independently of the box.
 // Ordinary project services keep their own Compose settings.
 func verifyControllerServiceLimits(ctx context.Context, value runtime.DockerContainer) error {

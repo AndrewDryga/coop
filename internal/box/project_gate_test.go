@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/project"
 	coopruntime "github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -382,5 +384,48 @@ func TestDockerGateDiskGrant(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNativeScratchUsesNamespaceOwner(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	for _, tc := range []struct {
+		memory   string
+		vm, size int64
+		want     byte
+	}{
+		{"", 1 << 30, 1 << 20, 'D'},
+		{"", 4 << 30, 2 << 30, 'G'},
+		{"8g", 12 << 30, 2 << 30, 'G'},
+		{"", 0, 4 << 30, 'D'},
+	} {
+		g := newProjectGate(root)
+		g.planScratch(ctx, 4<<30, func(context.Context) coopruntime.Machine {
+			t.Error("probed the ambient daemon after binding")
+			return coopruntime.Machine{}
+		})
+		s := RunSpec{gateTmpfs: gateTmpfs(tc.memory)}
+		m := coopruntime.Machine{ID: "owner", Memory: tc.vm}
+		s.bindNativeLimits(ctx, &config.Config{Memory: tc.memory}, project.Box{}, g, m)
+		if s.gateTmpfs != gateTmpfsOption(tc.size) || g.scratchBytes != tc.size || g.machine() != m {
+			t.Fatalf("mount %s and lease %d on %+v differ from plan", s.gateTmpfs, g.scratchBytes, g.machine())
+		}
+		requestGate(t, ctx, g, tc.want).stop()
+	}
+	var noHelper RunSpec
+	noHelper.bindNativeLimits(ctx, &config.Config{}, project.Box{}, nil, coopruntime.Machine{Memory: 1 << 30})
+	if noHelper.gateTmpfs != "" {
+		t.Fatal("added an unrequested mount")
+	}
+}
+
+func TestNativeLimitsFitTheOwnerBeforeMounts(t *testing.T) {
+	s := RunSpec{Quiet: true, gateTmpfs: gateTmpfs("16g")}
+	asked := &config.Config{Memory: "16g", CPUs: "8"}
+	cfg := s.bindNativeLimits(t.Context(), asked, project.Box{Memory: "16g", CPUs: "8"}, nil, coopruntime.Machine{Memory: 4 << 30, CPUs: 2})
+	if cfg.Memory != "3221225472" || cfg.CPUs != "1.5" || s.gateTmpfs != gateTmpfsOption(768<<20) ||
+		sharedMemoryBytes(cfg.Memory, 4<<30) != 768<<20 || asked.Memory != "16g" {
+		t.Fatalf("bound limits: %s %s %s", cfg.Memory, cfg.CPUs, s.gateTmpfs)
 	}
 }

@@ -77,7 +77,10 @@ On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a qua
 rounded down to whole MiB with a 1 MiB minimum, up to 4g with no limit).
 With no explicit limit and a bound Docker daemon, the two automatic mounts
 share at most three quarters of the reported VM memory. Reserve up to 1 GiB
-for `/dev/shm` and leave at least 1 MiB per mount. Without a bound daemon,
+for `/dev/shm` and leave at least 1 MiB per mount. A native session with
+open egress can first bind Docker when the broker starts. Before starting
+the workload, use that client's capacity for both mounts and replace the
+relay's size and daemon together. Without a bound daemon,
 use the existing defaults and check capacity when the gate asks for a lease.
 The shell helper waits for a slot, then uses a private
 `run.XXXXXX` there when 4 GiB is free. Both helpers also check the box's remaining
@@ -131,6 +134,7 @@ doesn't use them, so they were removed after running it.
 
 ## Changelog
 
+- 2026-12-24. Rebind automatic memory mounts and the gate reservation when the native namespace owner selects Docker.
 - 2026-12-24. Size both automatic memory mounts from the bound daemon before launch. Keep explicit tuning and disk fallback.
 - 2026-12-24. Reserve scratch for direct fork gates only at the shell helper’s 4 GiB minimum.
 
