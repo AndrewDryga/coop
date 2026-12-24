@@ -180,12 +180,15 @@ func (f *filteredExecution) createContainer(ctx context.Context, role, image str
 // refusedBoxCreate says which settings to check when Docker refused to create the run's own
 // container. Docker's reason stays out: a daemon error can hold secrets, and this text is saved
 // where the agent can read it.
-func refusedBoxCreate(err error) error {
+func refusedBoxCreate(err error, options []string) error {
 	if !errors.Is(err, runtime.ErrDockerCreateRefused) {
 		return err
 	}
 	if errors.Is(err, runtime.ErrDockerImageMissing) {
 		return fmt.Errorf("%w: the image this run uses was removed while the box was starting — run it again", runtime.ErrDockerCreateRefused)
+	}
+	if slices.Contains(options, "--storage-opt") {
+		return fmt.Errorf("%w for this run. Check the requested size in COOP_RUN_ARGS and whether Docker's storage driver supports --storage-opt size", runtime.ErrDockerCreateRefused)
 	}
 	return fmt.Errorf("%w for this run. Check COOP_MEMORY, COOP_CPUS, COOP_PIDS and COOP_RUN_ARGS, and the box section of .agent/project.yaml", runtime.ErrDockerCreateRefused)
 }
@@ -529,7 +532,7 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 		spec.OnSetupStep("container")
 	}
 	if err := f.createContainer(ctx, "agent", f.image, options, command); err != nil {
-		return -1, refusedBoxCreate(err)
+		return -1, refusedBoxCreate(err, options)
 	}
 	// Both final checks observe the same stopped workload. Join them before
 	// granting execution; neither successful check can start it on its own.

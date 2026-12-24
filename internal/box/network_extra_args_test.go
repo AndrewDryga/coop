@@ -211,3 +211,38 @@ func TestApprovalModeAsksAboutTheRepositorysOwnRequest(t *testing.T) {
 }
 
 func ptrMode(mode egress.Mode) *egress.Mode { return &mode }
+
+func TestFilteredExtraArgsAppleLayerFlag(t *testing.T) {
+	labels := []string{"--label", "--storage-opt=example"}
+	if got, err := appleExtraArgs(labels, nil); err != nil || !slices.Equal(got, labels) {
+		t.Fatalf("changed label %q: %q %v", labels, got, err)
+	}
+	if _, err := appleExtraArgs(append(labels, "--storage-opt=size=32m"), nil); err == nil || !strings.Contains(err.Error(), "requires Docker") {
+		t.Fatalf("expected Docker requirement, got %v", err)
+	}
+}
+
+func TestFilteredExtraArgsWritableLayerSize(t *testing.T) {
+	for _, args := range [][]string{
+		{"--storage-opt", "size=32m"}, {"--storage-opt=size=32MiB"}, {"--storage-opt", "size=33554432"},
+	} {
+		got, err := filteredExtraArgs(args, []string{"--label", "team=test"})
+		if err != nil || !slices.Equal(got, []string{"--storage-opt", "size=33554432", "--label", "team=test"}) {
+			t.Fatalf("%q: %q %v", args, got, err)
+		}
+	}
+	for _, value := range []string{"", "size=", "size=0", "size=1", "size=500b", "size=-1", "size=1p1", "size=9999999999999999999999g", "size=32m,other=1", "driver=value", "size=1g\n"} {
+		if _, err := filteredExtraArgs([]string{"--storage-opt", value}, nil); err == nil || !strings.Contains(err.Error(), "--storage-opt") {
+			t.Errorf("expected size refusal for %q, got %v", value, err)
+		}
+	}
+	if _, err := filteredExtraArgs(nil, []string{"--storage-opt=size=1g"}); err == nil {
+		t.Fatal("a run chose its own storage setting")
+	}
+	if _, err := filteredExtraArgs([]string{"--storage-opt"}, []string{"size=1g"}); err == nil {
+		t.Fatal("a run supplied the operator's missing storage value")
+	}
+	if _, err := filteredExtraArgs([]string{"--storage-opt=size=1g"}, []string{"--storage-opt", "size=1g"}); err == nil {
+		t.Fatal("duplicate writable layer limit accepted")
+	}
+}

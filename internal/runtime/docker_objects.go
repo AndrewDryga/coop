@@ -58,6 +58,7 @@ type DockerContainer struct {
 	RestartCount                                                                   int
 	State                                                                          DockerContainerState
 	Mounts                                                                         []DockerMount
+	WritableLayerBytes                                                             int64
 	ShmSize, Memory, PidsLimit, NanoCpus                                           int64
 	Tmpfs                                                                          map[string]string
 }

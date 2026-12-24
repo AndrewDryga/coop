@@ -102,8 +102,19 @@ func validDockerCreateOptions(options []string) bool {
 	if len(options) > 2*maxDockerMounts+256 {
 		return false
 	}
+	var layer bool
 	for i := 0; i < len(options); i++ {
 		switch options[i] {
+		case "--storage-opt":
+			i++
+			if i >= len(options) || layer {
+				return false
+			}
+			n, ok := boxlimit.LayerSize(options[i])
+			if !ok || options[i] != "size="+strconv.FormatInt(n, 10) {
+				return false
+			}
+			layer = true
 		case "--init", "--read-only", "--no-healthcheck", "-i", "-t", "-it":
 		case "--mount", "-v", "-e", "--env-file", "-w", "--workdir", "--memory", "--shm-size", "--cpus", "--pids-limit", "--ulimit", "--cap-drop", "--cap-add", "--security-opt", "--network", "--user", "--log-driver", "--log-opt", "--tmpfs", "--entrypoint", "--label", "-p", "--add-host", "--hostname", "--dns", "--dns-search", "--dns-option", "--cgroup-parent", "--cgroupns":
 			i++
@@ -120,6 +131,7 @@ func validDockerCreateOptions(options []string) bool {
 // CheckLimits compares only the limits Coop requested at creation.
 // A runtime may supply defaults when an option was omitted.
 func (value DockerContainer) CheckLimits(options []string) error {
+	var layer bool
 	for i := 0; i < len(options); i++ {
 		flag := options[i]
 		switch flag {
@@ -133,6 +145,11 @@ func (value DockerContainer) CheckLimits(options []string) error {
 			return errors.New("incomplete restricted workload option")
 		}
 		switch flag {
+		case "--storage-opt":
+			if n, ok := boxlimit.LayerSize(options[i]); !ok || layer || n != value.WritableLayerBytes {
+				return errors.New("restricted workload writable layer size differs from the plan")
+			}
+			layer = true
 		case "--memory":
 			if n, ok := boxlimit.MemoryBytes(options[i]); !ok || n != value.Memory {
 				return errors.New("restricted workload memory limit differs from the plan")

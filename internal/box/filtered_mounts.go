@@ -8,14 +8,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // filteredExtraArgs reduces COOP_RUN_ARGS and a run's own extra arguments to
-// the three things a filtered launch can still honor: bind mounts, explicit
-// environment assignments and labels. A mount becomes an ordinary extra mount —
+// bind mounts, explicit environment assignments, labels and the operator's
+// writable layer quota on Docker. A mount becomes an ordinary extra mount —
 // the same exposure, parent and inode checks apply. An environment variable is
 // not a network decision at all: the GATEWAY is the boundary, so a review run's
 // `-e COOP_REVIEW=1` changes what the workload knows, never what it can reach;
@@ -27,9 +29,32 @@ func filteredExtraArgs(configured, spec []string) ([]string, error) {
 	return limitedExtraArgs(configured, spec, false)
 }
 
+func appleExtraArgs(configured, spec []string) ([]string, error) {
+	options, err := filteredExtraArgs(configured, spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAppleOptions(options); err != nil {
+		return nil, err
+	}
+	return options, nil
+}
+
+// Only flag positions in normalized pairs are options. A label value
+// can start with the same text as a Docker flag.
+func checkAppleOptions(options []string) error {
+	for i := 0; i < len(options); i += 2 {
+		if options[i] == "--storage-opt" {
+			return errors.New("the --storage-opt writable layer limit requires Docker")
+		}
+	}
+	return nil
+}
+
 func limitedExtraArgs(configured, spec []string, isolated bool) ([]string, error) {
 	all := append(append([]string{}, configured...), spec...)
 	var out []string
+	var layer bool
 	for i := 0; i < len(all); i++ {
 		name, inline, hasInline := strings.Cut(all[i], "=")
 		// Recognize the argument BEFORE consuming anything after it: a bare
@@ -37,6 +62,11 @@ func limitedExtraArgs(configured, spec []string, isolated bool) ([]string, error
 		// name the wrong problem.
 		want := "a bind mount"
 		switch name {
+		case "--storage-opt":
+			if layer || i >= len(configured) || !hasInline && i+1 >= len(configured) {
+				return nil, errors.New("set --storage-opt size=<size> only once, in COOP_RUN_ARGS")
+			}
+			layer = true
 		case "-v", "--volume", "--mount":
 		case "-e", "--env":
 			want = "a KEY=VALUE assignment"
@@ -47,9 +77,9 @@ func limitedExtraArgs(configured, spec []string, isolated bool) ([]string, error
 			want = "a KEY=VALUE label"
 		default:
 			if isolated {
-				return nil, fmt.Errorf("an isolated fork takes only mounts, KEY=VALUE environment and labels in runtime extras; %q is not supported — drop it, or use an ordinary fork", name)
+				return nil, fmt.Errorf("an isolated fork takes only mounts, KEY=VALUE environment, labels and a Docker layer size in runtime extras; %q is not supported — drop it, or use an ordinary fork", name)
 			}
-			return nil, fmt.Errorf("a filtered box takes only bind mounts, KEY=VALUE environment and labels in COOP_RUN_ARGS; %q is none of those — drop it, or run with --egress open", name)
+			return nil, fmt.Errorf("a filtered box takes only bind mounts, KEY=VALUE environment, labels and a Docker layer size in COOP_RUN_ARGS; %q is none of those — drop it, or run with --egress open", name)
 		}
 		value := inline
 		if !hasInline {
@@ -60,6 +90,12 @@ func limitedExtraArgs(configured, spec []string, isolated bool) ([]string, error
 			value = all[i]
 		}
 		switch name {
+		case "--storage-opt":
+			n, ok := boxlimit.LayerSize(value)
+			if !ok {
+				return nil, errors.New("--storage-opt accepts only size=<size> in whole 4 KiB blocks, for example size=8G")
+			}
+			out = append(out, "--storage-opt", "size="+strconv.FormatInt(n, 10))
 		case "--mount":
 			mount, err := bindMountShorthand(value)
 			if err != nil {
@@ -205,6 +241,7 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 		directoryRoots = append(directoryRoots, observation.Record.Workspace)
 	}
 	var memory, shm string
+	var layer bool
 	var tmpfs []string // every --tmpfs in these options
 	for i := 0; i < len(options); i++ {
 		switch options[i] {
@@ -222,6 +259,16 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 			if i >= len(options) || key == "--cap-drop" && options[i] != "ALL" || key == "--security-opt" && options[i] != "no-new-privileges" {
 				return errors.New("restricted workload security options cannot be overridden")
 			}
+			continue
+		case "--storage-opt":
+			i++
+			if layer || i >= len(options) {
+				return errors.New("invalid or repeated restricted workload storage limit")
+			}
+			if _, ok := boxlimit.LayerSize(options[i]); !ok {
+				return errors.New("invalid restricted workload storage limit")
+			}
+			layer = true
 			continue
 		case "--memory", "--shm-size", "--tmpfs":
 			// Both private mounts are sized for the effective memory limit, in either order.
@@ -593,7 +640,7 @@ func checkRuntimeControlReach(canonical, endpoint string) error {
 }
 
 // checkBindSources checks the host bind sources among a filtered run's extra arguments, already
-// reduced to -v, -e and --label pairs (filteredExtraArgs), before Docker does any work for the
+// reduced to -v, -e, --storage-opt and --label pairs (filteredExtraArgs), before Docker does any work for the
 // run. A named volume has no host path to check here, and a relative source or a mount without a
 // target is refused with the rest of the mount plan (validateMountsContext), which repeats these
 // checks on the paths it freezes.

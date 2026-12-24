@@ -210,7 +210,13 @@ func selectFilesystemAdmission(ctx context.Context, rt runtime.Runtime, cfg *con
 		return nil, nil
 	}
 	kernelCandidate = true
-	if _, err := filteredExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs); err != nil {
+	// Filtered runs already folded the checked operator options into
+	// ExtraArgs. A second pass would count the layer quota twice.
+	configured, extra := cfg.ExtraRunArgs, spec.ExtraArgs
+	if spec.CapturedEgress != nil {
+		configured, extra = spec.ExtraArgs, nil
+	}
+	if _, err := filteredExtraArgs(configured, extra); err != nil {
 		reason = "Runtime options require mount-based filesystem protection"
 		return nil, nil
 	}
@@ -345,7 +351,7 @@ func (a *filesystemAdmission) run(ctx context.Context, image string, command, op
 	id, err := a.create(ctx, runtime.DockerCreate{Ref: ref, Image: image, Options: options, Command: command})
 	ref.ID = id
 	if err != nil {
-		return -1, refusedBoxCreate(err)
+		return -1, refusedBoxCreate(err, options)
 	}
 	if err := a.verify(ctx, ref, image, options); err != nil {
 		return -1, err

@@ -30,7 +30,7 @@ rejects any other value.
 | `COOP_BASE_IMAGE` | `coop-box` | The shared base image. `coop-box` selects co:op's own image, tagged `coop-box:<definition>` for each box definition. |
 | `COOP_WORKDIR` | the repo's real path | Where the repo mounts in the box, as an absolute path. |
 | `COOP_HOME_IN_BOX` | `/home/node` | The box's home folder, where provider folders and instructions mount. |
-| `COOP_RUN_ARGS` | unset | Extra arguments for the container runtime. A filtered box accepts only bind mounts, `-e KEY=VALUE` and `--label KEY=VALUE`. |
+| `COOP_RUN_ARGS` | unset | Extra arguments for the container runtime. A filtered box accepts bind mounts, `-e KEY=VALUE`, `--label KEY=VALUE` and, on [supported Docker storage drivers](networking.md), `--storage-opt size=8G`. |
 | `COOP_BOX` | `1` in every box | Lets a process detect that it runs inside the box. |
 | `COOP_PIDS` | `4096` | Limits the number of processes in the box. `0`, `unlimited` or empty turns off co:op's limit. The host's own limit still applies (on systemd hosts, `DefaultTasksMax`). |
 | `COOP_MEMORY`, `COOP_CPUS` | unset | Limits the box's memory and CPUs, for example `4g` and `2`. Docker boxes get a private `/dev/shm` of 1 GiB by default. With a memory limit, co:op sets it to a quarter of that limit, between 64 MiB and 4 GiB and never above the limit. Only bytes in use count against memory. |

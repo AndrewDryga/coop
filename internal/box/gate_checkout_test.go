@@ -207,7 +207,7 @@ func TestGateCheckoutPreviewRole(t *testing.T) {
 		t.Fatal("valid preview refused")
 	}
 	cfg.ExtraRunArgs = []string{"--hostname", "build"}
-	if err := admitIsolatedOptions(cfg, s); err != nil {
+	if err := admitIsolatedOptions(cfg, s, false); err != nil {
 		t.Fatalf("ordinary check rejected hostname: %v", err)
 	}
 	cache := t.TempDir()

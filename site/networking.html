@@ -431,11 +431,17 @@ Docker CLI 27.5.1 with Buildx 0.20.1 is a supported pairing for a DinD daemon ru
 <li>bind mounts, with <code>-v</code>, <code>--volume</code> or <code>--mount type=bind</code></li>
 <li><code>-e KEY=VALUE</code></li>
 <li><code>--label KEY=VALUE</code></li>
+<li><code>--storage-opt size=8G</code> on Docker, once in <code>COOP_RUN_ARGS</code> only</li>
 </ul>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Supported today code example" tabindex="0"><code class="language-bash">export COOP_RUN_ARGS=&#34;-v $HOME/data:/data:ro -e LOG_LEVEL=debug&#34;
 </code></pre></div>
 <p>co:op refuses any other flag and quotes it in the error. co:op&#39;s own tracking labels take
 precedence over your labels with the same key.</p>
+<p>To limit a Docker box&#39;s writable layer, set <code>COOP_RUN_ARGS=&#34;--storage-opt size=8G&#34;</code>.
+Choose a positive size in whole 4 KiB blocks. Check <a href="https://docs.docker.com/reference/cli/docker/container/run/#set-storage-driver-options-per-container---storage-opt" target="_blank" rel="nofollow noopener">Docker&#39;s storage driver requirements</a>
+first. If Docker refuses the size or reports a different limit, co:op stops before
+running the agent. Mounted projects, caches, temporary filesystems and service
+containers have separate storage.</p>
 </section><section class="doc-section reference-section" id="provider-access"><h2>Provider access</h2>
 <p>Each agent gets access to the provider endpoints its client needs, for the account&#39;s sign-in
 method:</p>

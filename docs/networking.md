@@ -276,6 +276,7 @@ In a filtered run, `COOP_RUN_ARGS` and extra runtime arguments accept only:
 - bind mounts, with `-v`, `--volume` or `--mount type=bind`
 - `-e KEY=VALUE`
 - `--label KEY=VALUE`
+- `--storage-opt size=8G` on Docker, once in `COOP_RUN_ARGS` only
 
 ```bash
 export COOP_RUN_ARGS="-v $HOME/data:/data:ro -e LOG_LEVEL=debug"
@@ -283,6 +284,12 @@ export COOP_RUN_ARGS="-v $HOME/data:/data:ro -e LOG_LEVEL=debug"
 
 co:op refuses any other flag and quotes it in the error. co:op's own tracking labels take
 precedence over your labels with the same key.
+
+To limit a Docker box's writable layer, set `COOP_RUN_ARGS="--storage-opt size=8G"`.
+Choose a positive size in whole 4 KiB blocks. Check [Docker's storage driver requirements](https://docs.docker.com/reference/cli/docker/container/run/#set-storage-driver-options-per-container---storage-opt)
+first. If Docker refuses the size or reports a different limit, co:op stops before
+running the agent. Mounted projects, caches, temporary filesystems and service
+containers have separate storage.
 
 ## Provider access
 

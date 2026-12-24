@@ -16,7 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 )
 
-func admitIsolatedOptions(cfg *config.Config, spec RunSpec) error {
+func admitIsolatedOptions(cfg *config.Config, spec RunSpec, apple bool) error {
 	parents, err := isolatedMountParents(spec)
 	if err != nil || len(parents) == 0 || spec.gateMounts().preview {
 		return err
@@ -24,6 +24,11 @@ func admitIsolatedOptions(cfg *config.Config, spec RunSpec) error {
 	options, err := limitedExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs, true)
 	if err != nil {
 		return fmt.Errorf("isolated launch runtime arguments: %w", err)
+	}
+	if apple {
+		if err := checkAppleOptions(options); err != nil {
+			return err
+		}
 	}
 	for i := 0; i+1 < len(options); i += 2 {
 		if options[i] != "-v" {

@@ -60,3 +60,18 @@ func NanoCPUs(value string) (int64, bool) {
 	n, err := strconv.ParseInt(whole+fraction+"000000000"[len(fraction):], 10, 64)
 	return n, err == nil
 }
+
+// LayerSize accepts only Docker's size option, never other driver settings.
+// Pass whole page-aligned byte counts through the client's floating-point
+// size parser without rounding a tiny quota down to an unlimited one.
+func LayerSize(option string) (int64, bool) {
+	value, ok := strings.CutPrefix(option, "size=")
+	if !ok || value != strings.TrimSpace(value) || strings.ContainsAny(value, " .") {
+		return 0, false
+	}
+	n, ok := MemoryBytes(value)
+	if !ok || n <= 0 || n > 1<<53 || n%4096 != 0 {
+		return 0, false
+	}
+	return n, true
+}

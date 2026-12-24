@@ -257,6 +257,7 @@ func TestDockerCreationChecksHelperLimits(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"--memory", "512m"}, {"--pids-limit", "32"}, {"--cpus", "1"},
 		{"--shm-size", "67108864"}, {"--tmpfs", "/tmp:exec,nosuid,nodev,size=16m"},
+		{"--storage-opt", "size=33554432"},
 	} {
 		t.Run(pair[0], func(t *testing.T) {
 			rt, _ := fixtureDocker(t, dockerFixture{})

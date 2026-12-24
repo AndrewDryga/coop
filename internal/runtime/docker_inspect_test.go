@@ -316,3 +316,50 @@ func TestDockerInspectAcceptsFullWireMountPlan(t *testing.T) {
 		t.Fatalf("valid full mount plan refused: %d, %v", len(got.Mounts), err)
 	}
 }
+
+func TestDockerInspectWritableLayerLimit(t *testing.T) {
+	ref := dockerFixtureRef()
+	for _, size := range []string{"33554432", "32m", "", "0", "64m", "invalid"} {
+		t.Run(size, func(t *testing.T) {
+			c := dockerFixtureContainer()
+			rt, file := fixtureDocker(t, dockerFixture{Container: c})
+			ordinary := fixtureDockerAPI(file)
+			endpoint := dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/info" {
+					ordinary.ServeHTTP(w, r)
+					return
+				}
+				wire := fixtureContainerAPI(c)
+				if size != "" {
+					wire["HostConfig"].(map[string]any)["StorageOpt"] = map[string]string{"size": size}
+				}
+				_ = json.NewEncoder(w).Encode(wire)
+			}))
+			t.Setenv("COOP_DOCKER_FIXTURE_ENDPOINT", endpoint)
+			d, err := BindDocker(t.Context(), rt, endpoint, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			got, present, err := d.InspectContainer(t.Context(), ref)
+			if err != nil || !present {
+				t.Fatalf("inspect: %v %v", present, err)
+			}
+			if err := got.CheckLimits(nil); err != nil {
+				t.Fatal(err)
+			}
+			options := []string{"--storage-opt", "size=33554432"}
+			if err := got.CheckLimits(options); (err == nil) != (size == "33554432" || size == "32m") {
+				t.Fatalf("unexpected size check: %v", err)
+			}
+			for _, invalid := range [][]string{{"--storage-opt", "size=0"}, {"--storage-opt", "other=1"}, append(options, options...)} {
+				if validDockerCreateOptions(invalid) || got.CheckLimits(invalid) == nil {
+					t.Fatalf("invalid size: %v", invalid)
+				}
+			}
+			if !validDockerCreateOptions(options) {
+				t.Fatal("expected a size option")
+			}
+		})
+	}
+}

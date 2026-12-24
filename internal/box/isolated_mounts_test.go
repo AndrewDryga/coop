@@ -308,7 +308,7 @@ func TestIsolatedLaunchRefusesHostAuthorityExtrasBeforeComposition(t *testing.T)
 			}
 			// Ordinary admission stays unchanged; this test deliberately does not launch it.
 			spec.Repo = repo
-			if err := admitIsolatedOptions(cfg, spec); err != nil {
+			if err := admitIsolatedOptions(cfg, spec, false); err != nil {
 				t.Fatalf("ordinary runtime extras restricted: %v", err)
 			}
 		}

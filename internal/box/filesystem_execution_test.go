@@ -161,6 +161,18 @@ func TestFilesystemSelectionKeepsHealthcheckImagesAndRefusesControlVolumes(t *te
 	if err != nil || len(plain) != 1 || plain[0].Reason != errFilesystemUnsupported.Error() {
 		t.Fatalf("plain image: reports %+v, error %v; the fixture should stop only at the missing mount", plain, err)
 	}
+	cfg.ExtraRunArgs = []string{"--storage-opt=size=32m"}
+	extra, err := filteredExtraArgs(cfg.ExtraRunArgs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var quota []FilesystemReport
+	spec := RunSpec{Repo: repo, Image: id, Quiet: true, CapturedEgress: &CapturedEgress{}, ExtraArgs: extra,
+		OnFilesystemReport: func(r FilesystemReport) { quota = append(quota, r) }}
+	if _, err := selectFilesystemAdmission(t.Context(), runtime.Runtime{Name: shim}, cfg, spec, nil, nil, nil); err != nil || !slices.Equal(quota, plain) {
+		t.Fatalf("a filtered quota changed kernel selection: reports %+v, error %v", quota, err)
+	}
+	cfg.ExtraRunArgs = nil
 	set("Healthcheck", map[string]any{"Test": []string{"CMD-SHELL", "true"}})
 	set("Volumes", map[string]any{"/data": map[string]any{}})
 	_, health, err := run()

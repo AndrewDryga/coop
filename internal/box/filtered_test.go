@@ -48,7 +48,7 @@ type filteredDaemonFixture struct {
 	ctrlCAtStart                           bool // the agent's start is recorded as ended by Ctrl-C, not as a refusal
 	resolverStatus                         *string
 	corruptMount                           string
-	corruptSharedMemory                    bool
+	corruptSharedMemory, corruptLayer      bool
 	changeLimits                           func(string, *runtime.DockerContainer)
 	earlyGuardEnd, failStartupPersistence  bool
 	notAttempted, refused                  string // roles whose create was never sent, or Docker refused
@@ -492,7 +492,16 @@ func (d *filteredDaemonFixture) CreateContainer(_ context.Context, spec runtime.
 	}
 	v.Tmpfs = map[string]string{}
 	for i := 0; i < len(spec.Options); i++ {
-		if spec.Options[i] == "--shm-size" {
+		if spec.Options[i] == "--storage-opt" {
+			i++
+			v.WritableLayerBytes, err = strconv.ParseInt(strings.TrimPrefix(spec.Options[i], "size="), 10, 64)
+			if err != nil {
+				return "", err
+			}
+			if d.corruptLayer {
+				v.WritableLayerBytes++
+			}
+		} else if spec.Options[i] == "--shm-size" {
 			i++
 			v.ShmSize, err = strconv.ParseInt(spec.Options[i], 10, 64)
 			if err != nil {
@@ -1389,6 +1398,35 @@ func TestFilteredResolverReadinessIsRequired(t *testing.T) {
 	}
 }
 
+func TestFilteredWritableLayerBeforeStart(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		f, d := filteredFixture(t)
+		d.corruptLayer = changed
+		extra, err := filteredExtraArgs([]string{"--storage-opt=size=32m"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := f.launch(t.Context(), RunSpec{Cmd: []string{"fixture"}}, extra, nil, io.Discard, io.Discard)
+		result := "exited"
+		if changed {
+			result = "launch_failed"
+			if err == nil || !strings.Contains(err.Error(), "writable layer") || slices.Contains(d.log, "start:agent") {
+				t.Fatal("unexpected writable layer limit survived verification", err, d.log)
+			}
+		} else if err != nil || code != 7 || d.containers[f.ref("agent").Name].WritableLayerBytes != 32<<20 {
+			t.Fatalf("verified layer was not started: %d %v", code, err)
+		}
+		for name, container := range d.containers {
+			if name != f.ref("agent").Name && container.WritableLayerBytes != 0 {
+				t.Fatalf("workload limit reached helper %s", name)
+			}
+		}
+		if gone, err := f.cleanup(result); err != nil || !gone {
+			t.Fatal("cleanup", gone, err)
+		}
+	}
+}
+
 func TestFilteredWrongSharedMemoryStopsBeforeStart(t *testing.T) {
 	f, d := filteredFixture(t)
 	d.corruptSharedMemory = true
@@ -2013,15 +2051,19 @@ func TestFilteredLaunchNamesAControllerStartFailure(t *testing.T) {
 // A refusal for an image removed while the box started points at the image, not at settings that
 // were never the cause; any other refusal keeps the settings advice, and no Docker text gets in.
 func TestRefusedBoxCreateNamesAMissingImage(t *testing.T) {
-	gone := refusedBoxCreate(errors.Join(runtime.ErrDockerCreateRefused, runtime.ErrDockerImageMissing))
+	gone := refusedBoxCreate(errors.Join(runtime.ErrDockerCreateRefused, runtime.ErrDockerImageMissing), []string{"--storage-opt", "size=33554432"})
 	if !errors.Is(gone, runtime.ErrDockerCreateRefused) || !strings.Contains(gone.Error(), "image this run uses was removed") || strings.Contains(gone.Error(), "COOP_MEMORY") {
 		t.Fatalf("missing image: %v", gone)
 	}
-	limits := refusedBoxCreate(runtime.ErrDockerCreateRefused)
+	quota := refusedBoxCreate(errors.Join(runtime.ErrDockerCreateRefused, errors.New("sensitive")), []string{"--storage-opt", "size=33554432"})
+	if !strings.Contains(quota.Error(), "storage driver") || strings.Contains(quota.Error(), "sensitive") {
+		t.Fatalf("quota refusal: %v", quota)
+	}
+	limits := refusedBoxCreate(runtime.ErrDockerCreateRefused, nil)
 	if !strings.Contains(limits.Error(), "COOP_MEMORY") || strings.Contains(limits.Error(), "removed") {
 		t.Fatalf("settings refusal: %v", limits)
 	}
-	if other := errors.New("outcome unknown"); refusedBoxCreate(other) != other {
+	if other := errors.New("outcome unknown"); refusedBoxCreate(other, nil) != other {
 		t.Fatal("an unrelated error was rewritten")
 	}
 }

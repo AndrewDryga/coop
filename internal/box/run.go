@@ -717,7 +717,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := ctxStep(spec.Ctx, "filesystem projection"); err != nil {
 		return -1, err
 	}
-	if err := admitIsolatedOptions(cfg, spec); err != nil {
+	if err := admitIsolatedOptions(cfg, spec, rt.IsApple()); err != nil {
 		return -1, err
 	}
 	if id := spec.ExpectedImageID; id != "" {
@@ -1170,7 +1170,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		cfg = cfg.Clone()
 		cfg.SetEgress("filtered")
-		spec.ExtraArgs, err = filteredExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs)
+		spec.ExtraArgs, err = appleExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs)
 		cfg.ExtraRunArgs = nil
 		if err != nil {
 			return -1, err
@@ -1185,7 +1185,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	} else if spec.CapturedEgress != nil {
 		// COOP_RUN_ARGS and this run's own extra arguments are reduced to bind
-		// mounts, environment assignments and labels, checked by the same filtered
+		// mounts, environment assignments, labels and a layer size, checked by the filtered
 		// exposure rules as every other bind. Everything else is refused: an
 		// unqualified runtime argument can undo the boundary the capture was
 		// frozen for.
@@ -5102,7 +5102,7 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	}
 	if spec.CapturedEgress == nil {
 		// A filtered launch already folded COOP_RUN_ARGS into spec.ExtraArgs,
-		// as bind mounts, environment assignments and labels (filteredExtraArgs).
+		// including its writable layer size (filteredExtraArgs).
 		args = append(args, cfg.ExtraRunArgs...)
 	}
 	args = append(args, spec.ExtraArgs...)

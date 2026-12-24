@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/AndrewDryga/coop/internal/boxlimit"
 )
 
 // Decode only the fields used for custody and security checks. In particular,
@@ -30,6 +32,7 @@ type dockerContainerJSON struct {
 		Privileged, AutoRemove, ReadonlyRootfs                                bool
 		RestartPolicy                                                         struct{ Name string }
 		ShmSize, Memory, PidsLimit, NanoCpus                                  int64
+		StorageOpt                                                            map[string]string
 		Tmpfs                                                                 map[string]string
 	}
 }
@@ -66,6 +69,11 @@ func (d *Docker) inspectContainerJSON(ctx context.Context, target string) (Docke
 		return DockerContainer{}, false, errors.New("invalid Docker container observation")
 	}
 	c, h := value.Config, value.HostConfig
+	// Retain only a recognized quota, never opaque storage-driver values.
+	var layer int64
+	if len(h.StorageOpt) == 1 {
+		layer, _ = boxlimit.LayerSize("size=" + h.StorageOpt["size"])
+	}
 	return DockerContainer{
 		ID: value.ID, Name: value.Name, Image: value.Image, RestartCount: value.RestartCount,
 		State: *value.State, Mounts: value.Mounts, User: c.User, Labels: c.Labels,
@@ -74,6 +82,7 @@ func (d *Docker) inspectContainerJSON(ctx context.Context, target string) (Docke
 		CgroupnsMode: h.CgroupnsMode, CgroupParent: h.CgroupParent, CapAdd: h.CapAdd, CapDrop: h.CapDrop,
 		SecurityOpt: h.SecurityOpt, Privileged: h.Privileged, AutoRemove: h.AutoRemove, ReadonlyRootfs: h.ReadonlyRootfs,
 		RestartPolicy: h.RestartPolicy.Name, Tmpfs: h.Tmpfs, ShmSize: h.ShmSize,
-		Memory: h.Memory, PidsLimit: h.PidsLimit, NanoCpus: h.NanoCpus,
+		WritableLayerBytes: layer,
+		Memory:             h.Memory, PidsLimit: h.PidsLimit, NanoCpus: h.NanoCpus,
 	}, true, nil
 }
