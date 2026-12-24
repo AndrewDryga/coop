@@ -132,10 +132,29 @@ static int invoke(int fd, uint64_t id, uint64_t token) {
     if(bpf_prog_test_run_opts(fd,&run))return -1;
     if(run.retval){fprintf(stderr,"owner publication rejected: %u\n",run.retval);errno=EPERM;return -1;}return 0;
 }
+/* Count alone cannot distinguish the two profiles. Bind the chosen
+ * object's full program names and LSM sections to the BTF we checked. */
+static int matching_guards(void) {
+    unsigned char seen[sizeof(hooks)/sizeof(hooks[0])] = {0};
+    struct bpf_program *program;
+    bpf_object__for_each_program(program,object) {
+        const char *name = bpf_program__name(program);
+        const char *section = bpf_program__section_name(program);
+        if (strncmp(name,"guard_",6)) continue;
+        if (!section || strncmp(section,"lsm/",4) || strcmp(name+6,section+4)) return 0;
+        unsigned i = 0;
+        while (i < sizeof(seen) && strcmp(name+6,hooks[i].name)) i++;
+        if (i == sizeof(seen) || seen[i]) return 0;
+        seen[i] = 1;
+    }
+    return !memchr(seen,0,sizeof(seen));
+}
+
 static int load_guards(const char *root) {
     struct bpf_object_open_opts options={.sz=sizeof(options),.kernel_log_buf=verifier_log,.kernel_log_size=sizeof(verifier_log)};
-    object=bpf_object__open_file("/usr/local/libexec/coop-fs/filter.o",&options);
-    if(!object||validate_hooks()||bpf_object__load(object))return -1;
+    if(validate_hooks())return -1;
+    object=bpf_object__open_file(ioctl_attrs?"/usr/local/libexec/coop-fs/ioctl.o":"/usr/local/libexec/coop-fs/filter.o",&options);
+    if(!object||!matching_guards()||bpf_object__load(object))return -1;
     struct bpf_program *inspect=bpf_object__find_program_by_name(object,"hierarchy_root");
     uint64_t ancestors[64]={0};struct bpf_test_run_opts run={.sz=sizeof(run),.ctx_in=ancestors,.ctx_size_in=sizeof(ancestors)};
     struct stat hierarchy;
@@ -210,6 +229,7 @@ static int known_ref(char kind,const char *name) {
         for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++)if(!strcmp(name,names[i]))return 1;
     } else if(kind=='p'||kind=='l') {
         if(kind=='p'&&(!strcmp(name,"admit_owner")||!strcmp(name,"release_owner")||!strcmp(name,"hierarchy_root")))return 1;
+        if(!strcmp(name,"guard_file_ioctl")||!strcmp(name,"guard_file_ioctl_compat"))return 1;
         for(unsigned i=0;i<sizeof(hooks)/sizeof(hooks[0]);i++)if(!strncmp(name,"guard_",6)&&!strcmp(name+6,hooks[i].name))return 1;
     }
     return 0;
@@ -229,6 +249,17 @@ static int parse_shared(int argc,char **argv) {
     int maps=0,programs=0,links=0;
     for(int i=0;i<shared.count;i++){maps+=shared.refs[i].kind=='m';programs+=shared.refs[i].kind=='p';links+=shared.refs[i].kind=='l';}
     if(maps!=14||programs!=3+GUARDS||(links&&links!=GUARDS)){errno=EINVAL;return -1;}
+    /* A pin left by either profile is recognizable for cleanup. A live
+     * receipt needs a full, matching pair in programs and links. */
+    const char *attrs[]={"guard_inode_file_getattr","guard_inode_file_setattr","guard_file_ioctl","guard_file_ioctl_compat"};
+    unsigned p=0,l=0;
+    for(int i=0;i<shared.count;i++)for(unsigned j=0;j<4;j++) {
+        struct kernel_ref *r=&shared.refs[i];
+        if(strcmp(r->name,attrs[j]))continue;
+        if(r->kind=='p')p|=1u<<j;
+        if(r->kind=='l')l|=1u<<j;
+    }
+    if((p!=3&&p!=12)||(links&&l!=p)){errno=EINVAL;return -1;}
     return 0;
 }
 static int verified_directory(const char *path,uint64_t inode,uint64_t device) {

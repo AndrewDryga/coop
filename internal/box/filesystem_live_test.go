@@ -3710,3 +3710,49 @@ test "$(cat ordinary)" = live`)
 test -z "$(ls -A .git/hooks)"
 test ! -e /coop/git/.git/config`)
 }
+
+// Exercise actual file-attribute dispatch. chmod and xattrs use other hooks.
+func TestFilesystemFileAttributesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if goruntime.GOOS != "linux" || image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires a local Linux Docker filesystem")
+	}
+	liveServiceState(t)
+	root, _ := gitrepo.NewCommitted(t)
+	repo := realPath(t, root)
+	file := filepath.Join(repo, ".git/config")
+	before := readFile(t, file)
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	var report FilesystemReport
+	var out bytes.Buffer
+	script := `import errno,fcntl,os
+from pathlib import Path
+Path('ordinary').write_text('ok')
+for filename in ('ordinary','.git/config'):
+    with open(filename,'rb') as f:
+        for get,set_,size in ((0x80086601,0x40086602,8),(0x801c581f,0x401c5820,28)):
+            attrs=bytearray(size)
+            fcntl.ioctl(f,get,attrs)
+            try:
+                fcntl.ioctl(f,set_,attrs)
+            except OSError as e:
+                assert filename=='.git/config' and e.errno==errno.EACCES,(filename,hex(set_),e)
+            else:
+                assert filename=='ordinary',(filename,hex(set_))
+        assert not os.isatty(f.fileno())
+# A new secret may be opened for writing without reading. Attribute
+# getters must still refuse on that descriptor.
+with open('.env','xb') as f:
+    for get in (0x80086601,0x801c581f):
+        try:
+            fcntl.ioctl(f,get,bytearray(28))
+        except OSError as e:
+            assert e.errno==errno.EACCES, (hex(get),e)
+        else:
+            raise AssertionError(hex(get))
+`
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", script}})
+	if err != nil || code != 0 || report.Backend != "bpf" || readFile(t, file) != before || readFile(t, filepath.Join(repo, "ordinary")) != "ok" {
+		t.Fatalf("attribute check under %s: %d %v %s\n%s", report.Backend, code, err, report.Reason, out.String())
+	}
+}

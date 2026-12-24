@@ -122,3 +122,44 @@ func TestControllerReceiptSpellingStorage(t *testing.T) {
 		t.Fatal("accepted an unknown map in a legacy receipt")
 	}
 }
+
+func TestControllerReceiptRequiresBothAttributeGuards(t *testing.T) {
+	r := controllerReceipt()
+	r.Birth.Version = 2
+	r.Birth.Maps = append(r.Birth.Maps, KernelObject{Name: "spelling", ID: 49})
+	for i, p := range r.Birth.Programs {
+		if p.Name == "guard_inode_file_getattr" {
+			r.Birth.Programs[i].Name = "guard_file_ioctl"
+		}
+	}
+	if r.Birth.Validate() == nil {
+		t.Fatal("accepted a mixed attribute profile")
+	}
+	for i, p := range r.Birth.Programs {
+		if p.Name == "guard_inode_file_setattr" {
+			r.Birth.Programs[i].Name = "guard_file_ioctl_compat"
+		}
+	}
+	if err := r.Birth.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if r.Validate() == nil {
+		t.Fatal("accepted native links for ioctl guards")
+	}
+	for i, l := range r.Links {
+		if l.Name == "guard_inode_file_getattr" {
+			r.Links[i].Name = "guard_file_ioctl"
+		}
+		if l.Name == "guard_inode_file_setattr" {
+			r.Links[i].Name = "guard_file_ioctl_compat"
+		}
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.Birth.Version = 1
+	r.Birth.Maps = r.Birth.Maps[:len(r.Birth.Maps)-1]
+	if r.Validate() == nil {
+		t.Fatal("accepted a legacy controller with a new guard profile")
+	}
+}

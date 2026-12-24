@@ -44,6 +44,7 @@
 - **Isolated forks keep separate caches.** Reopening a fork reuses its downloads. Recreating it starts a fresh cache. Reviewing and merging the same candidate tree reuse a separate cache for checks.
 - **The desktop project agent reads live, read-only summaries under both kinds of protection.** The window can refresh the project summary and conversation copies between messages while the box keeps using the rest of its scratch directory.
 
+- **Kernel protection works on more Linux 6.12 hosts.** With BPF enabled and both file-attribute controls available, boxes also protect ignored hidden names that do not exist yet.
 - **Mount protection keeps ordinary Git settings and Git LFS hooks in the box.** For a regular top-level Git store, the launcher uses private settings and the box works in a copy of the existing hooks folder. Other Git metadata and services still need care.
 - **Mount protection keeps a linked worktree attached to its main checkout.** When the project is a registered worktree with a single-link `.git` file pointing outside it, the box and its services get that file read-only. Source edits still reach the host.
 - **Generated Git hooks stay in the box.** When Git has no record of a hooks folder such as Husky’s `.husky/_`, the box uses a private writable copy. You can still run `npm install` and commit. A folder tracked in local history stays shared so branch changes reach your checkout. See [Git hooks in the checkout](docs/box.md#git-hooks-in-the-checkout) for limits under mount protection.

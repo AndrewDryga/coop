@@ -71,6 +71,17 @@ func AdmissionSlicePath(controller, parent string) string {
 
 func sliceStem(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
+func (b ControllerBirth) guards() map[string]bool {
+	if b.Version == 2 {
+		for _, program := range b.Programs {
+			if program.Name == "guard_file_ioctl" {
+				return guards(true)
+			}
+		}
+	}
+	return guards(false)
+}
+
 func (b ControllerBirth) Validate() error {
 	if (b.Version != 1 && b.Version != 2) || !ValidController(b.Root) || !ValidBootID(b.BootID) || b.CgroupInode == 0 || b.CgroupDevice == 0 || b.PinDirectoryInode == 0 || b.PinDirectoryDevice == 0 {
 		return errors.New("invalid filesystem controller birth")
@@ -81,7 +92,7 @@ func (b ControllerBirth) Validate() error {
 		maps = append(maps, "spelling")
 	}
 	programs := []string{"admit_owner", "release_owner", "hierarchy_root"}
-	for name := range guards() {
+	for name := range b.guards() {
 		programs = append(programs, name)
 	}
 	if !exactKernelObjects(b.Maps, maps) || !exactKernelObjects(b.Programs, programs) {
@@ -125,7 +136,7 @@ func (r ControllerReady) Validate() error {
 		return errors.New("incomplete shared filesystem attachments")
 	}
 	ids := map[uint32]bool{}
-	names := guards()
+	names := r.Birth.guards()
 	for _, link := range r.Links {
 		if !names[link.Name] || link.ID == 0 || ids[link.ID] || link.Program != programs[link.Name] {
 			return errors.New("invalid shared filesystem attachment")

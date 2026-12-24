@@ -54,14 +54,31 @@ var hookNames = []string{
 }
 
 // HookNames are the kernel's BPF LSM hooks the filter attaches to, without their bpf_lsm_ prefix.
-// A kernel must have every one; the newest, inode_file_setattr and inode_file_getattr, arrived in
-// recent kernels, so an older one keeps mount-based protection.
 func HookNames() []string { return slices.Clone(hookNames) }
 
-// guards returns the names of the guard programs the helper attaches, one for every hook.
-func guards() map[string]bool {
-	guards := make(map[string]bool, len(hookNames))
-	for _, name := range hookNames {
+// IoctlHookNames replaces both attribute hooks on the Linux 6.12 ABI.
+// Never accept a partial pair or silently drop an operation.
+func IoctlHookNames() []string {
+	names := HookNames()
+	for i, name := range names {
+		switch name {
+		case "inode_file_getattr":
+			names[i] = "file_ioctl"
+		case "inode_file_setattr":
+			names[i] = "file_ioctl_compat"
+		}
+	}
+	return names
+}
+
+// guards returns one exact profile, including the untruncated program names.
+func guards(ioctl bool) map[string]bool {
+	names := hookNames
+	if ioctl {
+		names = IoctlHookNames()
+	}
+	guards := make(map[string]bool, len(names))
+	for _, name := range names {
 		guards["guard_"+name] = true
 	}
 	return guards
@@ -80,7 +97,7 @@ func (r Ready) Validate(parent string) error {
 	if r.Status != "ready" || r.Parent != "/"+parent || !ValidParent(parent) || !ValidBootID(r.BootID) || r.CgroupInode == 0 || r.Programs != len(r.Links) || r.Pins < 1 || r.Pins > MaxPaths {
 		return errors.New("invalid filesystem admission receipt")
 	}
-	wanted := guards()
+	wanted := guards(false) // unshared receipts predate the ioctl profile
 	if len(r.Links) != len(wanted) {
 		return errors.New("invalid filesystem admission receipt")
 	}

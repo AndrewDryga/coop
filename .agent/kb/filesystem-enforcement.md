@@ -46,8 +46,17 @@ On SELinux hosts (2026-11-08) every container co:op creates runs with `label=dis
 (`runtime.withSELinuxLabel` at the run/create choke points, and kernel-guarded Compose services via
 `security_opt`), detected from the host's `/sys/fs/selinux` so no extra Docker call is made; without
 it a box could not read the project at all. The host also checks the kernel BTF for every filter hook
-(`filesystemKernelReady`): RHEL 10's 6.12 lacks `inode_file_setattr`/`inode_file_getattr` and keeps
-mounts. Doctor's throwaway projects live in `<state>/coop-doctor`, beside co:op's state (never inside,
+(`filesystemKernelReady`). Prefer both `inode_file_setattr` and `inode_file_getattr`.
+Linux 6.12 on x86-64 and arm64 can use `file_ioctl` plus `file_ioctl_compat` if BTF
+shows the ioctl system call and neither new attribute system call nor either native
+hook. The helper repeats that check on its own kernel, checks the signatures and
+matches each program name and section in the selected object. Require all 29
+guards in either case. Keep the full program names in the receipt because the
+kernel truncates both ioctl names to the same prefix. The two guards handle
+native and compat flags and fsxattr before the kernel translates a compat call.
+Setters need read and write access. In `name_step` keep the column check explicit.
+Clang can prove the mapping fits even where the 6.12 verifier cannot.
+Doctor's throwaway projects live in `<state>/coop-doctor`, beside co:op's state (never inside,
 which no box may mount), because `/tmp` is tmpfs on Fedora. On native Linux the image layers share
 the project's disk, so a dead owner denies the box's own programs too (fail closed). ext4 and xfs
 reuse inode numbers (APFS does not), which the (ino, dev) object keys could confuse; the owner keeps
@@ -1313,6 +1322,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Qualify the paired Linux 6.12 file-attribute guards and check the complete program set before loading.
 
 - 2026-12-24 — Mount fallback protects the plain root config and copies existing default hooks in writable boxes.
 

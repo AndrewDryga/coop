@@ -198,3 +198,39 @@ func TestReservedFolderIsMadeOnlyByMkdir(t *testing.T) {
 		t.Error("the loader refuses a path row with the folder rule")
 	}
 }
+
+func TestIoctlGuardsCheckNativeAndCompatAttributes(t *testing.T) {
+	hooks := guardHooks(t)
+	for _, name := range IoctlHookNames() {
+		if _, ok := hooks[name]; !ok {
+			t.Errorf("missing guard for %s", name)
+		}
+	}
+	for _, name := range []string{"file_ioctl", "file_ioctl_compat"} {
+		if !strings.Contains(hooks[name], "3) { return attr_ioctl(ctx, policy);") {
+			t.Fatalf("%s must check attributes before translation", name)
+		}
+	}
+	_, body, ok := strings.Cut(guardSource(t), "INLINE int attr_ioctl(")
+	if !ok {
+		t.Fatal("missing attribute policy")
+	}
+	reads, writes, ok := strings.Cut(body, "return file_access((void *)ctx[0], 0, policy);")
+	if !ok {
+		t.Fatal("missing attribute read check")
+	}
+	writes, _, ok = strings.Cut(writes, "return file_access((void *)ctx[0], WRITE, policy);")
+	if !ok {
+		t.Fatal("an attribute setter must also be able to read")
+	}
+	for _, key := range []string{"FS_IOC_GETFLAGS", "FS_IOC32_GETFLAGS", "FS_IOC_FSGETXATTR"} {
+		if !strings.Contains(reads, "case "+key+":") {
+			t.Errorf("missing read check for %s", key)
+		}
+	}
+	for _, key := range []string{"FS_IOC_SETFLAGS", "FS_IOC32_SETFLAGS", "FS_IOC_FSSETXATTR"} {
+		if !strings.Contains(writes, "case "+key+":") {
+			t.Errorf("missing write check for %s", key)
+		}
+	}
+}

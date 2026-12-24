@@ -45,7 +45,7 @@ func normalizerFilesystemImage(t *testing.T, docker *runtime.Docker) string {
 			changed++
 			replace("int main(int argc,char **argv) {", `int main(int argc,char **argv) {
     if(argc>1&&(!strcmp(argv[1],"test-gone")||!strcmp(argv[1],"test-signal")))return test_control(argc,argv);`)
-			replace("if(!object||validate_hooks()||bpf_object__load(object))return -1;", `if(!object||validate_hooks()||bpf_object__load(object))return -1;
+			replace("if(!object||!matching_guards()||bpf_object__load(object))return -1;", `if(!object||!matching_guards()||bpf_object__load(object))return -1;
     if(test_fault("load-exit")){test_snapshot();_exit(42);}`)
 			replace("        nattached++;", `        nattached++;
         if(nattached==13&&test_fault("partial")){test_snapshot();_exit(43);}`)

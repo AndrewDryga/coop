@@ -568,9 +568,10 @@ protection otherwise:
   Linux.
 - Docker uses cgroup v2 with the `cgroupfs` or `systemd` cgroup driver. With `systemd`, co:op asks
   systemd over the system bus for the cgroups that hold its boxes.
-- The kernel runs the BPF security module (BPF LSM) and has every file hook the filter attaches
-  to. Recent kernels such as Fedora 44's do, and older ones such as RHEL 10's 6.12 don't. If the
-  module is off, add `bpf` to the `lsm=` boot parameter.
+- The kernel runs the BPF security module (BPF LSM) and provides every hook co:op needs.
+  On 64-bit Arm and x86 Linux 6.12, co:op can guard file attributes through both
+  ioctl hooks when the kernel lacks the newer attribute hooks and system calls.
+  A partial set does not qualify. If the module is off, add `bpf` to the `lsm=` boot parameter.
 
 What a box image's Dockerfile says does not change the choice. If the image has a `HEALTHCHECK`,
 co:op starts the agent's box under eBPF protection with the healthcheck off, because Docker would run that command

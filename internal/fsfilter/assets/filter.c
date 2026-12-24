@@ -3,6 +3,10 @@
  * Compile with clang -target bpfel; CO-RE relocates the minimal kernel views.
  */
 #include <linux/bpf.h>
+#ifdef COOP_IOCTL_ATTRS
+#include <linux/fs.h>
+#include <linux/ioctl.h>
+#endif
 
 typedef unsigned char u8;
 typedef unsigned int u32;
@@ -372,6 +376,9 @@ static long name_step(u32 i, void *data) {
     if (i >= c->length || i >= MAX_RUNES) return 1;
     u32 rune = c->s->input[i], state = c->state;
     u32 column = rune >= 'A' && rune <= 'Z' ? rune + 32 : rune < 128 ? rune : rune == 0x130 ? 'i' : rune == 0x212a ? 'k' : NAME_OTHER;
+    /* Clang can prove the mapping stays in range, but Linux 6.12
+     * cannot infer that from the earlier subtraction and comparison. */
+    asm volatile("" : "+r"(column));
     if (state >= NAME_STATES || column >= NAME_COLUMNS) { c->error = 1; return 1; }
     c->state = name_next[state][column];
     return 0;
@@ -671,8 +678,30 @@ HOOK(inode_removexattr, 3) { return access((void *)ctx[1], WRITE|BLIND, policy);
 HOOK(inode_get_acl, 3) { return xattr_read((void *)ctx[1], QUIET_NODATA, policy); }
 HOOK(inode_set_acl, 4) { return access((void *)ctx[1], WRITE|BLIND, policy); }
 HOOK(inode_remove_acl, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+#ifdef COOP_IOCTL_ATTRS
+/* Linux 6.12 fs/ioctl.c calls the LSM before translating compat commands.
+ * A setter reads the old attributes first, so it needs read AND write
+ * permission (WRITE without BLIND). Other commands keep the prior verdict. */
+INLINE int attr_ioctl(u64 *ctx, struct policy *policy) {
+    switch ((u32)ctx[1]) {
+    case FS_IOC_GETFLAGS:
+    case FS_IOC32_GETFLAGS:
+    case FS_IOC_FSGETXATTR:
+        return file_access((void *)ctx[0], 0, policy);
+    case FS_IOC_SETFLAGS:
+    case FS_IOC32_SETFLAGS:
+    case FS_IOC_FSSETXATTR:
+        return file_access((void *)ctx[0], WRITE, policy);
+    default:
+        return 1;
+    }
+}
+HOOK(file_ioctl, 3) { return attr_ioctl(ctx, policy); }
+HOOK(file_ioctl_compat, 3) { return attr_ioctl(ctx, policy); }
+#else
 HOOK(inode_file_setattr, 2) { return access((void *)ctx[0], WRITE|BLIND, policy); }
 HOOK(inode_file_getattr, 2) { return access((void *)ctx[0], 0, policy); }
+#endif
 /* connect(2) and sendto(2) find a Unix socket by its path without opening it, so no file hook runs.
  * The peer's bound path gets the file rules; the kernel itself asks for write permission to
  * connect. Abstract and unbound sockets have no path and stay allowed. */

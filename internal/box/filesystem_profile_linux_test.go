@@ -1,7 +1,6 @@
 package box
 
 import (
-	"bytes"
 	"os"
 	"slices"
 	"strings"
@@ -47,11 +46,48 @@ func TestFilesystemKernelReadyFollowsTheSecurityModules(t *testing.T) {
 	}
 	ready := slices.Contains(strings.Split(strings.TrimSpace(string(data)), ","), "bpf")
 	btf, btfErr := os.ReadFile("/sys/kernel/btf/vmlinux")
-	ready = ready && btfErr == nil
-	for _, hook := range fsfilter.HookNames() {
-		ready = ready && bytes.Contains(btf, []byte("\x00bpf_lsm_"+hook+"\x00"))
-	}
+	var u unix.Utsname
+	ready = ready && btfErr == nil && unix.Uname(&u) == nil && filesystemKernelHooks(btf, unix.ByteSliceToString(u.Release[:]), unix.ByteSliceToString(u.Machine[:])) == nil
 	if err := filesystemKernelReady(); (err == nil) != ready {
 		t.Fatalf("modules %q, all hooks %v: %v", data, ready, err)
+	}
+}
+
+func TestFilesystemKernelHooksProfiles(t *testing.T) {
+	table := func(names []string, extra ...string) []byte {
+		var b strings.Builder
+		for _, n := range names {
+			b.WriteString("\x00bpf_lsm_" + n + "\x00")
+		}
+		for _, n := range extra {
+			b.WriteString("\x00" + n + "\x00")
+		}
+		return []byte(b.String())
+	}
+	native, legacy := fsfilter.HookNames(), fsfilter.IoctlHookNames()
+	for _, tc := range []struct {
+		name, release, machine string
+		btf                    []byte
+		want                   bool
+	}{
+		{"native", "7.3.8", "aarch64", table(native), true},
+		{"backported pair", "6.12.3", "x86_64", table(native), true},
+		{"both available", "6.12.3", "x86_64", table(append(native, legacy...)), true},
+		{"arm", "6.12.122+deb13-arm64", "aarch64", table(legacy, "__arm64_sys_ioctl"), true},
+		{"x86", "6.12.0-1", "x86_64", table(legacy, "__x64_sys_ioctl"), true},
+		{"missing common", "6.12.0", "x86_64", table(legacy[1:], "__x64_sys_ioctl"), false},
+		{"missing compat", "6.12.0", "x86_64", table(slices.DeleteFunc(slices.Clone(legacy), func(s string) bool { return s == "file_ioctl_compat" }), "__x64_sys_ioctl"), false},
+		{"partial native", "6.12.0", "x86_64", table(legacy, "__x64_sys_ioctl", "bpf_lsm_inode_file_getattr"), false},
+		{"new kernel", "6.17.0", "x86_64", table(legacy, "__x64_sys_ioctl"), false},
+		{"unknown architecture", "6.12.0", "s390x", table(legacy, "__x64_sys_ioctl"), false},
+		{"missing syscalls", "6.12.0", "aarch64", table(legacy), false},
+		{"new getter", "6.12.0", "aarch64", table(legacy, "__arm64_sys_ioctl", "__arm64_sys_file_getattr"), false},
+		{"new setter", "6.12.0", "x86_64", table(legacy, "__x64_sys_ioctl", "__x64_sys_file_setattr"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := filesystemKernelHooks(tc.btf, tc.release, tc.machine); (err == nil) != tc.want {
+				t.Fatalf("expected ready=%v, got %v", tc.want, err)
+			}
+		})
 	}
 }

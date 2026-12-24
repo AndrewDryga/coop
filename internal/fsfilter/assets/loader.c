@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
+#include <sys/utsname.h>
 #include <linux/magic.h>
 #include <sys/sysmacros.h>
 #include <unistd.h>
@@ -48,7 +49,7 @@ static dev_t root_device;
 static char verifier_log[1024*1024];
 
 struct hook_shape { const char *name; int arguments, index; const char *pointee; };
-static const struct hook_shape hooks[] = {
+static struct hook_shape hooks[] = {
     {"file_open", 1, 0, "file"}, {"file_permission", 2, 0, "file"},
     {"file_truncate", 1, 0, "file"}, {"file_receive", 1, 0, "file"},
     {"mmap_file", 4, 0, "file"}, {"file_mprotect", 3, 0, "vm_area_struct"},
@@ -61,9 +62,9 @@ static const struct hook_shape hooks[] = {
     {"inode_getxattr", 2, 0, "dentry"}, {"inode_listxattr", 1, 0, "dentry"},
     {"inode_setxattr", 6, 1, "dentry"}, {"inode_removexattr", 3, 1, "dentry"},
     {"inode_get_acl", 3, 1, "dentry"}, {"inode_set_acl", 4, 1, "dentry"},
-    {"inode_remove_acl", 3, 1, "dentry"}, {"inode_file_setattr", 2, 0, "dentry"},
-    {"inode_file_getattr", 2, 0, "dentry"}, {"unix_stream_connect", 3, 1, "sock"},
+    {"inode_remove_acl", 3, 1, "dentry"}, {"unix_stream_connect", 3, 1, "sock"},
     {"unix_may_send", 2, 1, "socket"},
+    {"inode_file_setattr", 2, 0, "dentry"}, {"inode_file_getattr", 2, 0, "dentry"},
 };
 _Static_assert(sizeof(hooks)/sizeof(hooks[0]) <= 32, "attached and link_paths hold 32 guards");
 static const struct btf_type *base_type(struct btf *btf, uint32_t id) {
@@ -82,12 +83,48 @@ static int pointer_to(struct btf *btf, uint32_t id, const char *name) {
     type = base_type(btf, type->type);
     return type && (btf_is_struct(type) || btf_is_int(type)) && !strcmp(btf__name_by_offset(btf, type->name_off), name);
 }
+/* Only use the ioctl pair on the qualified 6.12 ABI. A partial native
+ * pair, newer attribute syscalls or missing syscall type information
+ * must never select the older profile. Check the actual guest kernel. */
+static int ioctl_attrs;
+static int attribute_hooks(struct btf *btf) {
+    int get = btf__find_by_name_kind(btf, "bpf_lsm_inode_file_getattr", BTF_KIND_FUNC);
+    int set = btf__find_by_name_kind(btf, "bpf_lsm_inode_file_setattr", BTF_KIND_FUNC);
+    if (get > 0 && set > 0) return 0;
+    if (get != -ENOENT || set != -ENOENT) return -1;
+    struct utsname u;
+    if (uname(&u) || strncmp(u.release, "6.12.", 5)) return -1;
+    const char *arch = !strcmp(u.machine, "aarch64") ? "__arm64_sys_" :
+                       !strcmp(u.machine, "x86_64") ? "__x64_sys_" : NULL;
+    if (!arch) return -1;
+    char name[64];
+    snprintf(name, sizeof(name), "%sioctl", arch);
+    if (btf__find_by_name_kind(btf, name, BTF_KIND_FUNC) <= 0) return -1;
+    const char *calls[] = {"file_getattr", "file_setattr"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(name, sizeof(name), "%s%s", arch, calls[i]);
+        if (btf__find_by_name_kind(btf, name, BTF_KIND_FUNC) != -ENOENT) return -1;
+    }
+    unsigned n = sizeof(hooks)/sizeof(hooks[0]);
+    hooks[n-2] = (struct hook_shape){"file_ioctl", 3, 0, "file"};
+    hooks[n-1] = (struct hook_shape){"file_ioctl_compat", 3, 0, "file"};
+    ioctl_attrs = 1;
+    return 0;
+}
+static int unsigned_parameter(struct btf *btf, uint32_t id, unsigned bytes) {
+    const struct btf_type *type = base_type(btf, id);
+    return type && btf_is_int(type) && type->size == bytes && !btf_int_encoding(type);
+}
+
 /* CO-RE relocates fields, not ctx argument positions. Unsupported signatures
  * must fail before attaching anything, even if the verifier accepts the cast. */
 static int validate_hooks(void) {
     struct btf *btf = btf__load_vmlinux_btf();
     if (!btf) return -1;
     int result = -1;
+    if (attribute_hooks(btf)) {
+        fprintf(stderr, "unsupported filesystem attribute hooks\n"); goto done;
+    }
     for (unsigned i = 0; i < sizeof(hooks)/sizeof(hooks[0]); i++) {
         const struct hook_shape *hook = &hooks[i];
         char name[128]; snprintf(name, sizeof(name), "bpf_lsm_%s", hook->name);
@@ -97,6 +134,9 @@ static int validate_hooks(void) {
         if (!proto || !btf_is_func_proto(proto) || btf_vlen(proto) != hook->arguments || !pointer_to(btf, btf_params(proto)[hook->index].type, hook->pointee)) {
             fprintf(stderr, "unsupported filesystem hook signature: %s\n", hook->name); goto done;
         }
+        if (!strncmp(hook->name, "file_ioctl", 10) &&
+            (!unsigned_parameter(btf, btf_params(proto)[1].type, 4) ||
+             !unsigned_parameter(btf, btf_params(proto)[2].type, 8))) goto done;
         if (!strcmp(hook->name, "inode_link") && !pointer_to(btf, btf_params(proto)[2].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_rename") && !pointer_to(btf, btf_params(proto)[3].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;

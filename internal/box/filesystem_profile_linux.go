@@ -56,8 +56,26 @@ func filesystemKernelReady() error {
 	if err != nil {
 		return errFilesystemNoBTF
 	}
-	for _, hook := range fsfilter.HookNames() {
-		if !bytes.Contains(btf, []byte("\x00bpf_lsm_"+hook+"\x00")) {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return err
+	}
+	return filesystemKernelHooks(btf, unix.ByteSliceToString(u.Release[:]), unix.ByteSliceToString(u.Machine[:]))
+}
+
+// The loader independently verifies all signatures in the daemon's kernel.
+// Never infer the absence of newer attribute syscalls from a release alone.
+func filesystemKernelHooks(btf []byte, release, machine string) error {
+	has := func(symbol string) bool { return bytes.Contains(btf, []byte("\x00"+symbol+"\x00")) }
+	names := fsfilter.HookNames()
+	if strings.HasPrefix(release, "6.12.") && !has("bpf_lsm_inode_file_getattr") && !has("bpf_lsm_inode_file_setattr") {
+		prefix := map[string]string{"aarch64": "__arm64_sys_", "x86_64": "__x64_sys_"}[machine]
+		if prefix != "" && has(prefix+"ioctl") && !has(prefix+"file_getattr") && !has(prefix+"file_setattr") {
+			names = fsfilter.IoctlHookNames()
+		}
+	}
+	for _, hook := range names {
+		if !has("bpf_lsm_" + hook) {
 			return fmt.Errorf("%w (%s)", errFilesystemOldKernel, hook)
 		}
 	}
