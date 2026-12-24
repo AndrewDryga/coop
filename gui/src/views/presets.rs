@@ -24,7 +24,9 @@ const LEAD: f32 = 150.;
 const HELPERS: f32 = 230.;
 
 /// The agent, model and effort pickers of one row.
-const RUNS: f32 = 270.;
+const RUNS: f32 = 300.;
+/// The agent picker within it. Every row has the same widths, so the pickers line up.
+const RUNS_AGENT: f32 = 136.;
 const CAN: f32 = 122.;
 const ENDS: f32 = 60.;
 
@@ -260,10 +262,12 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let agent = div()
         .relative()
         .flex_none()
+        .w(px(RUNS_AGENT))
         .child(
             picker(("preset-agent", id), on(AGENT_MENU))
+                .w_full()
                 .child(if server_now.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&rung.agent) })
-                .child(who)
+                .child(div().flex_1().min_w_0().clipped(who))
                 .child(chevron())
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(AGENT_MENU, at, window, cx))),
         )
@@ -296,13 +300,13 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let shown = if rung.model.is_empty() { "Default".to_string() } else { models.shown(Some(&rung.model)) };
     let model = div()
         .relative()
+        .flex_1()
         .min_w_0()
         .child(
             picker(("preset-model", id), on(MODEL_MENU))
-                .flex_shrink(1.)
-                .max_w_full()
+                .w_full()
                 .min_w_0()
-                .child(div().min_w_0().clipped(shown))
+                .child(div().flex_1().min_w_0().clipped(shown))
                 .child(chevron())
                 .when(!rung.model.is_empty() && !on(MODEL_MENU), |d| d.tipped(rung.model.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(MODEL_MENU, at, window, cx))),
@@ -336,7 +340,7 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
                 .collect();
             d.child(gpui::deferred(below("menu-preset-effort", 160., cx).child(menu_head("Effort")).children(rows)).with_priority(OVER))
         });
-    div().flex().flex_none().max_w(px(RUNS)).items_center().gap(px(theme::SPACE_2)).child(agent).child(model).child(effort)
+    div().flex().flex_none().w(px(RUNS)).items_center().gap(px(theme::SPACE_2)).child(agent).child(model).child(effort)
 }
 
 fn below(id: &'static str, width: f32, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -353,7 +357,8 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Cont
         .flex()
         .child(
             picker(("preset-can", row), open)
-                .child(can_label(&role.mode))
+                .w_full()
+                .child(div().flex_1().min_w_0().child(can_label(&role.mode)))
                 .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(CAN_MENU, (row, 0), window, cx))),
         )
