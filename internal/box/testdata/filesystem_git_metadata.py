@@ -55,6 +55,15 @@ denied(os.chmod, ".git/config", 0o666)
 os.unlink(".git/next-config")
 assert open(".git/config", "rb").read() == config
 
+# The host controls the object sources. Ordinary maintenance still writes beside them.
+assert open(".git/objects/info/alternates", "rb").read() == b""
+denied(write, ".git/objects/info/alternates", b"")
+denied(write, ".git/objects/info/http-alternates", b"")
+os.mkdir(".git/modules/lib/objects/info")
+denied(write, ".git/modules/lib/objects/info/alternates", b"")
+write(".git/modules/lib/objects/info/packs", b"")
+os.unlink(".git/modules/lib/objects/info/packs")
+
 # Files that do not exist yet: config.worktree overrides config, and commondir sends Git to another
 # folder for its config and hooks.
 for name in [".git/config.worktree", ".git/commondir"]:

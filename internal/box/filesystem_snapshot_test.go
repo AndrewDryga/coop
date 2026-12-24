@@ -137,7 +137,7 @@ func TestFilesystemSnapshotProtectsGitMetadata(t *testing.T) {
 		".git/modules/group/inner/objects": fsfilter.ReadOnly,
 		".git/worktrees/side/commondir":    fsfilter.ReadOnly,
 		// Ordinary Git state, and a repository the box may have made itself.
-		".git/HEAD": 0, ".git/objects": 0, ".git/refs": 0, ".git/objects/info": 0, ".git/modules/group": 0,
+		".git/HEAD": 0, ".git/objects": fsfilter.Folder, ".git/refs": 0, ".git/objects/info": fsfilter.Folder, ".git/modules/group": fsfilter.Folder,
 		".git/modules/lib/HEAD": 0, ".git/modules/lib/logs": 0, ".git/modules/lib/refs/remotes/origin": 0,
 		".git/modules/lib/refs/remotes/origin/config": 0, "nested/.git/config": 0, "nested/.git/hooks": 0,
 	} {
@@ -886,5 +886,84 @@ func TestHiddenFileCoversOnlyWhatGitIgnores(t *testing.T) {
 	got := (&filesystemAdmission{snapshots: []*filesystemSnapshot{snapshot}}).withHiddenFileCovers([]Mount{{Kind: Bind, Source: repo, Target: "/work"}})
 	if len(got) != 2 || got[1].Target != "/work/ignored.env" {
 		t.Errorf("mounts = %+v, want a cover only on the ignored file", got)
+	}
+}
+
+func TestFilesystemGitObjectLists(t *testing.T) {
+	pinHome(t)
+	repo := fixture(t)
+	mk := func(folder string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(repo, folder), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, parent := range []string{".git", ".git/modules/group/inner", ".git/worktrees/side/modules/sub"} {
+		mk(parent + "/objects")
+		mk(parent + "/refs")
+	}
+	const info = ".git/objects/info/"
+	mk(info)
+	putHostFile(t, repo, "local/pool-list", "", 0644)
+	if err := os.Symlink("../../../local/pool-list", filepath.Join(repo, info+"alternates")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(repo, "local/pool-list"), filepath.Join(repo, "local/other-name")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, info+"packs", "", 0644)
+	putHostFile(t, repo, "tmp/repo/"+info+"alternates", "", 0644)
+	s, flags, missing := snapshotFlags(t, repo, fsfilter.Profile{})
+	for _, name := range []string{info + "alternates", "local/pool-list", "local/other-name"} {
+		if flags[name] != fsfilter.ReadOnly || slices.Contains(s.claudePaths, name) {
+			t.Errorf("private %s = %d", name, flags[name])
+		}
+	}
+	for _, name := range []string{info + "packs", "tmp/repo/" + info + "alternates"} {
+		if flags[name] != 0 || missing[name] != 0 {
+			t.Errorf("ordinary %s is protected", name)
+		}
+	}
+	for _, name := range []string{info + "http-alternates", ".git/modules/group/inner/objects/info/alternates", ".git/worktrees/side/modules/sub/objects/info/alternates"} {
+		if missing[name] != fsfilter.ReadOnly {
+			t.Errorf("reservation %s = %d", name, missing[name])
+		}
+	}
+	if missing[".git/modules/group/inner/objects/info"] != fsfilter.Folder {
+		t.Error("Git must be able to create a missing info folder")
+	}
+	before, err := s.digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, ".git/modules/group/inner/objects/info/alternates", "", 0644)
+	if s.revalidate() == nil {
+		t.Fatal("accepted a changed inventory during launch")
+	}
+	next, _, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if after, err := next.digest(); err != nil || before != after {
+		t.Errorf("host created a reserved file: %s vs %s, %v", before, after, err)
+	}
+	mk(".git/worktrees/side/modules/next/objects")
+	mk(".git/worktrees/side/modules/next/refs")
+	added, _, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if after, err := added.digest(); err != nil || before == after {
+		t.Errorf("new worktree module needs its own service rules: %v", err)
+	}
+	// Subsequent readmission sees the host's replacement, even when
+	// its in-project destination doesn't exist yet.
+	mapping := filepath.Join(repo, info+"alternates")
+	if err := os.Remove(mapping); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../data/new/pools", mapping); err != nil {
+		t.Fatal(err)
+	}
+	linked, _, missing := snapshotFlags(t, repo, fsfilter.Profile{})
+	if missing["data/new/pools"] != fsfilter.ReadOnly || missing["data/new"] != fsfilter.Folder {
+		t.Fatal("missing linked target")
+	}
+	if digest, err := linked.digest(); err != nil || digest == before {
+		t.Errorf("changed mapping destination: %v", err)
 	}
 }

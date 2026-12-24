@@ -93,7 +93,9 @@ func (s *filesystemSnapshot) digest() (string, error) {
 	// Agents and editors add and remove linked worktrees all day, and each has its own names under
 	// .git/worktrees. A database must not restart for every one, so those names are left out: a
 	// kept service has no rule for the commondir of a worktree made after it was admitted.
-	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool { return strings.HasPrefix(entry.Path, ".git/worktrees/") })
+	host = slices.DeleteFunc(host, func(entry fsfilter.Entry) bool {
+		return strings.HasPrefix(entry.Path, ".git/worktrees/") && !strings.Contains(entry.Path, "/modules/")
+	})
 	slices.SortStableFunc(host, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
 	policy.Reserved = nil
 	var objects []object
@@ -623,28 +625,31 @@ var (
 
 // gitMetadata classifies the project's own Git folder and the Git folders in it: one per submodule
 // under modules, and one per linked worktree under worktrees, which shares the main folder's hooks
-// and info. It returns the protection of each path that exists and the paths to reserve. A
+// and info. It records existing and reserved names outside the host-file proposals. A
 // repository nested elsewhere in the project is left alone: host Git reads one only from inside it
 // or through an index entry, and a box makes and removes such repositories as scratch work.
 //
 // A path that is a link is protected as the link. What it points at, and the files that config
 // itself includes (include.path), are protected in hostfiles_git.go. The folder core.hooksPath
 // names is frozen when Git tracks nothing in it, and the box gets a copy (hookfolder.go).
-func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.Entry) {
+func (r *claudeRules) gitMetadata(t *hostFileTree) {
+	inventory := t.inventory
+	flags := r.privateFlags
 	root, exists := inventory.objects[".git"]
 	if !exists {
-		return nil, nil
+		return
 	}
 	// A project that is a linked worktree or a submodule names its Git folder in a .git file, which
 	// the box could point at a folder of its own.
 	if !root.mode.IsDir() {
-		return map[string]uint32{".git": fsfilter.ReadOnly}, nil
+		flags[".git"] = fsfilter.ReadOnly
+		return
 	}
 	const main, worktree = 1, 2
 	folders := map[string]int{".git": main}
 	order := []string{".git"}
 	frozen := map[string]bool{}
-	flags := map[string]uint32{}
+	modules := map[string]bool{}
 	isDir := func(rel string) bool {
 		// The zero mode is a regular file, so a missing path has to be asked for by presence.
 		object, exists := inventory.objects[rel]
@@ -672,20 +677,23 @@ func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.
 			continue
 		}
 		frozen[rel] = flags[rel] == fsfilter.Frozen
+		if modules[parent] || name == "modules" && kind != 0 {
+			modules[rel] = true
+		}
 		switch {
 		case path.Base(parent) == "worktrees" && folders[path.Dir(parent)] == main:
 			folders[rel] = worktree
 			order = append(order, rel)
-		case strings.HasPrefix(rel, ".git/modules/") && !frozen[rel] && isDir(rel+"/objects") && isDir(rel+"/refs"):
+		case modules[parent] && !frozen[rel] && isDir(rel+"/objects") && isDir(rel+"/refs"):
 			folders[rel] = main
 			order = append(order, rel)
 		}
 	}
-	var reserved []fsfilter.Entry
+
 	reserve := func(folder string, names []string, flag uint32) {
 		for _, name := range names {
 			if _, exists := inventory.objects[folder+"/"+name]; !exists {
-				reserved = append(reserved, fsfilter.Entry{Path: folder + "/" + name, Flags: flag})
+				r.reserveName(folder+"/"+name, flag)
 			}
 		}
 	}
@@ -693,10 +701,27 @@ func gitMetadata(inventory *filesystemInventory) (map[string]uint32, []fsfilter.
 		reserve(folder, gitMetadataFiles, fsfilter.ReadOnly)
 		if folders[folder] == main {
 			reserve(folder, gitMetadataFolders, fsfilter.Frozen)
+			// Keep Git's object sources stable without freezing pack lists
+			// and commit graphs, which ordinary maintenance updates in info.
+			for _, name := range []string{"alternates", "http-alternates"} {
+				at := t.resolve(folder + "/objects/info/" + name)
+				for _, link := range at.links {
+					flags[link] |= fsfilter.ReadOnly
+				}
+				r.protectParents(at)
+				switch {
+				case at.blocked != "":
+					flags[at.blocked] |= fsfilter.ReadOnly
+				case !at.ok || at.final == "." && len(at.missing) == 0:
+					continue
+				case len(at.missing) > 0:
+					r.reserve(at, fsfilter.ReadOnly)
+				default:
+					flags[at.final] |= fsfilter.ReadOnly
+				}
+			}
 		}
 	}
-	slices.SortFunc(reserved, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
-	return flags, reserved
 }
 
 // gitMetadataEntry reports an entry that only Git metadata protection made. Nothing in a Git folder

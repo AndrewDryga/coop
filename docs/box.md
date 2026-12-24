@@ -170,6 +170,7 @@ them:
 | Path | In the box |
 |---|---|
 | `.git/config` | read-only |
+| `.git/objects/info/alternates` and `.git/objects/info/http-alternates` | read-only, and cannot be created. Git can still use the shared objects and update pack lists and commit graphs |
 | `.git/hooks/`, `.git/info/`, `.git/remotes/` and `.git/branches/`, with everything in them | read-only; nothing is added, removed or renamed |
 | `.git/config.worktree` and `.git/commondir` | read-only, and cannot be created |
 | the same paths in the Git folder of each submodule under `.git/modules/` | the same |

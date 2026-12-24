@@ -1797,7 +1797,7 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	git("commit", "-qm", "fixtures")
 	git("worktree", "add", "-q", filepath.Join(t.TempDir(), "side"), "-b", "side")
 	// A submodule's Git folder, as git submodule add leaves one, without a second repository.
-	for _, dir := range []string{".git/hooks", ".git/info", ".git/modules/lib/hooks", ".git/modules/lib/objects", ".git/modules/lib/refs"} {
+	for _, dir := range []string{".git/hooks", ".git/info", ".git/modules/lib/hooks", ".git/modules/lib/objects", ".git/modules/lib/refs", ".git/objects/info"} {
 		if err := os.MkdirAll(filepath.Join(repo, dir), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -1807,6 +1807,11 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// An existing list can still be read. The other list and the
+	// module's whole objects/info directory are absent at admission.
+	if err := os.WriteFile(filepath.Join(repo, ".git/objects/info/alternates"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
 	// A hook with a second name outside the Git folder, as an earlier box or a setup script may have
 	// left one: the box must not write the hook through it.
 	if err := os.Link(filepath.Join(repo, ".git/hooks/existing-hook"), filepath.Join(repo, "hook-alias")); err != nil {
@@ -1815,7 +1820,7 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	metadata := func() map[string]string {
 		t.Helper()
 		state := map[string]string{}
-		for _, name := range []string{".git/config", ".git/hooks", ".git/info", ".git/modules/lib", ".git/modules/lib/hooks", ".git/worktrees/side/commondir", ".git/config.worktree", ".git/commondir", ".git/remotes", ".git/branches"} {
+		for _, name := range []string{".git/config", ".git/hooks", ".git/info", ".git/modules/lib", ".git/modules/lib/hooks", ".git/worktrees/side/commondir", ".git/config.worktree", ".git/commondir", ".git/remotes", ".git/branches", ".git/objects/info/alternates", ".git/objects/info/http-alternates", ".git/modules/lib/objects/info/alternates"} {
 			info, err := os.Lstat(filepath.Join(repo, name))
 			switch {
 			case errors.Is(err, os.ErrNotExist):

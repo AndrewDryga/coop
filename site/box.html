@@ -310,6 +310,10 @@ them:</p>
 <td>read-only</td>
 </tr>
 <tr>
+<td><code>.git/objects/info/alternates</code> and <code>.git/objects/info/http-alternates</code></td>
+<td>read-only, and cannot be created. Git can still use the shared objects and update pack lists and commit graphs</td>
+</tr>
+<tr>
 <td><code>.git/hooks/</code>, <code>.git/info/</code>, <code>.git/remotes/</code> and <code>.git/branches/</code>, with everything in them</td>
 <td>read-only; nothing is added, removed or renamed</td>
 </tr>

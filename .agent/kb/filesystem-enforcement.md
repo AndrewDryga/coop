@@ -204,7 +204,14 @@ get wrong:
   steps, which runs only on `git rebase --continue`. Only Git folders under `.git` are marked: a
   nested repository elsewhere is the box's own scratch work, and marking one would stop the box
   removing a worktree it made in a task's `tmp/`.
-- Index extensions, `objects/info/alternates`, `HEAD`, refs, `MERGE_*`, `shallow` and
+- [Git object stores](https://git-scm.com/docs/gitrepository-layout) can borrow objects via
+  `objects/info/alternates`. The HTTP fetcher also uses `http-alternates`. Protect both names,
+  including absent files, existing aliases and resolved in-project destinations. Keep these
+  rules in the private map so they add no approval targets. The folders remain writable for
+  commit graphs, pack lists and maintenance. Existing [shared clones](https://git-scm.com/docs/git-clone)
+  can still read their borrowed objects. Initialized modules under a linked worktree have
+  separate lists and must count in the service digest even though the worktree itself does not.
+- Index extensions, `HEAD`, refs, `MERGE_*`, `shallow` and
   `sequencer/todo` run nothing (reviewed 2026-12-22).
 - **What stays writable is reported, not protected** (2026-12-23). Refs, the stash, submodule
   `.git` files and rebase state must stay writable for live commits and staging.
@@ -1188,6 +1195,7 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-24 — Reserve both Git object source lists, including existing module stores in linked worktrees.
 - 2026-12-24 — Retain a map of interrupted file publications, recheck the group and preserve outside deletions.
 - 2026-12-23 — Allow visible linked configs and retain Git settings on uncertain cancellation.
 - 2026-12-23 — Check reviewed folders before and after host file publication and on rollback.

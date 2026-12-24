@@ -231,11 +231,12 @@ func (t *hostFileTree) subtree(dir string) []string {
 // answer is kept with the census.
 func claudeHostFiles(root string, inventory *filesystemInventory, profile fsfilter.Profile) claudeRules {
 	if inventory.hostRules == nil {
-		rules := readHostFileRules(root, inventory, profile)
+		t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
+		rules := readHostFileRules(t)
 		// The desktop also writes a brief in a fork, independently of whether
 		// that checkout has Claude or Git settings to protect.
-		t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
 		rules.protectBrief(t)
+		rules.gitMetadata(t)
 		inventory.hostRules = &rules
 	}
 	return *inventory.hostRules
@@ -286,47 +287,49 @@ func (r *claudeRules) protectBrief(t *hostFileTree) {
 	}
 }
 
+// reserve keeps the names below the last folder that exists from being made: the folders on
+// the way as folders only, and the last name with flag.
+func (rules *claudeRules) reserve(at resolved, flag uint32) {
+	name := at.final
+	for i, part := range at.missing {
+		name = path.Join(name, part)
+		if i < len(at.missing)-1 {
+			rules.reserveName(name, fsfilter.Folder)
+		} else {
+			rules.reserveName(name, flag)
+		}
+	}
+}
+
+// A kept service sees the same name before and after a host branch
+// switch. Existing ancestors need the rule that reserve gives missing
+// ones. They are directories, never host-file proposals.
+func (rules *claudeRules) protectParents(at resolved) {
+	if !at.ok {
+		return
+	}
+	dir := at.final
+	if len(at.missing) == 0 {
+		dir = path.Dir(dir)
+	}
+	for ; dir != "."; dir = path.Dir(dir) {
+		if rules.privateFlags[dir] == 0 {
+			rules.privateFlags[dir] = fsfilter.Folder
+		}
+	}
+}
+
 // readHostFileRules reads the rules claudeHostFiles returns.
-func readHostFileRules(root string, inventory *filesystemInventory, profile fsfilter.Profile) claudeRules {
+func readHostFileRules(t *hostFileTree) claudeRules {
+	root, inventory := t.root, t.inventory
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}
 	}
-	t := &hostFileTree{root: root, inventory: inventory, profile: profile, children: map[string]map[string]string{}}
 	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, privateFlags: map[string]uint32{}}
-	// reserve keeps the names below the last folder that exists from being made: the folders on
-	// the way as folders only, and the last name with flag.
-	reserve := func(at resolved, flag uint32) {
-		name := at.final
-		for i, part := range at.missing {
-			name = path.Join(name, part)
-			if i < len(at.missing)-1 {
-				rules.reserveName(name, fsfilter.Folder)
-			} else {
-				rules.reserveName(name, flag)
-			}
-		}
-	}
-	// A kept service sees the same name before and after a host branch
-	// switch. Existing ancestors need the rule that reserve gives missing
-	// ones. They are directories, never host-file proposals.
-	protectParents := func(at resolved) {
-		if !at.ok {
-			return
-		}
-		dir := at.final
-		if len(at.missing) == 0 {
-			dir = path.Dir(dir)
-		}
-		for ; dir != "."; dir = path.Dir(dir) {
-			if rules.privateFlags[dir] == 0 {
-				rules.privateFlags[dir] = fsfilter.Folder
-			}
-		}
-	}
 	// file protects the file rel names and returns where it is, or "" when it does not exist.
 	file := func(rel string) string {
 		at := t.resolve(rel)
-		protectParents(at)
+		rules.protectParents(at)
 		for _, link := range at.links {
 			rules.flags[link] |= fsfilter.ReadOnly
 		}
@@ -334,7 +337,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		case !at.ok:
 			return ""
 		case len(at.missing) > 0:
-			reserve(at, fsfilter.ReadOnly)
+			rules.reserve(at, fsfilter.ReadOnly)
 			return ""
 		case at.final == "." || inventory.objects[at.final].mode.IsDir():
 			return ""
@@ -345,7 +348,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 	// folder freezes the folder rel names with everything in it. A link in it is followed once.
 	folder := func(rel string) {
 		at := t.resolve(rel)
-		protectParents(at)
+		rules.protectParents(at)
 		for _, link := range at.links {
 			rules.flags[link] |= fsfilter.ReadOnly
 		}
@@ -353,7 +356,7 @@ func readHostFileRules(root string, inventory *filesystemInventory, profile fsfi
 		case !at.ok:
 			return
 		case len(at.missing) > 0:
-			reserve(at, fsfilter.Frozen)
+			rules.reserve(at, fsfilter.Frozen)
 			return
 		case at.final == ".":
 			return
@@ -536,18 +539,13 @@ func projectRelative(repo, target string) (string, bool) {
 // hostMetadata joins the classifiers of paths the host runs things from: Git's own folder, Claude
 // Code's settings and hooks, and the hooks folders Git tracks nothing in.
 func hostMetadata(root string, inventory *filesystemInventory, profile fsfilter.Profile) (map[string]uint32, []fsfilter.Entry) {
-	flags, reserved := gitMetadata(inventory)
+	flags := map[string]uint32{}
 	claude := claudeHostFiles(root, inventory, profile)
-	if flags == nil {
-		flags = map[string]uint32{}
-	}
 	for rel, flag := range claude.flags {
 		flags[rel] |= flag
 	}
 	for rel, flag := range claude.privateFlags {
 		flags[rel] |= flag
 	}
-	reserved = append(reserved, claude.reservedEntries()...)
-	slices.SortFunc(reserved, func(a, b fsfilter.Entry) int { return strings.Compare(a.Path, b.Path) })
-	return flags, reserved
+	return flags, claude.reservedEntries()
 }
