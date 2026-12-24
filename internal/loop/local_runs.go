@@ -48,10 +48,11 @@ func readLocalRunFiles(repo string, surfaces hostsurface.Configured) localRunFil
 	s := localRunFiles{surfaces: surfaces, files: map[string]localRunFile{}, truncated: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd, err := forkspace.GitCommand(ctx, repo, "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching")
+	cmd, cleanup, err := forkspace.ReviewStatusCommand(ctx, repo, os.Environ(), "--no-renames", "--ignored=matching")
 	if err != nil {
 		return s
 	}
+	defer cleanup()
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return s
@@ -153,7 +154,7 @@ func (start localRunFiles) report(repo string) {
 		}
 		var err error
 		if blobs == nil {
-			blobs, err = forkspace.GitBlobs(ctx, repo)
+			blobs, err = forkspace.ObserveBlobs(ctx, repo)
 		}
 		if err == nil {
 			var data []byte

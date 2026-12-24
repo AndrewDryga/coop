@@ -400,3 +400,21 @@ func TestLocalFileReviewKeepsTheForksHookFolderAndRename(t *testing.T) {
 		t.Fatalf("local review = %+v, %v", r, err)
 	}
 }
+
+func TestLocalReviewShowsAssumedScript(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	file := filepath.Join(ws, "package.json")
+	if err := os.WriteFile(file, []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, ws, "add", "package.json")
+	git(t, ws, "commit", "-qm", "base")
+	git(t, ws, "update-index", "--assume-unchanged", "package.json")
+	if err := os.WriteFile(file, []byte(`{"scripts":{"test":"node test"}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := reviewLocalFiles(repo, ws, false)
+	if err != nil || len(r.runs) != 1 || r.runs[0].Path != "package.json" {
+		t.Fatalf("script omitted: %+v, %v", r, err)
+	}
+}

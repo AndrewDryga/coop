@@ -414,3 +414,134 @@ func TestReviewOperationBindsOnlyActiveCompanions(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewStatusSeesEditsBehindIndexHints(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		repo, git := viewTestRepo(t)
+		names := []string{"tracked.txt", "skip\nname", "-both", "sparse", "staged"}
+		put := func(name, body string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range names {
+			put(name, "original")
+		}
+		git("add", "-A")
+		git("commit", "-qm", "base for flags")
+		put("staged", "staged version")
+		git("add", "staged")
+		git("update-index", "--skip-worktree", "--", names[1], names[2], "sparse")
+		git("update-index", "--assume-unchanged", "--", names[0], names[2], "staged")
+		if split {
+			git("update-index", "--split-index")
+		}
+		if err := os.Remove(filepath.Join(repo, "sparse")); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{names[0], names[1], names[2], "staged"} {
+			put(name, "local version")
+		}
+		ctx := t.Context()
+		before, err := IndexGeneration(ctx, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd, cleanup, err := StatusSnapshotCommand(ctx, repo, IndependentGitEnv())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.Output()
+		cleanup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if bytes.Contains(out, []byte(" "+name+"\x00")) != (name != "sparse") {
+				t.Errorf("split %v, incorrect status for %q in %q", split, name, out)
+			}
+		}
+		if !bytes.Contains(out, []byte("1 MM ")) {
+			t.Errorf("lost staged/working distinction: %q", out)
+		}
+		if after, err := IndexGeneration(ctx, repo); err != nil || before != after {
+			t.Fatalf("changed real index, split %v: %v", split, err)
+		}
+	}
+}
+
+func TestReviewStatusPreservesConeSparseIndex(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	for _, dir := range []string{"visible", "hidden", "replaced"} {
+		if err := os.Mkdir(filepath.Join(repo, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Makefile", "index"} {
+			if err := os.WriteFile(filepath.Join(repo, dir, name), []byte("base"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	git("add", "-A")
+	git("commit", "-qm", "cone")
+	git("sparse-checkout", "set", "--cone", "--sparse-index", "visible")
+	if got := readOut(t, repo, "ls-files", "--sparse"); !bytes.Contains(got, []byte("hidden/\n")) {
+		t.Fatalf("fixture was not sparse: %q", got)
+	}
+	git("update-index", "--assume-unchanged", "visible/Makefile")
+	if err := os.Mkdir(filepath.Join(repo, "hidden"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"replaced", "hidden/Makefile", "visible/Makefile"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("edit for review"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := IndexGeneration(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, cleanup, err := StatusSnapshotCommand(t.Context(), repo, IndependentGitEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	out, err := cmd.Output()
+	if err != nil || !bytes.Contains(out, []byte(" visible/Makefile\x00")) || !bytes.Contains(out, []byte(" hidden/Makefile\x00")) ||
+		bytes.Contains(out, []byte("/index\x00")) || bytes.Contains(out, []byte("replaced/Makefile")) {
+		t.Fatalf("reviewed sparse paths = %q, %v", out, err)
+	}
+	if after, err := IndexGeneration(t.Context(), repo); err != nil || before != after {
+		t.Fatalf("changed sparse index: %v", err)
+	}
+}
+
+func TestReviewStatusKeepsOriginalIndexTime(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	git("update-index", "--assume-unchanged", "tracked.txt")
+	// A delayed private copy must not turn an entry that Git would
+	// double-check into a cache hit on a seconds-resolution filesystem.
+	original := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(filepath.Join(repo, ".git/index"), original, original); err != nil {
+		t.Fatal(err)
+	}
+	cmd, cleanup, err := StatusSnapshotCommand(t.Context(), repo, IndependentGitEnv())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	var path string
+	for _, item := range cmd.Env {
+		if value, ok := strings.CutPrefix(item, "GIT_INDEX_FILE="); ok {
+			path = value
+		}
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ModTime().After(original) {
+		t.Fatal("the private copy advanced Git's cutoff for same-size edits")
+	}
+}

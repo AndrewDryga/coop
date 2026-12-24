@@ -89,14 +89,21 @@ const (
 	observeWorktree observationMode = iota
 	observeCheckout
 	observeIndex
+	observeLocalChanges
 )
 
 // StatusSnapshotCommand pins the staged entries and attributes together.
 // Use the returned command's environment for the companion reads in
 // RunLFSStatus and call cleanup once the stream and those reads have ended.
 func StatusSnapshotCommand(ctx context.Context, repository string, env []string) (*exec.Cmd, func(), error) {
-	return snapshotCommandWithEnv(ctx, repository, observeWorktree, env,
-		"status", "--porcelain=v2", "--untracked-files=all", "--no-renames", "--ignore-submodules=all", "-z")
+	return ReviewStatusCommand(ctx, repository, env, "--no-renames", "--ignore-submodules=all")
+}
+
+// ReviewStatusCommand includes changes hidden by the index flags of an
+// existing file. Close the private snapshot after all output has been read.
+func ReviewStatusCommand(ctx context.Context, repository string, env []string, options ...string) (*exec.Cmd, func(), error) {
+	args := append([]string{"status", "--porcelain=v2", "--untracked-files=all", "-z"}, options...)
+	return snapshotCommandWithEnv(ctx, repository, observeLocalChanges, env, args...)
 }
 
 func snapshotCommand(ctx context.Context, repository string, mode observationMode, args ...string) (*exec.Cmd, func(), error) {
@@ -122,18 +129,18 @@ func snapshotCommandWithEnv(ctx context.Context, repository string, mode observa
 	if err := copyObservationIndex(ctx, view); err != nil {
 		return nil, nil, err
 	}
+	if mode == observeLocalChanges {
+		if err := view.revealLocalChanges(ctx); err != nil {
+			return nil, nil, fmt.Errorf("check local Git changes: %w", err)
+		}
+	}
 	// Tracked entries are independent of the repository's ignore rules.
 	if mode != observeIndex {
-		common, err := safefile.OpenRoot(view.commonDir)
+		exclude, err := readCheckoutExclude(repository, view.commonDir)
 		if err != nil {
 			return nil, nil, err
 		}
-		exclude, readErr := safefile.ReadRegular(common, "info/exclude", 1<<20)
-		closeErr := common.Close()
-		if closeErr != nil || readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return nil, nil, errors.Join(readErr, closeErr)
-		}
-		if readErr == nil {
+		if exclude != nil {
 			if err = os.Mkdir(filepath.Join(view.dir, "info"), 0o700); err != nil {
 				return nil, nil, err
 			}
@@ -507,19 +514,8 @@ func IgnoreInputs(ctx context.Context, repo string, linkedConfig []byte) (tracke
 		}
 		return nil, nil, err
 	}
-	// Git may keep info as a link into the checkout. Never follow it
-	// outside that checkout or outside a linked worktree's common dir.
-	base, file := commonDir, "info/exclude"
-	if sameFile(commonDir, filepath.Join(repo, ".git")) {
-		base, file = repo, ".git/info/exclude"
-	}
-	common, err := os.OpenRoot(base)
+	exclude, err = readCheckoutExclude(repo, commonDir)
 	if err != nil {
-		return nil, nil, err
-	}
-	defer common.Close()
-	exclude, err = safefile.ReadRegularIn(common, file, 1<<20)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
 	if !gitCanUse(gitDir, commonDir) {
@@ -553,4 +549,23 @@ func IgnoreInputs(ctx context.Context, repo string, linkedConfig []byte) (tracke
 		return nil
 	})
 	return tracked, exclude, errors.Join(err, ctx.Err())
+}
+
+func readCheckoutExclude(repo, commonDir string) ([]byte, error) {
+	// Git may keep info as a link into the checkout. Never follow it
+	// outside that checkout or outside a linked worktree's common dir.
+	base, file := commonDir, "info/exclude"
+	if sameFile(commonDir, filepath.Join(repo, ".git")) {
+		base, file = repo, ".git/info/exclude"
+	}
+	common, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer common.Close()
+	exclude, err := safefile.ReadRegularIn(common, file, 1<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return exclude, err
 }

@@ -509,6 +509,20 @@ in the snapshot. Otherwise Git assumes a first checkout and stages unrelated pat
 Preserve another writer's lock. A process killed while holding its own lock can leave
 an ordinary Git lock for the owner to inspect. See [[init-plan-runs-on-a-mirror]].
 
+### Local command review
+
+The session status stream and the local command lists in fork review, loop reports
+and `coop secrets find` use `ReviewStatusCommand`. Run `ls-files -v -z` in the
+fresh private index. Clear assume-unchanged for marked paths there and skip-worktree
+for present files only. An absent sparse tree remains absent, including descendants
+of a directory replaced by a file. The original flags, staged blobs, split base and
+user index stay as they were. Preserve the index time both when copying it
+and after clearing flags. Git can otherwise miss an equal-size edit made
+in the same second as checkout. Local Git reads use the checkout’s bounded
+`info/exclude`, including a link into the project. A linked worktree’s limit
+is its common Git directory. A failed command review leaves the scan verdict
+alone and prints a separate note in a Git checkout.
+
 ### Publication during a Git operation
 
 `CheckGitPublication` inspects the worktree's own Git directory. A clean
@@ -529,6 +543,10 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24 — Report local command edits behind Git index hints in the CLI,
+  fork, session and loop readers. Checked split and cone sparse indexes, staged
+  reversals, linked excludes and paths containing newlines.
 
 - 2026-12-24 — verify setup publication against the original checkout, signed tree and index generation after an interruption. An absent index needs explicit empty initialization to preserve staged deletions.
 

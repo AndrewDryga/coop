@@ -178,6 +178,11 @@ func copyGitMetadataFile(ctx context.Context, root *os.File, name, dest string, 
 	if err == nil && copied > limit {
 		err = gitFileTooLarge(filepath.Join(root.Name(), name), copied, limit)
 	}
+	// Git uses the index timestamp to decide which same-size files
+	// still need a content comparison. A newer copy can hide a save.
+	if err == nil && name == "index" {
+		err = os.Chtimes(dest, info.ModTime(), info.ModTime())
+	}
 	return errors.Join(err, target.Close())
 }
 

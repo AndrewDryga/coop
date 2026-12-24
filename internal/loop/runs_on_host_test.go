@@ -179,3 +179,17 @@ func TestLocalRunFilesCompareHookModeAndLinkText(t *testing.T) {
 		t.Fatalf("report: %q", got)
 	}
 }
+
+func TestLocalRunFilesReviewAnAssumedHook(t *testing.T) {
+	repo, git := gitrepo.New(t)
+	const hook = ".githooks/pre-commit"
+	writeTaskFile(t, filepath.Join(repo, hook), "before")
+	git("add", hook)
+	git("commit", "-qm", "base")
+	git("update-index", "--assume-unchanged", hook)
+	start := readLocalRunFiles(repo, loopSurfaces(repo))
+	writeTaskFile(t, filepath.Join(repo, hook), "pending change")
+	if got := captureStderr(t, func() { start.report(repo) }); !strings.Contains(got, hook) {
+		t.Fatalf("missing hook: %q", got)
+	}
+}

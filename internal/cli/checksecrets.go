@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkctl"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -625,7 +627,14 @@ func osCause(err error) string {
 // This advice is independent of the secret scan's verdict. Suppress
 // unchanged setup files so a fresh coop init does not bury the result.
 func reportHostChanges(repo string, full *projectListing, said *bool) {
-	surfaces, stock := hostSurfacesToReview(repo, full)
+	surfaces, stock, err := hostSurfacesToReview(repo, full)
+	if err != nil {
+		if _, statErr := os.Lstat(filepath.Join(repo, ".git")); !errors.Is(statErr, os.ErrNotExist) {
+			blankBefore(said)
+			ui.Note("Could not review local files that run commands. Check the checkout and run coop secrets find again.")
+		}
+		return
+	}
 	if len(surfaces) > 0 {
 		blankBefore(said)
 		ui.Note("%s", ui.Bold("Review files that run commands"))
@@ -647,16 +656,22 @@ func reportHostChanges(repo string, full *projectListing, said *bool) {
 // The default scan lists the configured execution surfaces. The full scan
 // also reports deliberate build and install commands, including visible
 // ignored files and staged changes hidden by later working tree edits.
-func hostSurfacesChanged(repo string, full *projectListing) ([]hostsurface.Finding, map[string]bool) {
-	out, err := gitOutputBytes(repo, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames")
+func hostSurfacesChanged(repo string, full *projectListing) ([]hostsurface.Finding, map[string]bool, error) {
+	cmd, cleanup, err := forkspace.ReviewStatusCommand(context.Background(), repo, os.Environ(), "--no-renames")
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
+	}
+	out, err := cmd.Output()
+	cleanup()
+	if err != nil {
+		return nil, nil, forkspace.GitStalled(cmd, err)
 	}
 	var ignored []string
 	if full != nil {
 		ignored = full.boxWritableIgnored()
 	}
-	return forkctl.LocalFindings(repo, committedProjectInputs(repo), string(out), full != nil, ignored)
+	findings, mixed := forkctl.LocalFindings(repo, committedProjectInputs(repo), string(out), full != nil, ignored)
+	return findings, mixed, nil
 }
 
 // committedProjectInputs names the box inputs the committed project.yaml points Coop at, so an
@@ -675,8 +690,11 @@ func committedProjectInputs(repo string) hostsurface.Configured {
 
 // hostSurfacesToReview is hostSurfacesChanged without the files that hold exactly what Coop's own
 // scaffold ships there (scaffold.Stock), and how many of those it left out.
-func hostSurfacesToReview(repo string, full *projectListing) (review []hostsurface.Finding, stock int) {
-	findings, mixed := hostSurfacesChanged(repo, full)
+func hostSurfacesToReview(repo string, full *projectListing) (review []hostsurface.Finding, stock int, err error) {
+	findings, mixed, err := hostSurfacesChanged(repo, full)
+	if err != nil {
+		return nil, 0, err
+	}
 	for _, finding := range findings {
 		if !mixed[finding.Path] && scaffold.Stock(repo, finding.Path) {
 			stock++
@@ -684,5 +702,5 @@ func hostSurfacesToReview(repo string, full *projectListing) (review []hostsurfa
 		}
 		review = append(review, finding)
 	}
-	return review, stock
+	return review, stock, nil
 }

@@ -3,6 +3,7 @@ package forkctl
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -33,21 +34,25 @@ type localReview struct {
 }
 
 func reviewLocalFiles(parent, ws string, isolated bool) (localReview, error) {
-	status := forkspace.GitOutput
-	open := forkspace.GitBlobs
+	env := os.Environ()
 	if isolated {
-		status, open = observed, forkspace.ObserveBlobs
+		env = forkspace.IndependentGitEnv()
 	}
-	out, err := status(ws, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignored=matching")
+	cmd, cleanup, err := forkspace.ReviewStatusCommand(context.Background(), ws, env, "--ignored=matching")
 	if err != nil {
 		return localReview{}, err
 	}
+	out, err := cmd.Output()
+	cleanup()
+	if err != nil {
+		return localReview{}, forkspace.GitStalled(cmd, err)
+	}
 	inputs := configuredSurfaces(parent)
 	inputs.HooksFolder = forkspace.HooksFolder(ws)
-	changes := localStatus(out, true, localReviewPaths)
+	changes := localStatus(string(out), true, localReviewPaths)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	runs := changes.runs(ctx, ws, inputs, open)
+	runs := changes.runs(ctx, ws, inputs)
 	if len(runs) > localReviewRows {
 		changes.incomplete = true
 		runs = runs[:localReviewRows]
@@ -80,7 +85,7 @@ func LocalFindings(repo string, inputs hostsurface.Configured, status string, fu
 		c.changes = append(c.changes, gitdiff.Change{Status: "A", Path: path})
 	}
 	inputs.HooksFolder = forkspace.HooksFolder(repo)
-	return c.runs(context.Background(), repo, inputs, forkspace.GitBlobs), c.mixed
+	return c.runs(context.Background(), repo, inputs), c.mixed
 }
 
 type localVersions struct{ head, index string }
@@ -167,7 +172,7 @@ func localStatus(out string, full bool, limit int) localChanges {
 	return c
 }
 
-func (c *localChanges) runs(ctx context.Context, repo string, inputs hostsurface.Configured, open func(context.Context, string) (*forkspace.BlobReader, error)) []hostsurface.Finding {
+func (c *localChanges) runs(ctx context.Context, repo string, inputs hostsurface.Configured) []hostsurface.Finding {
 	if len(c.changes) == 0 {
 		return nil
 	}
@@ -210,7 +215,7 @@ func (c *localChanges) runs(ctx context.Context, repo string, inputs hostsurface
 		}
 		if blobs == nil {
 			var err error
-			blobs, err = open(ctx, repo)
+			blobs, err = forkspace.ObserveBlobs(ctx, repo)
 			if err != nil {
 				return nil, false
 			}

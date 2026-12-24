@@ -1,12 +1,15 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"syscall"
 )
 
 // privateIndexVerbs are the commands that build or read a tree in an index file of the caller's
@@ -88,4 +91,68 @@ func ImportTrackedEntries(ctx context.Context, source string, update *exec.Cmd) 
 		_ = list.Process.Kill()
 	}
 	return errors.Join(err, list.Wait(), ctx.Err())
+}
+
+// An agent can leave index hints that ordinary Git status respects.
+// Inspect the staged copies, including split indexes, without changing
+// the real flags or turning absent sparse paths into deleted files.
+func (v *gitView) revealLocalChanges(ctx context.Context) error {
+	root, err := os.OpenRoot(v.workTree)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	git := func(args ...string) *exec.Cmd {
+		return TrustedGitCommand(ctx, v.workTree, v.observationEnv(IndependentGitEnv()), args...)
+	}
+	var assumed, skipped bytes.Buffer
+	err = VisitGitRecords(git("ls-files", "-v", "-z"), func(row string) error {
+		if len(row) < 3 || row[1] != ' ' {
+			return errors.New("cannot read Git index flags for review")
+		}
+		if row[0] == 'S' || row[0] == 's' {
+			_, err := root.Lstat(row[2:])
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			skipped.WriteString(row[2:])
+			skipped.WriteByte(0)
+		}
+		if row[0] >= 'a' && row[0] <= 'z' {
+			assumed.WriteString(row[2:])
+			assumed.WriteByte(0)
+		}
+		if assumed.Len()+skipped.Len() > 16<<20 {
+			return errors.New("too many marked Git paths for review")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	clear := func(option string, names *bytes.Buffer) error {
+		if names.Len() == 0 {
+			return nil
+		}
+		path := filepath.Join(v.dir, "index")
+		st, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		update := git("update-index", option, "-z", "--stdin")
+		update.Stdin = names
+		if err := update.Run(); err != nil {
+			return err
+		}
+		// Clearing hints rewrites the copy. Keep the original cutoff
+		// even for entries that were previously skipped.
+		return os.Chtimes(path, st.ModTime(), st.ModTime())
+	}
+	if err := clear("--no-assume-unchanged", &assumed); err != nil {
+		return err
+	}
+	return clear("--no-skip-worktree", &skipped)
 }
