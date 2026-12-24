@@ -985,12 +985,16 @@ func TestTaskCandidateConflictNamesTheLoopAtEveryStep(t *testing.T) {
 			t.Errorf("%s: a loop start refused the fork its loop rebases: %v", step, err)
 		}
 	}
-	// The agent's rebase stopped on the conflict.
-	git(t, ws, "fetch", "-q", repo, "HEAD")
-	onto := forkspace.GitOut(ws, "rev-parse", "FETCH_HEAD")
+	// The loop uses the recorded target. The trusted view and the
+	// working checkout have independent FETCH_HEAD files.
+	request, ok, err := tasks.ReadForkCandidateRebase(repo, identity)
+	if err != nil || !ok || request.Onto != forkspace.GitOut(repo, "rev-parse", "HEAD") {
+		t.Fatalf("missing rebase target: %+v, %v", request, err)
+	}
+	onto := request.Onto
 	stop := exec.Command("git", "-C", ws, "rebase", onto)
 	stop.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	if out, err := stop.CombinedOutput(); err == nil {
+	if out, err := stop.CombinedOutput(); err == nil || !RebaseInProgress(ws) {
 		t.Fatalf("the fork's rebase did not stop on the conflict:\n%s", out)
 	}
 	unfinished("stopped on the conflict")

@@ -521,7 +521,7 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		} else {
 			// A retry can arrive with checks disabled. That does not
 			// settle a prior refusal caused by changes to the fork.
-			if err := verifyMergeTree(ws, name, intent.RebasedHead); err != nil {
+			if err := VerifyRebasedTree(ws, name, intent.RebasedHead); err != nil {
 				return intent, false, err
 			}
 			c.noteUncommittedGate(repo, nil)

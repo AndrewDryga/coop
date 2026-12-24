@@ -44,6 +44,7 @@ type sharedFilePasses struct {
 	findings                [][]tasks.ForkCandidateFinding
 	afterRebase             func(ws string)
 	reportChecks            bool
+	onCheck                 func(ws string)
 	checkCommits            bool
 	checkDirties            bool                // the check pass leaves a tracked file changed, as a gate that writes one does
 	checkStopsRebase        bool                // the check pass leaves a rebase in progress
@@ -105,6 +106,9 @@ func (p *sharedFilePasses) run(spec loop.RunSpec) (int, error) {
 			// What the engine returns for a pass stopped mid-attempt: exit 130, nothing reported.
 			return loop.LoopInterruptedExitCode, ui.Reported(errors.New("rebase pass stopped"))
 		}
+		if p.onCheck != nil {
+			p.onCheck(spec.Repo)
+		}
 		if p.checkCommits {
 			if err := os.WriteFile(filepath.Join(spec.Repo, "fix.txt"), []byte("fixed\n"), 0o644); err != nil {
 				t.Error(err)
@@ -141,6 +145,13 @@ func (p *sharedFilePasses) run(spec loop.RunSpec) (int, error) {
 		case rebaseDropsAll:
 			git(t, spec.Repo, "reset", "-q", "--hard", spec.Rebase.Onto)
 			return 0, nil
+		}
+		// Follow the rebase prompt's recovery steps.
+		if forkctl.RebaseInProgress(spec.Repo) {
+			git(t, spec.Repo, "rebase", "--abort")
+		}
+		if forkspace.GitOut(spec.Repo, "symbolic-ref", "--quiet", "HEAD") != "refs/heads/"+spec.Rebase.Branch {
+			git(t, spec.Repo, "checkout", "-q", spec.Rebase.Branch)
 		}
 		if !rebaseKeepingEveryLine(t, spec.Repo, spec.Rebase.Onto) {
 			return 1, nil
@@ -1196,5 +1207,94 @@ func TestForkRebasesAndMergesAfterTheBranchRewroteItsCommits(t *testing.T) {
 		if bound := forkspace.GitOut(f.repo, "log", "--format=%H", "--grep", "Coop-Task: "+id); len(strings.Fields(bound)) != 1 {
 			t.Errorf("main has commits %q for %s; want exactly one", bound, id)
 		}
+	}
+}
+
+func TestForkRebaseResumesCleanDetachedOrInterruptedCheckout(t *testing.T) {
+	for _, state := range []string{"detached", "interrupted"} {
+		t.Run(state, func(t *testing.T) {
+			f := setUpConflictingForks(t)
+			if state == "detached" {
+				git(t, f.ws, "checkout", "-q", "--detach", f.parent)
+			} else if err := gitCommand(f.ws, "rebase", f.parent).Run(); err == nil || !forkctl.RebaseInProgress(f.ws) {
+				t.Fatal("expected a stopped rebase")
+			}
+			f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
+			if code, out, err := f.loop(t); code != 0 || err != nil || len(f.passes.rebases) != 1 {
+				t.Fatalf("recovery = (%d, %v)\n%s", code, err, out)
+			}
+			if got := forkctl.CheckRebase(f.ws, "beta", f.parent); got != forkctl.RebaseFinished {
+				t.Fatalf("rebase = %v", got)
+			}
+		})
+	}
+}
+
+func TestForkHandRebaseLeavesPendingWorkForItsOwner(t *testing.T) {
+	f := setUpConflictingForks(t)
+	if !rebaseKeepingEveryLine(t, f.ws, f.parent) {
+		t.FailNow()
+	}
+	file := filepath.Join(f.ws, "shared.txt")
+	if err := os.WriteFile(file, []byte("unfinished\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, err := f.loop(t)
+	if code == 0 || err == nil || !strings.Contains(err.Error(), "shared.txt") {
+		t.Fatalf("uncommitted hand rebase = (%d, %v)\n%s", code, err, out)
+	}
+	if len(f.passes.checks) != 0 || len(f.passes.rebases) != 0 || len(f.passes.reviews) != 2 {
+		t.Fatal("launched another pass over unrelated work")
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "unfinished\n" {
+		t.Fatalf("lost edit: %q, %v", data, err)
+	}
+}
+
+func TestForkRebaseCheckPassPreservesHiddenChanges(t *testing.T) {
+	for _, kind := range []string{"assumed", "skipped", "paused"} {
+		t.Run(kind, func(t *testing.T) {
+			f := setUpConflictingForks(t)
+			if !rebaseKeepingEveryLine(t, f.ws, f.parent) {
+				t.FailNow()
+			}
+			f.passes.reportChecks = true
+			file := filepath.Join(f.ws, "shared.txt")
+			f.passes.onCheck = func(ws string) {
+				switch kind {
+				case "paused":
+					file = filepath.Join(ws, ".git", "MERGE_HEAD")
+					if err := os.WriteFile(file, []byte(f.parent+"\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					flag := "--assume-unchanged"
+					if kind == "skipped" {
+						flag = "--skip-worktree"
+					}
+					git(t, ws, "update-index", flag, "shared.txt")
+					if err := os.WriteFile(file, []byte("keep this edit\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			code, out, err := f.loop(t)
+			if code == 0 || err == nil || !strings.Contains(err.Error(), "changed during its rebase check") {
+				t.Fatalf("check = (%d, %v)\n%s", code, err, out)
+			}
+			if len(f.passes.checks) != 1 || len(f.passes.reviews) != 2 || len(f.passes.rebases) != 0 {
+				t.Fatal("unexpected follow-up pass")
+			}
+			if r, ok, err := tasks.ReadForkCandidateRebase(f.repo, f.beta); err != nil || !ok || r.Verification != "" {
+				t.Fatalf("request after refusal: %+v, %v, %v", r, ok, err)
+			}
+			want := "keep this edit\n"
+			if kind == "paused" {
+				want = f.parent + "\n"
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != want {
+				t.Fatalf("lost pending work: %q, %v", data, err)
+			}
+		})
 	}
 }

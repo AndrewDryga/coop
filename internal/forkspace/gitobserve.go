@@ -254,6 +254,60 @@ func CheckGitPublication(repo string) error {
 	return checkGitPublicationDir(dir)
 }
 
+// PendingBranchRebase distinguishes an interrupted rebase of the fork's
+// own branch from other pending work. In particular, git am uses the same
+// directory as rebase --apply. No command from that directory is executed.
+func PendingBranchRebase(repo, branch string) (bool, error) {
+	dir, _, err := gitDirsOf(repo)
+	if err != nil {
+		return false, err
+	}
+	root, err := safefile.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	found := false
+	for _, name := range slices.Concat(checkoutOperations, []string{"index.lock"}) {
+		_, err := safefile.LstatMode(root, name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		switch name {
+		case "index.lock":
+			return false, errors.New("the Git index is locked")
+		case "rebase-apply", "rebase-merge":
+			if found {
+				return false, errors.New("ambiguous rebase state")
+			}
+		default:
+			return false, &GitOperationError{Name: gitOperations[name]}
+		}
+		state, err := safefile.OpenDir(root, name)
+		if err != nil {
+			return false, err
+		}
+		defer state.Close()
+		if name == "rebase-apply" {
+			if _, err := safefile.LstatMode(state, "applying"); !errors.Is(err, os.ErrNotExist) {
+				return false, errors.New("cannot resume a rebase while applying mail")
+			}
+		}
+		head, err := safefile.ReadRegular(state, "head-name", gitPointerLimit)
+		if err != nil {
+			return false, err
+		}
+		if branch == "" || strings.TrimSuffix(string(head), "\n") != "refs/heads/"+branch {
+			return false, errors.New("the pending rebase is not on the fork branch")
+		}
+		found = true
+	}
+	return found, nil
+}
+
 func checkGitPublicationDir(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {

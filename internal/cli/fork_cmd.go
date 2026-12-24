@@ -1755,6 +1755,11 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				// The branch already has a task's commit: no rebase keeps it, so no agent runs.
 				return 1, forkctl.SkippedCommitError(ws, name, candidate, rebase, nil, " No agent ran, and nothing was reviewed or merged.", head != candidate.Head)
 			} else if requested && forkctl.CheckRebase(ws, name, rebase.Onto) == forkctl.RebaseUnfinished {
+				// Uncommitted work alone is not a request for another
+				// writable pass. Leave an interrupted rebase resumable.
+				if err := forkctl.VerifyRebaseStart(ws, name, head); err != nil {
+					return 1, err
+				}
 				// A gated review found this conflict, for the commits the fork and the parent were on
 				// then. The rebase pass moves the fork's branch, so the request is first made a conflict
 				// request, which succeeds only while both are still on those commits.
@@ -1775,7 +1780,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			} else if requested {
 				// A rebase that finished before this pass, by hand or right before a crash, still gets
 				// the host's checks before it can go to review.
-				if err := checkForkRebase(repo, ws, name, candidate, rebase, continueCmd, false); err != nil {
+				if err := checkForkRebase(repo, ws, name, head, candidate, rebase, continueCmd, false); err != nil {
 					return 1, err
 				}
 				// The review needs checks run on exactly this tree, and the tasks' handoffs predate the
@@ -2149,13 +2154,14 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	if code, err := a.forkLoopPass(spec); err != nil || code != 0 {
 		return code, err
 	}
-	if err := checkForkRebase(repo, ws, name, candidate, rebase, spec.Continue, true); err != nil {
+	head := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
+	if err := checkForkRebase(repo, ws, name, head, candidate, rebase, spec.Continue, true); err != nil {
 		return 1, err
 	}
 	// The review of the rebased tree gets the checks the pass ran on it, which the tasks' own
 	// handoffs, older than the conflict resolution, cannot give.
 	if reported != "" {
-		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}"), reported); err != nil {
+		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, forkspace.GitOut(ws, "rev-parse", head+"^{tree}"), reported); err != nil {
 			return 1, fmt.Errorf("fork %s: keep the rebase pass's checks for its review: %w", name, err)
 		}
 	}
@@ -2219,7 +2225,13 @@ func (a *app) prepareForkRebasePass(repo, ws string, candidate tasks.ForkCandida
 // reviewer as the agent's claims, never as checks Coop ran. A pass that reports nothing leaves the
 // review to judge the handoffs alone.
 func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCandidate, rebase tasks.ForkCandidateRebase, head string, spec loop.RunSpec) (int, error) {
-	tree := forkspace.GitOut(ws, "rev-parse", head+"^{tree}")
+	if err := forkctl.VerifyRebasedTree(ws, name, head); err != nil {
+		return 1, err
+	}
+	tree, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", head+"^{tree}")
+	if err != nil {
+		return 1, err
+	}
 	if _, err := a.prepareForkRebasePass(repo, ws, candidate, rebase, &spec); err != nil {
 		return 1, err
 	}
@@ -2242,6 +2254,9 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 			[2]string{"Then check and review it:", spec.Continue},
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
+	if err := forkctl.VerifyRebasedTree(ws, name, head); err != nil {
+		return 1, fmt.Errorf("fork %s changed during its rebase check. Nothing was reviewed or merged. %w", name, err)
+	}
 	if reported != "" {
 		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, tree, reported); err != nil {
 			return 1, fmt.Errorf("fork %s: keep the rebase check's results for its review: %w", name, err)
@@ -2254,7 +2269,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 // rebase finished, left commits of the fork's own, and kept every Coop-Task binding of the reviewed
 // commits exactly, none dropped, doubled, moved to another task or added for one. afterPass says this
 // loop's rebase pass just ran it; otherwise it finished before, by hand or before a crash.
-func checkForkRebase(repo, ws, name string, candidate tasks.ForkCandidate, rebase tasks.ForkCandidateRebase, continueCmd string, afterPass bool) error {
+func checkForkRebase(repo, ws, name, head string, candidate tasks.ForkCandidate, rebase tasks.ForkCandidateRebase, continueCmd string, afterPass bool) error {
 	back := forkctl.GoBackCommand(ws, "reset", "--hard", candidate.Head)
 	discard := [2]string{"Or discard its work:", "coop fork rm " + name + " --force"}
 	switch forkctl.CheckRebase(ws, name, rebase.Onto) {
@@ -2274,7 +2289,10 @@ func checkForkRebase(repo, ws, name string, candidate tasks.ForkCandidate, rebas
 		}
 		return forkctl.MergeCommitsError(ws, name, rebase.Onto, merges, tail)
 	}
-	problems, dropped, err := forkctl.OwnRebaseProblems(ws, candidate, rebase.Onto, forkspace.GitOut(ws, "rev-parse", "HEAD"))
+	if err := forkctl.VerifyRebasedTree(ws, name, head); err != nil {
+		return err
+	}
+	problems, dropped, err := forkctl.OwnRebaseProblems(ws, candidate, rebase.Onto, head)
 	if err != nil {
 		return fmt.Errorf("fork %s: check the rebased commits' task bindings: %w", name, err)
 	}

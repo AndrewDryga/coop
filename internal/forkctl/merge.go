@@ -550,7 +550,32 @@ func (c *Control) ReviewControllerJob(ctx context.Context, request sessionsvc.Re
 
 var errMergeTreeChanged = errors.New("the rebased fork changed before or during project checks")
 
-func verifyMergeTree(treeDir, fork, head string) error {
+// VerifyRebaseStart preserves edits before a new rebase attempt. The
+// recovery pass may have to switch back from a clean detached HEAD.
+func VerifyRebaseStart(ws, fork, head string) error {
+	resume, err := forkspace.PendingBranchRebase(ws, fork)
+	if err != nil {
+		return fmt.Errorf("cannot start the rebase: %w. Check %s and retry", err, ForkGitCommand(ws, "status"))
+	}
+	if resume || leftoverRebaseState(ws) != "" {
+		return nil
+	}
+	if !forkspace.ValidObjectID(head) {
+		return errors.New("missing fork commit before rebase")
+	}
+	remaining := 1024
+	if err := forkWorktreeClean(ws, 0, &remaining, "", head); err != nil {
+		return fmt.Errorf("cannot start the rebase: %w. Check %s and retry", err, ForkGitCommand(ws, "status"))
+	}
+	return nil
+}
+
+// VerifyRebasedTree checks a fork and its populated submodules against
+// a pinned branch and commit, leaving untracked build output alone.
+func VerifyRebasedTree(treeDir, fork, head string) error {
+	if !forkspace.ValidObjectID(head) || fork == "" {
+		return fmt.Errorf("missing branch or commit: %w", errMergeTreeChanged)
+	}
 	remaining := 1024
 	if err := forkWorktreeClean(treeDir, 0, &remaining, fork, head); err != nil {
 		return fmt.Errorf("%s: %w: %w. Check %s and retry", fork, errMergeTreeChanged, err, ForkGitCommand(treeDir, "status"))
@@ -562,12 +587,12 @@ func verifyMergeTree(treeDir, fork, head string) error {
 // run bracketed by the same clean checkout can approve the rebased commit.
 func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan gatePlan) (checkRun, error) {
 	subject := checkSubject{fork: fork, commit: head, base: base}
-	if err := verifyMergeTree(treeDir, fork, head); err != nil {
+	if err := VerifyRebasedTree(treeDir, fork, head); err != nil {
 		return checkRun{}, err
 	}
 	run, err := c.runChecks(gateRepo, treeDir, plan, false, "", subject)
 	if err == nil && run.green {
-		err = verifyMergeTree(treeDir, fork, head)
+		err = VerifyRebasedTree(treeDir, fork, head)
 		run.green = err == nil
 	}
 	if len(run.results) != 0 {

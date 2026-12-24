@@ -545,3 +545,51 @@ func TestReviewStatusKeepsOriginalIndexTime(t *testing.T) {
 		t.Fatal("the private copy advanced Git's cutoff for same-size edits")
 	}
 }
+
+func TestPendingBranchRebase(t *testing.T) {
+	for _, backend := range []string{"rebase-apply", "rebase-merge"} {
+		t.Run(backend, func(t *testing.T) {
+			repo, _ := viewTestRepo(t)
+			check := func(pending, refuse bool) {
+				t.Helper()
+				got, err := PendingBranchRebase(repo, "main")
+				if got != pending || (err != nil) != refuse {
+					t.Fatalf("pending = %v, error = %v", got, err)
+				}
+			}
+			check(false, false)
+			dir := filepath.Join(repo, ".git", backend)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(path, data string) {
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(false, true)
+			head := filepath.Join(dir, "head-name")
+			write(head, "refs/heads/topic\n")
+			check(false, true)
+			write(head, "refs/heads/main\n")
+			check(true, false)
+			lock := filepath.Join(repo, ".git", "index.lock")
+			write(lock, "")
+			check(false, true)
+			if err := os.Remove(lock); err != nil {
+				t.Fatal(err)
+			}
+			if backend == "rebase-apply" {
+				write(filepath.Join(dir, "applying"), "")
+				check(false, true)
+			}
+			if err := os.Remove(head); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../HEAD", head); err != nil {
+				t.Fatal(err)
+			}
+			check(false, true)
+		})
+	}
+}

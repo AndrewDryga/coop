@@ -3,7 +3,7 @@ name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
 sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go, internal/tasks/fork_own_base.go, internal/forkctl/own_range.go]
-updated: 2026-12-19
+updated: 2026-12-24
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
@@ -93,7 +93,9 @@ them the reviewer failed every rebased round as stale. A finished rebase no pass
 person rebased by hand, often after the merge-commit refusal, or the pass reported nothing) gets one
 check-only pass per tree per run (`RebaseSpec.CheckOnly`, `forkRebaseCheckPrompt`,
 `checkForkRebaseTree`): its agent runs the merge gate and `git diff --check` and changes nothing; the
-host refuses it if HEAD, the tree or a clean finished rebase moved (only dirty tracked files: the
+host rechecks the branch, commit, staging, tracked contents, populated submodules
+and operation markers. A hidden edit cannot qualify a check or trigger another
+writable rebase. The host refuses the result if HEAD, the tree or a clean finished rebase moved (only dirty tracked files: the
 refusal blames a gate that writes them, since every rerun ends the same), and keeps its lines bound
 to that tree as above. co:op itself runs no gate on the host, so the check is an agent claim like the rebase
 pass's, never "co:op ran it". The review prompt quotes each line inside untrusted markers and says the
@@ -290,6 +292,9 @@ converts them. The field is optional at version 1, but a co:op build older than 
 that carries it (strict decoding).
 
 ## Changelog
+
+- 2026-12-24 — Recheck the finished rebase with the merge gate's tracked-file,
+  submodule and operation checks. Keep pending edits out of automatic retries.
 - 2026-12-19 — the fork's own base: copies of rewritten parent commits are set aside by the
   review ranges, the candidate rebase (`--onto`) and the land check together (task
   2026-12-19-keep-a-fork-reviewable-and-mergeable-after-its-p). `-U0` copies let a commit that
