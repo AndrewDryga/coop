@@ -88,9 +88,6 @@ func TestProjectGateCancelsQueuedAndRunningLeases(t *testing.T) {
 	requestGate(t, t.Context(), b, 'G')
 }
 
-// Leave a live slot and a waiting ticket in a different controller, then
-// exit with both files open. Only kernel lock release can let us proceed.
-
 func TestProjectGateScratchBudget(t *testing.T) {
 	root := t.TempDir()
 	gate := func(pool, daemon, limit string) *projectGate {
@@ -118,6 +115,23 @@ func TestProjectGateScratchBudget(t *testing.T) {
 	requestGate(t, t.Context(), gate("c", "one", ""), 'D')
 	requestGate(t, t.Context(), gate("c", "", ""), 'D')
 	requestGate(t, t.Context(), gate("small", "two", "8g"), 'G')
+}
+
+func TestProjectGateScratchBelowLocalMinimum(t *testing.T) {
+	root := t.TempDir()
+	grant := func(pool, memory string, want byte) {
+		t.Helper()
+		g := newProjectGate(filepath.Join(root, pool))
+		g.planScratch(t.Context(), memory, func(context.Context) coopruntime.Machine {
+			return coopruntime.Machine{ID: "one", Memory: 8 << 30}
+		})
+		requestGate(t, t.Context(), g, want)
+	}
+	// The two usable mounts fit in the six GiB allowance together.
+	// A 1 GiB mount cannot hold even the smaller local check.
+	grant("local", "8g", 'G')
+	grant("small", "4g", 'D')
+	grant("full", "16g", 'G')
 }
 
 func TestProjectGateConcurrentScratch(t *testing.T) {
@@ -154,6 +168,8 @@ func testGateMachine(context.Context) coopruntime.Machine {
 	return coopruntime.Machine{ID: "test", Memory: 8 << 30}
 }
 
+// Leave a live slot and a waiting ticket in a different controller, then
+// exit with both files open. Only kernel lock release can let us proceed.
 func TestProjectGateControllerExit(t *testing.T) {
 	const childKey = "COOP_TEST_GATE_CACHE"
 	if cache := os.Getenv(childKey); cache != "" {

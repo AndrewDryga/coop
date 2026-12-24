@@ -91,6 +91,11 @@ func (g *projectGate) grant(ctx context.Context, slot *gateTicket) byte {
 	if g.machine == nil {
 		return 'G' // Apple has no memory mount.
 	}
+	// Even the smaller local gate needs 2 GiB. Keep the project slot
+	// without charging other boxes for a mount the gate cannot use.
+	if g.scratchBytes < 2<<30 {
+		return 'D'
+	}
 	m := g.machine()
 	left := runtime.MemoryBudget(m.Memory)
 	if m.ID == "" || left < g.scratchBytes {

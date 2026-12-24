@@ -78,7 +78,7 @@ rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell hel
 `run.XXXXXX` there when 4 GiB is free. Both helpers also check the box's remaining
 memory on cgroup v1 or v2 and the Linux VM's MemAvailable when reported.
 Only the cgroup usage needs the inactive file cache discount. For managed
-Docker gates the host also counts each memory mount at its full size against
+Docker gates that can fit at least the 2 GiB local check, the host counts the whole memory mount against
 three quarters of the daemon's reported memory. This is a scheduling allowance.
 The kernel only charges actual writes. Project gates with the same private
 runfiles root and daemon share a pool. A nonblocking guard serializes grants.
@@ -124,6 +124,9 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-24. A memory mount below the local check minimum now takes a disk grant.
+  The project slot is still held and the VM allowance stays available to other projects.
 
 - 2026-12-24. Share the Docker memory allowance across project gates. Queue order and local checks' smaller scratch threshold stay the same.
 
