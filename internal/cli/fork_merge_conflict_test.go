@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1294,6 +1295,52 @@ func TestForkRebaseCheckPassPreservesHiddenChanges(t *testing.T) {
 			}
 			if data, err := os.ReadFile(file); err != nil || string(data) != want {
 				t.Fatalf("lost pending work: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+// A new request may name exactly the same parent, branch and files. A
+// report belongs to the old pass alone. Even a silent pass must run again.
+func TestForkRebaseCheckPassReplacedRequest(t *testing.T) {
+	for _, report := range []bool{false, true} {
+		t.Run(fmt.Sprintf("report=%t", report), func(t *testing.T) {
+			f := setUpConflictingForks(t)
+			if !rebaseKeepingEveryLine(t, f.ws, f.parent) {
+				t.FailNow()
+			}
+			f.passes.reportChecks = report
+			f.passes.onCheck = func(string) {
+				f.passes.onCheck = nil
+				req, ok, err := tasks.ReadForkCandidateRebase(f.repo, f.beta)
+				if err != nil || !ok {
+					t.Fatalf("read request: %v %v", ok, err)
+				}
+				unlock, err := forkspace.LockState(f.repo, f.beta.Name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				if err := tasks.RequestForkCandidateRebaseLocked(f.repo, f.reviewed, req.Onto, req.Branch, req.Cause); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if report {
+				if code, out, err := f.loop(t); code == 0 || err == nil || !strings.Contains(err.Error(), "rebase request changed") {
+					t.Fatalf("stale result: %d %v\n%s", code, err, out)
+				}
+				if req, ok, err := tasks.ReadForkCandidateRebase(f.repo, f.beta); err != nil || !ok || req.Verification != "" || req.VerifiedTree != "" {
+					t.Fatalf("replacement after stale report: %+v %v %v", req, ok, err)
+				}
+			}
+			if code, out, err := f.loop(t); code != 0 || err != nil {
+				t.Fatalf("current request: %d %v\n%s", code, err, out)
+			}
+			if len(f.passes.checks) != 2 || len(f.passes.reviews) != 3 {
+				t.Fatalf("got %d checks, %d reviews", len(f.passes.checks), len(f.passes.reviews))
+			}
+			if (f.passes.reviews[2].RebaseVerification != "") != report {
+				t.Fatal("wrong report on review")
 			}
 		})
 	}

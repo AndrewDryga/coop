@@ -91,13 +91,17 @@ report markers dropped) with the request, bound to the rebased tree
 (`RecordForkCandidateRebaseVerification`): the tasks' handoffs predate the resolution, so without
 them the reviewer failed every rebased round as stale. A finished rebase no pass reported on (a
 person rebased by hand, often after the merge-commit refusal, or the pass reported nothing) gets one
-check-only pass per tree per run (`RebaseSpec.CheckOnly`, `forkRebaseCheckPrompt`,
+check-only pass per request and rebased commit per run (`RebaseSpec.CheckOnly`, `forkRebaseCheckPrompt`,
 `checkForkRebaseTree`): its agent runs the merge gate and `git diff --check` and changes nothing; the
 host rechecks the branch, commit, staging, tracked contents, populated submodules
 and operation markers. A hidden edit cannot qualify a check or trigger another
 writable rebase. The host refuses the result if HEAD, the tree or a clean finished rebase moved (only dirty tracked files: the
 refusal blames a gate that writes them, since every rerun ends the same), and keeps its lines bound
-to that tree as above. co:op itself runs no gate on the host, so the check is an agent claim like the rebase
+to that tree as above. Under the fork state lock, compare the exact request
+including its creation time and prior report. Refresh returns its replacement
+under that lock. A later request can name the same tree and target without
+inheriting an earlier pass, including one that reported nothing.
+co:op itself runs no gate on the host, so the check is an agent claim like the rebase
 pass's, never "co:op ran it". The review prompt quotes each line inside untrusted markers and says the
 agent claims them and co:op did not verify them. Then the usual supersession and review. The ancestry fence (`buildsOnReviewedRound`) accepts a HEAD that descends
 from the reviewed round or, while the request names the current round, from `onto` but is not `onto`
@@ -292,6 +296,8 @@ converts them. The field is optional at version 1, but a co:op build older than 
 that carries it (strict decoding).
 
 ## Changelog
+
+- 2026-12-24 — Keep rebase checks and skipped-commit reports with the exact request their pass read.
 
 - 2026-12-24 — Recheck the finished rebase with the merge gate's tracked-file,
   submodule and operation checks. Keep pending edits out of automatic retries.

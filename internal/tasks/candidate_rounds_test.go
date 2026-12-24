@@ -345,7 +345,7 @@ func TestForkCandidateRebaseRequestAdmitsOnlyARebaseOntoItsParent(t *testing.T) 
 		t.Fatal(err)
 	}
 	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got.Onto != onto || got.Branch != "parent" {
-		t.Fatalf("rebase request = %q, %v, %v; want %s", got, ok, err, onto)
+		t.Fatalf("rebase request = %+v, %v, %v; want %s", got, ok, err, onto)
 	}
 	// The parent commit itself carries none of the fork's work, and an unrelated history builds on
 	// neither the reviewed round nor the parent.
@@ -383,7 +383,7 @@ func TestForkCandidateRebaseRequestAdmitsOnlyARebaseOntoItsParent(t *testing.T) 
 		t.Fatalf("an unreviewed rebase was published: %v, %v", published, err)
 	}
 	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got.Onto != onto || got.Branch != "parent" {
-		t.Fatalf("rebase request during the review = %q, %v, %v; want it kept", got, ok, err)
+		t.Fatalf("rebase request during the review = %+v, %v, %v; want it kept", got, ok, err)
 	}
 	authorizeCandidateReviewForTest(t, f.repo, f.identity, review.Candidate.ID)
 	if published, ok, err := PublishForkCandidate(f.repo, f.identity, rebased, rebasedTree); err != nil || !ok || published.ID != review.Candidate.ID {
@@ -404,7 +404,7 @@ func TestForkCandidateRebaseRequestRefreshesAndIsReplaced(t *testing.T) {
 		t.Fatalf("publish round one = %+v, %v, %v", candidate, published, err)
 	}
 	first, second := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	if err := RefreshForkCandidateRebase(f.repo, candidate, first, "main"); err == nil {
+	if _, err := RefreshForkCandidateRebase(f.repo, candidate, ForkCandidateRebase{}, first); err == nil {
 		t.Fatal("a refresh opened a rebase request no merge asked for")
 	}
 	unlock, err := forkspace.LockState(f.repo, f.identity.Name)
@@ -418,10 +418,15 @@ func TestForkCandidateRebaseRequestRefreshesAndIsReplaced(t *testing.T) {
 		t.Fatal("a rebase request without its branch was recorded")
 	}
 	unlock()
-	if err := RefreshForkCandidateRebase(f.repo, candidate, second, "main"); err != nil {
+	original, ok, err := ReadForkCandidateRebase(f.repo, f.identity)
+	if err != nil || !ok {
+		t.Fatalf("original request: %v, %v", ok, err)
+	}
+	refreshed, err := RefreshForkCandidateRebase(f.repo, candidate, original, second)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got != (ForkCandidateRebase{Onto: second, Branch: "main"}) {
+	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got != refreshed || got.createdAt.IsZero() || got.Onto != second || got.Branch != "main" || got.Cause != "" {
 		t.Fatalf("refreshed request = %+v, %v, %v", got, ok, err)
 	}
 	unlock, err = forkspace.LockState(f.repo, f.identity.Name)
@@ -432,8 +437,20 @@ func TestForkCandidateRebaseRequestRefreshesAndIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlock()
-	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got != (ForkCandidateRebase{Onto: first, Branch: "release"}) {
+	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got.Onto != first || got.Branch != "release" || got.Cause != "" {
 		t.Fatalf("replaced request = %+v, %v, %v", got, ok, err)
+	}
+	if _, err := RefreshForkCandidateRebase(f.repo, candidate, refreshed, first); err == nil {
+		t.Fatal("stale pass moved the new request")
+	}
+	if err := RecordForkCandidateRebaseVerification(f.repo, candidate, refreshed, tree, "old checks"); err == nil {
+		t.Fatal("stale pass recorded checks on replacement")
+	}
+	if err := MarkForkCandidateRebaseSkipped(f.repo, candidate, refreshed); err == nil {
+		t.Fatal("stale pass marked the replacement skipped")
+	}
+	if now, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || now.Onto != first || now.Branch != "release" || now.Cause != "" || now.Verification != "" {
+		t.Fatalf("stale pass changed request: %+v %v %v", now, ok, err)
 	}
 	// The cause says why the land asked; a refresh keeps it, and an unknown one is never written.
 	unlock, err = forkspace.LockState(f.repo, f.identity.Name)
@@ -447,10 +464,14 @@ func TestForkCandidateRebaseRequestRefreshesAndIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlock()
-	if err := RefreshForkCandidateRebase(f.repo, candidate, second, "main"); err != nil {
+	changed, ok, err := ReadForkCandidateRebase(f.repo, f.identity)
+	if err != nil || !ok {
+		t.Fatalf("changed request: %v, %v", ok, err)
+	}
+	if _, err := RefreshForkCandidateRebase(f.repo, candidate, changed, second); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got != (ForkCandidateRebase{Onto: second, Branch: "main", Cause: RebaseCauseChanged}) {
+	if got, ok, err := ReadForkCandidateRebase(f.repo, f.identity); err != nil || !ok || got.Onto != second || got.Branch != "main" || got.Cause != RebaseCauseChanged {
 		t.Fatalf("refreshed changed-cause request = %+v, %v, %v", got, ok, err)
 	}
 }

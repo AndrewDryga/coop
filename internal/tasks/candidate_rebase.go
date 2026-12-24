@@ -92,6 +92,13 @@ type ForkCandidateRebase struct {
 	Cause        string
 	Verification string
 	VerifiedTree string
+	// Distinguish a later request even if it names the same parent commit.
+	createdAt time.Time
+}
+
+func (r forkCandidateRebase) request() ForkCandidateRebase {
+	return ForkCandidateRebase{Onto: r.Onto, Branch: r.Branch, Cause: r.Cause,
+		Verification: r.Verification, VerifiedTree: r.VerifiedTree, createdAt: r.CreatedAt.UTC()}
 }
 
 func forkCandidateRebasePath(repo string, identity forkspace.Identity) string {
@@ -417,7 +424,7 @@ func RecordForkReviewConflict(repo string, identity forkspace.Identity, forkHead
 // which the loop's rebase pass may then move the fork's branch under. It reports false, and changes
 // nothing, when no review conflict is open: the fork or the parent moved since the loop read it, so
 // the conflict is no longer known and no rebase starts for it.
-func ConfirmForkReviewConflict(repo string, candidate ForkCandidate) (bool, error) {
+func ConfirmForkReviewConflict(repo string, candidate ForkCandidate, expected ForkCandidateRebase) (bool, error) {
 	unlock, err := forkspace.LockState(repo, candidate.Fork.Name)
 	if err != nil {
 		return false, err
@@ -428,7 +435,7 @@ func ConfirmForkReviewConflict(repo string, candidate ForkCandidate) (bool, erro
 		return false, err
 	}
 	open, err := openForkCandidateRebase(repo, manifest)
-	if err != nil || open == nil || open.Cause != RebaseCauseReviewConflict {
+	if err != nil || open == nil || open.Cause != RebaseCauseReviewConflict || open.request() != expected {
 		return false, err
 	}
 	next := *open
@@ -498,51 +505,53 @@ func CloseForkCandidateConflictAfterReview(repo string, identity forkspace.Ident
 // MarkForkCandidateRebaseSkipped records that the open request's rebase skipped a task's commit,
 // because the parent already has its change: no rebase keeps that commit, so from now on the loop
 // refuses before any agent runs, and merge and ls say the same.
-func MarkForkCandidateRebaseSkipped(repo string, candidate ForkCandidate) error {
-	return updateOpenForkCandidateRebase(repo, candidate, func(open *forkCandidateRebase) forkCandidateRebase {
-		next := *open
+func MarkForkCandidateRebaseSkipped(repo string, candidate ForkCandidate, expected ForkCandidateRebase) error {
+	_, err := updateOpenForkCandidateRebase(repo, candidate, expected, func(next *forkCandidateRebase) {
 		next.Cause = RebaseCauseSkipped
-		return next
+	})
+	return err
+}
+
+// RefreshForkCandidateRebase advances an open request to its branch's new
+// tip. Return the exact replacement so the pass can report on it even if
+// another merge asks for a rebase immediately after the lock is released.
+func RefreshForkCandidateRebase(repo string, candidate ForkCandidate, expected ForkCandidateRebase, onto string) (ForkCandidateRebase, error) {
+	return updateOpenForkCandidateRebase(repo, candidate, expected, func(next *forkCandidateRebase) {
+		*next = newForkCandidateRebase(candidate.Fork, candidate.ID, onto, next.Branch, next.Cause)
 	})
 }
 
-// RefreshForkCandidateRebase moves the open request of the active candidate to onto, where branch is
-// now, so the rebase pass about to start rebases onto the parent the next merge meets, and the next
-// review covers what lands from there. It keeps the request's cause and changes nothing once the
-// request is closed.
-func RefreshForkCandidateRebase(repo string, candidate ForkCandidate, onto, branch string) error {
-	return updateOpenForkCandidateRebase(repo, candidate, func(open *forkCandidateRebase) forkCandidateRebase {
-		return newForkCandidateRebase(candidate.Fork, candidate.ID, onto, branch, open.Cause)
-	})
-}
-
-// RecordForkCandidateRebaseVerification keeps what a pass of the fork's loop (its rebase pass, or the
-// check pass after a rebase made by hand) reported checking on the rebased tree with the open
-// request, so the next review of exactly that tree has the rebase's own verification: the reviewed
-// round's handoff predates the rebase.
-func RecordForkCandidateRebaseVerification(repo string, candidate ForkCandidate, tree, verification string) error {
-	return updateOpenForkCandidateRebase(repo, candidate, func(open *forkCandidateRebase) forkCandidateRebase {
-		next := *open
+// RecordForkCandidateRebaseVerification keeps the checks reported by the
+// rebase or check-only pass for this request and this tree.
+func RecordForkCandidateRebaseVerification(repo string, candidate ForkCandidate, expected ForkCandidateRebase, tree, verification string) error {
+	_, err := updateOpenForkCandidateRebase(repo, candidate, expected, func(next *forkCandidateRebase) {
 		next.Verification, next.VerifiedTree = verification, tree
-		return next
 	})
+	return err
 }
 
-func updateOpenForkCandidateRebase(repo string, candidate ForkCandidate, change func(*forkCandidateRebase) forkCandidateRebase) error {
+func updateOpenForkCandidateRebase(repo string, candidate ForkCandidate, expected ForkCandidateRebase, change func(*forkCandidateRebase)) (ForkCandidateRebase, error) {
 	unlock, err := forkspace.LockState(repo, candidate.Fork.Name)
 	if err != nil {
-		return err
+		return ForkCandidateRebase{}, err
 	}
 	defer unlock()
 	manifest, err := activeRebaseManifest(repo, candidate)
 	if err != nil {
-		return err
+		return ForkCandidateRebase{}, err
 	}
 	open, err := openForkCandidateRebase(repo, manifest)
 	if err != nil || open == nil {
-		return errors.Join(err, errors.New("fork candidate has no open rebase request"))
+		return ForkCandidateRebase{}, errors.Join(err, errors.New("fork candidate has no open rebase request"))
 	}
-	return writeForkCandidateRebase(repo, change(open))
+	if open.request() != expected {
+		return ForkCandidateRebase{}, errors.New("the rebase request changed while this pass was running. Run the loop again to check the current request")
+	}
+	change(open)
+	if err := writeForkCandidateRebase(repo, *open); err != nil {
+		return ForkCandidateRebase{}, err
+	}
+	return open.request(), nil
 }
 
 // CopiedBindingProblems compares the Coop-Task bindings of a fork's own commits before they were
@@ -691,5 +700,5 @@ func ReadForkCandidateRebase(repo string, identity forkspace.Identity) (ForkCand
 	if err != nil || rebase == nil {
 		return ForkCandidateRebase{}, false, err
 	}
-	return ForkCandidateRebase{Onto: rebase.Onto, Branch: rebase.Branch, Cause: rebase.Cause, Verification: rebase.Verification, VerifiedTree: rebase.VerifiedTree}, true, nil
+	return rebase.request(), true, nil
 }

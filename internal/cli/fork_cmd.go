@@ -1701,7 +1701,11 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	// Full admission marks its configuration's resolved mode explicit. Keep the original inputs
 	// for these read-only checks so an earlier run cannot hide a later project request.
 	networkCfg := a.cfg.Clone()
-	checkedTree := "" // the rebased tree this run's check pass already ran on
+	type rebaseCheck struct {
+		candidate, head, tree string
+		request               tasks.ForkCandidateRebase
+	}
+	var checked rebaseCheck
 	// A first Ctrl-C during any pass lets that pass finish and keeps its result, then stops here,
 	// before the next pass, as the pass's own notice said. A second one stops the pass at once.
 	stopRequested := new(atomic.Bool)
@@ -1725,7 +1729,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			return 1, err
 		}
 		head := forkspace.GitOut(ws, "rev-parse", "HEAD")
-		tree := forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}")
+		tree := forkspace.GitOut(ws, "rev-parse", head+"^{tree}")
 		if head == "" || tree == "" {
 			return 1, fmt.Errorf("fork %s has no exact HEAD/tree for task assignment", name)
 		}
@@ -1764,7 +1768,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				// then. The rebase pass moves the fork's branch, so the request is first made a conflict
 				// request, which succeeds only while both are still on those commits.
 				if rebase.Cause == tasks.RebaseCauseReviewConflict {
-					confirmed, err := tasks.ConfirmForkReviewConflict(repo, candidate)
+					confirmed, err := tasks.ConfirmForkReviewConflict(repo, candidate, rebase)
 					if err != nil {
 						return 1, err
 					}
@@ -1785,9 +1789,10 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				}
 				// The review needs checks run on exactly this tree, and the tasks' handoffs predate the
 				// rebase: without them the first review fails as stale. A rebase no pass of this loop
-				// reported on, such as one made by hand, gets one check-only pass, once per tree.
-				if rebase.VerifiedTree != tree && checkedTree != tree {
-					checkedTree = tree
+				// reported on, such as one made by hand, gets one check-only pass per request and commit.
+				current := rebaseCheck{candidate.ID, head, tree, rebase}
+				if rebase.VerifiedTree != tree && checked != current {
+					checked = current
 					if code, err := a.checkForkRebaseTree(repo, ws, name, candidate, rebase, head, passSpec); err != nil || code != 0 {
 						return code, err
 					}
@@ -2119,10 +2124,11 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 		return 1, fmt.Errorf("fork %s: invalid rebase target %s", name, ref)
 	}
 	if onto != rebase.Onto {
-		if err := tasks.RefreshForkCandidateRebase(repo, candidate, onto, rebase.Branch); err != nil {
+		refreshed, err := tasks.RefreshForkCandidateRebase(repo, candidate, rebase, onto)
+		if err != nil {
 			return 1, fmt.Errorf("fork %s: move its rebase to where %s is now: %w", name, rebase.Branch, err)
 		}
-		rebase.Onto = onto
+		rebase = refreshed
 	}
 	// The parent's commit has to be in the fork's repository for the box to rebase onto it.
 	if err := forkspace.GitFetchPinnedContext(context.Background(), repo, ws, rebase.Onto); err != nil {
@@ -2161,7 +2167,7 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	// The review of the rebased tree gets the checks the pass ran on it, which the tasks' own
 	// handoffs, older than the conflict resolution, cannot give.
 	if reported != "" {
-		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, forkspace.GitOut(ws, "rev-parse", head+"^{tree}"), reported); err != nil {
+		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, rebase, forkspace.GitOut(ws, "rev-parse", head+"^{tree}"), reported); err != nil {
 			return 1, fmt.Errorf("fork %s: keep the rebase pass's checks for its review: %w", name, err)
 		}
 	}
@@ -2258,7 +2264,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 		return 1, fmt.Errorf("fork %s changed during its rebase check. Nothing was reviewed or merged. %w", name, err)
 	}
 	if reported != "" {
-		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, tree, reported); err != nil {
+		if err := tasks.RecordForkCandidateRebaseVerification(repo, candidate, rebase, tree, reported); err != nil {
 			return 1, fmt.Errorf("fork %s: keep the rebase check's results for its review: %w", name, err)
 		}
 	}
@@ -2302,7 +2308,7 @@ func checkForkRebase(repo, ws, name, head string, candidate tasks.ForkCandidate,
 	// agent run.
 	if len(problems) > 0 {
 		if len(dropped) > 0 {
-			if err := tasks.MarkForkCandidateRebaseSkipped(repo, candidate); err != nil {
+			if err := tasks.MarkForkCandidateRebaseSkipped(repo, candidate, rebase); err != nil {
 				return fmt.Errorf("fork %s: record the skipped commit: %w", name, err)
 			}
 			return forkctl.SkippedCommitError(ws, name, candidate, rebase, dropped, " Nothing was reviewed or merged.", true)
