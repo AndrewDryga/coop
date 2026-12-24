@@ -34,7 +34,6 @@ static void *(*lookup)(void *, const void *) = (void *)BPF_FUNC_map_lookup_elem;
 static struct task_struct *(*current_task)(void) = (void *)BPF_FUNC_get_current_task_btf;
 static void *(*task_storage)(void *, struct task_struct *, void *, u64) = (void *)BPF_FUNC_task_storage_get;
 static long (*loop)(u32, void *, void *, u64) = (void *)BPF_FUNC_loop;
-#ifndef FS_NORMALIZATION
 static long (*read_str)(void *, u32, const void *) = (void *)BPF_FUNC_probe_read_kernel_str;
 static void *(*kptr_xchg)(void *, void *) = (void *)BPF_FUNC_kptr_xchg;
 static u64 (*ancestor_cgroup)(int) = (void *)BPF_FUNC_get_current_ancestor_cgroup_id;
@@ -42,7 +41,6 @@ static long (*under_cgroup)(void *, u32) = (void *)BPF_FUNC_current_task_under_c
 static struct unix_sock *(*unix_sock_of)(void *) = (void *)BPF_FUNC_skc_to_unix_sock;
 extern struct task_struct *bpf_task_acquire(struct task_struct *) __attribute__((section(".ksyms")));
 extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksyms")));
-#endif
 
 #define SECRET 1
 #define READONLY 2
@@ -111,7 +109,6 @@ struct { UINT(type, BPF_MAP_TYPE_TASK_STORAGE); UINT(map_flags, BPF_F_NO_PREALLO
 struct path_text { u8 bytes[MAX_TEXT]; };
 struct { UINT(type, BPF_MAP_TYPE_TASK_STORAGE); UINT(map_flags, BPF_F_NO_PREALLOC);
     TYPE(key, int); TYPE(value, struct path_text); } spelling SEC(".maps");
-#ifndef FS_NORMALIZATION
 struct { UINT(type, BPF_MAP_TYPE_CGROUP_ARRAY); UINT(max_entries, 1);
     TYPE(key, u32); TYPE(value, u32); } scope SEC(".maps");
 struct { UINT(type, BPF_MAP_TYPE_ARRAY); UINT(max_entries, 1);
@@ -227,9 +224,7 @@ SEC("syscall") int hierarchy_root(u64 *id) {
     for (int i = 0; i < 64; i++) id[i] = ancestor_cgroup(i);
     return id[0] ? 0 : 1;
 }
-#endif
 
-#if defined(FS_NORMALIZATION) || defined(FS_LINKED)
 /* Generated at image build from internal/secretname: NAME_STATES, name_next and name_hidden. */
 #include "names.h"
 
@@ -294,7 +289,8 @@ static long normalize_copy(u32 i, void *data) {
     c->s->input[i] = c->s->output[i];
     return 0;
 }
-NOINLINE int normalize(struct scratch *s, u32 length, int folding) {
+/* Keep this callback setup in the caller to fit the LSM call stack. */
+INLINE int normalize(struct scratch *s, u32 length, int folding) {
     struct normalize_context c = {s, length, 0, folding, 0};
     if (loop(MAX_RUNES, normalize_step, &c, 0) < 0 || c.error) return -1;
     if (loop(MAX_RUNES, normalize_copy, &c, 0) < 0) return -1;
@@ -382,13 +378,9 @@ static long name_step(u32 i, void *data) {
 }
 /* Returns 1 when the last name (depth 0) looks like a secret, 0 for any other name, and -1 when the
  * name cannot be read, which denies. */
-#ifdef FS_LINKED
 /* Newer kernels prohibit freplace on LSM programs. Link the same normalizer
  * into each guard so that successful verification covers the entire policy. */
 __attribute__((noinline)) int name_key(
-#else
-SEC("freplace/name_key") int normalize_name(
-#endif
     u32 length, u32 normalize_names, u32 fold, u32 depth) {
     struct scratch *s = task_storage(&work, current_task(), 0, 0);
     if (!s || length > 255) return -1;
@@ -422,17 +414,7 @@ SEC("freplace/name_key") int normalize_name(
     s->names[depth] = (struct name_key){h.a, h.b};
     return named;
 }
-#else
-/* One fresh freplace program serves every guard; its absence must deny.
- * Keep the call ABI and the replacement's memory effects visible to Clang. */
-__attribute__((noinline)) int name_key(u32 length, u32 normalize_names, u32 fold, u32 depth) {
-    int result = -1;
-    asm volatile("" : "+r"(result) : "r"(length), "r"(normalize_names), "r"(fold), "r"(depth) : "memory");
-    return result;
-}
 
-#endif
-#ifndef FS_NORMALIZATION
 struct policy { void *objects, *paths, *devices, *config; u64 id; };
 struct walk_context { void *objects; struct dentry *d; struct scratch *s; struct settings *settings; u32 root, depth; int operation, result, identify, named; };
 static long walk_step(u32 i, void *data) {
@@ -532,19 +514,21 @@ NOINLINE int access(struct dentry *d, int operation, struct policy *policy) {
     u32 device = inode->i_sb->s_dev;
     if (!lookup(policy->devices, &device)) return 1;
     if (!(owner_alive(policy->id) && owner_alive(0))) return denied(d, operation, 1);
-    struct walk_context identified = {policy->objects, d, 0, 0, 0, 0, operation, 0, 1};
-    if (loop(MAX_DEPTH, walk_step, &identified, 0) < 0 || identified.result < 0) return denied(d, operation, 3);
-    if (identified.result == 1 || identified.result == 2) return (owner_alive(policy->id) && owner_alive(0));
-    if (!identified.root) return denied(d, operation, 4);
-    if (!identified.depth) return (owner_alive(policy->id) && owner_alive(0));
-    struct settings *settings = lookup(policy->config, &identified.root);
+    struct walk_context c = {policy->objects, d, 0, 0, 0, 0, operation, 0, 1};
+    if (loop(MAX_DEPTH, walk_step, &c, 0) < 0 || c.result < 0) return denied(d, operation, 3);
+    if (c.result == 1 || c.result == 2) return (owner_alive(policy->id) && owner_alive(0));
+    if (!c.root) return denied(d, operation, 4);
+    if (!c.depth) return (owner_alive(policy->id) && owner_alive(0));
+    struct settings *settings = lookup(policy->config, &c.root);
     struct scratch *s = task_storage(&work, current_task(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
     if (!settings) return denied(d, operation, 20);
     if (!s) return denied(d, operation, 21);
     s->capture = settings->ignored; s->used = 0; s->hidden = 0;
-    struct walk_context c = {policy->objects, d, s, settings, 0, 0, operation, 0, 0};
+    /* Preserve the first result but reuse the walk frame for the second pass. */
+    u32 root = c.root, depth = c.depth;
+    c = (struct walk_context){policy->objects, d, s, settings, 0, 0, operation, 0, 0};
     if (loop(MAX_DEPTH, walk_step, &c, 0) < 0 || c.result < 0) return denied(d, operation, 3);
-    if (c.root != identified.root || c.depth != identified.depth || c.result) return denied(d, operation, 4);
+    if (c.root != root || c.depth != depth || c.result) return denied(d, operation, 4);
     if (settings->ignored && operation != STAT && operation != DIRSTAT) {
         struct inode *leaf = d->d_inode;
         int directory = leaf ? (leaf->i_mode & 0170000) == 0040000 : !(operation & NOTDIR);
@@ -698,5 +682,4 @@ INLINE int peer_access(struct sock *other, struct policy *policy) {
 }
 HOOK(unix_stream_connect, 3) { return peer_access((void *)ctx[1], policy); }
 HOOK(unix_may_send, 2) { struct socket *other = (void *)ctx[1]; return !other || peer_access(other->sk, policy); }
-#endif
 char LICENSE[] SEC("license") = "GPL";

@@ -1028,15 +1028,14 @@ directories, anything below them and a dead owner stay denied, and set/remove st
 keeps the read rule, so a hidden symlink shows no target (`ls -l` on one still errors). `find` stays clean.
 Private writable mappings of read-only policy are allowed because they cannot change host bytes.
 
-The same C source builds the guards and one fresh filename-normalization EXT program per
-controller generation. The loader reuses that generation's exact `work` and `runes` maps and
-attaches the replacement to every guard before attaching LSM hooks. Its scalar call looks up
-existing current-thread scratch; missing scratch or replacement denies. The base stub preserves
-all four arguments and a compiler memory clobber because the replacement writes scratch through
-its map lookup. The final depth bound stays adjacent to the indexed store, after `bpf_loop`.
-Only C owns the unpinned replacement links; ordinary cleanup destroys them after the durable LSM
-links, before either object closes. C death drops replacements while durable guards retain the
-existing owner-death denial. No replacement custody is transferred to the host or another run.
+Each guard includes the filename normalizer. The loader verifies the whole program before
+attaching any hook. Linux 7.3.8 rejected a separate replacement on an LSM program, so both
+Docker and Apple use the same linked code. Only Apple builds the single-use VM owner command.
+Keep the normalization loop setup inline and reuse the first walk frame after saving root and
+depth. Separate frames exceeded the kernel stack limit. Both observations still have to agree.
+The read-only name table lives as long as the programs using it. The controller inventories
+and pins its named maps separately, so recovery never needs to reopen compiler-generated data.
+The final depth bound stays adjacent to the indexed store after `bpf_loop`.
 
 An exact task reference to each inode owner and the controller detects their deaths. Pinned links survive it and deny
 all access on admitted share devices until retirement. The unprivileged workload gets no BPF
@@ -1216,9 +1215,9 @@ SIGKILL, owner death, partial attachment, unexpected-pin refusal, stale VM boot 
 metadata/mutation, COW mappings and public hardlinks. Enable `COOP_FILESYSTEM_RUNTIME_TEST=1`
 and name a local `COOP_FILESYSTEM_CLIENT_IMAGE`; these are test inputs, not product settings.
 A test-only compiled loader pause reproduces partial attachment without a production fault knob.
-The normalizer fixture records exact program, map and link IDs, verifies map reuse and independent
-multi-root admissions, detaches one replacement, fails partial setup and kills C while Go remains
-alive. Kernel ID lookups prove retirement after cleanup; each observation FD closes immediately.
+The normalizer fixture reads loaded function IDs from each guard and records program, map
+and link IDs. It checks independent multi-root admissions and Unicode matching, interrupts load
+and partial attachment and kills C while Go remains alive. Kernel ID lookups prove retirement after cleanup; each observation FD closes immediately.
 The ACP live conformance test accepts the same qualification switch to inspect the actual guard
 and prove .env/.ENV denial before prompts and after replay. Live provider calls remain opt-in.
 
@@ -1245,6 +1244,8 @@ Each function needs its own fault setting or the test loader fails to compile.
 - 2026-12-24 — Follow worktree settings includes through shared and missing files, with
   stale-origin refusal and a live module test.
 
+- 2026-12-24 — Link the name check into every guard. Preserve the controller pin inventory
+  and verify linked functions and retirement in the lifetime fixture.
 - 2026-12-24 — Record the module and worktree using each linked Git input. A new consumer
   of an existing hook needs a fresh review even if the destination stays the same.
   Version 1 manifests have no store identity. Retain their drafts, request a new proposal

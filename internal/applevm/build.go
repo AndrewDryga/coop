@@ -230,8 +230,7 @@ func buildInit(ctx context.Context, rt runtime.Runtime, state, image string, out
 				return errors.New("unexpected filesystem build recipe")
 			}
 			recipe = strings.Replace(recipe, "COPY . .", "COPY cmd cmd\nCOPY internal internal\nCOPY go.mod go.sum LICENSE ./", 1)
-			recipe = strings.Replace(recipe, "&& clang-16 -O2", "&& clang-16 -DFS_LINKED -O2", 1)
-			recipe = strings.Replace(recipe, "&& gcc -O2", "&& gcc -DFS_LINKED -O2", 1)
+			recipe = strings.Replace(recipe, "&& gcc -O2", "&& gcc -DFS_VM -O2", 1)
 			body = []byte(recipe + suffix)
 		}
 		dest := filepath.Join(dir, h.Name)

@@ -113,6 +113,9 @@ static int controller_birth(FILE *out, const char *root, const char *boot) {
     fprintf(out,"{\"version\":2,\"root\":\"%s\",\"boot_id\":\"%s\",\"cgroup_inode\":%llu,\"cgroup_device\":%llu,\"pin_directory_inode\":%llu,\"pin_directory_device\":%llu,\"maps\":[",root,boot,(unsigned long long)cg.st_ino,(unsigned long long)cg.st_dev,(unsigned long long)pin.st_ino,(unsigned long long)pin.st_dev);
     struct bpf_map *map; int count=0;
     bpf_object__for_each_map(map,object) {
+        /* The guards own their read-only name table. Only named controller
+         * maps have independent pins and entries in the recovery record. */
+        if(bpf_map__is_internal(map))continue;
         uint32_t id=object_id(bpf_map__fd(map),'m');if(!id)return -1;
         fprintf(out,"%s{\"name\":\"%s\",\"id\":%u}",count++?",":"",bpf_map__name(map),id);
     }
@@ -132,7 +135,7 @@ static int invoke(int fd, uint64_t id, uint64_t token) {
 static int load_guards(const char *root) {
     struct bpf_object_open_opts options={.sz=sizeof(options),.kernel_log_buf=verifier_log,.kernel_log_size=sizeof(verifier_log)};
     object=bpf_object__open_file("/usr/local/libexec/coop-fs/filter.o",&options);
-    if(!object||validate_hooks()||bpf_object__load(object)||load_normalizer(&options))return -1;
+    if(!object||validate_hooks()||bpf_object__load(object))return -1;
     struct bpf_program *inspect=bpf_object__find_program_by_name(object,"hierarchy_root");
     uint64_t ancestors[64]={0};struct bpf_test_run_opts run={.sz=sizeof(run),.ctx_in=ancestors,.ctx_size_in=sizeof(ancestors)};
     struct stat hierarchy;
@@ -180,7 +183,10 @@ static int install_controller(const char *root,const char *boot) {
     if(controller_birth(out,root,boot)){fclose(out);return -1;}
     if(sync_output(out,"/state/birth.json.new","/state/birth.json"))return -1;
     struct bpf_map *map;
-    bpf_object__for_each_map(map,object)if(object_path(path,'m',bpf_map__name(map))||bpf_map__pin(map,path))return -1;
+    bpf_object__for_each_map(map,object) {
+        if(bpf_map__is_internal(map))continue;
+        if(object_path(path,'m',bpf_map__name(map))||bpf_map__pin(map,path))return -1;
+    }
     struct bpf_program *program;
     bpf_object__for_each_program(program,object) {
         if(object_path(path,'p',bpf_program__name(program))||bpf_program__pin(program,path))return -1;
@@ -477,7 +483,7 @@ static int abandon_pins(const char *controller) {
     }
     return pins>=0&&rmdir(pin_directory)?-1:0;
 }
-#ifdef FS_LINKED
+#ifdef FS_VM
 /* In a single-use VM the runtime prepares an empty leaf before vmexec.
  * Both owner references belong to this task. Only the LSM links need
  * pins. If this task dies the remaining guards refuse the entire leaf. */
@@ -515,7 +521,7 @@ static int vm_owner(const char *name) {
 #endif
 int main(int argc,char **argv) {
     int result=-1;
-#ifdef FS_LINKED
+#ifdef FS_VM
     if(argc==3&&!strcmp(argv[1],"vm"))result=vm_owner(argv[2]);
     else
 #endif

@@ -1,6 +1,6 @@
 /* Test-image-only observations and faults, injected into loader.c. */
 static void test_record(FILE *out, const char *kind, const char *name, int fd) {
-    uint32_t id = 0, program = 0, target = 0, function = 0;
+    uint32_t id = 0, program = 0, function = 0;
     if (!strcmp(kind, "map")) {
         struct bpf_map_info info = {0}; uint32_t size = sizeof(info);
         if (bpf_obj_get_info_by_fd(fd, &info, &size)) _exit(80);
@@ -9,35 +9,34 @@ static void test_record(FILE *out, const char *kind, const char *name, int fd) {
         struct bpf_prog_info info = {0}; uint32_t size = sizeof(info);
         if (bpf_obj_get_info_by_fd(fd, &info, &size)) _exit(81);
         id = info.id;
+        if (!strncmp(name, "guard_", 6)) {
+            struct bpf_func_info functions[128] = {0};
+            if (!info.nr_func_info || info.nr_func_info > 128 || info.func_info_rec_size != sizeof(*functions)) _exit(85);
+            info = (struct bpf_prog_info){.nr_func_info = info.nr_func_info,
+                .func_info_rec_size = sizeof(*functions), .func_info = (uintptr_t)functions};
+            size = sizeof(info);
+            if (bpf_obj_get_info_by_fd(fd, &info, &size)) { perror("guard functions"); _exit(86); }
+            int key = btf__find_by_name_kind(bpf_object__btf(object), "name_key", BTF_KIND_FUNC);
+            for (uint32_t i = 0; i < info.nr_func_info; i++)
+                if (key > 0 && functions[i].type_id == key) function = key;
+        }
     } else {
         struct bpf_link_info info = {0}; uint32_t size = sizeof(info);
         if (bpf_obj_get_info_by_fd(fd, &info, &size)) _exit(82);
         id = info.id; program = info.prog_id;
-        if (!strcmp(name, "replacement")) {
-            target = info.tracing.target_obj_id;
-            function = info.tracing.target_btf_id;
-        }
     }
-    fprintf(out, "{\"kind\":\"%s\",\"name\":\"%s\",\"id\":%u,\"program\":%u,\"target\":%u,\"function\":%u}\n",
-            kind, name, id, program, target, function);
+    fprintf(out, "{\"kind\":\"%s\",\"name\":\"%s\",\"id\":%u,\"program\":%u,\"function\":%u}\n",
+            kind, name, id, program, function);
 }
 static void test_snapshot(void) {
     FILE *out = fopen("/state/normalizer-ids.tmp", "wx");
     if (!out) _exit(83);
-    struct bpf_object *all[] = {object, normalizer};
-    for (int i = 0; i < 2; i++) {
-        if (!all[i]) continue;
-        struct bpf_program *program;
-        bpf_object__for_each_program(program, all[i])
-            test_record(out, "program", bpf_program__name(program), bpf_program__fd(program));
-        struct bpf_map *map;
-        bpf_object__for_each_map(map, all[i]) {
-            char name[128]; snprintf(name, sizeof(name), "%s/%s", i ? "extension" : "base", bpf_map__name(map));
-            test_record(out, "map", name, bpf_map__fd(map));
-        }
-    }
-    for (int i = 0; i < nnormalizer_links; i++)
-        test_record(out, "link", "replacement", bpf_link__fd(normalizer_links[i]));
+    struct bpf_program *program;
+    bpf_object__for_each_program(program, object)
+        test_record(out, "program", bpf_program__name(program), bpf_program__fd(program));
+    struct bpf_map *map;
+    bpf_object__for_each_map(map, object)
+        test_record(out, "map", bpf_map__name(map), bpf_map__fd(map));
     for (int i = 0; i < nattached; i++)
         test_record(out, "link", "guard", bpf_link__fd(attached[i]));
     int function = btf__find_by_name_kind(bpf_object__btf(object), "name_key", BTF_KIND_FUNC);
@@ -47,23 +46,6 @@ static void test_snapshot(void) {
 static int test_fault(const char *name) {
     const char *fault = getenv("COOP_TEST_NORMALIZER");
     return fault && !strcmp(fault, name);
-}
-static void test_signal(void) {
-    if (test_fault("controller-death")) _exit(47);
-    struct bpf_program *program = bpf_object__find_program_by_name(object, "guard_file_open");
-    struct bpf_prog_info info = {0}; uint32_t size = sizeof(info);
-    if (!program || bpf_obj_get_info_by_fd(bpf_program__fd(program), &info, &size)) _exit(85);
-    for (int i = 0; i < nnormalizer_links; i++) {
-        struct bpf_link_info link = {0}; size = sizeof(link);
-        if (bpf_obj_get_info_by_fd(bpf_link__fd(normalizer_links[i]), &link, &size)) _exit(86);
-        if (link.tracing.target_obj_id != info.id) continue;
-        if (bpf_link__destroy(normalizer_links[i])) _exit(87);
-        normalizer_links[i] = NULL;
-        FILE *out = fopen("/state/replacement-detached", "wx");
-        if (!out || fclose(out)) _exit(88);
-        return;
-    }
-    _exit(89);
 }
 static int test_control(int argc, char **argv) {
     if (!strcmp(argv[1], "test-signal")) {

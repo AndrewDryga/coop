@@ -19,8 +19,8 @@ import (
 )
 
 type filesystemKernelIdentity struct {
-	Kind, Name                    string
-	ID, Program, Target, Function uint32
+	Kind, Name            string
+	ID, Program, Function uint32
 }
 
 func normalizerFilesystemImage(t *testing.T, docker *runtime.Docker) string {
@@ -40,23 +40,20 @@ func normalizerFilesystemImage(t *testing.T, docker *runtime.Docker) string {
 		switch name {
 		case "internal/fsfilter/assets/loader.c":
 			changed++
-			replace("static int load_normalizer(", string(fixture)+"\nstatic int load_normalizer(")
-			replace("normalizer_links[nnormalizer_links++] = link;", `normalizer_links[nnormalizer_links++] = link;
-        if (nnormalizer_links == 13 && test_fault("partial")) {
-            test_snapshot(); errno = ECANCELED; return -1;
-        }`)
+			replace("#include \"shared.h\"", string(fixture)+"\n#include \"shared.h\"")
 		case "internal/fsfilter/assets/shared.h":
 			changed++
 			replace("int main(int argc,char **argv) {", `int main(int argc,char **argv) {
     if(argc>1&&(!strcmp(argv[1],"test-gone")||!strcmp(argv[1],"test-signal")))return test_control(argc,argv);`)
-			replace("if(!object||validate_hooks()||bpf_object__load(object)||load_normalizer(&options))return -1;", `if(!object||validate_hooks()||bpf_object__load(object))return -1;
-    if(test_fault("load-exit")){test_snapshot();_exit(42);}
-    if(load_normalizer(&options))return -1;`)
+			replace("if(!object||validate_hooks()||bpf_object__load(object))return -1;", `if(!object||validate_hooks()||bpf_object__load(object))return -1;
+    if(test_fault("load-exit")){test_snapshot();_exit(42);}`)
+			replace("        nattached++;", `        nattached++;
+        if(nattached==13&&test_fault("partial")){test_snapshot();_exit(43);}`)
 			replace(`    puts("]}");if(fflush(stdout))return -1;`, `    puts("]}");if(fflush(stdout))return -1;
     test_snapshot();
     sigset_t signals;sigemptyset(&signals);sigaddset(&signals,SIGUSR2);
     if(sigprocmask(SIG_BLOCK,&signals,NULL))return -1;
-    for(;;){int signal;if(sigwait(&signals,&signal))return -1;test_signal();}`)
+    int signal;if(sigwait(&signals,&signal))return -1;_exit(47);`)
 
 		}
 		return data
@@ -188,7 +185,7 @@ func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
 	}
 	defer docker.Close()
 	image := normalizerFilesystemImage(t, docker)
-	for _, fault := range []string{"normal", "detach", "partial", "load-exit", "controller-death"} {
+	for _, fault := range []string{"normal", "partial", "load-exit", "controller-death"} {
 		t.Run(fault, func(t *testing.T) {
 			c, ids := filesystemNormalizerController(t, docker, image, fault)
 			filesystemNormalizerIdentities(t, ids, fault)
@@ -196,46 +193,43 @@ func TestFilesystemNormalizerLifetimeRuntime(t *testing.T) {
 				if c.record.Ready != nil {
 					t.Fatal("partial controller reached READY")
 				}
-				if _, err := os.Stat(filepath.Join(c.dir, "birth.json")); !os.IsNotExist(err) {
-					t.Fatal("partial replacement published birth", err)
+				_, err := os.Stat(filepath.Join(c.dir, "birth.json"))
+				if (fault == "load-exit" && !os.IsNotExist(err)) || (fault == "partial" && err != nil) {
+					t.Fatal("unexpected controller birth record", err)
 				}
 			} else {
 				root := filesystemNormalizerRoot(t)
 				a := filesystemNormalizerAdmission(t, docker, c, []string{root}, []fsfilter.Policy{filesystemNormalizerPolicy("alpha")})
+				// Force a new inode so only the normalized name, not the
+				// original inode pin, can protect this spelling on either OS.
+				if err := os.Remove(filepath.Join(root, "e\u0301clair")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "Éclair"), []byte("new"), 0644); err != nil {
+					t.Fatal(err)
+				}
 				ref := filesystemNormalizerConsumer(t, a, []string{root})
-				filesystemNormalizerExec(t, a, ref, "assert open('/root1/beta').read()=='fixture'\ndeny('/root1/alpha',open)")
-				if fault == "detach" || fault == "controller-death" {
+				filesystemNormalizerExec(t, a, ref, "assert open('/root1/beta').read()=='fixture'\ndeny('/root1/alpha',open)\ndeny('/root1/Éclair',open)")
+				if fault == "controller-death" {
 					if _, err := docker.ExecRead(t.Context(), c.record.Container, 4096, "/usr/local/libexec/coop-fs-kernel", "test-signal"); err != nil {
 						t.Fatal(err)
 					}
-					if fault == "detach" {
-						fixtureFilesystemMarker(t, docker, c.record.Container, c.dir, "replacement-detached")
-						filesystemNormalizerExec(t, a, ref, "assert os.stat('/root1/beta').st_size==7\ndeny('/root1/beta',open)\ndeny('/root1/alpha',open)")
-					} else {
-						deadline := time.Now().Add(time.Minute)
-						for {
-							value, present, err := docker.InspectContainer(t.Context(), c.record.Container)
-							if err != nil || !present {
-								t.Fatal(err)
-							}
-							if !value.State.Running {
-								break
-							}
-							if time.Now().After(deadline) {
-								t.Fatal("controller did not exit")
-							}
-							time.Sleep(10 * time.Millisecond)
-						}
-						if err := deniedAfterOwnerDeath(t.Context(), docker, ref, filesystemNormalizerPrelude+"for p in ['/root1/alpha','/root1/beta']:\n for op in [open,os.stat]: deny(p,op)"); err != nil {
+					deadline := time.Now().Add(time.Minute)
+					for {
+						value, present, err := docker.InspectContainer(t.Context(), c.record.Container)
+						if err != nil || !present {
 							t.Fatal(err)
 						}
-						var transient []filesystemKernelIdentity
-						for _, id := range ids {
-							if id.Name == "replacement" || id.Name == "normalize_name" {
-								transient = append(transient, id)
-							}
+						if !value.State.Running {
+							break
 						}
-						filesystemNormalizerGone(t, docker, image, transient)
+						if time.Now().After(deadline) {
+							t.Fatal("controller did not exit")
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+					if err := deniedAfterOwnerDeath(t.Context(), docker, ref, filesystemNormalizerPrelude+"for p in ['/root1/alpha','/root1/beta']:\n for op in [open,os.stat]: deny(p,op)"); err != nil {
+						t.Fatal(err)
 					}
 				}
 				inner := filesystemInnerIdentities(a)
@@ -300,7 +294,7 @@ func filesystemNormalizerRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"alpha", "beta"} {
+	for _, name := range []string{"alpha", "beta", "e\u0301clair"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -309,7 +303,7 @@ func filesystemNormalizerRoot(t *testing.T) string {
 }
 
 func filesystemNormalizerPolicy(secret string) fsfilter.Policy {
-	return fsfilter.Policy{Profile: fsfilter.Profile{Fold: true, Normalize: true}, Entries: []fsfilter.Entry{{Path: secret, Flags: fsfilter.Secret}}}
+	return fsfilter.Policy{Profile: fsfilter.Profile{Fold: true, Normalize: true}, Entries: []fsfilter.Entry{{Path: secret, Flags: fsfilter.Secret}, {Path: "e\u0301clair", Flags: fsfilter.Secret}}}
 }
 
 const filesystemNormalizerPrelude = "import errno,os\ndef deny(p,op):\n try: op(p)\n except OSError as e: assert e.errno==errno.EACCES,(p,e)\n else: raise AssertionError('allowed '+p)\n"
@@ -323,9 +317,8 @@ func filesystemNormalizerExec(t *testing.T, a *filesystemAdmission, ref runtime.
 
 func filesystemNormalizerIdentities(t *testing.T, ids []filesystemKernelIdentity, fault string) {
 	t.Helper()
-	maps, guards := map[string]uint32{}, map[uint32]bool{}
-	var extension, function uint32
-	replacements, baseLinks := 0, 0
+	maps, guards := map[string]uint32{}, map[uint32]uint32{}
+	var function uint32
 	for _, id := range ids {
 		switch id.Kind {
 		case "function":
@@ -334,38 +327,40 @@ func filesystemNormalizerIdentities(t *testing.T, ids []filesystemKernelIdentity
 			maps[id.Name] = id.ID
 		case "program":
 			if strings.HasPrefix(id.Name, "guard_") {
-				guards[id.ID] = false
-			} else if id.Name == "normalize_name" {
-				extension = id.ID
+				guards[id.ID] = id.Function
 			}
 		}
 	}
-	for _, name := range []string{"work", "runes"} {
-		if fault != "load-exit" && (maps["base/"+name] == 0 || maps["base/"+name] != maps["extension/"+name]) {
-			t.Fatalf("extension did not reuse %s: %v", name, maps)
-		}
+	if maps["work"] == 0 || maps["runes"] == 0 || function == 0 {
+		t.Fatalf("missing normalizer state: function=%d maps=%v", function, maps)
 	}
-	for _, id := range ids {
-		if id.Name == "replacement" {
-			seen, exists := guards[id.Target]
-			if extension == 0 || id.Program != extension || !exists || seen || id.Function != function {
-				t.Fatalf("wrong replacement target: %+v", id)
-			}
-			guards[id.Target] = true
-			replacements++
-		} else if id.Name == "guard" {
-			baseLinks++
+	for id, fn := range guards {
+		if fn != function {
+			t.Fatalf("guard %d has no linked filename check", id)
 		}
 	}
 	hooks := len(fsfilter.HookNames())
-	wantReplacements, wantBase := hooks, hooks
-	if fault == "partial" {
-		wantReplacements, wantBase = 13, 0
+	if len(guards) != hooks {
+		t.Fatalf("loaded %d guards, want %d", len(guards), hooks)
 	}
-	if fault == "load-exit" {
-		wantReplacements, wantBase = 0, 0
+	links := 0
+	for _, id := range ids {
+		if id.Kind == "link" {
+			if id.Name != "guard" || guards[id.Program] != function {
+				t.Fatalf("unexpected or duplicate guard attachment: %+v", id)
+			}
+			delete(guards, id.Program)
+			links++
+		}
 	}
-	if len(guards) != hooks || replacements != wantReplacements || baseLinks != wantBase {
-		t.Fatalf("unexpected attachment shape: guards=%d replacements=%d base=%d", len(guards), replacements, baseLinks)
+	want := hooks
+	switch fault {
+	case "partial":
+		want = 13
+	case "load-exit":
+		want = 0
+	}
+	if links != want {
+		t.Fatalf("attached %d guards, want %d", links, want)
 	}
 }

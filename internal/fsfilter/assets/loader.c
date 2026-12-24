@@ -38,9 +38,7 @@ struct object_key { uint64_t ino; uint32_t dev, reserved; };
 struct label { uint32_t flags, root; };
 struct rune_mapping { uint32_t decomposition[4], fold[4], ndecomposition, nfold, ccc; };
 struct settings { uint32_t normalize, fold, ignored; };
-static struct bpf_object *object, *normalizer;
-static struct bpf_link *normalizer_links[32];
-static int nnormalizer_links;
+static struct bpf_object *object;
 static int objects, devices, *pins, npins, nattached, group = -1;
 static struct bpf_link *attached[32];
 static char link_paths[32][PATH_MAX], pin_directory[PATH_MAX];
@@ -67,7 +65,7 @@ static const struct hook_shape hooks[] = {
     {"inode_file_getattr", 2, 0, "dentry"}, {"unix_stream_connect", 3, 1, "sock"},
     {"unix_may_send", 2, 1, "socket"},
 };
-_Static_assert(sizeof(hooks)/sizeof(hooks[0]) <= 32, "attached, link_paths and normalizer_links hold 32 guards");
+_Static_assert(sizeof(hooks)/sizeof(hooks[0]) <= 32, "attached and link_paths hold 32 guards");
 static const struct btf_type *base_type(struct btf *btf, uint32_t id) {
     const struct btf_type *type;
     for (int i = 0; i < 32; i++) {
@@ -120,36 +118,6 @@ static int map_fd(const char *name) {
     struct bpf_map *map = bpf_object__find_map_by_name(object, name);
     if (!map) { errno = EINVAL; return -1; }
     return bpf_map__fd(map);
-}
-static int load_normalizer(const struct bpf_object_open_opts *options) {
-#ifdef FS_LINKED
-    return 0;
-#endif
-    struct bpf_program *first = bpf_object__find_program_by_name(object, "guard_file_open");
-    if (!first) { errno = EINVAL; return -1; }
-    normalizer = bpf_object__open_file("/usr/local/libexec/coop-fs/normalize.o", options);
-    if (!normalizer) return -1;
-    struct bpf_map *map;
-    bpf_object__for_each_map(map, normalizer) {
-        /* Its read-only data, the secret-name table, is the normalizer's own. */
-        if (bpf_map__is_internal(map)) continue;
-        int fd = map_fd(bpf_map__name(map));
-        if (fd < 0 || bpf_map__reuse_fd(map, fd)) return -1;
-    }
-    struct bpf_program *replacement = bpf_object__find_program_by_name(normalizer, "normalize_name");
-    if (!replacement) { errno = EINVAL; return -1; }
-    if (bpf_program__set_attach_target(replacement, bpf_program__fd(first), "name_key") || bpf_object__load(normalizer)) return -1;
-    struct bpf_program *program;
-    bpf_object__for_each_program(program, object) {
-        if (strncmp(bpf_program__name(program), "guard_", 6)) continue;
-        if (nnormalizer_links >= 32) { errno = E2BIG; return -1; }
-        struct bpf_link *link = bpf_program__attach_freplace(replacement, bpf_program__fd(program), "name_key");
-        if (!link) return -1;
-        /* Unpinned and exclusively owned here: closing restores the denying
-         * stub. Durable custody still belongs to the ordinary base LSM links. */
-        normalizer_links[nnormalizer_links++] = link;
-    }
-    return 0;
 }
 static int seed(int fd, uint32_t flags, uint32_t root) {
     struct stat st;
