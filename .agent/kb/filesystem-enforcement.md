@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/docker_gate_live_test.go, internal/box/private_folders_live_test.go, internal/box/isolated_cache_live_test.go, internal/box/serviceimages.go, internal/box/serviceapproval.go, internal/box/serviceshadow.go, internal/box/filtered_services.go, internal/box/services.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
+sources: [internal/box/build-module-git.sh, internal/box/docker_gate_live_test.go, internal/box/private_folders_live_test.go, internal/box/isolated_cache_live_test.go, internal/box/serviceimages.go, internal/box/serviceapproval.go, internal/box/serviceshadow.go, internal/box/filtered_services.go, internal/box/services.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
 updated: 2026-12-24
 ---
 
@@ -485,21 +485,27 @@ Facts that are easy to get wrong:
   paths have no such check. Git itself lists each file (`listGitConfigBytes`: a copy in
   the temp folder, `config --file F --no-includes`, no repository, no user or system config), so
   no parser of ours decides what a key is.
-- **Git is started only for a file that holds one of three words** (`gitSettingsWords`:
-  `include`, `attributesfile`, `excludesfile`, any case). Git spells a key's name out in the
-  file, so a file without them names nothing: an ordinary repository starts no Git for this.
+- **Before starting Git**, `mayNameGitInputs` looks for an include section or one of
+  `hooksPath`, `attributesFile` and `excludesFile`, ignoring case. A path containing
+  `includes` alone doesn't consume one of the 16 parser slots for ordinary modules.
   `claudeHostFiles` keeps its answer on the census (`filesystemInventory.hostRules`), which a
   launch asks three times.
 - **Linked Git inputs.** `linkedGitInputs` checks [Git’s hook names](https://git-scm.com/docs/githooks)
   and selected `info` files inside ordinary folders. It follows initialized module groups
   and worktrees, including their `config.worktree` links. Both inventory and review use the
   same sorted, bounded folder lookup. `fsfilter.MaxPaths` is independent of the 512 proposal
-  limit. A linked `commondir` is a private pointer. A linked module `config` still needs a
-  writable private Git directory. [Git 2.47.3](https://github.com/git/git/blob/v2.47.3/builtin/submodule--helper.c#L2362-L2391)
-  rewrites `core.worktree` even during an already initialized module’s no-fetch update.
-  A read-only target breaks that operation. Follow includes in `config.worktree` for each
-  discovered store, preserving the origin through the graph. Keep the main project first
-  within the read limit. Do not classify another worktree's hooks with the parent index.
+  limit. A linked `commondir` is a private pointer. Both `config.worktree` and module
+  `config` can link to settings files. Track their include graphs with distinct origins
+  so losing just one consumer invalidates a review. Scan ordinary module settings last
+  with a separate 16 MiB read limit. Keep hooks in other worktrees out of the parent index.
+- [Git 2.47.3](https://github.com/git/git/blob/v2.47.3/builtin/submodule--helper.c#L2362-L2391)
+  rewrites `core.worktree` during an initialized module's no-fetch update. The managed
+  image builds a helper from the matching Debian source. The Git launcher selects it
+  only for the matching distro Git's `submodule--helper update` in this project and
+  its modules. A single unchanged value skips the write. Preserve real Git errors,
+  including checkout conflicts. Recursive updates pass `GIT_DIR=.git` and rely on
+  the common directory returned by Git's probe. This launcher is a compatibility aid.
+  Filesystem rules still enforce the write restrictions for every program.
 - **Where a relative path starts.** `core.attributesFile` and `core.excludesFile` from the
   checkout's top folder; an include from the folder of the file that names it, by that file's
   name and not where a link leads (`../.gitconfig` in `.git/config` is `.gitconfig`). `~/x` is
@@ -1272,6 +1278,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Cover linked common settings and preserve recursive updates in initialized modules.
 
 - 2026-12-24 — Protect pending operations in outside worktrees and recheck registrations
   on service reuse. Leave reflog maintenance available to the main checkout.

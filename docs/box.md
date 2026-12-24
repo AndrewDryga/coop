@@ -274,9 +274,16 @@ Not restored:
 - A project whose `.git` is a file gets no private copy.
 
 With kernel protection, co:op follows includes from `config.worktree` in existing linked
-worktrees and submodules. Relative includes start beside the Git filename, even when that
-file is a link. co:op checks the main project first, up to 16 settings files in all and
-four levels of includes. It lists files it could not check when the box starts.
+worktrees and submodules, and from each initialized submodule's `config`. Relative includes
+start beside the Git filename, even when that file is a link. co:op checks the main project
+first, up to 16 settings files and four levels of includes. It scans up to 16 MiB of extra
+module settings. Ordinary modules that name no other files leave the include budget intact.
+Startup lists the settings co:op could not check.
+
+In co:op's images, `git submodule update` can advance an initialized module and its nested
+modules without rewriting an already correct `core.worktree`. A real settings change still
+needs a host update. A custom Git installation may try to rewrite that setting even when
+it hasn't changed. In that case, run the update on the host.
 
 The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box's next start.

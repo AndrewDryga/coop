@@ -1001,6 +1001,7 @@ func TestLinkedStoreFiles(t *testing.T) {
 			}
 		}
 	}
+	link(module+"/config", "settings/common")
 	link(module+"/config.worktree", "links/current")
 	link("links/current", "settings/module")
 	link(linked+"/config.worktree", "settings/worktree")
@@ -1012,6 +1013,7 @@ func TestLinkedStoreFiles(t *testing.T) {
 	link(".git/hooks/pre-commit", "tools/pre-commit")
 	link(".git/hooks/commit-msg.sample", "src/app.go")
 	putHostFile(t, repo, "src/app.go", "package app\n", 0644)
+	putHostFile(t, repo, "settings/common", "[core]\n", 0644)
 	putHostFile(t, repo, "settings/module", "[core]\n", 0644)
 	putHostFile(t, repo, "settings/worktree", "[core]\n", 0644)
 	putHostFile(t, repo, "tools/hooks/post-checkout", "exit 0\n", 0755)
@@ -1019,11 +1021,11 @@ func TestLinkedStoreFiles(t *testing.T) {
 	putHostFile(t, repo, "tools/info/attributes", "", 0644)
 	putHostFile(t, repo, "links/common", "../..\n", 0644)
 	paths, unread := gitNamedIn(t, repo)
-	if len(unread) != 0 || len(paths) != 6 {
+	if len(unread) != 0 || len(paths) != 7 {
 		t.Errorf("linked Git inputs = %q, unread %q", paths, unread)
 	}
 	s, flags, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
-	for _, name := range []string{"links/current", "links/common", "tools/pre-commit", "settings/module", "settings/worktree"} {
+	for _, name := range []string{"links/current", "links/common", "tools/pre-commit", "settings/common", "settings/module", "settings/worktree"} {
 		if flags[name]&fsfilter.ReadOnly == 0 {
 			t.Errorf("missing file protection: %s", name)
 		}
@@ -1277,5 +1279,57 @@ func TestLinkedStoreIncludesKeepTheirOrigin(t *testing.T) {
 	}
 	if got := hostFileBody(t, filepath.Join(repo, "shared/nested")); !strings.Contains(got, "old") {
 		t.Error("changed settings after their origin changed")
+	}
+}
+
+func TestInitializedModuleCommonIncludes(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n")
+	store := func(dir, settings string) {
+		for _, name := range []string{"objects", "refs"} {
+			if err := os.MkdirAll(filepath.Join(repo, dir, name), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putHostFile(t, repo, dir+"/config", settings, 0644)
+	}
+	for i := range 24 {
+		store(fmt.Sprintf(".git/modules/ordinary%d", i), "[core]\n\tworktree = ../../../includes/lib\n[remote \"origin\"]\n\turl = ../includes/src\n")
+	}
+	const module = ".git/modules/team/lib"
+	store(module, "[includeIf \"onbranch:later\"]\n\tpath = ../../../../settings/source\n")
+	putHostFile(t, repo, module+"/config.worktree", "[include]\n\tpath = ../../../../settings/source\n", 0644)
+	putHostFile(t, repo, "settings/source", "[include]\n\tpath = nested\n", 0644)
+	putHostFile(t, repo, "settings/nested", "[project]\n\ttitle = host\n", 0644)
+	const sibling = ".git/worktrees/second/modules/peer"
+	store(sibling, "[include]\n\tpath = ../../../../../settings/peer\n")
+	putHostFile(t, repo, ".git/modules/missing/config", "[include]\n\tpath = ../../../settings/unrelated\n", 0644)
+	if _, notes := gitNamedIn(t, repo); len(notes) > 0 {
+		t.Fatalf("ordinary modules displaced settings: %v", notes)
+	}
+	found := currentGitPaths(repo)
+	uses := gitUses(found, fsfilter.Profile{}, "settings/nested")
+	if len(uses) != 2 {
+		t.Fatalf("expected common and worktree settings to count separately: %+v", uses)
+	}
+	_, flags, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if flags["settings/nested"]&fsfilter.ReadOnly == 0 || reserved["settings/peer"] != fsfilter.ReadOnly || reserved["settings/unrelated"] != 0 {
+		t.Fatal("incorrect include rules for initialized modules")
+	}
+	draft := gitProposals(t, repo)
+	putHostFile(t, draft.Source(), "settings/nested", "[project]\n\ttitle = review\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Applicable()) != 1 {
+		t.Fatalf("review = %v", review.Changes)
+	}
+	putHostFile(t, repo, module+"/config", "[core]\n\tbare = false\n", 0644)
+	if _, err := review.Publish(t.Context()); err == nil {
+		t.Fatal("worktree settings concealed the removal of a common include")
+	}
+	large := "#" + strings.Repeat("x", maxHostFileBytes-2) + "\n"
+	for i := range maxGitIncludeFiles + 1 {
+		store(fmt.Sprintf(".git/modules/large%d", i), large)
+	}
+	if _, notes := gitNamedIn(t, repo); len(notes) != 1 || !strings.Contains(notes[0], "module settings are too large") {
+		t.Fatalf("unbounded module configs or ordinary modules consumed the includes budget: %v", notes)
 	}
 }

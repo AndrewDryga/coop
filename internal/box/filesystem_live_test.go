@@ -3153,14 +3153,31 @@ func TestFilesystemLinkedModuleSettingsRuntime(t *testing.T) {
 	putHostFile(t, source, "lib.go", "package lib\n", 0644)
 	child("add", "lib.go")
 	child("commit", "-qm", "library")
+	leaf, nested := gitrepo.New(t)
+	putHostFile(t, leaf, "version", "first\n", 0644)
+	nested("add", "version")
+	nested("commit", "-qm", "first")
+	child("-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, "nested")
+	child("commit", "-qm", "with nested")
 	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "group/lib")
+	git("-C", "group/lib", "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "nested")
 	git("commit", "-qm", "with module")
+	putHostFile(t, repo, "group/lib/lib.go", "package lib\n// second\n", 0644)
+	putHostFile(t, repo, "group/lib/nested/version", "second\n", 0644)
+	git("-C", "group/lib/nested", "commit", "-qam", "second")
+	git("-C", "group/lib", "commit", "-qam", "second")
+	git("-C", "group/lib/nested", "checkout", "-q", "--detach", "HEAD^")
+	git("add", "group/lib")
+	git("commit", "-qm", "advance gitlink")
+	git("-C", "group/lib", "checkout", "-q", "--detach", "HEAD^")
 	const name = "settings/module"
 	file := filepath.Join(repo, name)
 	link := filepath.Join(repo, ".git/modules/group/lib/config.worktree")
 	if err := os.Mkdir(filepath.Dir(file), 0755); err != nil {
 		t.Fatal(err)
 	}
+	git("-C", "group/lib", "config", "include.path", "../../../../settings/common")
+	putHostFile(t, repo, "settings/common", "[project]\n\tfromCommon = included\n", 0644)
 	git("-C", "group/lib", "config", "extensions.worktreeConfig", "true")
 	putHostFile(t, repo, name, "[project]\n\tlabel = original\n[include]\n\tpath = ../../../../settings/extra\n", 0644)
 	putHostFile(t, repo, "settings/extra", "[include]\n\tpath = nested\n", 0644)
@@ -3170,9 +3187,33 @@ func TestFilesystemLinkedModuleSettingsRuntime(t *testing.T) {
 	}
 	before := readFile(t, file)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	common := filepath.Join(repo, ".git/modules/group/lib/config")
+	original := readFile(t, common)
+	if err := os.Rename(common, filepath.Join(repo, "settings/lib-config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../../settings/lib-config", common); err != nil {
+		t.Fatal(err)
+	}
 	git("-C", "group/lib", "config", "--get", "project.fromInclude", "^host$")
 	const script = `test "$(git -C group/lib config --get project.label)" = original
 test "$(git -C group/lib config --get project.fromInclude)" = host
+test "$(git -C group/lib config --get project.fromCommon)" = included
+printf 'local save\n' >group/lib/lib.go
+if git submodule update --init --no-fetch group/lib; then exit 6; fi
+test "$(cat group/lib/lib.go)" = "local save"
+git -C group/lib restore -- lib.go
+git submodule update --recursive --init --no-fetch group/lib
+test "$(git -C group/lib/nested rev-parse HEAD)" = "$(git -C group/lib rev-parse HEAD:nested)"
+test "$(cat group/lib/nested/version)" = second
+test "$(git -C group/lib rev-parse HEAD)" = "$(git rev-parse HEAD:group/lib)"
+grep -Fx '// second' group/lib/lib.go
+test -z "$(git -C group/lib status --porcelain)"
+test "$(git -C group/lib config --get project.fromCommon)" = included
+if (echo '# test' >>settings/common) 2>/dev/null; then exit 5; fi
+cmp settings/common /coop/host-files/settings/common
+if (echo '# test' >>settings/lib-config) 2>/dev/null; then exit 7; fi
+cmp settings/lib-config /coop/host-files/settings/lib-config
 if (echo '# test' >>settings/nested) 2>/dev/null; then exit 4; fi
 cmp settings/nested /coop/host-files/settings/nested
 git -C group/lib status --porcelain
@@ -3199,6 +3240,15 @@ printf '\n[project]\n\tlabel = reviewed\n' >>/coop/host-files/settings/module`
 		t.Fatalf("linked module approval: %+v, %v", result, err)
 	}
 	git("-C", "group/lib", "config", "--get", "project.label", "^reviewed$")
+	output.Reset()
+	spec.Cmd = []string{"sh", "-ec", `git submodule update --init --no-fetch group/lib
+git -C group/lib submodule update --init --no-fetch nested
+test "$(git -C group/lib config --get project.label)" = reviewed
+test "$(git -C group/lib rev-parse HEAD)" = "$(git rev-parse HEAD:group/lib)"
+git -C group/lib diff --cached --name-only | grep -Fx lib.go`}
+	if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); err != nil || code != 0 || readFile(t, common) != original {
+		t.Fatalf("repeated update: %d %v\n%s", code, err, output.String())
+	}
 }
 
 func TestFilesystemIgnoredHiddenRuntime(t *testing.T) {

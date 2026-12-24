@@ -1029,6 +1029,7 @@ coop_git_common_of() {
 # given, or the nearest .git above the folder it starts from. It leaves where empty when only Git
 # can say.
 coop_git_where() {
+	common=
 	where=
 	root=
 	[ -z "${GIT_CEILING_DIRECTORIES:-}" ] || return 0
@@ -1251,15 +1252,55 @@ coop_git_paths() {
 	done
 }
 
+# A nested module has its own common directory. Let its submodule
+# commands use the launcher without inheriting the parent's settings.
+coop_git_module() {
+	[ -n "$common" ] || return 1
+	module=$(CDPATH='' cd "$common" 2>/dev/null && pwd -P) || return 1
+	project=$(CDPATH='' cd "$COOP_GIT_PROJECT" 2>/dev/null && pwd -P) || return 1
+	case $module in
+	"$project"/modules/* | "$project"/worktrees/*/modules/*) return 0 ;;
+	esac
+	return 1
+}
+
+# Use the managed helper only for the distro Git it was built with.
+# It skips a redundant core.worktree write, never the update itself.
+coop_git_managed() {
+	helper=/usr/local/libexec/coop-module-git
+	[ -x "$helper/git" ] || return 1
+	[ "$real" -ef /usr/bin/git ] || [ "$real" -ef /usr/lib/git-core/git ] || return 1
+	/usr/bin/sha256sum --status -c "$helper/package.sha256"
+}
+
+coop_git_update_helper() {
+	[ "${1:-}" != -C ] || shift 2
+	[ "${1:-}" = submodule--helper ] && [ "${2:-}" = update ] || return 0
+	real=$helper/git
+}
+
 coop_git_scan "$@" || exec "$real" "$@"
 coop_git_where
 if [ -z "$where" ]; then
 	found=$(coop_git_probe "$@") || found=
 	case $found in
-	/*) [ "$found" -ef "$COOP_GIT_PROJECT" ] && where=project ;;
+	/*)
+		common=$found
+		[ "$found" -ef "$COOP_GIT_PROJECT" ] && where=project
+		;;
 	esac
 fi
-[ "$where" = project ] || exec "$real" "$@"
+if [ "$where" != project ]; then
+	case $command in
+	submodule | submodule--helper)
+		if coop_git_module && coop_git_managed; then
+			coop_git_exec
+			coop_git_update_helper "$@"
+		fi
+		;;
+	esac
+	exec "$real" "$@"
+fi
 
 coop_git_alias
 case $command in
@@ -1276,6 +1317,9 @@ esac
 GIT_COMMON_DIR=$COOP_GIT_COMMON
 export GIT_COMMON_DIR
 coop_git_exec
+if [ "$command" = submodule--helper ] && coop_git_managed; then
+	coop_git_update_helper "$@"
+fi
 
 # Git reaches these folders of the project through links in the private folder, and neither Git
 # LFS nor "git worktree add" can create a folder through a link, so they are made in the project

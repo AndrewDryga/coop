@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,9 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
+
+//go:embed build-module-git.sh
+var moduleGitBuild []byte
 
 // lockedClientRepository holds the qualified client sets, one tag per definition.
 const lockedClientRepository = "coop-clients"
@@ -167,6 +171,7 @@ func lockedClientParts(closure agents.ClientClosure) baseImageParts {
 	}
 	closure.Files["global.npmrc"] = []byte{}
 	closure.Files["supervisor/main.go"] = supervisorSource
+	closure.Files["build-module-git.sh"] = moduleGitBuild
 	return baseImageParts{
 		files:       "COPY package.json package-lock.json global.npmrc /opt/coop/clients/",
 		install:     installed.String(),

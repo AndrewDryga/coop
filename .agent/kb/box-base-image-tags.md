@@ -2,8 +2,8 @@
 name: box-base-image-tags
 description: co:op's shared base is tagged by its box definition so two co:op versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
-sources: [internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
-updated: 2026-12-18
+sources: [internal/box/build-module-git.sh, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
+updated: 2026-12-24
 ---
 
 `COOP_BASE_IMAGE` defaults to the bare repository `coop-box`, which `box.ResolveBaseImage` (run
@@ -22,7 +22,9 @@ stands as written; `IsManagedBase` tells the two apart.
 What moves the tag: `baseDefHash` hashes every rendered file for amd64 and arm64, so any pin the
 shared template renders moves it — the client lock, Grok's digest, the verified npm distribution,
 asdf's version/source commit/checksum, or the shared pinned Go builder (`image.go`). Both
-architectures compile the same verified asdf source; the supervisor source is embedded directly. The filtered client image renders the same template, so a template edit also gives
+architectures compile the same verified asdf source; the supervisor and the module helper build script are embedded directly.
+The helper compiles in a separate stage from the same distro layer. The final stage verifies
+the installed Git binaries against the ones in the builder. The filtered client image renders the same template, so a template edit also gives
 `coop-clients` a new definition, and `verifyNetworkCandidate` stops accepting the old network setup
 record: the next filtered launch sets the host up again, or, where a launch may not
 (`ExistingQualification`), asks for `coop net setup`. A filtered project image is keyed on the client
@@ -145,6 +147,8 @@ checkout: its `<project>-filtered:<16 hex>` tags, or its `coop-<folder>:latest` 
 checkout that is still there builds under the same folder name. A container created from it keeps it.
 
 ## Changelog
+
+- 2026-12-24 — Include the module helper script in both managed image definitions.
 - 2026-12-14 — project images carry their checkout, and the daily pass removes a gone checkout's
   (task 2026-12-14-remove-docker-volumes-images-and-per-run-service).
 - 2026-12-14 — the filesystem helper family, the open-mode rebuild's replaced image and the daily

@@ -109,12 +109,7 @@ COPY supervisor/main.go /src/main.go
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /coop-supervise /src/main.go
 RUN %s
 
-FROM ${NODE_IMAGE}
-COPY --from=helpers /coop-supervise /usr/local/libexec/coop-supervise
-COPY --from=helpers /asdf /usr/local/bin/asdf
-
-%s
-
+FROM ${NODE_IMAGE} AS distro
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential autoconf m4 libncurses-dev libssl-dev unzip locales curl git git-lfs ca-certificates \
@@ -126,7 +121,18 @@ RUN apt-get update \
  && command -v flock >/dev/null \
  && ln -s "$(command -v fdfind)" /usr/local/bin/fd \
  && ln -s "$(command -v pip3)" /usr/local/bin/pip \
- && %s \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+FROM distro AS module-helper
+COPY build-module-git.sh /src-build.sh
+RUN sh /src-build.sh
+
+FROM distro
+COPY --from=helpers /coop-supervise /usr/local/libexec/coop-supervise
+COPY --from=helpers /asdf /usr/local/bin/asdf
+COPY --from=module-helper /out/ /usr/local/libexec/coop-module-git/
+%s
+RUN %s \
  && %s \
  && apt-get clean && rm -rf /var/lib/apt/lists/* \
  && git config --system --add safe.directory '*' \
@@ -134,7 +140,9 @@ RUN apt-get update \
  && mkdir -p /home/node/.asdf /home/node/.cache && chown node:node /home/node/.asdf /home/node/.cache \
  && %s
 
-RUN %s
+RUN %s \
+ && /usr/local/libexec/coop-module-git/git version \
+ && sha256sum -c /usr/local/libexec/coop-module-git/package.sha256
 
 # Entrypoint: shared process supervision.
 COPY <<'ENTRY' /usr/local/bin/coop-entry

@@ -64,15 +64,18 @@ type gitTargets struct {
 
 // gitSettingsWords are the names of the settings read here. Git spells a setting's name out in
 // the file, so a file with none of these words names nothing, and Git is not started for it.
-var gitSettingsWords = [][]byte{[]byte("include"), []byte("hookspath"), []byte("attributesfile"), []byte("excludesfile")}
+var gitSettingsWords = [][]byte{[]byte("hookspath"), []byte("attributesfile"), []byte("excludesfile")}
 
-// gitSettingsNamed lists the settings in data when it may hold one of gitSettingsWords.
-func gitSettingsNamed(data []byte) (gitConfigValues, error) {
+func mayNameGitInputs(data []byte) bool {
 	lower := bytes.ToLower(data)
-	if !slices.ContainsFunc(gitSettingsWords, func(word []byte) bool { return bytes.Contains(lower, word) }) {
-		return nil, nil
+	// Include and includeIf are sections. A remote URL or a
+	// core.worktree such as ../includes/lib is common in modules.
+	for section := range bytes.SplitSeq(lower, []byte("[")) {
+		if bytes.HasPrefix(bytes.TrimSpace(section), []byte("include")) {
+			return true
+		}
 	}
-	return listGitConfigBytes("", data)
+	return slices.ContainsFunc(gitSettingsWords, func(word []byte) bool { return bytes.Contains(lower, word) })
 }
 
 // gitPathInside is the project path a setting's value names, read from the folder base as Git
@@ -116,15 +119,22 @@ func gitInputNames(kind string) []string {
 	return []string{"attributes", "exclude", "sparse-checkout", "grafts"}
 }
 
-func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) []string {
-	var settings []string
+type gitSettingsInput struct {
+	origin     string
+	path       string
+	depth      int
+	moduleRoot bool
+}
+
+func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) []gitSettingsInput {
+	var settings, common []gitSettingsInput
 	worktree := func(dir, origin string) {
 		if rel, ok := t.child(dir, "config.worktree"); ok {
 			if t.mode(rel)&os.ModeSymlink != 0 {
 				record(rel, hostsurface.GitSettingsFile, origin)
 			}
 			if origin != "" {
-				settings = append(settings, rel)
+				settings = append(settings, gitSettingsInput{origin: origin, path: rel})
 			}
 		}
 	}
@@ -154,8 +164,6 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 			}
 		}
 	}
-	// A submodule update rewrites core.worktree in its config even
-	// when unchanged. That file needs a private writable store.
 	link(git, "config", hostsurface.GitSettingsFile, "")
 	stores := []string{git}
 	left := fsfilter.MaxPaths
@@ -165,6 +173,14 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 		origin := ""
 		if dir != git {
 			origin = dir
+			// Count the module's common settings separately from
+			// config.worktree, even when they share an include.
+			if cfg, ok := t.child(dir, "config"); ok {
+				if t.mode(cfg)&os.ModeSymlink != 0 {
+					record(cfg, hostsurface.GitSettingsFile, cfg)
+				}
+				common = append(common, gitSettingsInput{origin: cfg, path: cfg, moduleRoot: true})
+			}
 		}
 		worktree(dir, origin)
 		folder(dir, "hooks", hostsurface.GitHooksFolder, hostsurface.GitHookFile, origin)
@@ -197,7 +213,7 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 	if left < 0 {
 		unread("could not list all linked worktree and submodule settings")
 	}
-	return settings
+	return append(settings, common...)
 }
 
 // Bound discovery separately from the number of editable proposals. An
@@ -236,15 +252,13 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		}
 	}
 	stores := t.linkedGitInputs(git, add, unread)
-	type settingsFile struct {
-		origin string
-		path   string
-		depth  int
-	}
+	// Ordinary modules have a config even when they name no host files.
+	// Bound the additional reads independently of the include graph.
+	moduleBytes := maxGitIncludeFiles * maxHostFileBytes
 	// config.worktree counts once extensions.worktreeConfig is set, and Git then follows its
 	// includes too. It is read whether or not the extension is set: the file is the box's to
 	// neither make nor change, so reading it costs nothing and misses nothing.
-	queue := []settingsFile{{path: git + "/config"}, {path: git + "/config.worktree"}}
+	queue := []gitSettingsInput{{path: git + "/config"}, {path: git + "/config.worktree"}}
 	// A file is read once for each name it is reached by: a relative include in it starts from
 	// the folder of that name, so two names give two sets of targets.
 	read := map[[3]string]bool{}
@@ -252,7 +266,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		// Finish the main repository's include graph first. Extra
 		// worktrees cannot displace any settings it already protects.
 		if len(queue) == 0 {
-			queue = append(queue, settingsFile{origin: path.Dir(stores[0]), path: stores[0]})
+			queue = append(queue, stores[0])
 			stores = stores[1:]
 		}
 		next := queue[0]
@@ -273,12 +287,24 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			continue
 		case read[use]:
 			continue
-		case len(read) >= maxGitIncludeFiles:
+		}
+		data, err := readSmallFile(t.root, at.final)
+		interesting := mayNameGitInputs(data)
+		if next.moduleRoot {
+			moduleBytes -= len(data)
+			if moduleBytes < 0 {
+				unread("the module settings are too large; " + shown + " and the rest were not checked")
+				return out
+			}
+			if err == nil && !interesting {
+				continue
+			}
+		}
+		if len(read) >= maxGitIncludeFiles {
 			unread("more than 16 settings files are included; " + shown + " and the rest were not read")
 			return out
 		}
 		read[use] = true
-		data, err := readSmallFile(t.root, at.final)
 		if err != nil {
 			unread(shown + " could not be read")
 			continue
@@ -286,7 +312,10 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		if next.path == git+"/config" && len(at.links) > 0 {
 			out.linkedConfig = data
 		}
-		values, err := gitSettingsNamed(data)
+		if !interesting {
+			continue
+		}
+		values, err := listGitConfigBytes("", data)
 		if err != nil {
 			unread(shown + " is not a settings file Git can list")
 			continue
@@ -348,7 +377,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 					unread(path.Clean(rel) + " is included more than 4 files deep and was not read")
 					continue
 				}
-				queue = append(queue, settingsFile{origin: next.origin, path: rel, depth: next.depth + 1})
+				queue = append(queue, gitSettingsInput{origin: next.origin, path: rel, depth: next.depth + 1})
 			}
 		}
 	}

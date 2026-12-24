@@ -508,6 +508,37 @@ func TestImagesBuildAsdfFromVerifiedSource(t *testing.T) {
 	}
 }
 
+func TestImagesVerifyModuleHelperAgainstInstalledGit(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		platform := agents.ClientPlatform{OS: "linux", Architecture: arch, Libc: "glibc"}
+		base, err := baseImageDefinition(platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, locked, err := lockedImageDefinition(platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, files := range map[string]map[string][]byte{"base": base, "filtered": locked.Files} {
+			if len(moduleGitBuild) == 0 || !bytes.Equal(files["build-module-git.sh"], moduleGitBuild) {
+				t.Fatalf("%s/%s missing module build input", name, arch)
+			}
+			df := string(files["Dockerfile"])
+			for _, want := range []string{
+				"FROM distro AS module-helper", "COPY build-module-git.sh /src-build.sh", "RUN sh /src-build.sh",
+				"FROM distro\n", "COPY --from=module-helper /out/ /usr/local/libexec/coop-module-git/",
+				"/usr/local/libexec/coop-module-git/git version", "sha256sum -c /usr/local/libexec/coop-module-git/package.sha256",
+			} {
+				_, after, ok := strings.Cut(df, want)
+				if !ok {
+					t.Fatalf("%s/%s missing ordered build step %q", name, arch, want)
+				}
+				df = after
+			}
+		}
+	}
+}
+
 func TestAsdfBuildRefusesTamperedSource(t *testing.T) {
 	if _, err := exec.LookPath("sha256sum"); err != nil {
 		t.Skip("sha256sum not available")
