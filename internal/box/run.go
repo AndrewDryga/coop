@@ -2162,7 +2162,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return -1, err
 				}
 				if filtered != nil {
-					filtered.authoritySpec.editableHomes = spec.editableHomes
+					filtered.useEditableHomes(cfg, spec)
 				}
 				store := path.Join(cfg.HomeInBox, agents.HomeDir(name), conversationStore)
 				instructionMounts = append(instructionMounts, extraMount{decoyDir, path.Join(store, "cache")})
@@ -2211,7 +2211,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return -1, err
 				}
 				if filtered != nil {
-					filtered.authoritySpec.editableHomes = spec.editableHomes
+					filtered.useEditableHomes(cfg, spec)
 				}
 				pendingPersonal[dir] = true
 				_, nativeMCP := client.(agents.NativeMCPFiler)

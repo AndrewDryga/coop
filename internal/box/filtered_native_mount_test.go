@@ -3,6 +3,7 @@ package box
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,5 +139,42 @@ func TestFilteredNativeBindCanonicalizationPreservesCSVAndWritableState(t *testi
 		if err != nil || options[0] != "--mount" || len(plan) != 1 || plan["/native"].Source != canonical || plan["/native"].RW == readonly {
 			t.Fatal("canonical bind descriptor disagrees with final topology", err)
 		}
+	}
+}
+
+// A launch gives an agent a private copy of its home and mounts only the history folders of the
+// real one. The run listed its writable folders before that copy existed, and refused every start.
+func TestFilteredEditableHomeMountsItsHistory(t *testing.T) {
+	f, _ := filteredFixture(t)
+	boxHome, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := filepath.Join(f.runfiles, "settings-claude")
+	if err := os.Mkdir(draft, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(boxHome, "agents", "claude", "acp-homes", "repo", "home")
+	if err := os.MkdirAll(filepath.Join(home, "projects", "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := (&config.Config{BoxHome: boxHome, ConfigDir: filepath.Join(boxHome, "agents"), HomeInBox: "/home/node"}).WithNativeHomes(map[string]string{"claude": home})
+	spec := RunSpec{Repo: f.record.Project, Agent: "claude", Homes: true}
+	f.unsafeRoots = filteredWritableRoots(cfg, spec)
+	f.authorityConfig, f.authoritySpec = cfg, spec
+	spec.editableHomes = map[string]editableHome{"claude": {dir: draft, history: []string{"projects"}}}
+	f.useEditableHomes(cfg, spec)
+	if slices.Contains(f.unsafeRoots, home) || slices.Contains(f.unsafeRoots, draft) {
+		t.Fatalf("writable roots %v", f.unsafeRoots)
+	}
+	options := []string{"--mount", networkMount("bind", draft, "/home/node/.claude", false),
+		"--mount", networkMount("bind", filepath.Join(home, "projects"), "/home/node/.claude/projects", false)}
+	if err := f.validateMounts(slices.Clone(options), nil, []string{draft}); err != nil {
+		t.Fatal("private home refused", err)
+	}
+	// A folder inside the history the box can write is still refused.
+	nested := append(slices.Clone(options), "--mount", networkMount("bind", filepath.Join(home, "projects", "child"), "/nested", true))
+	if err := f.validateMounts(nested, nil, []string{draft}); err == nil || !strings.Contains(err.Error(), "whose parent the agent can write") {
+		t.Fatalf("nested history bind: %v", err)
 	}
 }

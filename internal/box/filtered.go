@@ -550,6 +550,23 @@ func (f *filteredExecution) selectImage(ctx context.Context, rt runtime.Runtime,
 	return nil
 }
 
+// useEditableHomes takes in the private home a launch prepared for an agent. The box mounts that
+// copy and only the history folders of the agent's own home, so the home itself stops counting as
+// a folder the box can write: left in the list, it refuses those history folders as nested in it.
+// The copy is one of this run's generated files, whose mounts validateMounts pins by identity
+// inside the run's own records, so it is no root of its own.
+func (f *filteredExecution) useEditableHomes(cfg *config.Config, spec RunSpec) {
+	f.authoritySpec.editableHomes = spec.editableHomes
+	f.unsafeRoots = slices.DeleteFunc(filteredWritableRoots(cfg, spec), func(root string) bool {
+		for _, home := range spec.editableHomes {
+			if root == home.dir {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func filteredWritableRoots(cfg *config.Config, spec RunSpec) []string {
 	roots := []string{spec.Repo, projectPolicyRepo(spec)}
 	if configRoots := ConfigExposureRoots(cfg); len(configRoots) > 1 {
