@@ -63,7 +63,6 @@ impl Tone {
 pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
     let (glyph, color) = tone.look();
     let detail: SharedString = detail.into();
-    let title: SharedString = title.into();
     // A failure says its cause in plain words. What a program printed stays one press away.
     let (detail, raw) = match tone {
         Tone::Fail => {
@@ -72,6 +71,15 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
         }
         _ => (detail, None),
     };
+    notice_of((glyph, color), title.into(), detail, raw)
+}
+
+/// `notice` over a longer text the caller has: "Copy details" copies `raw`.
+pub fn notice_over(tone: Tone, title: String, detail: String, raw: String) -> Div {
+    notice_of(tone.look(), title.into(), detail.into(), Some(raw))
+}
+
+fn notice_of((glyph, color): (Glyph, Hsla), title: SharedString, detail: SharedString, raw: Option<String>) -> Div {
     let copy = raw.map(|raw| {
         let mut hash = DefaultHasher::new();
         (title.as_ref(), raw.as_str()).hash(&mut hash);
@@ -79,7 +87,7 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
         let copied = COPIED.with(|c| c.get().is_some_and(|(k, at)| k == key && at.elapsed() < COPIED_FOR));
         div().flex().child(
             crate::controls::quiet_link(("notice-details", key), if copied { "Copied" } else { "Copy details" }, ButtonSize::SMALL)
-                .tipped("Copies what the failed program printed, to paste into a report or to an agent.")
+                .tipped("Copies the full message, to paste into a report or to an agent.")
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::model::copied(&crate::model::without_codes(&raw))));
                     COPIED.with(|c| c.set(Some((key, std::time::Instant::now()))));
@@ -143,6 +151,8 @@ const KNOWN_ERRORS: &[(&str, &str)] = &[
     ("Format error decoding", "The picture file is damaged and cannot be shown."),
     ("Could not resolve host", "The address could not be reached. Check the network connection."),
     ("Permission denied (publickey)", "The remote refused this Mac’s SSH key."),
+    ("Docker attachment ended", "Docker did not start the box."),
+    ("Cannot connect to the Docker daemon", "Docker is not running."),
     ("index.lock", "Another Git command is running in this folder. Try again when it ends."),
 ];
 
@@ -1050,15 +1060,26 @@ pub fn stat_tile(glyph: impl Into<Option<Drawn>>, label: &str, value: String, ca
 
 /// The same tile around a figure the caller draws, such as one still loading.
 pub fn stat_tile_of(glyph: impl Into<Option<Drawn>>, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
+    stat_tile_marked(glyph, label, None, value, caption, chart)
+}
+
+/// The same tile with a mark at the end of its label row, such as what waits for the person.
+pub fn stat_tile_marked(glyph: impl Into<Option<Drawn>>, label: &str, mark: Option<Div>, value: Div, caption: String, chart: impl IntoElement) -> Div {
     panel()
         .flex_1()
         .min_w_0()
         .p(px(theme::SPACE_16))
         .flex()
         .flex_col()
-        .child(div().flex().items_center().gap(px(theme::SPACE_6)).children(glyph.into().map(|g| icon(g, theme::ICON_SM, theme::muted()))).child(
-            div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
-        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_6))
+                .children(glyph.into().map(|g| icon(g, theme::ICON_SM, theme::muted())))
+                .child(div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()))
+                .children(mark.map(|m| div().flex_1().flex().justify_end().child(m))),
+        )
         .child(
             div()
                 .mt(px(theme::SPACE_6))

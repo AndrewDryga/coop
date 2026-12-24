@@ -4,6 +4,9 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: approving an agent’s personal settings is one plain question.** Each file is a row that says what kinds of settings it holds, with a button that opens it. A new empty file is no longer asked about, in the app or in `coop approve`.
+- **Desktop: a box that could not start is one short message.** It says why in a sentence, with Try again and Copy details. Other editors still get co:op’s full message.
+- **Desktop: box settings are only about the box.** The process limit shows its default of 4096, and network access is set only on the Network page.
 - **Desktop: Loadout, one page for what agents are given.** It replaces Secrets and adds MCP servers, skills and SSH servers. Each tile shows a count, its use over 24 hours or 7 days, and what was refused; a press opens its table. Add, change and delete servers there, see an MCP server’s tools when you open it, and choose which projects get each one.
 - **Desktop: an agent can ask for an MCP server.** Its message shows a card with the server’s name, address and reason, and a field for a token. Only you can add it. The agent’s box then starts again with the server, and the agent is told.
 - **Desktop: the Network chart marks MCP requests and SSH sign-ins.** Secrets, MCP servers and SSH servers each have their own colour. Point at a mark to see which server or secret it was.

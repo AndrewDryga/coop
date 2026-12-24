@@ -628,7 +628,7 @@ env={ KEY="unshown-value" }
 	var out bytes.Buffer
 	writeHostFilesReview(&out, ui.Palette{}, r, 110)
 	for _, s := range []string{out.String(), string(b)} {
-		if strings.Contains(s, "unshown-") || !strings.Contains(s, "MCP servers added") || !strings.Contains(s, "Notification command added") || !strings.Contains(s, "SHA-256") {
+		if strings.Contains(s, "unshown-") || !strings.Contains(s, "MCP servers added") || !strings.Contains(s, "Notification command added") || !strings.Contains(s, "config.toml") || !strings.Contains(s, home) {
 			t.Fatalf("unsafe or insufficient settings preview: %s", s)
 		}
 	}

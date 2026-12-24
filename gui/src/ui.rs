@@ -8318,6 +8318,42 @@ impl Shell {
         cx.notify();
     }
 
+    /// Starts a conversation's box again now, instead of after coop's own wait: the session ends,
+    /// and once it has, the message it held goes again. One that did reach the agent is not sent
+    /// again by this.
+    pub fn retry_box(&mut self, thread: &Arc<crate::acp::Thread>, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated: the box starts again.", cx);
+        }
+        let thread = thread.clone();
+        thread.close();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            // coop gets five seconds to end the session before the app stops it.
+            for _ in 0..40 {
+                cx.background_executor().timer(Duration::from_millis(250)).await;
+                if thread.busy() || !matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_)) {
+                    continue;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    let to = this.talks().into_iter().find(|(_, t)| Arc::ptr_eq(t, &thread)).map(|(to, _)| to);
+                    this.take_returned(cx);
+                    match to {
+                        Some(to) if this.queues.waits(&to) && !thread.delivery_uncertain() => this.resume_queue(to, cx),
+                        _ => {
+                            thread.restart();
+                            thread.prepare();
+                        }
+                    }
+                    cx.notify();
+                });
+                return;
+            }
+            let _ = this.update(cx, |this, cx| this.warn("The box could not be started again. Try once more.", cx));
+        })
+        .detach();
+    }
+
     /// Takes back the message that waits for its conversation's box to start: into the message
     /// box to change it, or away. The box goes on starting.
     pub fn take_back(&mut self, to: crate::queue::To, edit: bool, window: &mut Window, cx: &mut Context<Self>) {

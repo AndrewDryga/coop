@@ -54,6 +54,8 @@ type approveHostFileJSON struct {
 	// Diff is the whole change, row by row: kind is context, remove, add, gap or note, and text
 	// the line escaped for display, with its tabs kept. A delete has no rows.
 	Diff []box.HostFileDiffRow `json:"diff,omitempty"`
+	// Location is the folder or file on this computer that holds a personal setting's full text.
+	Location string `json:"location,omitempty"`
 	// Names are the project files the proposed settings run that running boxes can still write,
 	// and Unread the commands in them that co:op could not read to the end.
 	Names  []string `json:"names,omitempty"`
@@ -86,6 +88,9 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
 			BaseMode: hostFileMode(c.BaseSHA256, c.BaseMode), Mode: hostFileMode(c.CandidateSHA256, c.Mode),
 			Refused: ui.SafeInline(c.Refused), Conflict: ui.SafeInline(c.Conflict), Applied: c.Applied}
+		if utf8.ValidString(c.Location) {
+			entry.Location = c.Location
+		}
 		// Every string a program draws is escaped here, so no client shows a line that reads
 		// differently from the bytes a yes writes.
 		for _, row := range c.Diff {
@@ -189,6 +194,7 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 			row("sha256", c.BaseSHA256[:12]+" -> removed")
 		}
 		row("mode", hostFileMode(c.CandidateSHA256, c.Mode))
+		row("read it", ui.SafeInline(c.Location))
 		for _, name := range c.Names {
 			chosen("names", ui.SafeInline(name)+"  writable in running boxes")
 		}

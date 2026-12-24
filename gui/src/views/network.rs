@@ -1583,10 +1583,9 @@ fn review_part(part: &crate::approve::Part) -> Div {
 
 /// One file a box proposes to change on this computer: its path, what happens to it, then what
 /// runs it, who proposes it and every changed line.
-fn host_file_change(change: &crate::approve::FileChange, folder: bool) -> Div {
+fn host_file_change(change: &crate::approve::FileChange) -> Div {
     let (plus, minus) = (change.rows.iter().filter(|r| r.mark == '+').count(), change.rows.iter().filter(|r| r.mark == '-').count());
     let what = match change.operation.as_str() {
-        "create" if folder => "new folder",
         "create" => "new file",
         "modify" => "changed",
         "delete" => "removed",
@@ -1612,6 +1611,66 @@ fn host_file_change(change: &crate::approve::FileChange, folder: bool) -> Div {
         )
 }
 
+/// Personal settings files or a plugin folder as one short list: a row says the name, whether it
+/// is new, what kinds of settings it holds, and opens the whole text here. Values are never listed.
+fn personal_list(files: &crate::approve::HostFiles, folder: bool, cx: &mut Context<Shell>) -> Div {
+    panel().mt(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().children(files.changes.iter().enumerate().map(|(i, change)| {
+        let name = change.path.rsplit('/').next().unwrap_or_default().to_string();
+        let what = match change.operation.as_str() {
+            "create" => "new",
+            "delete" => "removed",
+            "mode" => "permissions",
+            _ => "changed",
+        };
+        let (warns, says): (Vec<_>, Vec<_>) = change.rows.iter().partition(|r| r.mark == '!');
+        let says = says.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" · ");
+        let (path, label, does) = match folder {
+            true => (change.location.clone(), "Show in Finder", "Shows the folder in Finder. Read its files before you keep them."),
+            false => (change.location.clone(), "Read", "Opens the whole file here. It may hold keys or tokens."),
+        };
+        div()
+            .px(px(theme::SPACE_12))
+            .py(px(theme::SPACE_8))
+            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_12))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id(("personal-file", i))
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_8))
+                            .child(crate::pieces::mono(name).font_weight(FontWeight::MEDIUM).text_color(theme::text()))
+                            .child(div().flex_none().type_sm().text_color(theme::muted()).child(what))
+                            .tipped(change.path.clone()),
+                    )
+                    .when(!says.is_empty(), |d| d.child(div().type_sm().text_color(theme::muted()).child(says)))
+                    .children(warns.iter().map(|r| div().type_sm().text_color(theme::danger()).child(r.text.clone()))),
+            )
+            .when(!change.location.is_empty(), |d| {
+                d.child(ButtonSize::REGULAR.button(("personal-read", i), label, false).flex_none().tipped(does).on_click(cx.listener(move |this, _, _, cx| {
+                    match folder {
+                        true => this.reveal(&path, cx),
+                        false => this.read_private(&path, cx),
+                    }
+                })))
+            })
+    }))
+}
+
+/// "codex account work" as the heading and its line name them: the agent and the account.
+fn personal_origin(origin: &str) -> (String, String) {
+    let (agent, account) = origin.split_once(" account ").unwrap_or((origin, ""));
+    let mut letters = agent.chars();
+    let agent = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_else(|| "agent".into());
+    (agent, account.to_string())
+}
+
 /// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
 /// a review of its own under the access review, with its own two buttons. They answer with the
 /// files' own digest, so approving access applies no file and applying files approves no access.
@@ -1624,25 +1683,26 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             }
         })
     }
+    let listed = matches!(files.personal_kind.as_str(), "settings" | "plugins");
+    let (heading, detail) = if listed {
+        let (agent, account) = files.changes.first().map(|c| personal_origin(&c.origin)).unwrap_or_default();
+        let whose = if matches!(account.as_str(), "" | "default") { "A session".to_string() } else { format!("A session with the account {account}") };
+        let (what, can) = match files.personal_kind.as_str() {
+            "settings" => ("settings", "Settings can start commands and MCP servers."),
+            _ => ("plugins", "Plugins can add commands, tools and hooks."),
+        };
+        let heading = if files.changes.is_empty() { format!("Personal {what}") } else { format!("Keep these {agent} {what}?") };
+        (SharedString::from(heading), SharedString::from(format!("{whose} changed them. If you keep them, future sessions in this project use them. {can}")))
+    } else {
     let (heading, detail) = if files.personal_kind == "skills" {
         (
             "Personal skills for future sessions",
             "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.",
         )
-    } else if files.personal_kind == "settings" {
-        (
-            "Personal settings for future sessions",
-            "Check the file on this computer before applying. It can start commands and MCP servers. The original stays in place.",
-        )
     } else if files.personal_kind == "rules" {
         (
             "Personal rules for future sessions",
             "These rules can change which instructions an agent follows or which commands it can run without asking.",
-        )
-    } else if files.personal_kind == "plugins" {
-        (
-            "Personal plugins for future sessions",
-            "Claude can load commands, tools and hooks from plugins. Check the whole folder before applying.",
         )
     } else if files.personal_kind == "hooks" {
         (
@@ -1659,17 +1719,20 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
     } else {
         (crate::approve::HOST_FILES_TITLE, "A box proposes these changes. Nothing changes in the project until you apply them.")
     };
+    (heading.into(), detail.into())
+    };
     let folder = files.personal_kind == "plugins";
+    let (no, keep) = if listed { ("Don’t keep", "Keep") } else { ("Decline files", "Apply files") };
     let apply = match files.applicable {
-        1 if folder => "Apply folder".to_string(),
+        _ if listed => keep.to_string(),
         1 => "Apply 1 file".to_string(),
         n => format!("Apply {n} files"),
     };
     let buttons = (!files.changes.is_empty()).then(|| {
         let decline = match files.busy {
-            Some(true) => ButtonSize::LARGE.idle("host-files-no", "Decline files", "co:op is applying the files"),
+            Some(true) => ButtonSize::LARGE.idle("host-files-no", no, "co:op is applying the files"),
             Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
-            None => ButtonSize::LARGE.button("host-files-no", "Decline files", false)
+            None => ButtonSize::LARGE.button("host-files-no", no, false)
                 .tipped("Applies none of these changes and does not ask about them again. The proposal itself is kept.")
                 .on_click(press(false, cx)),
         };
@@ -1686,7 +1749,7 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
                 })),
             Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Applying…"),
             Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
-            None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", "Apply files", "co:op cannot apply any of these changes. Each one says why"),
+            None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", keep, "co:op cannot apply any of these changes. Each one says why"),
             None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
                 .tipped(if !files.personal_kind.is_empty() {
                     "Saves the files shown here for future sessions. Network access stays as it is."
@@ -1738,7 +1801,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             )
         })
         .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
-        .children(files.changes.iter().map(|change| host_file_change(change, folder)))
+        .map(|d| match listed {
+            true if files.changes.is_empty() => d,
+            true => d.child(personal_list(files, folder, cx)),
+            false => d.children(files.changes.iter().map(host_file_change)),
+        })
         .children(result)
         .children(buttons)
 }

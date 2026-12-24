@@ -102,8 +102,8 @@ fn from(w: &World, skill: &Skill) -> String {
     }
 }
 
-/// Where the skills come from, for the tile.
-pub fn sources(w: &World, only: Option<&ProjectLoadout>) -> Div {
+/// Where the skills come from, in the tile's one line.
+pub fn sources(w: &World, only: Option<&ProjectLoadout>) -> String {
     let mut places: Vec<(String, u64)> = Vec::new();
     for skill in here(w, only) {
         let place = from(w, skill);
@@ -113,13 +113,13 @@ pub fn sources(w: &World, only: Option<&ProjectLoadout>) -> Div {
         }
     }
     places.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-    const MOST: usize = 3;
-    let more = places.len().saturating_sub(MOST);
-    let rows = places.into_iter().enumerate().take(MOST).map(|(i, (place, n))| match more {
-        more if more > 0 && i + 1 == MOST => format!("{} more places", more + 1),
-        _ => format!("{n} from {}", if place == "This Mac" { "this Mac".to_string() } else { place }),
-    });
-    div().h(px(62.)).flex().flex_col().gap(px(theme::SPACE_2)).type_sm().text_color(theme::muted()).children(rows.map(|row| div().truncate().child(row)))
+    let Some((place, n)) = places.first() else { return "None yet".to_string() };
+    let most = format!("{n} from {}", if place == "This Mac" { "this Mac" } else { place });
+    match places.len() - 1 {
+        0 => most,
+        1 => format!("{most} · 1 more place"),
+        more => format!("{most} · {more} more places"),
+    }
 }
 
 fn short(commit: &str) -> String {

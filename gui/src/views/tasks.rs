@@ -6880,6 +6880,63 @@ const APPROVAL_WAITS: &str = "network access needs your approval";
 /// One short thing co:op itself said in a conversation, with no card around it.
 /// coop's notice that the agent refused a session setting, as the app's one line and the
 /// adapter's own words for the tooltip.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TroubleNext {
+    /// The box can be started again from here.
+    Retry,
+    /// The conversation's own notice says the same.
+    Told,
+    Nothing,
+}
+
+/// One problem coop reports, in the app's few words, over coop's own text.
+struct Trouble {
+    title: String,
+    says: String,
+    raw: String,
+    next: TroubleNext,
+}
+
+/// The problems a coop notice names, each written as "⚠ **Title**" and its paragraphs. None for a
+/// notice that starts with anything else.
+fn troubles_in(text: &str) -> Option<Vec<Trouble>> {
+    if !text.trim_start().starts_with("⚠ **") {
+        return None;
+    }
+    let plain = |s: &str| s.replace(['\\', '*', '`'], "").replace('\'', "’").trim().to_string();
+    Some(
+        text.trim()
+            .trim_start_matches("⚠ ")
+            .split("\n\n⚠ ")
+            .map(|raw| {
+                let (head, rest) = raw.split_once("\n\n").unwrap_or((raw, ""));
+                let head = head.replace(['*', '\\', '`'], "");
+                // Titles are coop's own, matched here; the reasons under them are any program's words.
+                let has = |part: &str| head.contains(part);
+                let (title, next) = match () {
+                    _ if has("could not start this project's box") || has("box cannot start yet") => ("The box could not start".to_string(), TroubleNext::Retry), // text: matched
+                    _ if has("box did not answer") => ("The box did not answer".to_string(), TroubleNext::Retry), // text: matched
+                    _ if has("box took too long") => ("The box took too long to start".to_string(), TroubleNext::Retry), // text: matched
+                    _ if has("Reconnect your editor") || has("could not be re-established") => ("This conversation has to start again".to_string(), TroubleNext::Retry), // text: matched
+                    _ if has("This session stopped") => ("The session stopped because no box could start".to_string(), TroubleNext::Told), // text: matched
+                    _ => (plain(&head).trim_end_matches('.').to_string(), TroubleNext::Nothing),
+                };
+                let first = rest.split("\n\n").map(str::trim).find(|p| !p.is_empty()).unwrap_or_default();
+                // What to run, and where a log is, are for other editors: here there is a button.
+                let reason = match first.starts_with("Run this ") || first.starts_with("```") || first.contains("agent log") || first.starts_with("To allow another site") { // text: matched
+                    true => String::new(),
+                    false => crate::pieces::plain_error(&plain(first)).0,
+                };
+                let says = match (reason.is_empty(), next) {
+                    (true, TroubleNext::Retry) => "co:op keeps trying. Your messages go out once it is ready.".to_string(),
+                    _ => reason,
+                };
+                Trouble { title, says, raw: format!("⚠ {raw}").replace('\\', ""), next }
+            })
+            .collect(),
+    )
+}
+
 fn setting_refused(text: &str) -> Option<(String, String)> {
     if !text.contains("could not apply an ACP target setting") { // text: coop's own title, matched
         return None;
@@ -7622,6 +7679,55 @@ pub fn said(
                         .child(icon(Glyph::Warning, theme::ICON_SM, theme::amber()))
                         .child(div().flex_1().min_w_0().child(says))
                         .tipped(detail)
+                        .into_any_element()
+                } else if let Some(mut troubles) = troubles_in(text) {
+                    // That the session stopped is said once, by the problem that stopped it.
+                    if troubles.iter().any(|t| t.next == TroubleNext::Retry) {
+                        troubles.retain(|t| t.next != TroubleNext::Told);
+                    }
+                    // coop writes these for every editor, with its commands and its reasons in full.
+                    // Here each is a title, one sentence and a button; the rest is in "Copy details".
+                    let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
+                    let last = troubles.len() - 1;
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_8))
+                        .children(troubles.into_iter().enumerate().map(|(n, t)| {
+                            // The agent's own notice under it says the session stopped, with the button.
+                            if !newest || t.next == TroubleNext::Told {
+                                return quiet_line(Glyph::Warning, t.title).into_any_element();
+                            }
+                            let mut raw = t.raw;
+                            if raw.contains("could not rebuild") { // text: coop's own title, matched
+                                raw = format!("{raw}\n\n{}", thread.log_tail(40).join("\n"));
+                            }
+                            let card = crate::pieces::notice_over(Tone::Warn, t.title, t.says, raw).items_center();
+                            match (&fix, t.next) {
+                                (Some((checkout, argv)), _) if n == last => {
+                                    let (origin, dir, argv) = (thread.spec.dir.clone(), checkout.to_string(), argv.clone());
+                                    let approve = argv.get(1).is_some_and(|a| a == "approve");
+                                    let tip = if approve { "Opens what waits for your approval.".to_string() } else { format!("Runs {} in {dir}", argv.join(" ")) };
+                                    card.child(
+                                        button(("coop-fix", ix), if approve { "Review the request" } else { "Run it" }, true)
+                                            .flex_none()
+                                            .tipped(tip)
+                                            .on_click(cx.listener(move |this, _, _, cx| this.run_coop_fix(&origin, &dir, &argv, cx))),
+                                    )
+                                }
+                                (_, TroubleNext::Retry) => {
+                                    let agent = thread.clone();
+                                    card.child(
+                                        button(("coop-retry", ix), "Try again", false)
+                                            .flex_none()
+                                            .tipped("Starts the box again now. A message that waits goes out once it is ready.")
+                                            .on_click(cx.listener(move |this, _, _, cx| this.retry_box(&agent, cx))),
+                                    )
+                                }
+                                _ => card,
+                            }
+                            .into_any_element()
+                        }))
                         .into_any_element()
                 } else if !text.contains('\n') && text.chars().count() <= 120 && thread_command(w, &thread.spec, text).is_none() {
                     // One short line coop said itself, such as what it told the agent: a quiet line.
@@ -11747,5 +11853,26 @@ mod own_box_tests {
         for id in ["aa11", "bb22", "cc33", "dd44", "", "zz"] {
             assert!(!own_agent_box(&boxes, "tally", id), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod trouble_tests {
+    use super::*;
+
+    #[test]
+    fn a_coop_problem_is_a_title_and_one_sentence() {
+        let docker = "⚠ **co:op could not start this project's box.**\n\nDocker attachment ended without a confirmed workload outcome: exit status 1\n\nco:op tries again later.";
+        let ended = "⚠ **This session stopped.**\n\nco:op could not start any box for this project. The reason is in the agent log.";
+        let both = troubles_in(&format!("{docker}\n\n{ended}")).unwrap();
+        assert_eq!(both.len(), 2);
+        assert_eq!((both[0].title.as_str(), both[0].says.as_str(), both[0].next), ("The box could not start", "Docker did not start the box.", TroubleNext::Retry));
+        assert!(both[0].raw.contains("exit status 1") && both[0].raw.contains("tries again later"));
+        assert_eq!((both[1].next, both[1].raw.starts_with("⚠ **This session")), (TroubleNext::Told, true));
+        let logged = troubles_in("⚠ **co:op could not start this project's box.**\n\nThe reason is in the agent log. co:op tries again.").unwrap();
+        assert_eq!(logged[0].says, "co:op keeps trying. Your messages go out once it is ready.");
+        let file = troubles_in("⚠ **This project's \\.agent/project.yaml has a problem.**\n\nLine 4 is not valid.\n\nRun this on your Mac:\n\n```\ncoop net\n```").unwrap();
+        assert_eq!((file[0].title.as_str(), file[0].says.as_str(), file[0].next), ("This project’s .agent/project.yaml has a problem", "Line 4 is not valid.", TroubleNext::Nothing));
+        assert!(troubles_in("**Starting this project's box.**").is_none() && troubles_in("Told the agent").is_none());
     }
 }

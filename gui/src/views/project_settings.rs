@@ -93,6 +93,19 @@ fn pair(place: &Place, was: Option<(&str, &str)>, cx: &mut Context<Shell>) -> Pa
     Pair { name, value, was }
 }
 
+/// The process limit of a box whose project sets none (COOP_PIDS in coop).
+const DEFAULT_PIDS: &str = "4096";
+
+/// The field shows the limit a box has, also when the project file leaves it to coop.
+fn pids_shown(limit: &str) -> String {
+    if limit.trim().is_empty() { DEFAULT_PIDS.to_string() } else { limit.to_string() }
+}
+
+/// coop's own limit left as it was is not written into the project file.
+fn pids_sent(typed: &str, was: &str) -> String {
+    if was.is_empty() && typed == DEFAULT_PIDS { String::new() } else { typed.to_string() }
+}
+
 /// A memory limit as the number of GB the field shows. A limit of another size keeps its own text.
 fn memory_shown(limit: &str) -> String {
     let limit = limit.trim();
@@ -174,7 +187,7 @@ impl ProjectForm {
         json!({
             "memory": memory_sent(&text(&self.memory), self.was["box"]["memory"].as_str().unwrap_or("")),
             "cpus": text(&self.cpus),
-            "pids": text(&self.pids),
+            "pids": pids_sent(&text(&self.pids), self.was["box"]["pids"].as_str().unwrap_or("")),
             "egress": self.egress,
             "env": env,
         })
@@ -221,7 +234,7 @@ impl ProjectForm {
     fn untouched(&self, field: &Entity<TextInput>, cx: &gpui::App) -> bool {
         let was = |key: &str| self.was["box"][key].as_str().unwrap_or("").to_string();
         let shown = field.read(cx).text();
-        if *field == self.memory { shown == memory_shown(&was("memory")) } else if *field == self.cpus { shown == was("cpus") } else { shown == was("pids") }
+        if *field == self.memory { shown == memory_shown(&was("memory")) } else if *field == self.cpus { shown == was("cpus") } else { shown == pids_shown(&was("pids")) }
     }
 
     pub fn panel(&self) -> bool {
@@ -405,13 +418,14 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     if form.digest.is_empty() {
         body = body.child(hint("Reading the project’s settings…"));
     } else if is_box {
-        body = box_fields(form, w, body, cx);
+        body = box_fields(form, body, cx);
     } else {
         body = body.child(div().flex().flex_col().gap(px(theme::SPACE_12)).child(hint("Every fork runs these before it merges.")).child(pair_rows(form, cx)));
     }
     let project = form.project.clone();
     let left = if is_box {
-        hint("New boxes use the new settings").into_any_element()
+        let runs = w.boxes.iter().any(|b| !b.internal && !b.is_service() && b.group == project);
+        div().when(runs, |d| d.child(hint("A running box changes when it restarts."))).into_any_element()
     } else {
         ask_button("project-form-ask", shell, &project, ButtonSize::LARGE, cx).into_any_element()
     };
@@ -449,7 +463,7 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
 /// Has an agent find the project's checks and set them up, through a task in its queue.
 pub fn ask_button(id: &'static str, shell: &Shell, project: &str, size: ButtonSize, cx: &Context<Shell>) -> Stateful<Div> {
     if shell.checks_asked.contains(project) {
-        return crate::controls::disabled(size.button(id, "Task added", false), "A task to set up the checks is in this project’s queue.");
+        return size.idle(id, "Task added", "A task to set up the checks is in this project’s queue.");
     }
     let name = project.to_string();
     size.button(id, "Have an agent set them up", false)
@@ -460,7 +474,7 @@ pub fn ask_button(id: &'static str, shell: &Shell, project: &str, size: ButtonSi
         }))
 }
 
-fn box_fields(form: &ProjectForm, w: &World, body: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful<Div> {
+fn box_fields(form: &ProjectForm, body: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful<Div> {
     let (memory, cores) = this_computer();
     let own = |key: &str| form.own.iter().any(|k| k == key);
     let number = |field: &Entity<TextInput>, unit: &'static str, whole: bool, key: &'static str, picks: &[&'static str], about: Option<String>, cx: &mut Context<Shell>| {
@@ -501,36 +515,9 @@ fn box_fields(form: &ProjectForm, w: &World, body: Stateful<Div>, cx: &mut Conte
             _ => "Most processes at once",
         })).child(row).children(under)
     };
-    // The mode a new box has now, when the project file sets none.
-    let approved = w.project(&form.project).and_then(|p| p.policy.as_ref()).map(|p| p.mode.clone()).unwrap_or_default();
-    let mode = if form.egress.is_empty() { approved.clone() } else { form.egress.clone() };
-    let modes = [("offline", "Offline"), ("filtered", "Filtered"), ("open", "Open")].map(|(key, label)| {
-        crate::controls::segment(("box-egress", key.len()), label, mode == key).on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(form) = this.project_form.as_mut().filter(|f| !f.busy) {
-                form.egress = key.to_string();
-                cx.notify();
-            }
-        }))
-    });
-    let about = match mode.as_str() {
-        _ if own("egress") => "Your own setting on this Mac replaces this one.",
-        "offline" => "Boxes reach no site.",
-        "open" if approved != "open" => "Agents reach any site. New boxes keep today’s access until you approve this.",
-        "open" => "Agents reach any site.",
-        _ => "Agents reach only the sites you approved.",
-    };
     body.child(number(&form.memory, "GB", false, "memory", &["4", "8", "16", "32", "No limit"], memory.map(|gb| format!("This Mac has {gb}\u{a0}GB.")), cx))
         .child(number(&form.cpus, "cores", false, "cpus", &["2", "4", "8", "No limit"], cores.map(|n| format!("This Mac has {n}.")), cx))
-        .child(number(&form.pids, "", true, "pids", &[], form.pids.read(cx).text().is_empty().then(|| "4096 when empty.".to_string()), cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_6))
-                .child(field_label("Network access"))
-                .child(div().flex().child(crate::controls::segmented(modes)))
-                .child(hint(about)),
-        )
+        .child(number(&form.pids, "", true, "pids", &[], None, cx))
         .child(
             div()
                 .flex()
@@ -631,7 +618,7 @@ impl Shell {
         let limits = &now["box"];
         form.memory.update(cx, |i, cx| i.set_text(&memory_shown(&text(&limits["memory"])), cx));
         form.cpus.update(cx, |i, cx| i.set_text(&text(&limits["cpus"]), cx));
-        form.pids.update(cx, |i, cx| i.set_text(&text(&limits["pids"]), cx));
+        form.pids.update(cx, |i, cx| i.set_text(&pids_shown(&text(&limits["pids"])), cx));
         form.egress = text(&limits["egress"]);
         form.was = now;
         form.error = error;
@@ -715,6 +702,44 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_process_limit_shows_coops_own_and_does_not_save_it() {
+        assert_eq!((pids_shown("").as_str(), pids_shown("9000").as_str()), ("4096", "9000"));
+        assert_eq!((pids_sent("4096", ""), pids_sent("4096", "9000"), pids_sent("100", "")), (String::new(), "4096".into(), "100".into()));
+    }
+
+    /// A button that cannot be pressed is `ButtonSize::idle`: `disabled` around a drawn button
+    /// keeps its fill under the faint text, which nobody can read.
+    #[test]
+    fn no_drawn_button_is_wrapped_as_disabled() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    let wrap = ["disabled", "("].concat();
+                    for (at, _) in source.match_indices(&wrap) {
+                        // Another function whose name ends so, such as `text_disabled()`.
+                        if source[..at].ends_with('_') {
+                            continue;
+                        }
+                        let line = source[at..].lines().next().unwrap_or_default();
+                        let first: String = source[at + wrap.len()..].trim_start().chars().take(80).collect();
+                        let first = first.split(',').next().unwrap_or_default();
+                        if first.contains(".button(") || first.starts_with("button(") {
+                            found.push(format!("{}: {line}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "{found:#?}");
+    }
 
     #[test]
     fn a_memory_limit_keeps_its_own_text_until_it_is_edited() {

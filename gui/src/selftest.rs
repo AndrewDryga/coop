@@ -2684,15 +2684,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 "host_files":{"personal_kind":kind, "digest":digest, "changes":[{
                     "path_display":path, "path":path, "operation":"create", "mode":"0600",
                     "origin": if matches!(kind, "commands" | "hooks" | "plugins") { "claude account work" } else { "codex account work" },
-                    "diff": if kind=="plugins" { serde_json::json!([
-                        {"kind":"note","text":"Review all 32 files in this folder on this computer."},
-                        {"kind":"note","text":"/Users/sam/.config/coop/agents/claude/native-homes/work/ledger/home/plugins"},
-                        {"kind":"note","text":"Manifest SHA-256 1606ccfbecafeadf2664c4981997acc8d3538309c951b0ea35db67f85c17920c"}
-                    ]) } else if kind=="hooks" { serde_json::json!([{"kind":"add","text":"git diff --check"}]) } else if kind=="settings" { serde_json::json!([
-                        {"kind":"note","text":"Review the whole file on this computer before applying. It may contain credentials."},
-                        {"kind":"note","text":"/Users/sam/.config/coop/agents/codex/native-homes/work/ledger/home/config.toml"},
-                        {"kind":"note","text":"SHA-256 1606ccfbecafeadf2664c4981997acc8d3538309c951b0ea35db67f85c17920c"}
-                    ]) } else { serde_json::json!([{"kind":"add", "text":"# Review project changes"}]) }
+                    "location": match kind { "plugins" => "/Users/sam/.config/coop/agents/claude/native-homes/work/ledger/home/plugins", "settings" => "/Users/sam/.config/coop/agents/codex/native-homes/work/ledger/home/config.toml", _ => "" },
+                    "diff": if kind=="plugins" { serde_json::json!([{"kind":"note","text":"32 files in this folder"}]) } else if kind=="hooks" { serde_json::json!([{"kind":"add","text":"git diff --check"}]) } else if kind=="settings" { serde_json::json!([{"kind":"note","text":"MCP servers added"}, {"kind":"note","text":"Notification command added"}]) } else { serde_json::json!([{"kind":"add", "text":"# Review project changes"}]) }
                 }]}
             });
             shell.approve = Some(crate::approve::Session::simulated("ledger", Some(doc)));

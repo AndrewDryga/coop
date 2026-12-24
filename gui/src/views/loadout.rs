@@ -547,44 +547,23 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             true => div().flex_none().size(px(6.)).rounded_full().bg(theme::attention()),
             false => chip(if needs == 1 { "1 needs you".to_string() } else { format!("{needs} need you") }, theme::attention()),
         });
-        let caption = div()
-            .flex()
-            .gap(px(theme::SPACE_4))
-            .type_sm()
-            .text_color(theme::muted())
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(if !known { "Reading…".to_string() } else if line.uses == 1 { format!("1 {one}") } else { format!("{} {many}", fmt_count(line.uses)) })
-            .when(line.refused > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {} refused", fmt_count(line.refused)))));
+        let caption = match kind {
+            _ if !known => "Reading…".to_string(),
+            // co:op cannot see an agent open a skill, so the tile says where they come from.
+            Kind::Skills => super::skills::sources(w, scoped(shell, w)),
+            _ => {
+                let used = if line.uses == 1 { format!("1 {one}") } else { format!("{} {many}", fmt_count(line.uses)) };
+                if line.refused > 0 { format!("{used} · {} refused", fmt_count(line.refused)) } else { used }
+            }
+        };
+        let chart = (kind != Kind::Skills).then(|| crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full());
         let mut says = if on { "Shows what waits and what was refused".to_string() } else { format!("Shows the {}", kind.title()) };
         if only.is_some() && matches!(kind, Kind::Mcp | Kind::Secrets) {
             says.push_str(". Use is counted for every project that shares them");
         }
-        let tile = panel()
-            .flex_1()
-            .min_w_0()
-            .p(px(theme::SPACE_16))
-            .flex()
-            .flex_col()
-            .when(on, |d| d.bg(theme::raised()).border_color(theme::border_selected()))
-            .child(
-                div()
-                    .h(px(20.))
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .child(icon(kind.glyph(), theme::ICON_SM, theme::muted()))
-                    .child(div().flex_1().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(if on { theme::text() } else { theme::muted() }).clipped(kind.title()))
-                    .children(pill),
-            )
-            .child(div().mt(px(theme::SPACE_6)).child(figure(if known { count.to_string() } else { "–".to_string() })))
-            .map(|d| match kind {
-                // co:op cannot see an agent open a skill, so the tile says where they come from.
-                Kind::Skills => d.child(super::skills::sources(w, scoped(shell, w)).mt(px(theme::SPACE_8))),
-                _ => d
-                    .child(div().mt(px(theme::SPACE_8)).h(px(36.)).child(crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full()))
-                    .child(div().mt(px(theme::SPACE_8)).child(caption)),
-            });
+        let value = figure(if known { count.to_string() } else { "–".to_string() });
+        let tile = crate::pieces::stat_tile_marked(kind.glyph(), kind.title(), pill, value, caption, div().size_full().children(chart))
+            .when(on, |d| d.bg(theme::raised()).border_color(theme::border_selected()));
         crate::controls::linked_tile(kind.title(), tile, &says).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
             this.loadout.tab = if this.loadout.tab == Some(kind) { None } else { Some(kind) };
             cx.notify();

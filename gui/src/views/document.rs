@@ -49,6 +49,14 @@ fn plain(text: &str) -> String {
     out
 }
 
+/// A file that is not Markdown as one code block, whose fence is longer than any in the text.
+fn as_code(path: &str, text: &str) -> String {
+    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest.max(2) + 1);
+    let kind = path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, k)| k).filter(|k| k.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("");
+    format!("{fence}{kind}\n{}\n{fence}\n", text.trim_end())
+}
+
 /// `text` as a page. `dir` is where its links lead from, or empty for none.
 pub fn page(shell: &Shell, place: usize, text: &str, dir: &str, cx: &mut Context<Shell>) -> Div {
     use std::hash::{Hash, Hasher};
@@ -74,6 +82,20 @@ impl Shell {
         }
     }
 
+    /// Opens a settings file whose values the review does not list, as plain text in a code block.
+    /// An agent wrote it, so it never opens with another program: Finder shows one that is no text.
+    pub fn read_private(&mut self, path: &str, cx: &mut Context<Self>) {
+        match read(path) {
+            Some(text) => {
+                self.document = Some(Reading { path: path.to_string(), text });
+                self.scrolls.borrow_mut().remove("document-page");
+                self.sheet = Some(Sheet::Document);
+                cx.notify();
+            }
+            None => self.reveal(path, cx),
+        }
+    }
+
     pub(crate) fn document_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let card = div().id("document-card").occlude();
         let Some(of) = &self.document else { return card };
@@ -95,7 +117,8 @@ impl Shell {
             .child(Self::close_sheet_button(cx));
         let page = match of.text.trim().is_empty() {
             true => div().type_base().text_color(theme::muted()).child("This file is empty"),
-            false => page(self, FILE, &of.text, dir, cx),
+            false if is_markdown(&of.path) => page(self, FILE, &of.text, dir, cx),
+            false => page(self, FILE, &as_code(&of.path, &of.text), "", cx),
         };
         let body = div()
             .id("document-page")
@@ -120,6 +143,13 @@ mod tests {
         assert_eq!(text, "# A\n```text\nrun 1\n```\n~~~text\nWhich?\n~~~\n```rust\nask\n```\nask me\n");
         let live = |b: &crate::markdown::Block| matches!(b, crate::markdown::Block::Ask { .. } | crate::markdown::Block::Actions(_) | crate::markdown::Block::Review(_));
         assert!(!crate::markdown::parse(&text, None).iter().any(live));
+    }
+
+    #[test]
+    fn a_settings_file_stays_one_code_block() {
+        let made = as_code("/a/config.toml", "x = 1\n````\n[link](http://a)\n");
+        assert_eq!(made, "`````toml\nx = 1\n````\n[link](http://a)\n`````\n");
+        assert_eq!(as_code("/a/.migrated", "x"), "```migrated\nx\n```\n");
     }
 
     #[test]

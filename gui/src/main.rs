@@ -975,7 +975,7 @@ const TASK_STEPS: &[&str] = &[
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
-    "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
+    "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
     "approval-mcp", "approval-skills", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
@@ -2826,6 +2826,15 @@ fn main() {
                                          "trigger":"Personal skills for Codex sessions in this project.",
                                          "origin":"Codex account work","diff":[{"kind":"add","text":"# Verify a ledger entry"},
                                              {"kind":"add","text":"Check both sides of each transfer."}]}]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
+                            }
+                            ("approval-personal", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
+                                    "host_files": {"personal_kind":"settings","digest":"demo-settings","changes":[
+                                        {"path":"home/config/config.json","path_display":"home/config/config.json","operation":"create","mode":"0600",
+                                         "origin":"antigravity account default","location":"/Users/sam/.config/coop/agents/antigravity/config.json",
+                                         "diff":[{"kind":"note","text":"Plugins"}]}]}});
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("approval-roles", project) => {

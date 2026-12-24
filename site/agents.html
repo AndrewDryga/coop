@@ -277,8 +277,9 @@ desktop app sends the conversation so far with your next message.</p>
 <p>To change your personal Codex or Grok settings, edit <code>config.toml</code> in the provider folder on
 this computer and run <code>coop approve</code> in the project. The desktop app offers the same
 review. Settings can start commands or MCP servers. Check the file at the path shown
-before applying it. The preview lists the kinds of changes and the file&#39;s SHA-256.
-It leaves out values because they can contain credentials.</p>
+before applying it. The review says what kinds of settings the file holds, such as MCP servers
+or hooks. It leaves out values because they can contain credentials; <strong>Read</strong> in the desktop
+app opens the whole file. A new empty file is not part of the review.</p>
 <p>Each session starts with the last settings you accepted, plus co:op&#39;s managed defaults
 and the project&#39;s approved MCP configuration. On upgrade, review existing custom
 settings once. Declining keeps the original on disk. Changing the file during review

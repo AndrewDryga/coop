@@ -506,6 +506,9 @@ type HostFileChange struct {
 	BaseMode, Mode              fs.FileMode
 	// Diff is the whole change. A change that cannot be shown whole is Refused.
 	Diff []HostFileDiffRow
+	// Location is where a person can read a personal settings file or plugin folder, whose values
+	// the review itself never shows.
+	Location string
 	// Names are the project files the proposed settings run that this box's launch did not
 	// protect, and Unread the commands in them that co:op could not read to the end.
 	Names, Unread []string

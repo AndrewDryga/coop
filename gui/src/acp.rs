@@ -2504,7 +2504,7 @@ fn coop_notice(v: &Value) -> bool {
 /// filtered is on the Network page, so that section is left out and the others stay.
 fn notice_shown(text: &str) -> String {
     let kept: Vec<&str> =
-        text.split("\n\n---\n\n").map(str::trim).filter(|s| !s.is_empty() && *s != "---" && !s.starts_with("**Network access is filtered.**")).collect();
+        text.split("\n\n---\n\n").map(str::trim).filter(|s| !s.is_empty() && *s != "---" && !s.starts_with("**Network access is filtered.**") && !s.starts_with("Nothing is published and no project rules apply yet.")).collect();
     kept.join("\n\n")
 }
 
@@ -2562,6 +2562,8 @@ mod tests {
         assert_eq!(notice_shown(&format!("{filtered}\n\n---\n\nThe box is being rebuilt.")), "The box is being rebuilt.");
         assert_eq!(notice_shown(&format!("The box needs Docker.\n\n---\n\n{filtered}")), "The box needs Docker.");
         assert_eq!(notice_shown("One.\n\n---\n\nTwo."), "One.\n\nTwo.");
+        let early = format!("Nothing is published and no project rules apply yet. Once the box is running:\n\n{filtered}");
+        assert_eq!(notice_shown(&format!("⚠ **It stopped.**\n\n---\n\n{early}")), "⚠ **It stopped.**");
         let said = |id: &str| json!({"params": {"update": {"sessionUpdate": "agent_message_chunk", "messageId": id}}});
         assert!(coop_notice(&said("coop-notice-1")) && !coop_notice(&said("msg_1")));
         let failed = "⚠ **co:op could not start this project's box.**\n\nbox.secrets in .agent/project.yaml uses `GH_TOKEN`, which is not saved on this machine\n\nco:op tries again later.";

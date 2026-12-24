@@ -3,6 +3,7 @@ package box
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -642,6 +643,33 @@ func TestClaudePromptTail(t *testing.T) {
 	}{{5, "last\n"}, {4, ""}, {6, "last\n"}, {10, "past\nlast\n"}} {
 		if got := string(recentPrompts([]byte("past\nlast\n"), tc.limit)); got != tc.want {
 			t.Fatalf("limit %d: %q", tc.limit, got)
+		}
+	}
+}
+
+// A program's empty marker file asks a person nothing, and what a settings file holds is said in
+// fixed words, never with a value or a name from it.
+func TestPersonalSettingsLeaveOutEmptyAndHideValues(t *testing.T) {
+	files := map[string]personalFile{
+		"config/.migrated":   {},
+		"config/config.json": {Data: []byte(`{"plugins":{"swarm":{}}}`)},
+		"config/emptied":     {},
+	}
+	draft := personalDraft{Files: files, Base: map[string]string{"config/.migrated": "", "config/config.json": "", "config/emptied": "1"}}
+	h := personalFolder{kind: "settings"}
+	h.leaveOutEmpty(&draft, map[string]personalFile{"config/emptied": {Data: []byte("x")}})
+	if len(draft.Base) != 2 || len(draft.Files) != 2 || slices.Contains(slices.Collect(maps.Keys(draft.Files)), "config/.migrated") {
+		t.Fatalf("kept %v", draft.Base)
+	}
+	for data, want := range map[string]string{
+		`{"plugins":{"swarm":{"enabled":true}}}`:                        "Plugins",
+		`{"mcpServers":{"private-name":{"command":"private-command"}}}`: "Commands, MCP servers",
+		`{"theme":"private-value"}`:                                     "Other settings",
+		`{"private env":"x"}`:                                           "Other settings",
+		`private-text`:                                                  "Not a JSON file",
+	} {
+		if got := strings.Join(settingsHold([]byte(data)), ", "); got != want {
+			t.Errorf("%s: %q", data, got)
 		}
 	}
 }

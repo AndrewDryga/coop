@@ -132,6 +132,10 @@ pub struct FileChange {
     pub operation: String,
     /// coop refuses it or cannot apply it: shown with the reason, and no part of the answer.
     pub left_out: bool,
+    /// Whose session changed a personal file, such as "codex account work", and where its full
+    /// text is on this computer when the review does not show it.
+    pub origin: String,
+    pub location: String,
     pub rows: Vec<Row>,
 }
 
@@ -755,11 +759,15 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
             let strings = |k: &str| list(c, k).iter().filter_map(Value::as_str).map(drawn).collect::<Vec<_>>();
             let (refused, conflict) = (text(c, "refused"), text(c, "conflict"));
             let mut rows = Vec::new();
-            let trigger = text(c, "trigger");
-            if !trigger.is_empty() {
-                rows.push(row(' ', 0, trigger));
+            // Settings and plugins are a short list: their heading says what runs them and whose they are.
+            let listed = matches!(files["personal_kind"].as_str(), Some("settings" | "plugins"));
+            if !listed {
+                let trigger = text(c, "trigger");
+                if !trigger.is_empty() {
+                    rows.push(row(' ', 0, trigger));
+                }
+                rows.push(row(' ', 1, format!("from {}", text(c, "origin"))));
             }
-            rows.push(row(' ', 1, format!("from {}", text(c, "origin"))));
             if files["personal_kind"].is_string() && text(c, "operation") == "create" && text(c, "mode") == "0700" {
                 rows.push(row(' ', 1, "Executable by the owner (0700)".into()));
             }
@@ -800,7 +808,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), rows }
+            FileChange { path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }

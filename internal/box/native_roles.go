@@ -461,6 +461,7 @@ func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot
 			draft.Base[path] = versions[h.group(path)]
 		}
 	}
+	h.leaveOutEmpty(&draft, before.Files)
 	if len(draft.Base) == 0 {
 		return nil
 	}
@@ -511,6 +512,67 @@ func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot
 	})
 }
 
+// leaveOutEmpty takes new empty files out of a settings proposal: a program's own marker, such as
+// Antigravity's .migrated, starts nothing and gives a person nothing to decide.
+func (h personalFolder) leaveOutEmpty(draft *personalDraft, accepted map[string]personalFile) {
+	if !h.privateSettings() {
+		return
+	}
+	for path, file := range draft.Files {
+		if _, exists := accepted[path]; !exists && len(file.Data) == 0 {
+			delete(draft.Files, path)
+			delete(draft.Base, path)
+		}
+	}
+}
+
+// settingsHold says which kinds of settings a JSON file has, in fixed words: its values and the
+// names a program chose can hold credentials, so neither is repeated.
+func settingsHold(data []byte) []string {
+	var doc any
+	if json.Unmarshal(data, &doc) != nil {
+		return []string{"Not a JSON file"}
+	}
+	kinds := []struct{ says, keys string }{
+		{"Commands", " command commands args exec statusline apikeyhelper "},
+		{"MCP servers", " mcpservers mcp_servers servers "},
+		{"Hooks", " hooks "},
+		{"Plugins", " plugins enabledplugins "},
+		{"Environment variables", " env "},
+		{"Tool permissions", " permissions "},
+	}
+	found := make([]bool, len(kinds))
+	var walk func(any)
+	walk = func(value any) {
+		switch value := value.(type) {
+		case map[string]any:
+			for key, inner := range value {
+				for i, kind := range kinds {
+					if !strings.Contains(key, " ") && strings.Contains(kind.keys, " "+strings.ToLower(key)+" ") {
+						found[i] = true
+					}
+				}
+				walk(inner)
+			}
+		case []any:
+			for _, inner := range value {
+				walk(inner)
+			}
+		}
+	}
+	walk(doc)
+	var notes []string
+	for i, kind := range kinds {
+		if found[i] {
+			notes = append(notes, kind.says)
+		}
+	}
+	if len(notes) == 0 {
+		return []string{"Other settings"}
+	}
+	return notes
+}
+
 type personalReview struct {
 	seen  map[string]string
 	home  personalFolder
@@ -537,6 +599,10 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 			}
 			if !found || source.draft.Owner != h.owner || len(source.draft.Base) == 0 {
 				return r, ErrHostFilesChanged
+			}
+			if h.leaveOutEmpty(&source.draft, snapshot.Files); len(source.draft.Base) == 0 {
+				source = &personalReview{home: h}
+				continue
 			}
 			break
 		}
@@ -573,6 +639,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				source.draft.Base[path] = versions[group]
 			}
 		}
+		h.leaveOutEmpty(&source.draft, snapshot.Files)
 	}
 	origin := h.owner.Provider + " account " + h.owner.Account
 	if h.owner.ACP {
@@ -617,9 +684,8 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				if err != nil {
 					change.Refused = "The plugin folder changed. Save it again and review the new version."
 				} else {
-					for _, note := range []string{fmt.Sprintf("Review all %d files in this folder on this computer.", len(files)), location, "Manifest SHA-256 " + change.CandidateSHA256} {
-						change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: note})
-					}
+					change.Location = location
+					change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: fmt.Sprintf("%d files in this folder", len(files))})
 				}
 			}
 		} else if !h.privateSettings() {
@@ -655,7 +721,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 						continue
 					}
 				}
-				notes := []string{"Personal configuration file"}
+				notes := settingsHold(data.Data)
 				var err error
 				if h.kind == "preferences" {
 					notes = []string{"Personal session preferences"}
@@ -666,7 +732,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				if err != nil {
 					change.Refused = "The settings file could not be parsed. Fix the file and review it again."
 				} else {
-					notes = append(notes, "Review the whole file on this computer before applying. It may contain credentials.", location, "SHA-256 "+change.CandidateSHA256)
+					change.Location = location
 					for _, note := range notes {
 						change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: note})
 					}
