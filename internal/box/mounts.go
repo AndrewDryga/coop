@@ -30,7 +30,7 @@ const (
 	DirDecoy
 	// Decoy overlays an empty read-only file, shadowing a secret file.
 	Decoy
-	// Policy overlays a readable .coopignore or root worktree pointer as read-only.
+	// Policy overlays a readable .coopignore or root Git file as read-only.
 	Policy
 	// Private mounts a box.private folder's volume, named by Source, over a folder of the checkout
 	// (privateFolderMounts).
@@ -141,6 +141,10 @@ func rootWorktreePointer(repo, rel string) (worktreeMount, bool) {
 // a revoked share must be reflected before the workload gets the bind.
 type mountAdmission struct {
 	pointer                  worktreeMount
+	config                   gitConfigMount
+	spellings                spellingBudget
+	git                      gitLeaves
+	hookSeed                 *[sha256.Size]byte
 	root                     serviceCheckout
 	repo, workdir            string
 	views, shared, uncovered []string
@@ -185,7 +189,7 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			}
 			return nil // never shadow the repo root itself
 		}
-		if d.IsDir() && d.Name() == ".git" {
+		if d.IsDir() && (d.Name() == ".git" || strings.EqualFold(d.Name(), ".git") && foldsCase(p)) {
 			return fs.SkipDir
 		}
 		rel, err := filepath.Rel(repo, p)
@@ -229,6 +233,18 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 	})
 	if err != nil {
 		return nil, err
+	}
+	if a != nil {
+		a.git = checkoutGitLeaves(repo)
+		// Include hidden Git files in the identity inventory, even in a
+		// read-only box. Otherwise an ordinary alias can expose the bytes.
+		if a.git.config.hidden {
+			mounts = append(mounts, Mount{Kind: Decoy, Target: workdir + "/.git/config", RO: true})
+		}
+		if a.git.hooks.hidden {
+			mounts = append(mounts, Mount{Kind: DirDecoy, Target: workdir + "/.git/hooks", RO: true})
+			hiddenDirs = append(hiddenDirs, filepath.Join(repo, ".git/hooks"))
+		}
 	}
 	if remember != nil {
 		record, err := remember(mounts, shared)
@@ -277,6 +293,9 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 	var budget spellingBudget
 	var uncovered []string
 	for i, m := range mounts {
+		if a != nil && (m.Target == workdir+"/.git/config" || m.Target == workdir+"/.git/hooks") {
+			continue // expand both components below
+		}
 		if m.Kind != Decoy && m.Kind != Policy {
 			continue
 		}
@@ -286,6 +305,21 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			uncovered = append(uncovered, rel)
 		}
 		mounts[i].Spellings = spellings
+	}
+	if a != nil {
+		a.spellings = budget
+		for _, m := range mounts {
+			if m.Target != workdir+"/.git/config" && m.Target != workdir+"/.git/hooks" {
+				continue
+			}
+			targets, err := a.gitTargets(repo, path.Base(m.Target))
+			if err != nil {
+				return nil, err
+			}
+			for _, rel := range targets[1:] {
+				mounts = append(mounts, Mount{Kind: m.Kind, Target: workdir + "/" + rel, RO: true})
+			}
+		}
 	}
 	if len(uncovered) > 0 {
 		return mounts, &UncoveredSpellings{Paths: uncovered}
@@ -465,7 +499,10 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 	same := slices.EqualFunc(a.covers, covers, func(x, y Mount) bool {
 		return x.Kind == y.Kind && x.Target == y.Target && x.Source == y.Source && x.RO == y.RO && slices.Equal(x.Spellings, y.Spellings)
 	})
-	if !same || a.pointer != current.pointer || !slices.Equal(a.shared, current.shared) || !slices.Equal(a.rules, current.rules) ||
+	if a.git != current.git || !a.sameHooks() {
+		return changed
+	}
+	if !same || !a.config.current(a.repo) || a.pointer != current.pointer || !slices.Equal(a.shared, current.shared) || !slices.Equal(a.rules, current.rules) ||
 		!slices.Equal(a.uncovered, current.uncovered) || !a.samePolicies() {
 		return changed
 	}

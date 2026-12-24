@@ -1624,7 +1624,25 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				}
 			}
 		}
-		copies, failed, err := copyHookFolders(spec.Repo, artifacts.parent, folders, func(rel string) bool { return hidden[rel] })
+		// Git LFS can install hooks as a side effect of ordinary work.
+		// Keep those writes in the box, as with generated project hooks.
+		var shadowed func(string) (bool, error)
+		if fallback != nil && spec.gateCheckout == nil {
+			view := gitConfigView{workdir: workdir, mounts: mounts}
+			if fallback.git.hooks.id != (fileIdentity{}) && view.visible(spec.Repo, resolved{final: ".git/hooks"}) {
+				folders = append(folders, ".git/hooks")
+				shadowed = NewShadowDecider(spec.Repo)
+			}
+		}
+		copies, failed, err := copyHookFolders(spec.Repo, artifacts.parent, folders, func(rel string) bool {
+			if shadowed != nil && strings.HasPrefix(rel, ".git/hooks/") {
+				hide, err := shadowed(rel)
+				if err != nil || hide {
+					return true
+				}
+			}
+			return hidden[rel]
+		})
 		for _, c := range copies {
 			// Listed with the launch's other folders, which a filtered launch checks its mounts
 			// against. Removed here, before that list is cleared, because the box wrote in it.
@@ -1637,7 +1655,20 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		for _, row := range failed {
 			ui.Warning("The box starts with an empty Git hooks folder", "Could not copy "+ui.SafeInline(row), "")
 		}
-		spec.hookFolders = copies
+		for _, c := range copies {
+			if c.rel != ".git/hooks" {
+				spec.hookFolders = append(spec.hookFolders, c)
+				continue
+			}
+			fallback.hookSeed = &c.seed
+			targets, err := fallback.gitTargets(c.dir, "hooks")
+			if err != nil {
+				return -1, err
+			}
+			for _, rel := range targets {
+				spec.hookFolders = append(spec.hookFolders, hookFolderCopy{rel: rel, dir: c.dir})
+			}
+		}
 	}
 	for _, snapshot := range repoSnapshots {
 		if snapshot.root != spec.Repo || spec.RepoReadOnly {
@@ -1737,13 +1768,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if err := shares.checkMounts(spec.ExpectedShares, privateMounts, workdir); err != nil {
 		return -1, err
 	}
-	if fallback != nil && spec.OnParkedMounts != nil {
-		// Capture the mount policy now. A later Docker binding can replace cfg.
-		admitted := cfg
-		spec.OnParkedMounts(func(ctx context.Context) error {
-			return fallback.revalidate(ctx, admitted)
-		})
-	}
 	mounts = withPrivateFolders(mounts, privateMounts)
 	if mountProtected && spec.DesktopBrief {
 		brief, run, err := desktopBriefMount(spec.Repo, workdir, mounts)
@@ -1794,6 +1818,23 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				filtered.authoritySpec.gitSettingsDir = settings.dir
 			}
 		}
+		if fallback != nil {
+			extra, file, err := fallback.coverConfig(view, settings, artifacts)
+			if err != nil {
+				return -1, fmt.Errorf("protect Git config: %w", err)
+			}
+			if file != "" {
+				tmpFiles = append(tmpFiles, file)
+				mounts = append(mounts, extra...)
+			}
+		}
+	}
+	if fallback != nil && spec.OnParkedMounts != nil {
+		// Capture the mount policy now. A later Docker binding can replace cfg.
+		admitted := cfg
+		spec.OnParkedMounts(func(ctx context.Context) error {
+			return fallback.revalidate(ctx, admitted)
+		})
 	}
 	if appleGuard != nil {
 		// A private directory already shadows everything below it. Require

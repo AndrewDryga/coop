@@ -88,6 +88,7 @@ type gitSettings struct {
 	lock       *os.File
 	start      gitSettingsStart
 	view       gitConfigView
+	plain      gitConfigMount
 }
 
 // The box may start with earlier box settings overlaid on the host config.
@@ -144,30 +145,44 @@ type gitConfigView struct {
 	hooks    []hookFolderCopy
 }
 
-func (v gitConfigView) visible(repo string, at resolved) bool {
+func (v gitConfigView) covered(repo string, at resolved) bool {
+	key := hostsurface.Key
+	// A separate .GIT on a case-sensitive disk does not cover .git.
+	if v.snapshot == nil && len(at.links) == 0 && (at.final == ".git/config" || at.final == ".git/hooks") && !foldsCase(filepath.Join(repo, ".git")) {
+		key = func(name string) string { return name }
+	}
 	covered := map[string]bool{}
 	for _, m := range v.mounts {
 		if rel, ok := strings.CutPrefix(m.Target, v.workdir+"/"); ok {
-			covered[hostsurface.Key(rel)] = true
+			covered[key(rel)] = true
 		}
 	}
 	for _, folder := range v.hooks {
-		covered[hostsurface.Key(folder.rel)] = true
+		covered[key(folder.rel)] = true
 	}
-	var shadowed func(string) (bool, error)
 	if v.snapshot != nil {
 		for rel := range v.snapshot.secretPaths() {
-			covered[hostsurface.Key(rel)] = true
+			covered[key(rel)] = true
 		}
-	} else {
-		shadowed = NewShadowDecider(repo)
 	}
 	for _, name := range append(slices.Clone(at.links), at.final) {
 		for rel := name; rel != "."; rel = path.Dir(rel) {
-			if covered[hostsurface.Key(rel)] {
-				return false
+			if covered[key(rel)] {
+				return true
 			}
-			if shadowed != nil {
+		}
+	}
+	return false
+}
+
+func (v gitConfigView) visible(repo string, at resolved) bool {
+	if v.covered(repo, at) {
+		return false
+	}
+	if v.snapshot == nil {
+		shadowed := NewShadowDecider(repo)
+		for _, name := range append(slices.Clone(at.links), at.final) {
+			for rel := name; rel != "."; rel = path.Dir(rel) {
 				if hidden, err := shadowed(rel); err != nil || hidden {
 					return false
 				}
@@ -180,8 +195,12 @@ func (v gitConfigView) visible(repo string, at resolved) bool {
 // A plain config keeps its old empty source key. For a link, bind the
 // launch and saved values to the route, not the inode. An editor can
 // atomically replace a config without losing unrelated local settings.
-func (v gitConfigView) read(repo string, expected *string) ([]byte, string, error) {
-	invalid := errors.New("the project's .git/config must be a visible regular file of at most 1 MiB inside the checkout")
+func (v gitConfigView) read(repo string, expected *string, plain *gitConfigMount) ([]byte, string, error) {
+	return v.readLimit(repo, expected, plain, maxGitConfig)
+}
+
+func (v gitConfigView) readLimit(repo string, expected *string, plain *gitConfigMount, limit int64) ([]byte, string, error) {
+	invalid := fmt.Errorf("the project's .git/config must be a visible regular file of at most %d MiB inside the checkout", limit>>20)
 	root, err := safefile.OpenRoot(repo)
 	if err != nil {
 		return nil, "", err
@@ -193,10 +212,10 @@ func (v gitConfigView) read(repo string, expected *string) ([]byte, string, erro
 		return nil, "", invalid
 	}
 	source := ""
+	if !v.visible(repo, at) {
+		return nil, "", invalid
+	}
 	if len(at.links) != 0 {
-		if !v.visible(repo, at) {
-			return nil, "", invalid
-		}
 		chain, err := hostLinkChain(root, at.links)
 		if err != nil {
 			return nil, "", invalid
@@ -223,9 +242,20 @@ func (v gitConfigView) read(repo string, expected *string) ([]byte, string, erro
 	if len(at.links) > 0 && info.Sys().(*syscall.Stat_t).Nlink > 1 {
 		return nil, "", invalid
 	}
-	data, ok := readBounded(file, maxGitConfig)
+	data, ok := readBounded(file, limit)
 	if !ok {
 		return nil, "", invalid
+	}
+	if plain != nil && source == "" && info.Sys().(*syscall.Stat_t).Nlink == 1 {
+		parent, err := os.Lstat(filepath.Join(repo, ".git"))
+		if err != nil || !parent.IsDir() {
+			return nil, "", invalid
+		}
+		dir, ok := identityOf(parent)
+		if !ok {
+			return nil, "", invalid
+		}
+		*plain = gitConfigMount{parent: dir, file: id, digest: sha256.Sum256(data), mode: info.Mode().Perm() & 0444}
 	}
 	return data, source, nil
 }
@@ -240,7 +270,8 @@ func prepareGitSettings(repo string, view gitConfigView, mounted func() ([]strin
 	if info, err := os.Lstat(gitDir); err != nil || !info.IsDir() {
 		return nil, nil
 	}
-	hostConfig, source, err := view.read(repo, nil)
+	var plain gitConfigMount
+	hostConfig, source, err := view.read(repo, nil, &plain)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +292,7 @@ func prepareGitSettings(repo string, view gitConfigView, mounted func() ([]strin
 	if err != nil {
 		return nil, err
 	}
-	s.view, s.start.Source = view, source
+	s.view, s.start.Source, s.plain = view, source, plain
 	if err := s.build(hostConfig, gitDir, view.workdir+"/.git"); err != nil {
 		s.remove()
 		return nil, err
@@ -793,7 +824,7 @@ func harvestGitSettings(root, repo, dir string, start gitSettingsStart, view git
 		return
 	}
 	_ = updateSavedGitSettings(root, repo, func(saved map[string]savedGitSetting) bool {
-		hostConfig, _, err := view.read(repo, &start.Source)
+		hostConfig, _, err := view.read(repo, &start.Source, nil)
 		if err != nil {
 			return false
 		}
@@ -967,6 +998,7 @@ coop_git_scan() {
 	bare=
 	take=
 	for arg do
+		shift
 		case $take in
 		C)
 			take=
@@ -997,11 +1029,53 @@ coop_git_scan() {
 		-*) ;;
 		*)
 			command=$arg
+			case $command in
+			init | init-db)
+				# init does not discover the enclosing repository. Keep a
+				# reinit of this checkout on the private config, but never
+				# lend it to a new child or bare repository.
+				if coop_git_reinit "$@"; then
+					GIT_COMMON_DIR=$COOP_GIT_COMMON
+					export GIT_COMMON_DIR
+				fi
+				return 1
+				;;
+			esac
 			return 0
 			;;
 		esac
 	done
 	return 1
+}
+
+coop_git_reinit() {
+	[ -z "$bare" ] || return 1
+	target=
+	while [ "$#" -gt 0 ]; do
+		case $1 in
+		-q | --quiet | --no-quiet | -b?* | --initial-branch=* | --template=* | --object-format=* | --ref-format=* | --shared | --shared=*) ;;
+		-b | --initial-branch | --template | --object-format | --ref-format)
+			[ "$#" -ge 2 ] || return 1
+			shift ;;
+		--) shift; break ;;
+		-*) return 1 ;;
+		*) [ -z "$target" ] || return 1; target=$1 ;;
+		esac
+		shift
+	done
+	if [ "$#" -gt 0 ]; then
+		[ "$#" -eq 1 ] && [ -z "$target" ] || return 1
+		target=$1
+	fi
+	case $target in
+	/*) dest=$target ;;
+	*) dest=$start/${target:-.} ;;
+	esac
+	case $gitdir in
+	/*) dest=$gitdir ;;
+	*) dest=$dest/${gitdir:-.git} ;;
+	esac
+	[ "$dest" -ef "$COOP_GIT_PROJECT" ]
 }
 
 # coop_git_common_of sets where for a Git folder: "project" when its common folder is the

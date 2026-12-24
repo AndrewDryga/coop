@@ -307,9 +307,20 @@ be outside the project and the file must have just one name. A hidden pointer st
 After a host repair, start a new box to pick up the updated file. The copy does not grant
 access to the main checkout.
 
+When a writable box uses mount protection and co:op's Git launcher, it reads a
+snapshot of an existing `.git/config` with a single hard link. Use `git config`
+in the box to change its private settings. A tool that writes directly to the
+original file cannot replace it. Restart the box to pick up host config edits.
+If the file exceeds 1 MiB, only the raw copy is available. Above 16 MiB,
+mount protection stops the launch.
+An existing top-level `.git/hooks` directory also gets a working copy for that
+box, so Git LFS can install hooks without changing the host's copies.
+
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
-- Mount protection still leaves the Git directory writable. A box that starts under it says so.
+- Mount protection still leaves other Git metadata writable. The config and hook copies
+  above do not cover missing paths, symbolic links, other hard links to the same files,
+  or service containers. A box that starts under mount protection says so.
   [How hiding works](secrets.md#how-hiding-works) lists what selects it. A `HEALTHCHECK` in the
   project's Dockerfile, which a box can write, is not on that list.
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index

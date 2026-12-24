@@ -2,7 +2,10 @@ package box
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -273,6 +276,7 @@ func mountHookFolders(repo string, unread *[]string) []string {
 // hookFolderCopy is one generated hooks folder and the box's copy of it on the host.
 type hookFolderCopy struct {
 	rel, dir string
+	seed     [sha256.Size]byte
 }
 
 // copyHookFolders gives each folder a new private copy under parent. hidden names a project path
@@ -293,7 +297,14 @@ folder:
 		}
 		copies = append(copies, hookFolderCopy{rel: rel, dir: dir})
 		source := filepath.Join(repo, filepath.FromSlash(rel))
-		copyErr := copyHookFolder(repo, rel, dir, func(name string) bool { return hidden(path.Join(rel, name)) })
+		var seed hash.Hash
+		if rel == ".git/hooks" {
+			seed = sha256.New()
+		}
+		copyErr := copyHookFolder(repo, rel, dir, func(name string) bool { return hidden(path.Join(rel, name)) }, seed)
+		if seed != nil && copyErr == nil {
+			copy(copies[len(copies)-1].seed[:], seed.Sum(nil))
+		}
 		if copyErr != nil {
 			if err := os.RemoveAll(dir); err != nil {
 				return copies, failed, err
@@ -318,7 +329,8 @@ folder:
 // copyHookFolder copies what src holds into the empty folder dst: folders, regular files with
 // their permissions, and links as links. A box under an earlier co:op could write src, so no
 // link in it is followed and a pipe is never opened.
-func copyHookFolder(repo, src, dst string, hidden func(name string) bool) error {
+// With no destination, repeat just the bounded read to verify a parked copy.
+func copyHookFolder(repo, src, dst string, hidden func(name string) bool, seed hash.Hash) error {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return err
@@ -329,11 +341,14 @@ func copyHookFolder(repo, src, dst string, hidden func(name string) bool) error 
 		return err
 	}
 	defer from.Close()
-	to, err := os.OpenRoot(dst)
-	if err != nil {
-		return err
+	var to *os.Root
+	if dst != "" {
+		to, err = os.OpenRoot(dst)
+		if err != nil {
+			return err
+		}
+		defer to.Close()
 	}
-	defer to.Close()
 	entries, left := 0, int64(maxHookFolderBytes)
 	return fs.WalkDir(from.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == "." {
@@ -352,13 +367,25 @@ func copyHookFolder(repo, src, dst string, hidden func(name string) bool) error 
 		if err != nil {
 			return err
 		}
+		if seed != nil {
+			fmt.Fprintf(seed, "%q %o\n", name, info.Mode())
+		}
 		switch {
 		case entry.IsDir():
+			if to == nil {
+				return nil
+			}
 			return to.Mkdir(name, info.Mode().Perm()|0o700)
 		case entry.Type()&fs.ModeSymlink != 0:
 			target, err := from.Readlink(name)
 			if err != nil {
 				return err
+			}
+			if seed != nil {
+				fmt.Fprintf(seed, "%q\n", target)
+			}
+			if to == nil {
+				return nil
 			}
 			return to.Symlink(target, name)
 		case !entry.Type().IsRegular():
@@ -369,13 +396,29 @@ func copyHookFolder(repo, src, dst string, hidden func(name string) bool) error 
 			return err
 		}
 		defer in.Close()
-		out, err := to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
-		if err != nil {
-			return err
+		if info, err := in.Stat(); err != nil || !info.Mode().IsRegular() {
+			return errors.New("hook changed while preparing the box")
 		}
-		n, err := io.Copy(out, io.LimitReader(in, left+1))
+		var out *os.File
+		var writer io.Writer = io.Discard
+		if to != nil {
+			out, err = to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+			if err != nil {
+				return err
+			}
+			writer = out
+		}
+		if seed != nil {
+			body := sha256.New()
+			writer = io.MultiWriter(writer, body)
+			defer func() { seed.Write(body.Sum(nil)) }()
+		}
+		n, err := io.Copy(writer, io.LimitReader(in, left+1))
 		if left -= n; err == nil && left < 0 {
 			err = errHookFolderTooLarge
+		}
+		if out == nil {
+			return err
 		}
 		// The mode again, since the umask narrowed the one the file was made with: a hook that
 		// lost its executable bit would not run.

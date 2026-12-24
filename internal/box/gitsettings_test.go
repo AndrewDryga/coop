@@ -942,6 +942,12 @@ func TestGitLauncherPicksTheProjectOnly(t *testing.T) {
 		// Commands that make or serve another repository, named in their arguments.
 		{"clone", at("work"), nil, []string{"-c", "a=b", "clone", "url", "dir"}, "unset", 1, nil, nil},
 		{"init", at("work"), nil, []string{"init", "dir"}, "unset", 1, nil, nil},
+		{"reinit", at("work"), nil, []string{"init", "-q"}, private, 1, nil, nil},
+		{"options after root", at("work"), nil, []string{"init", ".", "-q"}, private, 1, nil, nil},
+		{"options after child", at("work"), nil, []string{"init", "sub", "-q"}, "unset", 1, nil, nil},
+		{"init explicit target", at("plain"), nil, []string{"init", "-b", "topic", "--", at("work")}, private, 1, nil, nil},
+		{"init other", at("work"), nil, []string{"init", "-q", at("other")}, "unset", 1, nil, nil},
+		{"init bare", at("work"), nil, []string{"init", "--bare"}, "unset", 1, nil, nil},
 		{"upload-pack", at("work"), nil, []string{"upload-pack", at("other")}, "unset", 1, nil, nil},
 		{"version", at("work"), nil, []string{"--version"}, "unset", 1, nil, nil},
 		{"no command", at("work"), nil, []string{"-C", "sub"}, "unset", 1, nil, nil},
@@ -1668,5 +1674,225 @@ func TestGitSettingsRetainUnconfirmedLaunch(t *testing.T) {
 	defer next.close()
 	if !slices.Equal(boxConfigList(t, next)["remote.origin.url"], []string{"/box"}) {
 		t.Fatal("lost private settings after confirmed retirement")
+	}
+}
+
+func TestRootGitConfigMount(t *testing.T) {
+	pinHome(t)
+	repo, git := gitSettingsProject(t)
+	git("config", "include.path", "../extra")
+	path := filepath.Join(repo, ".git", "config")
+	raw := readFile(t, path)
+	settings := prepared(t, repo)
+	defer settings.close()
+	cfg := &config.Config{}
+	var admission mountAdmission
+	if _, _, err := admission.prepare(cfg, repo, "/work", nil); err != nil {
+		t.Fatal(err)
+	}
+	ops := defaultCompositionArtifactOps()
+	ops.parent = t.TempDir()
+	if _, file, err := admission.coverConfig(settings.view, nil, ops); err != nil || file == "" || readFile(t, file) != raw {
+		t.Fatalf("missing protection when launcher setup fails: %q %v", file, err)
+	}
+	mounts, file, err := admission.coverConfig(settings.view, settings, ops)
+	if err != nil || file == "" || file == path || readFile(t, file) != raw {
+		t.Fatalf("original config snapshot %q: %v", file, err)
+	}
+	var targets []string
+	for _, m := range mounts {
+		if m.Kind != Policy || !m.RO || m.Source != file {
+			t.Fatalf("unexpected config mount: %+v", m)
+		}
+		targets = append(targets, m.targets()...)
+	}
+	if !slices.Contains(targets, "/work/.git/config") || foldsCase(path) && foldsCase(filepath.Dir(path)) && !slices.Contains(targets, "/work/.GiT/ConFig") {
+		t.Fatal("missing config cover")
+	}
+	if err := admission.revalidate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	swap := path + ".new"
+	if err := os.WriteFile(swap, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(swap, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := admission.revalidate(t.Context(), cfg); err == nil {
+		t.Fatal("reused a parked mount after config replacement")
+	}
+	if _, _, err := admission.coverConfig(settings.view, settings, ops); err == nil {
+		t.Fatal("admitted a replacement after preparing the launcher")
+	}
+	git("config", "user.name", "editor")
+	if readFile(t, file) != raw {
+		t.Fatal("editor write changed an active mount")
+	}
+}
+
+func TestRootGitConfigMountKeepsLinkedLayouts(t *testing.T) {
+	for _, kind := range []string{"hard link", "symbolic link"} {
+		t.Run(kind, func(t *testing.T) {
+			var repo string
+			if kind == "hard link" {
+				repo, _ = gitSettingsProject(t)
+				if err := os.Link(filepath.Join(repo, ".git/config"), filepath.Join(repo, "other")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				repo = linkedGitSettingsProject(t)
+			}
+			settings := prepared(t, repo)
+			defer settings.close()
+			admission := mountAdmission{repo: repo, workdir: "/work"}
+			if mounts, file, err := admission.coverConfig(settings.view, settings, compositionArtifactOps{}); err != nil || len(mounts) != 0 || file != "" {
+				t.Fatalf("linked config unexpectedly covered: %v, %q, %v", mounts, file, err)
+			}
+		})
+	}
+}
+
+func TestRootGitConfigMountHonorsExistingCovers(t *testing.T) {
+	repo, _ := gitSettingsProject(t)
+	git, configName := ".git", "config"
+	if foldsCase(filepath.Join(repo, ".git")) {
+		git, configName = ".Git", "CONFIG"
+	}
+	for _, m := range []Mount{
+		{Kind: Decoy, Target: "/work/.git/" + configName},
+		{Kind: DirDecoy, Target: "/work/" + git},
+		{Kind: Private, Target: "/work/.git"},
+	} {
+		view := gitConfigView{workdir: "/work", mounts: []Mount{m}}
+		if settings, err := prepareGitSettings(repo, view, nil); err == nil || settings != nil {
+			t.Errorf("exposed config under %s", m.Target)
+		}
+		if m.Kind != Decoy && view.visible(repo, resolved{final: ".git/hooks"}) {
+			t.Errorf("exposed hooks under %s", m.Target)
+		}
+	}
+	a := mountAdmission{repo: repo, workdir: "/work", spellings: spellingBudget{bytes: maxCoverBytes - 10}}
+	if _, err := a.gitTargets("private", "hooks"); err == nil {
+		t.Fatal("accepted an oversized argument list")
+	}
+}
+
+func TestRootGitConfigMountConcurrentChanges(t *testing.T) {
+	repo, _ := gitSettingsProject(t)
+	hooks := filepath.Join(repo, ".git/hooks")
+	if err := os.MkdirAll(hooks, 0755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	admit := func() *mountAdmission {
+		t.Helper()
+		a := &mountAdmission{}
+		_, _, err := a.prepare(cfg, repo, "/work", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.git.hooks.id != (fileIdentity{}) {
+			copies, failed, err := copyHookFolders(repo, t.TempDir(), []string{".git/hooks"}, func(string) bool { return false })
+			if err != nil || len(failed) > 0 || len(copies) != 1 {
+				t.Fatalf("hooks: %v %v", failed, err)
+			}
+			a.hookSeed = &copies[0].seed
+		}
+		if err := a.revalidate(t.Context(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	change := func(name string, update func() error) {
+		t.Helper()
+		a := admit()
+		if err := update(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.revalidate(t.Context(), cfg); err == nil {
+			t.Fatalf("stale launch after %s", name)
+		}
+	}
+	hook := filepath.Join(hooks, "test-hook")
+	change("creation", func() error { return os.WriteFile(hook, []byte("abc"), 0644) })
+	change("edit", func() error { return os.WriteFile(hook, []byte("def"), 0644) })
+	change("chmod", func() error { return os.Chmod(hook, 0755) })
+	change("removal", func() error { return os.Remove(hook) })
+	change("link", func() error { return os.Symlink("first", hook) })
+	change("link replacement", func() error {
+		if err := os.Remove(hook); err != nil {
+			return err
+		}
+		return os.Symlink("other", hook)
+	})
+	if err := os.RemoveAll(hooks); err != nil {
+		t.Fatal(err)
+	}
+	change("new hooks directory", func() error { return os.Mkdir(hooks, 0755) })
+	configFile := filepath.Join(repo, ".git/config")
+	data := readFile(t, configFile)
+	if err := os.Remove(configFile); err != nil {
+		t.Fatal(err)
+	}
+	change("new config", func() error { return os.WriteFile(configFile, []byte(data), 0644) })
+}
+
+func TestRootGitConfigMountHiddenByRule(t *testing.T) {
+	repo, _ := gitSettingsProject(t)
+	if err := os.Link(filepath.Join(repo, ".git/config"), filepath.Join(repo, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".git/hooks"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte("config\nhooks\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var a mountAdmission
+	mounts, _, err := a.prepare(&config.Config{}, repo, "/work", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, kind := range map[string]MountKind{"/work/alias": Decoy, "/work/.git/config": Decoy, "/work/.git/hooks": DirDecoy} {
+		if !slices.ContainsFunc(mounts, func(m Mount) bool { return m.Target == target && m.Kind == kind && m.RO }) {
+			t.Errorf("missing cover at %s", target)
+		}
+	}
+	if err := a.revalidate(t.Context(), &config.Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if settings, err := prepareGitSettings(repo, gitConfigView{workdir: "/work", mounts: mounts}, nil); err == nil || settings != nil {
+		t.Fatal("hidden config seeded private settings")
+	}
+}
+
+func TestRootGitConfigMountRawOnly(t *testing.T) {
+	repo, _ := gitSettingsProject(t)
+	file := filepath.Join(repo, ".git/config")
+	raw := readFile(t, file) + "\n#" + strings.Repeat("x", maxGitConfig) + "\n"
+	if err := os.WriteFile(file, []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{}
+	var a mountAdmission
+	mounts, _, err := a.prepare(cfg, repo, "/work", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := gitConfigView{workdir: "/work", mounts: mounts}
+	if !foldsCase(filepath.Dir(file)) {
+		view.mounts = append(view.mounts, Mount{Kind: DirDecoy, Target: "/work/.GIT"})
+	}
+	if settings, err := prepareGitSettings(repo, view, nil); err == nil || settings != nil {
+		t.Fatal("parsed oversized settings")
+	}
+	ops := defaultCompositionArtifactOps()
+	ops.parent = t.TempDir()
+	if _, copy, err := a.coverConfig(view, nil, ops); err != nil || copy == "" || readFile(t, copy) != raw {
+		t.Fatalf("raw config: %q %v", copy, err)
+	}
+	if err := a.revalidate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1640,6 +1640,17 @@ func TestFilesystemPolicyOperationsRuntime(t *testing.T) {
 // or an alias that works in another repository gets that repository, and nothing a box planted for
 // a later box or for host Git to run survives it.
 func TestFilesystemGitSettingsRuntime(t *testing.T) {
+	gitSettingsRuntime(t, true)
+}
+
+func TestFilesystemGitSettingsMountRuntime(t *testing.T) {
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires Docker mounts")
+	}
+	gitSettingsRuntime(t, false)
+}
+
+func gitSettingsRuntime(t *testing.T, kernel bool) {
 	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
 		t.Skip("requires explicit local Docker qualification")
@@ -1694,8 +1705,13 @@ git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/ho
 	launch := func(phase string) {
 		t.Helper()
 		var output bytes.Buffer
-		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
-		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), phase}})
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: kernel, Memory: "512m", Pids: "128", CPUs: "1"}
+		var backend string
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script), phase},
+			OnFilesystemReport: func(r FilesystemReport) { backend = r.Backend }})
+		if !kernel && backend != "mounts" {
+			t.Fatalf("wanted mount protection, got %s: %v", backend, err)
+		}
 		if err != nil || code != 0 {
 			t.Fatalf("%s box: %d %v\n%s", phase, code, err, output.String())
 		}
@@ -3621,4 +3637,76 @@ printf worked >/project/ordinary`
 	if err := runCompose(rt, &out, &out, "run", run); err != nil || readFile(t, pointer) != before || readFile(t, filepath.Join(repo, "ordinary")) != "worked" {
 		t.Fatalf("worktree service: %v\n%s", err, out.String())
 	}
+}
+
+func TestFilesystemRootGitConfigMountRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	liveServiceState(t)
+	root, git := gitrepo.NewCommitted(t)
+	repo := realPath(t, root)
+	host := filepath.Join(repo, ".git", "config")
+	git("config", "host.value", "before")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", Memory: "512m", Pids: "128", CPUs: "1"}
+	launch := func(script string) {
+		t.Helper()
+		before := readFile(t, host)
+		var out bytes.Buffer
+		var report FilesystemReport
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{
+			Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &out, Stderr: &out,
+			OnFilesystemReport: func(r FilesystemReport) { report = r },
+			Cmd:                []string{"sh", "-ec", script},
+		})
+		if err != nil || code != 0 || report.Backend != "mounts" || readFile(t, host) != before {
+			t.Fatalf("config mount: %d %v %+v\n%s", code, err, report, out.String())
+		}
+	}
+	launch(`test "$(git config --local host.value)" = before
+test "$(/usr/bin/git config --local host.value)" = before
+for config in .git/config .git/CONFIG .GIT/config .GiT/Config; do
+  if test -e "$config" && (printf '\n' >>"$config") 2>/dev/null; then
+    echo "expected a read-only copy at $config"
+    exit 1
+  fi
+done
+git config --local box.value first
+test "$(git config --local box.value)" = first
+git remote add backup /tmp/backup
+git init -q nested
+git -C nested config nested.value own
+git init -q
+git init . -q
+for hooks in .git/hooks .GIT/hooks .GiT/Hooks; do
+  if test -d "$hooks"; then
+    printf private > "$hooks/box-only"
+    test "$(cat .git/hooks/box-only)" = private
+  fi
+done
+test "$(git remote get-url backup)" = /tmp/backup
+git switch -qc topic
+printf live > ordinary
+git add ordinary
+git -c user.name=Tester -c user.email=test@example.org commit -qm edited
+git switch -q main
+git switch -q topic
+test "$(cat ordinary)" = live`)
+	if _, err := os.Lstat(filepath.Join(repo, ".git/hooks/box-only")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected hook on the host: %v", err)
+	}
+	git("config", "host.value", "after")
+	launch(`test "$(git config --local host.value)" = after
+test "$(/usr/bin/git config --local host.value)" = after
+test "$(git remote get-url backup)" = /tmp/backup
+test "$(git -C nested config nested.value)" = own
+test ! -e .git/hooks/box-only
+test "$(cat ordinary)" = live`)
+	if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte("config\nhooks\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	launch(`test ! -s .git/config
+test -z "$(ls -A .git/hooks)"
+test ! -e /coop/git/.git/config`)
 }
