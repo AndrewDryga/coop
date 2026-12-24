@@ -1466,25 +1466,28 @@ pub fn agent_row(
         .min_w_0()
         .child(run_pickers(shell, w, at, dir, cx))
         .children(meter)
-        .child(agent_stop(if at == 0 { "agent-end" } else { "agent-rest" }, thread.cloned(), cx))
+        .children(agent_stop(if at == 0 { "agent-end" } else { "agent-rest" }, thread.cloned(), cx))
         .children(thread.and_then(plan_mark))
 }
 
-/// Stops an agent at rest. Always in its place beside the context ring: while the agent
-/// answers, or is not running, it is off and says why.
-pub fn agent_stop(id: &'static str, thread: Option<std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+/// Stops an agent at rest. While the agent answers it is off and says why, so it does not come and
+/// go with each message. With no agent running there is nothing to stop, and it is not shown.
+pub fn agent_stop(id: &'static str, thread: Option<std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
     use crate::acp::State;
-    let state = thread.as_ref().map(|t| t.state());
-    let rests = matches!(state, Some(State::Preparing | State::Waiting));
-    let why = if matches!(state, Some(State::Working)) { "The agent is answering. Stop it in the message box." } else { "The agent is not running" };
-    IconSize::SMALL
-        .button_if(id, Glyph::Stop, "Stops this agent. Your next message starts it again.", rests, why)
+    let state = thread.as_ref()?.state();
+    let rests = matches!(state, State::Preparing | State::Waiting);
+    if !rests && !matches!(state, State::Working) {
+        return None;
+    }
+    let stop = IconSize::SMALL
+        .button_if(id, Glyph::Stop, "Stops this agent. Your next message starts it again.", rests, "The agent is answering. Stop it in the message box.")
         .when_some(thread.filter(|_| rests), |d, thread| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 thread.close();
                 this.say("Agent stopped", cx);
             }))
-        })
+        });
+    Some(stop)
 }
 
 /// Says that the agent is in plan mode, beside its pickers. Nothing in its usual mode.

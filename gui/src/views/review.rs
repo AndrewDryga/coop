@@ -3333,7 +3333,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .gap(px(theme::SPACE_8))
                 .child(crate::pieces::run_pickers(shell, w, 2, project.path.clone(), cx))
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
-                .child(crate::pieces::agent_stop("fork-agent-rest", thread.clone(), cx))
+                .children(crate::pieces::agent_stop("fork-agent-rest", thread.clone(), cx))
                 .children(thread.as_ref().and_then(crate::pieces::plan_mark))
                 .child(div().flex_1())
                 .children(shell.talk_steps(
