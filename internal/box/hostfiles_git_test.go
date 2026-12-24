@@ -928,3 +928,151 @@ func TestHostFilesFoldedGitTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Only initialized stores name host settings. A group within modules can
+// have any depth, and each linked worktree can have submodules of its own.
+func TestLinkedStoreFiles(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n")
+	link := func(name, target string) {
+		t.Helper()
+		file := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(filepath.Dir(file), filepath.Join(repo, target))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(rel, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	module := ".git/modules/group/inner"
+	linked := ".git/worktrees/side"
+	child := linked + "/modules/sub"
+	for _, store := range []string{module, child} {
+		for _, mark := range []string{"objects", "refs"} {
+			if err := os.MkdirAll(filepath.Join(repo, store, mark), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	link(module+"/config.worktree", "links/current")
+	link("links/current", "settings/module")
+	link(linked+"/config.worktree", "settings/worktree")
+	link(child+"/config.worktree", "future/child")
+	link(child+"/hooks", "tools/hooks")
+	link(module+"/info", "tools/info")
+	link(linked+"/commondir", "links/common")
+	link(".git/modules/empty/config", "tools/unused")
+	link(".git/hooks/pre-commit", "tools/pre-commit")
+	link(".git/hooks/commit-msg.sample", "src/app.go")
+	putHostFile(t, repo, "src/app.go", "package app\n", 0644)
+	putHostFile(t, repo, "settings/module", "[core]\n", 0644)
+	putHostFile(t, repo, "settings/worktree", "[core]\n", 0644)
+	putHostFile(t, repo, "tools/hooks/post-checkout", "exit 0\n", 0755)
+	putHostFile(t, repo, "tools/pre-commit", "exit 0\n", 0755)
+	putHostFile(t, repo, "tools/info/attributes", "", 0644)
+	putHostFile(t, repo, "links/common", "../..\n", 0644)
+	paths, unread := gitNamedIn(t, repo)
+	if len(unread) != 0 || len(paths) != 6 {
+		t.Errorf("linked Git inputs = %q, unread %q", paths, unread)
+	}
+	s, flags, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	for _, name := range []string{"links/current", "links/common", "tools/pre-commit", "settings/module", "settings/worktree"} {
+		if flags[name]&fsfilter.ReadOnly == 0 {
+			t.Errorf("missing file protection: %s", name)
+		}
+	}
+	if reserved["future/child"] != fsfilter.ReadOnly || reserved["future"] != fsfilter.Folder ||
+		flags["tools/hooks/post-checkout"]&fsfilter.Frozen == 0 || flags["tools/info/attributes"]&fsfilter.Frozen == 0 ||
+		slices.Contains(s.claudePaths, "links/common") || reserved["tools/unused"] != 0 || flags["src/app.go"] != 0 {
+		t.Errorf("incorrect linked directory or pointer policy: %v, %v", flags, reserved)
+	}
+	box := gitProposals(t, repo)
+	putHostFile(t, box.Source(), "settings/module", "[core]\n\tbare = false\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Applicable()) != 1 {
+		t.Fatalf("missing review for module setting: %v", review.Changes)
+	}
+	if err := os.Remove(filepath.Join(repo, module, "config.worktree")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := review.Publish(t.Context()); err == nil {
+		t.Fatal("accepted a stale module setting")
+	}
+	if got := hostFileBody(t, filepath.Join(repo, "settings/module")); got != "[core]\n" {
+		t.Fatalf("changed host settings %q", got)
+	}
+	link(module+"/config.worktree", "links/current")
+	if result, err := hostFileReview(t, repo).Publish(t.Context()); err != nil || !slices.Equal(result.Published, []string{"settings/module"}) {
+		t.Fatalf("publish = %+v, %v", result, err)
+	}
+}
+
+func TestLinkedStoreDiscoveryIsSeparateFromProposalLimit(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n")
+	group := filepath.Join(repo, ".git/modules/group")
+	hooks := filepath.Join(repo, ".git/hooks")
+	if err := os.MkdirAll(hooks, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= maxHostFileCount; i++ {
+		part := fmt.Sprintf("%04d", i)
+		for _, mark := range gitFolderMarks {
+			if err := os.MkdirAll(filepath.Join(group, part, mark), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putHostFile(t, repo, ".git/hooks/"+part+".sample", "", 0644)
+	}
+	last := filepath.Join(group, fmt.Sprintf("%04d", maxHostFileCount))
+	for file, target := range map[string]string{
+		filepath.Join(last, "config.worktree"): "../../../../settings/module",
+		filepath.Join(hooks, "pre-push"):       "../../tools/check",
+	} {
+		if err := os.Symlink(target, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paths, unread := gitNamedIn(t, repo)
+	if len(unread) != 0 || !slices.Equal(paths, []string{"settings settings/module", "hook tools/check"}) {
+		t.Fatalf("late links = %v, unread %v", paths, unread)
+	}
+	_, _, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if reserved["settings/module"] != fsfilter.ReadOnly || reserved["tools/check"] != fsfilter.ReadOnly {
+		t.Fatal("expected both absent targets to be reserved")
+	}
+}
+
+func TestLinkedHookReviewPastSampleLinks(t *testing.T) {
+	repo := linkedHooksFixture(t)
+	for i := 0; i <= maxGitHookLinks; i++ {
+		file := filepath.Join(repo, "tools/hooks", fmt.Sprintf("a%03d.sample", i))
+		if err := os.Symlink("pre-commit", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const target = "tools/check"
+	putHostFile(t, repo, target, "true\n", 0755)
+	hook := filepath.Join(repo, "tools/hooks/pre-push")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../check", hook); err != nil {
+		t.Fatal(err)
+	}
+	_, flags, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	if flags[target]&fsfilter.ReadOnly == 0 {
+		t.Fatal("linked hook destination is writable")
+	}
+	if kind, ok := gitPathKind(currentGitPaths(repo), target); !ok || kind != hostsurface.GitHookFile {
+		t.Errorf("hook purpose missing in approval: %q", kind)
+	}
+	box := gitProposals(t, repo)
+	putHostFile(t, box.Source(), target, "true\ntrue\n", 0755)
+	review := hostFileReview(t, repo)
+	if result, err := review.Publish(t.Context()); err != nil || !slices.Equal(result.Published, []string{target}) {
+		t.Fatalf("publish linked hook: %+v, %v, %+v", result, err, review.Changes)
+	}
+}

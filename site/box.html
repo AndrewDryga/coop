@@ -399,17 +399,19 @@ project&#39;s Dockerfile, which a box can write, is not on that list.</li>
 <li>A new repository nested in the checkout has its own settings. Once the box adds it to the index
 as a submodule, <code>git status</code> on the host reads them. The same holds when the box rewrites the
 <code>.git</code> file in a submodule&#39;s working folder.</li>
-<li>Hooks that Git tracks stay writable in a box: <code>.githooks</code> from <code>coop init</code>, and the hook files
+<li>Hooks selected through <code>core.hooksPath</code> that Git tracks stay writable in a box: <code>.githooks</code> from <code>coop init</code>, and the hook files
 in <code>.husky</code>. Your next commit on the host runs hooks a box may have changed, the same way your
 next <code>make</code> runs a <code>Makefile</code> it changed. See
 <a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a> for the hooks Git does not track.</li>
-<li>An included file or a link target in a fork&#39;s checkout, in a submodule&#39;s own settings, or named
-after the box started. A box that was running when you added the include keeps the rules it
+<li>An included file or a link target in a fork&#39;s checkout, or one first named after the box started. A box that was running when you added the include keeps the rules it
 started with until it restarts.</li>
 <li>What your own Git settings outside the checkout name. co:op reads no global, XDG or system Git
 config, so a file in the checkout that <code>~/.gitconfig</code> includes, by an absolute path or one that
 starts with <code>~/</code>, stays writable in a box. So does a relative path there.</li>
-<li>The <code>config.worktree</code> of a linked worktree. Its own includes are not read.</li>
+<li>Files included by a linked worktree’s or submodule’s own settings, and the destination of
+a submodule’s linked <code>config</code> file. Git may rewrite <code>core.worktree</code> during
+<code>git submodule update</code> even for an initialized module. If the box reports permission denied
+on that file, the update did not finish.</li>
 <li>An unfinished rebase the box leaves in <code>.git</code> can hold <code>exec</code> steps. <code>git status</code> says that a
 rebase is in progress; <code>git rebase --abort</code> runs none of it, <code>git rebase --continue</code> does.</li>
 </ul>
@@ -533,6 +535,12 @@ any program Git runs, so the box cannot write it. The same holds for the files
 <code>core.attributesFile</code> and <code>core.excludesFile</code> name, and for the folder or file a <code>.git/hooks</code>,
 <code>.git/info</code> or <code>.git/config</code> that is a link leads to. These rules apply in a checkout that is not a
 fork.</p>
+<p>This includes individual <a href="https://git-scm.com/docs/githooks" target="_blank" rel="nofollow noopener">Git hooks</a> linked from a
+regular hooks directory and linked <code>info/attributes</code>, <code>info/exclude</code>, <code>info/grafts</code> and
+<code>info/sparse-checkout</code> files. co:op checks these links in existing submodule Git folders
+too. It checks linked <code>config.worktree</code> files there and in linked worktrees. Use
+<code>coop approve</code> to review changes to their destinations in the checkout. A link from
+a sample hook or a README in an ordinary Git hooks folder leaves the destination editable.</p>
 <p>co:op reads the names when the box starts, from <code>.git/config</code>, <code>.git/config.worktree</code> and each file
 they include that is in the checkout, at most 4 includes deep and 16 files. Every <code>includeIf</code> counts. It protects
 only what those settings name: a <code>.gitconfig</code> that nothing includes stays ordinary source.</p>

@@ -3133,3 +3133,54 @@ func TestFilesystemLinkedGitSettingsRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesystemLinkedModuleSettingsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	liveServiceState(t)
+	repo, git := gitrepo.New(t)
+	repo = realPath(t, repo)
+	source, child := gitrepo.New(t)
+	putHostFile(t, source, "lib.go", "package lib\n", 0644)
+	child("add", "lib.go")
+	child("commit", "-qm", "library")
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "group/lib")
+	git("commit", "-qm", "with module")
+	const name = "settings/module"
+	file := filepath.Join(repo, name)
+	link := filepath.Join(repo, ".git/modules/group/lib/config.worktree")
+	if err := os.Mkdir(filepath.Dir(file), 0755); err != nil {
+		t.Fatal(err)
+	}
+	git("-C", "group/lib", "config", "extensions.worktreeConfig", "true")
+	putHostFile(t, repo, name, "[project]\n\tlabel = original\n", 0644)
+	if err := os.Symlink("../../../../"+name, link); err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, file)
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	const script = `test "$(git -C group/lib config --get project.label)" = original
+git -C group/lib status --porcelain
+printf 'package lib\n// edited\n' >group/lib/lib.go
+git -C group/lib add lib.go
+git -C group/lib diff --cached --name-only | grep -Fx lib.go
+if (echo '# test' >>settings/module) 2>/dev/null; then exit 3; fi
+cmp settings/module /coop/host-files/settings/module
+printf '\n[project]\n\tlabel = reviewed\n' >>/coop/host-files/settings/module`
+	var output bytes.Buffer
+	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script}})
+	if err != nil || code != 0 {
+		t.Fatalf("linked module settings: %d %v\n%s", code, err, output.String())
+	}
+	if readFile(t, file) != before || !strings.Contains(readFile(t, filepath.Join(repo, "group/lib/lib.go")), "// edited") {
+		t.Fatal("lost live edit or changed the host setting without review")
+	}
+	review := hostFileReview(t, repo)
+	result, err := review.Publish(t.Context())
+	if err != nil || len(result.Published) != 1 || result.Published[0] != name || !strings.Contains(readFile(t, file), "label = reviewed") {
+		t.Fatalf("linked module approval: %+v, %v", result, err)
+	}
+	git("-C", "group/lib", "config", "--get", "project.label", "^reviewed$")
+}

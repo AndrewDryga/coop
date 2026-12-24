@@ -699,28 +699,37 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 	}
 	for _, folder := range order {
 		reserve(folder, gitMetadataFiles, fsfilter.ReadOnly)
+		if rel := folder + "/commondir"; inventory.objects[rel].mode&os.ModeSymlink != 0 {
+			r.privateGitFile(t, rel)
+		}
 		if folders[folder] == main {
 			reserve(folder, gitMetadataFolders, fsfilter.Frozen)
 			// Keep Git's object sources stable without freezing pack lists
 			// and commit graphs, which ordinary maintenance updates in info.
 			for _, name := range []string{"alternates", "http-alternates"} {
-				at := t.resolve(folder + "/objects/info/" + name)
-				for _, link := range at.links {
-					flags[link] |= fsfilter.ReadOnly
-				}
-				r.protectParents(at)
-				switch {
-				case at.blocked != "":
-					flags[at.blocked] |= fsfilter.ReadOnly
-				case !at.ok || at.final == "." && len(at.missing) == 0:
-					continue
-				case len(at.missing) > 0:
-					r.reserve(at, fsfilter.ReadOnly)
-				default:
-					flags[at.final] |= fsfilter.ReadOnly
-				}
+				r.privateGitFile(t, folder+"/objects/info/"+name)
 			}
 		}
+	}
+}
+
+// The contents of a store pointer are never settings proposals.
+func (r *claudeRules) privateGitFile(t *hostFileTree, rel string) {
+	flags := r.privateFlags
+	at := t.resolve(rel)
+	for _, link := range at.links {
+		flags[link] |= fsfilter.ReadOnly
+	}
+	r.protectParents(at)
+	switch {
+	case at.blocked != "":
+		flags[at.blocked] |= fsfilter.ReadOnly
+	case !at.ok || at.final == "." && len(at.missing) == 0:
+		return
+	case len(at.missing) > 0:
+		r.reserve(at, fsfilter.ReadOnly)
+	default:
+		flags[at.final] |= fsfilter.ReadOnly
 	}
 }
 

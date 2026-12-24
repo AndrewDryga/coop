@@ -471,6 +471,14 @@ Facts that are easy to get wrong:
   file, so a file without them names nothing: an ordinary repository starts no Git for this.
   `claudeHostFiles` keeps its answer on the census (`filesystemInventory.hostRules`), which a
   launch asks three times.
+- **Linked Git inputs.** `linkedGitInputs` checks [Git’s hook names](https://git-scm.com/docs/githooks)
+  and selected `info` files inside ordinary folders. It follows initialized module groups
+  and worktrees, including their `config.worktree` links. Both inventory and review use the
+  same sorted, bounded folder lookup. `fsfilter.MaxPaths` is independent of the 512 proposal
+  limit. A linked `commondir` is a private pointer. A linked module `config` still needs a
+  writable private Git directory. [Git 2.47.3](https://github.com/git/git/blob/v2.47.3/builtin/submodule--helper.c#L2362-L2391)
+  rewrites `core.worktree` even during an already initialized module’s no-fetch update.
+  A read-only target breaks that operation. Nested includes are a separate question.
 - **Where a relative path starts.** `core.attributesFile` and `core.excludesFile` from the
   checkout's top folder; an include from the folder of the file that names it, by that file's
   name and not where a link leads (`../.gitconfig` in `.git/config` is `.gitconfig`). `~/x` is
@@ -1196,6 +1204,7 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-24 — Follow worktree settings links and individual hooks in initialized Git stores, including linked worktree modules.
 - 2026-12-24 — Report new Git replacements and reject special files before reading refs or logs.
 - 2026-12-24 — Reserve both Git object source lists, including existing module stores in linked worktrees.
 - 2026-12-24 — Retain a map of interrupted file publications, recheck the group and preserve outside deletions.

@@ -2,6 +2,7 @@ package box
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -94,6 +95,107 @@ func gitPathInside(root, value, base string) (string, bool) {
 	return base + "/" + filepath.ToSlash(value), true
 }
 
+// Git can reach an in-project file through the directory itself or a
+// single entry. Look up the hooks Git calls, leaving README and sample
+// links alone. See https://git-scm.com/docs/githooks.
+var gitHookNames = strings.Fields(`
+	applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit
+	prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge
+	pre-push pre-receive update proc-receive post-receive post-update
+	reference-transaction receive-report push-to-checkout pre-auto-gc post-rewrite
+	sendemail-validate fsmonitor-watchman p4-changelist p4-prepare-changelist
+	p4-post-changelist p4-pre-submit post-index-change`)
+
+func gitInputNames(kind string) []string {
+	if kind == hostsurface.GitHooksFolder {
+		return gitHookNames
+	}
+	return []string{"attributes", "exclude", "sparse-checkout", "grafts"}
+}
+
+func (t *hostFileTree) linkedGitInputs(git string, add func(string, string), unread func(string)) {
+	link := func(dir, name, kind string) {
+		if rel, ok := t.child(dir, name); ok && t.mode(rel)&os.ModeSymlink != 0 {
+			add(rel, kind)
+		}
+	}
+	folder := func(dir, name, kind, file string) {
+		rel, ok := t.child(dir, name)
+		if !ok {
+			return
+		}
+		if t.mode(rel)&os.ModeSymlink != 0 {
+			add(rel, kind)
+			at := t.resolve(rel)
+			if !at.ok || len(at.missing) > 0 || at.final == "." {
+				return
+			}
+			rel = at.final
+		}
+		// Always bind the known names to their Git purpose, even if
+		// sample links exhaust the supplementary link budget in resolve.
+		if t.mode(rel).IsDir() {
+			for _, n := range gitInputNames(kind) {
+				link(rel, n, file)
+			}
+		}
+	}
+	// A submodule update rewrites core.worktree in its config even
+	// when unchanged. That file needs a private writable store.
+	link(git, "config", hostsurface.GitSettingsFile)
+	stores := []string{git}
+	left := fsfilter.MaxPaths
+	for len(stores) > 0 {
+		dir := stores[0]
+		stores = stores[1:]
+		link(dir, "config.worktree", hostsurface.GitSettingsFile)
+		folder(dir, "hooks", hostsurface.GitHooksFolder, hostsurface.GitHookFile)
+		folder(dir, "info", hostsurface.GitInfoFolder, hostsurface.GitAttributesFile)
+
+		groups := []string{path.Join(dir, "modules")}
+		for _, wt := range t.gitChildren(path.Join(dir, "worktrees"), &left) {
+			if t.mode(wt).IsDir() {
+				link(wt, "config.worktree", hostsurface.GitSettingsFile)
+				groups = append(groups, path.Join(wt, "modules"))
+			}
+		}
+		// A module name can have several components. Never enumerate
+		// objects or refs in an initialized module.
+		for len(groups) > 0 {
+			group := groups[0]
+			groups = groups[1:]
+			for _, sub := range t.gitChildren(group, &left) {
+				if !t.mode(sub).IsDir() {
+					continue
+				}
+				if t.mode(sub+"/objects").IsDir() && t.mode(sub+"/refs").IsDir() {
+					stores = append(stores, sub)
+				} else {
+					groups = append(groups, sub)
+				}
+			}
+		}
+	}
+	if left < 0 {
+		unread("could not list all linked worktree and submodule settings")
+	}
+}
+
+// Bound discovery separately from the number of editable proposals. An
+// incomplete directory has no reliable first entry on a different disk.
+func (t *hostFileTree) gitChildren(dir string, left *int) []string {
+	if *left < 0 || !t.mode(dir).IsDir() {
+		return nil
+	}
+	names, ok := t.boundedNames(dir, *left)
+	if !ok {
+		*left = -1
+		return nil
+	}
+	*left -= len(names)
+	return names
+}
+
 // readGitTargets reads what the host's Git settings name inside the project of t. A project whose
 // .git is not a real folder has none: its Git folder is somewhere a box does not reach.
 func readGitTargets(t *hostFileTree) gitTargets {
@@ -102,8 +204,10 @@ func readGitTargets(t *hostFileTree) gitTargets {
 	if !exists || !t.mode(git).IsDir() {
 		return out
 	}
+	seen := map[hostGitPath]bool{}
 	add := func(rel, kind string) {
-		if target := (hostGitPath{rel, kind}); rel != "." && !slices.Contains(out.targets, target) {
+		if target := (hostGitPath{rel, kind}); rel != "." && !seen[target] {
+			seen[target] = true
 			out.targets = append(out.targets, target)
 		}
 	}
@@ -112,13 +216,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			out.unread = append(out.unread, row)
 		}
 	}
-	// A metadata path that is a link is protected as the link (gitMetadata). Where it leads is
-	// what Git reads, so that is protected like the path itself.
-	for _, linked := range []hostGitPath{{"hooks", hostsurface.GitHooksFolder}, {"info", hostsurface.GitInfoFolder}, {"config", hostsurface.GitSettingsFile}, {"config.worktree", hostsurface.GitSettingsFile}} {
-		if rel, exists := t.child(git, linked.Path); exists && t.mode(rel)&os.ModeSymlink != 0 {
-			add(rel, linked.Kind)
-		}
-	}
+	t.linkedGitInputs(git, add, unread)
 	type settingsFile struct {
 		path  string
 		depth int
@@ -216,28 +314,38 @@ func readGitTargets(t *hostFileTree) gitTargets {
 	return out
 }
 
-// names is the entries of the folder dir, at most maxGitHookLinks of them looked at by a caller.
-func (t *hostFileTree) names(dir string) []string {
+func (t *hostFileTree) boundedNames(dir string, maxEntries int) ([]string, bool) {
 	if t.inventory == nil {
-		folder, err := os.Open(filepath.Join(t.root, filepath.FromSlash(dir)))
+		root, err := os.OpenRoot(t.root)
 		if err != nil {
-			return nil
+			return nil, false
+		}
+		defer root.Close()
+		folder, err := root.OpenFile(filepath.FromSlash(dir), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return nil, false
 		}
 		defer folder.Close()
-		names, _ := folder.Readdirnames(maxHostFileCount)
+		names, err := folder.Readdirnames(maxEntries + 1)
+		if len(names) > maxEntries || err != nil && err != io.EOF {
+			return nil, false
+		}
 		for i, name := range names {
 			names[i] = path.Join(dir, name)
 		}
 		slices.Sort(names)
-		return names
+		return names, true
 	}
 	t.child(dir, ".") // lists the folder
+	if len(t.children[dir]) > maxEntries {
+		return nil, false
+	}
 	names := make([]string, 0, len(t.children[dir]))
 	for _, rel := range t.children[dir] {
 		names = append(names, rel)
 	}
 	slices.Sort(names)
-	return names
+	return names, true
 }
 
 // resolve is the targets as a launch protects them: each where it leads inside the project, a
@@ -245,8 +353,10 @@ func (t *hostFileTree) names(dir string) []string {
 // A target that leaves the project is left out.
 func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 	var out []hostGitPath
+	seen := map[hostGitPath]bool{}
 	add := func(rel, kind string) {
-		if target := (hostGitPath{rel, kind}); rel != "." && !slices.Contains(out, target) {
+		if target := (hostGitPath{rel, kind}); rel != "." && !seen[target] {
+			seen[target] = true
 			out = append(out, target)
 		}
 	}
@@ -270,7 +380,8 @@ func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 		default:
 			add(final, target.Kind)
 			links := 0
-			for _, name := range t.names(final) {
+			children, _ := t.boundedNames(final, maxHookFolderEntries)
+			for _, name := range children {
 				if t.mode(name)&os.ModeSymlink == 0 {
 					continue
 				}
