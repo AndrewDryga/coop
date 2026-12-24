@@ -119,6 +119,10 @@ func TestRunsNamesWhatRunsEachFile(t *testing.T) {
 		"package.json":                      "npm scripts",
 		"apps/web/package.json":             "npm scripts",
 		".github/workflows/.husky/pre-run":  "Git hook",
+
+		"app/.opencode/plugins/check/index.ts":     "OpenCode plugin",
+		".opencode/plugins/check/index.js":         "OpenCode plugin",
+		"web/.opencode/plugins/check/package.json": "OpenCode plugin",
 	} {
 		scripts := contents(true)
 		got := configured.Runs([]gitdiff.Change{{Status: "M", Path: path}}, scripts)
@@ -144,7 +148,7 @@ func TestRunsListsNoOrdinaryFile(t *testing.T) {
 		"Makefile.md", "makefiles/notes.txt", "Dockerfiles/notes.txt", "docs/dockerfile-guide.md",
 		"docs/hooks.json", ".cursor/rules/worktrees.json", ".cursor/commands/hello.md",
 		"devcontainer.json", ".devcontainer/a/b/devcontainer.json", "devcontainer/devcontainer.json",
-		"plugins/test.js", ".opencode/plugins/docs/intro.js", ".opencode/plugins/sample.ts.txt",
+		"plugins/test.js", ".opencode/plugins/docs/intro.js", ".opencode/plugins/check/docs/index.ts", ".opencode/commands.md", ".opencode/plugins/sample.ts.txt",
 		"compose.md", "docker-compose.override.txt", "tsconfig.json", "opencode.md",
 		".vscode/extensions.json", ".zed/keymap.json", ".github/CODEOWNERS", ".github/dependabot.yml",
 		"lefthook.md", "envrc", "tasks.json", "settings.json",
@@ -305,13 +309,65 @@ func TestRunsAddsNoMergeBlocker(t *testing.T) {
 		"pyproject.toml", "conftest.py", "tox.ini", "noxfile.py", ".cargo/config.toml", "rust-toolchain.toml", "CMakeLists.txt", "CMakePresets.json",
 		".npmrc", ".yarnrc.yml", ".pnpmfile.cjs", "bunfig.toml", "deno.json", "go.mod", "go.work", ".Rprofile", "Brewfile", "mise.toml",
 		".mise/config.toml", ".tool-versions", "flake.nix", "shell.nix", "default.nix",
-		".devcontainer.json", ".cursor/hooks.json", ".cursor/worktrees.json", ".opencode/plugins/main.ts",
+		".devcontainer.json", ".cursor/hooks.json", ".cursor/worktrees.json", ".opencode/plugins/main.ts", ".opencode/plugins/check/package.json", ".opencode/commands/check.md",
 	} {
 		if reason, automatic := configured.Classify("M", path); reason != "" || automatic {
 			t.Errorf("Classify(%s) = (%q, %v), want it left to Runs", path, reason, automatic)
 		}
 		if reason := PublicationBlocker("M", path); reason != "" {
 			t.Errorf("PublicationBlocker(%s) = %q, want none", path, reason)
+		}
+	}
+}
+
+func TestRunsOpenCodePackage(t *testing.T) {
+	const manifest = `{"version":"1","exports":"./plugin.js"}`
+	for _, tc := range []struct {
+		after string
+		want  bool
+	}{
+		{`{"version":"2","exports":"./plugin.js","dependencies":{"pkg":"1"}}`, false},
+		{`{"exports":"./different.js"}`, true},
+		{`{"main":"./changed.js"}`, true},
+		{`{"exports":`, true},
+	} {
+		change := gitdiff.Change{Status: "M", Path: ".opencode/plugins/demo/package.json"}
+		read := func(gitdiff.Change) ([]byte, []byte, bool) { return []byte(manifest), []byte(tc.after), true }
+		got := (Configured{}).Runs([]gitdiff.Change{change}, read)
+		if (len(got) > 0) != tc.want {
+			t.Errorf("manifest %q: %v", tc.after, got)
+		}
+	}
+}
+
+func TestRunsOpenCodeCommands(t *testing.T) {
+	const block = "!`git status`"
+	for _, tc := range []struct {
+		path, old, after     string
+		rename, unread, want bool
+	}{
+		{".opencode/commands/check.md", "", "Check " + block, false, false, true},
+		{"web/.opencode/command/team/check.md", block, block + "\n!`pwd`", false, false, true},
+		{".opencode/commands/check.md", block, block, true, false, true},
+		{".opencode/commands/check.md", "", "", false, true, true},
+		{".opencode/commands/check.md", "See " + block, "Show " + block, false, false, false},
+		{".opencode/commands/check.md", block, "Plain text", false, false, false},
+		{".opencode/commands/check.md", "!`pwd` " + block, block, false, false, false},
+		{".opencode/commands/check.md", block, block + block, false, false, true},
+		{".opencode/commands/team/check.md", "", "!`unfinished", false, false, false},
+		{".opencode/commands/check.txt", "", block, false, false, false},
+		{".opencode/skills/check.md", "", block, false, false, false},
+		{"docs/commands/check.md", "", block, false, false, false},
+	} {
+		change := gitdiff.Change{Status: "M", Path: tc.path}
+		if tc.rename {
+			change.Status, change.OldPath = "R100", "docs/check.md"
+		}
+		read := func(gitdiff.Change) ([]byte, []byte, bool) { return []byte(tc.old), []byte(tc.after), !tc.unread }
+		var c Configured
+		got := c.Runs([]gitdiff.Change{change}, read)
+		if (len(got) > 0) != tc.want || len(got) > 0 && (got[0].When != "OpenCode command" || strings.Contains(got[0].Reason, "git status")) {
+			t.Errorf("%+v: %v", tc, got)
 		}
 	}
 }

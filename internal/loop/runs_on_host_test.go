@@ -47,13 +47,16 @@ func TestRunSummaryListsFilesThatRunOnThisComputer(t *testing.T) {
 		t.Fatalf("a run that changed no such file printed %q, want nothing", got)
 	}
 	commit("gate work\n\nCoop-Task: task-b", map[string]string{
-		"services/api/Makefile": "check:\n\ttrue\n", "tools/hooks/pre-commit": "#!/bin/sh\n",
+		".opencode/commands/check.md": "Show !`git status`\n",
+		".opencode/commands/help.md":  "Describe recent work\n",
+		"services/api/Makefile":       "check:\n\ttrue\n", "tools/hooks/pre-commit": "#!/bin/sh\n",
 		"package.json": strings.Replace(pkg, "jest", "jest && ./x", 1), ".github/workflows/ci.yml": "on: push\n",
 	})
 	writeTaskFile(t, filepath.Join(repo, ".envrc"), "export X=1\n") // uncommitted: not the run's commits
 	want := "\n" +
 		"Runs on this computer\n" +
 		"  .github/workflows/ci.yml — CI workflow\n" +
+		"  .opencode/commands/check.md — OpenCode command\n" +
 		"  package.json — npm scripts\n" +
 		"  services/api/Makefile — make\n" +
 		"  tools/hooks/pre-commit — Git hook\n"
@@ -64,6 +67,7 @@ func TestRunSummaryListsFilesThatRunOnThisComputer(t *testing.T) {
 	wantTask := "" +
 		"  Runs on this computer\n" +
 		"    .github/workflows/ci.yml — CI workflow\n" +
+		"    .opencode/commands/check.md — OpenCode command\n" +
 		"    package.json — npm scripts\n" +
 		"    services/api/Makefile — make\n" +
 		"    tools/hooks/pre-commit — Git hook\n"

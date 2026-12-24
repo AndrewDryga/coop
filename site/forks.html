@@ -887,7 +887,11 @@ fuller list, run <code>coop secrets find --include-ignored</code> in the fork.</
 </tr>
 <tr>
 <td><code>OpenCode plugin</code></td>
-<td>JavaScript and TypeScript files directly under <code>.opencode/plugins/</code> or <code>.opencode/plugin/</code></td>
+<td>JavaScript and TypeScript files directly under <code>.opencode/plugins/</code> or <code>.opencode/plugin/</code> and changes to entry points or scripts in an immediate plugin package under <code>.opencode/plugins/</code></td>
+</tr>
+<tr>
+<td><code>OpenCode command</code></td>
+<td>A Markdown command with a new or changed shell block. The shell runs when you invoke the command. Editing the surrounding prose alone adds no row.</td>
 </tr>
 <tr>
 <td><code>Copilot hooks</code></td>

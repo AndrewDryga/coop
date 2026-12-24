@@ -3,7 +3,7 @@ name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
 sources: [internal/hostsurface/hostsurface.go, internal/hostsurface/runs.go, internal/forkspace/hooksfolder.go, internal/loop/report.go, internal/loop/local_runs.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/local_review.go, gui/src/model.rs, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 Shared-write boxes can plant metadata that native host tools execute even before a merge,
@@ -43,7 +43,8 @@ somebody else's sentence. Change the wording here and every consumer follows; th
 
 A third group is only TOLD, never a blocker and not in `Classify` at all: `Configured.Runs` (runs.go)
 adds a `package.json` whose "scripts" differ (`ScriptsDiffer`; a dependency bump or a lock file is
-never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, direct OpenCode plugins,
+never listed), `build.rs`, `setup.py`, `lefthook.yml`, `opencode.json`, direct [OpenCode plugins](https://opencode.ai/docs/plugins/), entry files and manifests in
+immediate plugin packages, and new or changed shell blocks in [OpenCode commands](https://opencode.ai/docs/commands/),
 Cursor hooks and worktree setup, dev container initialization, a Dockerfile or Compose file
 in any folder, every file under `Configured.HooksFolder`, and the startup files of build and
 package tools (cargo config, rust-toolchain, CMake, `.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`,
@@ -122,6 +123,9 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+- 2026-12-24 — Show plugin manifests and shell-bearing OpenCode commands in the run summary.
+  Manual invocation and startup have separate labels. The informational rows leave
+  publication and merge decisions unchanged.
 
 - 2026-12-23 — Include repository Copilot hooks and Antigravity startup files in fork and controller checks.
 

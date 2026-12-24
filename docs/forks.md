@@ -741,7 +741,8 @@ fuller list, run `coop secrets find --include-ignored` in the fork.
 | `nix` | `flake.nix`, `shell.nix`, `default.nix` |
 | `Cursor hooks`, `Cursor worktree setup` | `.cursor/hooks.json`, `.cursor/worktrees.json` |
 | `dev container setup` | `.devcontainer.json`, `.devcontainer/devcontainer.json`, `.devcontainer/<name>/devcontainer.json` |
-| `OpenCode plugin` | JavaScript and TypeScript files directly under `.opencode/plugins/` or `.opencode/plugin/` |
+| `OpenCode plugin` | JavaScript and TypeScript files directly under `.opencode/plugins/` or `.opencode/plugin/` and changes to entry points or scripts in an immediate plugin package under `.opencode/plugins/` |
+| `OpenCode command` | A Markdown command with a new or changed shell block. The shell runs when you invoke the command. Editing the surrounding prose alone adds no row. |
 | `Copilot hooks` | JSON files directly in the repository's `.github/hooks/`, plus `settings.json` and `settings.local.json` in `.github/copilot/` |
 | `Antigravity` | `hooks.json`, `mcp_config.json` and files in `plugins/<name>/` under `.agent/`, `.agents/`, `_agent/` or `_agents/` |
 | `editor task` | `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.zed/tasks.json`, `.zed/settings.json`, `.idea/*.xml` |

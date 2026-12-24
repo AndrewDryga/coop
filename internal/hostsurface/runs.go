@@ -30,9 +30,10 @@ type Content func(change gitdiff.Change) (old, new []byte, ok bool)
 // It is the Classify table and the configured paths, plus the files below that a person is told
 // about and no merge waits for: agents edit them in ordinary work.
 //
-// Four files count only when the part of them that runs or selects a program differs: the
+// Some files count only when the part of them that runs or selects a program differs: the
 // "scripts" of a package.json, the "tasks" of a deno.json, the [build-system] table of a
-// pyproject.toml, and the go and toolchain lines of a go.mod or go.work. That needs read: with a
+// pyproject.toml, the go and toolchain lines of a go.mod or go.work, and shell blocks in
+// OpenCode commands. That needs read: with a
 // nil read they are never listed, and one whose contents could not be read is listed. A rename's
 // new path counts; results are sorted by path and deduplicated. Display escaping belongs to the
 // caller.
@@ -64,6 +65,29 @@ func (c Configured) told(change gitdiff.Change, read Content) surface {
 		}
 		old, updated, ok := read(change)
 		return !ok || part(old, updated)
+	}
+	dir := path.Dir(p)
+	renamed := change.OldPath != "" && change.OldPath != change.Path
+	if strings.HasSuffix("/"+path.Dir(dir), "/.opencode/plugins") {
+		switch base {
+		case "package.json":
+			if !renamed && !differs(openCodePackageChanged) {
+				return surface{}
+			}
+			fallthrough
+		case "index.js", "index.ts":
+			return surface{reason: "Can load code from this plugin package when you start OpenCode.", when: "OpenCode plugin"}
+		}
+	}
+	if path.Ext(base) == ".md" && (strings.Contains("/"+p, "/.opencode/commands/") || strings.Contains("/"+p, "/.opencode/command/")) {
+		if differs(func(old, updated []byte) bool {
+			if renamed {
+				old = nil // the same text can become a command at its new name
+			}
+			return openCodeShellChanged(old, updated)
+		}) {
+			return surface{reason: "Can run shell commands when you invoke this OpenCode command.", when: "OpenCode command"}
+		}
 	}
 	switch base {
 	case "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml":
@@ -152,7 +176,6 @@ func (c Configured) told(change gitdiff.Change, read Content) surface {
 		}
 	}
 	if ext := path.Ext(base); ext == ".js" || ext == ".ts" {
-		dir := path.Dir(p)
 		if (path.Base(dir) == "plugins" || path.Base(dir) == "plugin") && path.Base(path.Dir(dir)) == ".opencode" {
 			return surface{reason: "Loads a plugin when you start OpenCode.", when: "OpenCode plugin"}
 		}
@@ -161,6 +184,53 @@ func (c Configured) told(change gitdiff.Change, read Content) surface {
 		return surface{reason: "Runs build steps when you build the image.", when: whenImage}
 	}
 	return surface{}
+}
+
+// A new package can select an entry point by convention. For an existing
+// one, keep version and dependency updates out of the run summary.
+func openCodePackageChanged(old, updated []byte) bool {
+	var before, after struct{ Main, Module, Type, Exports, Opencode, Scripts any }
+	if json.Unmarshal(old, &before) != nil || json.Unmarshal(updated, &after) != nil {
+		return !bytes.Equal(old, updated)
+	}
+	return !reflect.DeepEqual(before, after)
+}
+
+// OpenCode expands !`...` before sending a command. Compare only the shell
+// blocks, in order, and never put their contents in the report.
+func openCodeShellChanged(old, updated []byte) bool {
+	next := func(data []byte) ([]byte, []byte) {
+		for len(data) > 0 {
+			_, body, found := bytes.Cut(data, []byte("!`"))
+			if !found {
+				break
+			}
+			block, rest, closed := bytes.Cut(body, []byte("`"))
+			if !closed {
+				break
+			}
+			if len(bytes.TrimSpace(block)) > 0 {
+				return block, rest
+			}
+			data = rest
+		}
+		return nil, nil
+	}
+	for {
+		block, rest := next(updated)
+		if block == nil {
+			return false
+		}
+		previous, before := next(old)
+		if previous == nil {
+			return true
+		}
+		// Removing a block alone adds nothing to run.
+		if bytes.Equal(previous, block) {
+			updated = rest
+		}
+		old = before
+	}
 }
 
 func devContainer() surface {
