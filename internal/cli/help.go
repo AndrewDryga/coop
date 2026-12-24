@@ -2650,7 +2650,8 @@ EXIT STATUS
 
 Usage: coop approve [--case-exposure] [--json]
        coop approve [--case-exposure] --digest <digest> --host-keys
-       coop approve [--case-exposure] --digest <digest> --yes [--share-folders] [--use-accounts]
+       coop approve [--case-exposure] --digest <digest> --yes
+           [--share-folders] [--use-accounts]
            [--use-agent-key <host:port>]... [--host-keys-digest <digest>
            [--trust-host-keys] [--trust-changed-key <host:port>]...]
        coop approve --host-files-digest <digest> --yes
