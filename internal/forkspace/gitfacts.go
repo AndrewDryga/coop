@@ -364,12 +364,27 @@ func (f *GitFacts) pointerChanges(work, git *os.Root) []GitChange {
 var checkoutOperations = slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START"})
 
 var operationFiles = map[string][]string{
-	"sequencer":    {"head", "abort-safety", "todo", "opts"},
-	"rebase-merge": rebaseFiles,
-	"rebase-apply": rebaseFiles,
+	"sequencer": {"head", "abort-safety", "todo", "opts"},
+	"rebase-merge": slices.Concat(rebaseFiles, []string{
+		"strategy", "strategy_opts", "update-refs", "amend", "message", "message-fixup", "message-squash",
+		"rewritten-list", "rewritten-pending", "gpg_sign_opt",
+	}),
+	"rebase-apply": slices.Concat(rebaseFiles, []string{
+		"abort-safety", "final-commit", "apply-opt", "threeway", "utf8", "sign", "messageid",
+	}),
 }
 
-var rebaseFiles = []string{"head-name", "onto", "orig-head", "stopped-sha", "git-rebase-todo", "msgnum", "next", "last", "applying", "original-commit"}
+var rebaseFiles = []string{"head-name", "onto", "orig-head", "stopped-sha", "git-rebase-todo", "msgnum", "next", "last", "applying", "original-commit", "author-script", "autostash"}
+
+// A leftover message does not start an operation. Only the matching
+// worktree marker makes these files inputs to a pending decision.
+var operationCompanions = map[string][]string{
+	"rebase-merge":     {"MERGE_MSG", "REBASE_HEAD"},
+	"rebase-apply":     {"MERGE_MSG", "REBASE_HEAD"},
+	"MERGE_HEAD":       {"MERGE_MSG", "MERGE_MODE", "MERGE_AUTOSTASH"},
+	"CHERRY_PICK_HEAD": {"MERGE_MSG"},
+	"REVERT_HEAD":      {"MERGE_MSG"},
+}
 
 // rebase-apply also holds `git am`, which operationChanges tells apart.
 var gitOperations = map[string]string{
@@ -587,23 +602,30 @@ func gitOperationFacts(git *os.Root) (state map[string]string, todo []byte) {
 	state = map[string]string{}
 	for _, name := range checkoutOperations {
 		kind, data := readRootFile(git, name, gitPointerLimit)
-		switch kind {
-		case "gone":
+		if kind == "gone" {
 			continue
-		case "a folder":
-			sum := sha256.New()
+		}
+		sum := sha256.New()
+		add := func(file, kind string, data []byte) {
+			fmt.Fprintf(sum, "%s\x00%s\x00%d\x00", file, kind, len(data))
+			sum.Write(data)
+		}
+		add(name, kind, data)
+		if kind == "a folder" {
 			for _, file := range operationFiles[name] {
-				fileKind, fileData := readRootFile(git, path.Join(name, file), gitRebaseTodoLimit)
-				fmt.Fprintf(sum, "%s\x00%s\x00%d\x00", file, fileKind, len(fileData))
-				sum.Write(fileData)
+				rel := path.Join(name, file)
+				fileKind, fileData := readRootFile(git, rel, gitRebaseTodoLimit)
+				add(rel, fileKind, fileData)
 				if name == "rebase-merge" && file == "git-rebase-todo" {
 					todo = fileData
 				}
 			}
-			state[name] = hex.EncodeToString(sum.Sum(nil))
-		default:
-			state[name] = kind + "\x00" + string(data)
 		}
+		for _, file := range operationCompanions[name] {
+			fileKind, fileData := readRootFile(git, file, gitRebaseTodoLimit)
+			add(file, fileKind, fileData)
+		}
+		state[name] = hex.EncodeToString(sum.Sum(nil))
 	}
 	return state, todo
 }

@@ -1198,6 +1198,11 @@ func TestHostFileApprovalFollowsPausedMerge(t *testing.T) {
 				return out
 			}
 			before := stages()
+			putHostFile(t, repo, ".git/MERGE_MSG", "host edited the pending message\n", 0644)
+			if _, err := current.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("old approval accepted a different merge message: %v", err)
+			}
+			current = hostFileReview(t, repo)
 			if phase == "preview" && (!strings.Contains(before, " 2\toutside") || !strings.Contains(before, " 3\toutside")) {
 				t.Fatalf("missing conflict stages: %q", before)
 			}
@@ -1209,6 +1214,9 @@ func TestHostFileApprovalFollowsPausedMerge(t *testing.T) {
 			}
 			if stages() != before {
 				t.Fatal("changed unrelated merge stages")
+			}
+			if hostFileBody(t, filepath.Join(repo, ".git/MERGE_MSG")) != "host edited the pending message\n" {
+				t.Fatal("overwrote the pending host message")
 			}
 			git("merge", "--abort")
 			if hostFileBody(t, filepath.Join(repo, ".mcp.json")) != reviewedServer {

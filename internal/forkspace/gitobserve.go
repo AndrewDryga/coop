@@ -435,13 +435,25 @@ func reviewOperation(dir string) ([]byte, error) {
 	sum := sha256.New()
 	enc := json.NewEncoder(sum)
 	active := false
+	// Merge messages can contain a large list of paths. Stream their
+	// contents into the digest and bound all operation inputs together.
+	left := int64(64 << 20)
 	record := func(folder *os.File, name string) error {
-		data, err := safefile.ReadRegular(folder, name, gitRebaseTodoLimit)
+		file, err := safefile.OpenRegular(folder, name)
 		if err != nil {
 			return err
 		}
-		digest := sha256.Sum256(data)
-		return enc.Encode([]any{name, digest})
+		defer file.Close()
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(file, left+1))
+		if err != nil {
+			return err
+		}
+		left -= n
+		if left < 0 {
+			return errors.New("the paused Git operation is too large to review")
+		}
+		return enc.Encode([]any{name, [sha256.Size]byte(h.Sum(nil))})
 	}
 	for _, name := range checkoutOperations {
 		_, err := safefile.LstatMode(root, name)
@@ -452,6 +464,11 @@ func reviewOperation(dir string) ([]byte, error) {
 			return nil, err
 		}
 		active = true
+		for _, file := range operationCompanions[name] {
+			if err := record(root, file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+		}
 		files := operationFiles[name]
 		if len(files) == 0 {
 			if err := record(root, name); err != nil {

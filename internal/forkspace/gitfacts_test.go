@@ -273,6 +273,15 @@ func TestGitFactsOperationMarkers(t *testing.T) {
 		{"BISECT_START", "", "bisect"},
 		{"rebase-merge/stopped-sha", "", "rebase"},
 		{"rebase-apply/original-commit", "", "rebase"},
+		{"rebase-merge/update-refs", "", "rebase"},
+		{"rebase-merge/author-script", "", "rebase"},
+		{"rebase-apply/abort-safety", "", "rebase"},
+		{"MERGE_MSG", "MERGE_HEAD", "merge"},
+		{"MERGE_MSG", "rebase-merge/head-name", "rebase"},
+		{"REBASE_HEAD", "rebase-apply/next", "rebase"},
+		{"MERGE_AUTOSTASH", "MERGE_HEAD", "merge"},
+		{"MERGE_MODE", "MERGE_HEAD", "merge"},
+		{"MERGE_MSG", "CHERRY_PICK_HEAD", "cherry-pick"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			repo := factsRepo(t)

@@ -321,7 +321,9 @@ func TestReviewBaseFollowsOperationInOneWorktree(t *testing.T) {
 		return got
 	}
 	main, base := read(repo), read(work)
-	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge/git-rebase-todo", "rebase-apply/next", "sequencer/todo", "BISECT_START"} {
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge/git-rebase-todo", "rebase-apply/next", "sequencer/todo", "BISECT_START",
+		"rebase-merge/author-script", "rebase-merge/strategy_opts", "rebase-merge/update-refs", "rebase-merge/autostash",
+		"rebase-apply/abort-safety", "rebase-apply/author-script", "rebase-apply/autostash"} {
 		t.Run(name, func(t *testing.T) {
 			file := filepath.Join(dir, name)
 			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
@@ -352,5 +354,63 @@ func TestReviewBaseFollowsOperationInOneWorktree(t *testing.T) {
 	}
 	if read(work) != base {
 		t.Fatal("ending the operation changed the base")
+	}
+}
+
+func TestReviewOperationBindsOnlyActiveCompanions(t *testing.T) {
+	for marker, companions := range map[string][]string{
+		"rebase-merge/head-name": {"MERGE_MSG", "REBASE_HEAD"},
+		"rebase-apply/next":      {"MERGE_MSG", "REBASE_HEAD"},
+		"MERGE_HEAD":             {"MERGE_MSG", "MERGE_AUTOSTASH", "MERGE_MODE"},
+		"CHERRY_PICK_HEAD":       {"MERGE_MSG"},
+		"REVERT_HEAD":            {"MERGE_MSG"},
+	} {
+		t.Run(marker, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, data string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func() string {
+				t.Helper()
+				digest, err := reviewOperation(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(digest)
+			}
+			for _, name := range companions {
+				write(name, "initial")
+			}
+			if read() != "" {
+				t.Fatal("a leftover message started an operation")
+			}
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, marker)), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write(marker, "commit")
+			for _, name := range companions {
+				last := read()
+				write(name, strings.Repeat("x", gitRebaseTodoLimit+1))
+				if got := read(); got == last || got != read() {
+					t.Fatalf("%s did not update the active decision", name)
+				}
+				file := filepath.Join(dir, name)
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("missing", file); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := reviewOperation(dir); err == nil {
+					t.Fatalf("accepted a link at %s", name)
+				}
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }
