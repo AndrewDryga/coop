@@ -239,6 +239,12 @@ and views share `shadowpath.HomeOrAbove`, which compares folders, not spellings.
 points at the home repository is refused by the redirect checks above (**Redirects into another
 repository are refused**).
 
+Ordinary fork creation uses `clone --no-hardlinks`. The fork gets its own loose
+objects, pack files and indexes, with the local checkout still named as its origin.
+Existing forks can still share inodes. Keep shared-inode accounting for those.
+Gated previews pin both source tips and transfer objects without hardlinks.
+A review's copy must never turn a check's write into a write to the source.
+
 Session workspace clones use the view itself as their local transport source. A non-local,
 no-checkout clone plus an exact fetch of the validated commit avoids racing mutable loose-object
 files without exposing the source repository's executable Git configuration. Companions and
@@ -503,6 +509,8 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24. Ordinary fork setup and gated review now avoid local object hardlinks. Existing forks are unchanged.
 
 - 2026-12-24. A merge keeps the chosen branch across checks and verifies the fetched commit. An earlier commit on the same branch no longer passes by ancestry alone.
 

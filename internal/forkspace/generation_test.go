@@ -245,7 +245,7 @@ func TestForkGenerationNormalizesInterruptedSetupExclusions(t *testing.T) {
 	if err := os.MkdirAll(Home(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := GitClone(repo, ws); err != nil {
+	if err := GitCloneContext(t.Context(), repo, ws); err != nil {
 		t.Fatal(err)
 	}
 	if err := gitCheckoutNewBranchContext(context.Background(), ws, name); err != nil {

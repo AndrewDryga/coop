@@ -29,6 +29,72 @@ func committedSetupRepo(t *testing.T) string {
 	return repo
 }
 
+func TestForkCloneDiskSpaceDiagnostic(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, why := range []string{"No space left on device", "Disk quota exceeded", "unrelated"} {
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\necho 'private-location: "+why+"' >&2\nexit 128\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		err := GitCloneContext(t.Context(), "source", "target")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 128 || strings.Contains(err.Error(), "private-location") || strings.Contains(err.Error(), "Free space") != (why != "unrelated") {
+			t.Errorf("diagnostic for %q: %v", why, err)
+		}
+	}
+}
+
+func TestSetupOwnsOrdinaryForkObjects(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	repo := committedSetupRepo(t)
+	gitIn(t, repo, "tag", "base")
+	gitIn(t, repo, "repack", "-ad")
+	gitIn(t, repo, "commit", "--allow-empty", "-qm", "loose")
+	ws, err := Setup(repo, "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := filepath.Join(".git", "objects")
+	var loose, packed bool
+	err = filepath.WalkDir(filepath.Join(repo, objects), func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(repo, path)
+		if err != nil {
+			return err
+		}
+		a, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		b, err := os.Stat(filepath.Join(ws, rel))
+		if err != nil {
+			return err
+		}
+		if os.SameFile(a, b) {
+			t.Errorf("fork shares %s with parent", rel)
+		}
+		loose = loose || len(filepath.Base(filepath.Dir(rel))) == 2
+		packed = packed || filepath.Ext(rel) == ".pack"
+		return nil
+	})
+	if err != nil || !loose || !packed {
+		t.Fatalf("inspect loose and packed objects: %v, loose=%v packed=%v", err, loose, packed)
+	}
+	for _, rev := range []string{"HEAD", "base", "refs/remotes/origin/main"} {
+		got := GitOut(ws, "rev-parse", "--verify", rev)
+		if got == "" || (rev == "base" && got != GitOut(repo, "rev-parse", "base")) || (rev != "base" && got != GitOut(repo, "rev-parse", "HEAD")) {
+			t.Fatalf("wrong %s %q", rev, got)
+		}
+	}
+}
+
 func TestSetupAcceptsCloneAlreadyOnRequestedBranch(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")

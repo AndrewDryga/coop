@@ -1,7 +1,9 @@
 # Review and merge agent forks
 
 A fork is a temporary local clone of your repo where an agent can work. You review its changes and
-decide whether to merge them.
+decide whether to merge them. New forks copy local Git objects so a change to the fork's
+object files cannot change those files in your project. Allow disk space for that copy,
+especially for repositories with large histories.
 
 A fork's `origin` is your local project, not a remote server, so a `git push` from the fork can't
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted

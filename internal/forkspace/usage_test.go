@@ -53,7 +53,7 @@ func TestMeasureUsageCountsAHardlinkedInodeOnceAndNamesItShared(t *testing.T) {
 	t.Logf("allocated=%d shared=%d exclusive=%d entries=%d", usage.AllocatedBytes, usage.SharedBytes, usage.ExclusiveBytes(), usage.Entries)
 }
 
-// Ten forks cloned from one checkout hardlink the same git objects. Measured one at a time each
+// Older forks from the same checkout can share Git objects. Measured one at a time each
 // would claim the whole baseline, and the fork root's total would report storage the volume does
 // not hold. One scan across the root charges a shared inode exactly once.
 func TestUsageScanChargesASharedInodeToOneTreeOnly(t *testing.T) {

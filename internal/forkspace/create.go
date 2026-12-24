@@ -25,7 +25,7 @@ func SetupContext(ctx context.Context, repo, name string) (ws string, err error)
 }
 
 // SetupPinnedContext creates a session workspace at an already-validated commit without using
-// Git's racy local hardlink clone optimization. Ordinary forks keep SetupContext's faster clone.
+// local transport. Ordinary forks copy local objects without repacking them.
 func SetupPinnedContext(ctx context.Context, repo, name, commit string) (ws string, err error) {
 	if !ValidObjectID(commit) {
 		return "", errors.New("invalid pinned commit")

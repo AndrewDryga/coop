@@ -80,16 +80,21 @@ var personNoTransport = []string{
 	"-c", "protocol.ftps.allow=never",
 }
 
-// GitClone clones src→dst carrying GitHardening like every other repo-touching git call:
-// inert for a plain local clone, but defense in depth if the source's config was poisoned.
-func GitClone(src, dst string) error {
-	return GitCloneContext(context.Background(), src, dst)
-}
-
+// GitCloneContext keeps local clone behavior for ordinary forks, but the
+// parent must never lend a writable fork its loose objects or pack files.
 func GitCloneContext(ctx context.Context, src, dst string) error {
-	err := TrustedGitCommand(ctx, "", os.Environ(), "clone", "--quiet", src, dst).Run()
+	_, err := TrustedGitCommand(ctx, "", os.Environ(), "clone", "--quiet", "--no-hardlinks", "--", src, dst).Output()
 	if ctx.Err() != nil {
 		return errors.Join(ctx.Err(), err)
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		// Git's diagnostic can include private paths. Keep the actionable
+		// cause without copying the repository's text to the terminal.
+		detail := strings.ToLower(string(exit.Stderr))
+		if strings.Contains(detail, "no space left on device") || strings.Contains(detail, "disk quota exceeded") {
+			return fmt.Errorf("not enough space for the fork's own Git objects. Free space in the fork folder and try again: %w", err)
+		}
 	}
 	return err
 }

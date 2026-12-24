@@ -49,8 +49,8 @@ type Filesystem struct {
 	FreeBytes     int64
 }
 
-// UsageScan measures several trees under ONE accounting. A fork's git objects are hardlinked from
-// the checkout it was cloned from and from every sibling fork, so measuring each tree in isolation
+// UsageScan measures several trees under ONE accounting. Older forks can still share
+// hardlinked Git objects with their siblings, so measuring each tree in isolation
 // would charge the same baseline to all of them and report a fork root far larger than the volume
 // holds. Inside one scan a shared inode is charged exactly once, to whichever tree reaches it
 // first. The single-link charge is independent of that order.

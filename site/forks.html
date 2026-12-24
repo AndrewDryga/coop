@@ -139,7 +139,9 @@
       <article class="docs-main reference-content" aria-label="Reference">
         <section class="doc-section reference-section" id="overview"><h2 class="sr-only">Overview</h2>
 <p>A fork is a temporary local clone of your repo where an agent can work. You review its changes and
-decide whether to merge them.</p>
+decide whether to merge them. New forks copy local Git objects so a change to the fork&#39;s
+object files cannot change those files in your project. Allow disk space for that copy,
+especially for repositories with large histories.</p>
 <p>A fork&#39;s <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can&#39;t
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren&#39;t copied into it. Secrets already in Git history are.</p>
