@@ -293,8 +293,8 @@ func TestFilesystemSnapshotProtectsWhatGitSettingsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []hostGitPath{
-		{".gitconfig", hostsurface.GitSettingsFile}, {"absent/shared.config", hostsurface.GitSettingsFile},
-		{"tools/attributes", hostsurface.GitAttributesFile}, {"tools/excludes", hostsurface.GitAttributesFile},
+		{Path: ".gitconfig", Kind: hostsurface.GitSettingsFile}, {Path: "absent/shared.config", Kind: hostsurface.GitSettingsFile},
+		{Path: "tools/attributes", Kind: hostsurface.GitAttributesFile}, {Path: "tools/excludes", Kind: hostsurface.GitAttributesFile},
 	}
 	if !slices.Equal(s.gitPaths, want) {
 		t.Errorf("git paths = %+v, want %+v", s.gitPaths, want)
@@ -577,7 +577,7 @@ func TestHostFilesPublishOfGitFilesIsAllOrNothing(t *testing.T) {
 // The agents in a box are told which files Git's settings lead to in this project. A project
 // with none gets the note it always had, and no project's note names a hooks folder.
 func TestHostFilesNoteNamesTheGitSettingsFiles(t *testing.T) {
-	note := hostFilesNoteFor([]hostGitPath{{".gitconfig", hostsurface.GitSettingsFile}, {"tools/attributes", hostsurface.GitAttributesFile}})
+	note := hostFilesNoteFor([]hostGitPath{{Path: ".gitconfig", Kind: hostsurface.GitSettingsFile}, {Path: "tools/attributes", Kind: hostsurface.GitAttributesFile}})
 	for _, want := range []string{"Git there reads .gitconfig, tools/attributes because its settings name them", HostFilesPath + "/.claude/settings.json"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("the note lacks %q:\n%s", want, note)
@@ -815,13 +815,55 @@ func TestHostFilesPinStagedHelperLinks(t *testing.T) {
 }
 
 // The same pathname can remain protected and acquire a different meaning to Git.
+func TestHostFilesPreserveV1Drafts(t *testing.T) {
+	repo := linkedHooksFixture(t)
+	box := gitProposals(t, repo)
+	m, err := readHostFilesManifest(repo, box.home, box.id)
+	if err != nil || m.Version != 2 {
+		t.Fatalf("new manifest: %d, %v", m.Version, err)
+	}
+	m.Version = 1
+	if err := writeHostFilesManifest(filepath.Dir(box.Source()), m); err != nil {
+		t.Fatal(err)
+	}
+	const hook = "tools/hooks/pre-commit"
+	putHostFile(t, box.Source(), hook, "legacy\n", 0755)
+	putHostFile(t, box.Source(), ".claude/settings.json", "{}\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Changes) != 2 || len(review.Applicable()) != 1 || review.Applicable()[0].Path != ".claude/settings.json" {
+		t.Fatalf("v1 changes: %+v", review.Changes)
+	}
+	if _, err := review.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := hostFileBody(t, filepath.Join(repo, hook)); got != "true\n" {
+		t.Fatalf("hook changed: %q", got)
+	}
+	if got := hostFileBody(t, filepath.Join(box.Source(), hook)); got != "legacy\n" {
+		t.Fatalf("lost draft: %q", got)
+	}
+	if got := hostFileBody(t, filepath.Join(repo, ".claude/settings.json")); got != "{}\n" {
+		t.Fatalf("unrelated approval: %q", got)
+	}
+}
+
 func TestHostFilesBindLinkedGitPurpose(t *testing.T) {
-	for _, when := range []string{"admission", "review", "prepared", "staged", "same target"} {
+	for _, when := range []string{"admission", "review", "prepared", "staged", "same target", "second module"} {
 		t.Run(when, func(t *testing.T) {
 			repo := linkedHooksFixture(t)
 			change := func() {
 				hooks := filepath.Join(repo, ".git/hooks")
-				if when == "same target" {
+				if when == "second module" {
+					module := filepath.Join(repo, ".git/modules/another")
+					for _, dir := range []string{"objects", "refs"} {
+						if err := os.MkdirAll(filepath.Join(module, dir), 0755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := os.Symlink("../../../tools/hooks", filepath.Join(module, "hooks")); err != nil {
+						t.Fatal(err)
+					}
+				} else if when == "same target" {
 					if err := os.Symlink("../tools/./hooks", hooks+".new"); err != nil {
 						t.Fatal(err)
 					}
@@ -856,7 +898,7 @@ func TestHostFilesBindLinkedGitPurpose(t *testing.T) {
 				t.Fatalf("missing initial proposal: %v", before.Changes)
 			}
 			switch when {
-			case "review", "same target":
+			case "review", "same target", "second module":
 				change()
 			default:
 				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
@@ -1004,6 +1046,16 @@ func TestLinkedStoreFiles(t *testing.T) {
 	}
 	if got := hostFileBody(t, filepath.Join(repo, "settings/module")); got != "[core]\n" {
 		t.Fatalf("changed host settings %q", got)
+	}
+	// The same Git purpose at the same destination in another worktree
+	// cannot stand in for the module that originally requested the file.
+	other := ".git/worktrees/second/config.worktree"
+	link(other, "settings/module")
+	if _, err := review.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("reassigned settings accepted: %v", err)
+	}
+	if err := os.Remove(filepath.Join(repo, other)); err != nil {
+		t.Fatal(err)
 	}
 	link(module+"/config.worktree", "links/current")
 	if result, err := hostFileReview(t, repo).Publish(t.Context()); err != nil || !slices.Equal(result.Published, []string{"settings/module"}) {

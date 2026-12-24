@@ -43,6 +43,9 @@ const (
 type hostGitPath struct {
 	Path string `json:"path"`
 	Kind string `json:"kind"`
+	// The top-level repository has the empty origin. A module or
+	// worktree using the same file must be counted independently.
+	Origin string `json:"origin,omitempty"`
 }
 
 // gitFolderKind reports whether a path of this kind is a folder protected with all it holds.
@@ -113,19 +116,19 @@ func gitInputNames(kind string) []string {
 	return []string{"attributes", "exclude", "sparse-checkout", "grafts"}
 }
 
-func (t *hostFileTree) linkedGitInputs(git string, add func(string, string), unread func(string)) {
-	link := func(dir, name, kind string) {
+func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) {
+	link := func(dir, name, kind, origin string) {
 		if rel, ok := t.child(dir, name); ok && t.mode(rel)&os.ModeSymlink != 0 {
-			add(rel, kind)
+			record(rel, kind, origin)
 		}
 	}
-	folder := func(dir, name, kind, file string) {
+	folder := func(dir, name, kind, file, origin string) {
 		rel, ok := t.child(dir, name)
 		if !ok {
 			return
 		}
 		if t.mode(rel)&os.ModeSymlink != 0 {
-			add(rel, kind)
+			record(rel, kind, origin)
 			at := t.resolve(rel)
 			if !at.ok || len(at.missing) > 0 || at.final == "." {
 				return
@@ -136,26 +139,30 @@ func (t *hostFileTree) linkedGitInputs(git string, add func(string, string), unr
 		// sample links exhaust the supplementary link budget in resolve.
 		if t.mode(rel).IsDir() {
 			for _, n := range gitInputNames(kind) {
-				link(rel, n, file)
+				link(rel, n, file, origin)
 			}
 		}
 	}
 	// A submodule update rewrites core.worktree in its config even
 	// when unchanged. That file needs a private writable store.
-	link(git, "config", hostsurface.GitSettingsFile)
+	link(git, "config", hostsurface.GitSettingsFile, "")
 	stores := []string{git}
 	left := fsfilter.MaxPaths
 	for len(stores) > 0 {
 		dir := stores[0]
 		stores = stores[1:]
-		link(dir, "config.worktree", hostsurface.GitSettingsFile)
-		folder(dir, "hooks", hostsurface.GitHooksFolder, hostsurface.GitHookFile)
-		folder(dir, "info", hostsurface.GitInfoFolder, hostsurface.GitAttributesFile)
+		origin := ""
+		if dir != git {
+			origin = dir
+		}
+		link(dir, "config.worktree", hostsurface.GitSettingsFile, origin)
+		folder(dir, "hooks", hostsurface.GitHooksFolder, hostsurface.GitHookFile, origin)
+		folder(dir, "info", hostsurface.GitInfoFolder, hostsurface.GitAttributesFile, origin)
 
 		groups := []string{path.Join(dir, "modules")}
 		for _, wt := range t.gitChildren(path.Join(dir, "worktrees"), &left) {
 			if t.mode(wt).IsDir() {
-				link(wt, "config.worktree", hostsurface.GitSettingsFile)
+				link(wt, "config.worktree", hostsurface.GitSettingsFile, wt)
 				groups = append(groups, path.Join(wt, "modules"))
 			}
 		}
@@ -205,8 +212,8 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		return out
 	}
 	seen := map[hostGitPath]bool{}
-	add := func(rel, kind string) {
-		if target := (hostGitPath{rel, kind}); rel != "." && !seen[target] {
+	add := func(rel, kind, origin string) {
+		if target := (hostGitPath{Path: rel, Kind: kind, Origin: origin}); rel != "." && !seen[target] {
 			seen[target] = true
 			out.targets = append(out.targets, target)
 		}
@@ -281,7 +288,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
 			for _, value := range values[key] {
 				if rel, inside := gitPathInside(t.root, value, "."); inside {
-					add(rel, hostsurface.GitAttributesFile)
+					add(rel, hostsurface.GitAttributesFile, "")
 				}
 			}
 		}
@@ -302,7 +309,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 				if !inside {
 					continue
 				}
-				add(rel, hostsurface.GitSettingsFile)
+				add(rel, hostsurface.GitSettingsFile, "")
 				if next.depth >= maxGitIncludeDepth {
 					unread(path.Clean(rel) + " is included more than 4 files deep and was not read")
 					continue
@@ -354,8 +361,8 @@ func (t *hostFileTree) boundedNames(dir string, maxEntries int) ([]string, bool)
 func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 	var out []hostGitPath
 	seen := map[hostGitPath]bool{}
-	add := func(rel, kind string) {
-		if target := (hostGitPath{rel, kind}); rel != "." && !seen[target] {
+	add := func(rel, kind, origin string) {
+		if target := (hostGitPath{Path: rel, Kind: kind, Origin: origin}); rel != "." && !seen[target] {
 			seen[target] = true
 			out = append(out, target)
 		}
@@ -371,14 +378,14 @@ func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 		case !gitFolderKind(target.Kind):
 			// A name that is a folder today is protected as it stands and takes no proposal.
 			if len(at.missing) > 0 || !t.mode(final).IsDir() {
-				add(final, target.Kind)
+				add(final, target.Kind, target.Origin)
 			}
 		case len(at.missing) > 0:
-			add(final, target.Kind)
+			add(final, target.Kind, target.Origin)
 		case !t.mode(final).IsDir():
-			add(final, fileKind[target.Kind])
+			add(final, fileKind[target.Kind], target.Origin)
 		default:
-			add(final, target.Kind)
+			add(final, target.Kind, target.Origin)
 			links := 0
 			children, _ := t.boundedNames(final, maxHookFolderEntries)
 			for _, name := range children {
@@ -389,13 +396,13 @@ func (g gitTargets) resolve(t *hostFileTree) []hostGitPath {
 					break
 				}
 				if to := t.resolve(name); to.ok && len(to.missing) == 0 && t.mode(to.final).IsRegular() {
-					add(to.final, fileKind[target.Kind])
+					add(to.final, fileKind[target.Kind], target.Origin)
 				}
 			}
 		}
 	}
 	slices.SortFunc(out, func(a, b hostGitPath) int {
-		return strings.Compare(a.Path+"\x00"+a.Kind, b.Path+"\x00"+b.Kind)
+		return strings.Compare(a.Path+"\x00"+a.Kind+"\x00"+a.Origin, b.Path+"\x00"+b.Kind+"\x00"+b.Origin)
 	})
 	return out
 }
@@ -416,6 +423,7 @@ func gitUses(paths []hostGitPath, profile fsfilter.Profile, file string) map[hos
 	file = fsfilter.NormalizeName(file, profile)
 	for _, target := range paths {
 		target.Path = fsfilter.NormalizeName(target.Path, profile)
+		target.Origin = fsfilter.NormalizeName(target.Origin, profile)
 		if file != "" && file != target.Path && !(gitFolderKind(target.Kind) && strings.HasPrefix(file, target.Path+"/")) {
 			continue
 		}

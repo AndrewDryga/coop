@@ -584,8 +584,10 @@ such as `/coop/host-files/.claude/settings.json`. The agent changes the copy, ad
 `/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. The Codex files are there
 under `/coop/host-files/.codex/`, and the
 [Git settings files in the checkout](#settings-files-in-the-checkout) are there too. A change to
-one of those needs a fresh proposal if Git now uses a different path or reads the file for a
-different purpose. The proposed path must match the spelling on disk. Nothing changes in the
+one of those needs a fresh proposal if the path, its purpose or the set of Git worktrees and
+modules that use it changes. For example, a second module can start using the same hook.
+If an older draft lacks this information, co:op keeps it and asks for a new proposal from a
+fresh box. Other files can still be approved. The proposed path must match the spelling on disk. Nothing changes in the
 checkout until you answer the review, in the desktop app or with `coop approve` on the host. In a
 terminal it reads:
 

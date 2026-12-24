@@ -5,6 +5,11 @@ decide whether to merge them. New forks copy local Git objects so a change to th
 object files cannot change those files in your project. Allow disk space for that copy,
 especially for repositories with large histories.
 
+Older forks may still share Git objects with the project. Before a writable launch,
+co:op separates those files in the managed fork. It keeps staged changes and local
+edits in place. If there is too little space, free some disk space and retry the
+command. Completed copies are reused.
+
 A fork's `origin` is your local project, not a remote server, so a `git push` from the fork can't
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren't copied into it. Secrets already in Git history are.
@@ -56,8 +61,8 @@ The network options (`--egress`, `--allow-domain`, `--egress-rules`) work as for
 introduction to the workflow.
 
 An ordinary fork keeps the agent's edits out of your checkout while it works, but you still need to
-trust what it writes. Git can share object files between the fork and your repo, and Git or editor
-settings the agent writes can run code when you open the fork on your computer. Use
+trust what it writes. Git or editor settings the agent writes can run code when you open the
+fork on your computer. Use
 [`--isolated`](#isolated-write-forks) to give the fork its own Git storage and to have co:op check
 its commits before they enter your checkout.
 

@@ -142,6 +142,10 @@
 decide whether to merge them. New forks copy local Git objects so a change to the fork&#39;s
 object files cannot change those files in your project. Allow disk space for that copy,
 especially for repositories with large histories.</p>
+<p>Older forks may still share Git objects with the project. Before a writable launch,
+co:op separates those files in the managed fork. It keeps staged changes and local
+edits in place. If there is too little space, free some disk space and retry the
+command. Completed copies are reused.</p>
 <p>A fork&#39;s <code>origin</code> is your local project, not a remote server, so a <code>git push</code> from the fork can&#39;t
 reach GitHub or wherever you host the code. The fork starts from your last commit, so uncommitted
 and Git-ignored files aren&#39;t copied into it. Secrets already in Git history are.</p>
@@ -180,8 +184,8 @@ coop fork perf frontier                # a preset
 <a href="networking.html">networking</a>. The <a href="https://coop.dryga.com/docs.html#forks">overview</a> has a short
 introduction to the workflow.</p>
 <p>An ordinary fork keeps the agent&#39;s edits out of your checkout while it works, but you still need to
-trust what it writes. Git can share object files between the fork and your repo, and Git or editor
-settings the agent writes can run code when you open the fork on your computer. Use
+trust what it writes. Git or editor settings the agent writes can run code when you open the
+fork on your computer. Use
 <a href="#isolated-write-forks"><code>--isolated</code></a> to give the fork its own Git storage and to have co:op check
 its commits before they enter your checkout.</p>
 </section><section class="doc-section reference-section" id="what-a-new-fork-gets"><h2>What a new fork gets</h2>

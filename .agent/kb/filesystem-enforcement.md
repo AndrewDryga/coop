@@ -515,7 +515,8 @@ Facts that are easy to get wrong:
   (`currentGitPaths`, a `hostFileTree` with no inventory that asks the disk) once per box, and
   only when such a path has a change: a path they no longer lead to is `Refused`
   (`hostFileUnnamed`). Admission compares the resolved list under the proposal lock. A review
-  and each individual write require the same resolved name and Git purpose. Replacing a link
+  and each individual write require the same resolved name, Git purpose and originating
+  administrative directories. Replacing a link
   with another spelling of the same destination still works. A switch from hooks to info
   requires a fresh proposal. The change is judged first, because `key()` holds the conflict and must be
   the same for the status scan, which reads no settings. `Publish` reviews again under the lock,
@@ -1238,6 +1239,11 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Record the module and worktree using each linked Git input. A new consumer
+  of an existing hook needs a fresh review even if the destination stays the same.
+  Version 1 manifests have no store identity. Retain their drafts, request a new proposal
+  for those Git targets and allow unrelated changes to proceed.
 
 - 2026-12-24. Report changed bisect, sequencer and paused rebase progress with the same markers that guard publication.
 - 2026-12-24 — Added ignored hidden names and exact sharing. Verified the kernel guard

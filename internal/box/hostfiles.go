@@ -54,7 +54,7 @@ const (
 	maxHostFileDiffLines = 1000 // lines a side; a change with more is not shown, so not applied
 	maxHostFileLineBytes = 4096
 	maxDismissedChanges  = 512
-	hostFilesVersion     = 1
+	hostFilesVersion     = 2 // v1 recorded the destination and role but not the Git store using it
 	hostFilesKeptFor     = 30 * 24 * time.Hour
 	hostFileDiffContext  = 3
 )
@@ -393,7 +393,7 @@ func readHostFilesManifest(repo, home, id string) (hostFilesManifest, error) {
 		return manifest, errHostFilesNotThisProject
 	}
 	ino, err := projectIdentity(repo)
-	if err != nil || json.Unmarshal(body, &manifest) != nil || manifest.Version != hostFilesVersion || manifest.Project != repo ||
+	if err != nil || json.Unmarshal(body, &manifest) != nil || (manifest.Version != 1 && manifest.Version != hostFilesVersion) || manifest.Project != repo ||
 		manifest.Box != id || manifest.RootIno != ino {
 		return manifest, errHostFilesNotThisProject
 	}
@@ -862,9 +862,15 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 		}
 		c.gitProfile = manifest.Profile
 		c.gitUses = gitUses(manifest.Git, manifest.Profile, c.Path)
+		// An old proposal for a module and a new request from the main
+		// checkout can otherwise have exactly the same destination and role.
+		if manifest.Version == 1 && len(c.gitUses) != 0 {
+			c.Refused, c.Applied, c.Diff = "This draft predates Git worktree checks. The draft is saved. Propose the change from a new box.", false, nil
+			return
+		}
 		now := gitUses(gitNow, manifest.Profile, c.Path)
 		if !maps.Equal(c.gitUses, now) {
-			c.Refused, c.Applied, c.Diff = "Git now uses a different path or reads this file for a different purpose. Propose the change from a new box.", false, nil
+			c.Refused, c.Applied, c.Diff = "The Git checkout, path or purpose of this file changed. Propose the change from a new box.", false, nil
 			if len(now) == 0 {
 				c.Refused = hostFileUnnamed
 			}
@@ -1873,8 +1879,13 @@ func hostFilesNoteFor(git []hostGitPath) string {
 	gitRuns := ""
 	if len(git) > 0 {
 		names := make([]string, 0, 3)
-		for _, named := range git[:min(len(git), 3)] {
-			names = append(names, named.Path)
+		for _, named := range git {
+			if !slices.Contains(names, named.Path) {
+				names = append(names, named.Path)
+			}
+			if len(names) == 3 {
+				break
+			}
 		}
 		gitRuns = ", and Git there reads " + strings.Join(names, ", ") + " because its settings name them"
 	}
