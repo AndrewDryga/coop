@@ -228,11 +228,16 @@ get wrong:
   differs after it ended (internal/forkspace/gitfacts.go): `box.Run` beside `prepareGitSettings`
   with the same condition, the loop around each work attempt (`RunSpec.GitChangesByCaller`, set
   only on work-mode boxes, keeps `box.Run` from printing a second list; review, rebase and
-  preflight boxes print their own). Facts that are easy to get wrong: the trusted view rejects special files in
-  refs and logs. If a file changes during the read, Git can still wait for a writer, so
-  every Git call of a capture or a comparison shares one 3 s context (`gitFactsLimit`) and a
-  stopped comparison prints nothing, since a killed command answers like one that found nothing;
-  the command is printed on its own line and `·` and Unicode spaces are escaped in box-written
+  preflight boxes print their own). Approval and reporting share the repository's
+  operation markers. A sequencer's pending commands and options contribute to a
+  digest. A stopped cherry-pick or revert owns its sequencer row. An unchanged
+  operation produces no warning. Bisect state is independent. The host still owns
+  the decision to continue or abort. Reporting alone cannot isolate operations.
+
+  The trusted view rejects special files in refs and logs. If a file changes during
+  the read, Git can still wait for a writer. All Git calls during capture or comparison
+  share one 3 s context (`gitFactsLimit`). A stopped comparison prints nothing.
+  The command is printed on its own line and `·` and Unicode spaces are escaped in box-written
   fields, or a ref or exec line could forge the command field; a branch that moved forward is
   never listed (its restore command would discard commits); remote-tracking refs are only
   counted; an unreadable or empty stash log while `refs/stash` exists is skipped (`git log -g`
@@ -1233,6 +1238,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24. Report changed bisect, sequencer and paused rebase progress with the same markers that guard publication.
 - 2026-12-24 — Added ignored hidden names and exact sharing. Verified the kernel guard
   with a mixed editor folder, two real branch switches and a share and revoke cycle.
 

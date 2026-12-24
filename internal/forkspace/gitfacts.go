@@ -359,24 +359,45 @@ func (f *GitFacts) pointerChanges(work, git *os.Root) []GitChange {
 	return rows
 }
 
-// gitOperations is what a person calls each name in viewOperationState. rebase-apply also holds
-// `git am`, which operationChanges tells apart.
+// Observe the same operation files for reporting, publication and approval.
+// The trusted view has its own narrower list of operations that it can resume.
+var checkoutOperations = slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START"})
+
+var operationFiles = map[string][]string{
+	"sequencer":    {"head", "abort-safety", "todo", "opts"},
+	"rebase-merge": rebaseFiles,
+	"rebase-apply": rebaseFiles,
+}
+
+var rebaseFiles = []string{"head-name", "onto", "orig-head", "stopped-sha", "git-rebase-todo", "msgnum", "next", "last", "applying", "original-commit"}
+
+// rebase-apply also holds `git am`, which operationChanges tells apart.
 var gitOperations = map[string]string{
 	"rebase-merge":     "rebase",
 	"rebase-apply":     "rebase",
 	"MERGE_HEAD":       "merge",
 	"CHERRY_PICK_HEAD": "cherry-pick",
 	"REVERT_HEAD":      "revert",
+	"sequencer":        "Git sequence",
+	"BISECT_START":     "bisect",
 }
 
 func (f *GitFacts) operationChanges(git *os.Root) []GitChange {
 	now, todo := gitOperationFacts(git)
+	var rows []GitChange
 	current, changed := "", false
 	// A rebase that stopped on a commit leaves CHERRY_PICK_HEAD too: the first name present owns
 	// the state, and a change in any of it counts.
-	for _, name := range viewOperationState {
+	for _, name := range checkoutOperations {
 		state, ok := now[name]
 		if !ok {
+			continue
+		}
+		// A bisect can be in progress alongside another operation.
+		if name == "BISECT_START" {
+			if was, had := f.operations[name]; !had || was != state {
+				rows = append(rows, GitChange{Name: gitOperations[name], What: "unfinished"})
+			}
 			continue
 		}
 		if current == "" {
@@ -387,7 +408,7 @@ func (f *GitFacts) operationChanges(git *os.Root) []GitChange {
 		}
 	}
 	if !changed {
-		return nil
+		return rows
 	}
 	// Another session may be in the middle of the operation, so only the one that would run a
 	// command gets the command that abandons it.
@@ -405,7 +426,7 @@ func (f *GitFacts) operationChanges(git *os.Root) []GitChange {
 			row.Name = "am"
 		}
 	}
-	return []GitChange{row}
+	return append(rows, row)
 }
 
 // gitFactOutput is one Git command of a capture or a comparison, stopped with ctx.
@@ -560,18 +581,18 @@ func gitModuleFacts(git *os.Root) map[string]bool {
 	return found
 }
 
-// gitOperationFacts digests what Git keeps of an unfinished rebase, merge, cherry-pick or revert,
-// by its name in viewOperationState, and returns an interactive rebase's remaining list.
+// gitOperationFacts digests unfinished operations and returns an interactive
+// rebase's remaining list. Sequencer instructions never appear in the report.
 func gitOperationFacts(git *os.Root) (state map[string]string, todo []byte) {
 	state = map[string]string{}
-	for _, name := range viewOperationState {
+	for _, name := range checkoutOperations {
 		kind, data := readRootFile(git, name, gitPointerLimit)
 		switch kind {
 		case "gone":
 			continue
 		case "a folder":
 			sum := sha256.New()
-			for _, file := range []string{"git-rebase-todo", "onto", "orig-head", "head-name", "next", "last", "applying"} {
+			for _, file := range operationFiles[name] {
 				fileKind, fileData := readRootFile(git, path.Join(name, file), gitRebaseTodoLimit)
 				fmt.Fprintf(sum, "%s\x00%s\x00%d\x00", file, fileKind, len(fileData))
 				sum.Write(fileData)

@@ -265,6 +265,79 @@ func TestGitFactsSubmodulePointers(t *testing.T) {
 	}
 }
 
+func TestGitFactsOperationMarkers(t *testing.T) {
+	for _, tc := range []struct{ file, marker, want string }{
+		{"sequencer/todo", "", "Git sequence"},
+		{"sequencer/opts", "CHERRY_PICK_HEAD", "cherry-pick"},
+		{"sequencer/head", "REVERT_HEAD", "revert"},
+		{"BISECT_START", "", "bisect"},
+		{"rebase-merge/stopped-sha", "", "rebase"},
+		{"rebase-apply/original-commit", "", "rebase"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			repo := factsRepo(t)
+			before := factsCapture(t, repo)
+			write := func(name, data string) {
+				t.Helper()
+				file := filepath.Join(repo, ".git", name)
+				if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.marker != "" {
+				write(tc.marker, factsID(t, repo, "HEAD")+"\n")
+			}
+			write(tc.file, "private first value")
+			want := tc.want + " · unfinished"
+			if rows := factsRows(before); len(rows) != 1 || rows[0] != want {
+				t.Errorf("new: %q, want only %q", rows, want)
+			}
+			ongoing := factsCapture(t, repo)
+			if rows := factsRows(ongoing); len(rows) != 0 {
+				t.Errorf("unchanged: %q", rows)
+			}
+			write(tc.file, "private next value")
+			if rows := factsRows(ongoing); len(rows) != 1 || rows[0] != want {
+				t.Errorf("changed: %q, want only %q", rows, want)
+			}
+		})
+	}
+}
+
+func TestGitFactsBisectAlongsideCherryPick(t *testing.T) {
+	repo := factsRepo(t)
+	start := filepath.Join(repo, ".git", "BISECT_START")
+	pick := filepath.Join(repo, ".git", "CHERRY_PICK_HEAD")
+	write := func(file, data string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(data+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := factsCapture(t, repo)
+	write(start, "main")
+	write(pick, factsID(t, repo, "HEAD"))
+	if rows := factsRows(before); len(rows) != 2 || rows[0] != "bisect · unfinished" || rows[1] != "cherry-pick · unfinished" {
+		t.Fatalf("concurrent operations: %q", rows)
+	}
+	during := factsCapture(t, repo)
+	write(start, "topic")
+	if rows := factsRows(during); len(rows) != 1 || rows[0] != "bisect · unfinished" {
+		t.Fatalf("changed bisect: %q", rows)
+	}
+	for _, path := range []string{start, pick} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows := factsRows(during); len(rows) != 0 {
+		t.Fatalf("completed: %q", rows)
+	}
+}
+
 func TestGitFactsUnfinishedOperations(t *testing.T) {
 	plant := func(t *testing.T, repo, todo string) {
 		t.Helper()

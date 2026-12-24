@@ -218,7 +218,7 @@ func checkGitPublicationDir(dir string) error {
 		return err
 	}
 	defer root.Close()
-	for _, name := range slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START", "index.lock"}) {
+	for _, name := range slices.Concat(checkoutOperations, []string{"index.lock"}) {
 		_, err := root.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -226,16 +226,10 @@ func checkGitPublicationDir(dir string) error {
 		if err != nil {
 			return fmt.Errorf("cannot check Git operation state: %w", err)
 		}
-		operation := gitOperations[name]
-		switch name {
-		case "sequencer":
-			operation = "Git sequence"
-		case "BISECT_START":
-			operation = "bisect"
-		case "index.lock":
+		if name == "index.lock" {
 			return errors.New("the Git index is locked")
 		}
-		return &GitOperationError{Name: operation}
+		return &GitOperationError{Name: gitOperations[name]}
 	}
 	return nil
 }
@@ -391,7 +385,7 @@ func reviewOperation(dir string) ([]byte, error) {
 		digest := sha256.Sum256(data)
 		return enc.Encode([]any{name, digest})
 	}
-	for _, name := range slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START"}) {
+	for _, name := range checkoutOperations {
 		_, err := safefile.LstatMode(root, name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -400,13 +394,8 @@ func reviewOperation(dir string) ([]byte, error) {
 			return nil, err
 		}
 		active = true
-		var files []string
-		switch name {
-		case "sequencer":
-			files = []string{"head", "abort-safety", "todo", "opts"}
-		case "rebase-merge", "rebase-apply":
-			files = []string{"head-name", "onto", "orig-head", "stopped-sha", "git-rebase-todo", "msgnum", "next", "last", "applying", "original-commit"}
-		default:
+		files := operationFiles[name]
+		if len(files) == 0 {
 			if err := record(root, name); err != nil {
 				return nil, err
 			}
