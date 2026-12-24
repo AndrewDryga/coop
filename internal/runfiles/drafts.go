@@ -51,7 +51,7 @@ func RescueDrafts(root *os.Root, dir string) error {
 			continue
 		}
 		switch kind {
-		case "roles", "skills", "rules", "commands", "settings", "task":
+		case "roles", "skills", "rules", "commands", "settings", "hooks", "task":
 		default:
 			continue
 		}

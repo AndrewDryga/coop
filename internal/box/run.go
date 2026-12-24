@@ -2171,7 +2171,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if slices.ContainsFunc(proleMounts, covers) || slices.ContainsFunc(synthMounts, covers) {
 					continue
 				}
-				if folder.kind == "skills" {
+				if folder.hasFallback() {
 					if err := folder.checkTarget(); err != nil {
 						return -1, err
 					}

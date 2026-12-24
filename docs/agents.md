@@ -88,8 +88,10 @@ and its helper files together with `coop approve`. The review lists changes to
 
 Use `coop approve` in the project to review changes to personal roles and skills
 that an agent loads from its home. The same review covers Codex and Claude rules
-and Claude commands. Rules can change the instructions an agent follows or which
-commands it can run without asking. The desktop approval panel shows the same files.
+and Claude commands and hooks. Rules can change the instructions an agent follows or which
+commands it can run without asking. Review the hooks folder as a whole because a hook can
+run other files in it. If the project has `.agent/claude/hooks/` and no `.claude/hooks/`,
+co:op uses the project fallback in place of personal hooks. The desktop approval panel shows the same files.
 
 A native session uses
 the files you accepted for that project, provider and account. Editor sessions keep their own

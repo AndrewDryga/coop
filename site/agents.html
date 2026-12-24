@@ -296,8 +296,10 @@ and its helper files together with <code>coop approve</code>. The review lists c
 <h3 id="personal-roles-and-skills">Personal roles and skills</h3>
 <p>Use <code>coop approve</code> in the project to review changes to personal roles and skills
 that an agent loads from its home. The same review covers Codex and Claude rules
-and Claude commands. Rules can change the instructions an agent follows or which
-commands it can run without asking. The desktop approval panel shows the same files.</p>
+and Claude commands and hooks. Rules can change the instructions an agent follows or which
+commands it can run without asking. Review the hooks folder as a whole because a hook can
+run other files in it. If the project has <code>.agent/claude/hooks/</code> and no <code>.claude/hooks/</code>,
+co:op uses the project fallback in place of personal hooks. The desktop approval panel shows the same files.</p>
 <p>A native session uses
 the files you accepted for that project, provider and account. Editor sessions keep their own
 settings across account switches.</p>

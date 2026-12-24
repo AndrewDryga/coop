@@ -120,7 +120,9 @@ func (h personalFolder) settings() personalFolder {
 }
 
 func (h personalFolder) nestedSettings() bool { return h.kind == "settings" && h.sub != "home" }
-func (h personalFolder) grouped() bool        { return h.kind == "skills" || h.nestedSettings() }
+func (h personalFolder) grouped() bool {
+	return h.kind == "skills" || h.kind == "hooks" || h.nestedSettings()
+}
 
 func (h personalFolder) approvedFile() string { return "approved-" + h.kind + ".json" }
 func (h personalFolder) draftPrefix() string  { return strings.TrimSuffix(h.kind, "s") + "-draft-" }
@@ -356,7 +358,7 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 // A skill and its supporting scripts form a unit. A dedicated settings
 // folder can likewise hold both a server definition and its helpers.
 func (h personalFolder) group(path string) string {
-	if h.nestedSettings() {
+	if h.nestedSettings() || h.kind == "hooks" {
 		return h.sub
 	}
 	if h.kind == "skills" {
@@ -609,7 +611,9 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		for i, c := range r.Changes {
 			if c.Applicable() && blocked[h.group(strings.TrimPrefix(c.Path, h.sub+"/"))] {
 				r.Changes[i].Conflict = "another file in this skill could not be applied"
-				if h.nestedSettings() {
+				if h.kind == "hooks" {
+					r.Changes[i].Conflict = "another file in this hooks folder could not be applied"
+				} else if h.nestedSettings() {
 					r.Changes[i].Conflict = "another file in this configuration folder could not be applied"
 				}
 			}
@@ -876,9 +880,9 @@ func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (pers
 		return personalFolder{}, errors.New("personal folder does not match the selected home")
 	}
 	for _, folder := range h.folders() {
-		// Skills may be supplied by the project's fallback. The mount
+		// Skills and hooks may be supplied by the project's fallback. The mount
 		// builder checks them once it knows which source won.
-		if folder.kind != "skills" {
+		if !folder.hasFallback() {
 			if err := folder.checkTarget(); err != nil {
 				return personalFolder{}, err
 			}
@@ -886,6 +890,8 @@ func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (pers
 	}
 	return h, nil
 }
+func (h personalFolder) hasFallback() bool { return h.kind == "skills" || h.kind == "hooks" }
+
 func (h personalFolder) checkTarget() error {
 	home := filepath.Join(h.dir, "home")
 	root, err := safefile.OpenRoot(home)

@@ -1638,6 +1638,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             "Personal rules for future sessions",
             "These rules can change which instructions an agent follows or which commands it can run without asking.",
         )
+    } else if files.personal_kind == "hooks" {
+        (
+            "Personal hooks for future sessions",
+            "Claude can run these files automatically in future sessions. Check the whole folder before applying.",
+        )
     } else if files.personal_kind == "commands" {
         (
             "Personal commands for future sessions",

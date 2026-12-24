@@ -43,7 +43,7 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-Approved personal roles, skills, rules, commands and provider settings live beside a provider's mounted home. The owner record, generation and
+Approved personal roles, skills, rules, commands, hooks and provider settings live beside a provider's mounted home. The owner record, generation and
 account or editor scope select one approved snapshot. A writable launch copy produces a
 separate draft on exit. Presets include the approved files in a read-only directory with
 generated names winning. The `host_files` panel answers one group at a time. A personal file digest
@@ -91,6 +91,7 @@ an immediate child of a run folder or its filtered `files` folder.
 
 ## Changelog
 
+- 2026-12-23 — Keep Claude personal hooks together for review. An existing project hooks mount takes precedence and stays outside the personal draft.
 - 2026-12-23 — Review the Antigravity config directory as one group. Omit the nested agents mount and generated MCP file before scanning for edits. Changed private files stay outside mounted folders.
 - 2026-12-23 — give Grok a writable private root with a nested sessions bind. Save only native settings and keep unexpected sign-ins for private recovery.
 - 2026-12-23 — keep Codex settings proposals in the provider home and selected bytes in host custody. See the MCP projection card.

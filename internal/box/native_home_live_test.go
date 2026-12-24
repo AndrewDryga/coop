@@ -200,19 +200,20 @@ func TestFilesystemClaudePersonalInputsRuntime(t *testing.T) {
 		}
 	}
 	run(`echo saved > session-marker
-for name in commands rules; do
+for name in commands rules hooks; do
   echo "$name" > "$name/new"
   mv "$name/new" "$name/example.md"
 done`)
 	run(`test "$(cat session-marker)" = saved
 test ! -e commands/example.md
+test ! -e hooks/example.md
 test ! -e rules/example.md`)
-	for _, kind := range []string{"commands", "rules"} {
+	for _, kind := range []string{"commands", "rules", "hooks"} {
 		review, err := ReviewApprovalFiles(cfg, repo)
 		if err != nil || review.PersonalKind() != kind || len(review.Applicable()) != 1 {
 			t.Fatalf("missing %s: %+v %v", kind, review, err)
 		}
-		if kind == "commands" {
+		if kind != "rules" {
 			_, err = review.Publish(t.Context())
 		} else {
 			_, err = review.Dismiss(t.Context())
@@ -222,10 +223,32 @@ test ! -e rules/example.md`)
 		}
 	}
 	run(`test "$(cat commands/example.md)" = commands
+test "$(cat hooks/example.md)" = hooks
 test ! -e rules/example.md
 test "$(cat session-marker)" = saved`)
 	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("settled group offered again: %+v %v", review, err)
+	}
+	home, err := PrepareNativeHome(t.Context(), cfg, "claude", cfg.ActiveProfile("claude"), repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(home, "hooks")
+	if err := os.Remove(legacy); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, legacy, "not a directory")
+	writeCopyFixture(t, filepath.Join(repo, ".agent/claude/hooks/fixture.sh"), "project")
+	run(`test "$(cat hooks/fixture.sh)" = project
+test ! -e hooks/example.md`)
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(repo, ".claude/hooks/local.sh"), "local")
+	run(`test "$(cat hooks/example.md)" = hooks
+test ! -e hooks/fixture.sh`)
+	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
+		t.Fatalf("project fallback became a personal draft: %+v %v", review, err)
 	}
 }
 

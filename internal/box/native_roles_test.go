@@ -211,40 +211,53 @@ func TestPersonalSkillsAreReviewedTogether(t *testing.T) {
 	}
 }
 
-func TestPersonalSkillScriptCannotChangeAnOlderDraft(t *testing.T) {
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
-	repo := t.TempDir()
-	if _, err := PrepareNativeHome(t.Context(), cfg, "codex", "work", repo, false); err != nil {
-		t.Fatal(err)
-	}
-	d, err := resolveHistory(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := personalRoleFolder(cfg, d, "codex", "work", false).folders()[1]
-	base, err := h.read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"verify/SKILL.md", "verify/helper.sh"} {
-		dir := t.TempDir()
-		if err := seedPersonalFiles(dir, map[string]personalFile{name: {Data: []byte("edit")}}); err != nil {
-			t.Fatal(err)
-		}
-		if err := h.save(t.Context(), base, dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first, err := ReviewApprovalFiles(cfg, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.Publish(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	second, err := ReviewApprovalFiles(cfg, repo)
-	if err != nil || len(second.Changes) != 1 || len(second.Applicable()) != 0 {
-		t.Fatalf("mixed two different skill versions: %+v, %v", second, err)
+func TestPersonalSupportingScriptCannotChangeAnOlderDraft(t *testing.T) {
+	for _, tc := range []struct{ provider, kind, first, second string }{
+		{"codex", "skills", "verify/SKILL.md", "verify/helper.sh"},
+		{"claude", "hooks", "verify.sh", "helper.sh"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
+			repo := t.TempDir()
+			if _, err := PrepareNativeHome(t.Context(), cfg, tc.provider, "work", repo, false); err != nil {
+				t.Fatal(err)
+			}
+			d, err := resolveHistory(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var h personalFolder
+			for _, folder := range personalRoleFolder(cfg, d, tc.provider, "work", false).folders() {
+				if folder.kind == tc.kind {
+					h = folder
+					break
+				}
+			}
+			base, err := h.read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{tc.first, tc.second} {
+				dir := t.TempDir()
+				if err := seedPersonalFiles(dir, map[string]personalFile{name: {Data: []byte("edit")}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.save(t.Context(), base, dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := first.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			second, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil || len(second.Changes) != 1 || len(second.Applicable()) != 0 {
+				t.Fatalf("mixed two different folder versions: %+v, %v", second, err)
+			}
+		})
 	}
 }
 

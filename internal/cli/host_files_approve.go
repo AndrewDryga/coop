@@ -152,7 +152,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		heading = "Personal " + kind + " for future sessions"
 	}
 	fmt.Fprintln(w, pal.Bold(heading))
-	if review.PersonalKind() == "rules" {
+	if review.PersonalKind() == "hooks" {
+		rows("  ", "Claude can run these files automatically in future sessions. Check the whole folder before applying.", plain)
+	} else if review.PersonalKind() == "rules" {
 		rows("  ", "These rules can change which instructions an agent follows or which commands it can run without asking.", plain)
 	}
 	for _, c := range review.Changes {

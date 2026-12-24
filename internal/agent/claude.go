@@ -567,7 +567,7 @@ func (claudeAgent) ReviewFooterLine(string) bool                                
 func init() { register(claudeAgent{}) }
 
 func (claudeAgent) Name() string                { return "claude" }
-func (claudeAgent) PersonalInputDirs() []string { return []string{"commands", "rules"} }
+func (claudeAgent) PersonalInputDirs() []string { return []string{"commands", "rules", "hooks"} }
 func (claudeAgent) SkillsCapable() bool         { return true }
 func (claudeAgent) DisplayName() string         { return "Claude Code" }
 func (claudeAgent) Vendor() string              { return "Anthropic" }

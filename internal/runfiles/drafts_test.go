@@ -24,7 +24,7 @@ func TestRescueDrafts(t *testing.T) {
 			t.Fatalf("accepted %s", name)
 		}
 	}
-	for _, kind := range []string{"skills", "commands", "roles", "rules", "settings", "task"} {
+	for _, kind := range []string{"skills", "commands", "roles", "rules", "settings", "hooks", "task"} {
 		leaf := DraftPrefix(kind, "claude") + "123"
 		src := filepath.Join("launch", leaf)
 		if err := root.Mkdir(src, 0755); err != nil {

@@ -2636,15 +2636,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
 
     // A personal file uses the same buttons, independently of network approval.
-    for (kind, path) in [("rules", "rules/review.rules"), ("commands", "commands/review.md"), ("settings", "home/config.toml")] {
+    for (kind, path) in [("rules", "rules/review.rules"), ("commands", "commands/review.md"), ("hooks", "hooks/review.sh"), ("settings", "home/config.toml")] {
         let _ = window.update(cx, |shell, _, cx| {
             shell.open_approval("ledger", cx);
             let doc = serde_json::json!({
                 "version":2, "project":"/ledger", "pending":false,
                 "host_files":{"personal_kind":kind, "digest":digest, "changes":[{
                     "path_display":path, "path":path, "operation":"create", "mode":"0600",
-                    "origin": if kind=="commands" { "claude account work" } else { "codex account work" },
-                    "diff": if kind=="settings" { serde_json::json!([
+                    "origin": if kind=="commands" || kind=="hooks" { "claude account work" } else { "codex account work" },
+                    "diff": if kind=="hooks" { serde_json::json!([{"kind":"add","text":"git diff --check"}]) } else if kind=="settings" { serde_json::json!([
                         {"kind":"note","text":"Review the whole file on this computer before applying. It may contain credentials."},
                         {"kind":"note","text":"/Users/sam/.config/coop/agents/codex/native-homes/work/ledger/home/config.toml"},
                         {"kind":"note","text":"SHA-256 1606ccfbecafeadf2664c4981997acc8d3538309c951b0ea35db67f85c17920c"}

@@ -544,7 +544,7 @@ func TestApprovePersonalInputs(t *testing.T) {
 		provider, kind string
 		editor         bool
 	}{
-		{"codex", "rules", true}, {"claude", "rules", false}, {"claude", "commands", true},
+		{"codex", "rules", true}, {"claude", "rules", false}, {"claude", "commands", true}, {"claude", "hooks", false},
 	} {
 		t.Run(tc.provider+"/"+tc.kind, func(t *testing.T) {
 			a, repo := servicesProject(t, "", "")
