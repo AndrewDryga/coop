@@ -542,6 +542,7 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 		return 1, initFailed(failed, "A "+operation+" is in progress in this repository.",
 			"Finish or abort the "+operation+", then run coop init --commit again.", "No files were changed.")
 	}
+	checkout := currentSetupBase(repo)
 	var setup uncommittedSetup
 	var err error
 	if toolVersions {
@@ -604,7 +605,7 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 			return 0, nil
 		}
 	}
-	id, err := p.commitPaths(repo, setup, message, nil)
+	id, err := p.commitPaths(repo, &setup, message, checkout)
 	if err != nil {
 		var refused *ui.UsageError
 		if errors.As(err, &refused) {
@@ -736,7 +737,7 @@ func (p initPreview) commitApplied(repo string, plan *initPlanJSON, before map[s
 		return "", nil
 	}
 	selected.digest = readsDigest(selected.reads)
-	return p.commitPaths(repo, selected, setupCommitMessage, base)
+	return p.commitPaths(repo, &selected, setupCommitMessage, base)
 }
 
 func gitFileModeFromPlan(mode string) string {
@@ -763,7 +764,7 @@ var beforeSetupStore func()
 // the trusted view, which finds no hook, driver or setting of the repository's:
 //
 //  1. The tree is built in an index file of Coop's own, from the last commit's tree with the
-//     paths added, so what the person has staged is neither read nor changed.
+//     paths added. Check the delta against a snapshot of staging before signing.
 //  2. commit-tree writes the commit, with the host signer only when requested.
 //  3. update-ref moves the branch only if it is still where step 1 read it.
 //  4. The person's index gets the entries of the paths as committed, so status shows them as
@@ -771,9 +772,9 @@ var beforeSetupStore func()
 //
 // Git never reads the paths. Step 1 stores the bytes that were read for the digest, with no filter
 // of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
-// With toolVersions the one path is the project's own .tool-versions, and step 1 also refuses when
-// the person staged another version. Step 4 checks again under Git’s index lock.
-func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message string, applied *setupBase) (string, error) {
+// If the person staged another version of a changed path, refuse the commit. Step 4 checks
+// again under Git’s index lock and leaves even intervening edits intact.
+func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message string, checkout *setupBase) (string, error) {
 	toolVersions := p.toolVersions
 	ctx := context.Background()
 	failed := setupCommitFailed
@@ -794,7 +795,7 @@ func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message st
 	}
 	// Empty in a repository with no commit, where this commit is the first.
 	head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", tip+"^{commit}")
-	if applied != nil && (applied.head != head || applied.branch != branch || gitOperationInProgress(repo) != "") {
+	if checkout.head != head || checkout.branch != branch || gitOperationInProgress(repo) != "" {
 		return "", errSetupCheckoutChanged
 	}
 	dir, err := os.MkdirTemp("", "coop-init-commit-")
@@ -833,7 +834,7 @@ func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message st
 			return "", initFailed(failed, "The last commit already has .tool-versions.", "No commit was made.")
 		}
 	}
-	if (toolVersions || applied != nil) && head == "" {
+	if head == "" {
 		empty, err := private("", "write-tree")
 		if err != nil {
 			return "", err
@@ -863,13 +864,38 @@ func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message st
 	if err != nil {
 		return "", err
 	}
-	// The setup files' entries in that index, to give the person's index afterwards.
+	// Check the exact entries before signing. Only the resulting tree
+	// difference is eligible to advance the live index.
 	entries, err := private("", "ls-files", "--stage", "-z")
 	if err != nil {
 		return "", err
 	}
-	if err := stillShown(repo, setup, entries, toolVersions); err != nil {
+	if err := stillShown(repo, *setup, entries, toolVersions); err != nil {
 		return "", err
+	}
+	update := forkspace.ReviewedIndexUpdate{Before: base, After: strings.TrimSpace(tree)}
+	// Status includes a staged-only change even when the working file
+	// matches HEAD. Never report or suggest unstaging it. Also refuse a
+	// file replacing a tracked directory with unreviewed descendants.
+	delta, err := forkspace.GitOutput(repo, "diff-tree", "-r", "-z", "--no-renames", "--name-only", base, update.After, "--")
+	if err != nil {
+		return "", err
+	}
+	if delta == "" {
+		return "", initFailed("No setup files to commit", "The last commit holds every setup file as it is now.", "No files were changed.")
+	}
+	paths := strings.Split(strings.TrimSuffix(delta, "\x00"), "\x00")
+	for _, path := range paths {
+		if !slices.Contains(setup.paths, path) {
+			return "", errSetupCheckoutChanged
+		}
+	}
+	setup.paths = paths
+	if *currentSetupBase(repo) != *checkout || gitOperationInProgress(repo) != "" {
+		return "", errSetupCheckoutChanged
+	}
+	if err := update.Check(ctx, repo); err != nil {
+		return "", initFailed(failed, "Cannot merge the reviewed files with the current staging area.", "Check what is staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)), "No commit was made.")
 	}
 	args := []string{"-c", "user.useConfigOnly=true", "commit-tree"}
 	if p.sign {
@@ -898,49 +924,28 @@ func (p initPreview) commitPaths(repo string, setup uncommittedSetup, message st
 	if branch == "" {
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
 	}
-	if applied != nil && (*currentSetupBase(repo) != *applied || gitOperationInProgress(repo) != "") {
+	if *currentSetupBase(repo) != *checkout || gitOperationInProgress(repo) != "" {
 		return "", errSetupCheckoutChanged
 	}
 	if text, err := move.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git update-ref: %s", lastLine(string(text), err))
 	}
-	if toolVersions || applied != nil {
-		if err := recordToolVersions(repo, base, id); err != nil {
-			return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",
-				sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message,
-				"Check what is still staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)))
+	published := setupBase{branch: branch, head: id}
+	checkStaging := "Check what is still staged: git diff --cached -- " + ui.SafeInline(shellWords(setup.paths))
+	if *currentSetupBase(repo) != published || gitOperationInProgress(repo) != "" {
+		return id, initFailed("Committed "+commitWhat(toolVersions)+", and the checkout changed",
+			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging)
+	}
+	if err := update.Apply(repo); err != nil {
+		// Name a path-limited repair only if the same change would still
+		// merge. A reset could otherwise discard a competing staged edit.
+		if !toolVersions && p.apply == "" && *currentSetupBase(repo) == published && gitOperationInProgress(repo) == "" && update.Check(ctx, repo) == nil {
+			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellWords(setup.paths))
 		}
-		return id, nil
-	}
-	var staged strings.Builder
-	for _, entry := range strings.Split(entries, "\x00") {
-		// "<mode> <object> <stage>\t<path>", for the listed paths only.
-		if _, p, ok := strings.Cut(entry, "\t"); ok && slices.Contains(setup.paths, p) {
-			staged.WriteString(entry + "\x00")
-		}
-	}
-	record, err := forkspace.GitCommand(ctx, repo, "update-index", "--add", "-z", "--index-info")
-	if err != nil {
-		return "", err
-	}
-	record.Stdin = strings.NewReader(staged.String())
-	if text, err := record.CombinedOutput(); err != nil {
-		// The commit is made and holds the right files. Only the person's index still has the
-		// setup files as they were before it. The advice names those paths: `git reset -- .` would
-		// also unstage everything else the person staged.
-		return "", initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index", sentence(ui.SafeInline(lastLine(string(text), err))),
-			"Commit: "+shortCommitID(id)+" "+message, "Update the index: git reset -- "+ui.SafeInline(shellWords(setup.paths)))
+		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",
+			sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message, checkStaging)
 	}
 	return id, nil
-}
-
-// A two-tree merge checks and updates the index under one Git lock. The trees
-// differ only at the selected paths. A competing staged edit makes the merge refuse
-// instead of being overwritten between ls-files and update-index. -i leaves
-// the working tree alone, including any newer edit of the file.
-func recordToolVersions(repo, base, commit string) error {
-	_, err := forkspace.GitOutErr(repo, "read-tree", "--no-sparse-checkout", "--no-recurse-submodules", "-i", "-m", base, commit)
-	return err
 }
 
 // stillShown refuses the commit when the blobs Coop's own index holds for setup's paths are not

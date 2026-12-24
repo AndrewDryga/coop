@@ -1,0 +1,75 @@
+package forkspace
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReviewedIndexUpdate(t *testing.T) {
+	for _, mode := range []string{"replay", "concurrent", "locked", "invalid", "skip-worktree"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, git := viewTestRepo(t)
+			out := func(args ...string) string { return strings.TrimSpace(string(readOut(t, repo, args...))) }
+			write := func(name, data string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(repo, name), []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			base := out("rev-parse", "HEAD")
+			git("tag", "keep")
+			write("one", "first")
+			write("two", "second")
+			git("add", "one", "two")
+			u := ReviewedIndexUpdate{Before: base, After: out("write-tree")}
+			git("read-tree", base)
+			if mode == "skip-worktree" {
+				git("update-index", "--skip-worktree", "tracked.txt")
+			} else {
+				write("tracked.txt", "partial")
+				git("add", "tracked.txt")
+			}
+			write("tracked.txt", "later")
+			write("two", "new save")
+			if err := u.Check(t.Context(), repo); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "concurrent":
+				git("add", "two")
+			case "locked":
+				write(".git/index.lock", "busy")
+			case "invalid":
+				u.After = "HEAD"
+			}
+			staged := out("ls-files", "-sv")
+			if mode == "replay" || mode == "skip-worktree" {
+				for range 2 {
+					if err := u.Apply(repo); err != nil {
+						t.Fatal(err)
+					}
+					if out("show", ":one") != "first" || out("show", ":two") != "second" || out("ls-files", "-sv", "tracked.txt") != staged {
+						t.Fatalf("wrong index after apply: %s", out("ls-files", "-sv"))
+					}
+				}
+			} else {
+				if mode != "locked" && u.Check(t.Context(), repo) == nil {
+					t.Fatal("preflight accepted incompatible change")
+				}
+				if err := u.Apply(repo); err == nil || out("ls-files", "-sv") != staged {
+					t.Fatalf("expected refusal with unchanged index, got %v, %s", err, out("ls-files", "-sv"))
+				}
+			}
+			if out("rev-parse", "HEAD") != base || out("rev-parse", "keep") != base {
+				t.Fatal("ref changed")
+			}
+			for name, want := range map[string]string{"tracked.txt": "later", "two": "new save"} {
+				if b, err := os.ReadFile(filepath.Join(repo, name)); err != nil || string(b) != want {
+					t.Fatalf("%s: %q, %v", name, b, err)
+				}
+			}
+		})
+	}
+}

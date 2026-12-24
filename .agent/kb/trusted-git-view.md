@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
+sources: [gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
 updated: 2026-12-23
 ---
 
@@ -304,8 +304,10 @@ host. `commitPaths` (`internal/cli/init_commit.go`) uses plumbing the view alrea
 `read-tree`, `hash-object`, `update-index --add -z --index-info` and `write-tree` in an index file of co:op's own,
 `commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
 config name, refused when there is none), `update-ref HEAD <new> <old>` through
-`GitRefCommand`, then `update-index --index-info` on the person's index for the committed paths
-only. `forkspace.GitCommandWithIndex` (`gitindex.go`) is the one addition: `GitCommand` with
+`GitRefCommand`, then `ReviewedIndexUpdate.Apply` merges the two trees on the live index with
+`read-tree -i -m`. Git checks staging under the index lock and leaves working files alone.
+`Check` first tests the same merge against a disposable index before signing, so no lock
+spans a prompt or signer. `forkspace.GitCommandWithIndex` (`gitindex.go`) uses `GitCommand` with
 `GIT_INDEX_FILE` naming the caller's own index, for `read-tree`, `update-index`, `write-tree` and
 `ls-files` only. It adds no constructor: it sets one variable on the command `GitCommand` built.
 Desktop setup requests `--sign`, which adds `TrustedSignArgs` and `commit-tree -S`.
@@ -458,6 +460,8 @@ pair). `finish` carries HEAD back only when the real HEAD did not move, so a cal
 the switch to have happened reads HEAD afterwards.
 
 ## Changelog
+
+- 2026-12-23 — Verified setup commit checks against concurrent staging, branch changes and index lock recovery.
 - 2026-12-23 — Host-file approvals use one private Git snapshot per observation. The symbolic HEAD binds the branch while staged entries, flags and the cached diff bind the relevant paths. Unrelated staging and same-branch commits can proceed. A busy index holds publication. A change to the common sparse settings, worktree configuration switch, per-worktree file or sparse pattern list requires fresh review. The sparse settings come from the same bounded config parse used for the trusted projection, even for an in-tree linked config.
 - 2026-12-19 — the desktop branch menu (`branch_op`): what the view hides from git's own
   refusals, found by its security review and covered in `gui/src/git/tests.rs`.

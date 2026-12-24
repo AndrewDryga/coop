@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
 // toolVersionsPlan is the plan with its git.tool_versions, which must be there.
@@ -119,7 +121,7 @@ func TestRecordToolVersionsPreservesConcurrentStaging(t *testing.T) {
 	projectGit(t, repo, "add", "README.md", ".tool-versions")
 	writeSetupFile(t, repo, ".tool-versions", "nodejs 24.0.0\n")
 	before := projectGit(t, repo, "write-tree")
-	if err := recordToolVersions(repo, base, id); err == nil {
+	if err := (forkspace.ReviewedIndexUpdate{Before: base, After: id}).Apply(repo); err == nil {
 		t.Fatal("overwrote a competing staged version")
 	}
 	if projectGit(t, repo, "write-tree") != before || projectGit(t, repo, "show", ":.tool-versions") != "nodejs 25.0.0" {

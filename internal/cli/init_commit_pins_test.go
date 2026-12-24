@@ -166,3 +166,81 @@ func TestInitCommitIndexAdviceKeepsOtherStagedChanges(t *testing.T) {
 		t.Errorf("status after the advice = %q, want only the staged file", status)
 	}
 }
+
+func TestInitCommitPreservesConcurrentStagedSetup(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+	projectGit(t, repo, "add", "go.mod")
+	projectGit(t, repo, "commit", "-qm", "Start")
+	setUpProject(t, a)
+	var plan initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	head := projectGit(t, repo, "rev-parse", "HEAD")
+	beforeSetupStore = func() {
+		writeSetupFile(t, repo, "AGENTS.md", "other staged\n")
+		projectGit(t, repo, "add", "AGENTS.md")
+		writeSetupFile(t, repo, "AGENTS.md", "editor save\n")
+	}
+	t.Cleanup(func() { beforeSetupStore = nil })
+	code, refused := initRefusal(t, a, "--commit", plan.Git.UncommittedDigest, "--json")
+	if code != 1 || projectGit(t, repo, "rev-parse", "HEAD") != head {
+		t.Fatalf("commit = exit %d, %+v", code, refused)
+	}
+	if staged := projectGit(t, repo, "show", ":AGENTS.md"); staged != "other staged" {
+		t.Fatalf("staged = %q", staged)
+	}
+	if b, err := os.ReadFile(filepath.Join(repo, "AGENTS.md")); err != nil || string(b) != "editor save\n" {
+		t.Fatalf("working copy = %q, %v", b, err)
+	}
+	for _, row := range refused.Rows {
+		if strings.Contains(row[1], "git reset") {
+			t.Fatalf("advice could discard newer staging: %v", row)
+		}
+	}
+}
+
+func TestInitCommitPreservesStagingWhenWorktreeMatchesHead(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+	setUpProject(t, a)
+	projectGit(t, repo, "add", ".")
+	projectGit(t, repo, "commit", "-qm", "Start")
+	head := projectGit(t, repo, "rev-parse", "HEAD")
+	writeSetupFile(t, repo, "AGENTS.md", "staged only\n")
+	projectGit(t, repo, "add", "AGENTS.md")
+	projectGit(t, repo, "restore", "--source=HEAD", "--worktree", "AGENTS.md")
+	var plan initPlanJSON
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	if code, refusal := initRefusal(t, a, "--commit", plan.Git.UncommittedDigest, "--json"); code != 1 || refusal.Headline != "No setup files to commit" || projectGit(t, repo, "rev-parse", "HEAD") != head {
+		t.Fatalf("expected no empty commit: %d %+v", code, refusal)
+	}
+	writeSetupFile(t, repo, ".agent/project.yaml", "name: next\n")
+	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+	var done initCommitJSON
+	if code := runInitJSON(t, a, []string{"--commit", plan.Git.UncommittedDigest, "--json"}, &done); code != 0 || !slices.Equal(done.Paths, []string{".agent/project.yaml"}) {
+		t.Fatalf("commit = %d, %+v", code, done)
+	}
+	if projectGit(t, repo, "show", ":AGENTS.md") != "staged only" || projectGit(t, repo, "diff", "--cached", "--name-only") != "AGENTS.md" {
+		t.Fatal("staged edit lost")
+	}
+}
+
+func TestInitCommitBindsBranchAtPrompt(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hermeticGit(t)
+	a, repo := planFixture{agent: "claude", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+	projectGit(t, repo, "add", "go.mod")
+	projectGit(t, repo, "commit", "-qm", "Start")
+	setUpProject(t, a)
+	before := currentSetupBase(repo)
+	setup, err := a.uncommittedSetupFiles(repo)
+	if err != nil || len(setup.paths) == 0 {
+		t.Fatalf("setup preview: %v %v", setup.paths, err)
+	}
+	projectGit(t, repo, "switch", "-qc", "other")
+	if _, err := (initPreview{}).commitPaths(repo, &setup, setupCommitMessage, before); err != errSetupCheckoutChanged || projectGit(t, repo, "rev-parse", "HEAD") != before.head {
+		t.Fatalf("expected refusal on switched branch: %v", err)
+	}
+}

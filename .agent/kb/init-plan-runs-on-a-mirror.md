@@ -2,8 +2,8 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-18
+sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+updated: 2026-12-23
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -176,9 +176,11 @@ committed as it was digested
 (`TestInitCommitStoresTheSetupBytesShown` swaps one through the `beforeSetupStore` hook). It refuses outside a repository, in a folder
 that is not the repository's top, during a rebase, merge, cherry-pick or revert, with nothing to
 commit, with a digest that no longer matches, and when Git has no `user.name` and `user.email`.
-When the commit is made and the person's index cannot take its entries (another Git command holds
-`index.lock`), the row is `git reset -- <the committed paths>`, each a shell word, never
-`git reset -- .`, which would unstage everything else that was staged.
+Capture the checkout before the prompt. Recheck before signing and moving the branch.
+A staged-only change with working bytes back at HEAD stays staged. The reported paths and
+recovery advice cover only the actual tree delta. With a busy `index.lock` and a compatible
+index the ordinary setup commit can suggest `git reset -- <the committed paths>`. With an
+overlapping edit it asks the person to inspect the staged diff instead.
 
 **A pinned `.tool-versions`.** The file is the project's own, so it is not a setup file, except
 while it holds pins the last commit lacks. `uncommittedAmong` adds it to the list when
@@ -222,6 +224,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+
+- 2026-12-23 — Verified setup commit checks against concurrent staging, branch changes and index lock recovery.
 - 2026-12-17 — Desktop setup requests signatures for apply, explicit setup and tool version commits. Checked retry after signing fails.
 - 2026-12-16 — Preserved skill source selection for the in-box setup guide and its setup commit.
 - 2026-12-16 — documented scoped commits, reviewed builds and automatic probes from initial setup.
