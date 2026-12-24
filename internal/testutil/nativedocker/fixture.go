@@ -141,7 +141,7 @@ func (f *nativeOnlineFixture) serve(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Id": c.ID, "Name": c.Name, "Image": c.Image, "RestartCount": c.RestartCount, "State": c.State, "Mounts": c.Mounts,
 					"Config":     map[string]any{"User": c.User, "Labels": c.Labels, "Tty": c.Tty, "OpenStdin": c.OpenStdin, "Entrypoint": c.Entrypoint, "Cmd": c.Cmd, "Shell": c.Shell, "Healthcheck": c.Healthcheck},
-					"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs},
+					"HostConfig": map[string]any{"NetworkMode": c.NetworkMode, "PidMode": c.PidMode, "IpcMode": c.IpcMode, "UsernsMode": c.UsernsMode, "CgroupnsMode": c.CgroupnsMode, "CgroupParent": c.CgroupParent, "CapAdd": c.CapAdd, "CapDrop": c.CapDrop, "SecurityOpt": c.SecurityOpt, "Privileged": c.Privileged, "AutoRemove": c.AutoRemove, "ReadonlyRootfs": c.ReadonlyRootfs, "RestartPolicy": map[string]string{"Name": c.RestartPolicy}, "Tmpfs": c.Tmpfs, "ShmSize": c.ShmSize},
 				})
 				return
 			}
@@ -471,7 +471,7 @@ func nativeOnlineObservation(args []string) (runtime.DockerContainer, []string, 
 			}
 			continue
 		}
-		if !slices.Contains([]string{"--pull", "--restart", "--name", "--user", "--network", "--cap-drop", "--cap-add", "--security-opt", "--memory", "--cpus", "--pids-limit", "--mount", "-v", "--tmpfs", "--label", "-e", "--env-file", "-w", "--workdir", "--hostname", "--add-host", "--dns", "--dns-search", "--dns-option", "--entrypoint", "-p", "--log-driver", "--log-opt", "--pid", "--ipc", "--userns", "--cgroupns"}, flag) {
+		if !slices.Contains([]string{"--pull", "--restart", "--name", "--user", "--network", "--cap-drop", "--cap-add", "--security-opt", "--memory", "--shm-size", "--cpus", "--pids-limit", "--mount", "-v", "--tmpfs", "--label", "-e", "--env-file", "-w", "--workdir", "--hostname", "--add-host", "--dns", "--dns-search", "--dns-option", "--entrypoint", "-p", "--log-driver", "--log-opt", "--pid", "--ipc", "--userns", "--cgroupns"}, flag) {
 			return value, nil, nil, fmt.Errorf("unsupported fixture option %s", flag)
 		}
 		selected := inline
@@ -509,6 +509,12 @@ func nativeOnlineObservation(args []string) (runtime.DockerContainer, []string, 
 		case "--label":
 			key, v, _ := strings.Cut(selected, "=")
 			value.Labels[key] = v
+		case "--shm-size":
+			size, err := strconv.ParseInt(selected, 10, 64)
+			if err != nil || size <= 0 {
+				return value, nil, nil, errors.New("invalid shared memory size")
+			}
+			value.ShmSize = size
 		case "--tmpfs":
 			dest, constraints, _ := strings.Cut(selected, ":")
 			value.Tmpfs[dest] = constraints

@@ -58,7 +58,7 @@ func captureRequiredMCPEnv(options, required []string, artifacts compositionArti
 				assignments = append(assignments, value)
 				continue // the captured file replaces this exact key, including bare shell imports
 			}
-		case "-v", "--volume", "--mount", "-w", "--workdir", "--memory", "--cpus", "--pids-limit",
+		case "-v", "--volume", "--mount", "-w", "--workdir", "--memory", "--shm-size", "--cpus", "--pids-limit",
 			"--cap-drop", "--cap-add", "--security-opt", "--network", "--user", "--log-driver",
 			"--log-opt", "--tmpfs", "--entrypoint", "--label", "--name", "-p", "--publish", "--hostname":
 			if !inline && i+1 < len(options) {

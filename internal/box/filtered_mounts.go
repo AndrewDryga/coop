@@ -204,7 +204,7 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 	for _, observation := range observations {
 		directoryRoots = append(directoryRoots, observation.Record.Workspace)
 	}
-	var memory string  // the box's --memory in these options, empty for none
+	var memory, shm string
 	var tmpfs []string // every --tmpfs in these options
 	for i := 0; i < len(options); i++ {
 		switch options[i] {
@@ -223,17 +223,25 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 				return errors.New("restricted workload security options cannot be overridden")
 			}
 			continue
-		case "--memory", "--tmpfs":
-			// A tmpfs holds no host path. The workload may carry one, the gate's temp folder, sized for
-			// the --memory it runs with, so both are read here and compared once the scan is done.
+		case "--memory", "--shm-size", "--tmpfs":
+			// Both private mounts are sized for the effective memory limit, in either order.
 			key := options[i]
 			i++
 			if i >= len(options) {
 				return errors.New("incomplete restricted workload option")
 			}
-			if key == "--memory" {
+			switch key {
+			case "--memory":
+				if memory != "" || options[i] == "" {
+					return errors.New("invalid or repeated restricted workload memory limit")
+				}
 				memory = options[i]
-			} else {
+			case "--shm-size":
+				if shm != "" || options[i] == "" {
+					return errors.New("invalid or repeated restricted workload shared memory size")
+				}
+				shm = options[i]
+			default:
 				tmpfs = append(tmpfs, options[i])
 			}
 			continue
@@ -330,6 +338,9 @@ func (f *filteredExecution) validateMountsContext(ctx context.Context, options, 
 		if info.IsDir() {
 			directoryRoots = append(directoryRoots, canonical)
 		}
+	}
+	if shm != "" && shm != SharedMemorySize(memory) {
+		return errors.New("restricted workload shared memory size differs from the plan")
 	}
 	// One tmpfs at most, and exactly the one coop plans for this box, size included.
 	if len(tmpfs) > 1 || len(tmpfs) == 1 && !IsGateTmpfs(tmpfs[0], memory) {

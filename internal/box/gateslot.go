@@ -57,6 +57,17 @@ func prepareIsolatedSlots(cfg *config.Config, pool string) (string, error) {
 // opts into its project's two gate slots with one word in front of it: `coop-gate-slot make check`.
 const GateSlotPath = "/usr/local/bin/coop-gate-slot"
 
+// SharedMemorySize returns Docker's --shm-size in bytes. Some runtimes otherwise
+// size /dev/shm from the entire VM. Keep room for browsers without reserving
+// memory. As with gate scratch, actual use counts towards the box limit.
+func SharedMemorySize(memory string) string {
+	size := int64(1 << 30)
+	if limit, ok := boxlimit.MemoryBytes(memory); ok && limit > 0 {
+		size = min(limit, max(64<<20, limit/4), 4<<30)
+	}
+	return strconv.FormatInt(size, 10)
+}
+
 // GateTmpPath is the folder a gate keeps its temp files in. A Docker box that carries coop-gate-slot
 // mounts it as memory (gateTmpfs), because a box's /tmp sits on the runtime's disk: on OrbStack an
 // fsync there takes several times what it takes on the host, with stalls of over a second, and Go's

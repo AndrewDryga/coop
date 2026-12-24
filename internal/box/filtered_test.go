@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,7 @@ type filteredDaemonFixture struct {
 	ctrlCAtStart                           bool // the agent's start is recorded as ended by Ctrl-C, not as a refusal
 	resolverStatus                         *string
 	corruptMount                           string
+	corruptSharedMemory                    bool
 	earlyGuardEnd, failStartupPersistence  bool
 	notAttempted, refused                  string // roles whose create was never sent, or Docker refused
 	transientProbes, successfulProbes      int
@@ -479,7 +481,16 @@ func (d *filteredDaemonFixture) CreateContainer(_ context.Context, spec runtime.
 	}
 	v.Tmpfs = map[string]string{}
 	for i := 0; i < len(spec.Options); i++ {
-		if spec.Options[i] == "--tmpfs" {
+		if spec.Options[i] == "--shm-size" {
+			i++
+			v.ShmSize, err = strconv.ParseInt(spec.Options[i], 10, 64)
+			if err != nil {
+				return "", err
+			}
+			if d.corruptSharedMemory {
+				v.ShmSize++
+			}
+		} else if spec.Options[i] == "--tmpfs" {
 			i++
 			dest, constraints, _ := strings.Cut(spec.Options[i], ":")
 			v.Tmpfs[dest] = constraints
@@ -821,7 +832,7 @@ func TestFilteredLaunchOrdersReadinessAndExactCleanup(t *testing.T) {
 func TestFilteredLaunchCreatesTheAgentWithTheGateTmpfs(t *testing.T) {
 	f, d := filteredFixture(t)
 	gate := gateTmpfs("4g")
-	code, err := f.launch(context.Background(), RunSpec{Cmd: []string{"fixture"}}, []string{"--tmpfs", gate}, nil, io.Discard, io.Discard)
+	code, err := f.launch(context.Background(), RunSpec{Cmd: []string{"fixture"}}, []string{"--memory", "4g", "--shm-size", SharedMemorySize("4g"), "--tmpfs", gate}, nil, io.Discard, io.Discard)
 	if err != nil || code != 7 {
 		t.Fatalf("launch with the gate's tmpfs: code=%d err=%v", code, err)
 	}
@@ -1279,6 +1290,12 @@ func TestFilteredMountsTakeOnlyThePlannedGateTmpfs(t *testing.T) {
 		args  []string
 		valid bool
 	}{
+		{"shared memory", []string{"--shm-size", "134217728", "--memory", "512m"}, true},
+		{"shared default", []string{"--shm-size", "1073741824"}, true},
+		{"oversized shared", []string{"--memory", "512m", "--shm-size", "1073741824"}, false},
+		{"repeated shared", []string{"--shm-size", "1073741824", "--shm-size", "1073741824"}, false},
+		{"empty shared", []string{"--shm-size", ""}, false},
+		{"duplicate memory", []string{"--memory", "512m", "--memory", "4g"}, false},
 		{"no tmpfs", []string{"--memory", "4g"}, true},
 		{"planned for the limit", []string{"--memory", "4g", "--tmpfs", planned}, true},
 		{"planned for the limit, memory last", []string{"--tmpfs", planned, "--memory", "4g"}, true},
@@ -1355,6 +1372,18 @@ func TestFilteredResolverReadinessIsRequired(t *testing.T) {
 				t.Fatal("unready snapshot accepted as readiness")
 			}
 		})
+	}
+}
+
+func TestFilteredWrongSharedMemoryStopsBeforeStart(t *testing.T) {
+	f, d := filteredFixture(t)
+	d.corruptSharedMemory = true
+	_, err := f.launch(t.Context(), RunSpec{Cmd: []string{"fixture"}}, []string{"--shm-size", SharedMemorySize("")}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "/dev/shm") || slices.Contains(d.log, "start:agent") {
+		t.Fatal("unexpected shared memory survived verification", err, d.log)
+	}
+	if gone, err := f.cleanup("launch_failed"); err != nil || !gone {
+		t.Fatal("cleanup", gone, err)
 	}
 }
 

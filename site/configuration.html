@@ -195,7 +195,7 @@ rejects any other value.</p>
 <tr>
 <td><code>COOP_<wbr/>MEMORY</code>, <code>COOP_<wbr/>CPUS</code></td>
 <td>unset</td>
-<td>Limits the box&#39;s memory and CPUs, for example <code>4g</code> and <code>2</code>.</td>
+<td>Limits the box&#39;s memory and CPUs, for example <code>4g</code> and <code>2</code>. Docker boxes get a private <code>/dev/shm</code> of 1 GiB by default. With a memory limit, co:op sets it to a quarter of that limit, between 64 MiB and 4 GiB and never above the limit. Only bytes in use count against memory.</td>
 </tr>
 <tr>
 <td><code>COOP_<wbr/>NO_<wbr/>NEW_<wbr/>PRIVILEGES</code></td>

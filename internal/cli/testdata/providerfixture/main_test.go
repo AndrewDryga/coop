@@ -100,15 +100,22 @@ func TestParseRuntimeTakesOnlyTheGatesTmpfs(t *testing.T) {
 	if err := os.Mkdir(repo, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// A 4g box gets a quarter of that, 1g; the fixture reads the limit from COOP_MEMORY as coop does.
-	t.Setenv("COOP_MEMORY", "4g")
+	// Project settings supply the 4g limit. The host environment is unset.
+	t.Setenv("COOP_MEMORY", "")
 	gate := box.GateTmpPath + ":rw,exec,nosuid,nodev,size=1g"
 	args := func(tmpfs ...string) []string {
 		run := []string{"run", "-v", repo + ":" + repo}
 		for _, value := range tmpfs {
 			run = append(run, "--tmpfs", value)
 		}
-		return append(run, "-w", repo, "fixture-image", "claude")
+		return append(run, "--memory", "4g", "-w", repo, "fixture-image", "claude")
+	}
+	for _, size := range []string{"1073741824", "2147483648", "0"} {
+		run := args(gate)
+		run = slices.Insert(run, 1, "--shm-size", size)
+		if _, err := parseRuntime(root, "fixture-image", run); (err == nil) != (size == "1073741824") {
+			t.Fatalf("shared memory %s: %v", size, err)
+		}
 	}
 	got, err := parseRuntime(root, "fixture-image", args(gate))
 	if err != nil || !slices.Equal(got.Run.Tmpfs, []string{gate}) {

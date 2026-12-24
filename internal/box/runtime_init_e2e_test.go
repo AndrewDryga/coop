@@ -99,6 +99,9 @@ exit "$result"`
 echo sibling > /dev/shm/coop-test
 echo sibling > /tmp/coop-gate/coop-test
 echo ready > ready
+until test -f full; do sleep .1; done
+echo responsive > /dev/shm/progress
+cp /dev/shm/progress received.tmp && mv received.tmp received
 until test -f checked; do sleep .1; done
 test "$(cat /tmp/coop-test)" = sibling
 test "$(cat /dev/shm/coop-test)" = sibling
@@ -119,12 +122,20 @@ test ! -e /dev/shm/coop-test
 test ! -e /tmp/coop-gate/coop-test
 echo gate > /dev/shm/coop-test
 echo gate > /tmp/coop-gate/coop-test
-test "$(df -Pk /dev/shm | awk 'NR==2 {print $2}')" -gt 0
+test "$(df -Pk /dev/shm | awk 'NR==2 {print $2}')" = 131072
 test "$(df -Pk /tmp/coop-gate | awk 'NR==2 {print $2}')" = 524288
 if test -f /sys/fs/cgroup/memory.max; then
   test "$(cat /sys/fs/cgroup/memory.max)" = 536870912
   awk '$1 * 2 != $2 { exit 1 }' /sys/fs/cgroup/cpu.max
 fi
+# Bound this write even if a runtime reports a misleading mount size.
+if dd if=/dev/zero of=/dev/shm/sample bs=1048576 count=129 2>limit-error; then exit 1; fi
+grep -q "No space left on device" limit-error
+touch full
+until test -f received; do sleep .1; done
+test "$(cat received)" = responsive
+rm /dev/shm/sample
+echo recovered > /dev/shm/sample
 unset TMPDIR GOTMPDIR COOP_GATE_SLOT_HELD
 for status in 0 17; do
   result=0

@@ -4451,6 +4451,7 @@ func boxLimits(cfg *config.Config, rt runtime.Runtime) []string {
 	if cfg.Memory != "" {
 		a = append(a, "--memory", cfg.Memory)
 	}
+	a = append(a, "--shm-size", SharedMemorySize(cfg.Memory))
 	if cfg.CPUs != "" {
 		a = append(a, "--cpus", cfg.CPUs)
 	}

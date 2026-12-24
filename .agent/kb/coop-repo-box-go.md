@@ -68,6 +68,11 @@ gate's `coop-gate-slot make check` takes one slot, not two. Without that, two me
 both slots and each make check inside waited forever. `make check-local` runs its `go test` step
 under the same slots (`LOCAL_SLOT` in the Makefile); its vet steps run without one.
 
+Docker boxes set `--shm-size` explicitly. On OrbStack a 256 MiB box otherwise reported half
+the VM's RAM in `/dev/shm`. This private mount and the gate folder are separate. Neither reserves
+RAM and both charge writes to the same memory limit. Filtered launches check the daemon's
+reported byte count before starting the agent.
+
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
 at least 512m, 4g with no limit), and a gate with no `TMPDIR` gets a folder of its own in it
 (`run.XXXXXX`): `coop-gate-slot` points `TMPDIR` and `GOTMPDIR` there for the gate it runs and removes
@@ -100,6 +105,8 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — record Docker shared memory sizing and verification.
 
 - 2026-12-23 — share host gate scheduling with managed Docker launches. Retain the Go tool's
   scratch thresholds and the Docker locks used by older clients.

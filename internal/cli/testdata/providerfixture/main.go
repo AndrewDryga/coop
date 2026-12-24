@@ -514,6 +514,7 @@ func parseRuntimeForProvider(root, image string, args []string, provider string,
 
 func parseRun(root, image string, args []string, provider string, providerHomes []string) (runCommand, error) {
 	run := runCommand{Env: map[string]string{}}
+	var memory, shm string
 	seen := map[string]bool{}
 	imageAt := -1
 	for i := 0; i < len(args); {
@@ -550,7 +551,7 @@ func parseRun(root, image string, args []string, provider string, providerHomes 
 			}
 			run.Interactive, run.TTY = true, true
 			i++
-		case "--label", "-e", "-v", "--mount", "--env-file", "--network", "-w", "--security-opt", "--cap-drop", "--pids-limit", "--memory", "--cpus", "--tmpfs":
+		case "--label", "-e", "-v", "--mount", "--env-file", "--network", "-w", "--security-opt", "--cap-drop", "--pids-limit", "--memory", "--shm-size", "--cpus", "--tmpfs":
 			if i+1 >= len(args) || args[i+1] == image {
 				return runCommand{}, fmt.Errorf("runtime flag %s has no value", arg)
 			}
@@ -588,12 +589,11 @@ func parseRun(root, image string, args []string, provider string, providerHomes 
 					err = readEnvFile(root, run.Env, path)
 					run.EnvFiles = append(run.EnvFiles, path)
 				}
+			case "--memory":
+				memory = value
+			case "--shm-size":
+				shm = value
 			case "--tmpfs":
-				// The gate's temp folder is the one tmpfs coop gives a box, sized for its memory limit,
-				// which the scripted suites leave unset (procharness pins COOP_MEMORY empty).
-				if !box.IsGateTmpfs(value, os.Getenv("COOP_MEMORY")) {
-					err = fmt.Errorf("%q is not the gate's temp folder", value)
-				}
 				run.Tmpfs = append(run.Tmpfs, value)
 			case "--network":
 				run.Network = value
@@ -606,6 +606,16 @@ func parseRun(root, image string, args []string, provider string, providerHomes 
 			i += 2
 		default:
 			return runCommand{}, fmt.Errorf("unsupported runtime flag or positional %q", arg)
+		}
+	}
+	// A project's memory cap may override the environment. Validate both
+	// mounts against the actual launch options, regardless of their order.
+	if seen["--shm-size"] && shm != box.SharedMemorySize(memory) {
+		return runCommand{}, fmt.Errorf("unexpected shared memory size %q", shm)
+	}
+	for _, value := range run.Tmpfs {
+		if !box.IsGateTmpfs(value, memory) {
+			return runCommand{}, fmt.Errorf("%q is not the gate's temp folder", value)
 		}
 	}
 	if imageAt < 0 {
@@ -1721,7 +1731,7 @@ func traceRuntimeArgv(root, image string, args []string) []string {
 			}
 			out = append(out, value)
 			i += 2
-		case "--security-opt", "--cap-drop", "--pids-limit", "--memory", "--cpus", "--tmpfs":
+		case "--security-opt", "--cap-drop", "--pids-limit", "--memory", "--shm-size", "--cpus", "--tmpfs":
 			if i+1 >= len(args) {
 				return append(out, "<missing>")
 			}

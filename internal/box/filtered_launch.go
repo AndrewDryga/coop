@@ -217,6 +217,9 @@ func (f *filteredExecution) verifyContainer(ctx context.Context, role, image str
 		value.State.Status != "created" || !value.State.StartedAt.IsZero() {
 		return errors.New("restricted workload security state does not match its launch contract")
 	}
+	if i := slices.Index(options, "--shm-size"); i >= 0 && (i+1 == len(options) || value.ShmSize <= 0 || fmt.Sprint(value.ShmSize) != options[i+1]) {
+		return errors.New("restricted workload /dev/shm size differs from the plan")
+	}
 	return verifyNetworkMounts(value.Mounts, value.Tmpfs, options)
 }
 

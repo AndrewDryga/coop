@@ -3635,6 +3635,17 @@ func TestAgentBaseInstructions(t *testing.T) {
 	}
 }
 
+func TestSharedMemorySize(t *testing.T) {
+	for limit, want := range map[string]int64{
+		"": 1 << 30, "0": 1 << 30, "32m": 32 << 20, "128m": 64 << 20, "512m": 128 << 20,
+		"1.5GiB": 384 << 20, "32g": 4 << 30, "4095p": 4 << 30,
+	} {
+		if got := SharedMemorySize(limit); got != fmt.Sprint(want) {
+			t.Errorf("shared memory for %q = %s, want %d", limit, got, want)
+		}
+	}
+}
+
 func TestBoxLimits(t *testing.T) {
 	// docker gets the caps; values come from config.
 	cfg := &config.Config{Pids: "4096", Memory: "4g", CPUs: "2", NoNewPrivileges: true}
@@ -3643,7 +3654,7 @@ func TestBoxLimits(t *testing.T) {
 		got := boxLimits(cfg, rt)
 		for _, want := range [][]string{
 			{"--security-opt", "no-new-privileges"}, {"--pids-limit", "4096"},
-			{"--memory", "4g"}, {"--cpus", "2"}, {"--cap-drop", "ALL"},
+			{"--memory", "4g"}, {"--shm-size", "1073741824"}, {"--cpus", "2"}, {"--cap-drop", "ALL"},
 		} {
 			if !containsSeq(got, want) {
 				t.Errorf("%s: boxLimits missing %v in %v", name, want, got)
@@ -3655,10 +3666,10 @@ func TestBoxLimits(t *testing.T) {
 		t.Errorf("container runtime should get no docker flags, got %v", got)
 	}
 	// Off switches drop the resource/privilege flags, but --cap-drop ALL is unconditional (the
-	// agent workloads need no capabilities) — so the floor is exactly that.
+	// agent workloads need no capabilities). Shared memory is still private and bounded.
 	off := &config.Config{Pids: "unlimited", NoNewPrivileges: false}
-	if got := boxLimits(off, runtime.Runtime{Name: "docker"}); !slices.Equal(got, []string{"--cap-drop", "ALL"}) {
-		t.Errorf("with everything off, boxLimits should be just --cap-drop ALL, got %v", got)
+	if got := boxLimits(off, runtime.Runtime{Name: "docker"}); !slices.Equal(got, []string{"--cap-drop", "ALL", "--shm-size", "1073741824"}) {
+		t.Errorf("with optional limits off, want capability drop and private shared memory, got %v", got)
 	}
 }
 
