@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -116,10 +117,42 @@ func discoverObservedServicePorts(ctx context.Context, rt runtime.Runtime, works
 // a loop's services, a comment edited in the file would recreate every one of them at the next `up`.
 type markServiceDefinitionKey struct{}
 
-// sessionServiceDefinition is serviceDefinition for an open session, which starts every service the file
-// resolves to, in whatever order Compose lists them.
-func sessionServiceDefinition(data []byte, services []string) string {
-	return serviceDefinition(data, slices.Sorted(slices.Values(services)))
+// Compose project names are path based. A session can outlive a checkout
+// installed at that path, even when both checkouts have identical files.
+type serviceCheckout struct {
+	fileIdentity
+	generation    uint32
+	hasGeneration bool
+}
+
+func identifyServiceCheckout(repo string) (serviceCheckout, error) {
+	info, err := os.Stat(repo)
+	if err != nil {
+		return serviceCheckout{}, fmt.Errorf("identify service checkout: %w", err)
+	}
+	id, ok := identityOf(info)
+	if !ok || !info.IsDir() {
+		return serviceCheckout{}, errors.New("cannot identify service checkout directory")
+	}
+	generation, ok := inodeGeneration(repo, info)
+	return serviceCheckout{id, generation, ok}, nil
+}
+
+func (c serviceCheckout) check(repo string) error {
+	current, err := identifyServiceCheckout(repo)
+	if err != nil {
+		return err
+	}
+	if c != current {
+		return errors.New("service checkout changed during launch. Start the box again")
+	}
+	return nil
+}
+
+func (c serviceCheckout) definition(data []byte, services []string) string {
+	// Open sessions resolve all services in whatever order Compose lists them.
+	names := slices.Sorted(slices.Values(services))
+	return serviceDefinition(data, append(names, fmt.Sprintf("checkout:%x:%x:%x:%t", c.dev, c.ino, c.generation, c.hasGeneration)))
 }
 
 // joinOpenSessionServices is joinSessionServices for an open session. It has no approval to compare
@@ -159,6 +192,10 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 	if err != nil {
 		return startedServices{}, false
 	}
+	checkout, err := identifyServiceCheckout(repo)
+	if err != nil {
+		return startedServices{}, false
+	}
 	data, err := serviceComposeDefinition(ctx, file, repo, repoReadOnly)
 	if err != nil || refuseRunningServiceWriters(ctx, bound, repo) != nil {
 		return startedServices{}, false
@@ -194,7 +231,7 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		composeOneoffLabel:     "False",
 	}
 	if owner != "" {
-		labels[serviceDefinitionLabel] = sessionServiceDefinition(data, services)
+		labels[serviceDefinitionLabel] = checkout.definition(data, services)
 	}
 	var protections map[string]string
 	if bound.AppleReady() {
@@ -221,6 +258,9 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		case !serviceContainerUp(container) || len(eligibleObservedServicePorts(container, "", published)) != len(published):
 			return startedServices{}, false
 		}
+	}
+	if checkout.check(repo) != nil {
+		return startedServices{}, false
 	}
 	return startedServices{names: services, ports: ports}, true
 }

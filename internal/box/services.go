@@ -95,6 +95,10 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	// repo-scoped, loopback-only container. The specific violation rides out to `coop up` / the
 	// auto-up warning, so a refused file names exactly why.
 	ctx = context.WithValue(ctx, deferServiceShadowsKey{}, rt.IsDocker() && filesystemProfileCandidate(workspace))
+	checkout, err := identifyServiceCheckout(workspace)
+	if err != nil {
+		return startedServices{}, err
+	}
 	data, err := serviceComposeDefinition(ctx, file, workspace, repoReadOnly)
 	controller, _ := ctx.Value(controllerServicesKey{}).(*config.Config)
 	if err == nil && controller != nil {
@@ -107,7 +111,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
 	if rt.AppleReady() {
-		return startAppleServices(ctx, rt, workspace, file, owner, network, labels, stderr, review, selected, data, exposedRoots...)
+		return startAppleServices(ctx, rt, checkout, workspace, file, owner, network, labels, stderr, review, selected, data, exposedRoots...)
 	}
 	args, cleanup, hidden, err := snapshotComposeArgsForStartPinned(ctx, rt, workspace, file, owner, data, selected, review != nil, exposedRoots...)
 	if err != nil {
@@ -160,7 +164,7 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if len(labels) > 0 {
 		if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {
 			labels = maps.Clone(labels)
-			labels[serviceDefinitionLabel] = sessionServiceDefinition(data, services)
+			labels[serviceDefinitionLabel] = checkout.definition(data, services)
 		}
 		override, cleanup, err := writeServiceLabelOverride(services, labels, workspace, exposedRoots...)
 		if err != nil {
@@ -205,6 +209,9 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	composeCtx := context.Background()
 	if controller != nil || ctx.Value(trackServiceStartsKey{}) != nil {
 		composeCtx = ctx
+	}
+	if err := checkout.check(workspace); err != nil {
+		return started, err
 	}
 	upCode, upErr := rt.RunComposeContext(composeCtx, nil, stdout, stderr, upArgs...)
 	if upErr == nil && upCode != 0 {

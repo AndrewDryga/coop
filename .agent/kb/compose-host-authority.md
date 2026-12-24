@@ -2,9 +2,16 @@
 name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
-sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-18
+sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/box/filtered_services.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
+updated: 2026-12-24
 ---
+
+Session services carry the checkout root's device and inode in the definition digest.
+A replacement at the same path must go through startup again, even with identical Compose bytes.
+Filtered preparation retains that identity when it releases the lock for gateway setup and
+checks it again at startup and when joining. Use the inode generation where available.
+Match the exact container IDs found by label before accepting a filtered session join. The check covers the root. Files beneath it still
+use the existing bind and shadow checks. Project names, ports and named volumes keep their owners.
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
 reads one bounded regular file through the workspace root, rejects unknown directives and host
@@ -240,6 +247,8 @@ By id alone, one fork's start removed a sibling's just-prepared network (measure
 Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesTogether`).
 
 ## Changelog
+
+- 2026-12-24 — Bind session joins and prepared starts to the checkout directory.
 - 2026-12-14 — verified optional profiles, health ordering and restart edges on both engines.
 - 2026-12-14 — the daily pass removes service approvals of workspaces gone for 30 days (task
   2026-12-14-stop-writing-empty-hidden-files-records-and-reti).

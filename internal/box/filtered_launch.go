@@ -478,7 +478,7 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 	if projectRepo == "" {
 		projectRepo = f.record.Project // trusted execution record; synthetic/recovery launches may omit RunSpec.Repo
 	}
-	if f.preparedServices != nil && !f.preparedServices.joined {
+	if f.preparedServices != nil && f.preparedServices.joinedIDs == nil {
 		startCtx, unlock, err := beginServiceStart(ctx, f.preparedServices.runtime, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), spec, f.sections)
 		if err != nil {
 			return -1, err

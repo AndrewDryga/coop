@@ -26,6 +26,7 @@ const appleProtectionLabel = "coop.apple.protection"
 const appleStackLaunch = "coop.apple.launch"
 
 type appleStack struct {
+	checkout                                       serviceCheckout
 	review                                         *ServiceStartReview
 	scope                                          *appleServiceScope
 	controller                                     bool
@@ -733,6 +734,9 @@ func (a *appleStack) startSteps(ctx context.Context, steps []appleStep, definiti
 				fmt.Fprintf(a.stderr, "Warning: %s is starting without optional dependency %s: %v\n", p.name, name, failure)
 			}
 		}
+		if err := a.checkout.check(a.workspace); err != nil {
+			return p.name, err
+		}
 		a.labels[appleStackLabel] = a.stepHash(p, definitions[p.name])
 		if err := a.step(ctx, probeCtx, p, checks); err != nil {
 			// Never swallow an admission error joined to a process exit.
@@ -756,7 +760,7 @@ func (a *appleStack) startSteps(ctx context.Context, steps []appleStep, definiti
 
 type appleFilteredStack struct{}
 
-func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file, owner, network string, labels map[string]string, stderr io.Writer, review *ServiceStartReview, selected []string, data []byte, exposed ...string) (startedServices, error) {
+func startAppleServices(ctx context.Context, rt runtime.Runtime, checkout serviceCheckout, workspace, file, owner, network string, labels map[string]string, stderr io.Writer, review *ServiceStartReview, selected []string, data []byte, exposed ...string) (startedServices, error) {
 	var result startedServices
 	beforeComposeSnapshot()
 	if err := checkServiceBindSources(workspace, file, data, selected); err != nil {
@@ -829,7 +833,7 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 	if filtered || controller != nil {
 		ports = nil
 	}
-	a := &appleStack{review: review, scope: scope, rt: rt, dir: dir, project: project, network: network, workspace: workspace, file: file, launch: newAppleLaunchID(), doc: doc, stderr: stderr, labels: map[string]string{}, hosts: map[string]string{}, instances: map[string]string{}, ports: ports, filtered: filtered, config: &config.Config{LocalDir: filepath.Join(state, "coop"), Pids: "4096"}}
+	a := &appleStack{checkout: checkout, review: review, scope: scope, rt: rt, dir: dir, project: project, network: network, workspace: workspace, file: file, launch: newAppleLaunchID(), doc: doc, stderr: stderr, labels: map[string]string{}, hosts: map[string]string{}, instances: map[string]string{}, ports: ports, filtered: filtered, config: &config.Config{LocalDir: filepath.Join(state, "coop"), Pids: "4096"}}
 	if filtered {
 		a.launch = scope.launch
 	}
@@ -853,7 +857,10 @@ func startAppleServices(ctx context.Context, rt runtime.Runtime, workspace, file
 		a.labels[controllerServiceDaemonLabel] = fmt.Sprintf("%x", sha256.Sum256([]byte(daemon)))
 	}
 	if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {
-		a.labels[serviceDefinitionLabel] = sessionServiceDefinition(data, result.names)
+		a.labels[serviceDefinitionLabel] = checkout.definition(data, result.names)
+	}
+	if err := checkout.check(workspace); err != nil {
+		return result, err
 	}
 	// A checkout can keep a healthy sibling when another definition
 	// changes. Session owners still require the entire definition above.

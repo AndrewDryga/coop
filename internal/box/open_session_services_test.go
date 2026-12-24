@@ -19,6 +19,43 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
+func testServiceCheckout(t *testing.T, repo string) serviceCheckout {
+	t.Helper()
+	c, err := identifyServiceCheckout(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// Simulate another checkout installed at the same path with identical Compose bytes.
+func replaceServiceCheckout(t *testing.T, repo, compose string) {
+	t.Helper()
+	body, err := os.ReadFile(compose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	old := filepath.Join(dir, "previous")
+	if err := os.Rename(repo, old); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Rename(repo, filepath.Join(dir, "replacement")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Rename(old, repo); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.MkdirAll(filepath.Dir(compose), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(compose, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // openSessionDaemon is a Docker that remembers what a session started. The containers exist once the
 // test says so, and carry whatever definition the start wrote in its label override.
 type openSessionDaemon struct {
@@ -149,6 +186,14 @@ func TestAnOpenSessionsLaterBoxJoinsWhatItsFirstBoxStarted(t *testing.T) {
 	release := holdLaunchLock(t, repo)
 	defer release()
 
+	t.Run("replaced checkout", func(t *testing.T) {
+		arrange(t, running, finished)
+		replaceServiceCheckout(t, repo, compose)
+		if _, ok := stackRunning(t.Context(), d.rt, repo, compose, owner, false); ok {
+			t.Fatal("joined services of the previous checkout")
+		}
+	})
+
 	t.Run("beside the running box", func(t *testing.T) {
 		arrange(t, running, finished)
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -254,7 +299,7 @@ func TestAColdBoxThatWouldJoinIsNotPutOnHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition := sessionServiceDefinition(data, []string{"db", "migrate"})
+	definition := testServiceCheckout(t, repo).definition(data, []string{"db", "migrate"})
 	if err := os.WriteFile(d.definition, []byte(definition), 0o600); err != nil {
 		t.Fatal(err)
 	}

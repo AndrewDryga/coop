@@ -367,6 +367,7 @@ const (
 )
 
 type preparedFilteredServices struct {
+	checkout   serviceCheckout
 	runtime    runtime.Runtime
 	repo       string
 	file       string
@@ -382,12 +383,15 @@ type preparedFilteredServices struct {
 	addresses  map[string]netip.Addr
 	cleanup    func()
 	allowCases bool
-	joined     bool // an earlier box of this session started them, and this one must not touch them
+	joinedIDs  map[string]string // already running services belong to an earlier box of this session
 }
 
 func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDocker, network, project string) error {
 	if s == nil {
 		return nil
+	}
+	if err := s.checkout.check(s.repo); err != nil {
+		return err
 	}
 	members, err := docker.NetworkMembers(ctx, network)
 	if err != nil {
@@ -398,11 +402,14 @@ func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDoc
 		if err != nil {
 			return fmt.Errorf("prepared service %q: %w", name, err)
 		}
+		if s.joinedIDs != nil && s.joinedIDs[name] != id {
+			return fmt.Errorf("service %q changed while joining the session. Start the box again", name)
+		}
 		if members[id] != expected {
 			return fmt.Errorf("prepared service %q did not start at its restricted address", name)
 		}
 	}
-	return nil
+	return s.checkout.check(s.repo)
 }
 
 func (s *preparedFilteredServices) start(ctx context.Context) error {
@@ -413,6 +420,9 @@ func (s *preparedFilteredServices) start(ctx context.Context) error {
 }
 
 func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error) {
+	if err := s.checkout.check(s.repo); err != nil {
+		return err
+	}
 	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, s.mountScope)
 	ctx = context.WithValue(ctx, deferServiceShadowsKey{}, s.runtime.IsDocker() && filesystemProfileCandidate(s.repo))
 	ctx = withShadowPlans(ctx)
@@ -440,6 +450,9 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	}
 	defer func() { result = errors.Join(result, filesystem.abort()) }()
 	args = filesystem.args
+	if err := s.checkout.check(s.repo); err != nil {
+		return err
+	}
 	// Prep and launch are separated by network setup. Replace the stopped candidates immediately
 	// before starting so no stale daemon mount survives from the earlier preparation phase.
 	create := append(append([]string(nil), args...), "up", "--no-start", "--force-recreate")
@@ -456,6 +469,9 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	upArgs := append(append([]string(nil), args...), "up", "-d", "--wait")
 	upArgs = append(upArgs, s.selected...)
 	stderr.Reset()
+	if err := s.checkout.check(s.repo); err != nil {
+		return err
+	}
 	if err := runCompose(s.runtime, io.Discard, &stderr, "up", upArgs); err != nil {
 		return &ServicesNotStarted{Err: composeFailure("a filtered box needs this project's approved sidecars running, and starting them failed", err, stderr.String())}
 	}
@@ -505,13 +521,17 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		if err != nil {
 			return "", nil, nil, nil, err
 		}
-		return joined.network, bindings, clients, &preparedFilteredServices{joined: true, addresses: joined.addresses}, nil
+		return joined.network, bindings, clients, &preparedFilteredServices{joinedIDs: joined.ids, repo: spec.Repo, checkout: joined.checkout, addresses: joined.addresses}, nil
 	}
 	ctx, unlockLaunch, err := beginServiceStart(ctx, rt, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), spec, sections)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
 	defer unlockLaunch()
+	checkout, err := identifyServiceCheckout(spec.Repo)
+	if err != nil {
+		return "", nil, nil, nil, err
+	}
 	// Review the exact validated bytes that every Compose invocation below uses, before anything
 	// reaches the daemon: a service changed since its approval is refused without binding, querying
 	// or starting anything.
@@ -614,7 +634,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	}
 	labels := runServiceLabels(spec, owner)
 	if labels != nil {
-		labels[serviceDefinitionLabel] = serviceDefinition(data, closure)
+		labels[serviceDefinitionLabel] = checkout.definition(data, closure)
 	}
 	var composeErr bytes.Buffer
 	// The addresses come from the network alone, so an internal, isolated network that already
@@ -672,7 +692,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		return "", nil, nil, nil, err
 	}
 	keepSnapshot = true
-	prepared := &preparedFilteredServices{runtime: rt, repo: spec.Repo, file: composeFile, data: data, owner: owner,
+	prepared := &preparedFilteredServices{checkout: checkout, runtime: rt, repo: spec.Repo, file: composeFile, data: data, owner: owner,
 		mountScope: spec.gateMounts(),
 		allowCases: spec.allowCaseExposed,
 		readOnly:   spec.RepoReadOnly, override: finalPath, roots: slices.Clone(exposedRoots), selected: selected, names: selected, sections: sections, addresses: addresses,
@@ -754,6 +774,8 @@ func filteredServiceGrants(grants []egress.Grant, closure []string, addresses ma
 }
 
 type joinedServices struct {
+	ids       map[string]string
+	checkout  serviceCheckout
 	network   string
 	closure   []string
 	addresses map[string]netip.Addr
@@ -788,6 +810,10 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		return nil
 	}
 	owner := runServiceOwner(spec)
+	checkout, err := identifyServiceCheckout(spec.Repo)
+	if err != nil {
+		return nil
+	}
 	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
 	if err != nil || checkApprovedServicesData(approval, data) != nil || refuseRunningServiceWriters(ctx, rt, spec.Repo) != nil {
 		return nil
@@ -801,11 +827,14 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		return nil
 	}
 	composeProject := ComposeProjectFor(spec.Repo, owner)
-	definition := serviceDefinition(data, closure)
+	definition := checkout.definition(data, closure)
+	ids := make(map[string]string, len(closure))
 	for _, name := range closure {
-		if _, err := docker.LabeledComposeServiceID(ctx, composeProject, name, serviceDefinitionLabel, definition); err != nil {
+		id, err := docker.LabeledComposeServiceID(ctx, composeProject, name, serviceDefinitionLabel, definition)
+		if err != nil || id == "" {
 			return nil
 		}
+		ids[name] = id
 	}
 	networks, err := docker.Networks(ctx)
 	if err != nil {
@@ -818,7 +847,7 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		}
 		// The launch's own check proves each service sits at the address worked out here.
 		if _, addresses, err := filteredServiceAddresses(candidate, closure); err == nil && candidate.IsolatedGateway {
-			return &joinedServices{network: name, closure: closure, addresses: addresses}
+			return &joinedServices{ids: ids, checkout: checkout, network: name, closure: closure, addresses: addresses}
 		}
 	}
 	return nil

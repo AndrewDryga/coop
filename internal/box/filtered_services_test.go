@@ -384,6 +384,12 @@ func TestFilteredStartupScopesComposeToGrantedServices(t *testing.T) {
 			t.Fatalf("service proxy clients = %v, want named dependency closure", clients)
 		}
 	}
+	t.Run("checkout replaced before final start", func(t *testing.T) {
+		replaceServiceCheckout(t, repo, compose)
+		if err := prepared.start(t.Context()); err == nil || !strings.Contains(err.Error(), "checkout changed") {
+			t.Fatalf("start after checkout replacement: %v", err)
+		}
+	})
 	if err := prepared.start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +429,7 @@ func TestFilteredFinalServiceStartRechecksBindsAndNewSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			recorder := filepath.Join(t.TempDir(), "runtime.log")
-			prepared := &preparedFilteredServices{runtime: recorderRuntime(t, recorder), repo: repo, file: compose, data: data,
+			prepared := &preparedFilteredServices{checkout: testServiceCheckout(t, repo), runtime: recorderRuntime(t, recorder), repo: repo, file: compose, data: data,
 				selected: []string{"db"}}
 			if changed == "escaped bind" {
 				if err := os.Remove(shared); err != nil {
@@ -507,7 +513,7 @@ func TestFilteredLaunchStartsServicesAfterTheGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.servicesNet = ComposeProject(f.record.Project) + "_filtered"
-	f.preparedServices = &preparedFilteredServices{runtime: runtime.Runtime{Name: runtimePath}, repo: f.record.Project, file: compose, data: data,
+	f.preparedServices = &preparedFilteredServices{checkout: testServiceCheckout(t, f.record.Project), runtime: runtime.Runtime{Name: runtimePath}, repo: f.record.Project, file: compose, data: data,
 		selected: []string{"db"}, addresses: map[string]netip.Addr{"db": address}, cleanup: func() {}}
 	docker.networkMembers = map[string]netip.Addr{strings.Repeat("a", 64): address}
 	docker.composeServices = map[string]string{"db": strings.Repeat("a", 64)}
@@ -603,7 +609,7 @@ func TestSessionBoxJoinsTheServicesItsSessionRuns(t *testing.T) {
 	}
 	const owner = "supervisor-one"
 	session := RunSpec{Repo: repo, ActivitySource: owner, SupervisorID: owner}
-	running := serviceDefinition(body, []string{"cache", "db"})
+	running := testServiceCheckout(t, repo).definition(body, []string{"cache", "db"})
 	fixture := func() *filteredDaemonFixture {
 		return &filteredDaemonFixture{serviceDefinition: running,
 			composeServices: map[string]string{"db": strings.Repeat("a", 64), "cache": strings.Repeat("b", 64)},
@@ -622,6 +628,45 @@ func TestSessionBoxJoinsTheServicesItsSessionRuns(t *testing.T) {
 		return prepared, string(data), err
 	}
 
+	t.Run("replaced service at the same address", func(t *testing.T) {
+		docker := fixture()
+		prepared, _, err := resolve(t, t.Context(), docker, session)
+		if err != nil || prepared.joinedIDs == nil {
+			t.Fatalf("could not join the initial services: %v", err)
+		}
+		docker.networkMembers = map[string]netip.Addr{}
+		for name, id := range docker.composeServices {
+			docker.networkMembers[id] = prepared.addresses[name]
+		}
+		if err := prepared.check(t.Context(), docker, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		delete(docker.networkMembers, docker.composeServices["db"])
+		replacement := strings.Repeat("c", 64)
+		docker.composeServices["db"] = replacement
+		docker.networkMembers[replacement] = prepared.addresses["db"]
+		if err := prepared.check(t.Context(), docker, "", ""); err == nil {
+			t.Fatal("joined a different container at the same address")
+		}
+	})
+
+	t.Run("replaced checkout", func(t *testing.T) {
+		docker := fixture()
+		prepared, _, err := resolve(t, t.Context(), docker, session)
+		if err != nil || prepared.joinedIDs == nil {
+			t.Fatalf("could not join the initial checkout: %v", err)
+		}
+		replaceServiceCheckout(t, repo, compose)
+		rt := overrideRecorderRuntime(t, filepath.Join(t.TempDir(), "runtime.log"))
+		if sessionServicesRunning(t.Context(), docker, rt, session, compose,
+			&networkstate.Approval{Services: digests}, serviceGrants(servicePolicy(t, "db"))) != nil {
+			t.Error("joined services of the previous checkout")
+		}
+		if err := prepared.check(t.Context(), docker, "", ""); err == nil || !strings.Contains(err.Error(), "checkout changed") {
+			t.Fatalf("joined check after checkout replacement: %v", err)
+		}
+	})
+
 	t.Run("joins beside a running box and starts nothing", func(t *testing.T) {
 		unlock, err := forkspace.LockServiceLaunch(t.Context(), repo, false)
 		if err != nil {
@@ -634,8 +679,8 @@ func TestSessionBoxJoinsTheServicesItsSessionRuns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a later box waited on, or failed at, what the running box holds: %v", err)
 		}
-		if !prepared.joined || strings.Contains(calls, " up ") {
-			t.Fatalf("joined=%v, and Compose was called:\n%s", prepared.joined, calls)
+		if prepared.joinedIDs == nil || strings.Contains(calls, " up ") {
+			t.Fatalf("joined=%v, and Compose was called:\n%s", prepared.joinedIDs != nil, calls)
 		}
 	})
 
@@ -678,7 +723,7 @@ func TestSessionBoxJoinsTheServicesItsSessionRuns(t *testing.T) {
 				tc.change(docker)
 			}
 			prepared, calls, err := resolve(t, t.Context(), docker, tc.spec)
-			if prepared != nil && prepared.joined {
+			if prepared != nil && prepared.joinedIDs != nil {
 				t.Fatal("joined services it does not match")
 			}
 			if strings.Count(calls, " up --no-start ") == 0 && err == nil {
@@ -697,7 +742,7 @@ func TestFilteredLaunchOfAJoinedBoxTakesNoExclusiveLock(t *testing.T) {
 	f, docker := filteredFixture(t)
 	address := netip.MustParseAddr("172.31.0.16")
 	f.servicesNet = ComposeProject(f.record.Project) + "_filtered"
-	f.preparedServices = &preparedFilteredServices{joined: true, addresses: map[string]netip.Addr{"db": address}}
+	f.preparedServices = &preparedFilteredServices{joinedIDs: map[string]string{"db": strings.Repeat("a", 64)}, repo: f.record.Project, checkout: testServiceCheckout(t, f.record.Project), addresses: map[string]netip.Addr{"db": address}}
 	docker.networkMembers = map[string]netip.Addr{strings.Repeat("a", 64): address}
 	docker.composeServices = map[string]string{"db": strings.Repeat("a", 64)}
 	unlock, err := forkspace.LockServiceLaunch(t.Context(), f.record.Project, false)
