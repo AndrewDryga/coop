@@ -284,27 +284,27 @@ func TestACheckStoppedBySignalEndsTheRun(t *testing.T) {
 }
 
 // A merge of a fork's ready tasks names the checks that failed too, and the record keeps the commit
-// the checks ran on, read before the first one: a check that commits does not change it, and the
-// fork put back on its reviewed commit afterwards does not either.
+// the checks ran on. A new commit made during the gate stays in the fork for recovery.
 func TestNamedChecksTaskMergeNamesTheFailedChecks(t *testing.T) {
 	repo, ws, _, identity, c := prepareForkTaskCandidate(t, "task-named-red")
 	writeTaskFile(t, filepath.Join(repo, project.File), namedChecksGate)
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-qm", "name the checks")
 	parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
-	var checked string
+	var checked, later string
 	boxes := &checkBoxes{code: map[string]int{"test": 1}}
 	c.checkExit = func(treeDir string, check gateCheck, output io.Writer) (int, error) {
 		if check.name == "lint" {
 			checked = forkspace.GitOut(treeDir, "rev-parse", "HEAD")
 			git(t, treeDir, "commit", "-q", "--allow-empty", "-m", "a check commits")
+			later = forkspace.GitOut(treeDir, "rev-parse", "HEAD")
 		}
 		return boxes.exit(treeDir, check, output)
 	}
 	var landed bool
 	var err error
 	captureStderr(t, func() { landed, err = mergeOneForTest(t, c, repo, "gate-image", identity.Name, false) })
-	if landed || err == nil || !strings.Contains(err.Error(), "gate failed on the rebased fork (test) — parent untouched; candidate restored") {
+	if landed || err == nil || !strings.Contains(err.Error(), "gate failed on the rebased fork (test) — parent untouched") || !strings.Contains(err.Error(), "fork changed during recovery") {
 		t.Fatalf("task merge with a failing check = (%v, %v)", landed, err)
 	}
 	last, err := readLastChecks(repo, identity.Name)
@@ -314,8 +314,8 @@ func TestNamedChecksTaskMergeNamesTheFailedChecks(t *testing.T) {
 	if forkspace.GitRun(ws, "merge-base", "--is-ancestor", parentHead, checked) != nil {
 		t.Error("the recorded commit is not the fork rebased onto the parent")
 	}
-	if restored := forkspace.GitOut(ws, "rev-parse", "HEAD"); restored == checked {
-		t.Error("the fork was not put back on its reviewed commit, so this proves nothing")
+	if later == checked || forkspace.GitOut(ws, "rev-parse", "HEAD") != later || forkspace.GitOut(repo, "rev-parse", "HEAD") != parentHead {
+		t.Error("the failed gate moved the parent or lost the new commit")
 	}
 }
 
@@ -449,7 +449,7 @@ func TestMergeKeepsTheSelectedChecksAndTheirOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTaskFile(t, filepath.Join(repo, project.File), "gate: make small\n")
-	run, err := c.mergeChecks(repo, "perf", ws, plan)
+	run, err := c.mergeChecks(repo, "perf", ws, forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD"), plan)
 	if err != nil || run.green || !reflect.DeepEqual(boxes.ran, []string{"make lint", "go test ./...", "make docs"}) {
 		t.Fatalf("merge checks = %q, green %v, %v", boxes.ran, run.green, err)
 	}
@@ -482,5 +482,108 @@ func TestForkMergeAllKeepsTheSameChecksAcrossKindsOfFork(t *testing.T) {
 	code, err := c.ForkMerge([]string{"--all", "--yes"})
 	if err != nil || code != 0 || !reflect.DeepEqual(boxes.ran, []string{"make check", "make check", "make check"}) {
 		t.Fatalf("merge --all = %d, %v, ran %q", code, err, boxes.ran)
+	}
+}
+
+func TestMergeChecksKeepTheRebasedTree(t *testing.T) {
+	for _, change := range []string{"staged", "hidden", "branch", "output"} {
+		t.Run(change, func(t *testing.T) {
+			repo, ws := setupNamedChecksFork(t)
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git(t, ws, "update-ref", "refs/coop/session-parent", "HEAD")
+			boxes := &checkBoxes{}
+			c := namedChecksControl(repo, boxes)
+			var checked string
+			c.checkExit = func(dir string, check gateCheck, output io.Writer) (int, error) {
+				if check.name == "lint" {
+					checked = forkspace.GitOut(dir, "rev-parse", "HEAD")
+					switch change {
+					case "staged":
+						writeTaskFile(t, filepath.Join(dir, "fork.txt"), "staged\n")
+						git(t, dir, "add", "fork.txt")
+					case "hidden":
+						git(t, dir, "update-index", "--assume-unchanged", "fork.txt")
+						writeTaskFile(t, filepath.Join(dir, "fork.txt"), "hidden\n")
+					case "branch":
+						git(t, dir, "switch", "-qc", "other")
+					case "output":
+						writeTaskFile(t, filepath.Join(dir, "from-check"), "cached\n")
+					}
+				}
+				return boxes.exit(dir, check, output)
+			}
+			landed, err := mergeOneForTest(t, c, repo, "gate-image", "perf", true)
+			want := "failed"
+			if change == "output" {
+				want = "passed"
+				if err != nil || !landed || forkspace.GitOut(repo, "rev-parse", "HEAD") != checked {
+					t.Fatalf("untracked output prevented merge: %v %v", landed, err)
+				}
+			} else if err == nil || landed || forkspace.GitOut(repo, "rev-parse", "HEAD") != base {
+				t.Fatalf("accepted a different tree: %v %v", landed, err)
+			}
+			last, err := readLastChecks(repo, "perf")
+			if err != nil || last == nil || last.State != want || last.Commit != checked || last.Base != base || len(last.List) != 3 || last.List[0].State != "passed" {
+				t.Fatalf("check record = %+v, %v, want %s at %s on %s", last, err, want, checked, base)
+			}
+			if change == "hidden" || change == "staged" {
+				if got, err := os.ReadFile(filepath.Join(ws, "fork.txt")); err != nil || string(got) != change+"\n" {
+					t.Fatalf("lost edits: %q %v", got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestTaskMergeChecksKeepUncommittedEditsForRetry(t *testing.T) {
+	repo, ws, _, identity, c := prepareForkTaskCandidate(t, "task-gate-edit")
+	path := filepath.Join(ws, "pending.txt")
+	base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	c.gateOK = func(_, dir, _ string) bool {
+		writeTaskFile(t, path, "pending\n")
+		git(t, dir, "add", "pending.txt")
+		return true
+	}
+	landed, err := mergeOneForTest(t, c, repo, "gate-image", identity.Name, false)
+	if landed || err == nil || forkspace.GitOut(repo, "rev-parse", "HEAD") != base || forkspace.GitOut(ws, "show", ":pending.txt") != "pending" {
+		t.Fatalf("lost staged work: %v %v", landed, err)
+	}
+	if intent, pending, err := readLandIntent(repo, identity); err != nil || !pending || intent.Phase != landRebased {
+		t.Fatalf("expected retryable intent: %v %s %v", pending, intent.Phase, err)
+	}
+	if landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false); landed || err == nil || forkspace.GitOut(repo, "rev-parse", "HEAD") != base {
+		t.Fatalf("retry without checks accepted a different tree: %v %v", landed, err)
+	}
+	git(t, ws, "restore", "--staged", "pending.txt")
+	c.gateOK = func(_, _, _ string) bool { return true }
+	if landed, err := mergeOneForTest(t, c, repo, "gate-image", identity.Name, true); !landed || err != nil {
+		t.Fatalf("retry: %v %v", landed, err)
+	}
+}
+
+func TestMergeChecksKeepPartialResults(t *testing.T) {
+	repo, ws := setupNamedChecksFork(t)
+	c := namedChecksControl(repo, &checkBoxes{})
+	plan, err := c.mergeGate(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, head := forkspace.GitOut(repo, "rev-parse", "HEAD"), forkspace.GitOut(ws, "rev-parse", "HEAD")
+	if run, err := c.mergeChecks(repo, "perf", ws, base, head, plan); err != nil || !run.green {
+		t.Fatalf("initial checks: %v %v", run.green, err)
+	}
+	stopped := errors.New("could not start second box")
+	c.checkExit = func(_ string, check gateCheck, _ io.Writer) (int, error) {
+		if check.name == "test" {
+			return -1, stopped
+		}
+		return 0, nil
+	}
+	if run, err := c.mergeChecks(repo, "perf", ws, base, head, plan); !errors.Is(err, stopped) || run.green {
+		t.Fatalf("partial checks: %v %v", run.green, err)
+	}
+	last, err := readLastChecks(repo, "perf")
+	if err != nil || last == nil || last.State != "failed" || len(last.List) != 3 || last.List[0].State != "passed" || last.List[1].State != "not_run" || last.List[2].State != "not_run" {
+		t.Fatalf("partial run = %+v, %v", last, err)
 	}
 }

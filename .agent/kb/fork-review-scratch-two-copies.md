@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go]
+sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go]
 updated: 2026-12-24
 ---
 
@@ -32,6 +32,15 @@ its own private module store. Isolated publication keeps its separate path and c
 requirements. Ordinary runtime flags and caches still apply. Both box and service
 mounts must exclude the parent checkout and its Git directories.
 
+Ordinary merge checks run in the rebased fork. Its installed dependencies and
+untracked output stay available. Supply the parent commit captured for this
+rebase even if the fork has a session-parent ref. Before the checks and before
+recording success, compare the branch, tip and tracked state, including populated
+modules. A changed tree invalidates the overall result even if all commands
+exited successfully. Keep the edits and the rebased task intent so the user
+can resolve the change and retry. These checks compare the two endpoints.
+They do not isolate individual commands from concurrent writers.
+
 Session review rebuilds an existing intent. It verifies the captured parent and
 source commits and trees plus the creation base ancestry. The preview anchors
 to current commits and cannot replace that verification.
@@ -46,6 +55,8 @@ Keep the anchoring and replay decisions in each owner. Revisit that split if
 both start accepting the same captured intent. See [[fork-lifecycle-state-file]].
 
 ## Changelog
+
+- 2026-12-24 — Bind ordinary merge results to the checked branch, parent and clean tracked tree.
 
 - 2026-12-24 — Separate the ordinary check copy from the preview opened by host tools.
 

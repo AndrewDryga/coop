@@ -548,11 +548,34 @@ func (c *Control) ReviewControllerJob(ctx context.Context, request sessionsvc.Re
 	return run, nil
 }
 
-// mergeChecks runs the project's checks on fork's rebased clone treeDir, for a merge. A check that
-// exits non-zero is a normal red result; an error means a box never started, so the checks did not
-// all run.
-func (c *Control) mergeChecks(gateRepo, fork, treeDir string, plan gatePlan) (checkRun, error) {
-	return c.runChecks(gateRepo, treeDir, plan, false, "", checkSubject{fork: fork})
+var errMergeTreeChanged = errors.New("the rebased fork changed before or during project checks")
+
+func verifyMergeTree(treeDir, fork, head string) error {
+	remaining := 1024
+	if err := forkWorktreeClean(treeDir, 0, &remaining, fork, head); err != nil {
+		return fmt.Errorf("%s: %w: %w. Check %s and retry", fork, errMergeTreeChanged, err, ForkGitCommand(treeDir, "status"))
+	}
+	return nil
+}
+
+// Keep the fork's dependencies and build output between commands. Only a
+// run bracketed by the same clean checkout can approve the rebased commit.
+func (c *Control) mergeChecks(gateRepo, fork, treeDir, base, head string, plan gatePlan) (checkRun, error) {
+	subject := checkSubject{fork: fork, commit: head, base: base}
+	if err := verifyMergeTree(treeDir, fork, head); err != nil {
+		return checkRun{}, err
+	}
+	run, err := c.runChecks(gateRepo, treeDir, plan, false, "", subject)
+	if err == nil && run.green {
+		err = verifyMergeTree(treeDir, fork, head)
+		run.green = err == nil
+	}
+	if len(run.results) != 0 {
+		if recordErr := recordChecks(gateRepo, false, base, subject, run); recordErr != nil {
+			ui.Warn("Could not record this check run of fork %s: %v", fork, recordErr)
+		}
+	}
+	return run, err
 }
 
 // checksFailed is the refusal of a merge whose checks failed on the rebased fork ws, naming the
@@ -960,7 +983,10 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	// Gate the CANDIDATE (the rebased fork), never the live parent — with the parent's own gate
 	// policy. A red gate leaves the parent exactly as it was: no reset --hard of a shared tree.
 	if plan.image != "" {
-		run, gateErr := c.mergeChecks(repo, name, ws, plan)
+		run, gateErr := c.mergeChecks(repo, name, ws, parentHead, landedHead, plan)
+		if errors.Is(gateErr, errMergeTreeChanged) {
+			return mergeOutcome{}, gateErr
+		}
 		if gateErr != nil {
 			return mergeOutcome{}, &gateStartError{name: name, cause: gateErr}
 		}

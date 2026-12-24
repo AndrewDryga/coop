@@ -19,12 +19,14 @@ import (
 // lifecycle lock; their explicit --force policy may override a dirty result.
 func ForkWorktreeClean(ws string) error {
 	remaining := 1024
-	return forkWorktreeClean(ws, 0, &remaining)
+	return forkWorktreeClean(ws, 0, &remaining, "", "")
 }
 
 // Status trusts index flags and submodule ignore configuration. Inspect every
 // populated gitlink ourselves; active=false must not hide a child from deletion.
-func forkWorktreeClean(ws string, depth int, remaining *int) error {
+// A pinned head checks merge inputs only. Removal (no head) must also
+// preserve untracked files and refuse hidden entries, including sparse ones.
+func forkWorktreeClean(ws string, depth int, remaining *int, branch, head string) error {
 	if depth > 32 || *remaining <= 0 {
 		return errors.New("too many nested submodules; keeping the workspace")
 	}
@@ -58,7 +60,7 @@ func forkWorktreeClean(ws string, depth int, remaining *int) error {
 		if entry == "" {
 			continue
 		}
-		if entry[0] == 'S' || entry[0] >= 'a' && entry[0] <= 'z' {
+		if head == "" && (entry[0] == 'S' || entry[0] >= 'a' && entry[0] <= 'z') {
 			return errors.New("fork index hides worktree changes with assume-unchanged or skip-worktree; keeping its workspace")
 		}
 		header, path, ok := strings.Cut(entry, "\t")
@@ -113,12 +115,19 @@ func forkWorktreeClean(ws string, depth int, remaining *int) error {
 		if _, err := root.Lstat(filepath.Join(path, ".git")); err != nil {
 			return fmt.Errorf("cannot inspect populated submodule %q: %w", path, err)
 		}
-		if err := forkWorktreeClean(filepath.Join(ws, path), depth+1, remaining); err != nil {
+		childHead := ""
+		if head != "" {
+			childHead = fields[2]
+		}
+		if err := forkWorktreeClean(filepath.Join(ws, path), depth+1, remaining, "", childHead); err != nil {
 			return fmt.Errorf("submodule %q: %w", path, err)
 		}
 	}
 	// Each populated child was checked through its own trusted view above. Let Git
 	// compare gitlink HEADs, but never run child status using box-written config.
+	if head != "" {
+		return checkMergeStatus(context.Background(), ws, branch, head)
+	}
 	status, err := forkspace.GitOutErr(ws, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
 		return fmt.Errorf("inspect fork worktree: %w", err)
@@ -127,4 +136,55 @@ func forkWorktreeClean(ws string, depth int, remaining *int) error {
 		return errors.New("fork has uncommitted changes; keeping its workspace")
 	}
 	return nil
+}
+
+// Read the branch, HEAD and tracked changes together. Private index flags
+// expose edits without refreshing or changing the fork's real staging area.
+func checkMergeStatus(ctx context.Context, ws, branch, head string) error {
+	cmd, closeView, err := forkspace.ReviewStatusCommand(ctx, ws, forkspace.IndependentGitEnv(),
+		"--branch", "--no-ahead-behind", "--no-renames", "--ignore-submodules=dirty", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	defer closeView()
+	var status mergeStatus
+	err = forkspace.RunLFSStatus(ctx, ws, cmd, &status, func(limit int, args ...string) ([]byte, error) {
+		read := forkspace.TrustedGitCommand(ctx, ws, cmd.Env, args...)
+		data := newGateTail(limit, nil)
+		read.Stdout = data
+		if err := read.Run(); err != nil {
+			return nil, err
+		}
+		if data.truncated {
+			return nil, errors.New("LFS status read exceeds its bound")
+		}
+		return data.buf, nil
+	})
+	if err != nil {
+		return err
+	}
+	if status.tip != head || branch != "" && status.branch != branch {
+		return errors.New("the checked branch or commit changed")
+	}
+	return nil
+}
+
+type mergeStatus struct{ tip, branch string }
+
+// RunLFSStatus writes one complete record at a time. Stop at the first
+// real edit, before checking attributes for any more modified files.
+func (s *mergeStatus) Write(data []byte) (int, error) {
+	row := strings.TrimSuffix(string(data), "\x00")
+	switch {
+	case strings.HasPrefix(row, "# branch.oid "):
+		s.tip = strings.TrimPrefix(row, "# branch.oid ")
+	case strings.HasPrefix(row, "# branch.head "):
+		s.branch = strings.TrimPrefix(row, "# branch.head ")
+	case !strings.HasPrefix(row, "# "):
+		if fields := strings.SplitN(row, " ", 9); len(fields) == 9 && fields[0] == "1" {
+			return 0, fmt.Errorf("uncommitted changes to %q", fields[8])
+		}
+		return 0, errors.New("fork has uncommitted changes")
+	}
+	return len(data), nil
 }

@@ -398,7 +398,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		if own := forkOwnBase(repo, "refs/heads/review/"+name); own != "" {
 			commits = own + ".." + candidate.tip
 		}
-		subject := checkSubject{fork: name, commit: candidate.tip, preview: &candidate}
+		subject := checkSubject{fork: name, commit: candidate.tip, base: candidate.base, preview: &candidate}
 		pinnedCandidateHead := ""
 		if candidate.conflict {
 			outcome = forkReviewGateConflict

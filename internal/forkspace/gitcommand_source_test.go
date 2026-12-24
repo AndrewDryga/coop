@@ -29,6 +29,7 @@ var reviewedGitConstructors = map[string]string{
 
 	"internal/cli/acp_cmd.go:spawnBox:exec.Command(self, inner...)":                                                                                  "Reexecutes os.Executable for the editor child; argv invokes co:op.",
 	"internal/cli/eval_loop.go:runLoopTrial:exec.Command(self, args...)":                                                                             "Reexecutes os.Executable for a co:op loop trial.",
+	"internal/forkctl/worktree_clean.go:checkMergeStatus:forkspace.TrustedGitCommand(ctx, ws, cmd.Env, args...)":                                     "Read cached LFS attributes and pointer blobs using the same private index and settings as the tracked merge status.",
 	"internal/forkctl/review.go:openInEditor:exec.Command(parts[0], parts[1:]...)":                                                                   "Explicit editor launch selected from host settings/global config, never repository config.",
 	"internal/forkctl/supervise.go:DetachForkLoop:exec.Command(self, reExec...)":                                                                     "Reexecutes os.Executable as the detached co:op fork worker.",
 	"internal/cli/up_serve_watch.go:newServeChild:exec.Command(self, args...)":                                                                       "Reexecutes os.Executable for a coop up --serve --watch dev-server child; argv invokes co:op.",

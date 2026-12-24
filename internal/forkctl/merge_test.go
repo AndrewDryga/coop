@@ -172,7 +172,8 @@ func TestForkGateUsesSharedNetworkAdmission(t *testing.T) {
 	git(t, repo, "add", project.File)
 	git(t, repo, "commit", "-qm", "request filtered network")
 	c := &Control{cfg: &config.Config{RepoOverride: repo, Gate: []string{"true"}, Egress: "open"}}
-	run, err := c.mergeChecks(repo, "perf", repo, fixtureGate(t, c, repo, "test-image"))
+	head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	run, err := c.mergeChecks(repo, gitBranch(repo), repo, head, head, fixtureGate(t, c, repo, "test-image"))
 	if run.green || err == nil || !strings.Contains(err.Error(), "Review it: coop approve") {
 		t.Fatalf("fork gate without approval = (%v, %v)", run.green, err)
 	}

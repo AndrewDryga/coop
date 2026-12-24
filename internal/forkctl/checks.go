@@ -2,7 +2,6 @@ package forkctl
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -177,8 +176,7 @@ func (r checkRun) failedNote() string {
 }
 
 // checkSubject is what a run checks, for its record: the fork and the fork's own commit whose
-// changes the checked tree holds. An empty commit is the checked tree's HEAD before the first
-// check: a merge checks the fork's own rebased clone.
+// changes the checked tree holds, and the parent commit selected for the rebase.
 type checkSubject struct {
 	gate *box.GateCheckout
 	// Ordinary previews validate both source tips and the check tree before
@@ -188,6 +186,7 @@ type checkSubject struct {
 	tree     string
 	fork     string
 	commit   string
+	base     string
 }
 
 // stoppedBySignal is the exit status a check gets when Ctrl-C, SIGTERM or a closed terminal
@@ -197,7 +196,7 @@ func stoppedBySignal(code int) bool {
 }
 
 // runChecks runs the project's checks against treeDir, each in a box of its own, in the order gate:
-// lists them, and records the run for subject.fork. The checks are resolved from gateRepo (the
+// lists them. The caller validates the tree before recording the run. The checks are resolved from gateRepo (the
 // trusted parent), never treeDir — a fork can't weaken its own checker — but they RUN against
 // treeDir (the rebased candidate), so a red check never touches the parent. A failed check does not
 // stop the ones after it, so every check reports; one that a signal ended does (stoppedBySignal).
@@ -226,30 +225,8 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 	if isolatedParent == "" {
 		c.noteUncommittedGate(gateRepo, checks)
 	}
-	var reviewBase string
-	if subject.preview != nil {
-		reviewBase = subject.preview.base
-	} else {
-		reviewBase = strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "refs/coop/session-parent^{commit}"))
-	}
-	if reviewBase == "" {
-		if isolatedParent == "" {
-			reviewBase = strings.TrimSpace(forkspace.GitOut(gateRepo, "rev-parse", "--verify", "HEAD^{commit}"))
-		} else {
-			base, readErr := forkspace.ObserveGit(context.Background(), gateRepo, "rev-parse", "--verify", "HEAD^{commit}")
-			if readErr != nil {
-				return checkRun{}, readErr
-			}
-			reviewBase = strings.TrimSpace(string(base))
-		}
-	}
-	if reviewBase == "" {
-		return checkRun{}, errors.New("resolve trusted review base commit")
-	}
-	// The record names the commit the checks ran on, read before the first one, so a check that
-	// commits or resets in the tree cannot change it.
-	if subject.commit == "" {
-		subject.commit = strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "HEAD^{commit}"))
+	if !forkspace.ValidObjectID(subject.base) || !forkspace.ValidObjectID(subject.commit) {
+		return checkRun{}, errors.New("resolve trusted check commits")
 	}
 	run := checkRun{checks: checks, green: true}
 	stopped := false
@@ -270,15 +247,12 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 			output = result.output
 		}
 		started := time.Now()
-		code, err := c.runCheck(gateRepo, treeDir, plan.image, review, isolatedParent, reviewBase, subject, check, output)
+		code, err := c.runCheck(gateRepo, treeDir, plan.image, review, isolatedParent, subject, check, output)
 		if err != nil {
-			if subject.gate == nil {
-				return checkRun{}, err
-			}
 			// A completed command can fail final admission. Keep its actual
 			// exit status, but supersede any prior green verdict for this tree.
 			run.green = false
-			result.ran, result.exitCode, result.duration = code >= 0, code, time.Since(started)
+			result.ran, result.exitCode, result.duration = subject.gate != nil && code >= 0, code, time.Since(started)
 			run.results = append(run.results, result)
 			for _, pending := range checks[len(run.results):] {
 				run.results = append(run.results, checkResult{check: pending})
@@ -293,18 +267,12 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 			ui.Note("  %s", result.line(ui.Green("✓"), ui.Red("✗")))
 		}
 	}
-	if subject.preview != nil || subject.gate != nil {
-		return run, nil
-	}
-	if err := recordChecks(gateRepo, review, reviewBase, subject, run); err != nil {
-		ui.Warn("Could not record this check run of fork %s: %v", subject.fork, err)
-	}
 	return run, nil
 }
 
 // runCheck runs one check in its own box (or the checkExit test seam, when set) and returns its
 // exit status. output, when set, receives both streams instead of the terminal.
-func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedParent, reviewBase string, subject checkSubject, check gateCheck, output io.Writer) (int, error) {
+func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedParent string, subject checkSubject, check gateCheck, output io.Writer) (int, error) {
 	if c.checkExit != nil {
 		return c.checkExit(treeDir, check, output)
 	}
@@ -320,7 +288,7 @@ func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedP
 		PolicyRepo: gateRepo, IsolatedParent: isolatedParent,
 		IsolatedFork: subject.isolated, IsolatedTree: subject.tree,
 		Review:    review,
-		ExtraArgs: []string{"-e", "COOP_REVIEW_BASE=" + reviewBase},
+		ExtraArgs: []string{"-e", "COOP_REVIEW_BASE=" + subject.base},
 		Homes:     c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,
 		ActivityRepo: gateRepo, ActivityKind: activityKind,
 	}

@@ -362,7 +362,7 @@ func resetLandAfterParentAdvance(repo, ws, name string, intent landIntent, paren
 // neither, only the red result it recorded.
 func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landIntent, run checkRun, gateErr error) (landIntent, bool, error) {
 	if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
-		return intent, false, errors.Join(errors.New("merge gate failed"), err)
+		return intent, false, errors.Join(fmt.Errorf("%s: gate failed on the rebased fork%s — parent untouched", name, run.failedNote()), gateErr, err)
 	}
 	if c.afterLandCandidateRestore != nil {
 		if err := c.afterLandCandidateRestore(); err != nil {
@@ -505,7 +505,12 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			return intent, false, errors.New("rebased fork changed before its merge gate")
 		}
 		if plan.image != "" {
-			run, gateErr := c.mergeChecks(repo, name, ws, plan)
+			run, gateErr := c.mergeChecks(repo, name, ws, intent.ParentBefore, intent.RebasedHead, plan)
+			if errors.Is(gateErr, errMergeTreeChanged) {
+				// Keep the rebased intent. The next attempt checks the tree
+				// again, without first restoring over a concurrent edit.
+				return intent, false, gateErr
+			}
 			if gateErr != nil || !run.green {
 				intent.Phase = landRestoring
 				if err := writeLandIntent(repo, intent); err != nil {
@@ -514,6 +519,11 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 				return c.finishRejectedTaskLand(repo, ws, name, intent, run, gateErr)
 			}
 		} else {
+			// A retry can arrive with checks disabled. That does not
+			// settle a prior refusal caused by changes to the fork.
+			if err := verifyMergeTree(ws, name, intent.RebasedHead); err != nil {
+				return intent, false, err
+			}
 			c.noteUncommittedGate(repo, nil)
 		}
 		if err := checkForkOperation(ws, name); err != nil {

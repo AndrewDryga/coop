@@ -652,7 +652,7 @@ func (c *Control) gateIsolatedCandidate(repo string, plan gatePlan, candidate is
 	if err != nil {
 		return checkRun{}, err
 	}
-	subject := checkSubject{gate: gate, fork: candidate.identity.Name, commit: candidate.sourceHead, isolated: candidate.identity, tree: candidate.tree}
+	subject := checkSubject{gate: gate, fork: candidate.identity.Name, commit: candidate.sourceHead, base: candidate.parent.Head, isolated: candidate.identity, tree: candidate.tree}
 	defer func() {
 		if cleanupErr := gate.Close(); cleanupErr != nil {
 			// A red check alone can be a JSON review. A cleanup failure cannot.
