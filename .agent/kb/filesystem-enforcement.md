@@ -209,7 +209,14 @@ get wrong:
   `info/sparse-checkout`. A program that runs the real Git by its full path, or a box without the
   folder, still sees this. `git gc` prints that it
   cannot update `info/refs` and succeeds. co:op's own in-box code writes none of these paths.
-- **Not covered** (docs/box.md lists these for users): mount protection (the mount validator
+- For mount protection, copy a registered external worktree's root pointer as a readable,
+  read-only policy after processing existing secret covers. Verify the registration in both
+  directions, the single link, identity and contents before reusing a parked launch. The
+  snapshot never binds the external store. The service copy is keyed by content and read
+  permissions. A direct service bind also checks case variants. Use a bounded, rooted
+  read on Apple and Docker. A root pointer is stationary. Mounting a child pointer
+  instead would block Git when it deinitializes or moves that child.
+- **Not covered** (docs/box.md lists these for users): other Git metadata under mount protection (the mount validator
   refuses a bind nested in the writable project, and binds alone do not hold, see above); a NEW
   repository nested in the project, which runs on host `git status` once the box adds a gitlink
   for it to the index (confirmed), and the `.git` file of an existing submodule's working folder;
@@ -1294,6 +1301,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Protect registered root worktree pointers under mounts, including service binds and reuse.
 
 - 2026-12-24 — Keep child-owned tracked hooks live, including sparse modules and worktrees below a hooks folder.
 

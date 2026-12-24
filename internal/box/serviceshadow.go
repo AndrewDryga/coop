@@ -22,11 +22,12 @@ import (
 )
 
 // serviceDecoy is one read-only override mount. Most entries are empty decoys; bindSource marks
-// a readable .coopignore overlay that secret approval must not remove.
+// a readable policy or worktree overlay that secret approval must not remove.
 type serviceDecoy struct {
 	target     string
 	dir        bool
 	source     string
+	pointer    worktreeMount
 	bindSource string // non-empty for a readable, read-only policy bind
 	private    bool   // An ignored local file is not a request for service secret access.
 	writable   bool   // the original bind or its ancestor lets the service modify this source
@@ -191,6 +192,7 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 	sort.Strings(names)
 	for _, name := range names {
 		covers := 0
+		var pointers []serviceDecoy
 		// spelled adds decoy and a copy of it at every other spelling of its name. A folder needs
 		// none: Linux keeps one entry per folder, so CONFIG/ lands on config/'s cover.
 		spelled := func(decoy serviceDecoy, p string) {
@@ -244,8 +246,22 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 					return nil, nil, nil, err
 				}
 			}
+			pointer, linked := rootWorktreePointer(realRepo, rel)
 			if rel != "." {
 				secret, private, err := classify(filepath.ToSlash(rel), info.IsDir())
+				if err == nil && linked && foldsCase(real) {
+					// A direct bind can spell .git differently from the
+					// directory entry protected by an ignore rule.
+					names, _ := otherSpellings(rel)
+					for _, alias := range names {
+						var hidden, local bool
+						hidden, local, err = classify(alias, false)
+						if err != nil {
+							break
+						}
+						secret, private = secret || hidden, private || local
+					}
+				}
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -258,8 +274,8 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 				}
 			}
 			if !info.IsDir() {
-				if info.Mode().IsRegular() && isCoopignore(real) {
-					decoys[name] = append(decoys[name], serviceDecoy{target: target, source: filepath.ToSlash(rel), bindSource: real})
+				if info.Mode().IsRegular() && (isCoopignore(real) || linked) {
+					decoys[name] = append(decoys[name], serviceDecoy{target: target, source: filepath.ToSlash(rel), bindSource: real, pointer: pointer})
 				}
 				continue
 			}
@@ -286,8 +302,14 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 					return nil
 				}
 				secret, private, err := classify(filepath.ToSlash(relRepo), d.IsDir())
-				if err != nil || (!secret && !private) {
+				if err != nil {
 					return err
+				}
+				if !secret && !private {
+					if pointer, ok := rootWorktreePointer(realRepo, relRepo); ok {
+						pointers = append(pointers, serviceDecoy{target: target + "/" + filepath.ToSlash(under), source: filepath.ToSlash(relRepo), bindSource: p, pointer: pointer})
+					}
+					return nil
 				}
 				if secret {
 					hidden[filepath.ToSlash(relRepo)] = true
@@ -303,6 +325,10 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 			if err != nil {
 				return nil, nil, nil, err
 			}
+		}
+		// Spend the spelling budget on existing secret covers first.
+		for _, d := range pointers {
+			spelled(d, d.bindSource)
 		}
 	}
 	return decoys, sortedKeys(hidden), sortedKeys(missed), nil
@@ -386,25 +412,36 @@ func serviceDecoyPaths() (file, dir string, err error) {
 	return file, dir, nil
 }
 
+func readServicePolicy(repo string, d serviceDecoy) ([]byte, error) {
+	sources, err := openRepositorySources(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer sources.Close()
+	data, err := sources.readRegularFileNoFollow(filepath.FromSlash(d.source), coopIgnoreSnapshotLimit)
+	if err == nil && d.pointer != (worktreeMount{}) {
+		if now, ok := rootWorktreePointer(repo, d.source); !ok || now != d.pointer || sha256.Sum256(data) != now.digest {
+			return nil, errors.New("linked worktree pointer changed during service setup")
+		}
+	}
+	return data, err
+}
+
 // The snapshot filename contains the hash of the bounded, no-follow read.
 // Every spelling and the launch label refer to that same immutable copy.
-func (p *shadowPlans) policySnapshot(repo, name string) (string, error) {
+func (p *shadowPlans) policySnapshot(repo string, d serviceDecoy) (string, error) {
+	name := d.source
 	key := filepath.Join(repo, filepath.FromSlash(name))
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if src := p.policies[key]; src != "" {
 		return src, nil
 	}
-	sources, err := openRepositorySources(repo)
-	if err != nil {
-		return "", err
-	}
-	defer sources.Close()
-	policy, err := sources.readRegularFileNoFollow(filepath.FromSlash(name), coopIgnoreSnapshotLimit)
+	policy, err := readServicePolicy(repo, d)
 	if err != nil {
 		return "", fmt.Errorf("snapshot service policy %s: %w", name, err)
 	}
-	src, err := durableServicePolicySnapshot(policy)
+	src, err := d.policyFile(policy)
 	if err != nil {
 		return "", err
 	}
@@ -450,7 +487,7 @@ func writeServiceShadowOverride(plans *shadowPlans, repo string, decoys map[stri
 		for _, d := range list {
 			source := decoyFile
 			if d.bindSource != "" {
-				source, err = plans.policySnapshot(repo, d.source)
+				source, err = plans.policySnapshot(repo, d)
 				if err != nil {
 					return "", false, err
 				}
@@ -470,6 +507,10 @@ func writeServiceShadowOverride(plans *shadowPlans, repo string, decoys map[stri
 // A sidecar may restart long after the per-command Compose snapshot is removed. Its .coopignore
 // bind therefore needs an immutable, host-private source that survives the command lifetime.
 func durableServicePolicySnapshot(data []byte) (string, error) {
+	return serviceDecoy{}.policyFile(data)
+}
+
+func (d serviceDecoy) policyFile(data []byte) (string, error) {
 	root, err := serviceStateRoot("policies")
 	if err != nil {
 		return "", err
@@ -478,7 +519,14 @@ func durableServicePolicySnapshot(data []byte) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	path := filepath.Join(root, hex.EncodeToString(sum[:])+".coopignore")
+	mode, suffix := fs.FileMode(0400), ".coopignore"
+	if d.pointer != (worktreeMount{}) {
+		// Services can run under a different UID. Preserve read
+		// access without loosening the private .coopignore copies.
+		mode |= d.pointer.mode
+		suffix = fmt.Sprintf(".%o.git", mode)
+	}
+	path := filepath.Join(root, hex.EncodeToString(sum[:])+suffix)
 	if existing, err := os.ReadFile(path); err == nil {
 		if bytes.Equal(existing, data) {
 			return path, nil
@@ -498,7 +546,7 @@ func durableServicePolicySnapshot(data []byte) (string, error) {
 	}
 	defer dir.Remove(temporary)
 	defer f.Close()
-	if err := f.Chmod(0o400); err != nil {
+	if err := f.Chmod(mode); err != nil {
 		return "", err
 	}
 	if _, err := f.Write(data); err != nil {

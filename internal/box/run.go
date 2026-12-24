@@ -486,7 +486,7 @@ type compositionArtifactOps struct {
 
 const coopIgnoreSnapshotLimit = 1 << 20
 
-// snapshotPolicyMounts freezes every repository .coopignore overlay into the run-private artifact
+// snapshotPolicyMounts freezes ignore rules and worktree pointers into the run-private artifact
 // directory. Mounting the live descendant directly both races repository mutation and violates an
 // anchored project's rule that no independently mounted descendant may reach the box.
 func snapshotPolicyMounts(repo string, mounts []Mount, artifacts compositionArtifactOps) ([]string, error) {
@@ -516,11 +516,11 @@ func snapshotPolicyMounts(repo string, mounts []Mount, artifacts compositionArti
 		}
 		data, err := sources.readRegularFileNoFollow(rel, coopIgnoreSnapshotLimit)
 		if err != nil {
-			return snapshots, fmt.Errorf("snapshot %s: %w", CoopIgnoreFile, err)
+			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
 		}
 		path, err := artifacts.writeFile(artifacts.parent, string(data))
 		if err != nil {
-			return snapshots, fmt.Errorf("snapshot %s: %w", CoopIgnoreFile, err)
+			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
 		}
 		mounts[i].Source = path
 		snapshots = append(snapshots, path)

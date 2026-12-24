@@ -3,6 +3,7 @@ package box
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,8 +13,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
 
@@ -27,7 +30,7 @@ const (
 	DirDecoy
 	// Decoy overlays an empty read-only file, shadowing a secret file.
 	Decoy
-	// Policy overlays a readable .coopignore file as read-only.
+	// Policy overlays a readable .coopignore or root worktree pointer as read-only.
 	Policy
 	// Private mounts a box.private folder's volume, named by Source, over a folder of the checkout
 	// (privateFolderMounts).
@@ -104,10 +107,40 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 	return (*mountAdmission)(nil).walk(repo, workdir, expandSpellings, remember, taskViews...)
 }
 
+type worktreeMount struct {
+	digest [sha256.Size]byte
+	id     fileIdentity
+	mode   fs.FileMode
+}
+
+// Only the root of a registered linked checkout is stationary. Covering
+// a descendant's pointer would break submodule deinit and worktree remove.
+// Nothing in the external Git directory is mounted.
+func rootWorktreePointer(repo, rel string) (worktreeMount, bool) {
+	if rel != ".git" && !(strings.EqualFold(rel, ".git") && foldsCase(filepath.Join(repo, rel))) {
+		return worktreeMount{}, false
+	}
+	fi, err := os.Lstat(filepath.Join(repo, rel))
+	if err != nil || !fi.Mode().IsRegular() {
+		return worktreeMount{}, false
+	}
+	stat, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || stat.Nlink != 1 || forkspace.WorktreeParent(repo) == "" {
+		return worktreeMount{}, false
+	}
+	body, err := forkspace.ReadRecord(filepath.Join(repo, rel), "worktree pointer", coopIgnoreSnapshotLimit)
+	if err != nil {
+		return worktreeMount{}, false
+	}
+	id, ok := identityOf(fi)
+	return worktreeMount{digest: sha256.Sum256(body), id: id, mode: fi.Mode().Perm() & 0444}, ok
+}
+
 // Keep the original covers separate from the generated mounts. Setup can
 // take minutes while services start. A new ignored file, a changed rule or
 // a revoked share must be reflected before the workload gets the bind.
 type mountAdmission struct {
+	pointer                  worktreeMount
 	root                     serviceCheckout
 	repo, workdir            string
 	views, shared, uncovered []string
@@ -138,6 +171,7 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 	var visible []visibleEntry
 	mounts := []Mount{{Kind: Bind, Source: repo, Target: workdir}}
 	var links, hiddenDirs []string
+	var pointer string
 	err = filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -169,6 +203,9 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 			return err
 		}
 		if !hidden && !ignored.private(relSlash, d.IsDir(), profile) {
+			if d.Type().IsRegular() && strings.EqualFold(relSlash, ".git") && (relSlash == ".git" || foldsCase(p)) {
+				pointer = relSlash
+			}
 			if remember != nil {
 				// An entry gone or unreadable here is no alias, as the decider's own check reads it.
 				if info, err := d.Info(); err == nil {
@@ -221,6 +258,15 @@ func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, rememb
 		links = ignored.linksToCheck(repo, links, profile, func(parent string) bool { return covers(decoys, parent) })
 		if err := refuseExposedLinks(repo, links, mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
+		}
+	}
+	// An existing secret cover, including a remembered alias, always wins.
+	if pointer != "" && !covers(mountHiddenPaths(mounts, workdir), pointer) {
+		if id, ok := rootWorktreePointer(repo, pointer); ok {
+			if a != nil {
+				a.pointer = id
+			}
+			mounts = append(mounts, Mount{Kind: Policy, Source: filepath.Join(repo, pointer), Target: workdir + "/" + pointer, RO: true})
 		}
 	}
 	// Allocate the spelling budget in final walk order. The first walk
@@ -419,7 +465,7 @@ func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) err
 	same := slices.EqualFunc(a.covers, covers, func(x, y Mount) bool {
 		return x.Kind == y.Kind && x.Target == y.Target && x.Source == y.Source && x.RO == y.RO && slices.Equal(x.Spellings, y.Spellings)
 	})
-	if !same || !slices.Equal(a.shared, current.shared) || !slices.Equal(a.rules, current.rules) ||
+	if !same || a.pointer != current.pointer || !slices.Equal(a.shared, current.shared) || !slices.Equal(a.rules, current.rules) ||
 		!slices.Equal(a.uncovered, current.uncovered) || !a.samePolicies() {
 		return changed
 	}

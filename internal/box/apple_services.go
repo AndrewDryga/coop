@@ -145,11 +145,11 @@ func (a *appleStack) mounts(ctx context.Context, p appleStep, entries *[]runtime
 				}
 				switch {
 				case d.bindSource != "":
-					body, e := a.policyCopy(d.bindSource)
+					body, e := a.policyCopy(d)
 					if e != nil {
 						return nil, nil, e
 					}
-					source, err = durableServicePolicySnapshot(body)
+					source, err = d.policyFile(body)
 					if err != nil {
 						return nil, nil, err
 					}
@@ -411,11 +411,12 @@ func appleWorkspaceBound(s serviceSpec) bool {
 }
 
 // Use the exact same bytes for the mounted policy copy and its reuse label.
-func (a *appleStack) policyCopy(path string) ([]byte, error) {
+func (a *appleStack) policyCopy(d serviceDecoy) ([]byte, error) {
+	path := d.bindSource
 	if b, ok := a.policyCopies[path]; ok {
 		return b, nil
 	}
-	body, err := os.ReadFile(path)
+	body, err := readServicePolicy(a.workspace, d)
 	if err != nil {
 		return nil, err
 	}
@@ -446,11 +447,14 @@ volumes:
 				kind = "directory"
 			}
 			if d.bindSource != "" {
-				body, err := a.policyCopy(d.bindSource)
+				body, err := a.policyCopy(d)
 				if err != nil {
 					return "", err
 				}
 				kind = fmt.Sprintf("policy:%x", sha256.Sum256(body))
+				if d.pointer != (worktreeMount{}) {
+					kind += fmt.Sprintf(":%o", d.pointer.mode)
+				}
 			}
 			parts = append(parts, target, kind)
 			continue volumes

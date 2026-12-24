@@ -3550,3 +3550,75 @@ echo edited >hooks/notice`
 		t.Fatal("host ignore rules changed")
 	}
 }
+
+func TestFilesystemLinkedWorktreeMountRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker mount qualification")
+	}
+	liveServiceState(t)
+	_, git := gitrepo.NewCommitted(t)
+	repo := filepath.Join(realPath(t, t.TempDir()), "linked")
+	git("worktree", "add", "--detach", repo)
+	pointer := filepath.Join(repo, ".git")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", Memory: "512m", Pids: "128", CPUs: "1"}
+	for _, branch := range []string{"first", "second"} {
+		git("-C", repo, "switch", "-qc", branch)
+		before := readFile(t, pointer)
+		var out bytes.Buffer
+		var report FilesystemReport
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{
+			Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &out, Stderr: &out,
+			OnFilesystemReport: func(r FilesystemReport) { report = r },
+			Cmd: []string{"sh", "-ec", `grep -q '^gitdir: ' .git
+if (printf extra >>.git) 2>/dev/null; then exit 5; fi
+if [ -e .GIT ] && (printf extra >>.GIT) 2>/dev/null; then exit 6; fi
+if mv .git moved 2>/dev/null; then exit 7; fi
+printf source > new
+mv new ordinary`}})
+		if err != nil || code != 0 || report.Backend != "mounts" || readFile(t, pointer) != before || readFile(t, filepath.Join(repo, "ordinary")) != "source" {
+			t.Fatalf("linked checkout: %d %v %+v\n%s", code, err, report, out.String())
+		}
+		git("-C", repo, "add", "ordinary")
+		git("-C", repo, "commit", "--allow-empty", "-qm", "source edit")
+	}
+}
+
+func TestFilesystemLinkedWorktreeServiceRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker mount qualification")
+	}
+	liveServiceState(t)
+	_, git := gitrepo.NewCommitted(t)
+	repo := filepath.Join(realPath(t, t.TempDir()), "linked")
+	git("worktree", "add", "--detach", repo)
+	file := filepath.Join(repo, "compose.yaml")
+	writeRepoFile(t, file, fmt.Sprintf("services:\n  probe:\n    image: %q\n    volumes: [.:/project]\n", image))
+	pointer := filepath.Join(repo, ".git")
+	before := readFile(t, pointer)
+	if err := os.Chmod(pointer, 0644); err != nil {
+		t.Fatal(err)
+	}
+	rt := fixtureRuntime(t, &config.Config{})
+	args, cleanup, _, err := snapshotComposeArgs(repo, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	defer func() {
+		var out bytes.Buffer
+		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+			t.Errorf("service cleanup: %v\n%s", err, out.String())
+		}
+	}()
+	var out bytes.Buffer
+	script := `grep -q '^gitdir: ' /project/.git
+if (printf extra >>/project/.git) 2>/dev/null; then exit 5; fi
+if [ -e /project/.GIT ] && (printf extra >>/project/.GIT) 2>/dev/null; then exit 6; fi
+printf worked >/project/ordinary`
+	run := append(slices.Clone(args), "run", "--rm", "--no-deps", "--pull", "never", "--cap-drop", "ALL", "-T", "probe", "sh", "-ec", script)
+	if err := runCompose(rt, &out, &out, "run", run); err != nil || readFile(t, pointer) != before || readFile(t, filepath.Join(repo, "ordinary")) != "worked" {
+		t.Fatalf("worktree service: %v\n%s", err, out.String())
+	}
+}

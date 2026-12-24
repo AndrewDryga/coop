@@ -301,9 +301,15 @@ the service on the next join. Editing a merge message in that worktree keeps the
 A new worktree inside the project does not trigger a restart by itself. Its `commondir` stays
 writable in an older service until the service is replaced.
 
+When you open a registered linked worktree as the project, mount protection gives the
+box and services a read-only copy of its top-level `.git` file. The main checkout must
+be outside the project and the file must have just one name. A hidden pointer stays hidden.
+After a host repair, start a new box to pick up the updated file. The copy does not grant
+access to the main checkout.
+
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
-- Under mount protection the box can write all of these paths. A box that starts under it says so.
+- Mount protection still leaves the Git directory writable. A box that starts under it says so.
   [How hiding works](secrets.md#how-hiding-works) lists what selects it. A `HEALTHCHECK` in the
   project's Dockerfile, which a box can write, is not on that list.
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index

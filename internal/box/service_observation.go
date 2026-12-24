@@ -235,7 +235,7 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 		for _, d := range covers[name] {
 			policy := ""
 			if d.bindSource != "" {
-				src, err := plans.policySnapshot(repo, d.source)
+				src, err := plans.policySnapshot(repo, d)
 				if err != nil {
 					return "", err
 				}

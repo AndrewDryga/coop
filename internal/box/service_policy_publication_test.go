@@ -13,6 +13,7 @@ import (
 
 func TestServicePolicyConcurrentPublicationIsComplete(t *testing.T) {
 	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	data := []byte(strings.Repeat("logs/\n", 32768))
 	start := make(chan struct{})
 	failures := make(chan error, 24)
@@ -55,6 +56,7 @@ func TestServicePolicyConcurrentPublicationIsComplete(t *testing.T) {
 
 func TestServicePolicyRefusesChangedExistingSnapshot(t *testing.T) {
 	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	data := []byte("private/\n")
 	root, err := serviceStateRoot("policies")
 	if err != nil {
