@@ -898,6 +898,14 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
+		if m.Target == "/coop/task-outputs" && !m.ReadOnly {
+			if name, err := generatedFixtureArtifactName(root, m.Source); err == nil && strings.HasPrefix(name, "coop-task-outputs-draft-") && slices.ContainsFunc(run.Mounts, func(channel mount) bool {
+				return channel.Named && channel.Target == taskchannel.BoxSocketDir && channel.ReadOnly
+			}) {
+				continue
+			}
+			return errors.New("unexpected session output mount")
+		}
 		if m.Target == run.Workdir {
 			repoMounts++
 			if m.Source != run.HostWorkdir {

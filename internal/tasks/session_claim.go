@@ -254,13 +254,18 @@ func ClaimSessionTask(root string, t Item, actor ClaimActor) (replaced string, e
 	} else if reopened && reopen.UnblockPending {
 		return "", unlock(fmt.Errorf("%s is halfway through a person's unblock; it cannot be claimed until they finish it", t.ID))
 	}
-	previous, owned, err := ownerLock.Read()
+	previous, owned, earlier, err := ownerLock.readClaim()
 	if err != nil {
 		return "", unlock(err)
 	}
 	if owned {
 		if err := boxClaimRefusal(t.ID, previous, actor); err != nil {
 			return "", unlock(err)
+		}
+		// Repeating the same claim keeps the original generation. A release
+		// followed by a fresh claim gets a new timestamp and output folder.
+		if !earlier && sameClaimant(previous, actor) && current.State == StateInProgress {
+			return "", unlock(nil)
 		}
 		if !sameClaimant(previous, actor) {
 			replaced = TaskOwnerLabel(previous)

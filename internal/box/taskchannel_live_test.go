@@ -346,3 +346,57 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 	}
 	t.Log("host denied overlapping owner, retired first channel and reassigned same task; second box read the earlier progress, late output and an old open file remained private")
 }
+
+// The same box can hold two claims and then release and reclaim one.
+// Its task paths are stable even though each writer gets a separate slot.
+func TestTaskChannelInteractiveClaims(t *testing.T) {
+	cfg, rt, repo, queue := taskChannelFixture(t, ".agent")
+	actor, err := tasks.SessionClaimActor("editor", os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Session: &actor, Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: "claude", Target: "claude"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Retire()
+	const script = `set -eu
+call() {
+ echo "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"id\":\"$2\"}}}" | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+}
+cd /workspace/.agent/tasks
+mine=10_in_progress/mine
+other=10_in_progress/theirs
+test ! -w "$mine/task.md"
+test ! -w "$other/log.md"
+call tasks_claim mine
+test -w "$mine/artifacts"
+test ! -w "$other"
+echo first > "$mine/artifacts/fixture"
+exec 8> "$mine/tmp/scratch"
+echo old >&8
+call tasks_claim theirs
+echo picture > "$other/screenshots/example.png"
+call tasks_release mine
+test ! -e "$mine"
+test -r 00_todo/mine/task.md
+call tasks_claim mine
+test "$(cat "$mine/artifacts/fixture")" = first
+echo late >&8
+exec 8>&-
+test "$(cat "$mine/tmp/scratch")" = old
+echo next > "$mine/artifacts/fixture"
+test "$(cat "$other/screenshots/example.png")" = picture
+echo output-ok`
+	var out strings.Builder
+	code, err := box.Run(cfg, rt, box.RunSpec{Image: cfg.BaseImage, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", script}, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, TaskTools: server})
+	if code != 0 || err != nil || !strings.Contains(out.String(), "output-ok") {
+		t.Fatalf("interactive claims exit=%d: %v\n%s", code, err, out.String())
+	}
+	for rel, want := range map[string]string{"mine/artifacts/fixture": "next\n", "mine/tmp/scratch": "old\n", "theirs/screenshots/example.png": "picture\n"} {
+		got, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, rel))
+		if err != nil || string(got) != want {
+			t.Fatalf("%s: %q %v", rel, got, err)
+		}
+	}
+}

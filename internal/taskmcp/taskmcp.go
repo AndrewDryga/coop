@@ -116,6 +116,7 @@ func (c CompletionClaim) NoChange() bool { return c.Outcome != "implemented" }
 type Server struct {
 	authority             Authority
 	outputs               *tasks.TaskOutputs
+	sessionFiles          *sessionFiles
 	refresh, showProposal func(string) error
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
 	// every mutation is a read-check-write on the filesystem.
@@ -553,6 +554,11 @@ func (s *Server) call(ctx context.Context, params json.RawMessage) (*toolResult,
 			if err := s.refresh(item.State); err != nil {
 				result.Content = append(result.Content, textResult("Task files could not be refreshed. Read the current task with tasks_get.").Content...)
 			}
+		}
+	}
+	if s.sessionFiles != nil {
+		if err := s.sessionFiles.sync(s.authority); err != nil {
+			result.Content = append(result.Content, textResult("Task files could not be refreshed. Read the current task with tasks_get before writing evidence.").Content...)
 		}
 	}
 	s.rememberTerminalRefusal(call.Name, call.Arguments, result)

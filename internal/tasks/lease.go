@@ -230,6 +230,10 @@ func (l *TaskLease) CheckAssignment(root, id, state string) error {
 	if root != l.root || id != l.id || l.assignedQueue == nil {
 		return fmt.Errorf("task %s has no matching loop assignment", id)
 	}
+	return checkAssignmentDirs(root, id, state, l.assignedQueue, l.assignedTask)
+}
+
+func checkAssignmentDirs(root, id, state string, assignedQueue, assignedTask *os.Root) error {
 	queue, err := openQueueRoot(root)
 	if err != nil {
 		return err
@@ -239,7 +243,7 @@ func (l *TaskLease) CheckAssignment(root, id, state string) error {
 	// live name independently, using its metadata only, never for writes.
 	live, liveErr := os.Lstat(root)
 	pinned, pinErr := queue.Stat(".")
-	if pinErr != nil || !sameRootInfo(l.assignedQueue, pinned) || liveErr != nil || !sameRootInfo(l.assignedQueue, live) {
+	if pinErr != nil || !sameRootInfo(assignedQueue, pinned) || liveErr != nil || !sameRootInfo(assignedQueue, live) {
 		return fmt.Errorf("the leased queue for task %s changed during this attempt", id)
 	}
 	task, err := openProjectedTask(queue, state, id)
@@ -248,7 +252,7 @@ func (l *TaskLease) CheckAssignment(root, id, state string) error {
 	}
 	defer task.Close()
 	current, err := task.Stat(".")
-	if err != nil || !sameRootInfo(l.assignedTask, current) {
+	if err != nil || !sameRootInfo(assignedTask, current) {
 		return fmt.Errorf("the assigned folder for task %s changed during this attempt", id)
 	}
 	return nil

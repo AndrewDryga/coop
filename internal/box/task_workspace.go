@@ -22,7 +22,13 @@ type workerTaskServer interface {
 	StartOutputs(dir string, check, refresh, showProposal func(string) error) (finish func() error, err error)
 }
 
+type sessionTaskServer interface {
+	SessionQueues() ([]string, error)
+	StartSessionOutputs(prepare func(root, id string) (string, func(string) error, error), refresh func(map[string]string, []string) error) (func() error, error)
+}
+
 const activeTaskState = "10_in_progress"
+const sessionOutputTarget = "/coop/task-outputs"
 
 type workerTaskFiles struct {
 	mounts    []Mount
@@ -37,10 +43,17 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		return nil, nil
 	}
 	roots, root, id, outbox := server.WorkerQueues()
+	var session sessionTaskServer
 	if len(roots) == 0 {
-		return nil, nil
-	}
-	if !slices.Contains(roots, root) || !filepath.IsLocal(id) || id == "." || filepath.Base(id) != id {
+		session, ok = spec.TaskTools.(sessionTaskServer)
+		if !ok {
+			return nil, nil
+		}
+		roots, err = session.SessionQueues()
+		if err != nil || len(roots) == 0 {
+			return nil, err
+		}
+	} else if !slices.Contains(roots, root) || !filepath.IsLocal(id) || id == "." || filepath.Base(id) != id {
 		return nil, errors.New("invalid assigned task folder")
 	}
 	active := filepath.Join(activeTaskState, id)
@@ -103,6 +116,25 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 			}
 		}
 	}()
+	if session != nil {
+		files.draft, err = os.MkdirTemp(parent, runfiles.DraftPrefix("task", "outputs"))
+		if err != nil {
+			return nil, err
+		}
+		workspace := sessionWorkspace{repo: spec.Repo, workdir: workdir, queueViews: map[string]string{}, draft: files.draft, mounts: mounts, private: private, hidden: hidden}
+		for i, q := range roots {
+			if i >= len(views) || views[i].Target != queues[q] {
+				return nil, errors.New("missing session queue view")
+			}
+			workspace.queueViews[q] = views[i].Source
+		}
+		files.mounts = append(files.mounts, Mount{Kind: Bind, Source: files.draft, Target: sessionOutputTarget})
+		files.finish, err = session.StartSessionOutputs(workspace.prepare, workspace.refresh)
+		if err != nil {
+			return nil, err
+		}
+		return files, nil
+	}
 	rel, err := filepath.Rel(spec.Repo, root)
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return nil, errors.New("invalid assigned queue")

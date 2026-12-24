@@ -255,8 +255,8 @@ const (
 	baseTraceEvents        = 8
 	directTraceEvents      = baseTraceEvents + 2 // the two listings of a launch's sweep
 	sweptTraceEvents       = baseTraceEvents + 4
-	loopWorkTraceEvents    = sweptTraceEvents + 4
-	sessionTaskTraceEvents = directTraceEvents + 4
+	loopWorkTraceEvents    = sweptTraceEvents + 3
+	sessionTaskTraceEvents = directTraceEvents + 3
 )
 
 func (s traceShape) events() int {
@@ -280,7 +280,15 @@ func (s traceShape) servesTasks() bool { return s == loopWorkBox || s == session
 func assertSequentialTrace(t *testing.T, trace []*processTrace, want int) {
 	t.Helper()
 	if len(trace) != want {
-		t.Fatalf("process trace has %d events, want %d: %#v", len(trace), want, trace)
+		var sequence []string
+		for _, event := range trace {
+			name := event.Source + "/" + event.Event
+			if event.Source == "runtime" && event.Event == "invoke" && len(event.Argv) > 0 {
+				name += "/" + event.Argv[0]
+			}
+			sequence = append(sequence, name)
+		}
+		t.Fatalf("process trace has %d events, want %d: %v", len(trace), want, sequence)
 	}
 	for i, event := range trace {
 		if event.Version != 1 || event.Sequence != i+1 {
@@ -317,7 +325,8 @@ func assertDirectRuntimeInvocations(t *testing.T, trace []*processTrace, shape t
 	if shape.servesTasks() {
 		// The task channel brackets the box: its volume and helper come up first (the box must
 		// find the socket listening), and the volume goes once the box is gone.
-		wantPrefix = append(wantPrefix, []string{"volume", "<validated>"}, []string{"run", "<task-channel>"}, []string{"volume", "<validated>"})
+		// Coop owns this volume. Only external mounts need an extra inspection.
+		wantPrefix = append(wantPrefix, []string{"volume", "<validated>"}, []string{"run", "<task-channel>"})
 		wantSuffix = [][]string{{"volume", "<validated>"}}
 	}
 	// Named again just before the box starts: the CLI starts it on whichever daemon the current
@@ -480,6 +489,9 @@ func processCacheVolume(name string) string {
 // The runtime fixture checks all three outputs against one task and the
 // same run's read-only view. Also constrain each recorded destination.
 func recordedWorkerMount(m processMount, repo string) bool {
+	if m.Target == "<container>/coop/task-outputs" {
+		return !m.Named && !m.ReadOnly && recordedGeneratedMountPath(m.Source) && strings.HasPrefix(filepath.Base(m.Source), "coop-task-outputs-draft-")
+	}
 	rel, err := filepath.Rel(repo, m.Target)
 	if err != nil || !filepath.IsLocal(rel) || rel == "." || m.Named {
 		return false

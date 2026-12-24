@@ -18,13 +18,21 @@ import (
 // as the host user, before a container runtime can create them as root.
 // Never recreate a missing assignment.
 func (l *TaskLease) PrepareQueueMounts(workspace string, roots []string) error {
+	return ensureQueueMounts(workspace, roots, l.root)
+}
+
+// PrepareSessionQueues creates empty mountpoints for a session's optional members.
+func PrepareSessionQueues(workspace string, roots []string) error {
+	return ensureQueueMounts(workspace, roots, "")
+}
+func ensureQueueMounts(workspace string, roots []string, assigned string) error {
 	base, err := os.OpenRoot(workspace)
 	if err != nil {
 		return err
 	}
 	defer base.Close()
 	for _, root := range roots {
-		if root == l.root {
+		if root == assigned {
 			continue
 		}
 		rel, ok := pathBelow(workspace, root)
@@ -45,7 +53,9 @@ func (l *TaskLease) PrepareQueueMounts(workspace string, roots []string) error {
 // Only the children are mounted. Neither this parent nor the lease is shared.
 type TaskOutputs struct {
 	check  func(string) error
-	lease  *TaskLease
+	task   *os.Root
+	verify func() error
+	source *os.Root
 	dir    string
 	base   map[string]outputVersion
 	sealed bool
@@ -62,7 +72,11 @@ var outputFolders = [...]string{"artifacts", "screenshots", "tmp"}
 // PrepareOutputs records a baseline after the host's repository copy has
 // omitted secrets and private paths. Never seed it by copying the raw queue.
 func (l *TaskLease) PrepareOutputs(dir string, check func(string) error) (*TaskOutputs, error) {
-	if err := l.CheckAssignment(l.root, l.id, StateInProgress); err != nil {
+	return prepareOutputs(dir, l.assignedTask, check, func() error { return l.CheckAssignment(l.root, l.id, StateInProgress) })
+}
+
+func prepareOutputs(dir string, task *os.Root, check func(string) error, verify func() error) (*TaskOutputs, error) {
+	if err := verify(); err != nil {
 		return nil, err
 	}
 	dst, _, err := openProjectionRoot(dir)
@@ -80,7 +94,7 @@ func (l *TaskLease) PrepareOutputs(dir string, check func(string) error) (*TaskO
 		return nil, err
 	}
 	for path, version := range versions {
-		parent, err := openRealSubroot(l.assignedTask, filepath.Dir(path))
+		parent, err := openRealSubroot(task, filepath.Dir(path))
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +104,7 @@ func (l *TaskLease) PrepareOutputs(dir string, check func(string) error) (*TaskO
 			return nil, fmt.Errorf("task output %q changed during launch", path)
 		}
 	}
-	return &TaskOutputs{lease: l, dir: dir, base: versions, check: check}, l.CheckAssignment(l.root, l.id, StateInProgress)
+	return &TaskOutputs{task: task, verify: verify, dir: dir, base: versions, check: check}, verify()
 }
 
 // The worker can rename a file while the host reads it. Check the opened
@@ -183,12 +197,14 @@ func (o *TaskOutputs) flush(completing bool) error {
 	if o.sealed {
 		return nil
 	}
-	l := o.lease
-	src, _, err := openProjectionRoot(o.dir)
+	src, info, err := openProjectionRoot(o.dir)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	if o.source != nil && !sameRootInfo(o.source, info) {
+		return errors.New("session output folder changed")
+	}
 	next, err := outputVersions(src)
 	if err != nil && completing {
 		next, err = scanOutputs(src, true)
@@ -220,7 +236,7 @@ func (o *TaskOutputs) flush(completing bool) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	if err := l.CheckAssignment(l.root, l.id, StateInProgress); err != nil {
+	if err := o.verify(); err != nil {
 		return err
 	}
 	if o.check != nil {
@@ -231,7 +247,7 @@ func (o *TaskOutputs) flush(completing bool) error {
 		}
 	}
 	for _, path := range changes {
-		if err := l.CheckAssignment(l.root, l.id, StateInProgress); err != nil {
+		if err := o.verify(); err != nil {
 			return err
 		}
 		if err := o.publish(src, path, next[path]); err != nil {
@@ -250,7 +266,7 @@ func (o *TaskOutputs) flush(completing bool) error {
 
 func (o *TaskOutputs) publish(src *os.Root, path string, want outputVersion) error {
 	dir, name := filepath.Split(path)
-	dst, err := openRealSubroot(o.lease.assignedTask, dir)
+	dst, err := openRealSubroot(o.task, dir)
 	if errors.Is(err, os.ErrNotExist) {
 		if !want.exists {
 			return nil
@@ -258,7 +274,7 @@ func (o *TaskOutputs) publish(src *os.Root, path string, want outputVersion) err
 		if o.base[path].exists {
 			return errors.New("parent removed on the host")
 		}
-		dst, err = ensureRealSubroot(o.lease.assignedTask, dir, 0755)
+		dst, err = ensureRealSubroot(o.task, dir, 0755)
 	}
 	if err != nil {
 		return err
@@ -315,7 +331,7 @@ func (o *TaskOutputs) publish(src *os.Root, path string, want outputVersion) err
 		if latest != current {
 			return errors.New("also changed on the host, both versions kept")
 		}
-		if err := o.lease.CheckAssignment(o.lease.root, o.lease.id, StateInProgress); err != nil {
+		if err := o.verify(); err != nil {
 			return err
 		}
 		if !current.exists {

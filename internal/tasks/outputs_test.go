@@ -167,3 +167,88 @@ func TestTaskOutputsRecheckAfterStaging(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionOutputsRequireTheSameClaim(t *testing.T) {
+	root := t.TempDir()
+	task := taskForLease(t, root, StateInProgress, "work")
+	actor, err := SessionClaimActor("editor", os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() {
+		t.Helper()
+		if _, err := ClaimSessionTask(root, mustTask(t, root, task.ID), actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	prepare := func() (string, func(string) error, error) { return dir, nil, nil }
+	if _, err := PrepareSessionOutputs(root, task.ID, actor, prepare); err == nil {
+		t.Fatal("unclaimed task opened")
+	}
+	claim()
+	out, err := PrepareSessionOutputs(root, task.ID, actor, prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	claim()
+	file := filepath.Join("artifacts", "proof.txt")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("first")
+	if err := out.Flush(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReleaseSessionTask(root, mustTask(t, root, task.ID), actor); err != nil {
+		t.Fatal(err)
+	}
+	claim()
+	write("previous claim")
+	if err := out.Flush(false); err == nil {
+		t.Fatal("old claim wrote to a new assignment")
+	}
+	if got, err := os.ReadFile(filepath.Join(task.Dir, file)); err != nil || string(got) != "first" {
+		t.Fatalf("saved %q: %v", got, err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Flush(true); err == nil {
+		t.Fatal("closed output still accepted")
+	}
+}
+
+func TestSessionOutputsPinThePrivateSlot(t *testing.T) {
+	root := t.TempDir()
+	task := taskForLease(t, root, StateInProgress, "work")
+	actor, err := SessionClaimActor("editor", os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ClaimSessionTask(root, task, actor); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "slot")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := PrepareSessionOutputs(root, task.ID, actor, func() (string, func(string) error, error) { return dir, nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Flush(false); err == nil {
+		t.Fatal("replacement slot accepted")
+	}
+}

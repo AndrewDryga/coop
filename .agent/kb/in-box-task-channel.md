@@ -2,7 +2,7 @@
 name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
-sources: [internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
+sources: [internal/box/session_workspace.go, internal/tasks/session_outputs.go, internal/taskmcp/session_outputs.go, internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
 updated: 2026-12-23
 ---
 
@@ -14,8 +14,13 @@ or writing outbox JSON — its prompt says so (internal/loop/prompts.go).
 Built-in loop workers get a filtered, read-only copy of each queue. The host
 refreshes live notes after channel calls. `tasks_get` remains authoritative.
 The three writable mounts are private to one launch and one leased folder.
-Control files stay in the host queue. Interactive sessions, custom commands
-and outside writers still require the host's post-exit checks. An unowned move
+An interactive terminal or editor uses the same filtered view. Its single
+writable bind at `/coop/task-outputs` receives one folder per claim, including
+claims the supervisor adopts. The host creates links in the read-only view.
+Each save takes the lease and owner locks briefly and checks the exact claim,
+task and draft. Keep the draft through temporary contention. Publish evidence
+before a host handoff. A release and reclaim must never reuse the old slot.
+Custom commands and outside writers still require the host's post-exit checks. An unowned move
 to done goes back to `10_in_progress/` (`rejectUnownedCompletions`).
 
 The loop keeps open handles to its queue and task until it releases its lease.
@@ -338,6 +343,7 @@ reserved names. The filtered helper uses the qualified client image.
 
 ## Changelog
 - 2026-12-23 — Give assigned fork workers a read-only outbox with live host proposal updates.
+- 2026-12-23 — Publish interactive evidence under session claim locks. Recheck active folders only. Verify two concurrent claims and a late writer across a release and reclaim.
 - 2026-12-23 — Mount filtered task notes and per-launch outputs for assigned loop workers.
 - 2026-12-23 — Bound loop tool calls to the assigned directories. Added a two-box handoff test to the live task target.
 

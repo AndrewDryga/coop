@@ -28,9 +28,16 @@ func TestProviderScriptedSessionGetsTaskTools(t *testing.T) {
 			model, effort := contract.models[0], contract.efforts[0]
 			assertDirectRunContract(t, suite, trace, provider, "personal", taskToolsArgv(provider, directExpectedArgv(contract, model, effort, nil)), model, effort, sessionTaskBox)
 			run := oneProcessEvent(t, trace, "runtime", "run")
-			carried := false
+			carried, view, outputs := false, false, false
 			for _, mount := range run.Run.Mounts {
 				carried = carried || slices.Contains(mount.MCPServers, mcp.TaskToolsServer)
+				if recordedWorkerMount(mount, run.Run.Workdir) {
+					view = view || mount.Target == filepath.Join(run.Run.Workdir, ".agent/tasks") && mount.ReadOnly
+					outputs = outputs || mount.Target == "<container>/coop/task-outputs" && !mount.ReadOnly
+				}
+			}
+			if !view || !outputs {
+				t.Fatalf("%s session queue view=%v, private outputs=%v", provider, view, outputs)
 			}
 			if !carried {
 				t.Fatalf("%s's session box was never handed the %s server:\n%#v", provider, mcp.TaskToolsServer, run.Run.Mounts)

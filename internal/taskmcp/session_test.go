@@ -741,3 +741,126 @@ func TestAssignedTaskOutputHandoff(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionFilesSurviveTemporaryLeaseAndReachHost(t *testing.T) {
+	root := queue(t, map[string]string{"work": tasks.StateTodo, "next": tasks.StateTodo})
+	actor := sessionActor(t, "editor", os.Getpid())
+	server := newSessionServer(t, root, actor)
+	sess := newSession(t, server)
+	dirs := map[string]string{}
+	var completed []string
+	finish, err := server.StartSessionOutputs(func(queue, id string) (string, func(string) error, error) {
+		if queue != root {
+			t.Fatalf("wrong project %s", queue)
+		}
+		dir := t.TempDir()
+		dirs[id] = dir
+		return dir, nil, nil
+	}, func(_ map[string]string, done []string) error {
+		completed = append(completed, done...)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_claim", map[string]any{"id": "work"})
+	draft := dirs["work"]
+	if draft == "" {
+		t.Fatal("claim did not supply private folders")
+	}
+	proof := filepath.Join("artifacts", "done.txt")
+	if err := os.WriteFile(filepath.Join(draft, proof), []byte("verified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	item, ok, err := tasks.CurrentTask(root, "work")
+	if err != nil || !ok {
+		t.Fatal("missing task", err)
+	}
+	lease, _, err := tasks.TryTaskLease(root, item, tasks.TaskLeaseOwner{RunID: "busy", PID: os.Getpid(), Provider: "claude"})
+	if err != nil || lease == nil {
+		t.Fatalf("lease: %v", err)
+	}
+	sess.mustCall("tasks_list", map[string]any{})
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_list", map[string]any{})
+	if draft != dirs["work"] {
+		t.Fatal("brief contention discarded the private draft")
+	}
+	sess.mustCall("tasks_update_state", map[string]any{"id": "work", "needs_host": "sign on host"})
+	if got, err := os.ReadFile(filepath.Join(item.Dir, proof)); err != nil || string(got) != "verified" {
+		t.Fatalf("handoff omitted evidence %q %v", got, err)
+	}
+	if len(server.sessionFiles.active) != 0 {
+		t.Fatal("handed-off task still writable")
+	}
+	// A claim made by the supervisor after launch also gets a fresh slot.
+	next, ok, err := tasks.CurrentTask(root, "next")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	if _, err := tasks.ClaimSessionTask(root, next, actor); err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_list", map[string]any{})
+	if dirs["next"] == "" {
+		t.Fatal("adopted claim absent")
+	}
+	if err := os.WriteFile(filepath.Join(dirs["next"], proof), []byte("result"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_set_subtasks", map[string]any{"id": "next", "subtasks": []map[string]any{{"text": "first", "done": true}, {"text": "second", "done": true}}})
+	sess.mustCall("tasks_complete", map[string]any{"id": "next", "unrun_checks": []string{}})
+	if !slices.Contains(completed, filepath.Join(root, "next")) {
+		t.Fatal("missing completion refresh")
+	}
+	if got, err := os.ReadFile(filepath.Join(root, tasks.StateDone, "next", proof)); err != nil || string(got) != "result" {
+		t.Fatalf("completion omitted evidence %q: %v", got, err)
+	}
+	if err := finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionFilesFollowSubprojectBlockAndUnblock(t *testing.T) {
+	root := queue(t, nil)
+	workspace := filepath.Dir(filepath.Dir(root))
+	member := queueIn(t, workspace, "api/.agent/tasks", map[string]string{"question": tasks.StateTodo})
+	actor := sessionActor(t, "editor", os.Getpid())
+	server, err := New(Authority{Workspace: workspace, QueueRoots: []string{root, member}, Session: &actor, Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: actor.Label, Target: actor.Label}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := newSession(t, server)
+	var dir string
+	finish, err := server.StartSessionOutputs(func(queue, id string) (string, func(string) error, error) {
+		if queue != member || id != "question" {
+			t.Fatal("wrong task")
+		}
+		dir = t.TempDir()
+		return dir, nil, nil
+	}, func(map[string]string, []string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_claim", map[string]any{"id": "question"})
+	path := filepath.Join("screenshots", "view.png")
+	if dir == "" {
+		t.Fatal("missing output folder")
+	}
+	if err := os.WriteFile(filepath.Join(dir, path), []byte("saved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_block", map[string]any{"id": "question", "question": "Which region?", "why": "Choose a region", "options": []string{"A. North", "B. South"}, "recommendation": "A"})
+	if err := os.WriteFile(filepath.Join(dir, path), []byte("late"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sess.mustCall("tasks_unblock", map[string]any{"id": "question", "answer": "North"})
+	if err := finish(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(member, tasks.StateTodo, "question", path)); err != nil || string(data) != "saved" {
+		t.Fatalf("wrong evidence %q: %v", data, err)
+	}
+}

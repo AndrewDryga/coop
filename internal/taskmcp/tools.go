@@ -58,7 +58,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_claim",
-		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, a todo task waits for its not_before time when it has one, a needs_host task must be resumed in a host session, and a done task stays archived.",
+		description: "Claim a task before you work on it: a todo task moves into 10_in_progress/ and this session becomes its owner, so a coop loop or another session leaves it alone until you complete, block or release it, or this session ends. Claiming a task already in progress makes it yours when nobody else holds it. Use the task tools for notes. Finish writing tmp/, screenshots/ and artifacts/ before handing off or moving the task. Refused when another live process holds or claims the task; a blocked task waits for a human's answer, a todo task waits for its not_before time when it has one, a needs_host task must be resumed in a host session, and a done task stays archived.",
 		schema:      object(map[string]any{"id": idProp()}, "id"),
 		run:         (*Server).claim,
 		session:     true,
@@ -801,6 +801,12 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 	if r := s.assignedOnlyRefusal(loc, "update state of"); r != nil {
 		return r
 	}
+	// A host user can resume as soon as needs_host becomes visible.
+	if in.NeedsHost.present {
+		if r := s.saveClaimFiles(loc, false); r != nil {
+			return r
+		}
+	}
 	if r := s.underLease(loc, "update state of", func() error {
 		fields, err := tasks.ReadTaskState(loc.item.Dir)
 		if err != nil {
@@ -835,6 +841,7 @@ func (s *Server) updateState(_ context.Context, args json.RawMessage) *toolResul
 		return r
 	}
 	if in.NeedsHost.present {
+		s.endClaimFiles(loc, false)
 		return textResult(fmt.Sprintf("%s needs a host session: %s — stop working this task now. A person continues it in a host session, then runs coop tasks resume on the host when it can run in a box again", loc.item.ID, strings.TrimSpace(in.NeedsHost.value)))
 	}
 	return textResult(fmt.Sprintf("state.md of %s updated", loc.item.ID))
@@ -959,6 +966,9 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 		// Another task: the host's own trusted completion — its lease, receipt, and normalization —
 		// so the loop's completion audit sees a controller-owned move, not an unowned one. It judges
 		// the claim again under that lease, where no new claim can land.
+		if r := s.saveClaimFiles(loc, true); r != nil {
+			return r
+		}
 		earlier, err := tasks.CompleteBoxTask(s.authority.Workspace, loc.root, loc.item, s.boxActor())
 		if err != nil {
 			if errors.Is(err, tasks.ErrTaskLeased) {
@@ -966,6 +976,7 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 			}
 			return refusal(fmt.Sprintf("complete %s: %v", loc.item.ID, err))
 		}
+		s.endClaimFiles(loc, true)
 		// A final review still waiting on an earlier task is what `coop tasks done` tells a person
 		// too, so the agent can tell its user.
 		if earlier != "" {
@@ -1073,12 +1084,16 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 		if r := s.boxWriteRefusal(loc, "block"); r != nil {
 			return r
 		}
+		if r := s.saveClaimFiles(loc, false); r != nil {
+			return r
+		}
 		if err := tasks.BlockBoxTask(loc.root, loc.item, s.boxActor()); err != nil {
 			if errors.Is(err, tasks.ErrTaskLeased) {
 				return heldRefusal(loc.item.ID, "block", "leased")
 			}
 			return refusal(fmt.Sprintf("block %s: %v", loc.item.ID, err))
 		}
+		s.endClaimFiles(loc, false)
 	} else if loc.item.State != tasks.StateBlocked {
 		// HEAD is read before the move, so a commit landing meanwhile counts as made after the block.
 		head := ""
@@ -1353,12 +1368,16 @@ func (s *Server) release(_ context.Context, args json.RawMessage) *toolResult {
 	default:
 		return refusal(fmt.Sprintf("%s is done; completed work stays in the archive", loc.item.ID))
 	}
+	if r := s.saveClaimFiles(loc, false); r != nil {
+		return r
+	}
 	if err := tasks.ReleaseSessionTask(loc.root, loc.item, *s.authority.Session); err != nil {
 		if errors.Is(err, tasks.ErrTaskLeased) {
 			return heldRefusal(loc.item.ID, "release", "leased")
 		}
 		return refusal(fmt.Sprintf("release %s: %v", loc.item.ID, err))
 	}
+	s.endClaimFiles(loc, false)
 	return textResult(fmt.Sprintf("%s returned to %s/ with its notes; this session no longer owns it", loc.item.ID, tasks.StateTodo))
 }
 
