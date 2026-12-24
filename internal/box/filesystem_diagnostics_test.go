@@ -341,3 +341,48 @@ func TestFilesystemFallbackRefusalHasOneRenderer(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesystemOrdinaryImageRechecksMissingTag(t *testing.T) {
+	var tags, ids atomic.Int32
+	endpoint := dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/info":
+			_ = json.NewEncoder(w).Encode(dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "arm64", ServerVersion: "29.4.0", KernelVersion: "fixture"})
+			return
+		case "/images/checkout:local/json":
+			if tags.Add(1) != 2 {
+				http.NotFound(w, r)
+				return
+			}
+		case "/images/" + fixtureBuiltImage + "/json":
+			if ids.Add(1) > 1 {
+				http.NotFound(w, r)
+				return
+			}
+		default:
+			t.Errorf("unexpected Docker request %s", r.URL.Path)
+			http.Error(w, "unexpected", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": fixtureBuiltImage, "Config": map[string]any{"Cmd": []string{"sh"}}})
+	}))
+	docker, err := runtime.BindDockerForSetup(t.Context(), runtime.Runtime{Name: "docker"}, endpoint, "fixture-daemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	spec := RunSpec{Image: "checkout:local"}
+	execution, err := filesystemLaunchImage(t.Context(), docker, spec)
+	if err != nil || execution == nil || execution.ID != fixtureBuiltImage || tags.Load() != 2 || ids.Load() != 1 {
+		t.Fatalf("lost local image after one miss: execution=%+v, err=%v, tags=%d, ids=%d", execution, err, tags.Load(), ids.Load())
+	}
+	execution, err = filesystemLaunchImage(t.Context(), docker, spec)
+	if execution != nil || err != nil || tags.Load() != 4 || ids.Load() != 1 {
+		t.Fatalf("genuine miss: execution=%+v, err=%v, tags=%d, ids=%d", execution, err, tags.Load(), ids.Load())
+	}
+	spec.Image, spec.ExpectedImageID = fixtureBuiltImage, fixtureBuiltImage
+	execution, err = filesystemLaunchImage(t.Context(), docker, spec)
+	if execution != nil || !errors.Is(err, runtime.ErrDockerImageMissing) || ids.Load() != 3 {
+		t.Fatalf("pinned workload treated as a pullable tag: %+v, %v, ids=%d", execution, err, ids.Load())
+	}
+}

@@ -139,23 +139,27 @@ func (r FilesystemReport) fallbackError(err error) error {
 	return &FilesystemFallbackError{Reason: r.Reason, Err: err}
 }
 
-// Only an ordinary launch can let Docker pull a missing tag under mount protection.
-// Filtered launches already proved an immutable ID on this daemon. Inspect its
-// startup settings directly and recheck a contradictory 404 once, by the same ID.
+// Recheck a missing tag once on this daemon before selecting mount protection
+// for a pull. Filtered and preflighted launches already have an immutable ID.
+// Never turn loss of that ID into permission to pull a replacement.
 func filesystemLaunchImage(ctx context.Context, docker *runtime.Docker, spec RunSpec) (*runtime.DockerImageExecution, error) {
 	image := spec.Image
-	if spec.CapturedEgress == nil {
+	pinned := spec.CapturedEgress != nil || spec.ExpectedImageID != ""
+	if !pinned {
 		var err error
-		image, _, err = docker.Image(ctx, image)
+		image, _, err = docker.Image(ctx, spec.Image)
 		if errors.Is(err, runtime.ErrDockerImageMissing) {
-			return nil, nil
+			image, _, err = docker.Image(ctx, spec.Image)
+			if errors.Is(err, runtime.ErrDockerImageMissing) {
+				return nil, nil
+			}
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
 	execution, err := docker.ImageExecution(ctx, image)
-	if spec.CapturedEgress != nil && errors.Is(err, runtime.ErrDockerImageMissing) {
+	if pinned && errors.Is(err, runtime.ErrDockerImageMissing) {
 		execution, err = docker.ImageExecution(ctx, image)
 		if errors.Is(err, runtime.ErrDockerImageMissing) {
 			return nil, fmt.Errorf("%w: the verified box image %s disappeared during startup — run 'coop build' again", err, image)

@@ -66,11 +66,12 @@ A kernel-protected Docker box checks requested memory, process, CPU and shared m
 limits and gate tmpfs on the created container before attaching, including offline
 launches. A controller job checks its own service memory, CPU and process limits on
 creation and reuse. Ordinary services retain the project's Compose settings.
-Filtered Docker launches enter filesystem admission with a verified workload ID.
+Filtered and host-preflighted Docker launches enter filesystem admission with a verified workload ID.
 `filesystemLaunchImage` reads startup settings by that ID and retries a 404 once on the same
 daemon. A second miss stops the launch. Treating it as a pullable tag used to send long secret
 names to mount protection, which cannot cover every spelling on a case-insensitive disk.
-An ordinary launch such as the doctor's first Alpine probe can still pull a missing tag.
+An ordinary launch confirms a missing tag on the same daemon before selecting mounts for
+a pull. A successful retry pins the local image ID before inspecting its startup settings.
 
 Only `coop approve --case-exposure` reviews and remembers mount-fallback exposure. Ordinary
 `coop approve` handles network access without calculating or granting file exposure; it cannot
@@ -1244,6 +1245,7 @@ Each function needs its own fault setting or the test loader fails to compile.
 - 2026-12-24 — Follow worktree settings includes through shared and missing files, with
   stale-origin refusal and a live module test.
 
+- 2026-12-24 — Recheck a local image miss before choosing mounts and retain the host's image binding.
 - 2026-12-24 — Link the name check into every guard. Preserve the controller pin inventory
   and verify linked functions and retirement in the lifetime fixture.
 - 2026-12-24 — Record the module and worktree using each linked Git input. A new consumer
