@@ -8,7 +8,9 @@
 //                    {"c":N,"e":"open"}              client connection N appeared
 //                    {"c":N,"d":"<one MCP line>"}    a line the client sent (no trailing newline)
 //                    {"c":N,"e":"close"}             client connection N went away
-//   coop -> helper   {"c":N,"d":"<one MCP line>"}    a line to deliver to client N
+//                    {"c":N,"e":"gate"}              gate socket opened (no payload)
+//   coop -> helper   {"c":N,"e":"read"}              resume the paused task socket
+//                    {"c":N,"d":"<one MCP line>"}    a line to deliver to client N
 //                    {"c":N,"e":"close"}             hang up on client N
 // EOF on stdin (coop is gone) closes every client and exits. The host side is mux.go.
 const fs = require('fs');
@@ -16,7 +18,8 @@ const net = require('net');
 const readline = require('readline');
 
 const socketPath = process.argv[2];
-if (!socketPath) {
+const gatePath = process.argv[3];
+if (!socketPath || (socketPath === "-" && !gatePath)) {
   process.stderr.write('usage: mux.js <socket path>\n');
   process.exit(2);
 }
@@ -40,30 +43,57 @@ const server = net.createServer({ allowHalfOpen: true }, (socket) => {
   emit({ c: id, e: 'open' });
   socket.setEncoding('utf8');
   let pending = '';
-  socket.on('data', (chunk) => {
-    pending += chunk;
+  function deliver() {
     let at;
     while ((at = pending.indexOf('\n')) >= 0) {
+      if (at > maxLine) return socket.destroy();
       emit({ c: id, d: pending.slice(0, at) });
       pending = pending.slice(at + 1);
+      if (gatePath) return socket.pause();
     }
-    if (pending.length > maxLine) socket.destroy();
-  });
+    if (pending.length > maxLine) return socket.destroy();
+    socket.resume();
+  }
+  socket.on('data', chunk => { pending += chunk; deliver(); });
+  socket.on('consumed', deliver);
   socket.on('error', () => {});
   socket.on('close', () => {
     if (clients.delete(id)) emit({ c: id, e: 'close' });
   });
 });
-server.on('error', (err) => {
-  process.stderr.write('coop task channel: ' + err.message + '\n');
-  process.exit(1);
+// Gate leases have no payload. Closing the socket cancels a wait or
+// releases its slot. A task client cannot mint an event on this listener.
+const gates = new Set();
+const gateServer = net.createServer(socket => {
+  socket.on('error', () => {});
+  // Two active commands plus one queued caller per launch.
+  if (gates.size >= 3) return socket.end('B');
+  const id = nextID++;
+  clients.set(id, socket);
+  gates.add(id);
+  emit({ c: id, e: 'gate' });
+  socket.on('data', () => socket.destroy());
+  socket.on('close', () => {
+    gates.delete(id);
+    if (clients.delete(id)) emit({ c: id, e: 'close' });
+  });
 });
-try { fs.unlinkSync(socketPath); } catch (e) { /* a fresh volume has no socket yet */ }
-server.listen(socketPath, () => {
-  // The box connects as the image's unprivileged user; the socket's inode must let it.
-  fs.chmodSync(socketPath, 0o666);
-  emit({ e: 'ready' });
-});
+
+const listeners = [];
+if (socketPath !== '-') listeners.push([server, socketPath]);
+if (gatePath) listeners.push([gateServer, gatePath]);
+let starting = listeners.length;
+for (const [listener, path] of listeners) {
+  listener.on('error', err => {
+    process.stderr.write('coop channel: ' + err.message + '\n');
+    process.exit(1);
+  });
+  try { fs.unlinkSync(path); } catch (e) { /* a fresh volume has no socket yet */ }
+  listener.listen(path, () => {
+    fs.chmodSync(path, 0o666);
+    if (--starting === 0) emit({ e: 'ready' });
+  });
+}
 
 const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 lines.on('line', (line) => {
@@ -72,10 +102,11 @@ lines.on('line', (line) => {
   const socket = clients.get(frame.c);
   if (!socket) return;
   if (frame.e === 'close') { socket.end(); return; }
-  if (typeof frame.d === 'string') socket.write(frame.d + '\n');
+  if (frame.e === 'read') { socket.emit('consumed'); return; }
+  if (typeof frame.d === 'string') socket.write(gates.has(frame.c) ? frame.d : frame.d + '\n');
 });
 lines.on('close', () => {
   for (const socket of clients.values()) socket.destroy();
-  server.close(() => process.exit(0));
+  for (const [listener] of listeners) listener.close();
   setTimeout(() => process.exit(0), 1000).unref();
 });

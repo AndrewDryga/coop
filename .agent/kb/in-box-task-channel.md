@@ -161,7 +161,7 @@ there is no `host.docker.internal`. So the listener runs where the box's kernel 
 
 Under `egress: filtered` the box's volume mount is validated by `filtered_mounts.go`. The
 run-private channel volume is exempt from that host-path exposure check (`filteredExecution.taskVolume`):
-it is coop-created this run, holds only the socket, is mounted read-only, and its backing mountpoint
+it is coop-created this run, holds only its sockets, is mounted read-only, and its backing mountpoint
 lives inside the daemon VM — not a host path an agent could redirect — so it is trusted like the
 run's generated files. Any OTHER named volume still goes through daemon exposure inspection.
 
@@ -310,7 +310,18 @@ held one, finds no coop binary), which fails, never skips, without a runtime or 
 an empty folder so the repository's own Dockerfile is not picked, then runs the target. The owner
 chose daily over every push, since the image takes minutes and many downloads to build.
 
+A cached managed Docker launch shares its helper with a second listener at
+`/coop/tasks/gate.sock`. Without task tools only the gate socket is created. A gate
+connection has no request body. The host chooses the pool and launch ID, a close
+releases the lease and a task connection cannot choose its frame type. For a combined
+channel the helper pauses one task socket at a time after sending its line. A `read`
+receipt permits the next line, so a slow task handler cannot hold up gate releases.
+The host checks the exact run volume and its read-only mount. Compose refuses the
+reserved names. The filtered helper uses the qualified client image.
+
 ## Changelog
+
+- 2026-12-23 — multiplex gate leases independently of MCP and reserve channel volumes.
 - 2026-12-23 — A multiline host answer uses a closed block of quoted lines. The whole block
   participates in the answer digest. Recording compares the question and context again under
   the owner lock. In a blocked task snapshot only a matching host record earns the desktop

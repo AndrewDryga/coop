@@ -1098,8 +1098,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	defer func() {
 		if channel != nil {
 			if err := channel.close(); err != nil {
-				// The launch itself is unaffected: only live task updates are missing from it.
-				ui.Warning("Task updates are unavailable in this box", err.Error(), "")
+				ui.Warning("co:op could not close the box channel", err.Error(), "")
 			}
 		}
 	}()
@@ -1368,6 +1367,35 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			_ = os.RemoveAll(d)
 		}
 	}()
+	if spec.Cache {
+		if spec.cacheVolume, spec.cacheOwner, spec.isolatedPool, err = projectCachePlan(spec); err != nil {
+			return -1, err
+		}
+	}
+	// The relay runs in a separate container. Only managed clients and
+	// launches already using the task socket are known to have Node.
+	var dockerGate *projectGate
+	if spec.Cache && !spec.Login && rt.IsDocker() && !spec.ControllerJob && cfg.ImageOverride == "" &&
+		(spec.TaskTools != nil || IsManagedBase(spec.Image) || IsToolchainImage(spec.Image) && IsManagedBase(cfg.BaseImage) || filtered != nil && filtered.record.ClientImage != "") {
+		base, err := config.PrivateRunfiles(cfg)
+		if err != nil {
+			return -1, err
+		}
+		if err := networkstate.CheckPathExposure(base, compositionArtifactExposureRoots(cfg, spec)); err != nil {
+			return -1, err
+		}
+		pool := spec.cacheVolume
+		if spec.isolatedPool != "" {
+			pool = spec.isolatedPool
+		}
+		dockerGate = newProjectGate(filepath.Join(base, pool))
+		if spec.taskVolume == "" {
+			spec.taskVolume = NewTaskChannelVolume()
+			if filtered != nil {
+				filtered.taskVolume = spec.taskVolume
+			}
+		}
+	}
 	startTasks := func(ctx context.Context, runner runtime.Runtime, server TaskToolServer) error {
 		script, err := writeTaskChannelScript(artifacts)
 		if err != nil {
@@ -1375,7 +1403,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		tmpFiles = append(tmpFiles, script)
 		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
-		channel, err = startTaskChannel(ctx, runner, spec.Image, spec.taskVolume, spec.RunID, spec.activityID, owner, server, script)
+		image := spec.Image
+		if filtered != nil && filtered.record.ClientImage != "" {
+			image = filtered.record.ClientImage
+		}
+		channel, err = startTaskChannel(ctx, runner, image, spec.taskVolume, spec.RunID, spec.activityID, owner, server, script, dockerGate)
 		return err
 	}
 	var earlyTasks *preparingTasks
@@ -1620,9 +1652,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	if spec.Cache {
-		if spec.cacheVolume, spec.cacheOwner, spec.isolatedPool, err = projectCachePlan(spec); err != nil {
-			return -1, err
-		}
 		if rt.AppleReady() {
 			if spec.isolatedPool != "" {
 				spec.cacheVolume, err = appleIsolatedCacheDir(cfg, spec.cacheVolume, spec.cacheOwner)
@@ -1941,6 +1970,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	// needs no rebuild and always matches this coop.
 	if !spec.Login {
 		helper := GateSlotScript()
+		if dockerGate != nil {
+			helper = DockerGateSlotScript()
+		}
 		// Bare controller and override images need not contain the socket bridge's Node runtime.
 		if rt.AppleReady() && spec.cacheVolume != "" && !spec.ControllerJob && cfg.ImageOverride == "" &&
 			(spec.Image == appleBase() || appleNetwork != nil || spec.native != nil || spec.TaskTools != nil ||
@@ -2339,8 +2371,30 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, err)
 		}
 	}
-	if spec.Cache && !rt.IsApple() {
-		ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner, spec.isolatedPool != "")
+	prepareCache := func() error {
+		if spec.Cache && !rt.IsApple() {
+			ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner, spec.isolatedPool != "")
+		}
+		return nil
+	}
+	if dockerGate != nil && spec.TaskTools == nil {
+		// Overlap the relay with cache setup. A raw shell should still be
+		// usable if the optional relay is unavailable. Explicit checks require it.
+		if relayErr := together(stepCtx, prepareCache, func() error { return startTasks(stepCtx, rt, nil) }); relayErr != nil {
+			if stepCtx.Err() != nil || requiresGateRelay(spec) {
+				return finish(-1, relayErr)
+			}
+			ui.Warning("The host gate queue is unavailable", relayErr.Error(), "This box will use the project's gate lock files.")
+			spec.taskVolume = ""
+			if filtered != nil {
+				filtered.taskVolume = ""
+			}
+			if err := os.WriteFile(spec.gateSlotFile, []byte(GateSlotScript()), 0755); err != nil {
+				return finish(-1, err)
+			}
+		}
+	} else {
+		_ = prepareCache()
 	}
 	// The socket must be listening before the workload starts. Every channel
 	// helper is labeled with the already published execution it serves.
@@ -2943,6 +2997,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	authorityAllow := authorityMountAllowlist{
 		sources: allowedSources, envFiles: allowedEnvFiles, sourceTrees: tmpDirs,
 		privateRoots: []string{artifacts.parent}, volumes: spec.ssh.ownVolumes(),
+	}
+	if channel != nil && spec.taskVolume != "" {
+		if authorityAllow.volumes == nil {
+			authorityAllow.volumes = map[string]bool{}
+		}
+		authorityAllow.volumes[spec.taskVolume] = true
 	}
 	if appleDir != "" {
 		authorityAllow.privateRoots = append(authorityAllow.privateRoots, appleDir)

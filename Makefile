@@ -313,6 +313,10 @@ LOCAL_SLOT := go run ./tools/gateslot -tmp /tmp/coop-gate -tmp-min 2048 "$(HOME)
 ifneq ($(and $(filter 1,$(COOP_BOX)),$(wildcard /tmp/coop-gate.sock)),)
 GATE_SLOT := /usr/local/bin/coop-gate-slot
 LOCAL_SLOT := $(GATE_SLOT)
+else ifneq ($(and $(filter 1,$(COOP_BOX)),$(wildcard /coop/tasks/gate.sock)),)
+# The host queues this box. Keep the Go helper's free-space checks for each gate.
+GATE_SLOT := COOP_GATE_TOOL_TMP=1 /usr/local/bin/coop-gate-slot $(GATE_SLOT)
+LOCAL_SLOT := COOP_GATE_TOOL_TMP=1 /usr/local/bin/coop-gate-slot $(LOCAL_SLOT)
 endif
 check: export GOCACHE := $(GATE_GOCACHE)
 check: export GOFLAGS := $(strip $(shell go env GOFLAGS) -trimpath)

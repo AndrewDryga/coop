@@ -406,6 +406,9 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 	if plan.volumesFrom {
 		return errors.New("a box cannot use --volumes-from because its host sources cannot be proven clear of co:op's private state")
 	}
+	if err := checkTaskChannelVolumes(plan, allow.volumes); err != nil {
+		return err
+	}
 	if err := checkSSHChannelVolumes(plan, allow.volumes); err != nil {
 		return err
 	}

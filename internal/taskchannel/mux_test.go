@@ -268,3 +268,39 @@ func TestMuxScriptMultiplexesRealSocketClients(t *testing.T) {
 		t.Fatal("helper did not exit after stdin closed")
 	}
 }
+
+// A busy MCP handler leaves one frame unread. The lease socket must still
+// deliver its EOF so a sibling can use the slot.
+func TestMuxBusyTaskDoesNotDelayGateRelease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	from, send := io.Pipe()
+	defer send.Close()
+	released := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- ServeWithGate(ctx, from, io.Discard, nil,
+			func(ctx context.Context, rw io.ReadWriter) error { <-ctx.Done(); return ctx.Err() },
+			func(ctx context.Context, rw io.ReadWriter) error {
+				_, err := io.Copy(io.Discard, rw)
+				close(released)
+				return err
+			})
+	}()
+	go func() {
+		_, _ = io.WriteString(send, `{"c":1,"e":"open"}
+{"c":1,"d":"pending"}
+{"c":2,"e":"gate"}
+{"c":2,"e":"close"}
+`)
+	}()
+	select {
+	case <-released:
+	case <-ctx.Done():
+		t.Fatal("gate release stalled behind a task")
+	}
+	send.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

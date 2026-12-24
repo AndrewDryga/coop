@@ -497,6 +497,9 @@ func checkReservedVolumes(doc composeDoc) error {
 		return name == serviceWorkspaceVolume || strings.HasSuffix(name, "_"+serviceWorkspaceVolume)
 	}
 	for key, volume := range doc.Volumes {
+		if strings.HasPrefix(key, taskChannelVolumePrefix) || strings.HasPrefix(volume.Name, taskChannelVolumePrefix) {
+			return fmt.Errorf("volume %q: names starting with %s are co:op task channels. Rename the volume", key, taskChannelVolumePrefix)
+		}
 		if strings.HasPrefix(key, sshChannelVolumePrefix) || strings.HasPrefix(volume.Name, sshChannelVolumePrefix) {
 			return fmt.Errorf("volume %q: names starting with %s are co:op's SSH agent sockets — rename the volume", key, sshChannelVolumePrefix)
 		}
@@ -506,6 +509,9 @@ func checkReservedVolumes(doc composeDoc) error {
 	}
 	for name, service := range doc.Services {
 		for _, entry := range service.Volumes {
+			if source := namedVolumeSource(entry); strings.HasPrefix(source, taskChannelVolumePrefix) {
+				return fmt.Errorf("service %q cannot mount a co:op task channel %q", name, source)
+			}
 			if source := namedVolumeSource(entry); strings.HasPrefix(source, sshChannelVolumePrefix) {
 				return fmt.Errorf("service %q: volume %q is a co:op SSH agent socket — no service may mount one", name, source)
 			}

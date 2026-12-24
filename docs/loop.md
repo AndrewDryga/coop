@@ -901,14 +901,12 @@ coop-gate-slot make check
 - The `coop fork merge` gate takes a slot too.
 - A gate started inside another gate runs in the outer gate's slot, so a `gate:` command that
   already starts with `coop-gate-slot` doesn't wait for a second slot.
-- On Docker and OrbStack, a project's boxes share the slots through the project's `~/.cache`
-  volume. Isolated forks share only two read-only lock files. When both slots are busy,
-  the helper waiting on the slots folder gets the next opening before a new helper can
-  claim it. Cancelling that waiter releases its turn. This gives waiting helpers a chance
-  to run without guaranteeing an order among all boxes.
-- With Apple Container, the Mac holds the locks.
-  The gate runs inside its VM. Closing the connection releases the slot, including when
-  the gate helper or VM stops. This requires the managed image and caching enabled.
+- With caching and a managed image, co:op queues gates on the host. A box can use both
+  slots while no other box needs one. When a slot opens, a waiting box with no running
+  gate goes first. The check runs in the box. Closing the connection releases its place.
+- Docker and OrbStack also keep the lock files used by older boxes. Ordinary forks share
+  them through the project's cache. Isolated forks share only the two read-only lock files.
+  If a shell starts without the host queue, it can still use these locks.
 
 On Docker, a gate under `coop-gate-slot` also keeps its temp files in memory. A box's `/tmp` is on
 the runtime's disk, where `fsync` can take several times as long as on the host, and Go tests

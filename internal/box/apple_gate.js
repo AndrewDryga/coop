@@ -13,18 +13,42 @@ if (!args.length) {
 
 // Only the wait for a host lease is bounded. Never interrupt a running check.
 const slotWait = 90 * 60 * 1000;
-let waiting, child, lostLease = false;
+// Only a lease owner starts a process group. Nested checks stay in it.
+const docker = typeof dockerGate !== 'undefined' && !process.env.COOP_GATE_SLOT_HELD;
+let waiting, child, lostLease = false, stopping = false;
+// A Docker child is the flock wrapper. Its command can outlive the shell,
+// so cancellation targets the entire group and waits for the last member.
+function signalGroup(signal) {
+  if (!docker) return child.kill(signal);
+  try { process.kill(-child.pid, signal); return true; }
+  catch (err) { if (err.code !== 'ESRCH') throw err; return false; }
+}
+
+function stop(signal) {
+  signalGroup(signal);
+  if (stopping) return;
+  stopping = true;
+  if (docker || lostLease) setTimeout(() => signalGroup('SIGKILL'), 3000).unref();
+}
+
 function run(lease) {
-  process.env.COOP_GATE_SLOT_HELD = '1';
-  child = spawn(args[0], args.slice(1), {stdio:'inherit'});
+  // Docker still takes the shared flock for compatibility with existing boxes.
+  if (docker) {
+    process.env.COOP_HOST_GATE_DEADLINE = String(Math.ceil((started + slotWait) / 1000));
+    args.unshift('/bin/sh', '-c', dockerGate, process.argv[1]);
+  } else {
+    process.env.COOP_GATE_SLOT_HELD = '1';
+  }
+  child = spawn(args[0], args.slice(1), {stdio:'inherit', detached:docker});
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) {
-    process.on(sig, () => child.kill(sig));
+    process.on(sig, () => stop(sig));
   }
   child.once('error', err => {
     console.error('coop-gate-slot:', err.message);
     process.exit(err.code === 'ENOENT' ? 127 : 126);
   });
-  child.once('exit', (code, sig) => {
+  child.once('exit', function finished(code, sig) {
+    if (docker && stopping && signalGroup(0)) return setTimeout(finished, 40, code, sig);
     if (lease) lease.destroy();
     process.exit(lostLease ? 1 : (code ?? 128 + signals[sig]));
   });
@@ -39,7 +63,7 @@ function checkDeadline() {
 
 function acquire() {
   checkDeadline();
-  const lease = net.createConnection('/tmp/coop-gate.sock');
+  const lease = net.createConnection(docker ? '/coop/tasks/gate.sock' : '/tmp/coop-gate.sock');
   const lost = () => {
     if (!child) {
       checkDeadline();
@@ -48,8 +72,7 @@ function acquire() {
     }
     console.error('coop-gate-slot: lost the host gate slot');
     lostLease = true;
-    child.kill('SIGTERM');
-    setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+    stop('SIGTERM');
   };
   lease.on('error', () => lease.destroy());
   lease.once('close', lost);

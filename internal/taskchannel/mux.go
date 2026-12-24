@@ -19,8 +19,9 @@ import (
 const (
 	// BoxSocketDir is the box-side mountpoint of the channel volume, and BoxSocketPath the
 	// socket inside it that every MCP client connects to with `socat STDIO UNIX-CONNECT:`.
-	BoxSocketDir  = "/coop/tasks"
-	BoxSocketPath = BoxSocketDir + "/mcp.sock"
+	BoxSocketDir   = "/coop/tasks"
+	BoxSocketPath  = BoxSocketDir + "/mcp.sock"
+	GateSocketPath = BoxSocketDir + "/gate.sock"
 
 	// maxMuxFrameBytes bounds one helper frame. The helper caps a raw client line at 4 MiB and
 	// JSON-escapes it, so a legitimate frame can be several times larger; anything beyond this is
@@ -51,10 +52,16 @@ type muxFrame struct {
 // reports its socket bound. It returns when from ends (the helper exited), on a protocol
 // violation, or when ctx is done; every open session is closed on the way out.
 func ServeMux(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle SessionHandler) error {
-	m := &mux{handle: handle, to: to, sessions: map[int]*io.PipeWriter{}, ready: ready}
+	return ServeWithGate(ctx, from, to, ready, handle, nil)
+}
+
+// ServeWithGate adds a separate lifetime-only gate socket. A gate-only
+// launch passes no task handler and never exposes an MCP listener.
+func ServeWithGate(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle, gate SessionHandler) error {
+	m := &mux{handle: handle, gate: gate, to: to, sessions: map[int]*io.PipeWriter{}, pending: map[int]bool{}, ready: ready}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	defer m.closeAll()
+	defer cancel()
 	reader := bufio.NewReaderSize(from, 64<<10)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -97,6 +104,7 @@ func readMuxFrame(reader *bufio.Reader) ([]byte, error) {
 
 type mux struct {
 	handle    SessionHandler
+	gate      SessionHandler
 	to        io.Writer
 	ready     func()
 	readyOnce sync.Once
@@ -105,6 +113,7 @@ type mux struct {
 	// sessions holds each client connection's input, by connection id: the server reads what the
 	// helper relays through it, and writes replies back as frames tagged with the id.
 	sessions map[int]*io.PipeWriter
+	pending  map[int]bool
 	closing  bool
 	wg       sync.WaitGroup
 }
@@ -126,24 +135,54 @@ func (m *mux) dispatch(ctx context.Context, frame muxFrame) {
 		if m.ready != nil {
 			m.readyOnce.Do(m.ready)
 		}
-	case frame.Event == "open":
-		m.open(ctx, frame.Conn)
+	case frame.Event == "open" && m.handle != nil:
+		m.open(ctx, frame.Conn, m.handle)
+	case frame.Event == "gate" && m.gate != nil:
+		m.open(ctx, frame.Conn, m.gate)
 	case frame.Event == "close":
 		m.close(frame.Conn)
 	case frame.Data != nil:
-		m.mu.Lock()
-		session := m.sessions[frame.Conn]
-		m.mu.Unlock()
-		if session != nil {
-			// A slow session applies backpressure to the whole helper stream by design: the
-			// pipe is unbuffered, and a client that never reads replies should not make the host
-			// buffer its requests without bound.
-			_, _ = io.WriteString(session, *frame.Data+"\n")
-		}
+		m.deliver(frame.Conn, *frame.Data)
 	}
 }
 
-func (m *mux) open(ctx context.Context, id int) {
+// When a gate shares the transport, a busy MCP handler cannot stall a
+// lease release. The helper pauses just this client until the host has
+// consumed one line. Bound the outstanding write independently on the host.
+func (m *mux) deliver(id int, line string) {
+	m.mu.Lock()
+	session := m.sessions[id]
+	if session == nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.gate == nil {
+		m.mu.Unlock()
+		_, _ = io.WriteString(session, line+"\n")
+		return
+	}
+	if m.pending[id] {
+		m.mu.Unlock()
+		m.close(id)
+		return
+	}
+	m.pending[id] = true
+	m.mu.Unlock()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		_, err := io.WriteString(session, line+"\n")
+		m.mu.Lock()
+		live := !m.closing && m.sessions[id] == session
+		delete(m.pending, id)
+		m.mu.Unlock()
+		if live && err == nil {
+			_ = m.send(muxFrame{Conn: id, Event: "read"})
+		}
+	}()
+}
+
+func (m *mux) open(ctx context.Context, id int, handle SessionHandler) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.sessions[id]; exists || id <= 0 {
@@ -158,7 +197,7 @@ func (m *mux) open(ctx context.Context, id int) {
 			io.Reader
 			io.Writer
 		}{out, &sessionWriter{mux: m, id: id}}
-		_ = m.handle(ctx, rw)
+		_ = handle(ctx, rw)
 		// The server is done with this connection: tell the helper so the client sees EOF instead
 		// of a hang — unless the whole channel is going down, when the helper is gone or about to
 		// be and a write it will never read must not hold the teardown.

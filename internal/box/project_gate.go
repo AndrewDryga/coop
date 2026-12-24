@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -33,31 +34,36 @@ func newProjectGate(cache string) *projectGate {
 }
 
 func (g *projectGate) serve(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	interrupt := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer interrupt()
+	_ = conn.SetWriteDeadline(time.Now().Add(90 * time.Minute))
+	_ = g.serveStream(ctx, conn)
+}
+
+// The Docker mux owns stream closure, the Apple bridge owns its socket.
+// In either case EOF is the only input and the host chooses the pool.
+func (g *projectGate) serveStream(ctx context.Context, conn io.ReadWriter) error {
 	if !g.waiting.CompareAndSwap(false, true) {
-		_, _ = conn.Write([]byte{'B'})
-		return
+		_, err := conn.Write([]byte{'B'})
+		return err
 	}
 	// EOF cancels a waiter or relinquishes a running slot. The acquisition
 	// deadline must never interrupt a command after it has been admitted.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer conn.Close()
-	interrupt := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer interrupt()
 	go func() {
 		var end [1]byte
 		_, _ = conn.Read(end[:])
 		cancel()
 	}()
 	wait, stop := context.WithTimeout(ctx, 90*time.Minute)
-	deadline, _ := wait.Deadline()
-	_ = conn.SetWriteDeadline(deadline)
 	slot, err := g.acquire(wait, conn)
 	late := wait.Err() != nil
 	stop()
 	g.waiting.Store(false)
 	if err != nil {
-		return
+		return err
 	}
 	defer slot.close()
 	if !late {
@@ -65,6 +71,7 @@ func (g *projectGate) serve(ctx context.Context, conn net.Conn) {
 			<-ctx.Done()
 		}
 	}
+	return nil
 }
 
 // A ticket is held by flock, including while running. A controller that
@@ -84,7 +91,7 @@ func (t *gateTicket) close() {
 	}
 }
 
-func (g *projectGate) acquire(ctx context.Context, conn net.Conn) (*gateTicket, error) {
+func (g *projectGate) acquire(ctx context.Context, conn io.Writer) (*gateTicket, error) {
 	dir := g.base + "-queue"
 	if err := config.EnsurePrivateDir(dir); err != nil {
 		return nil, err

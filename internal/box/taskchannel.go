@@ -112,6 +112,22 @@ func ValidTaskChannelVolume(name string) bool {
 	return ok && len(nonce) == 16 && strings.Trim(nonce, "0123456789abcdef") == ""
 }
 
+// A helper volume is private to one launch. A gate-only helper carries no
+// task authority, but another workload still must not take its place in line.
+func checkTaskChannelVolumes(plan authorityMountPlan, own map[string]bool) error {
+	for _, name := range plan.writableVolumes {
+		if strings.HasPrefix(name, taskChannelVolumePrefix) {
+			return fmt.Errorf("task channel volume %q must be mounted read-only", name)
+		}
+	}
+	for _, name := range plan.readonlyVolumes {
+		if strings.HasPrefix(name, taskChannelVolumePrefix) && (!own[name] || !ValidTaskChannelVolume(name)) {
+			return fmt.Errorf("a box cannot mount %s: it is another run's task channel", name)
+		}
+	}
+	return nil
+}
+
 // taskChannelMount is the box-side bind: the channel volume, read-only, at the socket's directory.
 func taskChannelMount(volume string) string {
 	return volume + ":" + taskchannel.BoxSocketDir + ":ro"
@@ -156,7 +172,19 @@ func ReapOrphanChannels(ctx context.Context, rt runtime.Runtime, workspace strin
 // serves, as its LabelServes value; "" for a box with no execution record. owner is the volume's LabelHost value, the host
 // process whose death makes it an orphan (ReapOrphanChannels); "" leaves it unlabeled, and so
 // never swept, as a box with no provable supervisor is.
-func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, serves, owner string, server TaskToolServer, script string) (*helperChannel, error) {
+func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, runID, serves, owner string, server TaskToolServer, script string, gate *projectGate) (*helperChannel, error) {
+	var tasks, leases taskchannel.SessionHandler
+	socket := "-"
+	if server != nil {
+		socket = taskchannel.BoxSocketPath
+		tasks = server.Serve
+	}
+	if gate != nil {
+		leases = gate.serveStream
+	}
+	if tasks == nil && leases == nil {
+		return nil, errors.New("channel needs a task or gate handler")
+	}
 	args := []string{"run", "--rm", "-i", "--network", "none", "--user", "root",
 		"--name", volume, "--label", LabelKey + "=" + LabelTaskChannel}
 	if runID != "" {
@@ -170,10 +198,13 @@ func startTaskChannel(ctx context.Context, rt runtime.Runtime, image, volume, ru
 		args = append(args, "--cap-drop", "ALL", "--security-opt", "no-new-privileges")
 	}
 	args = append(args, "-v", volume+":"+taskchannel.BoxSocketDir, "-v", script+":/coop/mux.js:ro",
-		"--entrypoint", "node", image, "/coop/mux.js", taskchannel.BoxSocketPath)
+		"--entrypoint", "node", image, "/coop/mux.js", socket)
+	if gate != nil {
+		args = append(args, taskchannel.GateSocketPath)
+	}
 	return startHelperChannel(ctx, rt, "task channel", volume, channelVolumeLabels(LabelTaskChannel, "", owner), args,
 		func(ctx context.Context, helper *runtime.Helper, ready func()) error {
-			return taskchannel.ServeMux(ctx, helper.Stdout, helper.Stdin, ready, server.Serve)
+			return taskchannel.ServeWithGate(ctx, helper.Stdout, helper.Stdin, ready, tasks, leases)
 		})
 }
 

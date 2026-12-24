@@ -171,7 +171,7 @@ func TestTaskChannelServesTheBoxAndTearsDownAfterTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	volume := NewTaskChannelVolume()
-	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "exec-1", "", echoServer{}, script)
+	channel, err := startTaskChannel(context.Background(), rt, "coop-box", volume, "run-1", "exec-1", "", echoServer{}, script, nil)
 	if err != nil {
 		t.Fatalf("startTaskChannel: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestTaskChannelFailsClosedWhenTheHelperDies(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", "", echoServer{}, filepath.Join(dir, "mux.js"))
+	_, err := startTaskChannel(context.Background(), runtime.Runtime{Name: script}, "img", "coop-tasks-dead", "", "", "", echoServer{}, filepath.Join(dir, "mux.js"), nil)
 	if err == nil || !strings.Contains(err.Error(), "helper exited before its socket was ready") || !strings.Contains(err.Error(), "no such image") {
 		t.Fatalf("err = %v", err)
 	}
@@ -265,6 +265,66 @@ func TestTaskChannelClosePreservesServingError(t *testing.T) {
 	for range 2 {
 		if err := channel.close(); !errors.Is(err, sentinel) {
 			t.Fatalf("close = %v, want original transport error", err)
+		}
+	}
+}
+
+func TestTaskChannelVolumeAdmission(t *testing.T) {
+	own, other := NewTaskChannelVolume(), NewTaskChannelVolume()
+	for _, tc := range []struct {
+		arg, value string
+		ok         bool
+	}{
+		{"-v", taskChannelMount(own), true},
+		{"-v", own + ":/coop/tasks", false},
+		{"-v", taskChannelMount(other), false},
+		{"--mount", "type=volume,src=" + other + ",dst=/x,readonly", false},
+		{"-v", "mydata:/data", true},
+	} {
+		plan, err := parseAuthorityMountPlan([]string{tc.arg, tc.value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkTaskChannelVolumes(plan, map[string]bool{own: true}); (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.value, err)
+		}
+	}
+	for _, doc := range []string{
+		"services:\n  app:\n    image: x\nvolumes:\n  gate:\n    external: true\n    name: " + own + "\n",
+		"services:\n  app:\n    image: x\n    volumes:\n      - " + other + ":/x:ro\n",
+	} {
+		root := t.TempDir()
+		file := filepath.Join(root, "compose.yaml")
+		if err := os.WriteFile(file, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidateComposeFile(file, root, false); err == nil || !strings.Contains(err.Error(), "task channel") {
+			t.Fatalf("service channel: %v", err)
+		}
+	}
+}
+
+func TestGateOnlyHelperUnavailable(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, check := range []bool{false, true} {
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: ManagedBaseRepository + ":" + strings.Repeat("a", 32), Egress: "none"}
+		record := filepath.Join(t.TempDir(), "commands")
+		rt := dockerRecorder(t, record)
+		// A helper for this fixture exits immediately, before reporting ready.
+		spec := RunSpec{Image: cfg.BaseImage, Repo: t.TempDir(), Cmd: []string{"true"}, Cache: true, Batch: true, Quiet: true}
+		if check {
+			spec.Cmd = []string{GateSlotPath, "true"}
+		}
+		code, err := Run(cfg, rt, spec)
+		if check && (err == nil || !strings.Contains(err.Error(), "helper")) || !check && (err != nil || code != 0) {
+			t.Fatalf("explicit check=%t: exit %d, %v", check, code, err)
+		}
+		calls, err := os.ReadFile(record)
+		if err != nil || !bytes.Contains(calls, []byte("/coop/tasks/gate.sock")) {
+			t.Fatalf("missing relay: %v", err)
+		}
+		if bytes.Contains(calls, []byte(":/coop/tasks:ro")) {
+			t.Fatal("dead relay was mounted")
 		}
 	}
 }

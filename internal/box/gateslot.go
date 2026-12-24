@@ -116,6 +116,17 @@ func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) 
 // by removing unlocked folders more than four hours old.
 func GateSlotScript() string { return gateSlotScript }
 
+func requiresGateRelay(spec RunSpec) bool {
+	return len(spec.Cmd) > 0 && filepath.Base(spec.Cmd[0]) == filepath.Base(GateSlotPath)
+}
+
+// DockerGateSlotScript keeps the host lease for the whole lifetime of the
+// existing shell helper, including its wait for older boxes' file locks.
+func DockerGateSlotScript() string {
+	client := strings.Replace(appleGateScript, "#!/usr/local/bin/node", "#!/usr/bin/env node", 1)
+	return strings.Replace(client, "'use strict';", "'use strict';\nconst dockerGate = "+strconv.Quote(gateSlotScript)+";", 1)
+}
+
 const gateSlotScript = `#!/bin/sh
 # coop-gate-slot — run a full gate once it holds one of this project's two gate slots.
 #
@@ -131,7 +142,7 @@ const gateSlotScript = `#!/bin/sh
 tmp=/tmp/coop-gate
 run=
 locked=
-if [ -z "${TMPDIR-}" ] && [ -d "$tmp" ] && [ -w "$tmp" ]; then
+if [ -z "${COOP_GATE_TOOL_TMP-}" ] && [ -z "${TMPDIR-}" ] && [ -d "$tmp" ] && [ -w "$tmp" ]; then
 	if ! command -v flock >/dev/null 2>&1; then
 		# Never expose an unlocked, live folder to another gate's cleanup.
 		run=$(mktemp -d "$tmp/unlocked.XXXXXX" 2>/dev/null) || run=
@@ -177,7 +188,8 @@ if ! command -v flock >/dev/null 2>&1 || ! mkdir -p "$dir" 2>/dev/null; then
 fi
 start=$(date +%s) || exit 1
 # Same acquisition budget as tools/gateslot and the Apple helper.
-deadline=$((start + 5400))
+deadline=${COOP_HOST_GATE_DEADLINE:-$((start + 5400))}
+unset COOP_HOST_GATE_DEADLINE
 # Keep the next available slot for one waiter. Lock the directory itself,
 # shared even when mounted read-only. Release it before the command runs.
 exec 8<"$dir" || exit 1

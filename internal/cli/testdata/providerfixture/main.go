@@ -937,7 +937,11 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			continue
 		}
 		if m.Target == box.GateSlotPath {
-			if err := validateGeneratedWrapperMount(root, m, box.GateSlotPath, box.GateSlotScript(), "gate slot"); err != nil {
+			helper := box.GateSlotScript()
+			if slices.ContainsFunc(run.Mounts, func(x mount) bool { return x.Named && x.Target == taskchannel.BoxSocketDir }) && slices.ContainsFunc(run.Mounts, func(x mount) bool { return x.Named && x.Target == "/home/node/.cache" }) {
+				helper = box.DockerGateSlotScript()
+			}
+			if err := validateGeneratedWrapperMount(root, m, box.GateSlotPath, helper, "gate slot"); err != nil {
 				return err
 			}
 			continue
@@ -1612,7 +1616,7 @@ func traceableEnvValue(key string) bool {
 // image started on the mux script with node as its entrypoint. Recognized by the script it runs,
 // which no agent launch ever names.
 func isTaskChannelHelper(args []string) bool {
-	return len(args) > 0 && args[0] == "run" && slices.Contains(args, taskchannel.BoxSocketPath) &&
+	return len(args) > 0 && args[0] == "run" && (slices.Contains(args, taskchannel.BoxSocketPath) || slices.Contains(args, taskchannel.GateSocketPath)) &&
 		slices.Contains(args, "--entrypoint")
 }
 

@@ -2,7 +2,7 @@
 name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
-sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
+sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
 updated: 2026-12-23
 ---
 
@@ -55,7 +55,11 @@ Either slot can be borrowed. On release the oldest waiting launch without an act
 goes first. The client stays connected on W, runs on G and retries on B when another
 request from the same launch is queued. EOF releases the ticket and any slot. Another
 controller reclaims abandoned tickets by checking their file locks. The queue lives
-beside the cache, outside the VM. Docker's file locks still arbitrate by polling. The Makefile uses this helper
+beside the cache, outside the VM. On managed Docker launches the same host queue runs over
+`/coop/tasks/gate.sock`. Its leases live in the private runfiles root, outside mounts.
+Docker still takes the previous two locks after admission for compatibility with older
+boxes. The wait shares a single 90-minute budget. The Docker client owns a process group
+so cancellation reaches the check and the shell that holds the locks. The Makefile uses this helper
 for both gates when the socket exists in a box. Other boxes mount the shell helper
 on the same `slot-0`/`slot-1` files, so the project's other opted-in gates and the `coop fork merge`
 gate share the limit; keep its slot count equal to `tools/gateslot`'s. Both set
@@ -96,6 +100,9 @@ full gate in the folder; the owner chose the 4g size over a too-small fallback i
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — share host gate scheduling with managed Docker launches. Retain the Go tool's
+  scratch thresholds and the Docker locks used by older clients.
 
 - 2026-12-23 — protect active gate scratch with a directory lock in both helpers.
 - 2026-12-23 — Tested shell and Go gate ordering across ordinary Docker volumes and read-only slot binds on OrbStack.
