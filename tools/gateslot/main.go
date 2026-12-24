@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -83,7 +84,7 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
-	env, cleanup := gateTmpEnv(tmp, tmpMin, time.Now())
+	env, cleanup := gateTmpEnv(tmp, "/sys/fs/cgroup", tmpMin, time.Now())
 	defer cleanup()
 	cmd.Env = append(append(os.Environ(), env...), held+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -123,6 +124,40 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 	return 0
 }
 
+// A tmpfs reports free space even when the box cannot charge that much
+// memory. Match coop-gate-slot on cgroup v2 and keep the existing filesystem
+// check alone on other runtimes. Inactive file cache can be reclaimed.
+func gateMemoryRoom(group string, need uint64) bool {
+	if need == 0 || os.Getenv("COOP_BOX") != "1" {
+		return true
+	}
+	read := func(name string) (uint64, error) {
+		data, err := os.ReadFile(filepath.Join(group, name))
+		if err != nil {
+			return 0, err
+		}
+		return strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	}
+	limit, err := read("memory.max")
+	if err != nil {
+		return true // includes "max" for an unlimited group
+	}
+	used, err := read("memory.current")
+	if err != nil {
+		return true
+	}
+	stats, _ := os.ReadFile(filepath.Join(group, "memory.stat"))
+	for line := range strings.SplitSeq(string(stats), "\n") {
+		if raw, ok := strings.CutPrefix(line, "inactive_file "); ok {
+			if cache, err := strconv.ParseUint(raw, 10, 64); err == nil && cache < used {
+				used -= cache
+			}
+			break
+		}
+	}
+	return used <= limit && limit-used >= need
+}
+
 // gateTmpEnv returns the variables that keep a gate's temp files in a folder of its own in tmp, and
 // the cleanup that removes it, as coop-gate-slot does: TMPDIR, and GOTMPDIR unless the gate set
 // one. A gate with a TMPDIR keeps it. A box with insufficient room or no writable memory
@@ -130,7 +165,7 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 // space decides, once as the gate starts, so a gate running beside it or one killed before its
 // cleanup sends this one to disk instead of into a full folder. Folders a killed gate left over four
 // hours ago are removed first, provided no gate holds their lock.
-func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
+func gateTmpEnv(tmp, group string, need uint64, now time.Time) ([]string, func()) {
 	nothing := func() {}
 	if tmp == "" || os.Getenv("TMPDIR") != "" {
 		return nil, nothing
@@ -153,7 +188,7 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 	var fs syscall.Statfs_t
 	var run string
 	var lock *os.File
-	if syscall.Statfs(tmp, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) >= need {
+	if syscall.Statfs(tmp, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) >= need && gateMemoryRoom(group, need) {
 		if dir, err := os.MkdirTemp(tmp, "run."); err == nil {
 			if lock = lockScratch(dir); lock != nil {
 				run = dir

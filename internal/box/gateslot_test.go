@@ -811,3 +811,42 @@ func TestGateSlotReportsTightDiskOnlyOnFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestGateSlotCountsMemoryInUse(t *testing.T) {
+	for _, tc := range []struct {
+		max, used, inactive string
+		disk                bool
+	}{
+		{"8589934592", "5368709120", "0", true},
+		{"8589934592", "5368709120", "1073741824", false},
+		{"8589934592", "4294967296", "0", false},
+		{"8589934592", "unknown", "0", false},
+		{"8589934592", "5368709120", "5368709120", true},
+		{"8589934592", "5368709120", "6442450944", true},
+		{"max", "5368709120", "0", false},
+		{"unknown", "5368709120", "0", false},
+	} {
+		group := t.TempDir()
+		for key, value := range map[string]string{"max": tc.max, "current": tc.used, "stat": "file 4096\ninactive_file " + tc.inactive} {
+			if err := os.WriteFile(filepath.Join(group, "memory."+key), []byte(value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tmp := t.TempDir()
+		helper := gateTmpHelper(t, tmp)
+		source, err := os.ReadFile(helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(helper, []byte(strings.ReplaceAll(string(source), "/sys/fs/cgroup", group)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		out, err := gateTmpCommand(helper, []string{"COOP_BOX=1"}, "sh", "-c", `printf '%s' "$TMPDIR"`).CombinedOutput()
+		if err != nil || strings.HasPrefix(string(out), "/tmp/coop-gate-run.") != tc.disk || !tc.disk && filepath.Dir(string(out)) != tmp {
+			t.Fatalf("memory %+v: scratch = %q, %v", tc, out, err)
+		}
+		if _, err := os.Stat(string(out)); !os.IsNotExist(err) {
+			t.Fatal("gate scratch survived exit", err)
+		}
+	}
+}

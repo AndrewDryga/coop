@@ -75,7 +75,10 @@ reported byte count before starting the agent.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
 rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell helper waits for a slot, then uses a private
-`run.XXXXXX` there when 4 GiB is free. With less space, or on Apple, a gate with no `TMPDIR`
+`run.XXXXXX` there when 4 GiB is free. Both helpers also check the box's remaining
+memory under cgroup v2 when the limit and current charge are available. They
+discount inactive file cache. The reading helps choose a folder and reserves
+nothing. With less space, or on Apple, a gate with no `TMPDIR`
 gets a private `/tmp/coop-gate-run.*` on disk. Both helpers keep a supplied `GOTMPDIR`.
 After a failed gate using that fallback, the helpers report how much space remains
 when less than the gate budget is free on the guest disk. The original exit status
@@ -110,6 +113,7 @@ doesn't use them, so they were removed after running it.
 
 ## Changelog
 
+- 2026-12-24. Count remaining cgroup memory when choosing memory or private disk for gate scratch. An empty tmpfs alone can overstate the space available.
 - 2026-12-24. Check free guest disk space after a failed gate using disk scratch. Successful gates and custom temporary folders stay quiet.
 
 - 2026-12-24 — Bound gate scratch on boxes smaller than 2 GiB. Full gates still get a private disk folder when the memory mount is too small.

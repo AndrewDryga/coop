@@ -1201,7 +1201,9 @@ If a shell starts without the host queue, it can still use these locks.</li>
 and sync small files. A gate keeps any <code>TMPDIR</code> and <code>GOTMPDIR</code> you set.</p>
 <ul>
 <li>Without a <code>TMPDIR</code>, the helper creates a private folder in <code>/tmp/coop-gate</code> if at least
-4 GiB is free there. Otherwise it uses a private folder on the box&#39;s disk in <code>/tmp</code>.
+4 GiB is free there. When cgroup v2 reports both the box&#39;s memory limit and
+current usage, the box must also have that much memory available, counting reclaimable
+inactive file cache. Otherwise the helper uses a private folder on the box&#39;s disk in <code>/tmp</code>.
 The gate and its nested commands share that folder. Other commands keep their usual paths.</li>
 <li>The memory mount can hold a quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), rounded
 down to whole MiB with a 1 MiB minimum. Without a limit it can hold 4 GiB. Only files

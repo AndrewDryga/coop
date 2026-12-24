@@ -212,7 +212,7 @@ func TestGateKeepsItsTempFilesInTheMemoryFolder(t *testing.T) {
 	t.Setenv("GOTMPDIR", "")
 
 	// The current gate may be compiling for hours without touching its top directory.
-	env, finish := gateTmpEnv(tmp, 0, time.Now())
+	env, finish := gateTmpEnv(tmp, "", 0, time.Now())
 	if len(env) == 0 {
 		t.Fatal("no scratch directory")
 	}
@@ -482,6 +482,46 @@ func TestDiskSpaceNotePreservesTheGateResult(t *testing.T) {
 		code := gate(t.TempDir(), t.TempDir(), ^uint64(0), 1, time.Millisecond, &note, []string{"sh", "-c", fmt.Sprintf("exit %d", tc.code)})
 		if code != tc.code || strings.Contains(note.String(), "MiB free in /tmp") != tc.warn {
 			t.Fatalf("%+v: %q, exit %d", tc, note.String(), code)
+		}
+	}
+}
+
+func TestGateScratchChecksTheBoxBudget(t *testing.T) {
+	t.Setenv("COOP_BOX", "1")
+	t.Setenv("TMPDIR", "")
+	t.Setenv("GOTMPDIR", "")
+	// Keep the threshold small enough for the test runner's actual disk.
+	for _, tc := range []struct {
+		max, used, inactive string
+		disk                bool
+	}{
+		{"8192", "5120", "0", true},
+		{"8192", "5120", "1024", false},
+		{"8192", "4096", "0", false},
+		{"8192", "unknown", "0", false},
+		{"8192", "5120", "5120", true},
+		{"8192", "5120", "6144", true},
+		{"8192", "9000", "0", true},
+		{"max", "5120", "0", false},
+		{"unknown", "5120", "0", false},
+	} {
+		group, tmp := t.TempDir(), t.TempDir()
+		for key, value := range map[string]string{"max": tc.max, "current": tc.used, "stat": "file 2048\ninactive_file " + tc.inactive} {
+			if err := os.WriteFile(filepath.Join(group, "memory."+key), []byte(value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env, finish := gateTmpEnv(tmp, group, 4096, time.Now())
+		finish()
+		if len(env) != 2 {
+			t.Fatalf("no scratch: %v", env)
+		}
+		dir := strings.TrimPrefix(env[0], "TMPDIR=")
+		if strings.HasPrefix(dir, "/tmp/coop-gate-run.") != tc.disk || !tc.disk && filepath.Dir(dir) != tmp || env[1] != "GOTMPDIR="+dir {
+			t.Fatalf("memory %+v: %v", tc, env)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatal("gate scratch survived exit", err)
 		}
 	}
 }

@@ -149,6 +149,19 @@ const gateSlotScript = `#!/bin/sh
 tmp=/tmp/coop-gate
 run=
 locked=
+gate_memory_room() {
+	[ "${COOP_BOX-}" = 1 ] || return 0
+	# Free space on the tmpfs can exceed the box's available memory. As in
+	# tools/gateslot, discount inactive file cache on cgroup v2.
+	awk -v group=/sys/fs/cgroup 'BEGIN {
+		if ((getline limit < (group "/memory.max")) <= 0 || limit !~ /^[0-9]+$/) exit 0
+		if ((getline used < (group "/memory.current")) <= 0 || used !~ /^[0-9]+$/) exit 0
+		while ((getline < (group "/memory.stat")) > 0) {
+			if ($1 == "inactive_file" && $2 ~ /^[0-9]+$/ && $2 < used) { used -= $2; break }
+		}
+		exit (limit - used < 4294967296)
+	}'
+}
 gate_tmp() {
 	[ -z "${COOP_GATE_TOOL_TMP-}" ] && [ -z "${TMPDIR-}" ] || return 0
 	if [ -d "$tmp" ] && [ -w "$tmp" ]; then
@@ -162,7 +175,7 @@ gate_tmp() {
 		fi
 		# Match Make's full gate. A small box can fill its entire
 		# memory allowance long before the compiler is finished.
-		if df -Pk "$tmp" 2>/dev/null | awk 'NR==2 {room=($4 >= 4194304)} END {exit !room}'; then
+		if df -Pk "$tmp" 2>/dev/null | awk 'NR==2 {room=($4 >= 4194304)} END {exit !room}' && gate_memory_room; then
 			if ! command -v flock >/dev/null 2>&1; then
 				run=$(mktemp -d "$tmp/unlocked.XXXXXX" 2>/dev/null) || run=
 			elif run=$(mktemp -d "$tmp/run.XXXXXX" 2>/dev/null); then
