@@ -995,3 +995,105 @@ func TestHostFilesProposedMCPListNamesWhatItRuns(t *testing.T) {
 	}
 
 }
+
+func TestHostFilesRetainTheNextEdit(t *testing.T) {
+	for _, when := range []string{"after staging", "same timestamp", "legacy", "host refresh", "host removal", "host staging"} {
+		t.Run(when, func(t *testing.T) {
+			repo, start := hostFilesFixture(t)
+			box := start()
+			const rel = "tools/check.sh"
+			host, proposal := filepath.Join(repo, rel), filepath.Join(box.Source(), rel)
+			save := func(text string) {
+				info, err := os.Stat(proposal)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next := proposal + ".new"
+				if err := os.WriteFile(next, []byte(text), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(next, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(next, proposal); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const next = "next\n"
+			if when == "after staging" {
+				putHostFile(t, box.Source(), rel, "first change\n", 0755)
+				review := hostFileReview(t, repo)
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "prepared" {
+						save(next)
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+				if _, err := review.Publish(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				hostFilePublishStep = nil
+				if got := hostFileBody(t, host); got != "first change\n" {
+					t.Fatalf("published %q", got)
+				}
+			} else if when == "host staging" {
+				putHostFile(t, repo, rel, "owner\n", 0755)
+				hostFilePublishStep = func(step string, _ *os.File, name string) error {
+					if step == "refresh" && name == "check.sh" {
+						save(next)
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+				_ = hostFileReview(t, repo)
+				hostFilePublishStep = nil
+			} else {
+				save(next)
+			}
+			switch when {
+			case "legacy":
+				m, err := readHostFilesManifest(repo, box.home, box.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range m.Files {
+					m.Files[i].ChangeTime, m.Files[i].Inode = 0, 0
+				}
+				if err := writeHostFilesManifest(filepath.Dir(box.Source()), m); err != nil {
+					t.Fatal(err)
+				}
+			case "host refresh":
+				putHostFile(t, repo, rel, "owner\n", 0755)
+			case "host removal":
+				if err := os.Remove(host); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if paths, err := PendingHostFilePaths(repo); err != nil || !slices.Equal(paths, []string{rel}) {
+				t.Errorf("pending = %q, %v", paths, err)
+			}
+			_ = hostFileReview(t, repo)
+			if got := hostFileBody(t, proposal); got != next {
+				t.Fatalf("proposal changed to %q", got)
+			}
+			box.close()
+			review := hostFileReview(t, repo)
+			if len(review.Changes) != 1 || review.Changes[0].Path != rel || review.Changes[0].Running {
+				t.Fatalf("lost pending edit after close: %+v", review.Changes)
+			}
+			if strings.HasPrefix(when, "host ") {
+				if review.Changes[0].Conflict == "" {
+					t.Fatal("owner edit needs reconciliation")
+				}
+				return
+			}
+			if _, err := review.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := hostFileBody(t, host); got != next || hostFileReview(t, repo).Pending() {
+				t.Fatalf("approved next edit = %q", got)
+			}
+		})
+	}
+}

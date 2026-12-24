@@ -88,14 +88,16 @@ func hostFilesHome(repo string) (string, error) {
 	return filepath.Join(state, "coop", "host-files", hex.EncodeToString(sum[:])), nil
 }
 
-// hostFileBase is the version of one file a box started from, and the size and time of the copy
-// the box was given, by which an untouched copy is known without reading it.
+// hostFileBase records the starting version. Only the status scan may use
+// the seeded copy's metadata to avoid reading unchanged files.
 type hostFileBase struct {
-	Path    string `json:"path"`
-	SHA256  string `json:"sha256"`
-	Mode    uint32 `json:"mode"`
-	Size    int64  `json:"size"`
-	ModTime int64  `json:"mod_time"`
+	Path       string `json:"path"`
+	SHA256     string `json:"sha256"`
+	Mode       uint32 `json:"mode"`
+	Size       int64  `json:"size"`
+	ModTime    int64  `json:"mod_time"`
+	ChangeTime int64  `json:"change_time,omitempty"`
+	Inode      uint64 `json:"inode,omitempty"`
 }
 
 // hostFilesManifest is what the host recorded when it seeded a box's folder. A candidate is judged
@@ -272,7 +274,11 @@ func seedHostFile(files *os.File, rel string, state hostFileState) (hostFileBase
 	if err := replaceFileAt(files, files, nil, rel, state.data, state.mode, &stamp, nil); err != nil {
 		return hostFileBase{}, err
 	}
-	return hostFileBase{Path: rel, SHA256: state.sha256, Mode: uint32(state.mode), Size: int64(len(state.data)), ModTime: stamp.UnixNano()}, nil
+	base := hostFileBase{Path: rel, SHA256: state.sha256, Mode: uint32(state.mode), Size: int64(len(state.data)), ModTime: stamp.UnixNano()}
+	if stat, ok := base.copyStat(files); ok {
+		base.ChangeTime, base.Inode = stat.Ctim.Nano(), stat.Ino
+	}
+	return base, nil
 }
 
 // close ends the box's hold on its folder and removes the folder when it proposes nothing. A folder
@@ -585,7 +591,7 @@ func ReviewHostFiles(repo string) (HostFilesReview, error) {
 }
 
 // PendingHostFilePaths lists the files with a change waiting for an answer. It reads only the
-// copies whose size or time changed, shows no change and writes nothing.
+// copies without a matching seed stamp, builds no diff and writes nothing.
 func PendingHostFilePaths(repo string) ([]string, error) {
 	repo = hostFilesProject(repo)
 	home, err := hostFilesHome(repo)
@@ -712,26 +718,16 @@ func refreshHostFileCopies(repo, home string) {
 		}
 		changed := false
 		for _, base := range slices.Clone(manifest.Files) {
-			if !hostFileCopyUntouched(files, base) {
+			host := readHostFile(root, base.Path)
+			if host.problem != "" || host.matches(base.SHA256, fs.FileMode(base.Mode)) || !refreshHostFile(files, base, host) {
 				continue
 			}
-			host := readHostFile(root, base.Path)
-			switch {
-			case host.problem != "" || host.exists && host.sha256 == base.SHA256 && uint32(host.mode) == base.Mode:
-			case !host.exists:
-				if parent, name, err := openParentAt(files, base.Path, false); err == nil {
-					if unix.Unlinkat(int(parent.Fd()), name, 0) == nil {
-						manifest.dropBase(base.Path)
-						changed = true
-					}
-					_ = parent.Close()
-				}
-			default:
-				if fresh, err := seedHostFile(files, base.Path, host); err == nil {
-					manifest.setBase(fresh)
-					changed = true
-				}
+			if host.exists {
+				manifest.setBase(hostFileBase{Path: base.Path, SHA256: host.sha256, Mode: uint32(host.mode)})
+			} else {
+				manifest.dropBase(base.Path)
 			}
+			changed = true
 		}
 		_ = files.Close()
 		if changed {
@@ -740,19 +736,61 @@ func refreshHostFileCopies(repo, home string) {
 	}
 }
 
-// hostFileCopyUntouched reports whether a box's copy still has the size, time and permissions it
-// was seeded with. A box that changes a copy and then restores all three hides its own change.
-func hostFileCopyUntouched(files *os.File, base hostFileBase) bool {
+// Refresh through the pinned parent. A copy may change while the host
+// stages a replacement, including a save that preserves its timestamp.
+func refreshHostFile(files *os.File, base hostFileBase, host hostFileState) bool {
 	parent, name, err := openParentAt(files, base.Path, false)
 	if err != nil {
 		return false
 	}
 	defer parent.Close()
-	var stat unix.Stat_t
-	if unix.Fstatat(int(parent.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW) != nil {
+	matches := func() bool {
+		return readHostFile(parent, name).matches(base.SHA256, fs.FileMode(base.Mode))
+	}
+	if !matches() {
 		return false
 	}
-	return stat.Mode&unix.S_IFMT == unix.S_IFREG && stat.Size == base.Size && uint32(stat.Mode&0777) == base.Mode && stat.Mtim.Nano() == base.ModTime
+	if !host.exists {
+		return unix.Unlinkat(int(parent.Fd()), name, 0) == nil
+	}
+	verify := func(step string, _ *os.File, _ string) error {
+		if step != "staged" {
+			return nil
+		}
+		if err := publishStep("refresh", parent, name); err != nil {
+			return err
+		}
+		current, _, err := openParentAt(files, base.Path, false)
+		if err != nil {
+			return err
+		}
+		defer current.Close()
+		if !sameOpenDir(parent, current) || !matches() {
+			return ErrHostFilesChanged
+		}
+		return nil
+	}
+	return replaceFileAt(parent, files, nil, name, host.data, host.mode, nil, verify) == nil
+}
+
+func (base hostFileBase) copyStat(files *os.File) (unix.Stat_t, bool) {
+	var st unix.Stat_t
+	parent, name, err := openParentAt(files, base.Path, false)
+	if err != nil {
+		return st, false
+	}
+	defer parent.Close()
+	err = unix.Fstatat(int(parent.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	return st, err == nil && st.Mode&unix.S_IFMT == unix.S_IFREG
+}
+
+func (base hostFileBase) looksUnchanged(files *os.File) bool {
+	if base.ChangeTime == 0 || base.Inode == 0 {
+		return false
+	}
+	st, ok := base.copyStat(files)
+	return ok && st.Ino == base.Inode && st.Size == base.Size && uint32(st.Mode&0777) == base.Mode &&
+		st.Mtim.Nano() == base.ModTime && st.Ctim.Nano() == base.ChangeTime
 }
 
 type hostFileScan struct {
@@ -868,7 +906,7 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 			}
 			seen[name] = true
 			base, seeded := manifest.base(name)
-			if seeded && hostFileCopyUntouched(files, base) {
+			if seeded && detail == hostFilesNamed && base.looksUnchanged(files) {
 				continue
 			}
 			candidate := readHostFile(files, name)
@@ -1265,6 +1303,9 @@ func keepEndedHostFiles(repo, home string) []string {
 	dismissed := readDismissedHostFiles(home)
 	var kept []string
 	for _, id := range hostFileBoxIDs(home) {
+		if hostFileBoxRunning(home, id) {
+			continue
+		}
 		scan, err := scanHostFileBox(root, home, id, hostFilesJudged)
 		if err != nil || scan.running {
 			continue
@@ -1575,14 +1616,12 @@ func recordPublishedHostFile(repo, home string, change HostFileChange) error {
 		return err
 	}
 	dir := filepath.Join(home, "boxes", change.Box)
-	manifest.dropBase(change.Path)
-	if change.Operation != "delete" {
-		base := hostFileBase{Path: change.Path, SHA256: change.CandidateSHA256, Mode: uint32(change.Mode)}
-		// The copy's size and time as they are now: a later edit by the box changes one of them.
-		if info, err := os.Lstat(filepath.Join(dir, "files", filepath.FromSlash(change.Path))); err == nil {
-			base.Size, base.ModTime = info.Size(), info.ModTime().UnixNano()
-		}
-		manifest.setBase(base)
+	if change.Operation == "delete" {
+		manifest.dropBase(change.Path)
+	} else {
+		// A box may have saved its next edit while the approved copy was
+		// staged. Never attach that edit's timestamp to the approved hash.
+		manifest.setBase(hostFileBase{Path: change.Path, SHA256: change.CandidateSHA256, Mode: uint32(change.Mode)})
 	}
 	return writeHostFilesManifest(dir, manifest)
 }

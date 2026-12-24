@@ -672,9 +672,12 @@ skipped, never fatal. A `Secret`-flagged path is never seeded (`Hidden` in the m
 proposal for it is `Refused`. `validateAuthorityMounts` treats the whole `host-files` root as
 private, and `protectRunPrivateState` allows this box's `files/` as one exact source.
 
-`ReviewHostFiles` first re-seeds each copy the box has not touched (same size and mtime as
-recorded, or the base's hash) from the host's current file, then compares each folder with its
-manifest. It reads at most 512 entries a folder; past that the folder is one `Refused` row and no
+`ReviewHostFiles` refreshes a copy from the host only if its contents and permissions
+still match the recorded base. It checks the copy again after staging a replacement.
+Publication records only the approved hash and permissions. An edit saved during
+approval stays pending even if it has the same size and mtime. Only status may skip
+reading a seeded copy whose inode, permissions, size, mtime and ctime still match.
+Review and cleanup compare the files with the manifest. It reads at most 512 entries a folder; past that the folder is one `Refused` row and no
 seeded file reads as deleted. A manifest whose project identity is not this checkout's is not
 shown. Each change is judged alone:
 
@@ -1204,6 +1207,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24. `TestHostFilesRetainTheNextEdit` covers saves during approval, timestamp-preserving saves and changed or removed host files.
 - 2026-12-24 — Follow worktree settings links and individual hooks in initialized Git stores, including linked worktree modules.
 - 2026-12-24 — Report new Git replacements and reject special files before reading refs or logs.
 - 2026-12-24 — Reserve both Git object source lists, including existing module stores in linked worktrees.
