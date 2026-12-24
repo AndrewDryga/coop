@@ -157,7 +157,7 @@ func textDigest(text string) string {
 }
 
 // decisionSectionDigest identifies question s of body: its section's text without the Resolution
-// line that holds its answer, and without the blank lines around it, which saving an answer changes.
+// line or block that holds its answer, and without the blank lines around it, which saving an answer changes.
 func decisionSectionDigest(body string, s decisionSection) string {
 	text := body[s.start:s.end]
 	if s.resolution[0] >= 0 {
@@ -294,7 +294,7 @@ func confirmFileAnswers(root, id, decPath string) ([]ConfirmedAnswer, error) {
 	for i, s := range parseDecisions(string(body)) {
 		if s.Answered {
 			confirmed = append(confirmed, ConfirmedAnswer{Number: i + 1, Question: s.Question, Answer: s.Answer})
-			answers = append(answers, answeredQuestion{section: decisionSectionDigest(string(body), s), answer: s.Answer})
+			answers = append(answers, answeredQuestion{section: s.digest, answer: s.Answer})
 		}
 	}
 	return confirmed, noteDecisionAnswers(root, id, answers, hostAnswer, decisionPathBlocked(decPath), time.Now())
@@ -331,10 +331,11 @@ func SourcedTaskDecisions(root, id, taskDir string) (decisions []SourcedDecision
 	decisions = make([]SourcedDecision, len(sections))
 	for i, s := range sections {
 		decisions[i].TaskDecision = s.TaskDecision
+		decisions[i].QuestionKey = s.snapshotKey
 		if !s.Answered {
 			continue
 		}
-		section, answer := decisionSectionDigest(string(body), s), textDigest(s.Answer)
+		section, answer := s.digest, textDigest(s.Answer)
 		for _, entry := range record.Answers {
 			if entry.Section == section && entry.Answer == answer {
 				decisions[i].Source, decisions[i].Session = entry.Source, entry.Session

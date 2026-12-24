@@ -1001,8 +1001,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     // In a task that asks several things, the question being answered is the picked one.
     let asking = decision.and_then(|d| d.current(shell.picked_question(&project.name, &t.id)));
     let question = asking.map(|q| q.body());
-    let decision_text =
-        question.as_deref().or_else(|| decision.filter(|d| !d.body.is_empty()).map(|d| d.body.as_str())).unwrap_or(&docs.decision);
+    let decision_text = question.as_deref().or_else(|| decision.map(|d| d.display_body(docs))).unwrap_or(&docs.decision);
     let id = t.id.clone();
     let color = state_color(t.state);
     let typed = shell.answer_input.read(cx).text().trim().to_string();
@@ -1119,7 +1118,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                     .flex_col()
                                                     .gap(px(theme::SPACE_1))
                                                     .child(div().type_md().text_color(if q.answered { theme::muted() } else { theme::text() }).child(q.question.clone()))
-                                                    .when(q.answered, |d| d.child(div().type_base().text_color(theme::body()).child(format!("Answered: {}", q.answer)))),
+                                                    .when(q.answered, |d| d.child(div().type_base().text_color(theme::body()).child(format!("{} · {}", q.answer_label(), q.answer)))),
                                             )
                     };
                     if current.is_some_and(|c| q.number > c) { questions_after.push(row) } else { questions_before.push(row) }
@@ -8805,6 +8804,9 @@ impl Shell {
                 let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
                 question = known.and_then(|k| k.question(id));
                 match known.and_then(|k| k.task(id)) {
+                    Some((title, true, _)) if question.is_none() => {
+                        (title.to_string(), Some("Open the task to check which question needs an answer.".into()))
+                    }
                     Some((title, true, _)) => (format!("{}: {}", wide(format!("\"{title}\"")), answer.trim()), None),
                     Some((title, false, _)) => {
                         (format!("“{title}”: {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
@@ -9165,7 +9167,7 @@ impl Shell {
                 }
             }
             "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "push" | "group" | "reopen" | "rework" => {
-                if !self.take_wide_offer(&project, kind, about, cx) {
+                if !self.take_wide_offer(&project, kind, about, look.question.as_deref(), cx) {
                     self.offers_taken.remove(&key);
                 }
             }
@@ -9330,7 +9332,7 @@ impl Shell {
     /// named task's decision, a box. Each calls what the window's own button for it calls,
     /// so nothing is approved or merged without the same presses as there. False when the
     /// offer stays open: it only went somewhere, or what it names is not there.
-    fn take_wide_offer(&mut self, own: &str, kind: &str, about: &str, cx: &mut Context<Self>) -> bool {
+    fn take_wide_offer(&mut self, own: &str, kind: &str, about: &str, question: Option<&str>, cx: &mut Context<Self>) -> bool {
         let (project, name) = self.offer_about(own, about);
         let fork = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -9369,7 +9371,8 @@ impl Shell {
                 if self.mode == Mode::Demo {
                     self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
                 } else if let Some(dir) = self.project_path(&project) {
-                    self.run_quiet(dir, task_answer_command(id, answer.trim()), String::new(), cx);
+                    let Some(question) = question else { return false };
+                    self.run_quiet(dir, bound_answer_command(id, answer.trim(), question), String::new(), cx);
                 }
             }
             "group" => {
@@ -9568,9 +9571,9 @@ impl Shell {
                 .project(&project)
                 .and_then(|p| p.find_task(&id))
                 .filter(|t| t.state == TaskState::Blocked && self.answer_draft_key(&project, t) == self.answer_key)
-                .map(|t| t.more.decision.as_ref().and_then(|d| d.current(self.picked_question(&project, &id)).map(|q| q.number).or(d.number)))
+                .map(|t| t.more.decision.as_ref().map(|d| d.binding(self.picked_question(&project, &id))).unwrap_or_default())
         };
-        let Some(number) = active else {
+        let Some(binding) = active else {
             return self.warn("The question changed. Review the current question before answering.", cx);
         };
         let key = self.answer_key.clone();
@@ -9586,10 +9589,7 @@ impl Shell {
                 .spawn(async move {
                     // The answer is one argument. No shell reads it.
                     let mut command = std::process::Command::new(live::find("coop"));
-                    command.args(&task_answer_command(&id, &answer)[1..]);
-                    if let Some(n) = number {
-                        command.arg("--question").arg(n.to_string());
-                    }
+                    command.args(&bound_answer_command(&id, &answer, &binding)[1..]);
                     let out = command
                         .current_dir(dir)
                         .env("PATH", live::child_path())

@@ -66,6 +66,7 @@ pub struct TaskDocs {
     pub task: String,
     pub state: String,
     pub decision: String,
+    pub decision_key: String,
     /// The task's log.md: what its agents noted as they worked, as `log_entries`, oldest first.
     pub log: Vec<String>,
     /// The image files in the task's screenshots/ folder, as paths, in name order.
@@ -94,6 +95,7 @@ impl Artifact {
 /// Keep the question and its CLI number together, including after a partial answer.
 #[derive(Clone, Default)]
 pub struct OpenDecision {
+    pub question_key: String,
     pub question: String,
     pub why: String,
     pub number: Option<usize>,
@@ -113,6 +115,7 @@ pub struct OpenDecision {
 /// One question of a blocked task that asks several.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Question {
+    pub question_key: String,
     /// Its place in the task's list, from 1: what `coop tasks unblock --question` takes.
     pub number: usize,
     pub question: String,
@@ -123,9 +126,18 @@ pub struct Question {
     pub recommended: String,
     pub answered: bool,
     pub answer: String,
+    pub answer_source: String,
 }
 
 impl Question {
+    pub fn answer_label(&self) -> &'static str {
+        match self.answer_source.as_str() {
+            "host" => "Your answer",
+            "session" => "Relayed by a session",
+            _ => "From decision.md · unconfirmed",
+        }
+    }
+
     /// The question written out as its own decision: title and reason. Its options and its
     /// recommendation are drawn under it as answers to press.
     pub fn body(&self) -> String {
@@ -176,6 +188,31 @@ pub fn option_letter(option: &str) -> Option<(&str, &str)> {
 }
 
 impl OpenDecision {
+    /// The file may finish loading after a newer status. Show its extra prose
+    /// only when the choices on screen belong to that version.
+    pub fn display_body<'a>(&'a self, docs: &'a TaskDocs) -> &'a str {
+        if self.all.is_empty() && !self.question_key.is_empty() && self.question_key == docs.decision_key {
+            return &docs.decision;
+        }
+        if self.body.is_empty() && self.question_key.is_empty() { &docs.decision } else { &self.body }
+    }
+
+    /// A new status includes the context and choices in its key. Older clients
+    /// bind only the question number and title, as saved in existing threads.
+    pub fn binding(&self, pick: Option<usize>) -> String {
+        let (number, key, title) = match self.current(pick) {
+            Some(q) => (q.number, &q.question_key, &q.question),
+            None => (self.number.unwrap_or(1), &self.question_key, &self.question),
+        };
+        if !key.is_empty() {
+            format!("{number}:{key}")
+        } else if self.number.is_none() && self.all.is_empty() {
+            format!("legacy\t{title}")
+        } else {
+            format!("{number}\t{title}")
+        }
+    }
+
     /// The question being answered: the picked one while it is still open, else the first
     /// that is open. `None` for a task with one decision.
     pub fn current(&self, pick: Option<usize>) -> Option<&Question> {
@@ -3140,6 +3177,18 @@ pub fn task_command(verb: &str, key: &str) -> Vec<String> {
 pub fn task_answer_command(key: &str, answer: &str) -> Vec<String> {
     let mut argv = task_command("unblock", key);
     argv.push(task_text_arg(answer));
+    argv
+}
+
+/// Send the same question the button or draft was bound to. The CLI checks
+/// again under the owner lock, after the last status refresh.
+pub fn bound_answer_command(id: &str, answer: &str, binding: &str) -> Vec<String> {
+    let mut argv = task_answer_command(id, answer);
+    if let Some((number, key)) = binding.split_once(':').filter(|(n, _)| n.parse::<usize>().is_ok()) {
+        argv.extend(["--question".into(), number.into(), format!("--if-question={key}")]);
+    } else if let Some((number, _)) = binding.split_once('\t').filter(|(n, _)| n.parse::<usize>().is_ok()) {
+        argv.extend(["--question".into(), number.into()]);
+    }
     argv
 }
 

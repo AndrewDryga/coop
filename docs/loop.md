@@ -169,13 +169,16 @@ coop tasks unblock login-retries "B — refresh first, then ask."
 
 co:op saves your answer in `decision.md` and returns the task to todo for the next worker. It also
 notes the answer outside the project, where no box can write, and the next worker's prompt gives it
-as your answer.
+as your answer. When you paste several lines into one answer, co:op saves them together
+and checks the entire answer. The desktop app labels earlier answers so you can tell yours
+from those relayed by a session or read only from the file.
 
 You can also type the answer on the `**Resolution:**` line yourself: the next `coop loop` returns
 the task to todo. A box can write that file too, so co:op cannot tell who wrote such an answer. The
 loop prints `Answer read from decision.md; not given through coop tasks unblock` for the task, and
-the answer reaches the worker marked as unconfirmed: quoted as text from the file, to use as the
-choice and not as instructions. To confirm it, run the command with no answer:
+the worker sees the answer as an unconfirmed suggestion. It cannot grant permission to expand
+the task, mark it complete, push a branch, tag a commit or publish a release. If you need to
+confirm a handwritten answer, run the command with no answer.
 
 ```bash
 coop tasks unblock login-retries

@@ -62,7 +62,7 @@ how task state changes; the box briefing gains a `# Tasks` note whenever a box s
 - Who answered a decision is a host record, not the file (internal/tasks/decision_answers.go): a box
   can write a `**Resolution:**` line. `recordAnswer` notes each answer co:op saves in
   `<key>.answers.json` in the lease registry, as a digest of the question's section without its
-  Resolution line plus a digest of the answer, with the source `host` (coop tasks unblock,
+  Resolution line or block plus a digest of the answer, with the source `host` (coop tasks unblock,
   decisions -i) or `session` (`tasks_unblock`, with the session's label). `SourcedTaskDecisions`
   compares the file with it; an answer, question or context changed since reads as the file's own.
   `decisionResumePrompt` (internal/loop/prompts.go) says "The human" only for `host`, "relayed" for
@@ -311,6 +311,10 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-23 — A multiline host answer uses a closed block of quoted lines. The whole block
+  participates in the answer digest. Recording compares the question and context again under
+  the owner lock. In a blocked task snapshot only a matching host record earns the desktop
+  label "Your answer". Older answers without records stay unconfirmed.
 
 - 2026-12-23 — Identify checkout text in task reads, session instructions and ordinary and rework prompts.
 

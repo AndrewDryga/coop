@@ -9943,10 +9943,8 @@ impl Shell {
         let mut key = format!("answer\t{project}\t{}", task.id);
         if let Some(d) = &task.more.decision {
             // In a task with several questions the one being answered is the picked one.
-            match d.current(self.picked_question(project, &task.id)) {
-                Some(q) => key.push_str(&format!("\t{}\t{}", q.number, q.question)),
-                None => key.push_str(&format!("\t{}\t{}", d.number.unwrap_or(1), d.question)),
-            }
+            key.push('\t');
+            key.push_str(&d.binding(self.picked_question(project, &task.id)));
         }
         key
     }
@@ -12553,7 +12551,7 @@ impl Shell {
 
     pub(crate) fn refresh_open_docs(&mut self, cx: &mut Context<Self>) {
         let Some((project, id)) = &self.task else { return };
-        let (version, snapshot, key) = {
+        let (version, snapshot, key, earlier) = {
             let shared = self.shared().clone();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
             let Some(task) = world.project(project).and_then(|p| p.find_task(id)) else { return };
@@ -12564,7 +12562,14 @@ impl Shell {
             if self.docs_version.as_ref() == Some(&version) && self.answer_key == key {
                 return;
             }
-            (version, task.docs.clone(), key)
+            let earlier = task.more.decision.as_ref().map(|d| {
+                let (n, title) = match d.current(self.picked_question(project, id)) {
+                    Some(q) => (q.number, &q.question),
+                    None => (d.number.unwrap_or(1), &d.question),
+                };
+                format!("answer\t{project}\t{id}\t{n}\t{title}")
+            });
+            (version, task.docs.clone(), key, earlier)
         };
         if self.answer_key != key {
             if !self.answer_key.is_empty() {
@@ -12572,6 +12577,13 @@ impl Shell {
                 if !draft.trim().is_empty() {
                     self.drafts.insert(self.answer_key.clone(), (draft, Vec::new()));
                 }
+            }
+            // Keep text typed before the CLI supplied question keys. Never send it automatically.
+            if let Some(old) = earlier.filter(|old| old != &key)
+                && !self.drafts.contains_key(&key)
+                && let Some(draft) = self.drafts.remove(&old)
+            {
+                self.drafts.insert(key.clone(), draft);
             }
             let answer = self.drafts.get(&key).map(|d| d.0.as_str()).unwrap_or_default();
             self.answer_input.update(cx, |i, cx| i.set_text(answer, cx));
@@ -14619,13 +14631,16 @@ fn picture_times(shots: &[String], files: &[Artifact]) -> Vec<Artifact> {
 }
 
 pub(crate) fn read_docs(path: &str) -> TaskDocs {
+    use sha2::{Digest, Sha256};
     let read = |name: &str| std::fs::read_to_string(std::path::Path::new(path).join(name)).unwrap_or_default();
     let shots = read_shots(&std::path::Path::new(path).join("screenshots"));
+    let decision = read("decision.md");
     TaskDocs {
         task: without_template(&read("task.md")),
         state: read("state.md"),
         // co:op writes decision.md under a comment of instructions: its first line is not the question.
-        decision: without_comments(&read("decision.md")),
+        decision: without_comments(&decision),
+        decision_key: Sha256::digest(decision.as_bytes()).iter().map(|b| format!("{b:02x}")).collect(),
         log: log_entries(&read("log.md")),
         shots,
         files: read_files(&std::path::Path::new(path).join("artifacts")),
@@ -15009,13 +15024,7 @@ impl ProjectFacts {
     /// is not blocked, and for one that is not here.
     pub(crate) fn question(&self, id: &str) -> Option<String> {
         let task = self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id).filter(|t| t.state == TaskState::Blocked)?;
-        Some(match task.more.decision.as_deref() {
-            Some(d) => match d.current(None) {
-                Some(q) => format!("{}\t{}", q.number, q.question),
-                None => format!("{}\t{}", d.number.unwrap_or(1), d.question),
-            },
-            None => String::new(),
-        })
+        task.more.decision.as_deref().map(|d| d.binding(None))
     }
 
     pub(crate) fn task(&self, id: &str) -> Option<(&str, bool, bool)> {

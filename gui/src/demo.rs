@@ -106,7 +106,15 @@ fn docs_for(t: &Task, project: &str) -> TaskDocs {
         TaskState::Done => "Status: complete\nNext action: none".to_string(),
         _ => String::new(),
     };
-    TaskDocs { task: body, state, decision: String::new(), log: Vec::new(), shots: Vec::new(), files: Vec::new() }
+    TaskDocs {
+        task: body,
+        state,
+        decision: String::new(),
+        decision_key: String::new(),
+        log: Vec::new(),
+        shots: Vec::new(),
+        files: Vec::new(),
+    }
 }
 
 const DONE_POOL: &[&str] = &[
@@ -474,6 +482,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         recommended: recommendation[..1].into(),
         answered: answer.is_some(),
         answer: answer.unwrap_or_default().into(),
+        answer_source: "host".into(),
+        question_key: String::new(),
     };
     let asks = vec![
         ask(
@@ -511,6 +521,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         options: asks[1].options.clone(),
         recommendation: asks[1].recommendation.clone(),
         recommended: asks[1].recommended.clone(),
+        question_key: String::new(),
         all: asks,
     }));
     let cal_id = cal_task.id.clone();
@@ -1915,6 +1926,7 @@ pub fn answer(w: &mut World, project: &str, id: &str, number: Option<usize>, tex
                 if let Some(q) = d.all.iter_mut().find(|q| Some(q.number) == at) {
                     q.answered = true;
                     q.answer = text.to_string();
+                    q.answer_source = "host".into();
                 }
                 d.answered = d.all.iter().filter(|q| q.answered).count();
                 let left = d.all.len() - d.answered;
@@ -2016,6 +2028,7 @@ pub fn add_task(w: &mut World, project: &str, argv: &[String]) -> String {
         ),
         state: String::new(),
         decision: String::new(),
+        decision_key: String::new(),
         log: Vec::new(),
         shots: Vec::new(),
         files: Vec::new(),
@@ -3055,6 +3068,7 @@ pub fn describe(w: &mut World, project: &str, id: &str) {
         task: String::new(),
         state: String::new(),
         decision: String::new(),
+        decision_key: String::new(),
         log: Vec::new(),
         shots: Vec::new(),
         files: Vec::new(),

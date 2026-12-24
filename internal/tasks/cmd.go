@@ -1776,6 +1776,7 @@ func tasksFolderPath(root string, args []string) (int, error) {
 // number of the question it answers (from 1; 0 for the first open one).
 type unblockRequest struct {
 	id, answer string
+	expected   string // desktop snapshot of the question, including the alternatives
 	question   int
 }
 
@@ -1788,6 +1789,13 @@ func parseTaskUnblockArgs(args []string) (unblockRequest, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		key, value, hasValue := strings.Cut(arg, "=")
+		if key == "--if-question" && hasValue {
+			if req.expected != "" || !validFeedbackDigest(value) {
+				return req, errors.New("invalid question reference. Refresh the task and answer again")
+			}
+			req.expected = value
+			continue
+		}
 		if key == "--question" {
 			if req.question != 0 {
 				return req, ui.RepeatedOption(key, command)
@@ -1818,7 +1826,7 @@ func parseTaskUnblockArgs(args []string) (unblockRequest, error) {
 	if req.id == "" {
 		return req, ui.MissingArgument("task ID", command, usage)
 	}
-	req.answer = strings.TrimSpace(strings.Join(words, " "))
+	req.answer = strings.TrimSpace(strings.ReplaceAll(strings.Join(words, " "), "\r\n", "\n"))
 	// Recording a note that the answer is still to come would put the task in todo with its question
 	// open, the state lint rejects, under a line saying the answer was saved.
 	if req.answer != "" && !resolutionIsAnswer(req.answer) {
@@ -1952,6 +1960,9 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 	if err != nil {
 		return lookupExit(err), err
 	}
+	if req.expected != "" && (t.State != StateBlocked || answer == "") {
+		return 2, errDecisionChanged
+	}
 	fork := taskForkName(root, t)
 	decision := filepath.Join(t.Dir, "decision.md")
 	if t.State == StateTodo {
@@ -1974,7 +1985,7 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 				if refusal != nil {
 					return 2, refusal
 				}
-				if err := recordAnswerLocked(root, t.ID, decision, question, sections[question].Question, answer, hostAnswer); err != nil {
+				if err := recordAnswerLocked(root, t.ID, decision, question, sections[question].revision(), answer, hostAnswer); err != nil {
 					return -1, fmt.Errorf(
 						"update interrupted audit unblock decision %q failed: %w — task remains todo with non-authorizing pending authority; repair the decision file, then retry: coop tasks unblock %s \"<answer>\"",
 						decision, err, t.ID,
@@ -2050,6 +2061,9 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 		if question, refusal = answerQuestion(t, sections, req.question, answer, false); refusal != nil {
 			return 2, refusal
 		}
+		if req.expected != "" && (sections[question].Answered || sections[question].snapshotKey != req.expected) {
+			return 2, errDecisionChanged
+		}
 	} else if t.HasDecision && !allAnswered(sections) {
 		refusal := &ui.UsageError{
 			Headline: fmt.Sprintf("Task %q has no resolution yet", t.ID),
@@ -2073,7 +2087,7 @@ func tasksFolderUnblock(project, root string, args []string) (int, error) {
 			return -1, unblockRetryError(t.ID, false, &unblockStageError{stage: "decision answer record", state: StateBlocked, err: err})
 		}
 	}
-	outcome, err := resolveAndUnblock(project, root, t, question, sections[question].Question, answer)
+	outcome, err := resolveAndUnblock(project, root, t, question, sections[question].revision(), answer)
 	if err != nil {
 		return -1, unblockRetryError(t.ID, answer != "", err)
 	}
@@ -2376,7 +2390,7 @@ type unblockOutcome struct {
 }
 
 // resolveAndUnblock records answer (if non-empty) as the answer to question i (0-based) of the task's
-// decision.md while that question still asks asked (recordAnswer), then, once every question is
+// decision.md while that question still has the digest asked (recordAnswer), then, once every question is
 // answered, returns the task to 00_todo/ — NOT
 // 10_in_progress/: in_progress is the "an agent is on this" lock taken by `claim`, so a
 // just-unblocked task with nobody on it belongs in the queue as available work; the resolved
@@ -2463,7 +2477,7 @@ func confirmFileAnswersLocked(root, id, decPath string) ([]ConfirmedAnswer, erro
 // the person's, one line each.
 func printConfirmedAnswers(confirmed []ConfirmedAnswer) {
 	for _, c := range confirmed {
-		ui.Note("  Recorded as your answer to question %d: %s", c.Number, sanitizeCell(c.Answer))
+		ui.Note("  Recorded as your answer to question %d: %s", c.Number, sanitizeCell(answerLine(c.Answer)))
 	}
 }
 
@@ -4633,7 +4647,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 			// One line says the answer was saved and where that left the task, before the next
 			// question's header: without it the page just changed, and only :q told you anything.
 			if t.State == StateBlocked {
-				outcome, err := resolveAndUnblock(project, ref.root, t, question, section.Question, line)
+				outcome, err := resolveAndUnblock(project, ref.root, t, question, section.revision(), line)
 				if changedQuestion(err) {
 					continue
 				}
@@ -4655,7 +4669,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 					}
 				}
 			} else {
-				if err := recordAnswerLocked(ref.root, t.ID, decPath, question, section.Question, line, hostAnswer); changedQuestion(err) {
+				if err := recordAnswerLocked(ref.root, t.ID, decPath, question, section.revision(), line, hostAnswer); changedQuestion(err) {
 					continue
 				} else if err != nil {
 					return -1, err

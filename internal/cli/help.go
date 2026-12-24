@@ -1280,7 +1280,8 @@ ANSWER A QUESTION
 Usage: coop tasks unblock <id> ["<answer>"] [--tasks <path>]... [<options>]
 
 OPTIONS
-  --question <n>  answer question n of decision.md, counting from 1
+  --question <n>       answer question n of decision.md, counting from 1
+  --if-question=<key>  answer only if question_key from status still matches
 
   Provide your answer here, or fill in Resolution in decision.md first.
   With no answer, it records the answers decision.md holds as yours and

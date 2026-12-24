@@ -1909,6 +1909,7 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
     };
     let options = |d: &Value| list(d, "options").iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>();
     let mut open = OpenDecision {
+        question_key: text(d, "question_key"),
         number,
         question: text(d, "question"),
         why: text(d, "why"),
@@ -1923,6 +1924,7 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
             .iter()
             .enumerate()
             .map(|(ix, d)| Question {
+                question_key: text(d, "question_key"),
                 number: ix + 1,
                 question: text(d, "question"),
                 why: text(d, "why"),
@@ -1931,9 +1933,12 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
                 recommended: text(d, "recommended"),
                 answered: flag(d, "answered"),
                 answer: text(d, "answer"),
+                answer_source: text(d, "answer_source"),
             })
             .collect();
         open.answered = items.iter().filter(|d| flag(d, "answered")).count();
+    }
+    if !open.all.is_empty() || !open.question_key.is_empty() {
         open.body = format!("# {}\n\n{}", open.question, open.why);
     }
     Some(open)
@@ -7702,6 +7707,40 @@ mod tests {
         assert_eq!(header.first().map(|f| f.1.as_str()), Some("Check backlog"));
         assert_eq!(header_labels(&header), ["web"]);
         assert!(task_header("Task body\n---\ntitle: a later divider\n---\n").is_empty());
+    }
+
+    #[test]
+    fn decision_answers_name_the_question_the_user_saw() {
+        let task = json!({"decisions":[{"question":"Which?", "question_key":"original"}]});
+        let first = open_decision(&task).unwrap();
+        let mut next = first.clone();
+        next.question_key = "changed".into();
+        let docs = TaskDocs { decision: "Earlier recommendation".into(), decision_key: "original".into(), ..Default::default() };
+        assert_eq!(first.display_body(&docs), "Earlier recommendation");
+        assert!(!next.display_body(&docs).contains("Earlier"));
+        let old = OpenDecision { question: "Which?".into(), ..Default::default() };
+        assert_eq!(bound_answer_command("task", "A", &old.binding(None)), task_answer_command("task", "A"));
+        assert_ne!(first.binding(None), next.binding(None));
+        let cmd = bound_answer_command("task", "A", &first.binding(None));
+        assert!(cmd.ends_with(&["--question".to_string(), "1".into(), "--if-question=original".into()]));
+        assert_eq!(bound_answer_command("task", "A", ""), task_answer_command("task", "A"));
+    }
+
+    #[test]
+    fn decision_answers_keep_their_source() {
+        for (source, label) in [
+            ("host", "Your answer"),
+            ("session", "Relayed by a session"),
+            ("", "From decision.md · unconfirmed"),
+            ("unknown", "From decision.md · unconfirmed"),
+        ] {
+            let task = json!({"decisions":[
+                {"question":"First?", "answered":true, "answer":"One\nTwo", "answer_source":source},
+                {"question":"Second?", "answered":false}]});
+            let decision = open_decision(&task).unwrap();
+            assert_eq!(decision.all[0].answer_label(), label);
+            assert_eq!(decision.all[0].answer, "One\nTwo");
+        }
     }
 
     #[test]

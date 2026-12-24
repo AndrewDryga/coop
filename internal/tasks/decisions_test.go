@@ -31,10 +31,10 @@ func decisionSectionText(question, resolution string) string {
 
 const openResolution = "<!-- Human: write your answer here, or use coop tasks unblock. -->"
 
-// askedNow is what question i of the decision.md at decPath asks now, "" when it cannot tell.
+// askedNow is the digest of what question i of the decision.md at decPath asks now, "" when it cannot tell.
 func askedNow(decPath string, i int) string {
 	if sections, err := readDecisionSections(decPath); err == nil && i < len(sections) {
-		return sections[i].Question
+		return sections[i].revision()
 	}
 	return ""
 }

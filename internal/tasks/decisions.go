@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"html"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,10 +23,12 @@ const decisionHeading = "# Decision:"
 // decisionSection is one question of a decision.md, with the byte ranges a writer needs to change
 // its answer and nothing else.
 type decisionSection struct {
+	snapshotKey string
 	TaskDecision
+	digest     string // question and context, excluding its answer
 	headed     bool   // it starts at a "# Decision:" heading; a file without one is one section
 	start, end int    // the section's bytes in the body
-	resolution [2]int // its Resolution line's bytes, without the newline; [0] is -1 when it has none
+	resolution [2]int // its Resolution line or block, without the newline; [0] is -1 when it has none
 }
 
 // utf8BOM is the byte order mark an editor may write first; it is no part of the first line.
@@ -61,11 +64,10 @@ func parseDecisions(body string) []decisionSection {
 			headings = append(headings, i)
 		}
 	}
-	if len(headings) == 0 {
-		return []decisionSection{readDecisionSection(body, lines, comments, false, start, len(body))}
-	}
 	var sections []decisionSection
-	if first := lines[headings[0]][0]; strings.TrimSpace(withoutHTMLComments(body[start:first])) != "" {
+	if len(headings) == 0 {
+		sections = append(sections, readDecisionSection(body, lines, comments, false, start, len(body)))
+	} else if first := lines[headings[0]][0]; strings.TrimSpace(withoutHTMLComments(body[start:first])) != "" {
 		sections = append(sections, readDecisionSection(body, lines[:headings[0]], comments, false, start, first))
 	}
 	for n, first := range headings {
@@ -76,13 +78,18 @@ func parseDecisions(body string) []decisionSection {
 		}
 		sections = append(sections, readDecisionSection(body, lines[first:last], comments, true, lines[first][0], end))
 	}
+	if len(sections) == 1 {
+		// A single-question panel also displays hand-written notes from the
+		// file. Bind those exact bytes to the status the desktop received.
+		sections[0].snapshotKey = textDigest(body)
+	}
 	return sections
 }
 
 // readDecisionSection reads one section: its question, the text after its "**Why it is blocked:**"
 // and "**Recommendation:**" labels up to the next label, the bullets under "**Options:**", the letter
 // the recommendation starts with when an option carries that letter, and its first Resolution line.
-// Text after the Resolution line belongs to no field: Coop files earlier decisions there
+// Text after the Resolution line or quoted block belongs to no field: Coop files earlier decisions there
 // (writeStaleAuditReopenDecision). Multi-line text is joined into one line. The sections of one body
 // are read in file order, which the comment cursor relies on.
 func readDecisionSection(body string, lines [][2]int, comments *commentCursor, headed bool, start, end int) decisionSection {
@@ -104,7 +111,11 @@ func readDecisionSection(body string, lines [][2]int, comments *commentCursor, h
 		}
 		if rest, ok := strings.CutPrefix(raw, decisionResolutionPrefix); ok {
 			s.resolution = line
-			s.Answer = decisionAnswer(rest)
+			if strings.TrimSpace(rest) == answerBlockStart {
+				s.Answer, s.resolution[1] = readAnswerBlock(body, lines[i+1:], line[1])
+			} else {
+				s.Answer = decisionAnswer(rest)
+			}
 			s.Answered = s.Answer != ""
 			continue
 		}
@@ -149,6 +160,8 @@ func readDecisionSection(body string, lines [][2]int, comments *commentCursor, h
 		}
 	}
 	s.Recommended = recommendedOption(s.Recommendation, letters)
+	s.digest = decisionSectionDigest(body, s)
+	s.snapshotKey = s.digest
 	return s
 }
 
@@ -165,6 +178,36 @@ func decisionOption(line string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// Quote every line of a pasted answer so copied headings and labels stay text.
+// The explicit end keeps a partial write from confirming just the first lines.
+// An older reader sees an unanswered question. Single-line files stay unchanged.
+const (
+	answerBlockStart = "<!-- coop:answer -->"
+	answerBlockEnd   = "<!-- /coop:answer -->"
+)
+
+func readAnswerBlock(body string, lines [][2]int, start int) (string, int) {
+	var text []string
+	end := start
+	for _, line := range lines {
+		raw := strings.TrimSuffix(body[line[0]:line[1]], "\r")
+		if raw == answerBlockEnd {
+			answer := strings.TrimSpace(strings.Join(text, "\n"))
+			if resolutionIsAnswer(answer) {
+				return answer, line[1]
+			}
+			return "", line[1]
+		}
+		value, ok := strings.CutPrefix(raw, "> ")
+		if !ok && raw != ">" {
+			break
+		}
+		end = line[1]
+		text = append(text, html.UnescapeString(value))
+	}
+	return "", end
 }
 
 // decisionAnswer is the answer on a Resolution line after its label, or "" when the line holds none
@@ -250,13 +293,18 @@ func answeredCount(sections []decisionSection) int {
 	return n
 }
 
+// Keep a pasted answer in a single log or CLI row without joining words.
+func answerLine(answer string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(answer, "\r", " "), "\n", " ")
+}
+
 // joinedAnswers is the answers the questions hold, in file order, on one line: the form a log note
 // or a message quotes. "" when none is answered.
 func joinedAnswers(sections []decisionSection) string {
 	var answers []string
 	for _, s := range sections {
 		if s.Answered {
-			answers = append(answers, s.Answer)
+			answers = append(answers, answerLine(s.Answer))
 		}
 	}
 	return strings.Join(answers, "; ")
@@ -277,6 +325,10 @@ func repeatedAnswer(sections []decisionSection, answer string) (i int, retry, ok
 // answer in the same file.
 func withAnswer(body string, s decisionSection, answer string) string {
 	line := decisionResolutionPrefix + " " + answer
+	if strings.Contains(answer, "\n") {
+		quoted := strings.ReplaceAll(html.EscapeString(answer), "\n", "\n> ")
+		line = decisionResolutionPrefix + " " + answerBlockStart + "\n> " + quoted + "\n" + answerBlockEnd
+	}
 	if s.resolution[0] >= 0 {
 		out := body[:s.resolution[0]] + line + body[s.resolution[1]:]
 		if !strings.HasSuffix(out, "\n") {
@@ -295,11 +347,20 @@ func withAnswer(body string, s decisionSection, answer string) string {
 	return body[:s.start] + added + body[s.end:]
 }
 
+// revision includes a previous answer, so a concurrent reply is not silently
+// overwritten while the person is typing. The registry binds its source separately.
+func (s decisionSection) revision() string {
+	if !s.Answered {
+		return s.digest
+	}
+	return s.digest + ":" + textDigest(s.Answer)
+}
+
 // errDecisionChanged refuses an answer whose question is no longer the one the person answered.
 var errDecisionChanged = errors.New("the question changed before the answer was saved")
 
 // recordAnswer writes a person's answer to question i (0-based) of the decision.md at decPath, through
-// the task folder's handle. asked is that question as the person saw it: when question i asks
+// the task folder's handle. asked is the digest of the question as the person saw it: when question i asks
 // something else now, or is gone, nothing is written (errDecisionChanged), since another writer may
 // have changed the file since it was read. A question that already holds answer is left as it is. A
 // missing decision.md is created holding the answer alone.
@@ -320,7 +381,7 @@ func recordAnswer(root, id, decPath string, i int, asked, answer string, origin 
 		return err
 	}
 	sections := parseDecisions(string(body))
-	if i < 0 || i >= len(sections) || sections[i].Question != asked {
+	if i < 0 || i >= len(sections) || sections[i].revision() != asked {
 		return fmt.Errorf("%w: %s no longer asks question %d as it did", errDecisionChanged, ui.SafeInline(displayPath(decPath)), i+1)
 	}
 	written := string(body)
@@ -330,7 +391,7 @@ func recordAnswer(root, id, decPath string, i int, asked, answer string, origin 
 	// The record names the question and the answer as the file will read once written: an answer
 	// with an HTML comment in it reads back without the comment, and must still match its record.
 	if after := parseDecisions(written); i < len(after) && after[i].Answered {
-		noted := []answeredQuestion{{section: decisionSectionDigest(written, after[i]), answer: after[i].Answer}}
+		noted := []answeredQuestion{{section: after[i].digest, answer: after[i].Answer}}
 		if err := noteDecisionAnswers(root, id, noted, origin, decisionPathBlocked(decPath), time.Now()); err != nil {
 			return err
 		}

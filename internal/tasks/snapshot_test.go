@@ -514,7 +514,7 @@ func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"decisions":[{"question":"Which store?","why":"Two fit.","options":["A. A","B. B"],"recommendation":"A","recommended":"A","answered":false,"answer":""}]`
+	want := `"decisions":[{"question":"Which store?","why":"Two fit.","options":["A. A","B. B"],"recommendation":"A","recommended":"A","answered":false,"answer":"","question_key":"` + textDigest(readFile(t, filepath.Join(parked.Item.Dir, "decision.md"))) + `"}]`
 	if !strings.Contains(string(data), want) || strings.Contains(string(data), `"decision":`) {
 		t.Errorf("task JSON = %s, want %s and no \"decision\" key", data, want)
 	}
@@ -525,8 +525,8 @@ func TestProjectSnapshotReportsTaskFieldsDecisionAndBacklog(t *testing.T) {
 	if err := recordAnswerTo(filepath.Join(parked.Item.Dir, "decision.md"), 1, "eu\x1b[2J"); err != nil {
 		t.Fatal(err)
 	}
-	got := taskDecisions(parked.Item)
-	if len(got) != 2 || got[0].Answered || !got[1].Answered || got[1].Answer != "eu[2J" || !slices.Equal(got[1].Options, []string{"A. eu: near"}) || got[1].Recommended != "A" {
+	got := taskDecisions(root, parked.Item)
+	if len(got) != 2 || got[0].Answered || !got[1].Answered || got[1].AnswerSource != AnswerFromHost || got[1].Answer != "eu[2J" || !slices.Equal(got[1].Options, []string{"A. eu: near"}) || got[1].Recommended != "A" {
 		t.Errorf("two questions read as %+v", got)
 	}
 	plain := byID["plain"]

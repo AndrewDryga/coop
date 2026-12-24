@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -289,7 +290,7 @@ func TestAnswerWithACommentInItStillMatchesItsRecord(t *testing.T) {
 	root := t.TempDir()
 	dec := blockedWithResolution(t, root, openResolution)
 	const given = "Use the short one <!-- per the brand review --> everywhere."
-	if err := recordAnswerLocked(root, "brand", dec, 0, "Which brand should we use?", given, hostAnswer); err != nil {
+	if err := recordAnswerLocked(root, "brand", dec, 0, askedNow(dec, 0), given, hostAnswer); err != nil {
 		t.Fatal(err)
 	}
 	decisions := sourcesOf(t, root)
@@ -328,5 +329,66 @@ func TestUnreadableAnswerRecordReadsAsNoRecord(t *testing.T) {
 				t.Fatalf("decisions = %+v, want the confirmed answer", decisions)
 			}
 		})
+	}
+}
+
+func TestAnswerRequiresTheContextThatWasShown(t *testing.T) {
+	root := t.TempDir()
+	path := blockedWithResolution(t, root, openResolution)
+	shown := askedNow(path, 0)
+	changed := strings.Replace(readFile(t, path), "The short one.", "The long one.", 1)
+	writeTaskFile(t, path, changed)
+	if err := recordAnswerLocked(root, "brand", path, 0, shown, "A", hostAnswer); !errors.Is(err, errDecisionChanged) {
+		t.Fatalf("changed recommendation with the same heading: %v", err)
+	}
+	if readFile(t, path) != changed || sourcesOf(t, root)[0].Answered {
+		t.Fatal("recorded an answer to a different choice")
+	}
+}
+
+func TestMultilineAnswerCanBeProjectedRetriedAndReplaced(t *testing.T) {
+	root := t.TempDir()
+	path := blockedWithResolution(t, root, openResolution)
+	original := readFile(t, path)
+	const input = "Use the short one.\r\n\r\n# Decision: example\r\n> <!-- plain text --> & more"
+	if code, err := tasksFolderUnblock("", root, []string{"brand", input}); code != 0 || err != nil {
+		t.Fatalf("unblock = %d, %v", code, err)
+	}
+	want := strings.ReplaceAll(input, "\r\n", "\n")
+	question := sourcesOf(t, root)[0]
+	if question.Source != AnswerFromHost || question.Answer != want {
+		t.Fatalf("saved = %+v", question)
+	}
+	saved := readFile(t, filepath.Join(root, StateTodo, "brand", "decision.md"))
+	projected := string(withAnswerOf([]byte(original), []byte(saved)))
+	if projected != saved || withFirstAnswer(saved, want) != saved {
+		t.Fatalf("projection or retry changed answer: %q", projected)
+	}
+	if joined := joinedAnswers(parseDecisions(saved)); strings.ContainsAny(joined, "\r\n") || !strings.Contains(joined, "example >") {
+		t.Fatalf("multiline log row: %q", joined)
+	}
+	truncated, _, ok := strings.Cut(saved, answerBlockEnd)
+	if !ok || firstAnswer(truncated) != "" || strings.Contains(withFirstAnswer(truncated, "B"), "example") {
+		t.Fatal("an incomplete answer counted or survived replacement")
+	}
+}
+
+func TestDesktopAnswerRejectsAnEarlierQuestion(t *testing.T) {
+	root := t.TempDir()
+	path := blockedWithResolution(t, root, openResolution)
+	key := func() string {
+		return taskDecisions(root, mustTask(t, root, "brand"))[0].QuestionKey
+	}
+	answer := func(k string) (int, error) {
+		return tasksFolderUnblock("", root, []string{"brand", "A", "--question", "1", "--if-question=" + k})
+	}
+	shown := key()
+	body := strings.Replace(readFile(t, path), "The short one.", "The long one.", 1)
+	writeTaskFile(t, path, body)
+	if code, err := answer(shown); code == 0 || !errors.Is(err, errDecisionChanged) || body != readFile(t, path) {
+		t.Fatalf("stale choice = %d, %v", code, err)
+	}
+	if code, err := answer(key()); code != 0 || err != nil || sourcesOf(t, root)[0].Source != AnswerFromHost {
+		t.Fatalf("fresh choice = %d, %v", code, err)
 	}
 }

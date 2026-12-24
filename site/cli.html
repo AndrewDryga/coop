@@ -908,7 +908,8 @@ ANSWER A QUESTION
   coop tasks unblock choose-storage &#34;Use object storage.&#34;</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-unblock-record-a-decision-and-return-a-task-to-todo"><h2>coop tasks unblock: record a decision and return a task to todo</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks unblock: record a decision and return a task to todo code example" tabindex="0"><code>Usage: coop tasks unblock &lt;id&gt; [&#34;&lt;answer&gt;&#34;] [--tasks &lt;path&gt;]... [&lt;options&gt;]
 
 OPTIONS
-  --question &lt;n&gt;  answer question n of decision.md, counting from 1
+  --question &lt;n&gt;       answer question n of decision.md, counting from 1
+  --if-question=&lt;key&gt;  answer only if question_key from status still matches
 
   Provide your answer here, or fill in Resolution in decision.md first.
   With no answer, it records the answers decision.md holds as yours and

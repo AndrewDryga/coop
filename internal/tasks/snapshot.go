@@ -111,13 +111,15 @@ type ClosingCommit struct {
 // with when an option carries that letter, and "" otherwise, as in a decision somebody wrote by hand
 // without letters: a reader offers that option as the recommended answer without reading the prose.
 type TaskDecision struct {
-	Question       string   `json:"question"`
-	Why            string   `json:"why"`
-	Options        []string `json:"options"`
-	Recommendation string   `json:"recommendation"`
-	Recommended    string   `json:"recommended"`
-	Answered       bool     `json:"answered"`
-	Answer         string   `json:"answer"`
+	Question       string       `json:"question"`
+	Why            string       `json:"why"`
+	Options        []string     `json:"options"`
+	Recommendation string       `json:"recommendation"`
+	Recommended    string       `json:"recommended"`
+	Answered       bool         `json:"answered"`
+	Answer         string       `json:"answer"`
+	AnswerSource   AnswerSource `json:"answer_source,omitempty"`
+	QuestionKey    string       `json:"question_key,omitempty"`
 }
 
 // ProjectBacklogItem is one idea in a queue's backlog drawer.
@@ -170,22 +172,38 @@ func taskSubtasks(item Item) []TaskSubtask {
 // taskDecisions reads a blocked task's decision.md (parseDecisions): each question with why the task
 // is blocked, its options, the recommendation and the answer. The texts are agent-authored, so they
 // are sanitized like a title. nil when the task is not blocked or has no readable decision.
-func taskDecisions(item Item) []TaskDecision {
+func taskDecisions(root string, item Item) []TaskDecision {
 	if item.State != StateBlocked || !item.HasDecision {
 		return nil
 	}
-	decisions, err := TaskDecisions(item.Dir)
+	sourced, _, err := SourcedTaskDecisions(root, item.ID, item.Dir)
 	if err != nil {
-		return nil
+		// A registry error must not hide open questions or attribute an answer.
+		plain, readErr := readDecisionSections(filepath.Join(item.Dir, "decision.md"))
+		if readErr != nil {
+			return nil
+		}
+		for _, d := range plain {
+			d.QuestionKey = d.snapshotKey
+			sourced = append(sourced, SourcedDecision{TaskDecision: d.TaskDecision})
+		}
 	}
-	for i, d := range decisions {
-		d.Question, d.Why, d.Recommendation, d.Answer = sanitizeCell(d.Question), sanitizeCell(d.Why), sanitizeCell(d.Recommendation), sanitizeCell(d.Answer)
+	var decisions []TaskDecision
+	for _, entry := range sourced {
+		d := entry.TaskDecision
+		d.AnswerSource = entry.Source
+		d.Question, d.Why, d.Recommendation = sanitizeCell(d.Question), sanitizeCell(d.Why), sanitizeCell(d.Recommendation)
+		lines := strings.Split(d.Answer, "\n")
+		for i := range lines {
+			lines[i] = sanitizeCell(lines[i])
+		}
+		d.Answer = strings.Join(lines, "\n")
 		options := make([]string, len(d.Options))
 		for j, option := range d.Options {
 			options[j] = sanitizeCell(option)
 		}
 		d.Options = options
-		decisions[i] = d
+		decisions = append(decisions, d)
 	}
 	return decisions
 }
@@ -462,7 +480,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
 				Screenshots: taskScreenshotsOf(item),
 				Priority:    taskPriority(item), Rank: item.Rank, Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
-				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item),
+				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(root, item),
 			}
 			view.StatePeriods, view.BlockedPeriods = histories[i].states, histories[i].blocks
 			key := snapshotTaskKey("", "", root, item.ID)
