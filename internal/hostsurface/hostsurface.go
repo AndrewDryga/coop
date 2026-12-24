@@ -87,6 +87,11 @@ func classify(status, relPath string, includeCI bool) surface {
 		return surface{"Runs on Git commits through pre-commit.", whenGitHook, true}
 	case hasSegment(p, ".githooks") || hasSegment(p, ".husky") || hasSegment(p, ".git-hooks") || hasSegment(p, "githooks"):
 		return surface{hookReason, whenGitHook, true}
+	case dir == ".github/hooks" && strings.HasSuffix(base, ".json"),
+		p == ".github/copilot/settings.json", p == ".github/copilot/settings.local.json":
+		return surface{"Can run hooks in a Copilot session.", "Copilot hooks", true}
+	case antigravityStartup(p):
+		return surface{"Antigravity can load hooks, plugins or MCP servers from this agent configuration.", "Antigravity", true}
 	case base == "makefile" || base == "gnumakefile":
 		return surface{"Runs when you use make.", "make", false}
 	case base == "justfile":
@@ -204,6 +209,29 @@ func (c Configured) list(changes []gitdiff.Change, classify func(gitdiff.Change)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// Antigravity discovers these names at each project level. In particular,
+// .agent also contains ordinary co:op tasks, documentation and state.
+func antigravityStartup(p string) bool {
+	for {
+		part, rest, ok := strings.Cut(p, "/")
+		if !ok {
+			return false
+		}
+		switch part {
+		case ".agents", ".agent", "_agents", "_agent":
+			if rest == "hooks.json" || rest == "mcp_config.json" {
+				return true
+			}
+			if plugin, ok := strings.CutPrefix(rest, "plugins/"); ok {
+				if name, file, ok := strings.Cut(plugin, "/"); ok && name != "" && file != "" {
+					return true
+				}
+			}
+		}
+		p = rest
+	}
 }
 
 func hasSegment(p, seg string) bool {

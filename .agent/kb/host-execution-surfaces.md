@@ -25,6 +25,16 @@ Two tiers, decided by the `automatic` result of `Classify`:
   review brief's "runs on your machine" section, never a blocker, because every repo edits its
   Makefile constantly.
 
+The [Copilot hook locations](https://code.visualstudio.com/docs/agent-customization/hooks)
+include JSON directly in `.github/hooks` and the two settings files in `.github/copilot`
+at the root. [Antigravity discovery](https://antigravity.google/docs/customization-discovery/)
+recognizes `.agents`, `.agent`, `_agents` and `_agent` at each project level.
+Its [workspace trust rules](https://antigravity.google/docs/workspace-trust/) cover hooks,
+MCP configuration and bundled plugins. Match direct configuration names and files
+inside plugin folders before checking for manual build files. Ordinary task and
+KB files remain outside these rules. These checks govern review and publication.
+A shared checkout needs separate filesystem enforcement.
+
 Each finding's `Reason` is ONE sentence naming when the file runs — "Runs during Git operations.",
 "Runs when you use make." — because it is printed under the path in `coop secrets find` and in the
 fork review brief, where a clause like "runs on your machine on `git commit`" read as a fragment of
@@ -112,6 +122,8 @@ The consumers:
   candidate for controller-authorized publication.
 
 ## Changelog
+
+- 2026-12-23 — Include repository Copilot hooks and Antigravity startup files in fork and controller checks.
 
 - 2026-12-23 — include Cursor setup, dev container initialization and OpenCode plugins in
   `Runs`. These notices leave merge permissions and checkout behavior unchanged.

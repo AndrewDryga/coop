@@ -1155,6 +1155,8 @@ func TestIsolatedPublicationRetainsAllImmutableRiskPolicy(t *testing.T) {
 		{"large-file", "oversized.bin", strings.Repeat("x", (5<<20)+1)},
 		{"coopignore", "sub/.coopignore", "!secret.txt\n"},
 		{"queued-task", ".agent/tasks/00_todo/planted/task.md", "# Planted\n"},
+		{"copilot", ".github/copilot/settings.local.json", "{}"},
+		{"antigravity", "app/.agent/plugins/check/Makefile", "# fixture"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, ws, _, c := isolatedTestFork(t)

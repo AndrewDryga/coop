@@ -66,6 +66,8 @@ func TestWorkflowPublicationStillScansCredentialsAndLocalExecution(t *testing.T)
 		{"credential", ".github/workflows/ci.yml", "# ghp_" + strings.Repeat("Q7r9", 10), "possible secret in .github/workflows/ci.yml"},
 		{"large-credential", ".github/workflows/ci.yml", string(reviewBinaryPayload(5<<20)) + "ghp_" + strings.Repeat("Q7r9", 10), "possible secret in .github/workflows/ci.yml"},
 		{"host-hook", ".envrc", "echo host", "direnv"},
+		{"copilot-hook", ".github/hooks/build.json", "{}", "Copilot"},
+		{"antigravity-mcp", "web/_agent/mcp_config.json", "{}", "Antigravity"},
 		{"nested-host-hook", ".github/workflows/.envrc", "echo host", "direnv"},
 		{"hidden-policy", ".coopignore", "private/", "edits a .coopignore"},
 		{"lifecycle", ".github/workflows/package.json", `{"scripts":{"postinstall":"node install.js"}}`, "adds a postinstall script"},

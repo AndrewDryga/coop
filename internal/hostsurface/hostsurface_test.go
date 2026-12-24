@@ -542,3 +542,36 @@ PATH = "bin"
 		t.Error("a rules file was read for commands")
 	}
 }
+
+func TestAgentStartupFilesInTrustedFolders(t *testing.T) {
+	names := []string{".github/hooks/build.json", ".GitHub/Hooks/Work.JSON",
+		".github/copilot/settings.json", ".github/copilot/settings.local.json"}
+	for _, dir := range []string{".agents", ".agent", "_agents", "_agent", "web/.Ag\u200bENt", "app\\_agents"} {
+		for _, file := range []string{"hooks.json", "mcp_config.json", "plugins/local/Makefile", "plugins/fmt/hooks/config.json"} {
+			names = append(names, dir+"/"+file)
+		}
+	}
+	for _, file := range names {
+		reason, automatic := Classify("R100", file)
+		if reason == "" || !automatic || PublicationBlocker("A", file) != reason {
+			t.Errorf("missing startup check for %q: %q %v", file, reason, automatic)
+		}
+		got := (Configured{}).Runs([]gitdiff.Change{{Status: "M", Path: file}}, nil)
+		if len(got) != 1 || got[0].Reason != reason || got[0].Path != file {
+			t.Errorf("review for %q = %+v", file, got)
+		}
+		if deleted, blocked := Classify("D", file); deleted != "" || blocked || PublicationBlocker("D", file) != "" {
+			t.Errorf("deletion blocked for %q", file)
+		}
+	}
+	for _, file := range []string{
+		".github/hooks/notes.md", ".github/hooks/fixtures/build.json", "docs/.github/hooks/test.json",
+		".github/copilot/settings.json.bak", ".github/workflows/readme.md.bak",
+		".agent/tasks/00_todo/test/hooks.json", ".agent/kb/mcp_config.json", ".agent/plugins/index.md",
+		"_agents/notes/hooks.json", "web/_agent/plugins.md", "other_agent/hooks.json",
+	} {
+		if reason := PublicationBlocker("M", file); reason != "" {
+			t.Errorf("unexpected startup check for %q: %s", file, reason)
+		}
+	}
+}
