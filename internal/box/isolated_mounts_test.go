@@ -81,7 +81,7 @@ func TestIsolatedServiceBindsRejectControlSourcesBeforeCompose(t *testing.T) {
 			if err := validateComposeData(data, file, ws, false); err != nil {
 				t.Fatal(err)
 			}
-			ctx := context.WithValue(t.Context(), isolatedServiceParentKey{}, repo)
+			ctx := context.WithValue(t.Context(), isolatedServiceParentKey{}, gateMountScope{parent: repo})
 			_, cleanup, _, err := snapshotComposeArgsForStartPinned(ctx, rt, ws, file, "", data, nil, true)
 			if cleanup != nil {
 				cleanup()

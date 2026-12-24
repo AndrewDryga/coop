@@ -16,8 +16,17 @@ import (
 
 func testGateCheckout(t *testing.T, cfg *config.Config, host string) *GateCheckout {
 	t.Helper()
+	return testProjectGate(t, cfg, host, false)
+}
+
+func testProjectGate(t *testing.T, cfg *config.Config, host string, preview bool) *GateCheckout {
+	t.Helper()
 	base := forkspace.GitOut(host, "rev-parse", "HEAD")
-	g, err := NewGateCheckout(cfg, host, t.TempDir(), t.TempDir(), func(dir string) error {
+	create := NewGateCheckout
+	if preview {
+		create = NewReviewGateCheckout
+	}
+	g, err := create(cfg, host, t.TempDir(), t.TempDir(), func(dir string) error {
 		if err := forkspace.GitClonePinnedContext(t.Context(), host, dir, base); err != nil {
 			return err
 		}
@@ -184,5 +193,70 @@ func TestGateCheckoutRetainsUnconfirmedConsumers(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(g.Dir(), ".git")); err != nil {
 		t.Fatal("lost retained checkout", err)
+	}
+}
+
+func TestGateCheckoutPreviewRole(t *testing.T) {
+	pinHome(t)
+	host, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	g := testProjectGate(t, cfg, host, true)
+	s := RunSpec{Repo: g.Dir(), PolicyRepo: host, Review: true, Batch: true, ActivityRepo: host, ActivityKind: forkspace.ExecutionReview, gateCheckout: g}
+	if !g.accepts(s) {
+		t.Fatal("valid preview refused")
+	}
+	cfg.ExtraRunArgs = []string{"--hostname", "build"}
+	if err := admitIsolatedOptions(cfg, s); err != nil {
+		t.Fatalf("ordinary check rejected hostname: %v", err)
+	}
+	cache := t.TempDir()
+	first := filepath.Join(cache, "first")
+	if err := os.WriteFile(first, []byte("cache"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(first, filepath.Join(cache, "second")); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAuthorityMounts(t.Context(), s, []string{"-v", cache + ":/cache"}, "", nil, authorityMountAllowlist{}); err != nil {
+		t.Fatalf("ordinary cache refused: %v", err)
+	}
+	parent, err := filepath.EvalSymlinks(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), isolatedServiceParentKey{}, s.gateMounts())
+	service := []byte("services:\n  app:\n    volumes:\n      - " + parent + ":/source\n")
+	if err := validateIsolatedServiceVolumes(ctx, runtime.Runtime{}, s.Repo, "", "", service); err == nil {
+		t.Fatal("service mounted preview parent")
+	}
+	apple := runtime.Runtime{Name: "container"}
+	mixed := []byte("services:\n  app:\n    volumes:\n      - cache:/data\n      - " + parent + ":/source\nvolumes:\n  cache: {}\n")
+	if err := validateIsolatedServiceVolumes(ctx, apple, s.Repo, "", "", mixed); err == nil {
+		t.Fatal("named Apple volume hid the parent bind")
+	}
+	named := []byte("services:\n  app:\n    volumes:\n      - cache:/data\nvolumes:\n  cache: {}\n")
+	if err := validateIsolatedServiceVolumes(ctx, apple, s.Repo, "", "", named); err != nil {
+		t.Fatalf("Apple volume forced a Docker inspection: %v", err)
+	}
+	for _, change := range []func(*RunSpec){
+		func(s *RunSpec) { s.Review = false },
+		func(s *RunSpec) { s.Batch = false },
+		func(s *RunSpec) { s.ActivityKind = forkspace.ExecutionGate },
+		func(s *RunSpec) { s.ActivityRepo = g.Dir() },
+		func(s *RunSpec) { s.IsolatedParent = host },
+		func(s *RunSpec) { s.IsolatedTree = "other" },
+		func(s *RunSpec) { s.IsolatedFork.Name = "other" },
+		func(s *RunSpec) { s.PolicyRepo = g.Dir() },
+		func(s *RunSpec) { s.Repo = host },
+	} {
+		other := s
+		change(&other)
+		if g.accepts(other) {
+			t.Fatal("accepted changed review role")
+		}
+		if _, err := isolatedMountParents(other); err == nil {
+			t.Fatal("mount check accepted changed review role")
+		}
 	}
 }

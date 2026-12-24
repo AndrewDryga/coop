@@ -558,7 +558,7 @@ These flags change how you review:
 | `--stat` | Prints the summary and skips the diff. |
 | `--tool` | Opens each changed file in your GUI difftool. |
 | `--open` | Opens the fork in your editor. For an isolated fork, the editor gets a private copy of the committed files. |
-| `--gate` | Rebases a temporary copy of the fork onto your branch, then runs your `gate:` checks in a box on that copy. The checks may write Git-ignored build output. The review fails if they change HEAD, change a tracked file or add a file that Git doesn't ignore. |
+| `--gate` | Rebases a temporary copy of the fork onto your branch. Your `gate:` checks run in a box on a separate copy. They can write ignored build output and change local Git settings. The review fails if they leave a Git operation unfinished, change the branch, HEAD, index or tracked files, or add a file the project doesn’t ignore. |
 | `--json` | Prints the review as JSON for a program: commits, files, findings, the checks and the diff. See [JSON output](configuration.md#json-output). |
 
 ```bash
@@ -569,7 +569,8 @@ coop fork review api --open         # the fork in your editor
 
 `--gate` exits 0 when the checks pass, or after a clean rebase when no `gate:` command is set, and
 exits 1 when the checks fail or the rebase conflicts. Your repo's and the fork's refs, branches and
-files stay unchanged, and co:op always removes the temporary copy. You can combine `--gate` with
+files stay unchanged. Your review tool sees the original preview, including when the checks
+fail. co:op removes the copies once their users have stopped. You can combine `--gate` with
 `--stat` or `--tool`, but not with `--open`, because an editor can return before you close its
 window.
 

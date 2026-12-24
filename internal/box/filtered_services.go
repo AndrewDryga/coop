@@ -367,22 +367,22 @@ const (
 )
 
 type preparedFilteredServices struct {
-	runtime        runtime.Runtime
-	repo           string
-	file           string
-	data           []byte
-	owner          string
-	isolatedParent string
-	readOnly       bool
-	override       string
-	roots          []string
-	selected       []string
-	names          []string
-	sections       *launchSections
-	addresses      map[string]netip.Addr
-	cleanup        func()
-	allowCases     bool
-	joined         bool // an earlier box of this session started them, and this one must not touch them
+	runtime    runtime.Runtime
+	repo       string
+	file       string
+	data       []byte
+	owner      string
+	mountScope gateMountScope
+	readOnly   bool
+	override   string
+	roots      []string
+	selected   []string
+	names      []string
+	sections   *launchSections
+	addresses  map[string]netip.Addr
+	cleanup    func()
+	allowCases bool
+	joined     bool // an earlier box of this session started them, and this one must not touch them
 }
 
 func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDocker, network, project string) error {
@@ -413,7 +413,7 @@ func (s *preparedFilteredServices) start(ctx context.Context) error {
 }
 
 func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error) {
-	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, s.isolatedParent)
+	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, s.mountScope)
 	ctx = context.WithValue(ctx, deferServiceShadowsKey{}, s.runtime.IsDocker() && filesystemProfileCandidate(s.repo))
 	ctx = withShadowPlans(ctx)
 	if err := refuseRunningServiceWriters(ctx, s.runtime, s.repo); err != nil {
@@ -477,7 +477,7 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 // it, then binds the exact addresses the gateway and Compose will use.
 func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runtime.Runtime, spec RunSpec, composeFile string,
 	approval *networkstate.Approval, grants []egress.Grant, sections *launchSections, exposedRoots []string) (string, []networkgateway.ServiceBinding, []networkgateway.ServiceProxyClient, *preparedFilteredServices, error) {
-	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, spec.IsolatedParent)
+	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, spec.gateMounts())
 	ctx = withShadowPlans(ctx)
 	if sections != nil {
 		sections.servicesPreparing()
@@ -673,9 +673,9 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	}
 	keepSnapshot = true
 	prepared := &preparedFilteredServices{runtime: rt, repo: spec.Repo, file: composeFile, data: data, owner: owner,
-		isolatedParent: spec.IsolatedParent,
-		allowCases:     spec.allowCaseExposed,
-		readOnly:       spec.RepoReadOnly, override: finalPath, roots: slices.Clone(exposedRoots), selected: selected, names: selected, sections: sections, addresses: addresses,
+		mountScope: spec.gateMounts(),
+		allowCases: spec.allowCaseExposed,
+		readOnly:   spec.RepoReadOnly, override: finalPath, roots: slices.Clone(exposedRoots), selected: selected, names: selected, sections: sections, addresses: addresses,
 		cleanup: func() { cleanupFinal(); cleanupSnapshot() }}
 	return network, bindings, clients, prepared, nil
 }

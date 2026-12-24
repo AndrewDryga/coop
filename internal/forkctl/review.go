@@ -416,33 +416,22 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			if plan.image == "" {
 				outcome = forkReviewGateNone
 			} else {
-				// The disposable copy may get ignored build output; the identity and cleanliness check
-				// below catches anything else the checks change.
-				run, gateErr := c.runChecks(repo, candidate.dir, plan, true, "", subject)
+				run, mutated, files, gateErr := c.checkReviewCopy(repo, ws, plan, subject, candidateHead, candidateTree)
 				if gateErr != nil {
+					if len(run.results) > 0 && candidate.checkSources(repo, ws) == nil {
+						run.green = false
+						gateErr = errors.Join(gateErr, recordChecks(repo, true, candidate.base, subject, run))
+					}
 					return -1, fmt.Errorf("run review gate: %w", gateErr)
 				}
 				results = run.results
-				if run.green {
+				switch {
+				case !run.green:
+					outcome = forkReviewGateRed
+				case mutated:
+					outcome, changed = forkReviewGateChanged, files
+				default:
 					outcome = forkReviewGateGreen
-				} else {
-					outcome = forkReviewGateRed
-				}
-			}
-			if !sessionsvc.ReviewCandidateUnchanged(candidate.dir, candidate.name, candidateHead, candidateTree) {
-				// A red gate is red whatever else it wrote. Checks that passed and still changed the copy
-				// did not check the fork's commits, and which files they changed is the one clue to why.
-				if outcome == forkReviewGateGreen {
-					outcome = forkReviewGateChanged
-					changed = reviewGateChanges(candidate.dir)
-				} else {
-					outcome = forkReviewGateRed
-				}
-				if err := forkspace.GitRun(candidate.dir, "reset", "--hard", candidateHead); err != nil {
-					return -1, fmt.Errorf("restore review scratch after gate mutation: %w", err)
-				}
-				if err := forkspace.GitRun(candidate.dir, "clean", "-fd"); err != nil {
-					return -1, fmt.Errorf("clean review scratch after gate mutation: %w", err)
 				}
 			}
 		}
@@ -553,11 +542,46 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	}
 }
 
+// checkReviewCopy never hands the directory used by host review tools to a
+// project command. Even ignored output and local Git changes die with the
+// check copy. Keep the preview’s parent tags, remote refs and identity.
+func (c *Control) checkReviewCopy(repo, ws string, plan gatePlan, subject checkSubject, head, tree string) (run checkRun, mutated bool, files []string, err error) {
+	preview := subject.preview
+	ctx := context.Background()
+	gate, err := box.NewReviewGateCheckout(c.cfg, repo, ws, preview.dir, func(dir string) error {
+		return forkspace.CopyReviewCheckout(ctx, preview.dir, dir, head, preview.name)
+	})
+	if err != nil {
+		return run, false, nil, err
+	}
+	defer func() { err = errors.Join(err, gate.Close()) }()
+	subject.gate = gate
+	dir := gate.Dir()
+	run, err = c.runChecks(repo, dir, plan, true, "", subject)
+	if err != nil {
+		return run, false, nil, err
+	}
+	if err := gate.Validate(); err != nil {
+		return run, false, nil, err
+	}
+	if !run.green {
+		return run, false, nil, nil
+	}
+	// A check can change what Git reports as clean. Inspect the tracked
+	// bytes, index, branch and untracked files in a trusted Git view.
+	inspection := checkoutInspection{remaining: 1024, disposable: true, preview: true}
+	state, err := inspection.capture(dir, false, 0, head)
+	if err != nil || state.Head != head || state.Tree != tree || state.Target != "refs/heads/"+preview.name {
+		return run, true, reviewGateChanges(dir), nil
+	}
+	return run, false, nil, nil
+}
+
 // reviewGateChanges names the files a gate's checks left changed in the review copy: tracked files
 // that differ from the commit, and files they added that no ignore rule hides. It reads before the
-// copy is reset. An unreadable status names nothing, because the review fails for the change itself.
+// copy is discarded. An unreadable status names nothing, because the review fails for the change itself.
 func reviewGateChanges(dir string) []string {
-	out, err := forkspace.GitOutput(dir, "status", "--porcelain", "-z", "--untracked-files=all")
+	out, err := forkspace.GitOutput(dir, "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return nil
 	}

@@ -858,3 +858,198 @@ func TestIsolatedGateChecksDiscardSettingsAndVerifyBeforeRecording(t *testing.T)
 		})
 	}
 }
+
+func TestReviewGatePrivateGitState(t *testing.T) {
+	for _, mutation := range []string{"config", "masked", "interrupted", "ignored"} {
+		t.Run(mutation, func(t *testing.T) {
+			repo, ws := setupReviewGateFork(t, false)
+			if mutation == "ignored" {
+				writeTaskFile(t, filepath.Join(repo, ".gitignore"), "artifact\n")
+				git(t, repo, "add", ".gitignore")
+				git(t, repo, "commit", "-qm", "ignore build output")
+			}
+			parent, fork := reviewSourceSnapshot(repo), reviewSourceSnapshot(ws)
+			var scratch string
+			c := &Control{
+				cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
+				rt:  runtime.Runtime{Name: "true"},
+				checkExit: func(dir string, _ gateCheck, _ io.Writer) (int, error) {
+					scratch = dir
+					switch mutation {
+					case "config":
+						git(t, dir, "config", "--local", "review.only", "gate")
+						git(t, dir, "remote", "add", "extra", "/tmp/example")
+					case "masked":
+						git(t, dir, "update-index", "--assume-unchanged", "fork.txt")
+						writeTaskFile(t, filepath.Join(dir, "fork.txt"), "untested\n")
+					case "interrupted":
+						writeTaskFile(t, filepath.Join(dir, ".git", "MERGE_HEAD"), forkspace.GitOut(dir, "rev-parse", "HEAD")+"\n")
+					case "ignored":
+						writeTaskFile(t, filepath.Join(dir, "artifact"), "scratch\n")
+					}
+					return 0, nil
+				},
+			}
+			out, code, err := reviewCommandOutput(t, c, "perf", "--gate", "--stat")
+			want := 0
+			if mutation == "masked" || mutation == "interrupted" {
+				want = 1
+			}
+			if err != nil || code != want || scratch == "" {
+				t.Fatalf("review got (%d, %v), want %d\n%s", code, err, want, out)
+			}
+			if _, err := os.Stat(scratch); !os.IsNotExist(err) {
+				t.Fatal("check directory left behind", err)
+			}
+			if parent != reviewSourceSnapshot(repo) || fork != reviewSourceSnapshot(ws) {
+				t.Fatal("a review changed its source")
+			}
+		})
+	}
+}
+
+func TestReviewGateNativeModules(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	module := initRepo(t)
+	writeTaskFile(t, filepath.Join(module, "code"), "module\n")
+	git(t, module, "add", "code")
+	git(t, module, "commit", "-qm", "module")
+	git(t, ws, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "file://"+module, "deps/child")
+	git(t, ws, "commit", "-qm", "use module")
+	for _, mode := range []string{"empty", "clean", "dirty", "untracked", "redirect", "unfinished"} {
+		t.Run(mode, func(t *testing.T) {
+			c := &Control{
+				cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
+				rt:  runtime.Runtime{Name: "true"},
+				checkExit: func(dir string, _ gateCheck, _ io.Writer) (int, error) {
+					if mode == "empty" {
+						return 0, nil
+					}
+					git(t, dir, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", "deps/child")
+					child := filepath.Join(dir, "deps/child")
+					switch mode {
+					case "dirty":
+						writeTaskFile(t, filepath.Join(child, "code"), "other\n")
+					case "untracked":
+						writeTaskFile(t, filepath.Join(child, "extra"), "other\n")
+					case "redirect":
+						writeTaskFile(t, filepath.Join(child, ".git"), "gitdir: "+filepath.Join(module, ".git")+"\n")
+					case "unfinished":
+						writeTaskFile(t, filepath.Join(dir, ".git/modules/deps/child/MERGE_HEAD"), "unfinished\n")
+					}
+					return 0, nil
+				},
+			}
+			out, code, err := reviewCommandOutput(t, c, "perf", "--gate", "--stat")
+			want := 1
+			if mode == "empty" || mode == "clean" {
+				want = 0
+			}
+			if err != nil || code != want {
+				t.Fatalf("%s got (%d,%v), want %d\n%s", mode, code, err, want, out)
+			}
+		})
+	}
+}
+
+func TestReviewGateCheckoutConversion(t *testing.T) {
+	repo, _ := setupReviewGateFork(t, false)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	git(t, repo, "config", "--file", os.Getenv("GIT_CONFIG_GLOBAL"), "core.autocrlf", "true")
+	c := &Control{
+		cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
+		rt:  runtime.Runtime{Name: "true"},
+		checkExit: func(dir string, _ gateCheck, _ io.Writer) (int, error) {
+			data, err := os.ReadFile(filepath.Join(dir, "fork.txt"))
+			if err != nil || string(data) != "fork\r\n" {
+				t.Fatalf("ordinary checkout bytes %q: %v", data, err)
+			}
+			return 0, nil
+		},
+	}
+	out, code, err := reviewCommandOutput(t, c, "perf", "--gate", "--stat")
+	if err != nil || code != 0 {
+		t.Fatalf("got (%d,%v)\n%s", code, err, out)
+	}
+}
+
+func TestReviewCopyOwnedObjects(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	cfg := &config.Config{RepoOverride: repo}
+	preview, err := prepareForkReviewCandidate(cfg, repo, ws, "perf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer preview.cleanup()
+	head := forkspace.GitOut(preview.dir, "rev-parse", "HEAD")
+	for _, packed := range []bool{false, true} {
+		if packed {
+			git(t, preview.dir, "repack", "-ad")
+		}
+		dst := t.TempDir()
+		if err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, dst, head, "perf"); err != nil {
+			t.Fatal(err)
+		}
+		objects := filepath.Join(preview.dir, ".git", "objects")
+		seen := 0
+		err := filepath.WalkDir(objects, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(preview.dir, path)
+			if err != nil {
+				return err
+			}
+			source, err := d.Info()
+			if err != nil {
+				return err
+			}
+			dest, err := os.Stat(filepath.Join(dst, rel))
+			if err != nil {
+				return err
+			}
+			if os.SameFile(source, dest) {
+				t.Fatalf("review lent %s to writable gate", rel)
+			}
+			seen++
+			return nil
+		})
+		if err != nil || seen == 0 {
+			t.Fatal(seen, err)
+		}
+		git(t, dst, "config", "--local", "review.only", "private")
+		writeTaskFile(t, filepath.Join(dst, "fork.txt"), "private\n")
+		if value := forkspace.GitOut(preview.dir, "status", "--porcelain"); value != "" {
+			t.Fatal(value)
+		}
+	}
+	if err := forkspace.CopyReviewCheckout(t.Context(), preview.dir, t.TempDir(), preview.base, "perf"); err == nil {
+		t.Fatal("wrong head accepted")
+	}
+}
+
+func TestReviewGateNativePaths(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	for _, name := range []string{"alpha:beta", `a\b`} {
+		if safeCheckoutPath(name, false) || !safeCheckoutPath(name, true) {
+			t.Fatal(name)
+		}
+		writeTaskFile(t, filepath.Join(ws, name), "native path\n")
+	}
+	for _, name := range []string{"../escape", "./x", "a/.git/config", "/etc/foo"} {
+		if safeCheckoutPath(name, true) {
+			t.Fatal(name)
+		}
+	}
+	git(t, ws, "add", "-A")
+	git(t, ws, "commit", "-qm", "native fixture names")
+	c := &Control{
+		cfg:    &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
+		rt:     runtime.Runtime{Name: "true"},
+		gateOK: func(_, _, _ string) bool { return true },
+	}
+	out, code, err := reviewCommandOutput(t, c, "perf", "--gate", "--stat")
+	if err != nil || code != 0 {
+		t.Fatalf("got (%d,%v)\n%s", code, err, out)
+	}
+}

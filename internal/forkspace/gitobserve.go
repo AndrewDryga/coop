@@ -130,6 +130,25 @@ func snapshotCommand(ctx context.Context, repository string, mode observationMod
 	return cmd, cleanup, nil
 }
 
+// CheckReviewOutput checks paths outside the tracked tree without letting
+// a disposable gate's local config or info/exclude hide new source files.
+// Stop at the first result instead of collecting an unbounded listing.
+func CheckReviewOutput(ctx context.Context, repo string) error {
+	cmd, cleanup, err := snapshotCommand(ctx, repo, observeIndex, "ls-files", "--others", "--exclude-per-directory=.gitignore", "-z")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd.Stdout = unexpectedReviewOutput{}
+	return cmd.Run()
+}
+
+type unexpectedReviewOutput struct{}
+
+func (unexpectedReviewOutput) Write([]byte) (int, error) {
+	return 0, errors.New("project checks left untracked output")
+}
+
 // ImportIsolatedObjects is the first publication effect. Only objects cross from
 // retained custody; source refs and operational HEAD recovery do not participate.
 func ImportIsolatedObjects(ctx context.Context, source, repository, commit string) error {

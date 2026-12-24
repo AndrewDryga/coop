@@ -14,12 +14,13 @@ import (
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
-// GateCheckout owns only the throwaway copy on which isolated project
+// GateCheckout owns only the throwaway copy on which project
 // checks run. The source candidate is never mounted as this copy. A path,
 // a fork identity or an isolated launch alone does not establish ownership.
 type GateCheckout struct {
 	mu             sync.Mutex
 	parent, dir    string
+	preview        bool
 	root, git      *os.File
 	stopServices   func() error
 	serviceBinding [3]string
@@ -55,6 +56,42 @@ func NewGateCheckout(cfg *config.Config, parent, fork, candidate string, populat
 		return nil, err
 	}
 	return g, nil
+}
+
+// NewReviewGateCheckout keeps ordinary fork checks on the parent's usual
+// policy and caches, with a different checkout from the host's review tools.
+func NewReviewGateCheckout(cfg *config.Config, parent, fork, candidate string, populate func(string) error) (*GateCheckout, error) {
+	g, err := NewGateCheckout(cfg, parent, fork, candidate, populate)
+	if err != nil {
+		return nil, err
+	}
+	g.preview = true
+	return g, nil
+}
+
+func (g *GateCheckout) accepts(spec RunSpec) bool {
+	if g.parent == "" || spec.Repo != g.dir || spec.PolicyRepo != g.parent || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
+		return false
+	}
+	if g.preview {
+		return spec.Review && spec.Batch && spec.ActivityKind == forkspace.ExecutionReview && spec.ActivityRepo == g.parent &&
+			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
+	}
+	return spec.IsolatedParent == g.parent
+}
+
+// Ordinary review keeps its regular caches. The parent mount exclusion
+// applies to both the check and its services, independently of cache policy.
+type gateMountScope struct {
+	parent  string
+	preview bool
+}
+
+func (spec RunSpec) gateMounts() gateMountScope {
+	if g := spec.gateCheckout; g != nil {
+		return gateMountScope{parent: g.parent, preview: g.preview}
+	}
+	return gateMountScope{parent: spec.IsolatedParent}
 }
 
 func (g *GateCheckout) Dir() string { return g.dir }
@@ -170,8 +207,8 @@ func (g *GateCheckout) Close() error {
 func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if spec.Repo != g.dir || g.parent == "" || spec.IsolatedParent != g.parent || spec.PolicyRepo != g.parent || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
-		return -1, errors.New("disposable checkout does not match the isolated gate")
+	if !g.accepts(spec) {
+		return -1, errors.New("disposable checkout does not match the project check")
 	}
 	if err := g.validateLocked(); err != nil {
 		return -1, err

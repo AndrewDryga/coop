@@ -18,7 +18,7 @@ import (
 
 func admitIsolatedOptions(cfg *config.Config, spec RunSpec) error {
 	parents, err := isolatedMountParents(spec)
-	if err != nil || len(parents) == 0 {
+	if err != nil || len(parents) == 0 || spec.gateMounts().preview {
 		return err
 	}
 	options, err := limitedExtraArgs(cfg.ExtraRunArgs, spec.ExtraArgs, true)

@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go]
+sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go]
 updated: 2026-12-24
 ---
 
@@ -20,6 +20,18 @@ The checks receive the captured base. Save a pass only after the checked tree
 and both sources still match. A changed check tree counts as failure. A stale
 source requires another review and leaves the prior record alone.
 
+Ordinary project checks get a second copy of the host-prepared preview. The observation
+view supplies the pinned refs and safe settings. Only the preview's independent object
+store is copied, with separate inodes even when the filesystem can share data blocks.
+The gate uses the same host checkout conversions. It can edit its Git settings and
+create ignored output between commands. None of that directory goes to the host viewer.
+Retire its services before inspection. Check the index, operation state, working bytes,
+untracked names and child modules against the rebased commit before recording success.
+An empty gitlink is valid here. A populated child must own its store or point back to
+its own private module store. Isolated publication keeps its separate path and child
+requirements. Ordinary runtime flags and caches still apply. Both box and service
+mounts must exclude the parent checkout and its Git directories.
+
 Session review rebuilds an existing intent. It verifies the captured parent and
 source commits and trees plus the creation base ancestry. The preview anchors
 to current commits and cannot replace that verification.
@@ -34,6 +46,8 @@ Keep the anchoring and replay decisions in each owner. Revisit that split if
 both start accepting the same captured intent. See [[fork-lifecycle-state-file]].
 
 ## Changelog
+
+- 2026-12-24 — Separate the ordinary check copy from the preview opened by host tools.
 
 - 2026-12-24. Ordinary previews pin transfers, the parent branch and check results. Both paths keep separate replay rules.
 - 2026-12-15 — documented session replay after a task refreshes its base and after a parent rewrite.

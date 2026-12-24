@@ -192,7 +192,50 @@ func validateIndependentGit(workspace string, walk func(string, fs.WalkDirFunc) 
 }
 
 func validateIndependentGitOnce(workspace string, walk func(string, fs.WalkDirFunc) error) error {
-	metadata := filepath.Join(workspace, ".git")
+	return validateIndependentStore(filepath.Join(workspace, ".git"), walk)
+}
+
+// ValidateReviewModule runs only after writers to the disposable preview
+// have stopped. A native submodule may point into its immediate parent's
+// private store. Never follow a pointer elsewhere, even to another checkout.
+func ValidateReviewModule(parent, child string) error {
+	path := filepath.Join(child, ".git")
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return ValidateIndependentGit(child)
+	}
+	if !st.Mode().IsRegular() {
+		return errors.New("unexpected submodule Git pointer type")
+	}
+	data, err := readGitPointerNoFollow(path)
+	if err != nil {
+		return err
+	}
+	target, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: ")
+	if !ok || target == "" || filepath.IsAbs(target) {
+		return errors.New("invalid private submodule Git pointer")
+	}
+	store := filepath.Join(child, target)
+	super, _, err := gitDirsOf(parent)
+	if err != nil {
+		return err
+	}
+	modules := filepath.Join(super, "modules")
+	if store == modules || !within(store, modules) {
+		return errors.New("submodule Git directory is outside the review copy")
+	}
+	// The parent's entire metadata tree was checked for links before
+	// descending. Validate this store's own redirects and backlink too.
+	if err := validateIndependentStore(store, filepath.WalkDir); err != nil {
+		return err
+	}
+	return checkSubmodule(child, store)
+}
+
+func validateIndependentStore(metadata string, walk func(string, fs.WalkDirFunc) error) error {
 	objects := filepath.Join(metadata, "objects")
 	for _, path := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
 		if _, err := os.Lstat(filepath.Join(metadata, path)); !errors.Is(err, os.ErrNotExist) {

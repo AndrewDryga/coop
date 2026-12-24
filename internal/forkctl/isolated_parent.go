@@ -94,16 +94,16 @@ func observed(repo string, args ...string) (string, error) {
 }
 
 func isolatedTree(repo, commit string) ([]isolatedTreeEntry, error) {
-	return listIsolatedTree(repo, commit, false)
+	return listIsolatedTree(repo, commit, false, false)
 }
 
 // isolatedSizedTree is isolatedTree with each blob's size, which costs Git a lookup per blob: the
 // history scan reads it instead of asking for every changed file's size on its own.
 func isolatedSizedTree(repo, commit string) ([]isolatedTreeEntry, error) {
-	return listIsolatedTree(repo, commit, true)
+	return listIsolatedTree(repo, commit, true, false)
 }
 
-func listIsolatedTree(repo, commit string, sized bool) ([]isolatedTreeEntry, error) {
+func listIsolatedTree(repo, commit string, sized, preview bool) ([]isolatedTreeEntry, error) {
 	args := []string{"ls-tree", "-r", "--full-tree", "-z", commit}
 	want := 3
 	if sized {
@@ -122,7 +122,7 @@ func listIsolatedTree(repo, commit string, sized bool) ([]isolatedTreeEntry, err
 		}
 		header, path, ok := strings.Cut(string(record), "\t")
 		fields := strings.Fields(header)
-		if !ok || len(fields) != want || !forkspace.ValidObjectID(fields[2]) || !safeIsolatedTreePath(path) {
+		if !ok || len(fields) != want || !forkspace.ValidObjectID(fields[2]) || !safeCheckoutPath(path, preview) {
 			return nil, errors.New("isolated publication has an invalid or reserved Git tree path")
 		}
 		if fields[0] != "100644" && fields[0] != "100755" && fields[0] != "120000" && fields[0] != "160000" {
@@ -138,7 +138,10 @@ func listIsolatedTree(repo, commit string, sized bool) ([]isolatedTreeEntry, err
 			}
 		}
 		entries = append(entries, entry)
-		folded := hostsurface.Key(path)
+		folded := path
+		if !preview {
+			folded = hostsurface.Key(path)
+		}
 		if old, exists := paths[folded]; exists && old != path {
 			return nil, fmt.Errorf("isolated tree has case or normalization aliases %q and %q", old, path)
 		}
@@ -155,13 +158,15 @@ func listIsolatedTree(repo, commit string, sized bool) ([]isolatedTreeEntry, err
 	return entries, nil
 }
 
-func safeIsolatedTreePath(path string) bool {
-	if path == "" || filepath.IsAbs(path) || strings.Contains(path, "\\") || strings.Contains(path, ":") {
+func safeCheckoutPath(path string, preview bool) bool {
+	// An ordinary preview checks an existing native checkout. Only publication
+	// needs portable path spellings for a different destination.
+	if !filepath.IsLocal(path) || filepath.Clean(path) != path || (!preview && strings.ContainsAny(path, "\\:")) {
 		return false
 	}
 	for _, segment := range strings.Split(path, "/") {
 		normal := hostsurface.Key(segment)
-		if normal == "" || normal == ".git" || strings.HasPrefix(normal, "git~") || strings.HasPrefix(normal, ".git~") {
+		if segment == "." || segment == ".." || normal == "" || normal == ".git" || strings.HasPrefix(normal, "git~") || strings.HasPrefix(normal, ".git~") {
 			return false
 		}
 	}
@@ -220,6 +225,7 @@ func captureIsolatedCheckoutTree(repo string, detachedAllowed bool, depth int, e
 type checkoutInspection struct {
 	remaining  int
 	disposable bool
+	preview    bool // ordinary fork review permits native, private gitlinks
 }
 
 func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth int, expectedCommit string) (isolatedParent, error) {
@@ -230,7 +236,7 @@ func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth in
 		// The gate and each gitlink were materialized as independent clones.
 		// Check payload bytes against the pointer below. No cache is published
 		// and no native config (including includes) is trusted in these copies.
-		if depth > 0 {
+		if depth > 0 && !i.preview {
 			if err := forkspace.ValidateIndependentGit(repo); err != nil {
 				return isolatedParent{}, err
 			}
@@ -280,7 +286,7 @@ func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth in
 	if err != nil {
 		return isolatedParent{}, err
 	}
-	entries, err := isolatedTree(canonical, expectedCommit)
+	entries, err := listIsolatedTree(canonical, expectedCommit, false, i.preview)
 	if err != nil {
 		return isolatedParent{}, err
 	}
@@ -310,6 +316,11 @@ func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth in
 				return isolatedParent{}, dirty
 			}
 			return isolatedParent{}, fmt.Errorf("isolated parent tracked file %q: %w", entry.path, err)
+		}
+	}
+	if i.preview {
+		if err := forkspace.CheckReviewOutput(context.Background(), canonical); err != nil {
+			return isolatedParent{}, err
 		}
 	}
 	// Each observation is independent; detect a branch or index change during collection.
@@ -409,6 +420,26 @@ func (i *checkoutInspection) verifyTracked(repo string, root *os.Root, entry iso
 			return errors.New("gitlink is not a real directory")
 		}
 		child := filepath.Join(repo, filepath.FromSlash(entry.path))
+		if i.preview {
+			// An uninitialized gitlink from checkout is an empty directory.
+			dir, err := root.Open(entry.path)
+			if err != nil {
+				return err
+			}
+			_, readErr := dir.Readdirnames(1)
+			if err := dir.Close(); err != nil {
+				return err
+			}
+			if readErr == io.EOF {
+				return nil
+			}
+			if readErr != nil {
+				return readErr
+			}
+			if err := forkspace.ValidateReviewModule(repo, child); err != nil {
+				return err
+			}
+		}
 		state, err := i.capture(child, true, depth+1, "")
 		if err != nil || state.Head != entry.object {
 			return errors.Join(errors.New("gitlink checkout is changed or unqualified"), err)

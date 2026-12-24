@@ -2687,6 +2687,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		serviceCtx = context.WithValue(serviceCtx, controllerServiceJobKey{}, spec.ControllerRuntime.JobDigest)
 	}
 	serviceCtx = WithUsesEnvironment(serviceCtx, usesEnv)
+	serviceCtx = context.WithValue(serviceCtx, isolatedServiceParentKey{}, spec.gateMounts())
 	services := serviceLaunchOutcome{state: servicesNotConfigured}
 	if composeFile != "" {
 		services.state = servicesUnknown
@@ -2732,7 +2733,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if spec.gateCheckout != nil {
 					serviceCtx = context.WithValue(serviceCtx, gateServiceKey{}, spec.gateCheckout)
 				}
-				serviceCtx = context.WithValue(serviceCtx, isolatedServiceParentKey{}, spec.IsolatedParent)
 				serviceCtx = context.WithValue(serviceCtx, serviceCaseExposureKey{}, cfg.AllowCaseExposedSecrets)
 				serviceCtx = context.WithValue(serviceCtx, markServiceDefinitionKey{}, spec.SupervisorID != "")
 				if spec.ControllerRuntime != nil {

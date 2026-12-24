@@ -17,7 +17,9 @@ type isolatedServiceParentKey struct{}
 
 func validateIsolatedServiceVolumes(ctx context.Context, rt runtime.Runtime, workspace, file, owner string, data []byte) error {
 	spec := RunSpec{Repo: workspace}
-	spec.IsolatedParent, _ = ctx.Value(isolatedServiceParentKey{}).(string)
+	scope, _ := ctx.Value(isolatedServiceParentKey{}).(gateMountScope)
+	spec.IsolatedParent = scope.parent
+	allow := authorityMountAllowlist{previewService: scope.preview}
 	parents, err := isolatedMountParents(spec)
 	if err != nil || len(parents) == 0 {
 		return err
@@ -76,8 +78,10 @@ func validateIsolatedServiceVolumes(ctx context.Context, rt runtime.Runtime, wor
 			}
 		}
 	}
-	if len(names) == 0 {
-		return validateAuthorityMounts(ctx, spec, options, "", nil, authorityMountAllowlist{})
+	// Apple validates named volumes against its own ownership records in
+	// appleServicePlan. Its bind sources still need the parent exclusion.
+	if len(names) == 0 || rt.IsApple() {
+		return validateAuthorityMounts(ctx, spec, options, "", nil, allow)
 	}
 	docker, err := runtime.InspectDocker(ctx, rt)
 	if err != nil {
@@ -87,5 +91,5 @@ func validateIsolatedServiceVolumes(ctx context.Context, rt runtime.Runtime, wor
 	for _, name := range names {
 		options = append(options, "-v", name+":/isolated-service:ro")
 	}
-	return validateAuthorityMounts(ctx, spec, options, "", docker.ExistingNamedVolumeExposure, authorityMountAllowlist{})
+	return validateAuthorityMounts(ctx, spec, options, "", docker.ExistingNamedVolumeExposure, allow)
 }
