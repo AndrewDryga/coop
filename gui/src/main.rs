@@ -1409,7 +1409,8 @@ fn main() {
                     }
                     // "loadout:<what>": the Loadout page with servers and secrets (demo only). <what> is
                     // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form",
-                    // "ssh-new", "skills", "skills-one", "skill-form", "skill-edit", "skill-own", "skill-new" or "skill-import".
+                    // "ssh-new", "skills", "skills-one", "skill-form", "skill-edit", "skill-own", "skill-new", "skill-import",
+                    // "presets" (the table) or "presets-<row, lead, new, model, effort, agent, can or empty>".
                     ("loadout", what) if mode == Mode::Demo => {
                         shell.shared().update(|w| {
                             demo::secrets(w, "atlas-api");
@@ -1417,6 +1418,9 @@ fn main() {
                         });
                         shell.page = ui::Page::Loadout;
                         shell.loadout_step(what, cx);
+                        if let Some(how) = what.strip_prefix("presets") {
+                            shell.stage_presets(how.trim_start_matches('-'), window, cx);
+                        }
                     }
                     // "secrets-none:<project>": the secrets of a project that lists none.
                     ("secrets-none", project) if mode == Mode::Demo => {

@@ -787,7 +787,7 @@ roles:
     concurrent: never         # delegates run one at a time
 ```
 
-In the desktop app, edit presets in **Settings → Presets**.
+In the desktop app, open **Loadout → Presets** to add or edit presets.
 
 ### Run a preset
 

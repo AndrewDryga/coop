@@ -296,10 +296,6 @@ impl Shell {
     pub fn stage_settings(&mut self, how: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_sheet(Sheet::Settings, window, cx);
         match how.split_once(':').unwrap_or((how, "")) {
-            ("presets", what) => {
-                self.settings_to(SettingsPage::Presets, cx);
-                self.stage_presets(what, window, cx);
-            }
             ("keyboard", _) => self.settings_to(SettingsPage::Keyboard, cx),
             ("dictation", _) => self.settings_to(SettingsPage::Dictation, cx),
             ("find", what) => self.settings_search.update(cx, |i, cx| i.set_text(what, cx)),
@@ -325,9 +321,7 @@ impl Shell {
         }
         self.sheet = Some(sheet);
         if sheet == Sheet::Settings {
-            // The search finds presets by name from any page.
             self.settings_search.update(cx, |i, cx| i.set_text("", cx));
-            self.read_presets(cx);
         }
         if let Some(focus) = trap_focus(Trap::Card) {
             window.focus(&focus, cx);
@@ -595,9 +589,6 @@ impl Shell {
         self.settings_page = page;
         self.run_menu = None;
         self.settings_search.update(cx, |i, cx| i.set_text("", cx));
-        if page == SettingsPage::Presets {
-            self.read_presets(cx);
-        }
         cx.notify();
     }
 
@@ -638,11 +629,7 @@ impl Shell {
             .children(pages);
         let words: Vec<&str> = query.split_whitespace().collect();
         let rows: Vec<Setting> = self.settings_rows(w, cx).into_iter().filter(|r| if words.is_empty() { r.page == page } else { r.fits(&words) }).collect();
-        let found: Vec<(String, String, String)> = match words.is_empty() {
-            true => Vec::new(),
-            false => self.presets.found(&query).map(|p| (p.folder.clone(), p.name.clone(), format!("{} · {}", crate::views::presets::owner(w, &p.folder), p.team()))).collect(),
-        };
-        let none = rows.is_empty() && found.is_empty();
+        let none = rows.is_empty();
         let title = if words.is_empty() { page.title() } else { "Found" };
         let head = div()
             .flex_none()
@@ -655,33 +642,18 @@ impl Shell {
             .child(title_xl().child(title))
             .child(Self::close_sheet_button(cx));
         let mut body = div().px(px(theme::SPACE_24)).pb(px(theme::SPACE_24)).flex().flex_col().gap(px(theme::SPACE_24));
-        if words.is_empty() && page == SettingsPage::Presets {
-            body = body.child(crate::views::presets::page(self, w, cx));
-        } else {
-            // A page of one group needs no heading over it.
-            let one = words.is_empty() && rows.iter().all(|r| r.group == rows[0].group);
-            let mut groups: Vec<(&'static str, Vec<Setting>)> = Vec::new();
-            for row in rows {
-                match groups.last_mut().filter(|(g, _)| *g == row.group) {
-                    Some((_, list)) => list.push(row),
-                    None => groups.push((row.group, vec![row])),
-                }
+        // A page of one group needs no heading over it.
+        let one = words.is_empty() && rows.iter().all(|r| r.group == rows[0].group);
+        let mut groups: Vec<(&'static str, Vec<Setting>)> = Vec::new();
+        for row in rows {
+            match groups.last_mut().filter(|(g, _)| *g == row.group) {
+                Some((_, list)) => list.push(row),
+                None => groups.push((row.group, vec![row])),
             }
-            body = body.children(groups.into_iter().map(|(name, list)| group(name, !one, list.into_iter().map(Setting::draw).collect())));
-            if !found.is_empty() {
-                let rows = found.into_iter().enumerate().map(|(i, (folder, name, says))| {
-                    let key = (folder, name.clone());
-                    let open = button(("settings-preset", i), "Open", false).on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings_to(SettingsPage::Presets, cx);
-                        this.pick_preset(key.clone(), cx);
-                    }));
-                    Setting::new(SettingsPage::Presets, "Presets", name, says, open).draw()
-                });
-                body = body.child(group("Presets", true, rows.collect()));
-            }
-            if none {
-                body = body.child(div().type_base().text_color(theme::muted()).child("No setting matches"));
-            }
+        }
+        body = body.children(groups.into_iter().map(|(name, list)| group(name, !one, list.into_iter().map(Setting::draw).collect())));
+        if none {
+            body = body.child(div().type_base().text_color(theme::muted()).child("No setting matches"));
         }
         let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(body).scrolled(&self.scroll("settings-scroll"));
         let main = div().flex_1().min_w_0().flex().flex_col().child(head).child(body);
@@ -695,18 +667,16 @@ impl Shell {
 pub enum SettingsPage {
     #[default]
     General,
-    Presets,
     Keyboard,
     Dictation,
 }
 
 impl SettingsPage {
-    const ALL: [Self; 4] = [Self::General, Self::Presets, Self::Keyboard, Self::Dictation];
+    const ALL: [Self; 3] = [Self::General, Self::Keyboard, Self::Dictation];
 
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
-            Self::Presets => "Presets",
             Self::Keyboard => "Keyboard",
             Self::Dictation => "Dictation",
         }
@@ -715,7 +685,6 @@ impl SettingsPage {
     fn glyph(self) -> Glyph {
         match self {
             Self::General => Glyph::Settings,
-            Self::Presets => Glyph::Preset,
             Self::Keyboard => Glyph::Keyboard,
             Self::Dictation => Glyph::Mic,
         }

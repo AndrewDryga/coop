@@ -3846,7 +3846,7 @@ fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
     assert!(!other.iter().any(|t| t == "Secrets" || t == "SSH"), "{other:?}");
 }
 
-/// The presets of the demo's Settings: the person's own, and one a project keeps in its repository.
+/// The presets of the demo's Loadout page: the person's own, and one a project keeps in its repository.
 pub fn presets() -> Vec<crate::presets::Preset> {
     use crate::presets::*;
     let rung = |agent: &str, model: &str, effort: &str| Rung { agent: agent.into(), model: model.into(), effort: effort.into(), ..Default::default() };

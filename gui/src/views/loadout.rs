@@ -28,6 +28,7 @@ const KEY_MENU: &str = "loadout-key";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    Presets,
     Mcp,
     Skills,
     Secrets,
@@ -44,10 +45,11 @@ impl Kind {
         }
     }
 
-    const ALL: [Kind; 4] = [Kind::Mcp, Kind::Skills, Kind::Secrets, Kind::Ssh];
+    const ALL: [Kind; 5] = [Kind::Presets, Kind::Mcp, Kind::Skills, Kind::Secrets, Kind::Ssh];
 
     fn title(self) -> &'static str {
         match self {
+            Kind::Presets => "Presets",
             Kind::Mcp => "MCP servers",
             Kind::Skills => "Skills",
             Kind::Secrets => "Secrets",
@@ -57,6 +59,7 @@ impl Kind {
 
     fn glyph(self) -> Glyph {
         match self {
+            Kind::Presets => Glyph::Preset,
             Kind::Mcp => Glyph::McpServer,
             Kind::Skills => Glyph::Skill,
             Kind::Secrets => Glyph::SignIn,
@@ -483,8 +486,12 @@ fn signs_in(host: &SshHost) -> String {
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let beside = super::network::has_side_panel(shell, w) && super::network::panel_fits(window);
+    let preset = super::presets::editor(shell, w, cx);
+    let whole = preset.is_some();
     let body = match shell.loadout.tab {
+        _ if whole => div().children(preset).into_any_element(),
         None => overview(shell, w, beside, cx).into_any_element(),
+        Some(Kind::Presets) => super::presets::table(shell, w, beside, cx).into_any_element(),
         Some(Kind::Mcp) => mcp_table(shell, w, beside, cx).into_any_element(),
         Some(Kind::Skills) => super::skills::table(shell, w, beside, cx).into_any_element(),
         Some(Kind::Secrets) => secrets::table(shell, w, window, cx).into_any_element(),
@@ -501,9 +508,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
-        .child(tiles(shell, w, beside, cx))
-        .when(!w.loadout.skills_error.is_empty(), |d| d.child(notice(Tone::Warn, "Your skills could not be read", w.loadout.skills_error.clone())))
-        .when(!w.loadout.error.is_empty(), |d| d.child(notice(Tone::Warn, "Your servers could not be read", w.loadout.error.clone())))
+        .when(!whole, |d| d.child(tiles(shell, w, beside, cx)))
+        .when(!whole && !w.loadout.skills_error.is_empty(), |d| d.child(notice(Tone::Warn, "Your skills could not be read", w.loadout.skills_error.clone())))
+        .when(!whole && !w.loadout.error.is_empty(), |d| d.child(notice(Tone::Warn, "Your servers could not be read", w.loadout.error.clone())))
         .children(shell.loadout.tab.and_then(|kind| week_chart(w, shell.scope.project.as_deref(), kind)))
         .child(body)
         .scrolled(&shell.scroll("loadout"))
@@ -516,8 +523,8 @@ fn kind_line(w: &World, only: Option<&str>, kind: Kind, week: bool) -> Line {
         Kind::Mcp => line_of(mcp_uses(w, only).into_iter().map(|(_, h)| h), week, now),
         Kind::Secrets => line_of(secrets::uses(w, only).into_iter().map(|(_, h)| h), week, now),
         Kind::Ssh => line_of(ssh_uses(w, only).into_iter().map(|u| u.hours.as_slice()), week, now),
-        // co:op cannot see an agent open a skill.
-        Kind::Skills => Line::default(),
+        // co:op cannot see an agent open a skill, and counts no runs of a preset.
+        Kind::Skills | Kind::Presets => Line::default(),
     }
 }
 
@@ -560,6 +567,7 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
     let only = shell.scope.project.as_deref();
     let waiting = waits(w, only);
     let read = w.loadout.loaded;
+    let (presets, presets_from) = super::presets::tile(shell, w);
     div().flex_none().flex().gap(px(theme::SPACE_12)).children(Kind::ALL.map(|kind| {
         let count = match kind {
             Kind::Mcp => {
@@ -569,6 +577,7 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
                 };
                 count
             }
+            Kind::Presets => presets.unwrap_or_default(),
             Kind::Skills => super::skills::count(w, scoped(shell, w)),
             Kind::Secrets => secrets::count(w, only),
             Kind::Ssh => ssh_rows(&w.loadout, scoped(shell, w)).len(),
@@ -576,20 +585,25 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
         let line = kind_line(w, only, kind, false);
         let on = shell.loadout.tab == Some(kind);
         let needs = waiting.iter().filter(|n| n.kind == kind).count();
-        let known = read || kind == Kind::Secrets;
+        let known = match kind {
+            Kind::Secrets => true,
+            Kind::Presets => presets.is_some(),
+            _ => read,
+        };
         let pill = (needs > 0).then(|| match beside {
             true => div().flex_none().size(px(6.)).rounded_full().bg(theme::attention()),
             false => chip(if needs == 1 { "1 needs you".to_string() } else { format!("{needs} need you") }, theme::attention()),
         });
         let caption = match kind {
             _ if !known => "Reading…".to_string(),
+            Kind::Presets => presets_from.clone(),
             // co:op cannot see an agent open a skill, so the tile says where they come from.
             Kind::Skills => super::skills::sources(w, scoped(shell, w)),
             _ => {
                 line_words(kind, &line)
             }
         };
-        let chart = (kind != Kind::Skills).then(|| crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full());
+        let chart = (!matches!(kind, Kind::Skills | Kind::Presets)).then(|| crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full());
         let mut says = if on { "Shows what waits and what was refused".to_string() } else { format!("Shows the {}", kind.title()) };
         if only.is_some() && matches!(kind, Kind::Mcp | Kind::Secrets) {
             says.push_str(". Use is counted for every project that shares them");
@@ -599,6 +613,10 @@ fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div
             .when(on, |d| d.bg(theme::raised()).border_color(theme::border_selected()));
         crate::controls::linked_tile(kind.title(), tile, &says).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
             this.loadout.tab = if this.loadout.tab == Some(kind) { None } else { Some(kind) };
+            if this.loadout.tab == Some(Kind::Presets) {
+                this.shut_preset(cx);
+                this.read_presets(cx);
+            }
             cx.notify();
         }))
     }))
@@ -617,7 +635,7 @@ pub(super) fn cell(width: f32) -> Div {
 }
 
 /// A row's first cell: the name, what it waits for, and why in one line below.
-fn name_cell(name: String, state: Option<&'static str>, why: Option<String>) -> Div {
+pub(super) fn name_cell(name: String, state: Option<&'static str>, why: Option<String>) -> Div {
     div()
         .flex_1()
         .min_w_0()
@@ -2345,6 +2363,7 @@ impl Shell {
             "ssh" => Some(Kind::Ssh),
             "skills" | "skills-one" => Some(Kind::Skills),
             "secrets" => Some(Kind::Secrets),
+            _ if what.starts_with("presets") => Some(Kind::Presets),
             _ => None,
         };
         match what {
@@ -2384,8 +2403,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// Escape on the page itself goes back from a table to the overview.
+    /// Escape on the page itself goes back from a preset to the table, and from a table to the overview.
     pub fn leave_loadout_tab(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.leave_preset(cx) {
+            return true;
+        }
         if self.page != Page::Loadout || self.loadout.tab.take().is_none() {
             return false;
         }

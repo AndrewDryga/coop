@@ -446,8 +446,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Escape closes the reader", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
     let _ = std::fs::remove_file(&page);
     // The Presets page: a row opens its texts, a change stays unsaved, and Escape closes one layer.
-    key(cx, "cmd-,");
-    press_placed(cx, "settings page Presets");
+    let _ = window.update(cx, |s, _, cx| {
+        s.go(Page::Loadout, cx);
+        s.loadout_step("presets", cx);
+    });
+    press_placed(cx, "preset row frontier");
+    check("a preset's row opens its page", window.update(cx, |s, _, _| s.on_preset()).unwrap_or(false));
     press_placed(cx, "preset role thinker");
     check("a preset's row opens its texts", window.update(cx, |s, _, cx| s.presets.editing(cx) == (false, Some(1))).unwrap_or(false));
     let field = window.update(cx, |s, _, _| s.presets.reason_field()).ok().flatten();
@@ -456,26 +460,42 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "mac-presets");
     let _ = window.update(cx, |s, window, cx| s.stage_presets("model", window, cx));
     key(cx, "escape");
-    check("Escape closes the menu and keeps Settings", window.update(cx, |s, _, _| s.run_menu.is_none() && s.sheet.is_some()).unwrap_or(false));
+    check("Escape closes the menu and keeps the preset", window.update(cx, |s, _, _| s.run_menu.is_none() && s.on_preset()).unwrap_or(false));
+    use crate::views::loadout::Kind;
+    key(cx, "escape");
+    let table = window.update(cx, |s, _, _| !s.on_preset() && s.loadout.tab == Some(Kind::Presets)).unwrap_or(false);
     let _ = window.update(cx, |s, window, cx| s.stage_presets("new", window, cx));
+    // The first press leaves the field, the next the name.
     key(cx, "escape");
-    check("Escape takes back a new preset's name first", window.update(cx, |s, _, _| s.sheet.is_some()).unwrap_or(false));
     key(cx, "escape");
-    key(cx, "cmd-,");
-    check("closing Settings keeps the change", window.update(cx, |s, _, cx| s.presets.editing(cx).0).unwrap_or(false));
+    let named = window.update(cx, |s, _, _| s.loadout.tab == Some(Kind::Presets)).unwrap_or(false);
+    key(cx, "escape");
+    let left = window.update(cx, |s, _, _| s.loadout.tab.is_none()).unwrap_or(false);
+    check("Escape leaves a preset, then a new one's name, then the table", table && named && left);
+    let frontier = || (String::new(), "frontier".to_string());
+    let back = window.update(cx, |s, _, cx| {
+        s.loadout_step("presets", cx);
+        s.pick_preset(frontier(), cx);
+        s.presets.editing(cx).0
+    });
+    check("leaving a preset keeps the change", back.unwrap_or(false));
     let kept = window.update(cx, |s, _, cx| {
         let text = s.drafts_text(cx);
         s.presets = Default::default();
         s.read_drafts(&text);
         let waits = s.drafts_text(cx) == text;
         s.read_presets(cx);
+        s.pick_preset(frontier(), cx);
         waits && s.presets.editing(cx).0
     });
     check("a restart keeps a preset's unsaved change", kept.unwrap_or(false));
     let gone = window.update(cx, |s, _, cx| s.presets.lose_picked(cx));
     check("an edited preset whose files are gone stays in view", gone.unwrap_or(false));
-    let _ = window.update(cx, |s, _, cx| s.settings_to(Default::default(), cx));
-    key(cx, "escape");
+    let _ = window.update(cx, |s, _, cx| {
+        s.presets = Default::default();
+        s.loadout.tab = None;
+        s.go(Page::Overview, cx);
+    });
     // A sheet opened over a staged offer reads no updater on simulated data, so the offer stays.
     key(cx, "cmd-,");
     key(cx, "escape");
@@ -9133,7 +9153,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, vec![]);
         opened.push(window.update(cx, |s, _, _| (s.loadout.tab, s.loadout.mcp.is_some(), s.loadout.ssh.is_some())).ok());
     }
-    use crate::views::loadout::Kind;
     let wanted = [(None, false, false), (Some(Kind::Mcp), false, false), (Some(Kind::Ssh), false, false), (Some(Kind::Secrets), false, false), (Some(Kind::Mcp), false, false), (Some(Kind::Mcp), true, false), (Some(Kind::Mcp), true, false), (Some(Kind::Ssh), false, true), (Some(Kind::Ssh), false, true)];
     // One press leaves the form, the next the table.
     let mut left = Vec::new();

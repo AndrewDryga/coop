@@ -2942,7 +2942,7 @@ impl Shell {
             self.leave_checkout(cx);
             return;
         }
-        if self.lightbox.is_some() {
+        if self.lightbox.is_some() || self.leave_preset(cx) {
             return;
         }
         if self.viewing_fork_commit() {
@@ -3582,6 +3582,9 @@ impl Shell {
             self.clear_network_panel();
         }
         self.page = page;
+        if page == Page::Loadout {
+            self.read_presets(cx);
+        }
         if page == Page::Review && self.landing.is_none() {
             // Open on what most needs a person: a fork to merge, then commits
             // to sign or push, then the selected branch before older history.
@@ -3844,6 +3847,7 @@ impl Shell {
         if untouched && let Some(name) = self.scope.project.clone() {
             self.choose_destination(&name, None, None, cx);
         }
+        self.preset_follows_scope(cx);
         cx.notify();
     }
 
@@ -12127,7 +12131,7 @@ impl Shell {
             return;
         }
         let open = self.task.clone().filter(|_| self.page == Page::Tasks);
-        let closed = self.close_top(cx);
+        let closed = self.close_top(cx) || self.leave_loadout_tab(cx);
         if panel != Panel::Detail {
             if !closed {
                 self.clear_picked(cx)
@@ -12224,8 +12228,6 @@ impl Shell {
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sheet.is_some() && self.run_menu.is_some() {
             self.shut_run_menu(cx)
-        } else if self.sheet == Some(Sheet::Settings) && self.leave_preset_name() {
-            cx.notify();
         } else if self.sheet.take().is_some() {
             cx.notify();
         } else if self.login.is_some() {
@@ -12249,6 +12251,8 @@ impl Shell {
             self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
+        } else if self.page == Page::Loadout && self.leave_preset_name() {
+            cx.notify();
         } else if self.loadout.asking() {
             self.leave_asked_mcp(cx)
         } else if self.drawer_escaped && (self.agent_open.is_some() || self.console.is_some()) {
@@ -13397,6 +13401,8 @@ impl Shell {
             Some("Diagnostics")
         } else if checkout.is_some() {
             Some(views::checkout::TITLE)
+        } else if self.on_preset() {
+            Some("Preset")
         } else {
             self.showing_activity().then_some("Blocked activity")
         };
@@ -13444,6 +13450,7 @@ impl Shell {
                                 || self.standalone_checkout().is_some()
                                 || self.pull_request.is_some()
                                 || self.viewing_fork_commit()
+                                || self.on_preset()
                                 || !self.back.is_empty(),
                             "No page to go back to",
                         )
@@ -13474,6 +13481,8 @@ impl Shell {
                                                 cx.notify();
                                             } else if this.page == Page::Review {
                                                 this.leave_checkout(cx);
+                                            } else if this.leave_preset(cx) {
+                                                cx.notify();
                                             } else {
                                                 this.go(Page::Network, cx);
                                             }
@@ -13602,6 +13611,7 @@ impl Render for Shell {
         self.project_rows_follow(cx);
         self.note_secret_uses();
         self.note_loadout_uses();
+        self.presets_follow(cx);
         self.note_approvals();
         self.note_box_tells();
         let _time = RenderTime(std::time::Instant::now());

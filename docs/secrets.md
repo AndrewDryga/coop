@@ -459,7 +459,7 @@ optional secret only goes missing from the next box.
 
 ### In the desktop app
 
-The Loadout page holds what agents are given: MCP servers, skills, secrets and SSH servers. Its **Secrets**
+The Loadout page holds what agents are given: presets, MCP servers, skills, secrets and SSH servers. Its **Secrets**
 tile shows how often runs used a secret and opens a table with one row per saved value: the secret's name, the sites the value may go to,
 how runs used the name, and the projects that use the value. A secret that projects list and
 nobody saved has a row with **Add the value**. Selecting a project in the sidebar keeps the rows

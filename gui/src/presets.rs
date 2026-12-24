@@ -1,4 +1,4 @@
-//! Presets as the Settings window edits them: a lead agent, and the helpers it can call.
+//! Presets as the Loadout page edits them: a lead agent, and the helpers it can call.
 //! `coop __desktop-presets` reads and writes every file; the texts are only shown here.
 
 use serde::{Deserialize, Serialize};
@@ -65,16 +65,6 @@ impl Preset {
         (self.folder.clone(), self.name.clone())
     }
 
-    /// "Claude + 3 helpers".
-    pub fn team(&self) -> String {
-        let lead = self.lead.targets.first().map_or_else(|| "No lead".to_string(), |t| crate::setup::agent_name(&t.agent));
-        match self.roles.len() {
-            0 => lead,
-            1 => format!("{lead} + 1 helper"),
-            n => format!("{lead} + {n} helpers"),
-        }
-    }
-
     /// The form a command about this preset takes.
     pub fn form(&self) -> Value {
         json!({"folder": self.folder, "name": self.name, "digest": self.digest})
@@ -120,7 +110,6 @@ mod tests {
             "roles": [{"name": "critic", "mode": "native", "targets": [{"agent": "claude", "model": "opus", "effort": "max"}], "when": ["plans"], "prompt": "", "subagent": "mine"}]}]});
         let presets = parse(Some(out)).unwrap();
         let p = &presets[0];
-        assert_eq!(p.team(), "Claude + 1 helper");
         assert_eq!(p.lead.targets[0].held().as_deref(), Some("account work, fast"));
         let role = serde_json::to_value(&p.roles[0]).unwrap();
         assert_eq!((role["subagent"].as_str(), role["targets"][0]["effort"].as_str()), (Some("mine"), Some("max")));

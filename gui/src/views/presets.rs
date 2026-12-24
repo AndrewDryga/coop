@@ -1,12 +1,14 @@
-//! The Presets page of Settings: one preset at a time, its lead and helpers as rows, and the two
-//! texts of each. Edits stay in a draft until Save hands them to coop, which writes the files.
+//! The presets of the Loadout page: the table, and the page of one preset with its lead and
+//! helpers as rows and the two texts of each. Edits stay in a draft until Save hands them to coop, which writes the files.
 
 use std::collections::HashMap;
 
 use gpui::{Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful, div, prelude::*, px, relative};
 use serde_json::{Value, json};
 
-use super::loadout::{field, hint, input, part, project_label};
+use super::loadout::{
+    Kind, PROJECTS, PROJECTS_BESIDE, add_button, blank_button, blank_page, cell, column, field, hint, input, name_cell, none_yet, part, project_label, project_tags, row_frame, table_frame,
+};
 use super::secrets::{fault_line, label};
 use crate::input::TextInput;
 use crate::loadout::{Body, Saved, ask, saved};
@@ -15,8 +17,11 @@ use crate::presets::{self, ADVISES, EDITS, INSIDE, Preset, Role, Rung};
 use crate::theme;
 use crate::ui::*;
 
-/// Over the Settings sheet, which is itself drawn over the page.
-const OVER: usize = 11;
+/// Its menus lie over the page's other deferred parts.
+const OVER: usize = 2;
+
+const LEAD: f32 = 150.;
+const HELPERS: f32 = 230.;
 
 /// The agent, model and effort pickers of one row.
 const RUNS: f32 = 270.;
@@ -131,6 +136,9 @@ pub struct State {
     read: bool,
     reading: bool,
     failed: bool,
+    /// The projects the last read asked about.
+    asked: Option<Vec<String>>,
+    /// The preset whose page is open. None shows the table.
     picked: Option<Key>,
     drafts: HashMap<Key, Draft>,
     /// Edits the last run of the app did not save: the preset they began from, and its roles.
@@ -212,12 +220,6 @@ impl State {
         let Some(key) = self.picked.clone() else { return false };
         self.list.retain(|p| p.key() != key);
         self.preset().is_some_and(|p| p.key() == key) && self.shown().last().is_some_and(|p| p.key() == key) && self.draft().is_some_and(|d| d.changed(cx))
-    }
-
-    /// Presets whose name has every word of a search, for the Settings search.
-    pub fn found(&self, query: &str) -> impl Iterator<Item = &Preset> {
-        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        self.list.iter().filter(move |p| words.iter().all(|w| p.name.contains(w.as_str())))
     }
 }
 
@@ -646,6 +648,7 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         .when(draft.is_some(), |d| {
             d.child(IconSize::SMALL.button_if("preset-rename", Glyph::Edit, "Renames this preset", able, FIRST).when(able, |d| d.on_click(name(Naming::Rename))))
         })
+        .child(project_tags(&[owner(w, &preset.folder)], true))
         .child(div().flex_1())
         .child(show)
         .when(draft.is_some(), |d| {
@@ -739,88 +742,99 @@ fn card(shell: &Shell, w: &World, preset: &Preset, cx: &mut Context<Shell>) -> D
         .child(foot)
 }
 
-pub fn page(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
+/// The presets the page lists: all of them, or those the selected project can run.
+fn here<'a>(shell: &'a Shell, w: &World) -> Vec<&'a Preset> {
+    let only = shell.scope.project.as_deref();
+    let folder = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
+    shell.presets.shown().filter(|p| only.is_none() || p.folder.is_empty() || Some(p.folder.as_str()) == folder).collect()
+}
+
+/// The tile's figure, once the presets were read, and where they come from.
+pub fn tile(shell: &Shell, w: &World) -> (Option<usize>, String) {
+    let presets = here(shell, w);
+    let own = presets.iter().filter(|p| !p.folder.is_empty()).count();
+    let says = match (own, presets.len() - own) {
+        _ if shell.presets.failed => "Could not be read".to_string(),
+        (0, 0) => "None yet".into(),
+        (0, _) => "For all projects".into(),
+        (own, 0) => format!("{own} from project files"),
+        (own, all) => format!("{all} for all projects · {own} from project files"),
+    };
+    (shell.presets.read.then_some(presets.len()), says)
+}
+
+pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let state = &shell.presets;
-    let new = match state.naming.is_some() {
-        true => ButtonSize::REGULAR.icon(icon(Glyph::Add, theme::ICON_SM, theme::text_disabled())).idle("preset-new", "New preset", "Finish the name below first"),
-        false => ButtonSize::REGULAR
-            .icon(icon(Glyph::Add, theme::ICON_SM, theme::text()))
-            .button("preset-new", "New preset", false)
-            .on_click(cx.listener(|this, _, window, cx| this.start_naming(Naming::New, window, cx))),
-    };
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_16))
-        .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("A lead agent and the helpers it can call. Pick one wherever you pick an agent."))
-        .child(new);
-    let chips = state.shown().enumerate().map(|(i, p)| {
-        let on = state.picked.as_ref() == Some(&p.key());
-        let unsaved = state.drafts.get(&p.key()).is_some_and(|d| d.changed(cx));
-        let key = p.key();
-        let bad = match () {
-            _ if state.gone(&key) => Some("deleted"),
-            _ if p.error.is_empty() => None,
-            _ if p.digest.is_empty() => Some("cannot open"),
-            _ => Some("cannot run"),
+    let presets = here(shell, w);
+    let total = presets.len();
+    let naming = state.naming.as_ref().filter(|f| f.what == Naming::New).map(|form| name_form(shell, w, form, cx));
+    if state.failed && total == 0 {
+        return div().flex().flex_col().gap(px(theme::SPACE_16)).children(naming).child(notice(Tone::Fail, "Could not read the presets", "co:op gave no list."));
+    }
+    let new = cx.listener(|this: &mut Shell, _: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut Context<Shell>| this.start_naming(Naming::New, window, cx));
+    if total == 0 && state.read {
+        return match naming {
+            Some(form) => form,
+            None => blank_page(
+                none_yet(shell, "presets"),
+                "A preset is a lead agent and the helpers it can call for advice, reviews or small edits. Pick one wherever you pick an agent.",
+                [blank_button("preset-new", "New preset", true).on_click(new)],
+            ),
         };
-        let chip = action(("preset-chip", i))
-            .px(px(theme::SPACE_12))
-            .py(px(theme::SPACE_8))
-            .rounded(px(theme::RADIUS_8))
-            .border_1()
-            .border_color(if on { theme::border_selected() } else { theme::ring() })
-            .when(on, |d| d.bg(theme::wash_selected()))
-            .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(p.name.clone()))
-                    .when(unsaved, |d| d.child(div().type_sm().text_color(theme::attention()).child("not saved"))),
-            )
-            .child(div().type_sm().map(|d| match bad {
-                Some(why) => d.text_color(theme::attention()).child(format!("{} · {why}", owner(w, &p.folder))),
-                None => d.text_color(theme::muted()).child(format!("{} · {}", owner(w, &p.folder), p.team())),
-            }))
-            .on_click(cx.listener(move |this, _, _, cx| this.pick_preset(key.clone(), cx)));
-        crate::controls::probe(chip, || format!("preset chip {}", p.name))
-    });
-    let chips: Vec<_> = chips.collect();
-    let body = match state.preset() {
-        Some(p) => Some(card(shell, w, p, cx).into_any_element()),
-        None if state.failed => Some(notice(Tone::Fail, "Could not read the presets", "co:op gave no list.").into_any_element()),
-        None if !state.read => Some(hint("Reading the presets…").into_any_element()),
-        None if state.naming.is_none() => Some(
-            div()
-                .py(px(theme::SPACE_32))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(icon(Glyph::Preset, theme::ICON_LG, theme::muted()))
-                .child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("No presets yet"))
-                .child(hint("Let one agent do the work and ask others for advice, reviews or small edits."))
-                .into_any_element(),
-        ),
-        None => None,
+    }
+    let rows: Vec<gpui::AnyElement> = presets
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let key = p.key();
+            let unsaved = state.drafts.get(&key).is_some_and(|d| d.changed(cx));
+            let mark = match () {
+                _ if state.gone(&key) => Some("Files deleted"),
+                _ if !p.error.is_empty() => Some(if p.digest.is_empty() { "Cannot open" } else { "Cannot run" }),
+                _ if unsaved => Some("Not saved"),
+                _ => None,
+            };
+            let lead = p.lead.targets.first().map_or_else(|| "None".to_string(), |t| match t.model.is_empty() {
+                true => t.agent.clone(),
+                false => format!("{} · {}", t.agent, t.model),
+            });
+            let helpers = if p.roles.is_empty() { "None".to_string() } else { p.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ") };
+            let row = row_frame(action(("preset-row", i)))
+                .hover(|d| d.bg(theme::wash_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_preset(key.clone(), cx)))
+                .child(name_cell(p.name.clone(), mark, Some(p.error.clone()).filter(|e| !e.is_empty())))
+                .child(cell(LEAD).child(lead))
+                .when(!beside, |d| d.child(cell(HELPERS).child(helpers)))
+                .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(project_tags(&[owner(w, &p.folder)], !beside)));
+            crate::controls::probe(row, || format!("preset row {}", p.name)).into_any_element()
+        })
+        .collect();
+    let mut columns = vec![column("Name", None), column("Lead", Some(LEAD))];
+    if !beside {
+        columns.push(column("Helpers", Some(HELPERS)));
+    }
+    columns.push(column("Projects", Some(if beside { PROJECTS_BESIDE } else { PROJECTS })));
+    let add = match state.naming.is_some() {
+        true => ButtonSize::SMALL.icon(icon(Glyph::Add, theme::ICON_SM, theme::text_disabled())).idle("preset-new", "Add", "Finish the name above first"),
+        false => add_button("preset-new", "Adds a preset: a lead agent and its helpers").on_click(new),
     };
-    let naming = state.naming.as_ref().map(|form| name_form(shell, w, form, cx));
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_16))
-        .child(head)
-        .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(theme::SPACE_8)).children(chips)))
-        .children(naming)
-        .children(body)
+    let list = table_frame(Kind::Presets, total, add, columns, rows, empty("Reading the presets", ""));
+    div().flex().flex_col().gap(px(theme::SPACE_16)).children(naming).child(list)
+}
+
+/// The open preset, in place of the tiles and the table.
+pub fn editor(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let preset = shell.presets.preset().filter(|_| shell.on_preset())?;
+    let naming = shell.presets.naming.as_ref().filter(|f| f.what != Naming::New).map(|form| name_form(shell, w, form, cx));
+    Some(div().flex().flex_col().gap(px(theme::SPACE_16)).children(naming).child(card(shell, w, preset, cx)))
 }
 
 impl Shell {
     /// Reads every preset: the person's own, and each project's.
     pub fn read_presets(&mut self, cx: &mut Context<Self>) {
+        let projects = self.preset_projects();
         if self.mode == Mode::Demo {
+            self.presets.asked = Some(projects);
             if !self.presets.read {
                 (self.presets.list, self.presets.read) = (crate::demo::presets(), true);
             }
@@ -829,12 +843,48 @@ impl Shell {
         if std::mem::replace(&mut self.presets.reading, true) {
             return;
         }
-        let projects = self.preset_projects();
+        self.presets.asked = Some(projects.clone());
         cx.spawn(async move |this, cx| {
             let list = cx.background_executor().spawn(async move { read(projects) }).await;
             let _ = this.update(cx, |this, cx| this.presets_read(list, cx));
         })
         .detach();
+    }
+
+    /// Reads the presets when the Loadout page is in view and has not read those of every project.
+    pub fn presets_follow(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Loadout && !self.presets.reading && self.presets.asked.as_ref() != Some(&self.preset_projects()) {
+            self.read_presets(cx);
+        }
+    }
+
+    /// Whether the page of one preset is in view.
+    pub fn on_preset(&self) -> bool {
+        self.page == Page::Loadout && self.loadout.tab == Some(Kind::Presets) && self.presets.preset().is_some()
+    }
+
+    /// Goes back from a preset's page to the table. Its unsaved changes stay.
+    pub fn leave_preset(&mut self, cx: &mut Context<Self>) -> bool {
+        let on = self.on_preset();
+        if on {
+            self.shut_preset(cx);
+        }
+        on
+    }
+
+    pub fn shut_preset(&mut self, cx: &mut Context<Self>) {
+        self.arm_preset(false, cx);
+        self.leave_preset_name();
+        (self.presets.picked, self.presets.open, self.run_menu) = (None, None, None);
+    }
+
+    /// Another project chosen shows no preset of the last one.
+    pub fn preset_follows_scope(&mut self, cx: &mut Context<Self>) {
+        let folder = self.scope.project.as_ref().and_then(|name| self.project_folder(name));
+        let Some((of, _)) = &self.presets.picked else { return };
+        if self.scope.project.is_some() && !of.is_empty() && Some(of) != folder.as_ref() {
+            self.shut_preset(cx);
+        }
     }
 
     fn preset_projects(&self) -> Vec<String> {
@@ -866,8 +916,7 @@ impl Shell {
             self.presets.drafts.remove(&key);
         }
         if self.presets.preset().is_none() {
-            self.presets.picked = self.presets.list.first().map(Preset::key);
-            self.presets.open = None;
+            (self.presets.picked, self.presets.open) = (None, None);
         }
         if self.presets.naming.as_ref().is_some_and(|f| f.what != Naming::New && !f.busy && self.presets.gone(&f.of)) {
             self.presets.naming = None;
@@ -985,7 +1034,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Escape takes back a name being typed before it closes Settings.
+    /// Escape takes back a name being typed before it leaves the page.
     pub fn leave_preset_name(&mut self) -> bool {
         self.presets.naming.take_if(|f| !f.busy).is_some() | self.presets.helper.take().is_some()
     }
@@ -1101,13 +1150,21 @@ impl Shell {
         cx.notify();
     }
 
-    /// The page with a row open, for a screenshot: "row", "new" or "empty".
+    /// The table, or the first preset's page with a row or a menu open, for a screenshot.
     pub fn stage_presets(&mut self, how: &str, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.read_presets(cx);
+        if !matches!(how, "" | "new" | "empty")
+            && let Some(first) = self.presets.list.first().map(Preset::key)
+        {
+            self.pick_preset(first, cx);
+        }
         match how {
             "row" => self.presets.open = Some(1),
             "lead" => self.presets.open = Some(0),
-            "new" => self.start_naming(Naming::New, window, cx),
+            "new" => {
+                self.presets.picked = None;
+                self.start_naming(Naming::New, window, cx)
+            }
             "model" => self.preset_menu(MODEL_MENU, (1, 0), window, cx),
             "effort" => self.preset_menu(EFFORT_MENU, (1, 0), window, cx),
             "agent" => self.preset_menu(AGENT_MENU, (0, 0), window, cx),
