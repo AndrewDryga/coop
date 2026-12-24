@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,9 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // Open the same home twice through Run. Check what the runtime actually
@@ -297,5 +300,68 @@ func TestPersonalCopiesSurviveUnconfirmedCancellation(t *testing.T) {
 	}
 	if review, err := ReviewApprovalFiles(cfg, spec.Repo); err != nil || review.Pending() {
 		t.Fatalf("saved before confirmed retirement: %v", err)
+	}
+}
+
+// The fixture stands in for admission and Docker. The editor launch builds
+// and validates the real mounts and must reach the agent's start callback.
+func TestFilteredEditorHomeLaunch(t *testing.T) {
+	for _, name := range []string{"claude", "codex", "grok", "antigravity"} {
+		t.Run(name, func(t *testing.T) {
+			f, d := filteredFixture(t)
+			repo := f.record.Project
+			cfg := &config.Config{ConfigDir: realTempDir(t), HomeInBox: "/home/node", MCPInBox: "/home/node/.mcp.json", Egress: "filtered", Homes: true}
+			cfg.MCPFile = filepath.Join(cfg.ConfigDir, "mcp.json")
+			agent, _ := agents.Get(name)
+			spec := RunSpec{
+				Ctx: t.Context(), Repo: repo, Workdir: repo, Image: f.image, Cmd: agent.ACP(cfg), Agent: name,
+				ForceNoTTY: true, NetworkClient: egress.ClientACP, Homes: true, ShareACPSessions: true, Quiet: true,
+				CapturedEgress: &CapturedEgress{Store: f.store, Project: repo, Fingerprint: f.policy.Fingerprint},
+				Stdout:         io.Discard, Stderr: io.Discard,
+			}
+			ops := defaultCompositionArtifactOps()
+			ops.prepareFiltered = func(_ context.Context, cfg *config.Config, _ runtime.Runtime, spec RunSpec, _ *CapturedEgress, _ string, _ *networkSmokeLaunch, sections *launchSections) (*filteredExecution, error) {
+				f.authorityConfig, f.authoritySpec, f.sections = cfg, spec, sections
+				f.unsafeRoots = filteredWritableRoots(cfg, spec)
+				f.native = spec.native
+				return f, nil
+			}
+			target := filepath.Join(cfg.HomeInBox, agents.HomeDir(name))
+			seen := map[string]runtime.DockerMount{}
+			agentName := f.ref("agent").Name
+			d.onStart = func(role string) {
+				if role == "agent" {
+					for _, m := range d.containers[agentName].Mounts {
+						seen[m.Destination] = m
+					}
+				}
+			}
+			rt := recorderRuntime(t, filepath.Join(t.TempDir(), "runtime"))
+			// The fixture returns 7 once the agent attaches.
+			if code, err := runWithCompositionArtifacts(cfg, rt, spec, ops); err != nil || code != 7 {
+				t.Fatalf("filtered editor launch: exit %d, %v, daemon %v", code, err, d.log)
+			}
+			home, err := NativeHomePath(cfg, name, cfg.ActiveProfile(name), repo, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings, history, source := target, target, home
+			switch a := agent.(type) {
+			case agents.EditableSettings:
+				history, source = filepath.Join(target, a.SettingsHistoryDir()), filepath.Join(home, a.SettingsHistoryDir())
+			case agents.ConversationSettings:
+				dir, _, _ := a.ConversationStorage()
+				history, source = filepath.Join(target, conversationStore), filepath.Join(home, dir)
+			default:
+				// Codex uses a generated file over its persistent session home.
+				settings = filepath.Join(target, "config.toml")
+			}
+			if m := seen[settings]; m.Type != "bind" || filepath.Dir(m.Source) != f.runfiles || m.RW != (settings == target) {
+				t.Errorf("expected private settings at %s, got %+v", settings, m)
+			}
+			if m := seen[history]; m.Type != "bind" || !m.RW || m.Source != source {
+				t.Errorf("expected editor history from %s at %s, got %+v", source, history, m)
+			}
+		})
 	}
 }

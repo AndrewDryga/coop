@@ -471,6 +471,7 @@ type compositionArtifactOps struct {
 	chmod             func(string, os.FileMode) error
 	assembleAgentsDir func(parent string, files []genFile) (string, error)
 	gitHookDir        func(parent string) (string, error)
+	prepareFiltered   func(context.Context, *config.Config, runtime.Runtime, RunSpec, *CapturedEgress, string, *networkSmokeLaunch, *launchSections) (*filteredExecution, error)
 }
 
 const coopIgnoreSnapshotLimit = 1 << 20
@@ -531,7 +532,7 @@ func composedCopyDir(repo, artifactParent, pattern string, exposedRoots ...strin
 func defaultCompositionArtifactOps() compositionArtifactOps {
 	return compositionArtifactOps{
 		writeFile: writeTempFile, chmod: os.Chmod, assembleAgentsDir: assembleAgentsDir,
-		gitHookDir: gitHookDir,
+		gitHookDir: gitHookDir, prepareFiltered: prepareFilteredExecution,
 	}
 }
 
@@ -1198,7 +1199,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			// still caught once, and the next one after this run takes its default action again.
 			defer stopInterrupt()
 		}
-		filtered, err = prepareFilteredExecution(spec.Ctx, cfg, rt, spec, spec.CapturedEgress, composeFile, spec.networkSmoke, sections)
+		filtered, err = artifacts.prepareFiltered(spec.Ctx, cfg, rt, spec, spec.CapturedEgress, composeFile, spec.networkSmoke, sections)
 		if filtered != nil {
 			// One implementation, called from every path that starts a filtered launch — see
 			// filteredExecution.teardown for why it must not be copied into a second launcher.
