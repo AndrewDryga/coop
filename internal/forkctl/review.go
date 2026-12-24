@@ -55,6 +55,7 @@ func requireForkBranch(ws, name string) error {
 type forkReviewCandidate struct {
 	dir      string
 	base     string
+	target   string // full symbolic parent reference, or HEAD when detached
 	name     string
 	tip      string // the fork's own tip, before the rebase gave its commits ids that exist only here
 	conflict bool
@@ -136,10 +137,45 @@ func (c forkReviewCandidate) detachBase() error {
 	return forkspace.GitDetach(context.Background(), c.dir, c.base)
 }
 
-// prepareForkReviewCandidate clones the parent's committed HEAD, fetches the fork's named branch,
-// and rebases that branch in the scratch clone. Neither source repo is modified: local clone/fetch
-// reads objects only, and every checkout/rebase occurs under c.dir. Preview rebases stay unsigned;
-// signing changes commit identity, not the tree the gate checks, and must not invoke pinentry here.
+// Read both from a single metadata snapshot. Switching branches at the same
+// commit changes which branch a person would think the review applies to.
+func reviewParent(repo string) (string, string, error) {
+	pair, err := observed(repo, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+	base, target, ok := strings.Cut(pair, "\n")
+	if err != nil || !ok || !forkspace.ValidObjectID(base) || target == "" || strings.Contains(target, "\n") {
+		return "", "", errors.Join(errors.New("cannot read parent HEAD for review"), err)
+	}
+	return base, target, nil
+}
+
+func (c forkReviewCandidate) parentBranch() string {
+	return strings.TrimPrefix(c.target, "refs/heads/")
+}
+
+func reviewForkTip(repo, name string) (string, error) {
+	ref := "refs/heads/" + name
+	commit, err := observed(repo, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil || !forkspace.ValidObjectID(commit) {
+		return "", errors.Join(fmt.Errorf("cannot read review commit for %s", ref), err)
+	}
+	return commit, nil
+}
+
+func (c forkReviewCandidate) checkSources(repo, ws string) error {
+	base, target, err := reviewParent(repo)
+	if err != nil || base != c.base || target != c.target {
+		return errors.Join(errors.New("parent changed during review. Run the review again"), err)
+	}
+	tip, err := reviewForkTip(ws, c.name)
+	if err != nil || tip != c.tip {
+		return errors.Join(errors.New("fork changed during review. Run the review again"), err)
+	}
+	return nil
+}
+
+// Pin both inputs before copying. Local clones can hardlink parent objects into
+// the writable check tree. Use the same independent transfer as session review.
+// Preview rebases stay unsigned to avoid prompting for a signing key.
 func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c forkReviewCandidate, err error) {
 	c.dir, err = box.PrivateReviewDir(cfg, repo, ws)
 	if err != nil {
@@ -152,27 +188,29 @@ func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c fo
 			c = forkReviewCandidate{}
 		}
 	}()
-	if err = forkspace.GitClone(repo, c.dir); err != nil {
+	ctx := context.Background()
+	c.name = name
+	if c.base, c.target, err = reviewParent(repo); err != nil {
+		return c, err
+	}
+	if c.tip, err = reviewForkTip(ws, name); err != nil {
+		return c, err
+	}
+	if err = forkspace.GitClonePinnedContext(ctx, repo, c.dir, c.base); err != nil {
 		return c, fmt.Errorf("clone parent into review scratch: %w", err)
 	}
 	if err = forkspace.PropagateGitIdentity(repo, c.dir); err != nil {
 		return c, fmt.Errorf("prepare review scratch Git identity: %w", err)
 	}
-	c.base = forkspace.GitOut(c.dir, "rev-parse", "HEAD")
-	if c.base == "" {
-		return c, errors.New("review scratch has no parent HEAD")
-	}
-	// Detach before the forced fetch so a fork named after the parent's checked-out branch cannot
-	// collide with Git's refusal to update the current branch.
+	// The fork can have the same name as the parent's current branch.
 	if err = c.detachBase(); err != nil {
 		return c, fmt.Errorf("detach review scratch base: %w", err)
 	}
-	c.name = name
-	if err = forkspace.GitRun(c.dir, "fetch", "--quiet", "--no-tags", ws, "+"+name+":refs/heads/"+name); err != nil {
+	if err = forkspace.GitFetchPinnedContext(ctx, ws, c.dir, c.tip); err != nil {
 		return c, fmt.Errorf("fetch fork into review scratch: %w", err)
 	}
-	if c.tip = forkspace.GitOut(c.dir, "rev-parse", "--verify", "refs/heads/"+name); c.tip == "" {
-		return c, errors.New("review scratch has no fork tip")
+	if err = forkspace.GitRefCommand(ctx, c.dir, "update-ref", "refs/heads/"+name, c.tip).Run(); err != nil {
+		return c, fmt.Errorf("set review branch: %w", err)
 	}
 	// As the merge does, replay only the fork's own commits when it still holds copies of commits
 	// the branch has rewritten: the gate then checks what the merge would land.
@@ -188,6 +226,9 @@ func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c fo
 			return c, fmt.Errorf("rebase review scratch failed and abort failed: %v; %w", err, abortErr)
 		}
 		c.conflict = true
+	}
+	if err = c.checkSources(repo, ws); err != nil {
+		return c, err
 	}
 	keep = true
 	return c, nil
@@ -208,7 +249,7 @@ func recordReviewConflict(repo, ws, name string, candidate forkReviewCandidate) 
 	if forkspace.GitOut(ws, "rev-parse", "HEAD") == candidate.tip && forkspace.GitOut(repo, "rev-parse", "HEAD") == candidate.base {
 		// A record that cannot be written leaves the review as it was without one: the conflict is
 		// still reported, and a merge finds it again.
-		_, _ = tasks.RecordForkReviewConflict(repo, identity, candidate.tip, candidate.base, gitBranch(repo))
+		_, _ = tasks.RecordForkReviewConflict(repo, identity, candidate.tip, candidate.base, candidate.parentBranch())
 	}
 	return forkNeedsRebase(repo, name)
 }
@@ -295,6 +336,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		return -1, err
 	}
 	reviewRepo, ref := repo, "review/"+name
+	var into string
 	commits := forkLogRange(repo, ref) // the fork's own commits, which a person can look up afterwards
 	outcome := forkReviewGateUnchecked
 	var changed, conflictFiles []string
@@ -307,20 +349,19 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		}
 		defer candidate.cleanup()
 		reviewRepo, ref = candidate.dir, candidate.name
+		into = candidate.parentBranch()
 		// The copy's commits are the fork's rebased onto the parent, with new ids that exist nowhere
 		// once the copy is gone, so the dossier lists the fork's own, as the review without --gate does.
 		commits = candidate.base + ".." + candidate.tip
 		if own := forkOwnBase(repo, "review/"+name); own != "" {
 			commits = own + ".." + candidate.tip
 		}
+		subject := checkSubject{fork: name, commit: candidate.tip, preview: &candidate}
 		pinnedCandidateHead := ""
 		if candidate.conflict {
 			outcome = forkReviewGateConflict
 			conflictFiles = candidate.conflictFiles
-			loopRebases = recordReviewConflict(repo, ws, name, candidate)
-			recordConflictRun(repo, candidate.base, checkSubject{fork: name, commit: candidate.tip}, checks, conflictFiles)
 		} else {
-			closeReviewedConflict(repo, name, candidate)
 			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
 			if identityErr != nil {
 				return -1, fmt.Errorf("pin review scratch: %w", identityErr)
@@ -335,7 +376,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			} else {
 				// The disposable copy may get ignored build output; the identity and cleanliness check
 				// below catches anything else the checks change.
-				run, gateErr := c.runChecks(repo, candidate.dir, plan, true, "", checkSubject{fork: name, commit: candidate.tip})
+				run, gateErr := c.runChecks(repo, candidate.dir, plan, true, "", subject)
 				if gateErr != nil {
 					return -1, fmt.Errorf("run review gate: %w", gateErr)
 				}
@@ -373,8 +414,26 @@ func (c *Control) ForkReview(args []string) (int, error) {
 				return -1, fmt.Errorf("restore pinned review branch after gate: %w", err)
 			}
 		}
+		if err := candidate.checkSources(repo, ws); err != nil {
+			return -1, err
+		}
+		if candidate.conflict {
+			loopRebases = recordReviewConflict(repo, ws, name, candidate)
+			recordConflictRun(repo, candidate.base, subject, checks, conflictFiles)
+		} else {
+			closeReviewedConflict(repo, name, candidate)
+		}
+		if len(results) > 0 {
+			run := checkRun{checks: checks, results: results, green: outcome == forkReviewGateGreen}
+			if err := recordChecks(repo, true, candidate.base, subject, run); err != nil {
+				ui.Warn("Could not record this check run of fork %s: %v", name, err)
+			}
+		}
 	} else if err := gitFetchInto(repo, ws, name); err != nil {
 		return -1, fmt.Errorf("%s: git fetch: %w", name, err)
+	}
+	if !gate {
+		into = gitBranch(repo)
 	}
 	local, err := reviewLocalFiles(repo, ws, false)
 	if err != nil {
@@ -382,7 +441,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	}
 	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed, rebase: loopRebases, conflictFiles: conflictFiles}
 	if asJSON {
-		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState)
+		brief, err := readForkBrief(reviewRepo, repo, into, commits, name, ref, gateState)
 		if err != nil {
 			return -1, err
 		}
@@ -397,7 +456,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		return outcome.exitCode(), nil
 	}
 	// Into names the parent's branch: in the gated copy HEAD is detached, so it could only say "HEAD".
-	if err := c.forkBriefAt(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState); err != nil {
+	if err := c.forkBriefAt(reviewRepo, repo, into, commits, name, ref, gateState); err != nil {
 		return -1, err
 	}
 	local.report()

@@ -180,6 +180,9 @@ func (r checkRun) failedNote() string {
 // changes the checked tree holds. An empty commit is the checked tree's HEAD before the first
 // check: a merge checks the fork's own rebased clone.
 type checkSubject struct {
+	// Ordinary previews validate both source tips and the check tree before
+	// recording the result. The base must remain the one used by the rebase.
+	preview  *forkReviewCandidate
 	isolated forkspace.Identity
 	tree     string
 	fork     string
@@ -210,7 +213,9 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 	// branch, so say which tree is being checked and with what, before anything can pass or fail.
 	if review {
 		branch := "the captured parent"
-		if isolatedParent == "" {
+		if subject.preview != nil {
+			branch = subject.preview.parentBranch()
+		} else if isolatedParent == "" {
 			branch = gitBranch(gateRepo)
 		}
 		ui.Note("Checking the changes after rebasing onto %s", branch)
@@ -220,7 +225,12 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 	if isolatedParent == "" {
 		c.noteUncommittedGate(gateRepo, checks)
 	}
-	reviewBase := strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "refs/coop/session-parent^{commit}"))
+	var reviewBase string
+	if subject.preview != nil {
+		reviewBase = subject.preview.base
+	} else {
+		reviewBase = strings.TrimSpace(forkspace.GitOut(treeDir, "rev-parse", "--verify", "refs/coop/session-parent^{commit}"))
+	}
 	if reviewBase == "" {
 		if isolatedParent == "" {
 			reviewBase = strings.TrimSpace(forkspace.GitOut(gateRepo, "rev-parse", "--verify", "HEAD^{commit}"))
@@ -270,6 +280,9 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 		if check.name != "" {
 			ui.Note("  %s", result.line(ui.Green("✓"), ui.Red("✗")))
 		}
+	}
+	if subject.preview != nil {
+		return run, nil
 	}
 	if err := recordChecks(gateRepo, review, reviewBase, subject, run); err != nil {
 		ui.Warn("Could not record this check run of fork %s: %v", subject.fork, err)

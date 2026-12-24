@@ -2,6 +2,7 @@ package forkctl
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,6 +84,81 @@ func TestPrepareForkReviewCandidate(t *testing.T) {
 			t.Errorf("failed preview leaked scratch entries: %v", entries)
 		}
 	})
+}
+
+func TestForkReviewGatePinsSources(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	for _, change := range []string{"none", "parent", "fork", "branch", "detach", "detached", "candidate"} {
+		t.Run(change, func(t *testing.T) {
+			repo, ws := setupReviewGateFork(t, false)
+			if change == "detached" {
+				git(t, repo, "checkout", "--detach", "-q")
+			}
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			tip := forkspace.GitOut(ws, "rev-parse", "refs/heads/perf")
+			git(t, repo, "tag", "before-checks")
+			git(t, ws, "tag", "fork-only")
+			c := &Control{
+				cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
+				rt:  runtime.Runtime{Name: "true"},
+				checkExit: func(dir string, _ gateCheck, _ io.Writer) (int, error) {
+					if got := forkspace.GitOut(dir, "show-ref", "--tags"); got != base+" refs/tags/before-checks" {
+						t.Errorf("expected only the parent tag at %s in the check tree, got %q", base, got)
+					}
+					// A local clone may hardlink loose objects to the parent. A
+					// check must only ever see its own copy, loose or packed.
+					object := filepath.Join(".git", "objects", base[:2], base[2:])
+					a, err := os.Stat(filepath.Join(repo, object))
+					if err != nil {
+						t.Fatal(err)
+					}
+					b, err := os.Stat(filepath.Join(dir, object))
+					if err == nil && os.SameFile(a, b) {
+						t.Error("scratch shares parent object")
+					} else if err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					switch change {
+					case "branch":
+						git(t, repo, "checkout", "-qb", "different")
+					case "detach":
+						git(t, repo, "checkout", "--detach", "-q")
+					case "parent", "fork":
+						source := repo
+						if change == "fork" {
+							source = ws
+						}
+						git(t, source, "commit", "--allow-empty", "-qm", "new work")
+					case "candidate":
+						if err := os.WriteFile(filepath.Join(dir, "fork.txt"), []byte("changed"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return 0, nil
+				},
+			}
+			out, code, err := reviewCommandOutput(t, c, "perf", "--gate", "--stat")
+			last, readErr := readLastChecks(repo, "perf")
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if change == "parent" || change == "fork" || change == "branch" || change == "detach" {
+				if err == nil || !strings.Contains(err.Error(), "changed during review") || code == 0 || last != nil || strings.Contains(out, "Project checks passed") {
+					t.Fatalf("stale review: %d %v, last=%+v\n%s", code, err, last, out)
+				}
+				return
+			}
+			want := "passed"
+			if change == "candidate" {
+				want = "failed"
+			}
+			if err != nil || (code == 0) != (want == "passed") || last == nil || last.State != want || last.Commit != tip || last.Base != base {
+				t.Fatalf("gate: %d %v, last=%+v\n%s", code, err, last, out)
+			}
+		})
+	}
 }
 
 func TestForkReviewGateOutcomes(t *testing.T) {
