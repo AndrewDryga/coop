@@ -227,7 +227,7 @@ func encodeAccountApproval(record accountApproval) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) >= 1<<20 {
-		return nil, errors.New("the project requests too many account selections")
+		return nil, errors.New("the account approval record exceeds the 1 MiB limit")
 	}
 	return append(data, '\n'), nil
 }

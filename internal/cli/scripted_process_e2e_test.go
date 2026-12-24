@@ -457,15 +457,8 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
-		if a, _ := agents.Get(provider); !mount.ReadOnly {
-			if sidecars, ok := a.(agents.HistorySidecars); ok {
-				leaf := filepath.Base(mount.Target)
-				if slices.Contains(sidecars.HistorySidecars(), leaf) && mount.Target == filepath.Join(filepath.Dir(profileTarget), leaf) && mount.Source == filepath.Join(filepath.Dir(profileSource), leaf) {
-					continue
-				}
-			}
-		}
-		if recordedWorkerMount(mount, repoTarget) || recordedClientInputs(mount, provider) {
+		if recordedHistorySidecar(mount, provider, profileSource, profileTarget) ||
+			recordedWorkerMount(mount, repoTarget) || recordedClientInputs(mount, provider) {
 			continue
 		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
@@ -514,6 +507,41 @@ func recordedWorkerMount(m processMount, repo string) bool {
 	parent := filepath.Dir(filepath.Dir(rel))
 	return filepath.Base(parent) == tasks.StateInProgress && filepath.Base(filepath.Dir(parent)) == "tasks" &&
 		(leaf == "tmp" || leaf == "artifacts" || leaf == "screenshots") && leaf == filepath.Base(m.Source) && strings.HasPrefix(filepath.Base(dir), "coop-task-outputs-draft-")
+}
+
+func TestProviderScriptedHistoryMountFollowsTheReviewedAccount(t *testing.T) {
+	const source = "<root>/config/claude/native-homes/work/project/home"
+	const target = "<container>/home/node/.claude"
+	match := func(m processMount) bool {
+		return recordedHistorySidecar(m, "claude", source+"/projects", target+"/projects")
+	}
+	good := processMount{Source: source + "/plans", Target: target + "/plans"}
+	if !match(good) {
+		t.Fatal("the account's plans directory was rejected")
+	}
+	for _, bad := range []processMount{
+		{Source: strings.Replace(good.Source, "/work/", "/other/", 1), Target: good.Target},
+		{Source: good.Source, Target: target + "/todos"},
+		{Source: source + "/settings.json", Target: target + "/settings.json"},
+		{Source: good.Source, Target: good.Target, ReadOnly: true},
+		{Source: good.Source, Target: good.Target, Named: true},
+	} {
+		if match(bad) {
+			t.Errorf("unexpected history mount %#v", bad)
+		}
+	}
+}
+
+func recordedHistorySidecar(m processMount, provider, source, target string) bool {
+	if m.Named || m.ReadOnly {
+		return false
+	}
+	a, _ := agents.Get(provider)
+	sidecars, ok := a.(agents.HistorySidecars)
+	leaf := filepath.Base(m.Target)
+	return ok && slices.Contains(sidecars.HistorySidecars(), leaf) &&
+		m.Target == filepath.Join(filepath.Dir(target), leaf) &&
+		m.Source == filepath.Join(filepath.Dir(source), leaf)
 }
 
 func recordedClientInputs(m processMount, provider string) bool {
