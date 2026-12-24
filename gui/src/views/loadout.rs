@@ -68,11 +68,22 @@ pub struct State {
     pub import: Option<super::skills::ImportForm>,
     /// The server or skill whose switch was pressed and where it goes, while coop saves it.
     pub(super) switching: Option<(Kind, String, bool)>,
+    /// The offers of an MCP server the person declined, and the one being saved: the save goes on
+    /// when its form is closed.
+    declined: std::collections::HashSet<OfferKey>,
+    adding: Option<OfferKey>,
+    /// The last frame drew the card whose token field is open.
+    card_drawn: std::cell::Cell<bool>,
 }
 
 impl State {
     pub fn panel(&self) -> bool {
-        self.mcp.is_some() || self.ssh.is_some() || self.skill.is_some() || self.import.is_some()
+        self.mcp.as_ref().is_some_and(|f| !f.inline) || self.ssh.is_some() || self.skill.is_some() || self.import.is_some()
+    }
+
+    /// A conversation in view has the token field of its MCP server card open.
+    pub fn asking(&self) -> bool {
+        self.card_drawn.get() && self.mcp.as_ref().is_some_and(|f| f.inline && !f.busy)
     }
 
     /// Closes every form.
@@ -82,7 +93,7 @@ impl State {
 
     /// Who gets what the open form is about: whether all projects do, and the chosen ones.
     fn sharing(&mut self) -> Option<(&mut bool, &mut Vec<String>)> {
-        if let Some(f) = self.mcp.as_mut() {
+        if let Some(f) = self.mcp.as_mut().filter(|f| !f.inline) {
             Some((&mut f.all, &mut f.projects))
         } else if let Some(f) = self.skill.as_mut() {
             Some((&mut f.all, &mut f.projects))
@@ -123,6 +134,29 @@ pub struct McpForm {
     /// Which test runs: a token typed since makes its answer old.
     test: u64,
     opened: u64,
+    /// The conversation whose agent asked for it, and the project it asked for.
+    asked: Option<(OfferKey, String)>,
+    /// The form is that conversation's card, not the side panel.
+    inline: bool,
+}
+
+/// An offer in a conversation: the thread, the message and its place there.
+type OfferKey = (usize, usize, usize);
+
+/// A sentence for a conversation's agent, held while the agent works.
+pub struct BoxTell {
+    thread: usize,
+    text: String,
+    shown: String,
+    /// It is true only in a new box: the old one ends first.
+    new_box: bool,
+    closed: bool,
+}
+
+impl BoxTell {
+    pub fn waits_in(&self, thread: &crate::acp::Thread) -> bool {
+        thread.goes_on(self.thread)
+    }
 }
 
 pub struct SshForm {
@@ -774,7 +808,7 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
             crate::controls::switch(("mcp-switch", i), shown, why.clone()).when(why.is_none(), |d| {
                 d.tipped(says).on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.switch_mcp(&name, &at, !on, cx);
+                    this.switch_mcp(&name, &at, !on, None, cx);
                 }))
             })
         });
@@ -1019,6 +1053,37 @@ fn address_fault(url: &str) -> Option<&'static str> {
 }
 
 impl McpForm {
+    fn new(l: &Loadout, was: Option<McpServer>, here: Option<String>, cx: &mut Context<Shell>) -> Self {
+        let of = was.clone().unwrap_or_default();
+        McpForm {
+            digest: l.digest.clone(),
+            name: input("sentry", &of.name, cx),
+            program: !of.program.is_empty() && of.url.is_empty(),
+            address: input("https://mcp.example.com/mcp", &of.url, cx),
+            command: input("npx -y @acme/mcp-server", &of.program, cx),
+            token: SecretValue::new(),
+            focus: cx.focus_handle(),
+            all: of.all,
+            projects: if was.is_some() { of.projects } else { here.into_iter().collect() },
+            was,
+            busy: false,
+            error: None,
+            armed: false,
+            tested: Tested::No,
+            tested_for: String::new(),
+            test: 0,
+            opened: opening(),
+            asked: None,
+            inline: false,
+        }
+    }
+
+    /// The form is the open card of this offer and holds what the card shows: a message still
+    /// being written can change the address after the form opened.
+    fn answers(&self, key: OfferKey, asked: &loadout::Asked, cx: &gpui::App) -> bool {
+        self.inline && self.asked.as_ref().is_some_and(|(k, _)| *k == key) && self.address.read(cx).text() == asked.url && self.name.read(cx).text() == asked.name
+    }
+
     pub fn token_empty(&self) -> bool {
         self.token.is_empty()
     }
@@ -1070,8 +1135,147 @@ impl McpForm {
     }
 }
 
+/// An MCP server an agent asked for in a conversation, as a card there. The name, the address and
+/// the reason are the agent's; whether the server is already there is co:op's. Only a press adds it.
+pub fn mcp_card(shell: &Shell, key: OfferKey, dir: &str, about: &str, (taken, whole): (bool, bool), uid: usize, cx: &mut Context<Shell>) -> Option<Div> {
+    let asked = loadout::asked(about)?;
+    let facts = shell.offer_facts.borrow();
+    let l = facts.loadout.clone();
+    // A fork's conversation runs in the fork's folder: its servers are its project's.
+    // coop's own name for the project, which its lists go by, and the one the window shows.
+    let listed = l.project(dir).filter(|p| !p.name.is_empty());
+    let project = listed.map(|p| p.name.clone());
+    let label = facts.paths.get(dir).cloned().or_else(|| project.as_ref().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()));
+    drop(facts);
+    let have = l.servers.iter().find(|s| s.name == asked.name);
+    let same = have.is_some_and(|s| s.url == asked.url);
+    let given = project.as_ref().is_some_and(|p| have.is_some_and(|s| same && (s.all || s.projects.contains(p))));
+    let form = shell.loadout.mcp.as_ref().filter(|f| f.answers(key, &asked, cx));
+    shell.loadout.card_drawn.set(shell.loadout.card_drawn.get() || form.is_some());
+    let busy = shell.loadout.adding.is_some() || matches!(&shell.loadout.switching, Some((Kind::Mcp, name, _)) if *name == asked.name);
+    let (title, color) = match () {
+        _ if given => (format!("{} is added", asked.name), theme::success()),
+        _ if shell.loadout.declined.contains(&key) => (format!("You declined {}", asked.name), theme::muted()),
+        _ if taken => (format!("The request for {} is closed", asked.name), theme::muted()),
+        _ => (format!("Add the MCP server {}?", asked.name), theme::attention()),
+    };
+    let open = !given && !taken;
+    let line = |name: &'static str, value: Div| div().flex().items_baseline().gap(px(theme::SPACE_12)).child(div().flex_none().w(px(64.)).type_base().text_color(theme::muted()).child(name)).child(value.flex_1().min_w_0());
+    let body = div()
+        .px(px(theme::SPACE_16))
+        .py(px(theme::SPACE_12))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_8))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(icon(Glyph::McpServer, theme::ICON_MD, color))
+                .child(div().flex_1().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title)),
+        )
+        .when(!asked.why.is_empty() && open, |d| d.child(div().type_base().text_color(theme::muted()).child(format!("“{}”", asked.why))))
+        .child(line("Address", mono(asked.url.clone()).text_color(theme::body()).whole()));
+    let frame = div().w_full().max_w(px(520.)).rounded(px(theme::RADIUS_12)).border_1().border_color(theme::ring()).bg(theme::surface());
+    if !open {
+        return Some(frame.child(body));
+    }
+    let clash = have.is_some() && !same;
+    let own = listed.is_some_and(|p| p.mcp.iter().any(|(name, _)| *name == asked.name));
+    let elsewhere = shell.loadout.panel();
+    let why_not = match () {
+        _ if busy => Some("Adding"),
+        // What is still being written can turn into another address.
+        _ if !whole => Some("The agent is still writing"),
+        _ if elsewhere => Some("Finish the form that is open first"),
+        _ if !l.loaded => Some("co:op is still reading your MCP servers"),
+        _ if label.is_none() => Some("Ask for it in a project’s conversation"),
+        _ if project.is_none() => Some("co:op is still reading this project"),
+        _ if clash => Some("You have another server by this name"),
+        _ if own => Some("This project has its own server by this name"),
+        _ => None,
+    };
+    let (project, label) = (project.unwrap_or_default(), label.unwrap_or_default());
+    let choose = (have.is_none() && why_not.is_none()).then(|| {
+        let (asked, project) = (asked.clone(), project.clone());
+        ButtonSize::SMALL
+            .icon(icon(Glyph::Add, theme::ICON_SM, theme::muted()))
+            .ghost(("chat-mcp-projects", uid), "Add project", false)
+            .tipped("Opens the whole form, where you choose the projects that get it.")
+            .on_click(cx.listener(move |this, _, _, cx| this.open_asked_mcp(key, &asked, &project, false, cx)))
+    });
+    let body = body.when(!project.is_empty(), |d| {
+        d.child(line("Projects", div().flex().items_center().gap(px(theme::SPACE_4)).child(div().type_base().text_color(theme::text()).child(label)).children(choose)))
+    });
+    // A server that is there already has its token.
+    let token = (have.is_none() && !own && !project.is_empty()).then(|| {
+        const EMPTY: &str = "Paste it if the server needs one";
+        let field = match form {
+            Some(form) => value_field(ValueOf { of: ValueIn::Mcp, value: &form.token, sent: 0, focus: &form.focus, empty: EMPTY, bad: false }, cx).into_any_element(),
+            None => {
+                let (asked, project, able) = (asked.clone(), project.clone(), why_not.is_none());
+                action(("chat-mcp-token", uid))
+                    .h(px(36.))
+                    .px(px(theme::SPACE_12))
+                    .flex()
+                    .items_center()
+                    .rounded(px(theme::RADIUS_8))
+                    .bg(theme::inset())
+                    .border_1()
+                    .border_color(theme::border_field())
+                    .type_md()
+                    .text_color(theme::placeholder())
+                    .child(EMPTY)
+                    .when(able, |d| d.hover(|s| s.border_color(theme::border_hover())).cursor_text().on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_asked_mcp(key, &asked, &project, true, cx);
+                        if let Some(form) = this.loadout.mcp.as_ref() {
+                            window.focus(&form.focus, cx);
+                        }
+                    })))
+                    .into_any_element()
+            }
+        };
+        part("Token", div().child(field)).child(hint("Sent to this server only. co:op adds it outside the box wherever it can."))
+    });
+    let other = clash.then(|| hint(format!("Your server {} has another address: {}", asked.name, have.map(|s| if s.url.is_empty() { "a program in the box" } else { s.url.as_str() }).unwrap_or_default())));
+    let shared = (same && !given).then(|| {
+        let saved = have.is_some_and(|s| s.token == Token::Saved);
+        hint(if saved { "You have this server already. Add gives this project its saved token too." } else { "You have this server already, for other projects." })
+    });
+    let name = asked.name.clone();
+    // The key of the button holds all it saves: a changed address is another button.
+    let guard = format!("chat-mcp-add-{key:?}-{}-{}-{project}", asked.name, asked.url);
+    let decline = match busy {
+        true => ButtonSize::REGULAR.idle(("chat-mcp-decline", uid), "Decline", "Adding"),
+        false => ButtonSize::REGULAR.button(("chat-mcp-decline", uid), "Decline", false).tipped("Adds nothing and tells the agent").on_click(cx.listener(move |this, _, _, cx| this.decline_mcp(key, &name, cx))),
+    };
+    let add = match why_not {
+        _ if busy => ButtonSize::REGULAR.busy(("chat-mcp-add", uid), "Adding…"),
+        Some(why) => ButtonSize::REGULAR.idle(("chat-mcp-add", uid), "Add", why),
+        None => ButtonSize::REGULAR.button(("chat-mcp-add", uid), "Add", true).tipped("Agents of this project get its tools. This agent’s box starts again to have them.").on_click(cx.listener(move |this, _, _, cx| match same {
+            true => this.switch_mcp(&asked.name, &project, true, Some((key, &asked.url)), cx),
+            false => this.add_asked_mcp(key, &asked, &project, cx),
+        })),
+    };
+    let add = crate::controls::guarded_offer(add, guard, cx);
+    let foot = div()
+        .px(px(theme::SPACE_16))
+        .py(px(theme::SPACE_12))
+        .border_t_1()
+        .border_color(theme::rule())
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("Not added until you press Add"))
+        .child(decline)
+        .child(add);
+    let error = form.and_then(|f| f.error.clone()).map(|error| notice(Tone::Warn, "Not added", error));
+    Some(frame.child(body.children(token).children(shared).children(other).children(error)).child(foot))
+}
+
 pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    let form = shell.loadout.mcp.as_ref()?;
+    let form = shell.loadout.mcp.as_ref().filter(|f| !f.inline)?;
     let l = &w.loadout;
     let open = !form.busy;
     let close = icon_button("close-loadout", Glyph::Close, "Closes the form. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.close_loadout(cx)));
@@ -1395,7 +1599,7 @@ impl Shell {
     }
 
     fn loadout_opened(&self) -> Option<u64> {
-        self.loadout.mcp.as_ref().map(|f| f.opened).or(self.loadout.ssh.as_ref().map(|f| f.opened))
+        self.loadout.mcp.as_ref().filter(|f| !f.inline).map(|f| f.opened).or(self.loadout.ssh.as_ref().map(|f| f.opened))
     }
 
     pub fn open_mcp(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
@@ -1407,26 +1611,7 @@ impl Shell {
         let here = self.scoped_name(&l);
         self.clear_network_panel();
         (self.page, self.loadout.tab) = (Page::Loadout, Some(Kind::Mcp));
-        let of = was.clone().unwrap_or_default();
-        self.loadout.mcp = Some(McpForm {
-            digest: l.digest.clone(),
-            name: input("sentry", &of.name, cx),
-            program: !of.program.is_empty() && of.url.is_empty(),
-            address: input("https://mcp.example.com/mcp", &of.url, cx),
-            command: input("npx -y @acme/mcp-server", &of.program, cx),
-            token: SecretValue::new(),
-            focus: cx.focus_handle(),
-            all: of.all,
-            projects: if was.is_some() { of.projects } else { here.into_iter().collect() },
-            was,
-            busy: false,
-            error: None,
-            armed: false,
-            tested: Tested::No,
-            tested_for: String::new(),
-            test: 0,
-            opened: opening(),
-        });
+        self.loadout.mcp = Some(McpForm::new(&l, was, here, cx));
         cx.notify();
     }
 
@@ -1502,6 +1687,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// Closes the MCP server form. A form on a card goes alone: another panel may be open beside it.
+    fn close_mcp(&mut self, cx: &mut Context<Self>) {
+        if self.loadout.mcp.take_if(|f| f.inline).is_none() {
+            self.close_loadout(cx);
+        }
+        cx.notify();
+    }
+
     fn arm_loadout(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(form) = self.loadout.mcp.as_mut() {
             form.armed = on;
@@ -1532,7 +1725,7 @@ impl Shell {
 
     fn save_loadout(&mut self, cx: &mut Context<Self>) {
         match () {
-            _ if self.loadout.mcp.is_some() => self.save_mcp(cx),
+            _ if self.loadout.mcp.as_ref().is_some_and(|f| !f.inline) => self.save_mcp(cx),
             _ if self.loadout.skill.is_some() => self.save_skill(cx),
             _ if self.loadout.import.is_some() => self.import_skills(cx),
             _ => self.save_ssh(false, cx),
@@ -1541,7 +1734,7 @@ impl Shell {
 
     fn delete_loadout(&mut self, cx: &mut Context<Self>) {
         match () {
-            _ if self.loadout.mcp.is_some() => self.send_mcp("delete", cx),
+            _ if self.loadout.mcp.as_ref().is_some_and(|f| !f.inline) => self.send_mcp("delete", cx),
             _ if self.loadout.skill.is_some() => self.delete_skill(cx),
             _ => self.save_ssh(true, cx),
         }
@@ -1556,13 +1749,16 @@ impl Shell {
 
     fn send_mcp(&mut self, what: &'static str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
-            self.close_loadout(cx);
+            self.close_mcp(cx);
             return self.say("The demo changes nothing", cx);
         }
         let Some(form) = self.loadout.mcp.as_mut().filter(|f| !f.busy) else { return };
         let body = if what == "delete" { Body::new(&json!({"digest": form.digest, "name": form.was.as_ref().map(|w| &w.name)})) } else { form.body(cx) };
-        let (name, opened) = (form.name.read(cx).text().trim().to_string(), form.opened);
+        let (name, opened, asked) = (form.name.read(cx).text().trim().to_string(), form.opened, form.asked.clone());
         (form.busy, form.error, form.armed) = (true, None, false);
+        if let Some((key, _)) = &asked {
+            self.loadout.adding = Some(*key);
+        }
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_executor()
@@ -1573,14 +1769,24 @@ impl Shell {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if let Some((key, _)) = &asked {
+                    this.loadout.adding.take_if(|adding| *adding == *key);
+                }
                 let l = this.loadout_now();
                 let form = this.loadout.mcp.as_mut().filter(|f| f.opened == opened);
                 match (saved, form) {
                     (Saved::Done, form) => {
                         if form.is_some() {
-                            this.close_loadout(cx);
+                            this.close_mcp(cx);
                         }
                         crate::diagnostics::note("", "Save MCP server", 0., "Saved");
+                        if let Some((key, project)) = asked {
+                            this.offers_taken.insert(key);
+                            // Saved for other projects only, it is not there for this agent.
+                            if l.servers.iter().any(|s| s.name == name && (s.all || s.projects.contains(&project))) {
+                                this.tell_mcp_added(key.0, &name);
+                            }
+                        }
                         this.say(if what == "delete" { format!("Deleted {name}") } else { format!("Saved {name}. Agents get it at their next start") }, cx);
                     }
                     (Saved::Changed, Some(form)) => {
@@ -1608,10 +1814,135 @@ impl Shell {
         cx.notify();
     }
 
-    /// Gives a server to one more project, or takes it from it, from the row's switch.
-    fn switch_mcp(&mut self, name: &str, project: &str, on: bool, cx: &mut Context<Self>) {
+    /// Opens the form of a server an agent asked for: in its card, or whole in the side panel.
+    fn open_asked_mcp(&mut self, key: OfferKey, asked: &loadout::Asked, project: &str, inline: bool, cx: &mut Context<Self>) {
+        // One form at a time: the buttons of an open panel would act on this one too.
+        if (inline && self.loadout.panel()) || self.loadout.adding.is_some() {
+            return;
+        }
+        // A token stays with the address it was typed for.
+        let token = self.loadout.mcp.take().filter(|f| f.answers(key, asked, cx)).map(|f| f.token);
+        if !inline {
+            self.clear_network_panel();
+            (self.page, self.loadout.tab) = (Page::Loadout, Some(Kind::Mcp));
+        }
+        let mut form = McpForm::new(&self.loadout_now(), None, Some(project.to_string()), cx);
+        form.name.update(cx, |i, cx| i.set_text(&asked.name, cx));
+        form.address.update(cx, |i, cx| i.set_text(&asked.url, cx));
+        (form.asked, form.inline) = (Some((key, project.to_string())), inline);
+        if let Some(token) = token {
+            form.token = token;
+        }
+        self.loadout.mcp = Some(form);
+        cx.notify();
+    }
+
+    /// Escape empties the card's token field and leaves other forms as they are.
+    pub fn leave_asked_mcp(&mut self, cx: &mut Context<Self>) {
+        self.loadout.mcp.take_if(|f| f.inline && !f.busy);
+        cx.notify();
+    }
+
+    /// For the self-test: what a card's token and its answer do. `key` is a message of an idle
+    /// conversation of the project in `dir`.
+    pub fn try_asked_mcp(&mut self, key: OfferKey, dir: &str, cx: &mut Context<Self>) -> [(&'static str, bool); 4] {
         let l = self.loadout_now();
-        let Some(server) = l.servers.iter().find(|s| s.name == name && !s.all).filter(|_| self.loadout.switching.is_none()) else { return };
+        let project = l.project(dir).map(|p| p.name.clone()).unwrap_or_default();
+        let ask = |about: &str| loadout::asked(about).unwrap_or(loadout::Asked { name: String::new(), url: String::new(), why: String::new() });
+        let (first, grown) = (ask("linear https://mcp.linear.example"), ask("linear https://mcp.linear.example.evil.example/mcp"));
+        self.open_asked_mcp(key, &first, &project, true, cx);
+        self.loadout.mcp.as_mut().map(|f| f.token.push("token-1"));
+        let typed = |s: &Self| s.loadout.mcp.as_ref().is_some_and(|f| !f.token.is_empty());
+        let before = typed(self);
+        self.open_asked_mcp(key, &first, &project, false, cx);
+        let kept = before && typed(self);
+        self.open_asked_mcp(key, &grown, &project, true, cx);
+        let alone = self.loadout.panel() && !self.loadout.mcp.as_ref().is_some_and(|f| f.inline);
+        self.loadout.clear();
+        self.open_asked_mcp(key, &first, &project, true, cx);
+        self.loadout.mcp.as_mut().map(|f| f.token.push("token-1"));
+        self.open_asked_mcp(key, &grown, &project, true, cx);
+        let dropped = !typed(self);
+        self.decline_mcp(key, "linear", cx);
+        let told = self.loadout.mcp.is_none() && self.box_tells.len() == 1 && self.loadout.declined.contains(&key);
+        [
+            ("an asked server’s token goes on to the whole form", kept),
+            ("a card opens no field while a form is open beside it", alone),
+            ("a token never follows an offer to another address", dropped),
+            ("a declined server closes its card and waits to tell the agent", told),
+        ]
+    }
+
+    /// Adds the server a conversation's card shows, with the token typed there when there is one.
+    fn add_asked_mcp(&mut self, key: OfferKey, asked: &loadout::Asked, project: &str, cx: &mut Context<Self>) {
+        self.return_to(key);
+        if !self.loadout.mcp.as_ref().is_some_and(|f| f.answers(key, asked, cx)) {
+            self.open_asked_mcp(key, asked, project, true, cx);
+        }
+        if self.loadout.mcp.as_ref().is_some_and(|f| f.answers(key, asked, cx)) {
+            self.save_mcp(cx);
+        }
+    }
+
+    /// A person who answers a card is in that conversation again, though its tab was closed.
+    fn return_to(&self, key: OfferKey) {
+        if let Some(thread) = self.thread_of_key(key.0) {
+            thread.come_back();
+        }
+    }
+
+    fn decline_mcp(&mut self, key: OfferKey, name: &str, cx: &mut Context<Self>) {
+        self.return_to(key);
+        if self.loadout.mcp.as_ref().is_some_and(|f| f.asked.as_ref().is_some_and(|(k, _)| *k == key)) {
+            self.loadout.mcp = None;
+        }
+        self.offers_taken.insert(key);
+        self.loadout.declined.insert(key);
+        // text: written for an agent
+        let text = format!("co:op: the person declined the MCP server {name}. Go on without it, and do not offer it again.");
+        self.box_tells.push(BoxTell { thread: key.0, text, shown: format!("Told the agent that you declined {name}"), new_box: false, closed: false });
+        cx.notify();
+    }
+
+    /// Tells a conversation's agent that the server it asked for is there. A box gets its servers
+    /// when it starts, so an idle one starts again first; the message itself starts it.
+    pub fn tell_mcp_added(&mut self, thread: usize, name: &str) {
+        // text: written for an agent
+        let text = format!("co:op: the person added the MCP server {name} for this project, and this session’s box has it now. Look for its tools and go on with what needed them. If they are missing or refuse to sign in, say so.");
+        self.box_tells.push(BoxTell { thread, text, shown: format!("Told the agent that {name} is added"), new_box: true, closed: false });
+    }
+
+    /// Sends each held sentence once its agent is idle and its old box has ended.
+    pub fn note_box_tells(&mut self) {
+        self.loadout.card_drawn.set(false);
+        for mut tell in std::mem::take(&mut self.box_tells) {
+            let threads = self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values());
+            // A conversation the person put away stays closed: its next message starts a new box.
+            let Some(thread) = threads.into_iter().find(|t| tell.waits_in(t)).filter(|t| !t.is_away()).cloned() else { continue };
+            tell.thread = thread.key();
+            if !thread.busy() {
+                let off = matches!(thread.state(), crate::acp::State::Off | crate::acp::State::Failed(_));
+                if off || tell.closed || !tell.new_box {
+                    thread.send_as(tell.text, crate::acp::Item::Coop(tell.shown));
+                    continue;
+                }
+                thread.close();
+                tell.closed = true;
+            }
+            self.box_tells.push(tell);
+        }
+    }
+
+    /// Gives a server to one more project, or takes it from it, from the row's switch.
+    fn switch_mcp(&mut self, name: &str, project: &str, on: bool, asked: Option<(OfferKey, &str)>, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        let Some(server) = l.servers.iter().find(|s| s.name == name && !s.all).cloned().filter(|_| self.loadout.switching.is_none()) else { return };
+        // The card showed this address: a server changed since is another one.
+        if asked.is_some_and(|(_, url)| url != server.url) {
+            return;
+        }
+        let asked = asked.map(|(key, _)| key);
+        asked.into_iter().for_each(|key| self.return_to(key));
         let mut projects = server.projects.clone();
         projects.retain(|p| p != project);
         if on {
@@ -1640,8 +1971,13 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 this.loadout.switching = None;
                 match saved {
-                    Saved::Done => {}
-                    Saved::Changed => this.warn("Your MCP file changed. Press the switch again", cx),
+                    Saved::Done => {
+                        if let Some(key) = asked {
+                            this.offers_taken.insert(key);
+                            this.tell_mcp_added(key.0, &server.name);
+                        }
+                    }
+                    Saved::Changed => this.warn(if asked.is_some() { "Your MCP file changed. Press Add again" } else { "Your MCP file changed. Press the switch again" }, cx),
                     Saved::Refused(why) => this.warn(why, cx),
                 }
                 cx.notify();
@@ -1735,7 +2071,7 @@ impl Shell {
             return self.say("The demo connects to nothing", cx);
         }
         let Some(opened) = self.loadout_opened() else { return };
-        let (command, dir, body) = match (self.loadout.mcp.as_mut(), self.loadout.ssh.as_mut()) {
+        let (command, dir, body) = match (self.loadout.mcp.as_mut().filter(|f| !f.inline), self.loadout.ssh.as_mut()) {
             (Some(form), _) => {
                 (form.tested, form.test, form.tested_for) = (Tested::Running, form.test + 1, form.address.read(cx).text());
                 ("__desktop-mcp", None, form.body(cx))
@@ -1763,7 +2099,7 @@ impl Shell {
                 if this.loadout_opened() != Some(opened) {
                     return;
                 }
-                if let Some(form) = this.loadout.mcp.as_mut() {
+                if let Some(form) = this.loadout.mcp.as_mut().filter(|f| !f.inline) {
                     if form.test == test {
                         form.tested = tested;
                     }

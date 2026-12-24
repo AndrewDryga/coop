@@ -2159,6 +2159,19 @@ fn main() {
                                     shell.project_threads.insert("atlas-api".into(), t);
                                     shell.dock_full = true;
                                 }
+                                // "agent=mcp": the agent asks for an MCP server atlas-api does not have,
+                                // and offers one with an address co:op does not take, which draws nothing.
+                                if how == "mcp" {
+                                    shell.shared().update(|w| demo::loadout(w, "atlas-api"));
+                                    let dir = shell.shared().world.lock().unwrap().project("atlas-api").map(|p| p.path.clone()).unwrap_or_default();
+                                    let t = acp::Thread::open(acp::Spec { dir, ..Default::default() });
+                                    t.push(acp::Item::You("Fix the paging bug from the ticket and add a test.".into()));
+                                    t.push(acp::Item::Agent(
+                                        "The empty page comes from `list.go`, where the last cursor is returned even when there are no rows. The task links a Notion page that I cannot open yet.\n\n```actions\nmcp notion https://mcp.notion.com/mcp I need the page behind this task to check the edge cases.\nmcp wiki http://10.0.0.4/mcp I need it.\n```".into(),
+                                    ));
+                                    shell.project_threads.insert("atlas-api".into(), t);
+                                    shell.dock_full = true;
+                                }
                                 // "agent=working": the same conversation, still answering.
                                 if how == "working" {
                                     let said = shell.project_threads.get("atlas-api").map(|t| t.items().to_vec()).unwrap_or_default();

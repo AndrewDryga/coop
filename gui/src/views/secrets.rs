@@ -35,7 +35,7 @@ impl SecretValue {
     }
 
     /// Adds text, or nothing at all when it would pass the limit.
-    fn push(&mut self, text: &str) -> bool {
+    pub(super) fn push(&mut self, text: &str) -> bool {
         if self.0.len() + text.len() > VALUE_LIMIT {
             return false;
         }
@@ -1964,7 +1964,7 @@ impl Shell {
         }
     }
 
-    fn thread_of_key(&self, key: usize) -> Option<std::sync::Arc<crate::acp::Thread>> {
+    pub(super) fn thread_of_key(&self, key: usize) -> Option<std::sync::Arc<crate::acp::Thread>> {
         self.threads.values().chain(self.fork_threads.values()).chain(self.project_threads.values()).find(|t| t.key() == key).cloned()
     }
 

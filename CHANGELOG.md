@@ -5,6 +5,7 @@
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
 - **Desktop: Loadout, one page for what agents are given.** It replaces Secrets and adds MCP servers, skills and SSH servers. Each tile shows a count, its use over 24 hours or 7 days, and what was refused; a press opens its table. Add, change, test and delete servers there, and choose which projects get each one.
+- **Desktop: an agent can ask for an MCP server.** Its message shows a card with the server’s name, address and reason, and a field for a token. Only you can add it. The agent’s box then starts again with the server, and the agent is told.
 - **Desktop: Settings has pages and a search, and edits presets.** General, Presets, Keyboard and Dictation. Presets lists your own and each project’s: choose the agent, model, effort and rights of the lead and each helper, write when to call a helper and its instructions, and add, copy, rename or delete a preset. Comments in the files stay.
 - **Desktop: share skills between projects.** Loadout has a Skills table. Write a skill once or import it from a GitHub address, read its text and scripts first, and choose which projects get it. An imported skill stays at the commit you read until you update it.
 - **Give an MCP server only to the projects you choose.** `coop mcp projects <server> <folder>...` limits a server from your shared MCP file. Other projects get neither the server nor its token. Servers you don’t limit still go to every project.

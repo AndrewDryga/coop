@@ -9066,6 +9066,38 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, vec![]);
     check("the activity bars are one Tab stop, where Left and Right show a bar's card", activity_bars);
+    let asked = window.update(cx, |s, _, cx| {
+        let dir = s.shared().world.lock().ok()?.project("atlas-api")?.path.clone();
+        let thread = acp::Thread::shown_in(&dir, vec![acp::Item::You("Read the ticket.".into())], acp::State::Waiting);
+        let old = s.project_threads.insert("atlas-api".into(), thread.clone());
+        Some((s.try_asked_mcp((thread.key(), 1, 0), &dir, cx), thread, old))
+    });
+    if let Some((checks, thread, old)) = asked.ok().flatten() {
+        checks.into_iter().for_each(|(name, ok)| check(name, ok));
+        // A sentence that needs a new box ends the idle one first and is said once.
+        let _ = window.update(cx, |s, _, cx| {
+            s.tell_mcp_added(thread.key(), "linear");
+            cx.notify();
+        });
+        send(cx, vec![]);
+        // No agent starts here, so each sentence ends as a note that it was not sent.
+        let said = |what: &str| thread.items().iter().filter(|i| matches!(i, acp::Item::Note(t) if t.starts_with("Not sent, because") && t.contains(what))).count();
+        for _ in 0..40 {
+            if said("linear is added") > 0 {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            let _ = window.update(cx, |_, _, cx| cx.notify());
+            send(cx, vec![]);
+        }
+        check("a declined and an added server are each told once, and a box that did not start says so", said("declined linear") == 1 && said("linear is added") == 1);
+        let _ = window.update(cx, |s, _, _| {
+            s.project_threads.remove("atlas-api");
+            old.map(|old| s.project_threads.insert("atlas-api".into(), old));
+        });
+    } else {
+        check("an asked server has a project to go to", false);
+    }
     let mut opened = Vec::new();
     for step in ["all", "mcp", "ssh", "secrets", "one", "mcp-form", "mcp-new", "ssh-form", "ssh-new"] {
         let _ = window.update(cx, |s, _, cx| {

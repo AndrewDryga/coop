@@ -584,6 +584,8 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                             let name = about.trim().trim_matches('`');
                             !name.is_empty() && crate::views::secrets::name_fault(name).is_none()
                         }
+                        // An MCP server for the person to add: its name, its address and why.
+                        "mcp" => crate::loadout::asked(about).is_some(),
                         // The tasks whose screenshots to show, in the order to show them.
                         "screens" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.

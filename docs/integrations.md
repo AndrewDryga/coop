@@ -478,6 +478,10 @@ In the desktop app, **Loadout** does the same: select a project and use the swit
 or open the server to change its address, token and projects. **Test** connects from your computer
 and lists the server's tools.
 
+An agent in the app can also ask for a web server its work needs. Its message shows a card with the
+server's name, address and the agent's reason, and a field for a token. Only you can add it, and it
+goes to that project unless you choose more. The agent's box then starts again with the server.
+
 ### How each agent gets them
 
 At launch, co:op passes the shared servers to each agent in the agent's own format:

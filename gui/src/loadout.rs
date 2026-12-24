@@ -344,6 +344,34 @@ pub fn ask(command: &str, what: &str, dir: Option<&str>, body: Option<Body>) -> 
     serde_json::from_slice(&out.stdout).ok()
 }
 
+/// An MCP server an agent asked for in a conversation. Every part is the agent's text.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Asked {
+    pub name: String,
+    pub url: String,
+    pub why: String,
+}
+
+/// Reads `<name> <address> <reason>`. A name or an address co:op would not show whole and plain
+/// is no offer: only `https`, a public host name, and characters that read as they are.
+pub fn asked(about: &str) -> Option<Asked> {
+    let mut words = about.trim().splitn(3, char::is_whitespace);
+    let (name, url, why) = (words.next()?, words.next()?, words.next().unwrap_or("").trim());
+    let named = !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    let rest = url.strip_prefix("https://")?;
+    let place = rest.split(['/', '?']).next().unwrap_or("");
+    let (host, port) = place.split_once(':').map_or((place, None), |(h, p)| (h, Some(p)));
+    let labels: Vec<&str> = host.split('.').collect();
+    let label = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let last = labels.last().copied().unwrap_or("");
+    let public = labels.len() > 1 && labels.iter().all(label) && last.starts_with(|c: char| c.is_ascii_lowercase()) && !matches!(last, "local" | "localhost" | "localdomain" | "internal" | "lan" | "home");
+    let plain = url.len() <= 300 && rest.chars().all(|c| c.is_ascii_alphanumeric() || "-._~/:?=&%+,".contains(c));
+    let ported = port.is_none_or(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|p| p > 0));
+    let why: String = why.chars().filter(|c| !c.is_control()).take(300).collect();
+    let why = crate::model::shown_line(&why).into_owned();
+    (named && public && plain && ported).then(|| Asked { name: name.into(), url: url.into(), why })
+}
+
 /// How a save ended.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Saved {
@@ -405,5 +433,32 @@ mod tests {
         assert_eq!(saved(Some(serde_json::json!({"saved": true}))), Saved::Done);
         assert_eq!(saved(Some(serde_json::json!({"saved": false, "changed": true, "error": "x"}))), Saved::Changed);
         assert!(matches!(saved(None), Saved::Refused(_)));
+    }
+
+    #[test]
+    fn an_offered_server_is_read_only_when_its_address_reads_as_it_is() {
+        let good = asked("linear https://mcp.linear.app/mcp I need the ticket").unwrap();
+        assert_eq!((good.name.as_str(), good.url.as_str(), good.why.as_str()), ("linear", "https://mcp.linear.app/mcp", "I need the ticket"));
+        assert!(asked("a https://x.example.com:8443/mcp?project=1").is_some());
+        assert_eq!(asked("a https://x.example.com/ no\u{202e}w").unwrap().why, "no<U+202E>w");
+        for bad in [
+            "linear",
+            "linear http://mcp.linear.app/mcp",
+            "linear https://mcp.linear.app@evil.example/mcp",
+            "linear https://localhost/mcp",
+            "linear https://127.0.0.1/mcp",
+            "linear https://localhost.localdomain/mcp",
+            "linear https://mcp.linear.app:+443/mcp",
+            "linear https://printer.local/mcp",
+            "linear https://[::1]/mcp",
+            "linear https://mcp.lin\u{435}ar.app/mcp",
+            "linear https://mcp.linear.app\\@evil.example/",
+            "linear https://mcp.linear.app/#x",
+            "linear https://mcp.linear.app:0/mcp",
+            "li/near https://mcp.linear.app/mcp",
+            "linear https://.app/mcp",
+        ] {
+            assert_eq!(asked(bad), None, "{bad}");
+        }
     }
 }

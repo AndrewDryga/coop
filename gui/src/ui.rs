@@ -975,6 +975,8 @@ pub struct Shell {
     /// Conversations that showed an access request still waiting, as (project, conversation):
     /// each is told once when the request no longer waits.
     pub approval_watch: RefCell<std::collections::HashSet<(String, usize)>>,
+    /// What to tell a conversation's agent once its box started again: see `note_box_tells`.
+    pub box_tells: Vec<views::loadout::BoxTell>,
     /// The projects whose access request the person approved in this window and no conversation was told of yet.
     pub approved_here: std::collections::HashSet<String>,
     /// Conversations whose request was approved and whose agent is not told yet, as (conversation,
@@ -2542,6 +2544,7 @@ impl Shell {
             approval_hold: None,
             approval_kept: Default::default(),
             approval_next: Vec::new(),
+            box_tells: Vec::new(),
             approval_watch: Default::default(),
             approved_here: Default::default(),
             approval_tell: Vec::new(),
@@ -8079,7 +8082,8 @@ impl Shell {
     pub fn queue_seen(&self, to: &crate::queue::To) -> crate::queue::Seen {
         use crate::queue::Seen;
         let Some(thread) = self.queue_thread(to) else { return Seen::Ended(NOT_RUNNING.into()) };
-        if thread.busy() {
+        // Its box is starting again for the sentence that waits, and what is queued goes after it.
+        if thread.busy() || self.box_tells.iter().any(|t| t.waits_in(thread)) {
             return Seen::Busy;
         }
         if thread.spec.project_agent && thread.delivery_uncertain() {
@@ -12185,6 +12189,8 @@ impl Shell {
             self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
+        } else if self.loadout.asking() {
+            self.leave_asked_mcp(cx)
         } else if self.drawer_escaped && (self.agent_open.is_some() || self.console.is_some()) {
             // Put away, as the drawer's own close does: the agent or the command keeps going.
             self.drawer_escaped = false;
@@ -13536,6 +13542,7 @@ impl Render for Shell {
         self.project_rows_follow(cx);
         self.note_secret_uses();
         self.note_approvals();
+        self.note_box_tells();
         let _time = RenderTime(std::time::Instant::now());
         crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);
@@ -15029,6 +15036,7 @@ pub(crate) struct OfferFacts {
     /// A project's folder to its name.
     pub(crate) paths: HashMap<String, String>,
     pub(crate) projects: HashMap<String, ProjectFacts>,
+    pub(crate) loadout: std::sync::Arc<crate::loadout::Loadout>,
 }
 
 pub(crate) struct ProjectFacts {

@@ -6385,6 +6385,10 @@ fn rich_view(
                         continue;
                     }
                     let taken = shell.offers_taken.contains(&offer_key);
+                    if kind == "mcp" {
+                        row = row.children(views::loadout::mcp_card(shell, offer_key, dir, about, (taken, reply), uid + k, cx));
+                        continue;
+                    }
                     // What it names, by its title, and why it cannot be pressed when that is not there.
                     let mut look = shell.offer_look(key.0, dir, kind, about, taken);
                     // An answer offered for one question of a task does not answer its next one.
@@ -8597,6 +8601,7 @@ impl Shell {
     pub(crate) fn note_offers(&self, w: &World) {
         let mut facts = self.offer_facts.borrow_mut();
         facts.revision = Some(w.revision);
+        facts.loadout = w.loadout.clone();
         facts.paths = w.projects.iter().map(|p| (p.path.clone(), p.name.clone())).collect();
         facts.projects = w
             .projects
