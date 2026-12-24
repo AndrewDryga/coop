@@ -1,6 +1,7 @@
 package box
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,14 @@ import (
 	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
+
+func launchMounts(cfg *config.Config, repo, workdir string, taskViews ...string) ([]Mount, []string, error) {
+	return launchMountsWithShares(cfg, repo, workdir, nil, taskViews...)
+}
+
+func launchMountsWithShares(cfg *config.Config, repo, workdir string, shares *sessionShares, taskViews ...string) ([]Mount, []string, error) {
+	return new(mountAdmission).prepare(cfg, repo, workdir, shares, taskViews...)
+}
 
 // find returns the mount targeting target, or nil.
 func find(mounts []Mount, target string) *Mount {
@@ -553,4 +562,93 @@ func TestPublicCABundlesNotShadowed(t *testing.T) {
 
 func matchesAny(name string, globs []string) bool {
 	return shadowpath.MatchesAny(name, globs)
+}
+
+func TestLateMountProtection(t *testing.T) {
+	pinHome(t)
+	for _, change := range []string{"ignored", "revoke", "policy", "rule", "ordinary"} {
+		t.Run(change, func(t *testing.T) {
+			repo, git := gitSettingsProject(t)
+			const local = ".vscode/tasks.json"
+			write := func(name, data string) {
+				t.Helper()
+				writeRepoFile(t, filepath.Join(repo, name), data)
+			}
+			write(".gitignore", ".vscode/*.json\n")
+			write(".coopignore", "private-data\n")
+			write(".vscode/settings.json", "{}")
+			git("add", "-f", ".vscode/settings.json")
+			share := func(value bool) {
+				t.Helper()
+				if err := ReviewIgnoredFileShare(t.Context(), repo, local, value, func() bool { return true }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if change == "revoke" {
+				write(local, "local")
+				share(true)
+			}
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", AllowCaseExposedSecrets: true}
+			artifacts := defaultCompositionArtifactOps()
+			save := artifacts.writeFile
+			changed, launched := false, false
+			artifacts.writeFile = func(parent, content string) (string, error) {
+				if content == "private-data\n" && !changed {
+					changed = true
+					switch change {
+					case "ignored":
+						write(local, "local")
+					case "revoke":
+						share(false)
+					case "policy":
+						write(".coopignore", "someone-else\n")
+					case "rule":
+						write(".gitignore", ".vscode/*.json\n.zed/*.json\n")
+					case "ordinary":
+						write("source.go", "package example")
+						write(".vscode/settings.json", "updated")
+					}
+				}
+				return save(parent, content)
+			}
+			code, err := runWithCompositionArtifacts(cfg, recorderRuntime(t, filepath.Join(t.TempDir(), "record")), RunSpec{
+				Image: "i", Repo: repo, Workdir: "/workspace", Cmd: []string{"true"}, Batch: true, Quiet: true,
+				OnRuntimeLaunch: func() { launched = true },
+			}, artifacts)
+			want := change == "ordinary"
+			if !changed || launched != want || (err == nil) != want || !want && !strings.Contains(err.Error(), "file protection changed") {
+				t.Fatalf("setup=%t launched=%t code=%d err=%v", changed, launched, code, err)
+			}
+		})
+	}
+}
+
+func TestMountRecheckKeepsAliasesInWalkOrder(t *testing.T) {
+	pinHome(t)
+	repo, _ := gitSettingsProject(t)
+	putHostFile(t, repo, ".gitignore", ".database.yml\n.database.xml\n", 0600)
+	putHostFile(t, repo, ".database.yml", "first", 0600)
+	putHostFile(t, repo, ".database.xml", "second", 0600)
+	if err := os.Link(filepath.Join(repo, ".database.yml"), filepath.Join(repo, ".aaaaaaaaaaa")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{AllowCaseExposedSecrets: true}
+	var admission mountAdmission
+	mounts, _, err := admission.prepare(cfg, repo, "/workspace", nil)
+	if err != nil || find(mounts, "/workspace/.aaaaaaaaaaa") == nil {
+		t.Fatalf("missing alias, err=%v", err)
+	}
+	if err := admission.revalidate(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := loadHiddenFiles(repo)
+	if err := os.Remove(filepath.Join(repo, ".database.xml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := admission.revalidate(t.Context(), cfg); err == nil {
+		t.Fatal("stale covers accepted")
+	}
+	if !maps.Equal(loadHiddenFiles(repo), before) {
+		t.Fatal("rejected plan changed the remembered hidden paths")
+	}
 }

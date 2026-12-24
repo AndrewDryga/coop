@@ -1,9 +1,12 @@
 package box
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -11,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 )
 
 // MountKind distinguishes the ways a path enters (or is blocked from) the box.
@@ -97,6 +101,22 @@ type visibleEntry struct {
 // refuses a hidden link that leads to a path that is not hidden, as eBPF protection does
 // (refuseExposedLinks): the host saves through the link into a file the box reads.
 func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount, []string) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
+	return (*mountAdmission)(nil).walk(repo, workdir, expandSpellings, remember, taskViews...)
+}
+
+// Keep the original covers separate from the generated mounts. Setup can
+// take minutes while services start. A new ignored file, a changed rule or
+// a revoked share must be reflected before the workload gets the bind.
+type mountAdmission struct {
+	root                     serviceCheckout
+	repo, workdir            string
+	views, shared, uncovered []string
+	rules                    []fsfilter.IgnoreStep
+	covers                   []Mount
+	policies                 []string
+}
+
+func (a *mountAdmission) walk(repo, workdir string, expandSpellings bool, remember func([]Mount, []string) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
 	onMountWalk()
 	root, err := os.Lstat(repo)
 	if err != nil {
@@ -111,26 +131,13 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 	if ignoreErr != nil {
 		return nil, ignoreErr
 	}
+	if a != nil {
+		a.repo, a.workdir, a.views, a.shared, a.rules = repo, workdir, taskViews, shared, ignored.steps
+	}
 	shadowed := NewShadowDecider(repo)
 	var visible []visibleEntry
 	mounts := []Mount{{Kind: Bind, Source: repo, Target: workdir}}
-	var budget spellingBudget
-	var uncovered []string
-	// A launch checks the hidden links, and the links inside each hidden folder (hiddenDirs).
 	var links, hiddenDirs []string
-	// spelled covers the other spellings of the file at p. A folder needs none: Linux keeps one
-	// entry per folder, so CONFIG/ lands on config/'s cover.
-	spelled := func(m Mount, p, relSlash string) Mount {
-		if !expandSpellings {
-			return m
-		}
-		spellings, ok := budget.covers(p, m.Target)
-		if !ok {
-			uncovered = append(uncovered, relSlash)
-		}
-		m.Spellings = spellings
-		return m
-	}
 	err = filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -154,7 +161,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		relSlash := filepath.ToSlash(rel)
 		target := workdir + "/" + relSlash
 		if d.Type().IsRegular() && isCoopignore(p) {
-			mounts = append(mounts, spelled(Mount{Kind: Policy, Source: p, Target: target, RO: true}, p, relSlash))
+			mounts = append(mounts, Mount{Kind: Policy, Source: p, Target: target, RO: true})
 			return nil
 		}
 		hidden, err := shadowed(relSlash)
@@ -180,7 +187,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		if d.Type()&fs.ModeSymlink != 0 {
 			links = append(links, relSlash)
 		}
-		mounts = append(mounts, spelled(Mount{Kind: Decoy, Target: target, RO: true}, p, relSlash))
+		mounts = append(mounts, Mount{Kind: Decoy, Target: target, RO: true})
 		return nil
 	})
 	if err != nil {
@@ -201,7 +208,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			if v.dir {
 				return Mount{Kind: DirDecoy, Target: workdir + "/" + v.rel, RO: true}
 			}
-			return spelled(Mount{Kind: Decoy, Target: workdir + "/" + v.rel, RO: true}, v.path, v.rel)
+			return Mount{Kind: Decoy, Target: workdir + "/" + v.rel, RO: true}
 		})
 		decoys := mountHiddenPaths(mounts, workdir)
 		hiddenAt := func(rel string) (bool, error) {
@@ -215,6 +222,24 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		if err := refuseExposedLinks(repo, links, mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
 		}
+	}
+	// Allocate the spelling budget in final walk order. The first walk
+	// discovers hard links last, the next one already knows their names.
+	if !expandSpellings {
+		return mounts, nil
+	}
+	var budget spellingBudget
+	var uncovered []string
+	for i, m := range mounts {
+		if m.Kind != Decoy && m.Kind != Policy {
+			continue
+		}
+		rel := strings.TrimPrefix(m.Target, workdir+"/")
+		spellings, ok := budget.covers(filepath.Join(repo, filepath.FromSlash(rel)), m.Target)
+		if !ok {
+			uncovered = append(uncovered, rel)
+		}
+		mounts[i].Spellings = spellings
 	}
 	if len(uncovered) > 0 {
 		return mounts, &UncoveredSpellings{Paths: uncovered}
@@ -299,33 +324,117 @@ func withHiddenAliases(mounts []Mount, aliases []visibleEntry, cover func(visibl
 	return merged
 }
 
-// launchMounts is ComputeMounts for a launch. Hidden files a box could read under another letter
+// prepare is ComputeMounts for a launch. Hidden files a box could read under another letter
 // case refuse it, unless its owner approved the paths or accepted the one-run override; then
 // they come back to be named at launch.
 //
 // It walks the repository once and remembers what it hid (RememberHiddenFiles) before spelling
 // expansion can refuse the launch, so a refused attempt still keeps identities already hidden.
-func launchMounts(cfg *config.Config, repo, workdir string, taskViews ...string) ([]Mount, []string, error) {
-	return launchMountsWithShares(cfg, repo, workdir, nil, taskViews...)
-}
-
-func launchMountsWithShares(cfg *config.Config, repo, workdir string, shares *sessionShares, taskViews ...string) ([]Mount, []string, error) {
-	mounts, err := walkMounts(repo, workdir, true, func(hidden []Mount, shared []string) (rememberedHidden, error) {
+func (a *mountAdmission) prepare(cfg *config.Config, repo, workdir string, shares *sessionShares, taskViews ...string) ([]Mount, []string, error) {
+	root, err := identifyServiceCheckout(repo)
+	if err != nil {
+		return nil, nil, err
+	}
+	a.root = root
+	mounts, err := a.walk(repo, workdir, true, func(hidden []Mount, shared []string) (rememberedHidden, error) {
 		shares.record(repo, shared)
 		if err := RememberHiddenFiles(repo, workdir, hidden); err != nil {
 			return nil, err
 		}
 		return loadHiddenFiles(repo), nil
 	}, taskViews...)
+	a.covers = slices.Clone(mounts)
 	var uncovered *UncoveredSpellings
 	if errors.As(err, &uncovered) {
 		pending := UnapprovedCaseExposures(repo, uncovered.Paths)
 		if cfg.AllowCaseExposedSecrets || len(pending) == 0 {
+			a.uncovered = uncovered.Paths
 			return mounts, uncovered.Paths, nil
 		}
 		return mounts, nil, &UncoveredSpellings{Paths: pending}
 	}
 	return mounts, nil, err
+}
+
+// Compare the frozen policy copies too. A change to an absent name
+// need not change today's list of covers.
+func (a *mountAdmission) samePolicies() bool {
+	if len(a.policies) == 0 {
+		return true
+	}
+	src, err := openRepositorySources(a.repo)
+	if err != nil {
+		return false
+	}
+	defer src.Close()
+	i := 0
+	for _, m := range a.covers {
+		if m.Kind != Policy {
+			continue
+		}
+		rel, err := filepath.Rel(a.repo, m.Source)
+		if err != nil || i >= len(a.policies) {
+			return false
+		}
+		data, err := src.readRegularFileNoFollow(rel, coopIgnoreSnapshotLimit)
+		if err != nil {
+			return false
+		}
+		snapshot, err := os.ReadFile(a.policies[i])
+		if err != nil || !bytes.Equal(snapshot, data) {
+			return false
+		}
+		i++
+	}
+	return i == len(a.policies)
+}
+
+func (a *mountAdmission) revalidate(ctx context.Context, cfg *config.Config) error {
+	if a == nil {
+		return nil
+	}
+	if err := a.root.check(a.repo); err != nil {
+		return err
+	}
+	var current mountAdmission
+	var before rememberedHidden
+	var record hiddenFilesRecord
+	covers, err := current.walk(a.repo, a.workdir, true, func(hidden []Mount, _ []string) (rememberedHidden, error) {
+		before = loadHiddenFiles(a.repo)
+		var err error
+		record, err = plannedHiddenFiles(a.repo, a.workdir, hidden, before)
+		return record.origins(a.repo), err
+	}, a.views...)
+	var uncovered *UncoveredSpellings
+	if errors.As(err, &uncovered) {
+		current.uncovered = uncovered.Paths
+		if cfg.AllowCaseExposedSecrets || len(UnapprovedCaseExposures(a.repo, uncovered.Paths)) == 0 {
+			err = nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("recheck checkout file protection: %w", err)
+	}
+	changed := errors.New("checkout file protection changed during setup. Start the box again")
+	same := slices.EqualFunc(a.covers, covers, func(x, y Mount) bool {
+		return x.Kind == y.Kind && x.Target == y.Target && x.Source == y.Source && x.RO == y.RO && slices.Equal(x.Spellings, y.Spellings)
+	})
+	if !same || !slices.Equal(a.shared, current.shared) || !slices.Equal(a.rules, current.rules) ||
+		!slices.Equal(a.uncovered, current.uncovered) || !a.samePolicies() {
+		return changed
+	}
+	return withHiddenFilesLock(ctx, a.repo, func() error {
+		if err := a.root.check(a.repo); err != nil {
+			return err
+		}
+		if !slices.Equal(a.shared, sharedIgnoredFiles(a.repo)) || !maps.Equal(before, loadHiddenFiles(a.repo)) {
+			return changed
+		}
+		if maps.Equal(before, record.origins(a.repo)) {
+			return nil
+		}
+		return writeHiddenFiles(a.repo, record)
+	})
 }
 
 // isCoopignore reports whether path is its folder's .coopignore as the secret decider reads it: that

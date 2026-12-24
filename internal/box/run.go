@@ -1542,6 +1542,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		dockerGate.planScratch(nativeCtx, scratchBytes, capacity)
 	}
+	var fallback *mountAdmission
 	secretCount, mountProtected := 0, false
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
 	if spec.filesystem != nil {
@@ -1571,7 +1572,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = appleGuard.withHiddenFileCovers(mounts)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
-		mounts, caseExposed, err = launchMountsWithShares(cfg, spec.Repo, workdir, shares, assignedTaskViews(spec)...)
+		fallback = &mountAdmission{}
+		mounts, caseExposed, err = fallback.prepare(cfg, spec.Repo, workdir, shares, assignedTaskViews(spec)...)
 		if err != nil {
 			return -1, filesystemReport.fallbackError(err)
 		}
@@ -1690,6 +1692,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	policySnapshots, err := snapshotPolicyMounts(spec.Repo, mounts, artifacts)
 	if err != nil {
 		return -1, err
+	}
+	if fallback != nil {
+		fallback.policies = policySnapshots
 	}
 	tmpFiles = append(tmpFiles, policySnapshots...)
 	worker, err := prepareWorkerTaskFiles(spec, workdir, artifacts.parent, mounts, privateMounts)
@@ -2671,7 +2676,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := revalidateMounts(); err != nil {
 			return finish(-1, err)
 		}
-		filtered.mountRevalidate = revalidateMounts
+		filtered.mountRevalidate = func() error {
+			if err := revalidateMounts(); err != nil {
+				return err
+			}
+			return fallback.revalidate(stepCtx, cfg)
+		}
 		// The launch starts the approved services once its gateway runs, just before the box, so
 		// they are named here, ahead of the box, as an open launch names the ones it starts.
 		if prepared := filtered.preparedServices; prepared != nil && prepared.joinedIDs == nil {
@@ -3253,7 +3263,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		activityRepo = spec.Repo
 	}
 	unlockMounts, err := enterAuthorityMountWindow(spec.Ctx, activityRepo, spec.Repo, sections, func() error {
-		return validateAuthorityMounts(spec.Ctx, spec, finalOptions, networkState, volumeReader, authorityAllow)
+		if err := validateAuthorityMounts(spec.Ctx, spec, finalOptions, networkState, volumeReader, authorityAllow); err != nil {
+			return err
+		}
+		return fallback.revalidate(stepCtx, cfg)
 	})
 	if err != nil {
 		return finish(-1, err)

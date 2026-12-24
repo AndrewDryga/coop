@@ -640,6 +640,10 @@ not the real ones. On a case-insensitive disk, co:op also mounts an empty file o
 uppercase and lowercase spelling of a hidden filename with up to 11 letters, and over every
 spelling of `.coopignore`.
 
+Before starting the agent, co:op checks the checkout again after service setup. If a new hidden
+file, a change to the rules or a sharing decision changes what the agent would see, co:op asks
+you to start the box again. Ordinary source edits can continue during setup.
+
 Mount protection hides only what exists when the agent or service starts. A secret you create on
 the host later at a public path, such as a new `late.pem` or `.env.local`, is readable in that box
 until it restarts. A file created inside an already hidden folder is not, because the box sees

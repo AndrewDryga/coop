@@ -42,10 +42,17 @@ later checkout at the same path does not inherit its identities. Since record ve
 checkout (`repo`), the daily pass (`SweepGoneHiddenFiles`, from `reapTemp`) removes the record of a
 checkout `forkspace.ProjectGone` calls gone once no launch wrote it for 30 days, and any empty
 record; a version 1 record that remembers files stays until a launch rewrites it.
-A mount-protected launch walks the checkout once: the walk notes each visible entry's identity,
+The first mount plan uses one walk. It notes each visible entry’s identity,
 records what it hid before spelling expansion can refuse the launch, then covers any visible entry
 the new record names at another path (a hard link to a file this walk hid), at its walk position.
-`TestALaunchWalksTheRepositoryOnceAndHidesHardLinks` counts the walks.
+Allocate spelling covers after merging those aliases so they use the same budget on the next pass.
+`TestALaunchWalksTheRepositoryOnceAndHidesHardLinks` counts planning walks.
+After service setup, both launch paths validate a fresh plan inside the authority mount window.
+Compare the checkout identity, compiled Git ignore rules, exact grants, mount and spelling lists,
+and the private copies of policy files. Re-read grants under the hidden-file lock. A refused
+recheck leaves the first record intact. A changed ordinary source file requires no new approval.
+The extra scan applies only to mount fallback. This closes the preparation interval up to
+the check. A path created after its last check remains outside a static mount plan.
 
 **The root must be a real folder.** `filepath.WalkDir` lstats its root and never follows a link,
 so a repository path that is itself a link was walked as one entry and bound whole: no decoy, no
@@ -192,6 +199,9 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+
+- 2026-12-24 — Compare the planned mount covers again before starting a workload. Keep
+  the first record intact on refusal and use the same spelling order on both checks.
 
 - 2026-12-24 — Bound fork projection visibility to the worker's task server. Both mount
   planning and filesystem revalidation use the same assigned roots. A blanket Git ignore

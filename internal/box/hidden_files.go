@@ -176,6 +176,10 @@ func loadHiddenFiles(repo string) rememberedHidden {
 	if json.Unmarshal(data, &record) != nil || record.Version != hiddenFilesVersion {
 		return nil
 	}
+	return record.origins(repo)
+}
+
+func (record hiddenFilesRecord) origins(repo string) rememberedHidden {
 	live, ok := rootDevice(repo)
 	remembered := rememberedHidden{}
 	for _, f := range record.Files {
@@ -318,7 +322,16 @@ func lockHiddenFiles(ctx context.Context, repo, lock string) (*os.File, error) {
 }
 
 func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
-	before := loadHiddenFiles(repo)
+	record, err := plannedHiddenFiles(repo, workdir, mounts, loadHiddenFiles(repo))
+	if err != nil {
+		return err
+	}
+	return writeHiddenFiles(repo, record)
+}
+
+// A final mount check uses the same aliases as a fresh launch. It
+// must not discard previously hidden identities on a refused plan.
+func plannedHiddenFiles(repo, workdir string, mounts []Mount, before rememberedHidden) (hiddenFilesRecord, error) {
 	record := hiddenFilesRecord{Version: hiddenFilesVersion}
 	seen := map[fileIdentity]bool{}
 	for _, m := range mounts {
@@ -345,10 +358,8 @@ func rememberHiddenFiles(repo, workdir string, mounts []Mount) error {
 		}
 		record.Files = append(record.Files, hiddenFile{Dev: id.dev, Ino: id.ino, Path: at, Proof: hiddenFileProof(path, info)})
 	}
-	if err := preserveHiddenAliases(repo, before, seen, hiddenDirs(workdir, mounts), &record); err != nil {
-		return err
-	}
-	return writeHiddenFiles(repo, record)
+	err := preserveHiddenAliases(repo, before, seen, hiddenDirs(workdir, mounts), &record)
+	return record, err
 }
 
 // The mount backend skips hidden descendants and .git. It must not discard an
