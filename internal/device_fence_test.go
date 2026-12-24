@@ -32,9 +32,7 @@ var deviceComparisons = map[string]string{
 		"the other mounts of home's filesystem: never stored, so no reboot comes between them",
 	"x.Dev == y.Dev": "forkspace's sameDisk asks whether two live folders share a filesystem before a hard link joins " +
 		"them: both are stat'ed at once, nothing is stored, and it decides nothing about identity",
-	"written.Dev != named.Dev": "replaceFileAt asks whether the name it just renamed a file to is the file its open " +
-		"descriptor holds: both are stat'ed one after the other and nothing is stored",
-	"written.Dev == named.Dev": "replaceFileAt, after a failed check, removes the name only while it is still the file its open " +
+	"written.Dev == named.Dev": "replaceFileAt renames and removes a name only while it is still the file its open " +
 		"descriptor holds: both are stat'ed one after the other and nothing is stored",
 	"host.Dev == proposed.Dev": "gitPathSpelledAsHost asks whether two spellings of one name open the same file on the " +
 		"host's disk before a proposal is published: both are stat'ed one after the other and nothing is stored",

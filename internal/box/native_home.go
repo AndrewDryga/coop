@@ -306,7 +306,7 @@ func (d historyDomain) importHistory(ctx context.Context, cfg *config.Config, ro
 	// (such as /workspace) cannot identify one fork.
 	if cwd := Workdir(cfg, repo); cwd != repo && cwd != d.project {
 		ui.Warning("Some older "+want.Provider+" conversations may belong to another workspace",
-			"Coop kept conversations under the shared COOP_WORKDIR in the original project.",
+			"co:op kept conversations under the shared COOP_WORKDIR in the original project.",
 			"Open the original project with that working directory to resume them.")
 	}
 	ids, err := agents.ImportForkHistory(ctx, a, filepath.Join(old.path, "home"), home, d.project, d.legacySince, repo)
