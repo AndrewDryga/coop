@@ -1,0 +1,92 @@
+package forkspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/AndrewDryga/coop/internal/safefile"
+)
+
+// ReviewBranchInUse protects a person's checkout across forced review updates
+// and cleanup. The trusted Git view omits other worktrees. Ask Git for their
+// actual checkouts, then check the operations that temporarily detach HEAD
+// under the common administrative directory, never a worktree-supplied path.
+func ReviewBranchInUse(ctx context.Context, repo, ref string) (bool, error) {
+	list, err := GitRefCommand(ctx, repo, "worktree", "list", "--porcelain", "-z").Output()
+	if err != nil {
+		return false, fmt.Errorf("check worktrees before updating %s: %w", ref, err)
+	}
+	for field := range strings.SplitSeq(string(list), "\x00") {
+		if field == "branch "+ref {
+			return true, nil
+		}
+	}
+	_, commonDir, err := gitDirsOf(repo)
+	if err != nil {
+		return false, err
+	}
+	common, err := safefile.OpenRoot(commonDir)
+	if err != nil {
+		return false, err
+	}
+	defer common.Close()
+	if busy, err := operationUsesBranch(common, ref); busy || err != nil {
+		return busy, err
+	}
+	trees, err := safefile.OpenDir(common, "worktrees")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer trees.Close()
+	for {
+		entries, err := trees.ReadDir(128)
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			tree, err := safefile.OpenDir(trees, entry.Name())
+			if err != nil {
+				return false, err
+			}
+			busy, err := operationUsesBranch(tree, ref)
+			tree.Close()
+			if busy || err != nil {
+				return busy, err
+			}
+		}
+	}
+}
+
+func operationUsesBranch(tree *os.File, ref string) (bool, error) {
+	for _, path := range []string{"BISECT_START", "rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"} {
+		data, err := safefile.ReadRegular(tree, path, gitPointerLimit)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			if line == ref || path == "BISECT_START" && line == strings.TrimPrefix(ref, "refs/heads/") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -40,7 +41,7 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
 	// Coop moves nothing else in the fork, so the person's answer to a conflict finds it as it was.
-	if current := forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD"); current != name {
+	if current := strings.TrimPrefix(forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD"), "refs/heads/"); current != name {
 		on := "a detached HEAD"
 		if current != "" {
 			on = "the branch " + ui.SafeInline(current)

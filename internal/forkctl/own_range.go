@@ -40,7 +40,7 @@ var ownBases sync.Map // repo, branch commit and fork commit → the own base, "
 // with no such check: its changes are always read from where it parts from the branch, which shows
 // more, never less. Every failure falls back to that too.
 func forkOwnBase(repo, ref string) string {
-	name, ok := strings.CutPrefix(ref, "review/")
+	name, ok := strings.CutPrefix(strings.TrimPrefix(ref, "refs/heads/"), "review/")
 	if !ok {
 		return ""
 	}
@@ -58,7 +58,7 @@ func forkOwnBase(repo, ref string) string {
 		return ""
 	}
 	parent := forkspace.GitOut(repo, "rev-parse", "--verify", "HEAD^{commit}")
-	head := forkspace.GitOut(repo, "rev-parse", "--verify", ref+"^{commit}")
+	head := forkspace.GitOut(repo, "rev-parse", "--verify", "refs/heads/review/"+name+"^{commit}")
 	if !forkspace.ValidObjectID(parent) || !forkspace.ValidObjectID(head) {
 		return ""
 	}

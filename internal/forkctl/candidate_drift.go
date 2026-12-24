@@ -418,7 +418,7 @@ func CheckRebase(ws, name, onto string) RebaseResult {
 	}
 	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
 	if head == "" || leftoverRebaseState(ws) != "" || untrustedRebaseState(ws) != "" ||
-		forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD") != name || requireTrackedClean(ws, name) != nil {
+		forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") != "refs/heads/"+name || requireTrackedClean(ws, name) != nil {
 		return RebaseUnfinished
 	}
 	if head == onto {

@@ -192,7 +192,15 @@ func endGoneForkLandLocked(repo, name string, identity forkspace.Identity) error
 	}
 	review := "refs/heads/review/" + name
 	if forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", review) == head {
-		if err := forkspace.GitRun(repo, "update-ref", "-d", review, head); err != nil {
+		ctx := context.Background()
+		busy, err := forkspace.ReviewBranchInUse(ctx, repo, review)
+		if err != nil {
+			return err
+		}
+		if !busy {
+			err = forkspace.GitRefCommand(ctx, repo, "update-ref", "--no-deref", "-d", review, head).Run()
+		}
+		if err != nil {
 			return fmt.Errorf("delete review/%s, which the project already holds: %w", name, err)
 		}
 	}
@@ -221,7 +229,7 @@ func restoreCandidateWorkspace(repo, ws, name string, candidate tasks.ForkCandid
 // rebase state left behind.
 func candidateWorkspaceIntact(ws, name string, candidate tasks.ForkCandidate) bool {
 	return leftoverRebaseState(ws) == "" && untrustedRebaseState(ws) == "" &&
-		forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD") == name &&
+		forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") == "refs/heads/"+name &&
 		forkspace.GitOut(ws, "rev-parse", "HEAD") == candidate.Head &&
 		forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}") == candidate.Tree &&
 		!gitDirty(ws)

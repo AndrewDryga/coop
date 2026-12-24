@@ -153,7 +153,8 @@ func GitFetchPinnedContext(ctx context.Context, src, dst, commit string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(command.Run(), ctx.Err())
+	_, err = gitCommandOutput(command, "fetch", "--no-tags", commit)
+	return errors.Join(err, ctx.Err())
 }
 
 // GitCopyPinnedHistoryContext makes dst a new repository holding the requested roots' whole history

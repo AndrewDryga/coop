@@ -356,7 +356,7 @@ func sessionWorkspaceBranch(dir string) (string, error) {
 }
 
 func sessionWorkspaceBranchContext(ctx context.Context, dir string) (string, error) {
-	out, err := sessionWorkspaceGitTextContext(ctx, dir, 4<<10, "symbolic-ref", "--quiet", "--short", "HEAD")
+	out, err := sessionWorkspaceGitTextContext(ctx, dir, 4<<10, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
@@ -364,8 +364,8 @@ func sessionWorkspaceBranchContext(ctx context.Context, dir string) (string, err
 		}
 		return "", fmt.Errorf("resolve workspace branch: %w", err)
 	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "" || strings.ContainsAny(branch, "\x00\r\n") {
+	branch, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/")
+	if !ok || branch == "" || strings.ContainsAny(branch, "\x00\r\n") {
 		return "", errors.New("workspace has no valid branch")
 	}
 	return branch, nil

@@ -98,13 +98,13 @@ func TestForkReviewGatePinsSources(t *testing.T) {
 			}
 			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
 			tip := forkspace.GitOut(ws, "rev-parse", "refs/heads/perf")
-			git(t, repo, "tag", "before-checks")
+			git(t, repo, "tag", "perf")
 			git(t, ws, "tag", "fork-only")
 			c := &Control{
 				cfg: &config.Config{RepoOverride: repo, BaseImage: "gate-image", Gate: []string{"make", "check"}},
 				rt:  runtime.Runtime{Name: "true"},
 				checkExit: func(dir string, _ gateCheck, _ io.Writer) (int, error) {
-					if got := forkspace.GitOut(dir, "show-ref", "--tags"); got != base+" refs/tags/before-checks" {
+					if got := forkspace.GitOut(dir, "show-ref", "--tags"); got != base+" refs/tags/perf" {
 						t.Errorf("expected only the parent tag at %s in the check tree, got %q", base, got)
 					}
 					// A local clone may hardlink loose objects to the parent. A
@@ -661,6 +661,112 @@ func TestForkReviewDoesNotCopyForkTags(t *testing.T) {
 	}
 	if tags := forkspace.GitOut(repo, "for-each-ref", "refs/tags"); tags != "" {
 		t.Fatalf("the review copied the fork's tags into the parent: %q", tags)
+	}
+}
+
+func TestForkFetchUsesOnlyNamedBranch(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	tip := forkspace.GitOut(ws, "rev-parse", "refs/heads/perf")
+	// A local tag with the same short name belongs to an earlier version.
+	git(t, ws, "tag", "perf", "HEAD^")
+	before := reviewSourceSnapshot(ws)
+	if err := gitFetchInto(repo, ws, "perf"); err != nil {
+		t.Fatal(err)
+	}
+	if got := forkspace.GitOut(repo, "rev-parse", "refs/heads/review/perf"); got != tip {
+		t.Fatalf("review got %q, want branch %q", got, tip)
+	}
+	if tags := forkspace.GitOut(repo, "for-each-ref", "refs/tags"); tags != "" {
+		t.Errorf("unexpected tags %s", tags)
+	}
+	if reviewSourceSnapshot(ws) != before {
+		t.Error("source changed during review")
+	}
+}
+
+func TestForkFetchRefusesIndirectReviewBranch(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	git(t, repo, "branch", "work")
+	git(t, repo, "symbolic-ref", "refs/heads/review/perf", "refs/heads/work")
+	before := reviewSourceSnapshot(repo)
+	if err := gitFetchInto(repo, ws, "perf"); err == nil {
+		t.Error("accepted a symbolic review branch")
+	}
+	if got := reviewSourceSnapshot(repo); got != before {
+		t.Errorf("parent changed: %s", got)
+	}
+}
+
+func TestForkFetchPreservesCheckedOutReview(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		repo, ws := setupReviewGateFork(t, false)
+		git(t, repo, "branch", "review/perf")
+		dir := repo
+		if linked {
+			dir = filepath.Join(t.TempDir(), "other")
+			git(t, repo, "worktree", "add", "--quiet", dir, "review/perf")
+		} else {
+			git(t, repo, "switch", "--quiet", "review/perf")
+		}
+		before := reviewSourceSnapshot(dir)
+		if err := gitFetchInto(repo, ws, "perf"); err == nil || !strings.Contains(err.Error(), "checked out") {
+			t.Fatalf("linked=%t, fetch error = %v", linked, err)
+		}
+		if reviewSourceSnapshot(dir) != before {
+			t.Errorf("linked=%t, changed a checked out branch", linked)
+		}
+	}
+}
+
+func TestForkFetchKeepsPausedReviewBranch(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	dir := filepath.Join(t.TempDir(), "other")
+	git(t, repo, "worktree", "add", "-qb", "review/perf", dir)
+	git(t, dir, "checkout", "--detach", "-q")
+	pointer, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitdir := strings.TrimPrefix(strings.TrimSpace(string(pointer)), "gitdir: ")
+	for _, path := range []string{"BISECT_START", "rebase-apply/head-name", "rebase-merge/head-name", "rebase-merge/update-refs"} {
+		file := filepath.Join(gitdir, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		branch := "refs/heads/review/perf"
+		if path == "BISECT_START" {
+			branch = "review/perf"
+		}
+		if err := os.WriteFile(file, []byte(branch+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := gitFetchInto(repo, ws, "perf"); err == nil || !strings.Contains(err.Error(), "in use") {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := gitFetchInto(repo, ws, "perf"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestForkFetchReplacesOnlyReviewBranch(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	git(t, repo, "branch", "review/perf")
+	git(t, repo, "tag", "review/perf")
+	parent := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	c := &Control{cfg: &config.Config{RepoOverride: repo}}
+	for range 2 {
+		out, code, err := reviewCommandOutput(t, c, "perf", "--stat")
+		if err != nil || code != 0 || !strings.Contains(out, "fork.txt") || !strings.Contains(out, "fork work") {
+			t.Fatalf("review = %d, %v\n%s", code, err, out)
+		}
+		if got := forkspace.GitOut(repo, "rev-parse", "refs/tags/review/perf"); got != parent {
+			t.Fatalf("moved parent tag to %q", got)
+		}
+		git(t, ws, "commit", "--amend", "-qm", "revised fork work")
 	}
 }
 

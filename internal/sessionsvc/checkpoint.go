@@ -440,14 +440,17 @@ func buildCheckpointSnapshot(
 		}
 		return checkpointSnapshot{}, err
 	}
-	branchBytes, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, sess.Workspace, 257, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branchBytes, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, sess.Workspace, 257+len("refs/heads/"), nil, "symbolic-ref", "--quiet", "HEAD")
 	if truncated {
 		err = checkpointRefusal("checkpoint branch exceeds its bound")
 	}
 	if err != nil {
 		return checkpointSnapshot{}, err
 	}
-	branch := strings.TrimSpace(string(branchBytes))
+	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(branchBytes)), "refs/heads/")
+	if !onBranch || branch == "" {
+		return checkpointSnapshot{}, checkpointRefusal("checkpoint workspace has no local branch")
+	}
 	conflicts, truncated, err := runSessionWorkspaceGitWithEnvContext(ctx, sess.Workspace, 1, nil, "ls-files", "-u", "-z")
 	if err != nil {
 		return checkpointSnapshot{}, err

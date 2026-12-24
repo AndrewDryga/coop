@@ -142,11 +142,11 @@ func setupContext(ctx context.Context, repo, name, commit string, kind checkoutK
 	if ctx.Err() != nil {
 		return ws, errors.Join(ctx.Err(), checkoutErr)
 	}
-	branch, branchErr := gitOutputContext(ctx, ws, "symbolic-ref", "--quiet", "--short", "HEAD")
+	branch, branchErr := gitOutputContext(ctx, ws, "symbolic-ref", "--quiet", "HEAD")
 	if branchErr != nil {
 		return ws, fmt.Errorf("verify fork branch %q: %w", name, branchErr)
 	}
-	if branch != name {
+	if branch != "refs/heads/"+name {
 		if checkoutErr != nil {
 			return ws, fmt.Errorf("check out fork branch %q: %w", name, checkoutErr)
 		}

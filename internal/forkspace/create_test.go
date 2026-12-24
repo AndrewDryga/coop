@@ -50,6 +50,7 @@ func TestSetupOwnsOrdinaryForkObjects(t *testing.T) {
 	}
 	repo := committedSetupRepo(t)
 	gitIn(t, repo, "tag", "base")
+	gitIn(t, repo, "tag", "work")
 	gitIn(t, repo, "repack", "-ad")
 	gitIn(t, repo, "commit", "--allow-empty", "-qm", "loose")
 	ws, err := Setup(repo, "work")

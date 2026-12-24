@@ -19,16 +19,58 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// gitFetchInto fetches a fork's branch into review/<name> in the parent repo. The
-// fetch is forced (+) because landing rebases the fork branch, so a re-fetch after a
-// rebase is not a fast-forward of the prior review ref. --no-tags, because Git otherwise copies
-// every tag the box made on that history into the parent, where a build or `git push --tags` uses it.
+// gitFetchInto imports only the named branch's commit. Git's short fetch
+// refspec also matches tags, and a destination refspec follows symbolic refs.
+// A rebase can move the review branch backwards, but only from the tip we saw.
 func gitFetchInto(repo, ws, name string) error {
 	if err := requireForkBranch(ws, name); err != nil {
 		return err
 	}
-	_, err := forkspace.GitOutput(repo, "fetch", "--quiet", "--no-tags", ws, "+"+name+":review/"+name)
-	return err
+	tip, err := reviewForkTip(ws, name)
+	if err != nil {
+		return err
+	}
+	ref := "refs/heads/review/" + name
+	old, err := reviewDestination(repo, ref, len(tip))
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if err := forkspace.GitFetchPinnedContext(ctx, ws, repo, tip); err != nil {
+		return err
+	}
+	if current, err := reviewForkTip(ws, name); err != nil || current != tip {
+		return errors.Join(fmt.Errorf("fork %s changed while fetching it", name), err)
+	}
+	if busy, err := forkspace.ReviewBranchInUse(ctx, repo, ref); err != nil {
+		return err
+	} else if busy {
+		return fmt.Errorf("cannot update %s while it is checked out or in use", ref)
+	}
+	cmd := forkspace.GitRefCommand(ctx, repo, "update-ref", "--no-deref", ref, tip, old)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("update %s from the reviewed tip: %w", ref, err)
+	}
+	return nil
+}
+
+func reviewDestination(repo, ref string, width int) (string, error) {
+	var exit *exec.ExitError
+	_, err := forkspace.GitOutErr(repo, "symbolic-ref", "--quiet", ref)
+	if err == nil {
+		return "", fmt.Errorf("cannot update %s because it is a symbolic reference", ref)
+	}
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return "", err
+	}
+	old, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return strings.Repeat("0", width), nil
+	}
+	if err != nil || !forkspace.ValidObjectID(old) {
+		return "", errors.Join(fmt.Errorf("cannot read %s", ref), err)
+	}
+	return old, nil
 }
 
 // requireForkBranch refuses a fork folder with no branch named after the fork. The fork's agent
@@ -215,7 +257,7 @@ func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c fo
 	// As the merge does, replay only the fork's own commits when it still holds copies of commits
 	// the branch has rewritten: the gate then checks what the merge would land.
 	upstream := []string{c.base}
-	if own := forkOwnBase(repo, "review/"+name); own != "" && c.base == forkspace.GitOut(repo, "rev-parse", "HEAD") &&
+	if own := forkOwnBase(repo, "refs/heads/review/"+name); own != "" && c.base == forkspace.GitOut(repo, "rev-parse", "HEAD") &&
 		c.tip == forkspace.GitOut(repo, "rev-parse", "--verify", "--quiet", "refs/heads/review/"+name) {
 		upstream = []string{"--onto", c.base, own}
 	}
@@ -335,9 +377,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	reviewRepo, ref := repo, "review/"+name
+	reviewRepo, ref := repo, "refs/heads/review/"+name
 	var into string
-	commits := forkLogRange(repo, ref) // the fork's own commits, which a person can look up afterwards
+	var commits string // the fork's own commits, which a person can look up afterwards
 	outcome := forkReviewGateUnchecked
 	var changed, conflictFiles []string
 	var results []checkResult
@@ -348,12 +390,12 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			return -1, err
 		}
 		defer candidate.cleanup()
-		reviewRepo, ref = candidate.dir, candidate.name
+		reviewRepo, ref = candidate.dir, "refs/heads/"+candidate.name
 		into = candidate.parentBranch()
 		// The copy's commits are the fork's rebased onto the parent, with new ids that exist nowhere
 		// once the copy is gone, so the dossier lists the fork's own, as the review without --gate does.
 		commits = candidate.base + ".." + candidate.tip
-		if own := forkOwnBase(repo, "review/"+name); own != "" {
+		if own := forkOwnBase(repo, "refs/heads/review/"+name); own != "" {
 			commits = own + ".." + candidate.tip
 		}
 		subject := checkSubject{fork: name, commit: candidate.tip, preview: &candidate}
@@ -362,7 +404,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 			outcome = forkReviewGateConflict
 			conflictFiles = candidate.conflictFiles
 		} else {
-			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
+			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, ref)
 			if identityErr != nil {
 				return -1, fmt.Errorf("pin review scratch: %w", identityErr)
 			}
@@ -429,10 +471,11 @@ func (c *Control) ForkReview(args []string) (int, error) {
 				ui.Warn("Could not record this check run of fork %s: %v", name, err)
 			}
 		}
-	} else if err := gitFetchInto(repo, ws, name); err != nil {
-		return -1, fmt.Errorf("%s: git fetch: %w", name, err)
-	}
-	if !gate {
+	} else {
+		if err := gitFetchInto(repo, ws, name); err != nil {
+			return -1, fmt.Errorf("%s: git fetch: %w", name, err)
+		}
+		commits = forkLogRange(repo, ref)
 		into = gitBranch(repo)
 	}
 	local, err := reviewLocalFiles(repo, ws, false)

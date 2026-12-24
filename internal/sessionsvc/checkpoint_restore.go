@@ -141,8 +141,8 @@ func (s *Service) restoreStreamedCheckpoint(ctx context.Context, op session.Oper
 	if s.testDuringRestoreFiles != nil {
 		s.testDuringRestoreFiles()
 	}
-	branch, err := sessionWorkspaceGitText(sess.Workspace, 257, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil || strings.TrimSpace(string(branch)) != sess.ForkName {
+	branch, err := sessionWorkspaceGitText(sess.Workspace, 257+len("refs/heads/"), "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || strings.TrimSpace(string(branch)) != "refs/heads/"+sess.ForkName {
 		return fail(checkpointRefusal("replacement workspace branch authority changed"))
 	}
 	if err := materializeCheckpoint(ctx, sess.Repository, repository, sess.Workspace, req.Checkpoint, manifest, members, managedWorkerSource); err != nil {

@@ -107,6 +107,10 @@ func GitOutput(dir string, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return gitCommandOutput(cmd, args...)
+}
+
+func gitCommandOutput(cmd *exec.Cmd, args ...string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		err = GitStalled(cmd, err)
@@ -454,6 +458,9 @@ func refOnlyShape(args []string) bool {
 			rest = rest[2:]
 		}
 		if len(rest) > 0 && rest[0] == "--no-deref" {
+			if len(rest) == 4 && rest[1] == "-d" {
+				return strings.HasPrefix(rest[2], "refs/heads/review/") && ValidObjectID(rest[3])
+			}
 			rest = rest[1:]
 		}
 		return (len(rest) == 2 || len(rest) == 3) && plain(rest...)
@@ -476,7 +483,8 @@ func refOnlyShape(args []string) bool {
 	case "hash-object":
 		return len(args) == 5 && args[1] == "-w" && args[2] == "-t" && (args[3] == "tree" || args[3] == "commit" || args[3] == "blob") && args[4] == "--stdin"
 	case "worktree":
-		return len(args) == 7 && slices.Equal(args[1:5], []string{"add", "--no-checkout", "--detach", "--quiet"}) && plain(args[5], args[6]) ||
+		return slices.Equal(args, []string{"worktree", "list", "--porcelain", "-z"}) ||
+			len(args) == 7 && slices.Equal(args[1:5], []string{"add", "--no-checkout", "--detach", "--quiet"}) && plain(args[5], args[6]) ||
 			len(args) == 4 && args[1] == "remove" && args[2] == "--force" && plain(args[3]) ||
 			len(args) == 5 && slices.Equal(args[1:4], []string{"remove", "--force", "--"}) && args[4] != ""
 	}

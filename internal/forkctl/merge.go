@@ -847,7 +847,7 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			return finishLand(landed, finished.RebasedHead, err)
 		}
 	}
-	ref := "review/" + name
+	ref := "refs/heads/review/" + name
 	if skipEmpty && forkspace.GitOut(repo, "rev-list", "--count", "HEAD.."+ref) == "0" {
 		if !hasGeneration {
 			return mergeOutcome{skipped: true}, nil
@@ -1039,7 +1039,7 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 	// The switch itself happens on the real git dir (HEAD is rewritten there; the trusted view
 	// would keep it to itself) and only on a clean tree; the rebase then runs under the view, where
 	// the repository's config can name no filter, merge, or diff driver for it to run.
-	if current := forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD"); current != name {
+	if current := strings.TrimPrefix(forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD"), "refs/heads/"); current != name {
 		if gitDirty(ws) {
 			return fmt.Errorf("%s: the fork has %q checked out with uncommitted changes — commit or discard them, then re-run", name, current)
 		}
@@ -1417,7 +1417,7 @@ func (c *Control) mergeSelected(repo, name string, all, force, yes bool, gate se
 		}
 		return -1, err
 	}
-	ref := "review/" + name
+	ref := "refs/heads/review/" + name
 	ahead := forkspace.GitOut(repo, "rev-list", "--count", forkLogRange(repo, ref))
 	ins, del := forkspace.ParseShortstat(forkspace.GitOut(repo, "diff", "--shortstat", forkDiffRange(repo, ref)))
 	aheadN, _ := strconv.Atoi(ahead)
