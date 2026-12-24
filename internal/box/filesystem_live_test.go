@@ -3158,13 +3158,19 @@ func TestFilesystemLinkedModuleSettingsRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	git("-C", "group/lib", "config", "extensions.worktreeConfig", "true")
-	putHostFile(t, repo, name, "[project]\n\tlabel = original\n", 0644)
+	putHostFile(t, repo, name, "[project]\n\tlabel = original\n[include]\n\tpath = ../../../../settings/extra\n", 0644)
+	putHostFile(t, repo, "settings/extra", "[include]\n\tpath = nested\n", 0644)
+	putHostFile(t, repo, "settings/nested", "[project]\n\tfromInclude = host\n", 0644)
 	if err := os.Symlink("../../../../"+name, link); err != nil {
 		t.Fatal(err)
 	}
 	before := readFile(t, file)
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	git("-C", "group/lib", "config", "--get", "project.fromInclude", "^host$")
 	const script = `test "$(git -C group/lib config --get project.label)" = original
+test "$(git -C group/lib config --get project.fromInclude)" = host
+if (echo '# test' >>settings/nested) 2>/dev/null; then exit 4; fi
+cmp settings/nested /coop/host-files/settings/nested
 git -C group/lib status --porcelain
 printf 'package lib\n// edited\n' >group/lib/lib.go
 git -C group/lib add lib.go

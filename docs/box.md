@@ -268,6 +268,11 @@ Not restored:
   reads the repository with a Git library, sees only your `.git/config` and cannot write it.
 - A project whose `.git` is a file gets no private copy.
 
+With kernel protection, co:op follows includes from `config.worktree` in existing linked
+worktrees and submodules. Relative includes start beside the Git filename, even when that
+file is a link. co:op checks the main project first, up to 16 settings files in all and
+four levels of includes. It lists files it could not check when the box starts.
+
 The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box's next start.
 A kept service is not started again when you add a linked worktree, so it has no rule for that
@@ -290,8 +295,8 @@ These cases are not covered, and plain Git on the host can still run what the bo
 - A project file included by your global or system Git configuration. co:op checks
   the [global hooks path](#git-hooks-in-the-checkout) separately. It does not protect
   every file that your personal Git configuration includes.
-- Files included by a linked worktree’s or submodule’s own settings, and the destination of
-  a submodule’s linked `config` file. Git may rewrite `core.worktree` during
+- Files included by a submodule’s `config` file and the destination of that file if it is
+  a link. This is separate from `config.worktree`. Git may rewrite `core.worktree` during
   `git submodule update` even for an initialized module. If the box reports permission denied
   on that file, the update did not finish.
 - An unfinished rebase the box leaves in `.git` can hold `exec` steps. `git status` says that a

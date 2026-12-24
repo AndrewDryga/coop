@@ -124,9 +124,10 @@ func TestReadGitTargetsBoundsTheIncludes(t *testing.T) {
 		putHostFile(t, repo, fmt.Sprintf("w%02d", i), fmt.Sprintf("[core]\n\tattributesFile = wide%02d\n", i), 0644)
 	}
 	putHostFile(t, repo, ".git/config", wide, 0644)
+	putHostFile(t, repo, ".git/worktrees/side/config.worktree", "[include]\n\tpath = ../../../side.cfg\n", 0644)
 	got, unread = gitNamedIn(t, repo)
 	// The project's own file and fifteen included ones are read; all twenty are protected.
-	if !slices.Contains(got, "attributes wide14") || slices.Contains(got, "attributes wide15") || !slices.Contains(got, "settings w19") {
+	if !slices.Contains(got, "attributes wide14") || slices.Contains(got, "attributes wide15") || !slices.Contains(got, "settings w19") || slices.Contains(got, "settings side.cfg") {
 		t.Errorf("named %q", got)
 	}
 	if len(unread) != 1 || !strings.HasPrefix(unread[0], "more than 16 settings files are included") {
@@ -1214,5 +1215,59 @@ func TestHostFileApprovalFollowsPausedMerge(t *testing.T) {
 				t.Fatal("lost approved settings")
 			}
 		})
+	}
+}
+
+func TestLinkedStoreIncludesKeepTheirOrigin(t *testing.T) {
+	repo := gitHooksFixture(t, "[core]\n")
+	const work = ".git/worktrees/topic"
+	const module = ".git/modules/group/child"
+	for _, dir := range []string{module + "/objects", module + "/refs"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putHostFile(t, repo, work+"/config.worktree", "[include]\n\tpath = ../../../shared/settings\n", 0644)
+	putHostFile(t, repo, "outside-name", "[includeIf \"onbranch:future\"]\n\tpath = ../../../../shared/settings\n", 0644)
+	if err := os.Symlink("../../../../outside-name", filepath.Join(repo, module, "config.worktree")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, "shared/settings", "[include]\n\tpath = nested\n\tpath = missing\n[core]\n\thooksPath = own/hooks\n\thooksPath = "+filepath.Join(repo, "own/hooks")+"\n", 0644)
+	putHostFile(t, repo, "shared/nested", "[project]\n\tkey = old\n", 0644)
+	putHostFile(t, repo, "own/hooks/pre-commit", "source\n", 0644)
+	_, notes := gitNamedIn(t, repo)
+	if len(notes) > 0 {
+		t.Fatalf("unexpected notes %v", notes)
+	}
+	found := currentGitPaths(repo)
+	for _, name := range []string{"shared/settings", "shared/nested", "shared/missing"} {
+		uses := gitUses(found, fsfilter.Profile{}, name)
+		if len(uses) != 2 {
+			t.Errorf("%s uses = %#v", name, uses)
+		}
+		for _, store := range []string{work, module} {
+			if _, ok := uses[hostGitPath{Path: name, Origin: store, Kind: hostsurface.GitSettingsFile}]; !ok {
+				t.Errorf("%s did not bind %s", store, name)
+			}
+		}
+	}
+	_, flags, reserved := snapshotFlags(t, repo, fsfilter.Profile{})
+	if flags["shared/nested"]&fsfilter.ReadOnly == 0 || reserved["shared/missing"] != fsfilter.ReadOnly || flags["own/hooks/pre-commit"] != 0 {
+		t.Fatal("expected protection only for the linked settings")
+	}
+	draft := gitProposals(t, repo)
+	putHostFile(t, draft.Source(), "shared/nested", "[project]\n\tkey = new\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Applicable()) != 1 {
+		t.Fatalf("review = %v", review.Changes)
+	}
+	if err := os.Remove(filepath.Join(repo, module, "config.worktree")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := review.Publish(t.Context()); err == nil {
+		t.Fatal("lost module use was accepted")
+	}
+	if got := hostFileBody(t, filepath.Join(repo, "shared/nested")); !strings.Contains(got, "old") {
+		t.Error("changed settings after their origin changed")
 	}
 }

@@ -420,6 +420,10 @@ a hook or an alias runs. A program that runs Git by its full path, such as <code
 reads the repository with a Git library, sees only your <code>.git/config</code> and cannot write it.</li>
 <li>A project whose <code>.git</code> is a file gets no private copy.</li>
 </ul>
+<p>With kernel protection, co:op follows includes from <code>config.worktree</code> in existing linked
+worktrees and submodules. Relative includes start beside the Git filename, even when that
+file is a link. co:op checks the main project first, up to 16 settings files in all and
+four levels of includes. It lists files it could not check when the box starts.</p>
 <p>The rules are set when the box starts. A submodule or a linked worktree you add on the host while a
 box runs is covered from that box&#39;s next start.
 A kept service is not started again when you add a linked worktree, so it has no rule for that
@@ -441,8 +445,8 @@ started with until it restarts.</li>
 <li>A project file included by your global or system Git configuration. co:op checks
 the <a href="#git-hooks-in-the-checkout">global hooks path</a> separately. It does not protect
 every file that your personal Git configuration includes.</li>
-<li>Files included by a linked worktree’s or submodule’s own settings, and the destination of
-a submodule’s linked <code>config</code> file. Git may rewrite <code>core.worktree</code> during
+<li>Files included by a submodule’s <code>config</code> file and the destination of that file if it is
+a link. This is separate from <code>config.worktree</code>. Git may rewrite <code>core.worktree</code> during
 <code>git submodule update</code> even for an initialized module. If the box reports permission denied
 on that file, the update did not finish.</li>
 <li>An unfinished rebase the box leaves in <code>.git</code> can hold <code>exec</code> steps. <code>git status</code> says that a

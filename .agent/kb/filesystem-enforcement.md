@@ -492,7 +492,9 @@ Facts that are easy to get wrong:
   limit. A linked `commondir` is a private pointer. A linked module `config` still needs a
   writable private Git directory. [Git 2.47.3](https://github.com/git/git/blob/v2.47.3/builtin/submodule--helper.c#L2362-L2391)
   rewrites `core.worktree` even during an already initialized module’s no-fetch update.
-  A read-only target breaks that operation. Nested includes are a separate question.
+  A read-only target breaks that operation. Follow includes in `config.worktree` for each
+  discovered store, preserving the origin through the graph. Keep the main project first
+  within the read limit. Do not classify another worktree's hooks with the parent index.
 - **Where a relative path starts.** `core.attributesFile` and `core.excludesFile` from the
   checkout's top folder; an include from the folder of the file that names it, by that file's
   name and not where a link leads (`../.gitconfig` in `.git/config` is `.gitconfig`). `~/x` is
@@ -527,9 +529,9 @@ Facts that are easy to get wrong:
 - **A tracked included file has the checkout cost above** in the box: `git checkout` across a
   commit that changes `.gitconfig` exits 0 with `unable to unlink old`, leaves it as modified, and
   `git checkout -f` back restores the tree (measured in the live test).
-- Not covered: forks, mount protection, a submodule's own settings, anything the global, XDG or
-  system config names (relative, absolute or `~/`), a linked worktree's `config.worktree`, and a
-  file included after the box started.
+- Limits include forks, mount protection, a submodule's `config`, files named by global,
+  XDG or system config, other worktrees' relative attributes and excludes, and files
+  first included after the box started.
 
 Proof: `TestReadGitTargets*`, `TestFilesystemSnapshotProtectsWhatGitSettingsName`,
 `TestFilesystemSnapshotWithGitSettingsThatCannotBeRead`,
@@ -1239,6 +1241,9 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Follow worktree settings includes through shared and missing files, with
+  stale-origin refusal and a live module test.
 
 - 2026-12-24 — Record the module and worktree using each linked Git input. A new consumer
   of an existing hook needs a fresh review even if the destination stays the same.

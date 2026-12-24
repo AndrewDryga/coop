@@ -23,8 +23,8 @@ import (
 // reads what the host's settings name, from the files as the host has them, and protects those
 // paths with the rules of hostfiles_policy.go; a change goes through the same proposal folder.
 //
-// Only .git/config and the files it includes inside the project are read. Nothing is run, and no
-// file outside the project is opened.
+// Read the main settings and config.worktree for discovered Git stores. Keep
+// all include resolution inside the checkout, including conditional includes.
 //
 // The folders core.hooksPath names are considered separately. A tracked one (.githooks from coop init)
 // stays writable source: the card filesystem-enforcement.md has what freezing it cost. One Git
@@ -116,7 +116,18 @@ func gitInputNames(kind string) []string {
 	return []string{"attributes", "exclude", "sparse-checkout", "grafts"}
 }
 
-func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) {
+func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) []string {
+	var settings []string
+	worktree := func(dir, origin string) {
+		if rel, ok := t.child(dir, "config.worktree"); ok {
+			if t.mode(rel)&os.ModeSymlink != 0 {
+				record(rel, hostsurface.GitSettingsFile, origin)
+			}
+			if origin != "" {
+				settings = append(settings, rel)
+			}
+		}
+	}
 	link := func(dir, name, kind, origin string) {
 		if rel, ok := t.child(dir, name); ok && t.mode(rel)&os.ModeSymlink != 0 {
 			record(rel, kind, origin)
@@ -155,14 +166,14 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 		if dir != git {
 			origin = dir
 		}
-		link(dir, "config.worktree", hostsurface.GitSettingsFile, origin)
+		worktree(dir, origin)
 		folder(dir, "hooks", hostsurface.GitHooksFolder, hostsurface.GitHookFile, origin)
 		folder(dir, "info", hostsurface.GitInfoFolder, hostsurface.GitAttributesFile, origin)
 
 		groups := []string{path.Join(dir, "modules")}
 		for _, wt := range t.gitChildren(path.Join(dir, "worktrees"), &left) {
 			if t.mode(wt).IsDir() {
-				link(wt, "config.worktree", hostsurface.GitSettingsFile, wt)
+				worktree(wt, wt)
 				groups = append(groups, path.Join(wt, "modules"))
 			}
 		}
@@ -186,6 +197,7 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 	if left < 0 {
 		unread("could not list all linked worktree and submodule settings")
 	}
+	return settings
 }
 
 // Bound discovery separately from the number of editable proposals. An
@@ -223,23 +235,31 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			out.unread = append(out.unread, row)
 		}
 	}
-	t.linkedGitInputs(git, add, unread)
+	stores := t.linkedGitInputs(git, add, unread)
 	type settingsFile struct {
-		path  string
-		depth int
+		origin string
+		path   string
+		depth  int
 	}
 	// config.worktree counts once extensions.worktreeConfig is set, and Git then follows its
 	// includes too. It is read whether or not the extension is set: the file is the box's to
 	// neither make nor change, so reading it costs nothing and misses nothing.
-	queue := []settingsFile{{git + "/config", 0}, {git + "/config.worktree", 0}}
+	queue := []settingsFile{{path: git + "/config"}, {path: git + "/config.worktree"}}
 	// A file is read once for each name it is reached by: a relative include in it starts from
 	// the folder of that name, so two names give two sets of targets.
-	read := map[string]bool{}
-	for len(queue) > 0 {
+	read := map[[3]string]bool{}
+	for len(queue) > 0 || len(stores) > 0 {
+		// Finish the main repository's include graph first. Extra
+		// worktrees cannot displace any settings it already protects.
+		if len(queue) == 0 {
+			queue = append(queue, settingsFile{origin: path.Dir(stores[0]), path: stores[0]})
+			stores = stores[1:]
+		}
 		next := queue[0]
 		queue = queue[1:]
 		at := t.resolve(next.path)
 		shown := path.Clean(next.path)
+		use := [3]string{next.origin, next.path, at.final}
 		switch {
 		case !at.ok && at.blocked == "" && !filepath.IsLocal(filepath.FromSlash(shown)):
 			continue // outside the project by its name alone: not the box's to write
@@ -251,14 +271,13 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		case !t.mode(at.final).IsRegular():
 			unread(shown + " is not a regular file")
 			continue
-		case read[next.path+"\x00"+at.final]:
+		case read[use]:
 			continue
 		case len(read) >= maxGitIncludeFiles:
 			unread("more than 16 settings files are included; " + shown + " and the rest were not read")
-			queue = nil
-			continue
+			return out
 		}
-		read[next.path+"\x00"+at.final] = true
+		read[use] = true
 		data, err := readSmallFile(t.root, at.final)
 		if err != nil {
 			unread(shown + " could not be read")
@@ -274,8 +293,23 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		}
 		// Hooks paths refer to the worktree even in an included file. Keep all
 		// branches' candidates, but bound the number of history checks per launch.
-		for _, value := range values["core.hookspath"] {
-			rel, inside := gitPathInside(t.root, value, ".")
+		// An include is relative to its including name. In contrast,
+		// a relative hook or attributes path belongs to its own worktree,
+		// which need not even be mounted under the current checkout.
+		ownPath := func(value string) (string, bool) {
+			if next.origin != "" && !filepath.IsAbs(value) && !strings.HasPrefix(value, "~/") {
+				return "", false
+			}
+			return gitPathInside(t.root, value, ".")
+		}
+		// Generated copies are classified against the current index. The
+		// parent's index cannot tell us whether a child's hooks are tracked.
+		hooks := values["core.hookspath"]
+		if next.origin != "" {
+			hooks = nil
+		}
+		for _, value := range hooks {
+			rel, inside := ownPath(value)
 			if !inside || slices.Contains(out.hooks, rel) {
 				continue
 			}
@@ -287,8 +321,8 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		}
 		for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
 			for _, value := range values[key] {
-				if rel, inside := gitPathInside(t.root, value, "."); inside {
-					add(rel, hostsurface.GitAttributesFile, "")
+				if rel, inside := ownPath(value); inside {
+					add(rel, hostsurface.GitAttributesFile, next.origin)
 				}
 			}
 		}
@@ -309,12 +343,12 @@ func readGitTargets(t *hostFileTree) gitTargets {
 				if !inside {
 					continue
 				}
-				add(rel, hostsurface.GitSettingsFile, "")
+				add(rel, hostsurface.GitSettingsFile, next.origin)
 				if next.depth >= maxGitIncludeDepth {
 					unread(path.Clean(rel) + " is included more than 4 files deep and was not read")
 					continue
 				}
-				queue = append(queue, settingsFile{rel, next.depth + 1})
+				queue = append(queue, settingsFile{origin: next.origin, path: rel, depth: next.depth + 1})
 			}
 		}
 	}
