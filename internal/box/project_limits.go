@@ -1,0 +1,42 @@
+package box
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/AndrewDryga/coop/internal/boxlimit"
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+// A project asks for ceilings. On a smaller machine, use the capacity
+// it actually has. Explicit operator settings and controller grants are
+// separate. Do this before sizing gate scratch or shared memory.
+func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity func(context.Context) runtime.Machine) *config.Config {
+	cpus := b.CPUs != "" && !cfg.Explicit("COOP_CPUS")
+	memory := b.Memory != "" && !cfg.Explicit("COOP_MEMORY")
+	if !cpus && !memory {
+		return cfg
+	}
+	ctx := spec.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	m := capacity(ctx)
+	next := *cfg
+	if n, err := strconv.ParseFloat(cfg.CPUs, 64); cpus && err == nil && m.CPUs > 0 && n > float64(m.CPUs) {
+		next.CPUs = strconv.Itoa(m.CPUs)
+		if !spec.Quiet && !spec.Batch {
+			ui.Note("Using %s CPUs available to the runtime. The project requested %s.", next.CPUs, cfg.CPUs)
+		}
+	}
+	if n, ok := boxlimit.MemoryBytes(cfg.Memory); memory && ok && m.Memory > 0 && n > m.Memory {
+		next.Memory = strconv.FormatInt(m.Memory, 10)
+		if !spec.Quiet && !spec.Batch {
+			ui.Note("Using %s available to the runtime. The project requested %s of memory.", ui.Bytes(uint64(m.Memory)), cfg.Memory)
+		}
+	}
+	return &next
+}

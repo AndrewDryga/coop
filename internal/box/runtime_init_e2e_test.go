@@ -71,6 +71,34 @@ exit "$result"`
 	}
 
 	if rt.SupportsRunLimits() {
+		t.Run("project ceilings fit the daemon", func(t *testing.T) {
+			project := runtimeInitTestRepo(t)
+			if err := os.MkdirAll(filepath.Join(project, ".agent"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(project, ".agent", "project.yaml"), []byte("box:\n  cpus: 1000000\n  memory: 1p\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			m := rt.Capacity(t.Context())
+			if m.CPUs <= 0 || m.Memory <= 0 {
+				t.Fatal("daemon did not report its capacity")
+			}
+			var output strings.Builder
+			command := fmt.Sprintf(`if test -f /sys/fs/cgroup/memory.max; then
+  test "$(cat /sys/fs/cgroup/memory.max)" = %d
+  awk '$1 == %d * $2 { ok=1 } END { exit !ok }' /sys/fs/cgroup/cpu.max
+else
+  test "$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes)" = %d
+  cd /sys/fs/cgroup/cpu
+  test "$(cat cpu.cfs_quota_us)" = "$((%d * $(cat cpu.cfs_period_us)))"
+fi`, m.Memory, m.CPUs, m.Memory, m.CPUs)
+			settings := *cfg
+			code, err := Run(&settings, rt, RunSpec{Ctx: t.Context(), Image: image, Repo: project, Workdir: "/workspace", Batch: true, Quiet: true, Cmd: []string{"sh", "-exc", command}, Stderr: &output})
+			if err != nil || code != 0 {
+				t.Fatalf("capacity check exit %d, %v\n%s", code, err, output.String())
+			}
+			t.Logf("verified %d CPUs and %d bytes", m.CPUs, m.Memory)
+		})
 		t.Run("limited boxes keep separate scratch", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()

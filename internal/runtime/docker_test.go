@@ -1663,3 +1663,22 @@ func TestDockerVolumeAbsenceAcceptsAnyValidListedName(t *testing.T) {
 		t.Fatalf("absent = %v, %v; want false for the listed name itself", absent, err)
 	}
 }
+
+func TestCapacityUsesOnlyTheSelectedDaemon(t *testing.T) {
+	rt, _ := fixtureDocker(t, dockerFixture{})
+	rt.composeEndpoint = dockersock.ServeHandler(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/info" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(DockerInfo{ID: "selected", OSType: "linux", Architecture: "amd64", ServerVersion: "29", KernelVersion: "k", NCPU: 3, MemTotal: 5 << 30})
+	}))
+	rt.composeDaemon = "selected"
+	if got := rt.Capacity(t.Context()); got != (Machine{ID: "selected", CPUs: 3, Memory: 5 << 30}) {
+		t.Fatalf("capacity = %+v", got)
+	}
+	rt.composeDaemon = "changed"
+	if got := rt.Capacity(t.Context()); got != (Machine{}) {
+		t.Fatalf("used a replacement: %+v", got)
+	}
+}

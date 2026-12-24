@@ -5022,3 +5022,71 @@ func TestCompanionRepositoryInventoryRejectsPartialAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestFitProjectLimits(t *testing.T) {
+	probes := 0
+	capacity := func(context.Context) runtime.Machine { probes++; return runtime.Machine{CPUs: 2, Memory: 1536 << 20} }
+	spec := RunSpec{Quiet: true}
+	p := &project.Project{Box: project.Box{CPUs: "2.000000001", Memory: "2g"}}
+	base := &config.Config{Pids: "256", NoNewPrivileges: true}
+	asked := applyProjectPolicy(base, p, &spec)
+	fitted := fitProjectLimits(asked, p.Box, spec, capacity)
+	if probes != 1 || fitted.CPUs != "2" || fitted.Memory != "1610612736" || fitted.Pids != "256" || !fitted.NoNewPrivileges ||
+		asked.CPUs != "2.000000001" || asked.Memory != "2g" || base.CPUs != "" {
+		t.Fatalf("wrong limits or mutated input: %v %v %v", fitted.CPUs, fitted.Memory, asked.Memory)
+	}
+	args := strings.Join(boxLimits(fitted, runtime.Runtime{Name: "docker"}), " ")
+	if !strings.Contains(args, "--memory 1610612736") || !strings.Contains(args, "--cpus 2") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1536m")) {
+		t.Fatalf("runtime plan: %s", args)
+	}
+	unknown := fitProjectLimits(asked, p.Box, spec, func(context.Context) runtime.Machine { return runtime.Machine{} })
+	if unknown.Memory != asked.Memory || unknown.CPUs != asked.CPUs {
+		t.Fatal("guessed unknown limits")
+	}
+	p.Box.CPUs, p.Box.Memory = ".375", "1.5g"
+	fitted = fitProjectLimits(applyProjectPolicy(base, p, &spec), p.Box, spec, capacity)
+	if fitted.Memory != "1.5g" || fitted.CPUs != ".375" {
+		t.Fatal("changed supported tuning")
+	}
+	for _, key := range []string{"COOP_CPUS", "COOP_MEMORY"} {
+		t.Run(key, func(t *testing.T) {
+			conf := filepath.Join(t.TempDir(), "coop.conf")
+			if err := os.WriteFile(conf, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("COOP_CONF", conf)
+			// Even an empty value is an explicit choice. Restore the
+			// surrounding environment through t.Setenv's cleanup.
+			for _, other := range []string{"COOP_CPUS", "COOP_MEMORY"} {
+				t.Setenv(other, "")
+				if err := os.Unsetenv(other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantCPU, wantMemory := "2", "1610612736"
+			if key == "COOP_CPUS" {
+				wantCPU = "7"
+				t.Setenv(key, wantCPU)
+			} else {
+				wantMemory = "7g"
+				t.Setenv(key, wantMemory)
+			}
+			input, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			projectLimits := &project.Project{Box: project.Box{CPUs: "8", Memory: "9g"}}
+			got := fitProjectLimits(applyProjectPolicy(input, projectLimits, &spec), projectLimits.Box, spec, capacity)
+			if got.CPUs != wantCPU || got.Memory != wantMemory {
+				t.Fatalf("mixed limits: %s, %s", got.CPUs, got.Memory)
+			}
+		})
+	}
+	probes = 0
+	fitProjectLimits(base, project.Box{}, spec, capacity)
+	base.SetRuntimeLimits("4", "8g", "22")
+	fitted = fitProjectLimits(applyProjectPolicy(base, p, &spec), p.Box, spec, capacity)
+	if probes != 0 || fitted.Memory != "8g" || fitted.CPUs != "4" || fitted.Pids != "22" {
+		t.Fatal("replaced explicit operator or controller grant")
+	}
+}

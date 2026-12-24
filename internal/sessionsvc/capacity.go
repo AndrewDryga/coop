@@ -4,13 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"os/exec"
-	goruntime "runtime"
-	"strconv"
-	"strings"
-	"time"
 
-	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
@@ -22,34 +16,10 @@ func (s *Service) measureRuntimeMachine(ctx context.Context) {
 	if _, production := s.runner.(*sessionTurnRunner); !production || s.runtimeMachine() != nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if s.rt.AppleReady() {
-		identity, _, err := s.rt.AppleIdentity(ctx)
-		if err != nil {
-			return
-		}
-		output, err := exec.CommandContext(ctx, "/usr/sbin/sysctl", "-n", "hw.memsize").Output()
-		if err != nil {
-			return
-		}
-		memory, err := strconv.ParseInt(strings.TrimSpace(string(output)), 10, 64)
-		if err == nil {
-			s.setMachineBudget(identity, goruntime.NumCPU(), memory)
-		}
-		return
-	}
-	if !s.rt.IsDocker() {
-		return
-	}
-	daemon, err := runtime.InspectDocker(ctx, s.rt)
-	if err != nil {
-		return
-	}
-	defer daemon.Close()
-	info := daemon.Info()
-	s.setMachineBudget(info.ID, int(info.NCPU), info.MemTotal)
+	machine := s.rt.Capacity(ctx)
+	s.setMachineBudget(machine.ID, machine.CPUs, machine.Memory)
 }
+
 func (s *Service) setMachineBudget(identity string, cpus int, memory int64) {
 	if identity == "" || cpus <= 0 || cpus > 10000 || memory < 64<<20 {
 		return

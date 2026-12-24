@@ -2,8 +2,8 @@
 name: host-disk-exhaustion-stops-the-runtime
 description: a host out of disk OR memory kills the container runtime mid-run; both surface as unexplained "unexpected EOF" failures, never as a resource error
 subsystem: loop
-sources: [Makefile, internal/box/run.go, internal/loop/loop.go, internal/cli/commands.go, internal/acpproxy/proxy.go]
-updated: 2026-12-18
+sources: [Makefile, internal/box/run.go, internal/box/project_limits.go, internal/runtime/capacity.go, internal/sessionsvc/capacity.go, internal/loop/loop.go, internal/cli/commands.go, internal/acpproxy/proxy.go]
+updated: 2026-12-23
 ---
 A long loop can fill the host disk, and when it does the failure does NOT look like a disk problem.
 It looks like the loop breaking: `error waiting for container: unexpected EOF`, then
@@ -75,7 +75,15 @@ The gate's own build cache is one of the largest regenerable consumers: it reach
 time when it uses one over an hour old, so that age cannot reach a running gate's working set. A
 younger floor can: a 30-minute trim removed standard-library entries under running builds.
 
+A project can request more CPUs or memory than the daemon has. `fitProjectLimits` caps only
+those project defaults against the runtime inventory before sizing shared memory and gate
+scratch. Explicit host settings take precedence. If inventory is unavailable, keep the original
+limits. `sessionsvc` separately reserves worker capacity against its aggregate budget.
+Neither the inventory nor the reservation measures free space under `/tmp`.
+
 ## Changelog
+
+- 2026-12-23 — checked the worker budget, project defaults and host overrides against runtime selection.
 - 2026-11-03 — recorded the gate cache trim and why its floor is 180 minutes, after a 19.5 GB cache
   and a worker build burst stopped OrbStack; a manual run freed 6 GB under a running gate.
 - 2026-08-03 — created after a full host disk stopped the OrbStack VM mid-run and presented as five unexplained iteration failures; records the diagnosis path and why prune alone does not return space.

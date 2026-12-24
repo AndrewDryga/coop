@@ -822,6 +822,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		noticeIgnoredProjectPids(cfg, p, spec)
 		cfg = applyProjectPolicy(cfg, p, &spec)
+		if spec.CapturedEgress == nil || rt.IsApple() {
+			cfg = fitProjectLimits(cfg, p.Box, spec, rt.Capacity)
+		}
 		// A box admitted to reach nothing reaches no other project's dev server either.
 		if !spec.CapturedEgress.reachesNothing() {
 			usesCtx := spec.Ctx
@@ -1284,6 +1287,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var filesystemBinding *runtime.Docker
 	if filtered != nil {
 		filesystemBinding, _ = filtered.docker.(*runtime.Docker)
+		if filesystemBinding != nil {
+			cfg = fitProjectLimits(cfg, p.Box, spec, filesystemBinding.Capacity)
+		}
 	}
 	// A filesystem-protected box is torn down by THIS process too: its owner container, which the
 	// admission below starts, goes only when it is retired, by finish or by the deferred close
