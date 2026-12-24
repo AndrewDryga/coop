@@ -152,12 +152,29 @@ locked=
 gate_memory_room() {
 	[ "${COOP_BOX-}" = 1 ] || return 0
 	# Free space on the tmpfs can exceed the box's available memory. As in
-	# tools/gateslot, discount inactive file cache on cgroup v2.
-	awk -v group=/sys/fs/cgroup 'BEGIN {
-		if ((getline limit < (group "/memory.max")) <= 0 || limit !~ /^[0-9]+$/) exit 0
-		if ((getline used < (group "/memory.current")) <= 0 || used !~ /^[0-9]+$/) exit 0
+	# tools/gateslot, discount inactive file cache on both cgroup versions.
+	legacy=0
+	[ -e /sys/fs/cgroup/memory.max ] || legacy=1
+	awk -v group=/sys/fs/cgroup -v legacy="$legacy" 'BEGIN {
+		while ((getline < "/proc/meminfo") > 0) {
+			if ($1 == "MemAvailable:" && NF == 3 && $2 ~ /^[0-9]+$/ && $3 == "kB") {
+				if ($2 < 4194304) exit 1
+				break
+			}
+		}
+		ceiling = "/memory.max"
+		usage = "/memory.current"
+		inactive = "inactive_file"
+		if (legacy) {
+			group = group "/memory"
+			ceiling = "/memory.limit_in_bytes"
+			usage = "/memory.usage_in_bytes"
+			inactive = "total_inactive_file"
+		}
+		if ((getline limit < (group ceiling)) <= 0 || limit !~ /^[0-9]+$/) exit 0
+		if ((getline used < (group usage)) <= 0 || used !~ /^[0-9]+$/) exit 0
 		while ((getline < (group "/memory.stat")) > 0) {
-			if ($1 == "inactive_file" && $2 ~ /^[0-9]+$/ && $2 < used) { used -= $2; break }
+			if ($1 == inactive && $2 ~ /^[0-9]+$/ && $2 < used) { used -= $2; break }
 		}
 		exit (limit - used < 4294967296)
 	}'

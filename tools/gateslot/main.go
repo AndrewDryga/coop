@@ -84,7 +84,7 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
-	env, cleanup := gateTmpEnv(tmp, "/sys/fs/cgroup", tmpMin, time.Now())
+	env, cleanup := gateTmpEnv(tmp, "/sys/fs/cgroup", "/proc/meminfo", tmpMin, time.Now())
 	defer cleanup()
 	cmd.Env = append(append(os.Environ(), env...), held+"=1")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -125,11 +125,25 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 }
 
 // A tmpfs reports free space even when the box cannot charge that much
-// memory. Match coop-gate-slot on cgroup v2 and keep the existing filesystem
-// check alone on other runtimes. Inactive file cache can be reclaimed.
-func gateMemoryRoom(group string, need uint64) bool {
+// memory. Match coop-gate-slot on both cgroup versions. With no usable
+// memory figures the filesystem check still applies. Inactive cache can be reclaimed.
+func gateMemoryRoom(group, meminfo string, need uint64) bool {
 	if need == 0 || os.Getenv("COOP_BOX") != "1" {
 		return true
+	}
+	// A sibling box can be using most of the VM even when this box has
+	// no limit. MemAvailable already accounts for reclaimable memory.
+	data, _ := os.ReadFile(meminfo)
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if !strings.HasPrefix(line, "MemAvailable:") {
+			continue
+		}
+		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "MemAvailable:" && fields[2] == "kB" {
+			if kib, err := strconv.ParseUint(fields[1], 10, 64); err == nil && kib < (need-1)/1024+1 {
+				return false
+			}
+		}
+		break
 	}
 	read := func(name string) (uint64, error) {
 		data, err := os.ReadFile(filepath.Join(group, name))
@@ -138,17 +152,23 @@ func gateMemoryRoom(group string, need uint64) bool {
 		}
 		return strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
 	}
+	usage, inactive := "memory.current", "inactive_file "
 	limit, err := read("memory.max")
+	if errors.Is(err, os.ErrNotExist) {
+		group = filepath.Join(group, "memory")
+		usage, inactive = "memory.usage_in_bytes", "total_inactive_file "
+		limit, err = read("memory.limit_in_bytes")
+	}
 	if err != nil {
 		return true // includes "max" for an unlimited group
 	}
-	used, err := read("memory.current")
+	used, err := read(usage)
 	if err != nil {
 		return true
 	}
 	stats, _ := os.ReadFile(filepath.Join(group, "memory.stat"))
 	for line := range strings.SplitSeq(string(stats), "\n") {
-		if raw, ok := strings.CutPrefix(line, "inactive_file "); ok {
+		if raw, ok := strings.CutPrefix(line, inactive); ok {
 			if cache, err := strconv.ParseUint(raw, 10, 64); err == nil && cache < used {
 				used -= cache
 			}
@@ -165,7 +185,7 @@ func gateMemoryRoom(group string, need uint64) bool {
 // space decides, once as the gate starts, so a gate running beside it or one killed before its
 // cleanup sends this one to disk instead of into a full folder. Folders a killed gate left over four
 // hours ago are removed first, provided no gate holds their lock.
-func gateTmpEnv(tmp, group string, need uint64, now time.Time) ([]string, func()) {
+func gateTmpEnv(tmp, group, meminfo string, need uint64, now time.Time) ([]string, func()) {
 	nothing := func() {}
 	if tmp == "" || os.Getenv("TMPDIR") != "" {
 		return nil, nothing
@@ -188,7 +208,7 @@ func gateTmpEnv(tmp, group string, need uint64, now time.Time) ([]string, func()
 	var fs syscall.Statfs_t
 	var run string
 	var lock *os.File
-	if syscall.Statfs(tmp, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) >= need && gateMemoryRoom(group, need) {
+	if syscall.Statfs(tmp, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) >= need && gateMemoryRoom(group, meminfo, need) {
 		if dir, err := os.MkdirTemp(tmp, "run."); err == nil {
 			if lock = lockScratch(dir); lock != nil {
 				run = dir

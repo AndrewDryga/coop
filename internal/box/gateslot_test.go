@@ -813,22 +813,46 @@ func TestGateSlotReportsTightDiskOnlyOnFailure(t *testing.T) {
 }
 
 func TestGateSlotCountsMemoryInUse(t *testing.T) {
+	t.Run("v2", func(t *testing.T) { testGateSlotCountsMemoryInUse(t, false) })
+	t.Run("v1", func(t *testing.T) { testGateSlotCountsMemoryInUse(t, true) })
+}
+
+func testGateSlotCountsMemoryInUse(t *testing.T, legacy bool) {
 	for _, tc := range []struct {
-		max, used, inactive string
-		disk                bool
+		max, used, inactive, available string
+		disk                           bool
 	}{
-		{"8589934592", "5368709120", "0", true},
-		{"8589934592", "5368709120", "1073741824", false},
-		{"8589934592", "4294967296", "0", false},
-		{"8589934592", "unknown", "0", false},
-		{"8589934592", "5368709120", "5368709120", true},
-		{"8589934592", "5368709120", "6442450944", true},
-		{"max", "5368709120", "0", false},
-		{"unknown", "5368709120", "0", false},
+		{"8589934592", "5368709120", "0", "", true},
+		{"8589934592", "5368709120", "1073741824", "", false},
+		{"8589934592", "4294967296", "0", "", false},
+		{"8589934592", "unknown", "0", "", false},
+		{"8589934592", "5368709120", "5368709120", "", true},
+		{"8589934592", "5368709120", "6442450944", "", true},
+		{"max", "5368709120", "0", "", false},
+		{"unknown", "5368709120", "0", "", false},
+		{"max", "0", "0", "4194303 kB", true},
+		{"max", "0", "0", "4194304 kB", false},
+		{"max", "0", "0", "1 MB", false},
+		{"max", "0", "0", "unknown kB", false},
 	} {
 		group := t.TempDir()
-		for key, value := range map[string]string{"max": tc.max, "current": tc.used, "stat": "file 4096\ninactive_file " + tc.inactive} {
-			if err := os.WriteFile(filepath.Join(group, "memory."+key), []byte(value+"\n"), 0600); err != nil {
+		meminfo := filepath.Join(group, "meminfo")
+		if tc.available != "" {
+			if err := os.WriteFile(meminfo, []byte("MemFree: 0 kB\nMemAvailable:    "+tc.available+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		controller := group
+		files := map[string]string{"max": tc.max, "current": tc.used, "stat": "inactive_file " + tc.inactive}
+		if legacy {
+			controller = filepath.Join(group, "memory")
+			if err := os.Mkdir(controller, 0700); err != nil {
+				t.Fatal(err)
+			}
+			files = map[string]string{"limit_in_bytes": tc.max, "usage_in_bytes": tc.used, "stat": "inactive_file 0\ntotal_inactive_file " + tc.inactive}
+		}
+		for key, value := range files {
+			if err := os.WriteFile(filepath.Join(controller, "memory."+key), []byte(value+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -838,7 +862,7 @@ func TestGateSlotCountsMemoryInUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(helper, []byte(strings.ReplaceAll(string(source), "/sys/fs/cgroup", group)), 0755); err != nil {
+		if err := os.WriteFile(helper, []byte(strings.NewReplacer("/sys/fs/cgroup", group, "/proc/meminfo", meminfo).Replace(string(source))), 0755); err != nil {
 			t.Fatal(err)
 		}
 		out, err := gateTmpCommand(helper, []string{"COOP_BOX=1"}, "sh", "-c", `printf '%s' "$TMPDIR"`).CombinedOutput()

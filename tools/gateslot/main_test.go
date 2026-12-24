@@ -212,7 +212,7 @@ func TestGateKeepsItsTempFilesInTheMemoryFolder(t *testing.T) {
 	t.Setenv("GOTMPDIR", "")
 
 	// The current gate may be compiling for hours without touching its top directory.
-	env, finish := gateTmpEnv(tmp, "", 0, time.Now())
+	env, finish := gateTmpEnv(tmp, "", "", 0, time.Now())
 	if len(env) == 0 {
 		t.Fatal("no scratch directory")
 	}
@@ -487,31 +487,55 @@ func TestDiskSpaceNotePreservesTheGateResult(t *testing.T) {
 }
 
 func TestGateScratchChecksTheBoxBudget(t *testing.T) {
+	t.Run("v2", func(t *testing.T) { testGateScratchChecksTheBoxBudget(t, false) })
+	t.Run("v1", func(t *testing.T) { testGateScratchChecksTheBoxBudget(t, true) })
+}
+
+func testGateScratchChecksTheBoxBudget(t *testing.T, legacy bool) {
 	t.Setenv("COOP_BOX", "1")
 	t.Setenv("TMPDIR", "")
 	t.Setenv("GOTMPDIR", "")
 	// Keep the threshold small enough for the test runner's actual disk.
 	for _, tc := range []struct {
-		max, used, inactive string
-		disk                bool
+		max, used, inactive, available string
+		disk                           bool
 	}{
-		{"8192", "5120", "0", true},
-		{"8192", "5120", "1024", false},
-		{"8192", "4096", "0", false},
-		{"8192", "unknown", "0", false},
-		{"8192", "5120", "5120", true},
-		{"8192", "5120", "6144", true},
-		{"8192", "9000", "0", true},
-		{"max", "5120", "0", false},
-		{"unknown", "5120", "0", false},
+		{"8192", "5120", "0", "", true},
+		{"8192", "5120", "1024", "", false},
+		{"8192", "4096", "0", "", false},
+		{"8192", "unknown", "0", "", false},
+		{"8192", "5120", "5120", "", true},
+		{"8192", "5120", "6144", "", true},
+		{"8192", "9000", "0", "", true},
+		{"max", "5120", "0", "", false},
+		{"unknown", "5120", "0", "", false},
+		{"max", "0", "0", "3 kB", true},
+		{"max", "0", "0", "4 kB", false},
+		{"max", "0", "0", "1 MB", false},
+		{"max", "0", "0", "unknown kB", false},
 	} {
 		group, tmp := t.TempDir(), t.TempDir()
-		for key, value := range map[string]string{"max": tc.max, "current": tc.used, "stat": "file 2048\ninactive_file " + tc.inactive} {
-			if err := os.WriteFile(filepath.Join(group, "memory."+key), []byte(value+"\n"), 0600); err != nil {
+		meminfo := filepath.Join(group, "meminfo")
+		if tc.available != "" {
+			if err := os.WriteFile(meminfo, []byte("MemFree: 0 kB\nMemAvailable:    "+tc.available+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		env, finish := gateTmpEnv(tmp, group, 4096, time.Now())
+		controller := group
+		files := map[string]string{"max": tc.max, "current": tc.used, "stat": "inactive_file " + tc.inactive}
+		if legacy {
+			controller = filepath.Join(group, "memory")
+			if err := os.Mkdir(controller, 0700); err != nil {
+				t.Fatal(err)
+			}
+			files = map[string]string{"limit_in_bytes": tc.max, "usage_in_bytes": tc.used, "stat": "inactive_file 0\ntotal_inactive_file " + tc.inactive}
+		}
+		for key, value := range files {
+			if err := os.WriteFile(filepath.Join(controller, "memory."+key), []byte(value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		env, finish := gateTmpEnv(tmp, group, meminfo, 4096, time.Now())
 		finish()
 		if len(env) != 2 {
 			t.Fatalf("no scratch: %v", env)

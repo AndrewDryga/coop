@@ -923,9 +923,9 @@ On Docker, `coop-gate-slot` prefers memory for temporary files because many test
 and sync small files. A gate keeps any `TMPDIR` and `GOTMPDIR` you set.
 
 - Without a `TMPDIR`, the helper creates a private folder in `/tmp/coop-gate` if at least
-  4 GiB is free there. When cgroup v2 reports both the box's memory limit and
-  current usage, the box must also have that much memory available, counting reclaimable
-  inactive file cache. Otherwise the helper uses a private folder on the box's disk in `/tmp`.
+  4 GiB is free there. It checks available memory in the Linux VM and the box
+  (cgroup v1 or v2) when reported. If either has less than 4 GiB available,
+  the helper uses a private folder on the box's disk in `/tmp`.
   The gate and its nested commands share that folder. Other commands keep their usual paths.
 - The memory mount can hold a quarter of the box's memory limit (`COOP_MEMORY`), rounded
   down to whole MiB with a 1 MiB minimum. Without a limit it can hold 4 GiB. Only files
