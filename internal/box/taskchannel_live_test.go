@@ -3,6 +3,7 @@
 package box_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -422,11 +423,7 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 	if err == nil || !strings.Contains(err.Error(), "task session ended before its outputs were saved") {
 		t.Fatalf("expected private recovery on retirement, got %v", err)
 	}
-	_, recovery, ok := strings.Cut(err.Error(), "task outputs retained in ")
-	draft, _, _ := strings.Cut(recovery, ": ")
-	if !ok || !strings.HasPrefix(filepath.Base(draft), "coop-task-outputs-draft-") {
-		t.Fatalf("missing recovery folder: %v", err)
-	}
+	draft := recoveredTaskDraft(t, err)
 	next.server.Retire()
 	next.lease.Quiesce()
 	saved := filepath.Join(queue, tasks.StateInProgress, "mine")
@@ -448,6 +445,79 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 		t.Fatalf("handoff log: %v %q", err, body)
 	}
 	t.Log("host denied overlapping owner, retired first channel and reassigned same task; second box read the earlier progress, late output and an old open file remained private")
+
+	// A host move is different from completion through this session.
+	// There is no flush before the move, and the worker is still running.
+	if err := next.lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	external := begin("external")
+	current := item()
+	moved := make(chan error, 1)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				moved <- fmt.Errorf("worker stopped before opening the artifact")
+				return
+			case <-time.After(40 * time.Millisecond):
+				if _, err := os.Stat(filepath.Join(repo, "opened")); err == nil {
+					err := tasks.MoveTaskDir(queue, current, tasks.StateDone)
+					moved <- errors.Join(err, os.WriteFile(filepath.Join(repo, "moved"), nil, 0600))
+					return
+				}
+			}
+		}
+	}()
+	err = launch(external, `
+exec 3>"$task/artifacts/evidence"
+echo pending >&3
+touch /workspace/opened
+wait_for moved
+echo late >&3
+exec 3>&-
+echo unsaved > "$task/tmp/scratch"
+`)
+	close(stop)
+	if moveErr := <-moved; moveErr != nil {
+		t.Fatalf("host move: %v, launch: %v", moveErr, err)
+	}
+	draft = recoveredTaskDraft(t, err)
+	if err := external.lease.CheckAssignment(queue, "mine", tasks.StateDone); err != nil {
+		t.Fatalf("archive does not hold the original assignment: %v", err)
+	}
+	if _, err := os.Lstat(saved); !os.IsNotExist(err) {
+		t.Fatalf("worker recreated the old task folder: %v", err)
+	}
+	archive := filepath.Join(queue, tasks.StateDone, "mine")
+	if _, err := os.Stat(filepath.Join(archive, "tmp", "scratch")); !os.IsNotExist(err) {
+		t.Fatalf("late scratch reached the archive: %v", err)
+	}
+	for path, want := range map[string]string{
+		filepath.Join(archive, "artifacts", "evidence"): "current\n",
+		filepath.Join(draft, "artifacts", "evidence"):   "pending\nlate\n",
+		filepath.Join(draft, "tmp", "scratch"):          "unsaved\n",
+	} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Fatalf("%s: %q, %v", path, b, err)
+		}
+	}
+	t.Log("host moved the active task independently, archive unchanged, unsaved artifact and scratch retained in the private draft")
+
+}
+
+func recoveredTaskDraft(t *testing.T, err error) string {
+	t.Helper()
+	if err == nil {
+		t.Fatal("worker exited without reporting unsaved output")
+	}
+	_, recovery, ok := strings.Cut(err.Error(), "task outputs retained in ")
+	draft, _, _ := strings.Cut(recovery, ": ")
+	if !ok || !strings.HasPrefix(filepath.Base(draft), "coop-task-outputs-draft-") {
+		t.Fatalf("missing recovery folder: %v", err)
+	}
+	return draft
 }
 
 // The same box can hold two claims and then release and reclaim one.

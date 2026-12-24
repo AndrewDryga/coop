@@ -351,8 +351,13 @@ mounts proves only the fallback. Each test retires its own controller before del
 the state root. The interactive case resumes two claims with a fresh box and channel,
 then follows a member task through a block and a relayed answer. The handoff and
 restart checks compare saved outputs on the host after the private copies close.
+A move made by another host process has no prior flush from the active worker.
+The worker must retain its changed files in a recovery draft, including writes
+through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-24 — exercise an independent host move with unsaved evidence in a live box.
 
 - 2026-12-24 — Bound the Docker relay separately from the job and keep its socket volume writable.
 
