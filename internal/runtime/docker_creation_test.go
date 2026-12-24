@@ -250,3 +250,27 @@ func TestDockerFastExitSupersedesOnlyTransientStartupFailure(t *testing.T) {
 		}
 	}
 }
+
+// The fixture accepts the request but reports no limits on inspection.
+// Keep the ID for cleanup. This container must never reach start.
+func TestDockerCreationChecksHelperLimits(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"--memory", "512m"}, {"--pids-limit", "32"}, {"--cpus", "1"},
+		{"--shm-size", "67108864"}, {"--tmpfs", "/tmp:exec,nosuid,nodev,size=16m"},
+	} {
+		t.Run(pair[0], func(t *testing.T) {
+			rt, _ := fixtureDocker(t, dockerFixture{})
+			d, err := BindDocker(t.Context(), rt, fixtureSock(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			ref := dockerFixtureRef()
+			ref.ID = ""
+			id, err := d.CreateContainer(t.Context(), DockerCreate{Ref: ref, Image: dockerFixtureContainer().Image, Options: pair[:]})
+			if err == nil || !strings.Contains(err.Error(), "differs from the plan") || DockerCreateLeftNothing(err) || id != dockerFixtureRef().ID {
+				t.Fatalf("ignored %s or lost custody of the container: %q, %v", pair[0], id, err)
+			}
+		})
+	}
+}

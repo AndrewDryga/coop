@@ -47,6 +47,8 @@ this one has it.
 
 ## Changelog
 
+- 2026-12-24. Added `runtime → boxlimit` so Docker creation checks the same memory and CPU units as the settings that requested them. Both helpers and workloads use this check.
+
 - 2026-12-24. The native Docker fixture uses `boxlimit` to report the configured limits in Docker units, including fractional CPUs.
 - 2026-12-23 — Added acpproxy → secretscan so optional traces use the same structured input redaction as session events and controller replay.
 

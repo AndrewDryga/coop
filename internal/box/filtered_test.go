@@ -1405,12 +1405,12 @@ func TestDockerGateScratchMatchesThePlan(t *testing.T) {
 	opts := []string{"--tmpfs", gateTmpfs("512m")}
 	_, constraints, _ := strings.Cut(opts[1], ":")
 	v := runtime.DockerContainer{Tmpfs: map[string]string{GateTmpPath: constraints}}
-	if err := verifyDockerLimits(v, opts); err != nil {
+	if err := v.CheckLimits(opts); err != nil {
 		t.Fatal(err)
 	}
 	for _, tmpfs := range []map[string]string{nil, {GateTmpPath: "rw"}, {"/tmp": constraints}} {
 		v.Tmpfs = tmpfs
-		if verifyDockerLimits(v, opts) == nil {
+		if v.CheckLimits(opts) == nil {
 			t.Fatal("accepted different scratch mount", tmpfs)
 		}
 	}
@@ -1420,14 +1420,14 @@ func TestFilteredResourceOptions(t *testing.T) {
 	v := runtime.DockerContainer{Memory: 1536 << 20, NanoCpus: 123456789, PidsLimit: 123, ShmSize: 64 << 20}
 	options := []string{"--init", "-w", "--cpus", "--memory", "1.5g", "-it", "--shm-size", "67108864", "--cpus", ".123456789", "--pids-limit", "123",
 		"--no-healthcheck", "--cgroup-parent", "coop", "--entrypoint", "/coop/fs", "--mount", "type=bind,source=/example,target=/coop/fs"}
-	if err := verifyDockerLimits(v, options); err != nil {
+	if err := v.CheckLimits(options); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyDockerLimits(v, []string{"--init"}); err != nil {
+	if err := v.CheckLimits([]string{"--init"}); err != nil {
 		t.Fatal("unrequested limits", err)
 	}
 	for _, bad := range [][]string{{"--cpus"}, {"--cpus", ".1234567891"}, {"--memory", ".1"}, {"--pids-limit", "0"}} {
-		if verifyDockerLimits(runtime.DockerContainer{}, bad) == nil {
+		if (runtime.DockerContainer{}).CheckLimits(bad) == nil {
 			t.Fatal("accepted invalid plan", bad)
 		}
 	}

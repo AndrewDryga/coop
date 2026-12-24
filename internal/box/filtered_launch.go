@@ -217,7 +217,7 @@ func (f *filteredExecution) verifyContainer(ctx context.Context, role, image str
 		value.State.Status != "created" || !value.State.StartedAt.IsZero() {
 		return errors.New("restricted workload security state does not match its launch contract")
 	}
-	if err := verifyDockerLimits(value, options); err != nil {
+	if err := value.CheckLimits(options); err != nil {
 		return err
 	}
 	return verifyNetworkMounts(value.Mounts, value.Tmpfs, options)

@@ -77,7 +77,7 @@ var allowedEdges = map[string][]string{
 	"project":               {"boxlimit", "egress", "mcp", "prose", "secretscan", "yamltext"},
 	"randid":                nil,
 	"runfiles":              nil,
-	"runtime":               {"config", "processidentity"},
+	"runtime":               {"boxlimit", "config", "processidentity"},
 	"safefile":              nil,
 	"safetext":              nil,
 	"scaffold":              {"agent", "egress", "project", "prose", "safefile", "shadowpath", "taskstate"},

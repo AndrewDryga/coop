@@ -57,6 +57,11 @@ lives, and a dead owner denies everything. Since
 in the project showed up in editors and cost a container start. `coop doctor` runs the
 kernel-only checks instead (below). Unsupported runtimes keep spelling mounts and existing case-exposure
 approval. A failed cleanup is never permission to fall back: unresolved custody stops the launch.
+Docker creation checks each requested resource limit on the existing
+inspection, including native brokers and filesystem helpers. A mismatch
+returns the container ID for cleanup. New filesystem helpers have a 16 MiB
+temporary mount. A running controller keeps its original mount until it
+retires. This does not change the agent's own /tmp.
 A kernel-protected Docker box checks requested memory, process, CPU and shared memory
 limits and gate tmpfs on the created container before attaching, including offline
 launches. A controller job checks its own service memory, CPU and process limits on
@@ -1216,6 +1221,7 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 - 2026-12-24. Check requested gate scratch and controller service limits, including the CPU representation observed with Compose 5.5.0.
 
+- 2026-12-24. Check resource limits at Docker creation for helpers and consumers and bound filesystem helper scratch.
 - 2026-12-24. Check kernel workload limits in the existing inspection before starting the agent.
 
 - 2026-12-24. Keep proposed helpers with conflicted settings, including aliases after an unreadable program.

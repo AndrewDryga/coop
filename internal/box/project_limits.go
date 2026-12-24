@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/AndrewDryga/coop/internal/boxlimit"
 	"github.com/AndrewDryga/coop/internal/config"
@@ -49,48 +48,6 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 	return &next
 }
 
-// Check the daemon's created container before starting it. Only compare limits
-// Coop set. A runtime may supply defaults when an option was omitted.
-func verifyDockerLimits(value runtime.DockerContainer, options []string) error {
-	for i := 0; i < len(options); i++ {
-		flag := options[i]
-		switch flag {
-		case "--init", "-i", "-t", "-it", "--read-only", "--no-healthcheck":
-			continue
-		}
-		// Other options in runtime.validDockerCreateOptions take one
-		// value, which can itself look like a flag.
-		i++
-		if i == len(options) {
-			return errors.New("incomplete restricted workload option")
-		}
-		switch flag {
-		case "--memory":
-			if n, ok := boxlimit.MemoryBytes(options[i]); !ok || n != value.Memory {
-				return errors.New("restricted workload memory limit differs from the plan")
-			}
-		case "--cpus":
-			if n, ok := boxlimit.NanoCPUs(options[i]); !ok || n != value.NanoCpus {
-				return errors.New("restricted workload --cpus differs from the plan")
-			}
-		case "--pids-limit":
-			if n, err := strconv.ParseInt(options[i], 10, 64); err != nil || n <= 0 || n != value.PidsLimit {
-				return errors.New("restricted workload --pids-limit differs from the plan")
-			}
-		case "--tmpfs":
-			dest, constraints, ok := strings.Cut(options[i], ":")
-			if dest == GateTmpPath && (!ok || constraints == "" || value.Tmpfs[dest] != constraints) {
-				return errors.New("restricted workload gate scratch differs from the plan")
-			}
-		case "--shm-size":
-			if value.ShmSize <= 0 || strconv.FormatInt(value.ShmSize, 10) != options[i] {
-				return errors.New("restricted workload /dev/shm size differs from the plan")
-			}
-		}
-	}
-	return nil
-}
-
 // Controller jobs set limits on each service, independently of the box.
 // Ordinary project services keep their own Compose settings.
 func verifyControllerServiceLimits(ctx context.Context, value runtime.DockerContainer) error {
@@ -107,5 +64,5 @@ func verifyControllerServiceLimits(ctx context.Context, value runtime.DockerCont
 	if value.Memory <= 0 {
 		return errors.New("controller service has no memory limit")
 	}
-	return verifyDockerLimits(value, []string{"--memory", cfg.Memory, "--pids-limit", cfg.Pids})
+	return value.CheckLimits([]string{"--memory", cfg.Memory, "--pids-limit", cfg.Pids})
 }

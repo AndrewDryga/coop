@@ -286,7 +286,7 @@ func (a *filesystemAdmission) cleanupUntransferred(result *error, transferred *b
 func (a *filesystemAdmission) helperOptions(readonlyState bool, controller filesystemControllerRecord) []string {
 	// Every admitted object stays open; leave room for maps, programs and roots.
 	descriptors := fsfilter.MaxPaths + 128
-	options := []string{"--network", "none", "--user", "0", "--read-only", "--no-healthcheck", "--cap-drop", "ALL", "--cap-add", "SYS_ADMIN", "--cap-add", "DAC_OVERRIDE", "--security-opt", "seccomp=unconfined", "--cgroupns", "host", "--tmpfs", "/tmp:exec", "--pids-limit", "32", "--memory", "512m",
+	options := []string{"--network", "none", "--user", "0", "--read-only", "--no-healthcheck", "--cap-drop", "ALL", "--cap-add", "SYS_ADMIN", "--cap-add", "DAC_OVERRIDE", "--security-opt", "seccomp=unconfined", "--cgroupns", "host", "--tmpfs", "/tmp:exec,nosuid,nodev,size=16m", "--pids-limit", "32", "--memory", "512m",
 		"--ulimit", fmt.Sprintf("nofile=%d:%d", descriptors, descriptors),
 		"--mount", networkMount("bind", "/sys/fs/cgroup", "/host-cgroup", false), "--mount", networkMount("bind", "/sys/fs/bpf", "/host-bpf", false)}
 	// A controller whose state folder is gone is retired with no state to bind (abandonControllerPins).

@@ -296,7 +296,7 @@ func (a *filesystemAdmission) verify(ctx context.Context, ref runtime.DockerRef,
 		if err := verifyControllerServiceLimits(ctx, value); err != nil {
 			return err
 		}
-	} else if err := verifyDockerLimits(value, options); err != nil {
+	} else if err := value.CheckLimits(options); err != nil {
 		return err
 	}
 	nnp := slices.Contains(value.SecurityOpt, "no-new-privileges") || slices.Contains(value.SecurityOpt, "no-new-privileges=true") || slices.Contains(value.SecurityOpt, "no-new-privileges:true")
