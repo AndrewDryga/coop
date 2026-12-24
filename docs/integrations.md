@@ -489,7 +489,9 @@ At launch, co:op passes the shared servers to each agent in the agent's own form
 | Codex, Grok | converted to their provider-specific `[mcp_servers.*]` tables in `config.toml` |
 
 co:op mounts the generated configs read-only over the existing ones inside the box and leaves your
-own files unchanged.
+own files unchanged. For Codex, Grok and Antigravity, the personal settings used at
+launch are the ones you accepted in [the project review](agents.md#personal-agent-settings).
+The same versions determine which personal server names are taken.
 
 When the shared file is active, co:op leaves the `[mcp_servers.*]` tables of your own Codex and
 Grok `config.toml` out of the box, and the generated `mcp_config.json` replaces Antigravity's own,

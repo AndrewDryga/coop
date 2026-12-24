@@ -495,6 +495,9 @@ func recordedClientInputs(m processMount, provider string) bool {
 	}
 	base := filepath.Base(m.Source)
 	prefix := "<container>/home/node/" + agents.HomeDir(provider) + "/"
+	if a, ok := adapter.(agents.ReviewedSettings); ok && filepath.Dir(a.NativeMCPFile()) != "." && m.Target == prefix+filepath.Dir(a.NativeMCPFile()) {
+		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
+	}
 	if _, ok := adapter.(agents.EditableSettings); ok && m.Target+"/" == prefix {
 		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
 	}

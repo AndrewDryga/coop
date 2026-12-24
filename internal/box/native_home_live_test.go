@@ -24,6 +24,7 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	liveServiceState(t)
 	t.Run("Grok", checkGrokSettings)
+	t.Run("Antigravity", checkAntigravitySettings)
 	for _, acp := range []bool{false, true} {
 		t.Run(fmt.Sprintf("acp=%t", acp), func(t *testing.T) {
 			repo, git := gitrepo.New(t)
@@ -256,4 +257,49 @@ func checkGrokSettings(t *testing.T) {
 	}
 	run(`test "$(cat sessions/fixture)" = saved
  grep -q personal config.toml`)
+}
+
+func checkAntigravitySettings(t *testing.T) {
+	image := filesystemClientImage()
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "native settings")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	run := func(script string) {
+		t.Helper()
+		var out bytes.Buffer
+		spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Agent: "antigravity", Homes: true, ShareACPSessions: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", "cd /home/node/.gemini\n" + script}}
+		if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); code != 0 || err != nil {
+			t.Fatalf("Antigravity launch exit %d: %v\n%s", code, err, out.String())
+		}
+	}
+	run(`echo resume > antigravity-cli/fixture
+ echo '{"mcpServers":{"personal":{"command":"node"}}}' > config/next
+ mv config/next config/mcp_config.json
+ echo user > config/prefs
+ echo role > config/agents/first.md`)
+	run(`test "$(cat antigravity-cli/fixture)" = resume
+ test ! -e config/mcp_config.json
+ test ! -e config/prefs
+ test ! -e config/agents/first.md`)
+	for _, kind := range []string{"roles", "settings"} {
+		review, err := ReviewApprovalFiles(cfg, repo)
+		if err != nil || review.PersonalKind() != kind || len(review.Applicable()) == 0 {
+			t.Fatalf("missing %s: %+v %v", kind, review, err)
+		}
+		if _, err := review.Publish(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.MCPFile = filepath.Join(cfg.ConfigDir, "mcp.json")
+	writeCopyFixture(t, cfg.MCPFile, `{"mcpServers":{"shared":{"command":"node"}}}`)
+	run(`grep -q shared config/mcp_config.json
+ test ! -w config/mcp_config.json
+ test "$(cat config/prefs)" = user
+ test "$(cat config/agents/first.md)" = role`)
+	if r, err := ReviewApprovalFiles(cfg, repo); err != nil || r.Pending() {
+		t.Fatalf("unexpected generated settings draft: %+v %v", r, err)
+	}
+	cfg.MCPFile = ""
+	run(`grep -q personal config/mcp_config.json
+ test "$(cat antigravity-cli/fixture)" = resume`)
 }

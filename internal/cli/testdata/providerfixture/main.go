@@ -2034,7 +2034,9 @@ func personalInputMount(root string, m mount, providers []string) bool {
 			continue
 		}
 		kind := ""
-		if m.Target == "/home/node/"+provider.NativeSubagents().HomeDir {
+		if m.Target == "/home/node/.gemini/config" && name == "antigravity" {
+			kind = "settings"
+		} else if m.Target == "/home/node/"+provider.NativeSubagents().HomeDir {
 			kind = "roles"
 		} else if inputs, ok := provider.(agents.PersonalInputs); ok {
 			for _, dir := range inputs.PersonalInputDirs() {

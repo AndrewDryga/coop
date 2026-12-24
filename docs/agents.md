@@ -59,7 +59,7 @@ a finished turn can be reopened after the box stops or the editor restarts. A se
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.
 
-### Personal Codex and Grok settings
+### Personal agent settings
 
 To change your personal Codex or Grok settings, edit `config.toml` in the provider folder on
 this computer and run `coop approve` in the project. The desktop app offers the same
@@ -78,6 +78,11 @@ servers or task tools. The box uses its own copy. Once it stops, run `coop appro
 to keep the changes for future sessions. You can resume the conversation immediately.
 When co:op supplies MCP servers, the merged file stays read-only. To change accounts,
 use `coop login grok`.
+
+Antigravity uses a private copy of its `config/` folder. You can save a personal
+`mcp_config.json` there when co:op supplies no MCP servers. Review the configuration
+and its helper files together with `coop approve`. The review lists changes to
+`config/agents/` separately. Your conversation history stays available throughout.
 
 ### Personal roles and skills
 

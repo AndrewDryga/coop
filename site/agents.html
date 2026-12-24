@@ -110,7 +110,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#where-agent-settings-live">Where agent settings live</a></li>
-<li class="reference-subsection"><a href="#personal-codex-and-grok-settings">Personal Codex and Grok settings</a></li>
+<li class="reference-subsection"><a href="#personal-agent-settings">Personal agent settings</a></li>
 <li class="reference-subsection"><a href="#personal-roles-and-skills">Personal roles and skills</a></li>
 <li class="reference-subsection"><a href="#resume-a-session">Resume a session</a></li>
 <li><a href="#what-each-run-can-see">What each run can see</a></li>
@@ -273,7 +273,7 @@ the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 a finished turn can be reopened after the box stops or the editor restarts. A session that was
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.</p>
-<h3 id="personal-codex-and-grok-settings">Personal Codex and Grok settings</h3>
+<h3 id="personal-agent-settings">Personal agent settings</h3>
 <p>To change your personal Codex or Grok settings, edit <code>config.toml</code> in the provider folder on
 this computer and run <code>coop approve</code> in the project. The desktop app offers the same
 review. Settings can start commands or MCP servers. Check the file at the path shown
@@ -289,6 +289,10 @@ servers or task tools. The box uses its own copy. Once it stops, run <code>coop 
 to keep the changes for future sessions. You can resume the conversation immediately.
 When co:op supplies MCP servers, the merged file stays read-only. To change accounts,
 use <code>coop login grok</code>.</p>
+<p>Antigravity uses a private copy of its <code>config/</code> folder. You can save a personal
+<code>mcp_config.json</code> there when co:op supplies no MCP servers. Review the configuration
+and its helper files together with <code>coop approve</code>. The review lists changes to
+<code>config/agents/</code> separately. Your conversation history stays available throughout.</p>
 <h3 id="personal-roles-and-skills">Personal roles and skills</h3>
 <p>Use <code>coop approve</code> in the project to review changes to personal roles and skills
 that an agent loads from its home. The same review covers Codex and Claude rules

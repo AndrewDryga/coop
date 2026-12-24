@@ -129,14 +129,20 @@ type NativeMCPFiler interface {
 type ReviewedSettings interface {
 	NativeMCPFiler
 	DefaultSettings(workdir string) string
-	ValidateSettings(path string, shared bool) error
 	SettingsChanges(before, after []byte) ([]string, error)
+}
+
+// RootSettings preserves existing validation on upgrade for single-file
+// settings at the root of a provider home.
+type RootSettings interface {
+	ReviewedSettings
+	ValidateSettings(path string, shared bool) error
 }
 
 // EditableSettings uses a private home when the client saves settings by
 // replacing the file. Only the named conversation folder is shared.
 type EditableSettings interface {
-	ReviewedSettings
+	RootSettings
 	SettingsHistoryDir() string
 }
 

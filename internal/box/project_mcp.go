@@ -97,7 +97,7 @@ func personalMCPNames(cfg *config.Config, review *historyDomain) (shared, native
 				h := personalRoleFolder(cfg, *review, name, account, editor).settings()
 				if snapshot, err := h.read(); err == nil {
 					path := filer.NativeMCPFile()
-					native = append(native, mcp.NativeServerNamesFromBytes(path, snapshot.Files[path].Data)...)
+					native = append(native, mcp.NativeServerNamesFromBytes(path, snapshot.Files[filepath.Base(path)].Data)...)
 				}
 			}
 			continue

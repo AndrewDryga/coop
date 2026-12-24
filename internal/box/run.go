@@ -2122,7 +2122,31 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				return -1, err
 			}
 			client, _ := agents.Get(name)
-			if adapter, ok := client.(agents.EditableSettings); ok {
+			if adapter, ok := client.(agents.ReviewedSettings); ok && path.Dir(adapter.NativeMCPFile()) != "." {
+				// The provider keeps settings in their own folder with the
+				// independently reviewed agents directory mounted below it.
+				settings := selected.settings()
+				before := launchSettings[name]
+				dir, err := composedCopyDir(spec.Repo, artifacts.parent, runfiles.DraftPrefix("settings", name), privateRoots...)
+				if err != nil {
+					return -1, err
+				}
+				tmpDirs = append(tmpDirs, dir)
+				if err := seedPersonalFiles(dir, before.Files); err != nil {
+					return -1, err
+				}
+				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), path.Dir(adapter.NativeMCPFile()))
+				synthMounts = append(synthMounts, extraMount{dir, target})
+				pendingPersonal[dir] = true
+				var generated string
+				if mcpPresent {
+					generated = path.Base(adapter.NativeMCPFile())
+				}
+				personalSaves = append(personalSaves, func() error {
+					err := settings.saveInputs(context.Background(), before, dir, generated)
+					return settings.cleanupPersonal(dir, &retainArtifacts, err)
+				})
+			} else if adapter, ok := client.(agents.EditableSettings); ok {
 				dir, err := composedCopyDir(spec.Repo, artifacts.parent, runfiles.DraftPrefix("settings", name), privateRoots...)
 				if err != nil {
 					return -1, err

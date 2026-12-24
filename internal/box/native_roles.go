@@ -111,11 +111,16 @@ func (h personalFolder) folders() []personalFolder {
 	return all
 }
 
-// Settings use a single-file snapshot, separate from history and broker state.
+// Review a single file at the root of a history home, or the separate
+// configuration folder when an adapter has one. Never import broker state.
 func (h personalFolder) settings() personalFolder {
-	h.kind, h.sub = "settings", "home"
+	a, _ := agents.Get(h.owner.Provider)
+	h.kind, h.sub = "settings", filepath.Join("home", filepath.Dir(a.(agents.ReviewedSettings).NativeMCPFile()))
 	return h
 }
+
+func (h personalFolder) nestedSettings() bool { return h.kind == "settings" && h.sub != "home" }
+func (h personalFolder) grouped() bool        { return h.kind == "skills" || h.nestedSettings() }
 
 func (h personalFolder) approvedFile() string { return "approved-" + h.kind + ".json" }
 func (h personalFolder) draftPrefix() string  { return strings.TrimSuffix(h.kind, "s") + "-draft-" }
@@ -201,8 +206,12 @@ func readPersonalFile(dir *os.File, name string, limit int) (personalFile, error
 // Never interpret a partial listing as a deletion. Role folders can contain
 // groups of definitions, so keep their relative names in the private copy.
 func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFile, error) {
+	return h.readInputs(root, "")
+}
+
+func (h personalFolder) readInputs(root *os.File, generated string) (map[string]personalFile, error) {
 	out := map[string]personalFile{}
-	if h.kind == "settings" {
+	if h.kind == "settings" && h.sub == "home" {
 		provider, _ := agents.Get(h.owner.Provider)
 		path := provider.(agents.ReviewedSettings).NativeMCPFile()
 		data, err := readPersonalFile(root, path, 4<<20)
@@ -215,7 +224,16 @@ func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFil
 		out[path] = data
 		return out, nil
 	}
-	bundled := ""
+	var bundled, settings string
+	limit := maxOwnAgentFileBytes
+	if h.kind == "settings" {
+		// An independent RO preset or an editable personal folder covers
+		// the provider's agent definitions. Never import its mountpoint.
+		provider, _ := agents.Get(h.owner.Provider)
+		bundled = filepath.Base(provider.NativeSubagents().HomeDir)
+		settings = filepath.Base(provider.(agents.ReviewedSettings).NativeMCPFile())
+		limit = 4 << 20
+	}
 	if h.kind == "skills" {
 		provider, _ := agents.Get(h.owner.Provider)
 		if b, ok := provider.(agents.BundledSkills); ok {
@@ -240,8 +258,15 @@ func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFil
 			name := entry.Name()
 			// Some clients install bundled skills at startup. Refresh them
 			// in the launch copy without offering them as personal changes.
-			if depth == 0 && name == bundled {
-				continue
+			if depth == 0 {
+				if name == bundled || name == generated {
+					continue
+				}
+				if settings != "" {
+					if sameHostFile(name, bundled) || sameHostFile(name, settings) && (name != settings || !entry.Type().IsRegular()) {
+						return errors.New("invalid configuration mountpoint")
+					}
+				}
 			}
 			count++
 			if count > maxOwnAgentFiles {
@@ -263,7 +288,7 @@ func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFil
 				}
 				continue
 			}
-			data, err := readPersonalFile(dir, name, maxOwnAgentFileBytes)
+			data, err := readPersonalFile(dir, name, limit)
 			if err != nil {
 				return fmt.Errorf("read personal file %q: %w", path, err)
 			}
@@ -284,7 +309,7 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if h.kind == "settings" {
+	if h.kind == "settings" && h.sub == "home" {
 		provider, _ := agents.Get(h.owner.Provider)
 		a := provider.(agents.ReviewedSettings)
 		path := a.NativeMCPFile()
@@ -304,7 +329,11 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		}
 		return map[string]personalFile{path: data}, nil
 	}
-	dir, err := safefile.OpenDir(root, h.sub)
+	sub := h.sub
+	if h.kind == "settings" {
+		sub = strings.TrimPrefix(sub, "home/")
+	}
+	dir, err := safefile.OpenDir(root, sub)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -312,12 +341,24 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	return h.readPersonalFiles(dir)
+	files, err := h.readPersonalFiles(dir)
+	if err == nil && h.nestedSettings() {
+		// Older generated file mounts may leave an empty placeholder.
+		provider, _ := agents.Get(h.owner.Provider)
+		file := filepath.Base(provider.(agents.ReviewedSettings).NativeMCPFile())
+		if len(files[file].Data) == 0 {
+			delete(files, file)
+		}
+	}
+	return files, err
 }
 
-// Roles are individual files. A skill and its supporting scripts form a unit:
-// editing a different script in the same skill invalidates an older proposal.
+// A skill and its supporting scripts form a unit. A dedicated settings
+// folder can likewise hold both a server definition and its helpers.
 func (h personalFolder) group(path string) string {
+	if h.nestedSettings() {
+		return h.sub
+	}
 	if h.kind == "skills" {
 		name, _, _ := strings.Cut(path, "/")
 		return name
@@ -327,7 +368,7 @@ func (h personalFolder) group(path string) string {
 
 func (h personalFolder) versions(files map[string]personalFile) map[string]string {
 	versions := map[string]string{}
-	if h.kind != "skills" {
+	if !h.grouped() {
 		for path, file := range files {
 			versions[path] = file.version(true)
 		}
@@ -351,14 +392,24 @@ func (h personalFolder) versions(files map[string]personalFile) map[string]strin
 // Save only changes from this launch. Each box gets its own proposal, including
 // when another box saved first or the owner approved a newer definition.
 func (h personalFolder) save(ctx context.Context, before personalSnapshot, dir string) error {
+	return h.saveInputs(ctx, before, dir, "")
+}
+func (h personalFolder) saveInputs(ctx context.Context, before personalSnapshot, dir, generated string) error {
 	root, err := safefile.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	after, err := h.readPersonalFiles(root)
+	after, err := h.readInputs(root, generated)
 	if err != nil {
 		return err
+	}
+	// A read-only generated mount can leave an empty mountpoint behind.
+	if generated != "" {
+		delete(after, generated)
+		if old, exists := before.Files[generated]; exists {
+			after[generated] = old
+		}
 	}
 	draft := personalDraft{h.owner, map[string]string{}, map[string]personalFile{}}
 	versions := h.versions(before.Files)
@@ -384,9 +435,19 @@ func (h personalFolder) save(ctx context.Context, before personalSnapshot, dir s
 		id := h.draftPrefix() + randid.Hex(8) + ".json"
 		if h.kind == "settings" {
 			// The exact file a person reads stays outside every mounted home.
-			for _, file := range draft.Files {
-				if err := writeAccountPrivate(root, id+".raw", file.Data); err != nil {
+			if h.sub != "home" {
+				dir := filepath.Join(root.path, id+".raw")
+				if err := os.Mkdir(dir, 0700); err != nil {
 					return err
+				}
+				if err := seedPersonalFiles(dir, draft.Files); err != nil {
+					return err
+				}
+			} else {
+				for _, file := range draft.Files {
+					if err := writeAccountPrivate(root, id+".raw", file.Data); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -451,7 +512,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		}
 		for path := range snapshot.Files {
 			group := h.group(path)
-			// A loose skill is one complete version, including files it omits.
+			// The loose group is one complete version, including files it omits.
 			if _, ok := files[path]; !ok && snapshot.Seen[group] != source.seen[group] {
 				source.draft.Base[path] = versions[group]
 			}
@@ -499,15 +560,21 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				a := provider.(agents.ReviewedSettings)
 				location := filepath.Join(h.dir, change.Path)
 				if source.id != "" {
-					if path != a.NativeMCPFile() {
+					rel := source.id + ".raw"
+					if h.sub != "home" {
+						if !filepath.IsLocal(path) || filepath.Clean(path) != path {
+							return r, ErrHostFilesChanged
+						}
+						rel = filepath.Join(rel, path)
+					} else if path != a.NativeMCPFile() {
 						return r, ErrHostFilesChanged
 					}
-					location = filepath.Join(h.dir, source.id+".raw")
+					location = filepath.Join(h.dir, rel)
 					dir, err := safefile.OpenRoot(h.dir)
 					if err != nil {
 						return r, err
 					}
-					raw, err := safefile.ReadRegular(dir, source.id+".raw", 4<<20)
+					raw, err := safefile.ReadRegular(dir, rel, 4<<20)
 					dir.Close()
 					if err != nil || !bytes.Equal(raw, data.Data) {
 						change.Refused = "The private review copy changed. Dismiss this draft and save the settings again."
@@ -515,7 +582,11 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 						continue
 					}
 				}
-				notes, err := a.SettingsChanges(old.Data, data.Data)
+				notes := []string{"Personal configuration file"}
+				var err error
+				if path == filepath.Base(a.NativeMCPFile()) {
+					notes, err = a.SettingsChanges(old.Data, data.Data)
+				}
 				if err != nil {
 					change.Refused = "The settings file could not be parsed. Fix the file and review it again."
 				} else {
@@ -528,7 +599,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		}
 		r.Changes = append(r.Changes, change)
 	}
-	if h.kind == "skills" {
+	if h.grouped() {
 		blocked := map[string]bool{}
 		for _, c := range r.Changes {
 			if !c.Applicable() {
@@ -538,6 +609,9 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		for i, c := range r.Changes {
 			if c.Applicable() && blocked[h.group(strings.TrimPrefix(c.Path, h.sub+"/"))] {
 				r.Changes[i].Conflict = "another file in this skill could not be applied"
+				if h.nestedSettings() {
+					r.Changes[i].Conflict = "another file in this configuration folder could not be applied"
+				}
 			}
 		}
 	}
@@ -682,7 +756,7 @@ func (r HostFilesReview) answerPersonalFiles(ctx context.Context, yes bool) (Hos
 				return err
 			}
 		}
-		if yes && h.kind != "settings" {
+		if yes && (h.kind != "settings" || h.nestedSettings()) {
 			if err := h.validatePersonalFiles(root.path, snapshot.Files); err != nil {
 				return err
 			}
@@ -765,10 +839,21 @@ func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provide
 		return nil, personalSnapshot{}, err
 	}
 	path := provider.NativeMCPFile()
+	parent := filepath.Dir(path)
+	if parent != "." {
+		if !accountNameValid(parent) || !accountNameValid(filepath.Base(path)) || filepath.Dir(h.sub) != parent {
+			return nil, personalSnapshot{}, errors.New("invalid nested provider settings")
+		}
+		return cfg.WithNativeSettings(name, string(snapshot.Files[filepath.Base(path)].Data)), snapshot, nil
+	}
 	// Preserve the adapter's diagnostics on upgrade. Once the owner has
 	// decided, a broken proposal cannot take the previous settings offline.
 	if len(snapshot.Seen) == 0 && len(snapshot.Files) == 0 {
-		if err := provider.ValidateSettings(filepath.Join(h.dir, "home", path), shared); err != nil {
+		validator, ok := provider.(agents.RootSettings)
+		if !ok {
+			return nil, personalSnapshot{}, errors.New("missing provider settings validator")
+		}
+		if err := validator.ValidateSettings(filepath.Join(h.dir, "home", path), shared); err != nil {
 			return nil, personalSnapshot{}, err
 		}
 	} else if err := checkNativeFileTarget(cfg, name, path, "settings"); err != nil {

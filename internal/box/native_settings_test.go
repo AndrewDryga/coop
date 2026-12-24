@@ -306,3 +306,125 @@ func TestGrokEditableSettings(t *testing.T) {
 		t.Fatal("linked history accepted")
 	}
 }
+
+func TestAntigravityPersonalConfigReview(t *testing.T) {
+	ctx := t.Context()
+	repo := t.TempDir()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
+	home, err := PrepareNativeHome(ctx, cfg, "antigravity", "default", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = cfg.WithNativeHomes(map[string]string{"antigravity": home})
+	spec := RunSpec{Repo: repo, Agent: "antigravity"}
+	a, _ := agents.Get(spec.Agent)
+	h, err := selectedPersonalFolder(cfg, spec, spec.Agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = h.settings()
+	file := "mcp_config.json"
+	const settings = `{"mcpServers":{"personal":{"command":"node","args":["helper.js","private-value"]}}}`
+	write := func(dir, name, body string) { t.Helper(); writeCopyFixture(t, filepath.Join(dir, name), body) }
+	review := func() HostFilesReview {
+		t.Helper()
+		r, err := ReviewApprovalFiles(cfg, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	selectHome := func() (*config.Config, personalSnapshot) {
+		t.Helper()
+		c, s, err := selectNativeSettings(cfg, spec, spec.Agent, a.(agents.ReviewedSettings), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, s
+	}
+	old := filepath.Join(home, "config")
+	write(old, file, "")
+	if review().Pending() {
+		t.Fatal("generated placeholder requested approval")
+	}
+	write(old, file, settings)
+	write(old, "helper.js", "private-code")
+	previous, s := selectHome()
+	if _, names := PersonalMCPNames(previous); slices.Contains(names, "personal") {
+		t.Fatal("unreviewed server selected")
+	}
+	r := review()
+	if len(r.Applicable()) != 2 {
+		t.Fatalf("missing files: %+v", r)
+	}
+	if data, err := json.Marshal(r); err != nil || strings.Contains(string(data), "private-") {
+		t.Fatal("approval exposed credentials", err)
+	}
+	if _, err := r.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	chosen, s := selectHome()
+	if _, names := PersonalMCPNames(chosen); !slices.Contains(names, "personal") {
+		t.Fatal("approval did not reach the launch")
+	}
+	if _, names := ReviewMCPNames(cfg, repo); !slices.Contains(names, "personal") {
+		t.Fatal("approval did not reach name checks")
+	}
+	if _, names := PersonalMCPNames(previous); slices.Contains(names, "personal") {
+		t.Fatal("launch changed after approval")
+	}
+	first, later := t.TempDir(), t.TempDir()
+	for _, dir := range []string{first, later} {
+		if err := seedPersonalFiles(dir, s.Files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(first, "helper.js", "updated")
+	write(first, file, "{}")
+	write(first, "agents/ignored.md", "role")
+	if err := h.save(ctx, s, first); err != nil {
+		t.Fatal(err)
+	}
+	r = review()
+	if len(r.Applicable()) != 2 {
+		t.Fatal(r.Changes)
+	}
+	raw := filepath.Join(h.dir, r.personal.id+".raw")
+	write(raw, "helper.js", "changed")
+	if _, err := r.Publish(ctx); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("changed raw copy: %v", err)
+	}
+	if len(review().Applicable()) != 0 {
+		t.Fatal("partial configuration eligible")
+	}
+	write(raw, "helper.js", "updated")
+	if _, err := r.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	write(later, file, strings.Replace(settings, "personal", "different", 1))
+	if err := h.save(ctx, s, later); err != nil {
+		t.Fatal(err)
+	}
+	if r := review(); len(r.Changes) != 1 || r.Changes[0].Conflict == "" {
+		t.Fatal("stale grouped proposal accepted")
+	}
+	if _, err := review().Dismiss(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, s = selectHome()
+	generated := t.TempDir()
+	if err := seedPersonalFiles(generated, s.Files); err != nil {
+		t.Fatal(err)
+	}
+	write(generated, file, strings.Repeat("x", 4<<20+1))
+	if err := h.saveInputs(ctx, s, generated, file); err != nil || review().Pending() {
+		t.Fatal("generated payload entered draft", err)
+	}
+	for _, name := range []string{file, "MCP_CONFIG.json", "Agents"} {
+		dir := t.TempDir()
+		write(dir, name+"/child", "fixture")
+		if err := h.save(ctx, s, dir); err == nil {
+			t.Fatalf("accepted directory %s", name)
+		}
+	}
+}

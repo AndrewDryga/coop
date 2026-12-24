@@ -252,6 +252,7 @@ Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
 
+- 2026-12-23 — Antigravity personal server names come from its approved config group. The shared overlay and its resolved headers stay out of drafts.
 - 2026-12-23 — pin Grok settings before matching names. A generated overlay never becomes a personal draft.
 - 2026-12-23 — pin approved Codex settings for name checks, native launches and controller jobs.
 - 2026-12-14 — a new fork takes the parent's `mcp:` digest at creation with its uses: record

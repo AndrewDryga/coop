@@ -332,6 +332,26 @@ func (antigravityAgent) CredentialBroker() CredentialBrokerSpec {
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (antigravityAgent) NativeMCPFile() string { return filepath.Join("config", "mcp_config.json") }
 
+func (antigravityAgent) DefaultSettings(string) string { return "" }
+
+// A server definition can contain commands and inline bearer headers.
+func (antigravityAgent) SettingsChanges(_, after []byte) ([]string, error) {
+	if err := mcp.RejectDuplicateJSONKeys(after); err != nil {
+		return nil, err
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(after, &doc); err != nil || doc == nil {
+		return nil, fmt.Errorf("expected a settings object")
+	}
+	if servers, ok := doc["mcpServers"]; ok {
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(servers, &entries); err != nil || entries == nil {
+			return nil, fmt.Errorf("expected an MCP server map")
+		}
+	}
+	return []string{"Antigravity MCP settings"}, nil
+}
+
 // MCP mounts agy's mcp_config.json. agy sends header values as written — it expands no ${VAR} — so
 // the host fills each referenced variable from the run's environment into a file that exists only
 // for the run and never enters the account's home.
