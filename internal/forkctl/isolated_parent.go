@@ -213,15 +213,29 @@ func captureIsolatedCheckout(repo string, detachedAllowed bool, depth int) (isol
 }
 
 func captureIsolatedCheckoutTree(repo string, detachedAllowed bool, depth int, expectedCommit string) (isolatedParent, error) {
-	remaining := 1024
-	return captureIsolatedCheckoutBounded(repo, detachedAllowed, depth, expectedCommit, &remaining)
+	inspection := checkoutInspection{remaining: 1024}
+	return inspection.capture(repo, detachedAllowed, depth, expectedCommit)
 }
 
-func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int, expectedCommit string, remaining *int) (isolatedParent, error) {
+type checkoutInspection struct {
+	remaining  int
+	disposable bool
+}
+
+func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth int, expectedCommit string) (isolatedParent, error) {
 	if depth > 16 {
 		return isolatedParent{}, errors.New("isolated parent gitlinks exceed the inspection depth")
 	}
-	if err := forkspace.QualifyDefaultLFSStorage(context.Background(), repo); err != nil {
+	if i.disposable {
+		// The gate and each gitlink were materialized as independent clones.
+		// Check payload bytes against the pointer below. No cache is published
+		// and no native config (including includes) is trusted in these copies.
+		if depth > 0 {
+			if err := forkspace.ValidateIndependentGit(repo); err != nil {
+				return isolatedParent{}, err
+			}
+		}
+	} else if err := forkspace.QualifyDefaultLFSStorage(context.Background(), repo); err != nil {
 		return isolatedParent{}, err
 	}
 	canonical, err := filepath.EvalSymlinks(repo)
@@ -285,7 +299,7 @@ func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int
 	content := sha256.New()
 	for _, entry := range entries {
 		fmt.Fprintf(content, "%d:%s:%s:", len(entry.path), entry.path, entry.mode)
-		if err := verifyIsolatedTracked(canonical, root, entry, depth, remaining, content); err != nil {
+		if err := i.verifyTracked(canonical, root, entry, depth, content); err != nil {
 			// A submodule that differs says so itself, with its own folder. Otherwise Git's own status
 			// names what differs here, and a refusal Git cannot explain keeps the comparison's words.
 			var nested *parentDirtyError
@@ -374,7 +388,7 @@ func isolatedIndex(repo string, nested bool) ([]byte, error) {
 	return index, nil
 }
 
-func verifyIsolatedTracked(repo string, root *os.Root, entry isolatedTreeEntry, depth int, remaining *int, contentState hash.Hash) error {
+func (i *checkoutInspection) verifyTracked(repo string, root *os.Root, entry isolatedTreeEntry, depth int, contentState hash.Hash) error {
 	parts := strings.Split(entry.path, "/")
 	for i := 1; i < len(parts); i++ {
 		info, err := root.Lstat(strings.Join(parts[:i], "/"))
@@ -387,15 +401,15 @@ func verifyIsolatedTracked(repo string, root *os.Root, entry isolatedTreeEntry, 
 		return err
 	}
 	if entry.mode == "160000" {
-		if *remaining == 0 {
+		if i.remaining == 0 {
 			return errors.New("isolated parent gitlinks exceed the inspection count")
 		}
-		*remaining--
+		i.remaining--
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errors.New("gitlink is not a real directory")
 		}
 		child := filepath.Join(repo, filepath.FromSlash(entry.path))
-		state, err := captureIsolatedCheckoutBounded(child, true, depth+1, "", remaining)
+		state, err := i.capture(child, true, depth+1, "")
 		if err != nil || state.Head != entry.object {
 			return errors.Join(errors.New("gitlink checkout is changed or unqualified"), err)
 		}

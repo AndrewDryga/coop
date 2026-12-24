@@ -856,7 +856,7 @@ func (r Runtime) Networks(ctx context.Context, filters []string, names ...string
 		args = append(args, "--filter", f)
 	}
 	args = append(args, "--format", "["+strings.Join(fields, ",")+"]")
-	out, err := r.serviceNetworkOutput(ctx, args...)
+	out, err := r.serviceOutput(ctx, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -900,7 +900,7 @@ func (r Runtime) ContainerIDsOnNetwork(ctx context.Context, network Network) ([]
 		for _, filter := range filters {
 			args = append(args, "--filter", filter)
 		}
-		out, err := r.serviceNetworkOutput(ctx, args...)
+		out, err := r.serviceOutput(ctx, args...)
 		return strings.Fields(string(out)), err
 	}
 	return r.containerIDsContext(ctx, true, filters...)
@@ -909,7 +909,7 @@ func (r Runtime) ContainerIDsOnNetwork(ctx context.Context, network Network) ([]
 // RemoveNetwork removes one network. The runtime refuses while a container is attached; callers
 // check ContainerIDsOnNetwork first and treat that refusal as a real error.
 func (r Runtime) RemoveNetwork(ctx context.Context, id string) error {
-	out, err := r.serviceNetworkOutput(ctx, "network", "rm", id)
+	out, err := r.serviceOutput(ctx, "network", "rm", id)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -981,7 +981,7 @@ func (r Runtime) containerIDsContext(ctx context.Context, all bool, filters ...s
 	for _, f := range filters {
 		args = append(args, "--filter", f)
 	}
-	out, err := contextCommand(ctx, r.Name, args...).Output()
+	out, err := r.serviceOutput(ctx, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -1304,7 +1304,7 @@ func (r Runtime) removeByLabels(ctx context.Context, labels map[string]string, a
 			args = append(args, "--volumes")
 		}
 		args = append(args, id)
-		out, err := contextCommand(ctx, r.Name, args...).CombinedOutput()
+		out, err := r.serviceRemovalOutput(ctx, args...)
 		if err != nil {
 			if ctx.Err() != nil {
 				err = ctx.Err()
@@ -1342,7 +1342,7 @@ func (r Runtime) RemoveVolumesByLabel(ctx context.Context, key, value string) (i
 		return r.RemoveAppleResources(ctx, "volume", map[string]string{key: value})
 	}
 	args := []string{"volume", "ls", "-q", "--filter", "label=" + key + "=" + value}
-	out, err := contextCommand(ctx, r.Name, args...).Output()
+	out, err := r.serviceOutput(ctx, args...)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -1351,7 +1351,7 @@ func (r Runtime) RemoveVolumesByLabel(ctx context.Context, key, value string) (i
 	}
 	n := 0
 	for _, name := range strings.Fields(string(out)) {
-		if out, err := contextCommand(ctx, r.Name, "volume", "rm", name).CombinedOutput(); err != nil {
+		if out, err := r.serviceRemovalOutput(ctx, "volume", "rm", name); err != nil {
 			return n, fmt.Errorf("run: %s volume rm %s: %w", r.Name, name, commandOutputError(err, out))
 		}
 		n++

@@ -278,6 +278,7 @@ type RunSpec struct {
 	// GitSettingsPath; empty when the box gets none. gitLauncherFile is this run's git launcher,
 	// mounted at GitLauncherPath (gitsettings.go).
 	gitSettingsDir, gitLauncherFile string
+	gateCheckout                    *GateCheckout
 	// hookFolders are this box's copies of the hooks folders Git tracks nothing in, each mounted
 	// writable over the project's folder (hookfolder.go).
 	hookFolders []hookFolderCopy
@@ -1237,6 +1238,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	retainArtifacts := false
 	defer func() {
+		if spec.gateCheckout != nil && (retainArtifacts || teardownErr != nil) {
+			spec.gateCheckout.retain = true
+		}
 		if !retainArtifacts {
 			cleanupArtifacts()
 		}
@@ -1356,6 +1360,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if filtered != nil && filesystemBinding == nil {
 			return nil
 		}
+		filesystemCtx := nativeCtx
+		if spec.gateCheckout != nil {
+			if err := spec.gateCheckout.checkRoots(); err != nil {
+				return err
+			}
+			filesystemCtx = context.WithValue(nativeCtx, gateCheckoutKey{}, spec.gateCheckout)
+		}
 		filesystemSpec := spec
 		filesystemSpec.OnFilesystemReport = func(report FilesystemReport) {
 			filesystemReport = report
@@ -1365,13 +1376,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		var admissionErr error
 		if guard, folders := appleGuardPlan(spec, appleNetwork != nil, mounts); rt.AppleReady() && guard {
-			appleGuard, admissionErr = prepareAppleGuest(nativeCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil, assignedTaskViews(spec)...)
+			appleGuard, admissionErr = prepareAppleGuest(filesystemCtx, rt, cfg, artifacts.parent, folders, sections.filesystemProgress, "", spec.FormatCorrection, nil, assignedTaskViews(spec)...)
 			if admissionErr == nil && !spec.FormatCorrection {
 				filesystemSpec.OnFilesystemReport(FilesystemReport{Backend: "bpf"})
 			}
 			return admissionErr
 		}
-		admission, admissionErr = selectFilesystemAdmission(nativeCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
+		admission, admissionErr = selectFilesystemAdmission(filesystemCtx, rt, cfg, filesystemSpec, mounts, filesystemBinding, sections.filesystemProgress)
 		return admissionErr
 	}
 	beginActivity := func() error {
@@ -1726,7 +1737,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	// A linked config can point at a file covered by the launch's
 	// private volumes or snapshots. Only copy it once those are known.
-	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
+	if spec.gateCheckout == nil && !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
 		view := gitConfigView{workdir: workdir, mounts: mounts, hooks: spec.hookFolders}
 		for _, snapshot := range repoSnapshots {
 			if snapshot.root == spec.Repo {
@@ -2718,6 +2729,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return finish(-1, lockErr)
 				}
 				serviceCtx = startCtx
+				if spec.gateCheckout != nil {
+					serviceCtx = context.WithValue(serviceCtx, gateServiceKey{}, spec.gateCheckout)
+				}
 				serviceCtx = context.WithValue(serviceCtx, isolatedServiceParentKey{}, spec.IsolatedParent)
 				serviceCtx = context.WithValue(serviceCtx, serviceCaseExposureKey{}, cfg.AllowCaseExposedSecrets)
 				serviceCtx = context.WithValue(serviceCtx, markServiceDefinitionKey{}, spec.SupervisorID != "")
@@ -2809,7 +2823,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			networkName = projectName + "_" + appleServices.launch[:12]
 			defer func() {
 				if appleServices != nil {
-					result = errors.Join(result, appleServices.cleanup(), appleServices.meter.Close())
+					cleanupErr := appleServices.cleanup()
+					teardownErr = errors.Join(teardownErr, cleanupErr)
+					result = errors.Join(result, cleanupErr, appleServices.meter.Close())
 				}
 			}()
 			ctx := context.WithValue(serviceCtx, appleFilteredStack{}, appleServices)

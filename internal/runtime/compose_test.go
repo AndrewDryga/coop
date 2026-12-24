@@ -202,6 +202,8 @@ func TestFrozenComposeNetworkCleanupStaysOnSameDaemon(t *testing.T) {
 		"case \"$*\" in\n" +
 		"  *'network ls --no-trunc '*) echo '[\"owned-network\",\"fixture_default\"]' ;;\n" +
 		"  *'ps -q -a --filter network='*) echo stopped-container ;;\n" +
+		"  *'ps -q -a --filter label='*) echo checked-container ;;\n" +
+		"  *'volume ls -q --filter label='*) echo checked-volume ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
@@ -227,6 +229,20 @@ func TestFrozenComposeNetworkCleanupStaysOnSameDaemon(t *testing.T) {
 			return err
 		},
 		func() error { return rt.RemoveNetwork(t.Context(), "owned-network") },
+		func() error {
+			n, err := rt.RemoveByLabelsWithAnonymousVolumes(t.Context(), map[string]string{"com.docker.compose.project": "fixture"})
+			if err == nil && n != 1 {
+				t.Fatalf("removed %d containers", n)
+			}
+			return err
+		},
+		func() error {
+			n, err := rt.RemoveVolumesByLabel(t.Context(), "com.docker.compose.project", "fixture")
+			if err == nil && n != 1 {
+				t.Fatalf("removed %d volumes", n)
+			}
+			return err
+		},
 	}
 	for _, operation := range operations {
 		if err := operation(); err != nil {

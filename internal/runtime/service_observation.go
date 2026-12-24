@@ -162,7 +162,7 @@ func (r Runtime) StopObservedService(ctx context.Context, labels map[string]stri
 	if r.composeEndpoint == "" || startedAt == "" {
 		return errors.New("missing Docker service start identity")
 	}
-	_, err = r.serviceNetworkOutput(ctx, "stop", id)
+	_, err = r.serviceOutput(ctx, "stop", id)
 	return err
 }
 

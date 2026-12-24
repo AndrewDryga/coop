@@ -561,6 +561,9 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	}
 	noticeHidden := sections == nil || !sections.loop
 	owner := runServiceOwner(spec)
+	if err := spec.gateCheckout.bindServices(rt, spec.Repo, owner); err != nil {
+		return "", nil, nil, nil, err
+	}
 	args, cleanupSnapshot, hidden, err := snapshotComposeArgsForStartPinned(ctx, rt, spec.Repo, composeFile, owner, data, selected, false, exposedRoots...)
 	if err != nil {
 		var refused *ComposeRefused

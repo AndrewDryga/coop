@@ -335,7 +335,9 @@ the following, and `--force` cannot bypass the refusal:
 
 You can still merge build files that run only when someone starts them, such as a Makefile. Your
 `gate:` command runs on a separate temporary copy, in a box with the same limits on mounting your
-checkout.
+checkout. All the checks in one run share that copy. They can set local Git options, update
+submodules and use sparse checkout. Restore the checked files and index before the checks finish.
+co:op verifies the result and discards the copy, including its Git settings.
 
 If the rebase fails, co:op keeps the fork and prints its path and a commit that must stay unchanged.
 Keep that commit and the history before it, fix only the later commits, then review again. If

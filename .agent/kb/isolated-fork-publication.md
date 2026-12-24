@@ -2,7 +2,7 @@
 name: isolated-fork-publication
 description: optional independent execution, exact private review, semantic parent preconditions and durable forward-only publication
 subsystem: forkspace
-sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
+sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/gate_checkout.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
 updated: 2026-12-24
 ---
 
@@ -17,6 +17,12 @@ entry or exempts lock files. Each attempt rechecks redirectors, required real ro
 Root/traversal/permission failures are immediate; persistent churn refuses. A complete successful
 pass is not an atomic snapshot: callers still fence writers. Raw publication fixture commits
 disable automatic maintenance, as trusted production Git commands already do.
+
+Isolated gate checks share a fresh `box.GateCheckout`. Only that pinned copy gets native
+settings and sparse writes. A copied path or an isolated identity alone grants nothing.
+Before accepting a pass, retire services, check the pinned roots, verify child stores and
+compare the index, HEAD, tracked bytes and source. Never use native LFS config discovery
+on this disposable tree. It publishes no cache. Keep that check on actual publication targets.
 
 Execution owns objects, initialized unchanged submodules and verified offline LFS payloads.
 Creation drops the clone's `remote.origin` section (it named the parent checkout), keeping the
@@ -109,6 +115,8 @@ verification, leave the journal at `checkout_verified`. Revalidate the
 branch and content on retry. A successful retry only moves the pending ref.
 
 ## Changelog
+
+- 2026-12-24 — separated disposable Git settings from host publication checks.
 
 - 2026-12-24 — Share the pinned checkout for previews and gates. Keep temporary review copies outside the original checkouts.
 - 2026-12-23 — Keep a paused host operation separate from fork publication.

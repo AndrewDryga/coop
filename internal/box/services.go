@@ -77,6 +77,11 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 		}
 	}
 	rt = bound
+	if g, _ := ctx.Value(gateServiceKey{}).(*GateCheckout); g != nil {
+		if err := g.bindServices(rt, workspace, owner); err != nil {
+			return startedServices{}, err
+		}
+	}
 	if err := refuseRunningServiceWriters(ctx, rt, workspace); err != nil {
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}

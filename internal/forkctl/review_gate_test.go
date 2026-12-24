@@ -810,3 +810,51 @@ func TestReviewCheckoutsStayOutsideBothSources(t *testing.T) {
 		})
 	}
 }
+
+func TestIsolatedGateChecksDiscardSettingsAndVerifyBeforeRecording(t *testing.T) {
+	parent, fork, identity, ctl := isolatedTestFork(t)
+	isolatedTestCommit(t, fork, "good.txt", "candidate\n")
+	candidate, err := prepareIsolatedCandidate(parent, identity.Name, identity, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.cleanup()
+	plan := gatePlan{image: "fixture", checks: []gateCheck{{name: "build", command: []string{"true"}}}}
+	before, source := reviewSourceSnapshot(parent), reviewSourceSnapshot(fork)
+	for _, change := range []string{"settings", "retirement", "content", "store"} {
+		t.Run(change, func(t *testing.T) {
+			var dir string
+			ctl.gateOK = nil
+			ctl.checkExit = func(work string, _ gateCheck, _ io.Writer) (int, error) {
+				dir = work
+				switch change {
+				case "settings":
+					// An untrusted setting must never select a native cache.
+					git(t, dir, "config", "--local", "lfs.storage", "private-check-cache")
+				case "content":
+					return 0, os.WriteFile(filepath.Join(dir, "good.txt"), []byte("edited\n"), 0600)
+				case "retirement":
+					return 0, errors.New("cleanup unconfirmed")
+				case "store":
+					return 0, os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, "saved"))
+				}
+				return 0, nil
+			}
+			run, err := ctl.gateIsolatedCandidate(parent, plan, candidate, true)
+			want := change == "settings"
+			if (err == nil) != want || run.green != want {
+				t.Fatalf("green %v, error %v", run.green, err)
+			}
+			if _, err := os.Lstat(dir); dir == "" || !os.IsNotExist(err) {
+				t.Fatalf("gate checkout %q: %v", dir, err)
+			}
+			last, err := readLastChecks(parent, identity.Name)
+			if err != nil || last == nil || last.State != map[bool]string{true: "passed", false: "failed"}[want] || last.Base != candidate.parent.Head {
+				t.Fatalf("record %#v, error %v", last, err)
+			}
+			if before != reviewSourceSnapshot(parent) || source != reviewSourceSnapshot(fork) {
+				t.Fatal("changed the parent or source")
+			}
+		})
+	}
+}

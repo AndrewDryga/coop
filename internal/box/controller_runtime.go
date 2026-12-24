@@ -136,9 +136,12 @@ func prepareControllerImage(cfg *config.Config, rt runtime.Runtime, grant *Contr
 // StopControllerServices uses the private workspace's project label, which cannot change when
 // an agent edits or deletes its Compose/project file. Only final discard removes named data.
 func StopControllerServices(ctx context.Context, rt runtime.Runtime, workspace string, volumes bool) error {
+	return stopWorkspaceServices(ctx, rt, workspace, ComposeProject(workspace), volumes)
+}
+
+func stopWorkspaceServices(ctx context.Context, rt runtime.Runtime, workspace, project string, volumes bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	project := ComposeProject(workspace)
 	if _, err := rt.RemoveByLabelsWithAnonymousVolumes(ctx, map[string]string{composeProjectLabel: project}); err != nil {
 		return fmt.Errorf("stop controller project services: %w", err)
 	}

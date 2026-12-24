@@ -25,7 +25,7 @@ import (
 func captureRememberedFilesystemSnapshot(ctx context.Context, root string, profile fsfilter.Profile, grants []string, taskViews ...string) (snapshot *filesystemSnapshot, err error) {
 	err = withHiddenFilesLock(ctx, root, func() error {
 		var captureErr error
-		snapshot, captureErr = captureFilesystemSnapshot(root, profile, grants, nil, taskViews...)
+		snapshot, captureErr = captureRootSnapshot(root, profile, grants, nil, gateCheckoutForRoot(ctx, root), taskViews...)
 		if captureErr != nil {
 			return captureErr
 		}
@@ -125,12 +125,13 @@ type filesystemObject struct {
 }
 
 type filesystemSnapshot struct {
-	taskViews []string
-	root      string
-	policy    fsfilter.Policy
-	objects   map[string]filesystemObject
-	protected map[fileIdentity]uint32
-	origins   rememberedHidden
+	gateCheckout *GateCheckout
+	taskViews    []string
+	root         string
+	policy       fsfilter.Policy
+	objects      map[string]filesystemObject
+	protected    map[fileIdentity]uint32
+	origins      rememberedHidden
 	// hostFiles are the objects Claude Code protection labelled (claudeHostFiles), under any name,
 	// claudePaths the names it labelled them by, and claudeUnread the settings commands it could
 	// not read. claude is set when that protection applies to
@@ -181,7 +182,19 @@ func (s *filesystemSnapshot) secretPaths() map[string]bool {
 // directories: an already-existing hardlink outside a hidden directory must
 // inherit its protection. A later trusted-host reclassification needs admission.
 func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, taskViews ...string) (*filesystemSnapshot, error) {
-	s := &filesystemSnapshot{root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
+	return captureRootSnapshot(root, profile, grants, retained, nil, taskViews...)
+}
+
+func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string, retained map[fileIdentity]uint32, gate *GateCheckout, taskViews ...string) (*filesystemSnapshot, error) {
+	if gate != nil {
+		if root != gate.dir {
+			return nil, errors.New("wrong root for the private checkout")
+		}
+		if err := gate.checkRoots(); err != nil {
+			return nil, err
+		}
+	}
+	s := &filesystemSnapshot{gateCheckout: gate, root: root, taskViews: slices.Clone(taskViews), policy: fsfilter.Policy{Profile: profile, Grants: slices.Clone(grants)}, objects: map[string]filesystemObject{}, protected: maps.Clone(retained), origins: rememberedHidden{}}
 	before := loadHiddenFiles(root)
 	if s.protected == nil {
 		s.protected = map[fileIdentity]uint32{}
@@ -190,6 +203,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	if err != nil {
 		return nil, err
 	}
+	inventory.gateCheckout = gate
 	s.objects = inventory.objects
 	flags, err := filesystemNamedFlags(root, inventory, before, profile, taskViews...)
 	if err != nil {
@@ -455,6 +469,11 @@ func hiddenLinkTarget(rel, target string, lookup func(rel string) (linkObject, e
 // irrelevant, but root/ancestor replacement, policy changes, new secrets and
 // changing alias or grant identities require a new admission.
 func (s *filesystemSnapshot) revalidate() error {
+	if s.gateCheckout != nil {
+		if err := s.gateCheckout.checkRoots(); err != nil {
+			return err
+		}
+	}
 	// Only the qualified APFS backend permits this optimization. In particular,
 	// Linux leaf bind mounts need a device check on every leaf.
 	if !filesystemProfileCandidate(s.root) || !maps.Equal(loadHiddenFiles(s.root), s.origins) {
@@ -477,6 +496,7 @@ func (s *filesystemSnapshot) revalidate() error {
 		}
 		inventory.objects[rel] = object
 	}
+	inventory.gateCheckout = s.gateCheckout
 	flags, err := filesystemNamedFlags(s.root, inventory, s.origins, s.policy.Profile, s.taskViews...)
 	if err != nil {
 		return err
@@ -509,7 +529,7 @@ func (s *filesystemSnapshot) revalidate() error {
 }
 
 func (s *filesystemSnapshot) revalidateFull() error {
-	next, err := captureFilesystemSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.taskViews...)
+	next, err := captureRootSnapshot(s.root, s.policy.Profile, s.policy.Grants, s.protected, s.gateCheckout, s.taskViews...)
 	if err != nil {
 		return err
 	}
@@ -664,6 +684,14 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		flags[".git"] = fsfilter.ReadOnly
 		return
 	}
+	// A disposable gate has its own index, refs and settings. Git must
+	// be able to rewrite config.worktree and info/sparse-checkout together,
+	// and refresh core.worktree on an already initialized submodule.
+	files, dirs := gitMetadataFiles, gitMetadataFolders
+	if inventory.gateCheckout != nil {
+		files = []string{"commondir"}
+		dirs = []string{"hooks", "remotes", "branches"}
+	}
 	const main, worktree = 1, 2
 	folders := map[string]int{".git": main}
 	order := []string{".git"}
@@ -685,9 +713,9 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 			// Each file in a frozen folder is labelled too, so a hard link to it that already
 			// exists elsewhere in the project is no way to write it.
 			flags[rel] = fsfilter.Frozen
-		case kind != 0 && slices.Contains(gitMetadataFiles, name):
+		case kind != 0 && slices.Contains(files, name):
 			flags[rel] = fsfilter.ReadOnly
-		case kind == main && slices.Contains(gitMetadataFolders, name):
+		case kind == main && slices.Contains(dirs, name):
 			flags[rel] = fsfilter.Frozen
 		case kind == main && parent != ".git" && slices.Contains(gitFolderMarks, name):
 			flags[rel] = fsfilter.ReadOnly
@@ -717,12 +745,17 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		}
 	}
 	for _, folder := range order {
-		reserve(folder, gitMetadataFiles, fsfilter.ReadOnly)
+		reserve(folder, files, fsfilter.ReadOnly)
 		if rel := folder + "/commondir"; inventory.objects[rel].mode&os.ModeSymlink != 0 {
 			r.privateGitFile(t, rel)
 		}
 		if folders[folder] == main {
-			reserve(folder, gitMetadataFolders, fsfilter.Frozen)
+			reserve(folder, dirs, fsfilter.Frozen)
+			if inventory.gateCheckout != nil {
+				for _, name := range []string{"attributes", "exclude", "grafts"} {
+					r.privateGitFile(t, folder+"/info/"+name)
+				}
+			}
 			// Keep Git's object sources stable without freezing pack lists
 			// and commit graphs, which ordinary maintenance updates in info.
 			for _, name := range []string{"alternates", "http-alternates"} {

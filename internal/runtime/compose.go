@@ -46,8 +46,16 @@ func (r Runtime) ComposeBinding() (endpoint, daemonID string) {
 	return r.composeEndpoint, r.composeDaemon
 }
 
-// Service network cleanup must not follow an ambient context changed after Compose ran.
-func (r Runtime) serviceNetworkOutput(ctx context.Context, args ...string) ([]byte, error) {
+// Preserve unbound CLI diagnostics (including removal already in progress).
+func (r Runtime) serviceRemovalOutput(ctx context.Context, args ...string) ([]byte, error) {
+	if r.composeEndpoint == "" {
+		return contextCommand(ctx, r.Name, args...).CombinedOutput()
+	}
+	return r.serviceOutput(ctx, args...)
+}
+
+// Service cleanup must not follow an ambient context changed after Compose ran.
+func (r Runtime) serviceOutput(ctx context.Context, args ...string) ([]byte, error) {
 	if r.composeEndpoint == "" {
 		return contextCommand(ctx, r.Name, args...).Output()
 	}

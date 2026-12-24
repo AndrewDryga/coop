@@ -180,6 +180,7 @@ func (r checkRun) failedNote() string {
 // changes the checked tree holds. An empty commit is the checked tree's HEAD before the first
 // check: a merge checks the fork's own rebased clone.
 type checkSubject struct {
+	gate *box.GateCheckout
 	// Ordinary previews validate both source tips and the check tree before
 	// recording the result. The base must remain the one used by the rebase.
 	preview  *forkReviewCandidate
@@ -271,7 +272,18 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 		started := time.Now()
 		code, err := c.runCheck(gateRepo, treeDir, plan.image, review, isolatedParent, reviewBase, subject, check, output)
 		if err != nil {
-			return checkRun{}, err
+			if subject.gate == nil {
+				return checkRun{}, err
+			}
+			// A completed command can fail final admission. Keep its actual
+			// exit status, but supersede any prior green verdict for this tree.
+			run.green = false
+			result.ran, result.exitCode, result.duration = code >= 0, code, time.Since(started)
+			run.results = append(run.results, result)
+			for _, pending := range checks[len(run.results):] {
+				run.results = append(run.results, checkResult{check: pending})
+			}
+			return run, err
 		}
 		result.ran, result.exitCode, result.duration = true, code, time.Since(started)
 		run.results = append(run.results, result)
@@ -281,7 +293,7 @@ func (c *Control) runChecks(gateRepo, treeDir string, plan gatePlan, review bool
 			ui.Note("  %s", result.line(ui.Green("✓"), ui.Red("✗")))
 		}
 	}
-	if subject.preview != nil {
+	if subject.preview != nil || subject.gate != nil {
 		return run, nil
 	}
 	if err := recordChecks(gateRepo, review, reviewBase, subject, run); err != nil {
@@ -323,6 +335,9 @@ func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedP
 	spec.CapturedEgress = capture
 	if capture != nil {
 		c.host.settleFilteredRuns(c.rt)
+	}
+	if subject.gate != nil {
+		return subject.gate.Run(c.cfg, c.rt, spec)
 	}
 	return box.Run(c.cfg, c.rt, spec)
 }

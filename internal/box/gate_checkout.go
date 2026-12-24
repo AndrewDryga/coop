@@ -1,0 +1,196 @@
+package box
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/safefile"
+)
+
+// GateCheckout owns only the throwaway copy on which isolated project
+// checks run. The source candidate is never mounted as this copy. A path,
+// a fork identity or an isolated launch alone does not establish ownership.
+type GateCheckout struct {
+	mu             sync.Mutex
+	parent, dir    string
+	root, git      *os.File
+	stopServices   func() error
+	serviceBinding [3]string
+	retain         bool
+}
+
+// NewGateCheckout pins the fresh directory before populate builds the
+// independent repository. No caller can adopt an existing checkout.
+func NewGateCheckout(cfg *config.Config, parent, fork, candidate string, populate func(string) error) (_ *GateCheckout, err error) {
+	dir, err := PrivateReviewDir(cfg, parent, fork, candidate)
+	if err != nil {
+		return nil, err
+	}
+	root, err := safefile.OpenRoot(dir)
+	if err != nil {
+		_ = os.Remove(dir)
+		return nil, err
+	}
+	g := &GateCheckout{dir: dir, parent: parent, root: root}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, g.Close())
+		}
+	}()
+	if err = populate(dir); err != nil {
+		return nil, err
+	}
+	g.git, err = safefile.OpenDir(root, ".git")
+	if err != nil {
+		return nil, err
+	}
+	if err = g.Validate(); err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+func (g *GateCheckout) Dir() string { return g.dir }
+
+func gateDirectoryMatches(path string, pinned *os.File) bool {
+	if pinned == nil {
+		return false
+	}
+	held, err := pinned.Stat()
+	if err != nil {
+		return false
+	}
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil || canonical != path {
+		return false
+	}
+	actual, err := os.Lstat(path)
+	return err == nil && actual.IsDir() && os.SameFile(held, actual)
+}
+
+func (g *GateCheckout) checkRoots() error {
+	if g.retain {
+		return fmt.Errorf("cleanup unconfirmed, retained disposable checkout at %s", g.dir)
+	}
+	if !gateDirectoryMatches(g.dir, g.root) || !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
+		return errors.New("disposable check directory or Git store changed")
+	}
+	return nil
+}
+
+// Validate also checks objects and redirects before the host inspects a
+// result. The caller runs one check at a time and accepts no live writers.
+func (g *GateCheckout) Validate() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.retireServices(); err != nil {
+		return err
+	}
+	return g.validateLocked()
+}
+
+// Bind retirement before the first Compose create, even if startup fails.
+func (g *GateCheckout) bindServices(rt runtime.Runtime, workspace, owner string) error {
+	if g == nil {
+		return nil
+	}
+	if workspace != g.dir {
+		return errors.New("wrong service checkout")
+	}
+	if err := g.checkRoots(); err != nil {
+		return err
+	}
+	endpoint, daemon := rt.ComposeBinding()
+	project := ComposeProjectFor(workspace, owner)
+	binding := [3]string{endpoint, daemon, project}
+	if g.stopServices != nil && g.serviceBinding != binding {
+		return errors.New("disposable service project or runtime changed")
+	}
+	g.serviceBinding = binding
+	g.stopServices = func() error { return stopWorkspaceServices(context.Background(), rt, workspace, project, true) }
+	return nil
+}
+
+// Checks in the same gate share a service stack. Retire its writers once,
+// before inspecting the final result or discarding a failed gate.
+func (g *GateCheckout) retireServices() error {
+	stop := g.stopServices
+	g.stopServices = nil
+	if stop != nil && !g.retain {
+		if !gateDirectoryMatches(g.dir, g.root) {
+			g.retain = true
+			return errors.New("disposable check folder changed before service cleanup")
+		}
+		if err := stop(); err != nil {
+			g.retain = true
+			return err
+		}
+	}
+	return nil
+}
+
+func (g *GateCheckout) validateLocked() error {
+	if err := g.checkRoots(); err != nil {
+		return err
+	}
+	return forkspace.ValidateIndependentGit(g.dir)
+}
+
+func (g *GateCheckout) Close() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.root == nil {
+		return nil
+	}
+	err := g.retireServices()
+	if g.retain {
+		err = errors.Join(err, g.checkRoots())
+	} else if gateDirectoryMatches(g.dir, g.root) {
+		err = os.RemoveAll(g.dir)
+	} else {
+		err = errors.New("disposable check folder changed before cleanup")
+	}
+	if g.git != nil {
+		err = errors.Join(err, g.git.Close())
+	}
+	err = errors.Join(err, g.root.Close())
+	g.root, g.git = nil, nil
+	return err
+}
+
+// Run keeps native Git changes in the same checkout across the project's
+// checks. It cannot save settings for a subsequent job or its parent.
+func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if spec.Repo != g.dir || g.parent == "" || spec.IsolatedParent != g.parent || spec.PolicyRepo != g.parent || spec.GradeSnapshot || spec.Login || spec.FormatCorrection || spec.RepoReadOnly {
+		return -1, errors.New("disposable checkout does not match the isolated gate")
+	}
+	if err := g.validateLocked(); err != nil {
+		return -1, err
+	}
+	spec.gateCheckout = g
+	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.
+	code, err := Run(cfg, rt, spec)
+	return code, errors.Join(err, g.validateLocked())
+}
+
+type gateCheckoutKey struct{}
+
+// Service mounts never inherit the foreground workload's writable Git policy.
+type gateServiceKey struct{}
+
+// A companion mount has its own protection, even during a private check.
+func gateCheckoutForRoot(ctx context.Context, root string) *GateCheckout {
+	if g, ok := ctx.Value(gateCheckoutKey{}).(*GateCheckout); ok && g.dir == root {
+		return g
+	}
+	return nil
+}

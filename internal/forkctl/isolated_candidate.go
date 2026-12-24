@@ -641,32 +641,53 @@ func commitAddsCredential(repo string, previous isolatedTreeEntry, present bool,
 
 // gateIsolatedCandidate runs the project's checks on a private copy of the candidate. The run comes
 // back with errIsolatedGateRed too, so a review can report each check.
-func (c *Control) gateIsolatedCandidate(repo string, plan gatePlan, candidate isolatedCandidate, review bool) (checkRun, error) {
+func (c *Control) gateIsolatedCandidate(repo string, plan gatePlan, candidate isolatedCandidate, review bool) (run checkRun, err error) {
 	if plan.image == "" {
 		return checkRun{}, nil
 	}
-	dir, err := box.PrivateReviewDir(c.cfg, repo, forkspace.Workspace(repo, candidate.identity.Name), candidate.dir)
+	ctx := context.Background()
+	gate, err := box.NewGateCheckout(c.cfg, repo, forkspace.Workspace(repo, candidate.identity.Name), candidate.dir, func(dir string) error {
+		return candidate.checkout(ctx, repo, dir, "candidate")
+	})
 	if err != nil {
 		return checkRun{}, err
 	}
-	defer os.RemoveAll(dir)
-	ctx := context.Background()
-	if err := candidate.checkout(ctx, repo, dir, "candidate"); err != nil {
-		return checkRun{}, err
-	}
+	subject := checkSubject{gate: gate, fork: candidate.identity.Name, commit: candidate.sourceHead, isolated: candidate.identity, tree: candidate.tree}
+	defer func() {
+		if cleanupErr := gate.Close(); cleanupErr != nil {
+			// A red check alone can be a JSON review. A cleanup failure cannot.
+			if errors.Is(err, errIsolatedGateRed) {
+				err = errors.New(err.Error())
+			}
+			err = errors.Join(err, cleanupErr)
+		}
+		if len(run.results) == 0 {
+			return
+		}
+		// The commands alone cannot establish that the checked tree survived.
+		run.green = run.green && err == nil
+		if recordErr := recordChecks(repo, review, candidate.parent.Head, subject, run); recordErr != nil {
+			ui.Warn("Could not record this check run of fork %s: %v", subject.fork, recordErr)
+		}
+	}()
+	dir := gate.Dir()
 	base := forkspace.GitRefCommand(ctx, dir, "update-ref", "refs/coop/session-parent", candidate.parent.Head)
 	base.Env = forkspace.IndependentGitEnv()
 	if err := base.Run(); err != nil {
 		return checkRun{}, err
 	}
-	run, err := c.runChecks(repo, dir, plan, review, repo, checkSubject{fork: candidate.identity.Name, commit: candidate.sourceHead, isolated: candidate.identity, tree: candidate.tree})
+	run, err = c.runChecks(repo, dir, plan, review, repo, subject)
 	if err != nil {
 		return run, errors.Join(errors.New("isolated candidate gate failed; parent and model source unchanged"), err)
 	}
 	if !run.green {
 		return run, fmt.Errorf("%w%s; parent and model source unchanged", errIsolatedGateRed, run.failedNote())
 	}
-	state, err := captureIsolatedParent(dir)
+	if err := gate.Validate(); err != nil {
+		return run, err
+	}
+	inspection := checkoutInspection{remaining: 1024, disposable: true}
+	state, err := inspection.capture(dir, false, 0, candidate.head)
 	if err != nil || state.Head != candidate.head || state.Tree != candidate.tree {
 		return run, errors.Join(errors.New("isolated gate changed the checked candidate; approval refused"), err)
 	}

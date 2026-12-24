@@ -516,6 +516,14 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 }
 
 func isolatedMountParents(spec RunSpec) ([]string, error) {
+	if g := spec.gateCheckout; g != nil {
+		if spec.Repo != g.dir || spec.IsolatedParent != g.parent || spec.PolicyRepo != g.parent {
+			return nil, errors.New("disposable check mount changed")
+		}
+		if err := g.checkRoots(); err != nil {
+			return nil, err
+		}
+	}
 	if spec.Repo == "" {
 		return nil, nil
 	}
