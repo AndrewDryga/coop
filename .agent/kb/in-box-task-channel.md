@@ -342,7 +342,16 @@ receipt permits the next line, so a slow task handler cannot hold up gate releas
 The host checks the exact run volume and its read-only mount. Compose refuses the
 reserved names. The filtered helper uses the qualified client image.
 
+The three live queue tests log the backend selected on each launch. Docker runs the
+default configuration and a deliberate mount fallback. A default run that reports
+mounts proves only the fallback. Each test retires its own controller before deleting
+the state root. The interactive case resumes two claims with a fresh box and channel,
+then follows a member task through a block and a relayed answer. The handoff and
+restart checks compare saved outputs on the host after the private copies close.
+
 ## Changelog
+
+- 2026-12-24. Check protection selection, session restart and member queue moves in the live suite.
 
 - 2026-12-24. The live completion test checks the archive in the box and again after host finalization with an old output file still open at the move.
 

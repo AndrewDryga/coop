@@ -25,6 +25,14 @@ func init() {
 	cleanupFilesystemRuntime = finishTestFilesystemRuntime
 }
 
+// PrepareTaskFilesystemState gives the external task channel tests the same
+// controller cleanup as the filesystem suite, including direct go test runs.
+func PrepareTaskFilesystemState(t *testing.T) {
+	t.Helper()
+	t.Setenv("COOP_FILESYSTEM_RUNTIME_TEST", "1")
+	liveServiceState(t)
+}
+
 // liveServiceState gives a live test a state root of its own, and retires the filesystem controller
 // the test started under it before the folder goes. A controller outlives its launch on purpose (it
 // stays warm for the next one), so a test that only removes its state leaves the container running

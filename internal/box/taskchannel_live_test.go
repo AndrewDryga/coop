@@ -17,29 +17,66 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
-func taskChannelFixture(t *testing.T, parent string) (*config.Config, runtime.Runtime, string, string) {
+// Exercise the Docker fallback deliberately as well as the normal launch.
+// The default path can itself fall back on hosts without kernel support.
+func taskChannelProtections(t *testing.T, run func(*testing.T, runtime.Runtime, bool)) {
+	t.Helper()
+	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
+	if err != nil {
+		t.Fatalf("no runtime: %v", err)
+	}
+	t.Run("default", func(t *testing.T) { run(t, rt, true) })
+	if rt.IsDocker() {
+		t.Run("mounts", func(t *testing.T) { run(t, rt, false) })
+	}
+}
+
+func runTaskBox(t *testing.T, cfg *config.Config, rt runtime.Runtime, spec box.RunSpec) (int, error) {
+	t.Helper()
+	var report box.FilesystemReport
+	spec.OnFilesystemReport = func(r box.FilesystemReport) { report = r }
+	code, err := box.Run(cfg, rt, spec)
+	t.Logf("task workspace protection %q (%s)", report.Backend, report.Reason)
+	if err == nil && (report.Backend != "bpf" && report.Backend != "mounts" ||
+		!cfg.NoNewPrivileges && report.Backend != "mounts" ||
+		report.Backend == "mounts" && (rt.AppleReady() || report.Reason == "")) {
+		return code, fmt.Errorf("unexpected task workspace protection %q (%s)", report.Backend, report.Reason)
+	}
+	return code, err
+}
+
+func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel bool) (*config.Config, string, string) {
 	t.Helper()
 	t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 	// The Docker binding makes its client folder in Coop's runfiles; a config root of the test's own
 	// keeps it out of the developer's.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	rt, err := runtime.Detect(os.Getenv("COOP_RUNTIME"))
-	if err != nil {
-		t.Fatalf("no runtime: %v", err)
-	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", BaseImage: box.ManagedBaseRepository}
+	cfg.NoNewPrivileges = kernel
+	if kernel && rt.IsDocker() {
+		box.PrepareTaskFilesystemState(t)
+	}
 	box.PrepareRuntimeState(t, rt, cfg)
 	box.ResolveBaseImage(cfg) // coop-box:<definition>, as every launch names it
 	if !box.ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
 	}
 
-	repo := t.TempDir()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	queue := filepath.Join(repo, parent, "tasks")
+	seedChannelTasks(t, queue, "mine", "theirs")
+	return cfg, repo, queue
+}
+
+func seedChannelTasks(t *testing.T, queue string, ids ...string) {
+	t.Helper()
 	if err := tasks.ScaffoldStateDirs(queue); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"mine", "theirs"} {
+	for _, id := range ids {
 		dir := filepath.Join(queue, tasks.StateInProgress, id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -58,7 +95,6 @@ func taskChannelFixture(t *testing.T, parent string) (*config.Config, runtime.Ru
 			t.Fatal(err)
 		}
 	}
-	return cfg, rt, repo, queue
 }
 
 // TestTaskChannelLiveInARealBox is the real proof: a coop-box container reaches its task queue
@@ -68,7 +104,11 @@ func taskChannelFixture(t *testing.T, parent string) (*config.Config, runtime.Ru
 // A missing runtime or image fails the target. A skip
 // would let the target pass having run nothing.
 func TestTaskChannelLiveInARealBox(t *testing.T) {
-	cfg, rt, repo, queue := taskChannelFixture(t, ".agent")
+	taskChannelProtections(t, taskChannelLiveInARealBox)
+}
+
+func taskChannelLiveInARealBox(t *testing.T, rt runtime.Runtime, kernel bool) {
+	cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
 	image := cfg.BaseImage
 	// The loop holds the assignment until it has retired the channel and
 	// finalized the archive. A different live worker owns the second task.
@@ -137,7 +177,7 @@ test ! -w "$done/artifacts/fixture"
 for output in artifacts screenshots; do test "$(cat "$done/$output/fixture")" = kept; done
 echo archive-visible`
 	var out, errOut strings.Builder
-	code, runErr := box.Run(cfg, rt, box.RunSpec{
+	code, runErr := runTaskBox(t, cfg, rt, box.RunSpec{
 		Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", probe},
 		// A successful loop must not wait for the task transport to exit.
 		SuperviseDescendants: true, ExtraArgs: []string{"-e", "COOP_DESCENDANT_TIMEOUT=3"},
@@ -202,8 +242,12 @@ echo archive-visible`
 // TestTaskChannelPrivateHandoff exercises the production mounts and recovery
 // path with two successive owners and an open file in the retired box.
 func TestTaskChannelPrivateHandoff(t *testing.T) {
+	taskChannelProtections(t, taskChannelPrivateHandoff)
+}
+
+func taskChannelPrivateHandoff(t *testing.T, rt runtime.Runtime, kernel bool) {
 	const assignment = ".coop/task-executions/11111111111111111111111111111111/22222222222222222222222222222222"
-	cfg, rt, repo, queue := taskChannelFixture(t, assignment)
+	cfg, repo, queue := taskChannelFixture(t, rt, assignment, kernel)
 	outbox := filepath.Join(repo, assignment, "proposals")
 	if err := os.Mkdir(outbox, 0755); err != nil {
 		t.Fatal(err)
@@ -254,7 +298,7 @@ wait_for(){
    echo "timeout $1" >&2; exit 1
 }
 `
-		code, err := box.Run(&r.cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
+		code, err := runTaskBox(t, &r.cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
 			SuperviseDescendants: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: r.server})
 		if err != nil || code != 0 {
 			return fmt.Errorf("box run %d %v %s %s", code, err, stderr.String(), out.String())
@@ -366,21 +410,39 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 // The same box can hold two claims and then release and reclaim one.
 // Its task paths are stable even though each writer gets a separate slot.
 func TestTaskChannelInteractiveClaims(t *testing.T) {
-	cfg, rt, repo, queue := taskChannelFixture(t, ".agent")
+	taskChannelProtections(t, taskChannelInteractiveClaims)
+}
+
+func taskChannelInteractiveClaims(t *testing.T, rt runtime.Runtime, kernel bool) {
+	cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
 	actor, err := tasks.SessionClaimActor("editor", os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Session: &actor, Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: "claude", Target: "claude"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer server.Retire()
-	const script = `set -eu
+	member := filepath.Join(repo, "api", ".agent", "tasks")
+	seedChannelTasks(t, member, "question")
+	authority := taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue, member}, Session: &actor,
+		Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: "claude", Target: "claude"}}
+	const pre = `set -eu
 call() {
- echo "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"id\":\"$2\"}}}" | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+ echo "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"id\":\"$2\"${3-}}}}" | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
 }
-cd /workspace/.agent/tasks
+`
+	run := func(script string) {
+		t.Helper()
+		server, err := taskmcp.New(authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer server.Retire()
+		var out, stderr strings.Builder
+		code, err := runTaskBox(t, cfg, rt, box.RunSpec{Image: cfg.BaseImage, Repo: repo, Workdir: "/workspace",
+			Cmd: []string{"sh", "-c", pre + script + "\necho output-ok"}, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: server})
+		if code != 0 || err != nil || !strings.Contains(out.String(), "output-ok") {
+			t.Fatalf("interactive claims exit=%d: %v\n%s\n%s", code, err, out.String(), stderr.String())
+		}
+	}
+	run(`cd /workspace/.agent/tasks
 mine=10_in_progress/mine
 other=10_in_progress/theirs
 test ! -w "$mine/task.md"
@@ -402,17 +464,48 @@ echo late >&8
 exec 8>&-
 test "$(cat "$mine/tmp/scratch")" = old
 echo next > "$mine/artifacts/fixture"
-test "$(cat "$other/screenshots/example.png")" = picture
-echo output-ok`
-	var out strings.Builder
-	code, err := box.Run(cfg, rt, box.RunSpec{Image: cfg.BaseImage, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", script}, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, TaskTools: server})
-	if code != 0 || err != nil || !strings.Contains(out.String(), "output-ok") {
-		t.Fatalf("interactive claims exit=%d: %v\n%s", code, err, out.String())
-	}
+test "$(cat "$other/screenshots/example.png")" = picture`)
 	for rel, want := range map[string]string{"mine/artifacts/fixture": "next\n", "mine/tmp/scratch": "old\n", "theirs/screenshots/example.png": "picture\n"} {
 		got, err := os.ReadFile(filepath.Join(queue, tasks.StateInProgress, rel))
 		if err != nil || string(got) != want {
 			t.Fatalf("%s: %q %v", rel, got, err)
+		}
+	}
+
+	// A fresh box and channel must recover this session's claims, then
+	// follow a member task across a block and a relayed answer.
+	run(`cd /workspace/.agent/tasks/10_in_progress
+test "$(cat mine/artifacts/fixture)" = next
+test "$(cat mine/tmp/scratch)" = old
+test ! -w mine/task.md
+test -w theirs/screenshots
+echo resumed > mine/artifacts/fixture
+cd /workspace/api/.agent/tasks
+call tasks_claim question
+q=10_in_progress/question
+exec 9> "$q/artifacts/answer"
+echo saved >&9
+call tasks_block question ',"question":"Which region?","why":"Choose a region","options":["A. North","B. South"],"recommendation":"A"'
+test ! -e "$q"
+test -r 50_blocked/question/decision.md
+test ! -e 50_blocked/question/artifacts
+if echo late >&9; then echo private-write; else echo denied; fi
+exec 9>&-
+call tasks_unblock question ',"answer":"North"'
+test ! -e 50_blocked/question
+test -r 00_todo/question/decision.md
+test ! -w 00_todo/question/task.md
+test ! -e 00_todo/question/artifacts
+call tasks_claim question
+test "$(cat "$q/artifacts/answer")" = saved
+call tasks_release question
+test -r 00_todo/question/task.md`)
+	for path, want := range map[string]string{
+		filepath.Join(queue, tasks.StateInProgress, "mine/artifacts/fixture"): "resumed\n",
+		filepath.Join(member, tasks.StateTodo, "question/artifacts/answer"):   "saved\n",
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("%s: %q %v", path, got, err)
 		}
 	}
 }
