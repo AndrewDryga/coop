@@ -17,6 +17,12 @@ type Machine struct {
 	Memory int64
 }
 
+// CPUBudgetMillis leaves the same fraction as MemoryBudget, including
+// on one-core machines where an integer CPU count could reserve nothing.
+func CPUBudgetMillis(cpus int) int64 {
+	return int64(cpus) * 750
+}
+
 // MemoryBudget leaves one quarter for the OS, image builds and the worker.
 // It is a ceiling for admission, not a measurement of currently free memory.
 func MemoryBudget(total int64) int64 {

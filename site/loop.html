@@ -1197,20 +1197,19 @@ gate goes first. The check runs in the box. Closing the connection releases its 
 them through the project&#39;s cache. Isolated forks share only the two read-only lock files.
 If a shell starts without the host queue, it can still use these locks.</li>
 </ul>
-<p>On Docker, a gate under <code>coop-gate-slot</code> also keeps its temp files in memory. A box&#39;s <code>/tmp</code> is on
-the runtime&#39;s disk, where <code>fsync</code> can take several times as long as on the host, and Go tests
-write and sync many small files:</p>
+<p>On Docker, <code>coop-gate-slot</code> prefers memory for temporary files because many tests write
+and sync small files. A gate keeps any <code>TMPDIR</code> and <code>GOTMPDIR</code> you set.</p>
 <ul>
-<li>If the gate has no <code>TMPDIR</code>, the helper creates a folder for it in <code>/tmp/coop-gate</code>, which is
-held in memory, and sets <code>TMPDIR</code> and <code>GOTMPDIR</code> to that folder for the gate command only. A gate
-that already has a <code>TMPDIR</code> keeps it. The agent and the rest of <code>/tmp</code> are unchanged.</li>
-<li><code>/tmp/coop-gate</code> can hold a quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), but at least
-512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
-<code>no space left on device</code>, and its files count against the box&#39;s memory.</li>
-<li>The helper removes the folder when the gate ends. The next gate cleans up abandoned folders
-older than four hours only if it can lock them. A long build keeps its folder for the entire run.
-Without <code>flock</code>, the shell helper still allocates private scratch and cleans it up on normal exit.
-A folder left by a killed command in that mode stays until the box exits.</li>
+<li>Without a <code>TMPDIR</code>, the helper creates a private folder in <code>/tmp/coop-gate</code> if at least
+4 GiB is free there. Otherwise it uses a private folder on the box&#39;s disk in <code>/tmp</code>.
+The gate and its nested commands share that folder. Other commands keep their usual paths.</li>
+<li>The memory mount can hold a quarter of the box&#39;s memory limit (<code>COOP_MEMORY</code>), rounded
+down to whole MiB with a 1 MiB minimum. Without a limit it can hold 4 GiB. Only files
+actually stored there count toward the box&#39;s memory use.</li>
+<li>The helper removes its folder when the gate ends. On the memory mount, the next gate
+cleans up abandoned folders older than four hours only if it can lock them. A long
+build keeps its folder for the entire run. The box discards abandoned disk folders
+and folders created without <code>flock</code> when it exits.</li>
 </ul>
 <h3 id="stop-or-remove-a-fork">Stop or remove a fork</h3>
 <p>A stale or crashed worker shows as <code>cleanup needed</code> in <code>coop fork ls</code>, and as <code>cleanup</code> with

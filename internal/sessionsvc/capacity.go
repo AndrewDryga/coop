@@ -28,7 +28,7 @@ func (s *Service) setMachineBudget(identity string, cpus int, memory int64) {
 	// Leave one quarter for the operating system, image builds and the worker.
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
-	s.machine = &workerproto.MachineCapacity{Daemon: fmt.Sprintf("%x", sha256.Sum256([]byte(identity))), CPUMillis: int64(cpus) * 750, MemoryBytes: runtime.MemoryBudget(memory)}
+	s.machine = &workerproto.MachineCapacity{Daemon: fmt.Sprintf("%x", sha256.Sum256([]byte(identity))), CPUMillis: runtime.CPUBudgetMillis(cpus), MemoryBytes: runtime.MemoryBudget(memory)}
 	s.runtimeCapacityChangedLocked()
 }
 

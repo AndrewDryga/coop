@@ -77,13 +77,15 @@ younger floor can: a 30-minute trim removed standard-library entries under runni
 
 A project can request more CPUs or memory than the daemon has. `fitProjectLimits` caps only
 those project defaults against the runtime inventory before sizing shared memory and gate
-scratch. A project asking for more than the entire machine gets the available CPUs or
-`runtime.MemoryBudget` rounded down to whole MiB. Apply this per dimension. An ordinary
+scratch. A request larger than the entire machine gets the worker's three-quarter budget
+(`runtime.CPUBudgetMillis` or `runtime.MemoryBudget` rounded down to whole MiB). Apply this per dimension. An ordinary
 request including exactly the installed amount stays unchanged, as does a host override. If inventory is unavailable, keep the original
 limits. `sessionsvc` separately reserves worker capacity against its aggregate budget.
 Neither the inventory nor the reservation measures free space under `/tmp`.
 
 ## Changelog
+
+- 2026-12-24 — Use the existing worker CPU budget for impossible project requests. A one-core machine keeps a quarter core available outside this box.
 
 - 2026-12-24 — Reuse the controller memory budget for oversized project defaults before computing shared memory and VM limits.
 

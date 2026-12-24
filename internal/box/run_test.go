@@ -5031,17 +5031,31 @@ func TestFitProjectLimits(t *testing.T) {
 	base := &config.Config{Pids: "256", NoNewPrivileges: true}
 	asked := applyProjectPolicy(base, p, &spec)
 	fitted := fitProjectLimits(asked, p.Box, spec, capacity)
-	if probes != 1 || fitted.CPUs != "2" || fitted.Memory != "1207959552" || fitted.Pids != "256" || !fitted.NoNewPrivileges ||
+	if probes != 1 || fitted.CPUs != "1.5" || fitted.Memory != "1207959552" || fitted.Pids != "256" || !fitted.NoNewPrivileges ||
 		asked.CPUs != "2.000000001" || asked.Memory != "2g" || base.CPUs != "" {
 		t.Fatalf("wrong limits or mutated input: %v %v %v", fitted.CPUs, fitted.Memory, asked.Memory)
 	}
 	args := strings.Join(boxLimits(fitted, runtime.Runtime{Name: "docker"}), " ")
-	if !strings.Contains(args, "--memory 1207959552") || !strings.Contains(args, "--cpus 2") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1152m")) {
+	if !strings.Contains(args, "--memory 1207959552") || !strings.Contains(args, "--cpus 1.5") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1152m")) {
 		t.Fatalf("runtime plan: %s", args)
 	}
 	vm := strings.Join(appleVMResources(fitted.Memory, fitted.CPUs), " ")
+	if quota, err := appleCPUQuota(fitted.CPUs); err != nil || quota != "150000 100000" {
+		t.Fatalf("guest CPU limit: %q, %v", quota, err)
+	}
 	if vm != "--memory 1207959552 --cpus 2" {
 		t.Fatalf("VM plan: %s", vm)
+	}
+	for _, tc := range []struct {
+		cpus            int
+		requested, want string
+	}{
+		{1, "2", "0.75"}, {2, "2", "2"}, {2, "1.99", "1.99"}, {4, "5", "3"}, {3, "4", "2.25"},
+	} {
+		got := fitProjectLimits(&config.Config{CPUs: tc.requested}, project.Box{CPUs: tc.requested}, spec, func(context.Context) runtime.Machine { return runtime.Machine{CPUs: tc.cpus} })
+		if got.CPUs != tc.want || got.Memory != "" {
+			t.Errorf("CPU request %s with %d cores: %s, memory %s", tc.requested, tc.cpus, got.CPUs, got.Memory)
+		}
 	}
 	for _, tc := range []struct{ requested, want string }{
 		{"1536m", "1536m"}, {"1400m", "1400m"}, {"1537m", "1207959552"},
@@ -5078,7 +5092,7 @@ func TestFitProjectLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			wantCPU, wantMemory := "2", "1207959552"
+			wantCPU, wantMemory := "1.5", "1207959552"
 			if key == "COOP_CPUS" {
 				wantCPU = "7"
 				t.Setenv(key, wantCPU)

@@ -280,7 +280,7 @@ func TestRunMountsTheGateTmpfsWhereTheGateHelperIs(t *testing.T) {
 		{"no memory limit", "", false, []string{folder + "4g"}},
 		{"a 4g box", "4g", false, []string{folder + "1g"}},
 		{"a 6g box", "6g", false, []string{folder + "1536m"}},
-		{"a small box keeps the minimum", "1g", false, []string{folder + "512m"}},
+		{"a small box leaves memory for its commands", "1g", false, []string{folder + "256m"}},
 		{"a sign-in box has neither", "4g", true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -311,14 +311,14 @@ func TestRunMountsTheGateTmpfsWhereTheGateHelperIs(t *testing.T) {
 	}
 }
 
-// The folder is a quarter of the memory limit, as Docker reads the limit, and never under 512m.
+// The folder is a quarter of the memory limit, as Docker reads the limit, rounded to whole MiB.
 func TestGateTmpfsIsAQuarterOfTheBoxMemory(t *testing.T) {
 	const folder = GateTmpPath + ":rw,exec,nosuid,nodev,size="
 	for memory, size := range map[string]string{
 		"": "4g", "0": "4g", "lots": "4g", "9999p": "4g", // no limit, or none that can be read
 		"4g": "1g", "4G": "1g", "4GiB": "1g", "4 gb": "1g", "8g": "2g", "10g": "2560m", "6g": "1536m", "16g": "4g",
 		"4194304k": "1g", "4096m": "1g", "4294967296": "1g", "0.5t": "128g",
-		"2g": "512m", "1g": "512m", "1.5G": "512m", "512m": "512m", "64m": "512m", "1": "512m", // the minimum
+		"2g": "512m", "1g": "256m", "1.5G": "384m", "1537m": "384m", "512m": "128m", "64m": "16m", "1": "1m", // avoid size=0
 	} {
 		got := gateTmpfs(memory)
 		if got != folder+size {
@@ -342,7 +342,8 @@ func TestIsGateTmpfsAcceptsOnlyThePlannedFolder(t *testing.T) {
 		{"no limit", folder + "4g", "", true},
 		{"the old no-limit size", folder + "2g", "", false},
 		{"a 4g box", folder + "1g", "4g", true},
-		{"the minimum", folder + "512m", "1g", true},
+		{"a small box", folder + "256m", "1g", true},
+		{"the previous minimum", folder + "512m", "1g", false},
 		{"far larger than planned", folder + "99999g", "4g", false},
 		{"far larger, no limit", folder + "99999g", "", false},
 		{"slightly larger", folder + "1025m", "4g", false},

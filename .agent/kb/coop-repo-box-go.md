@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -74,7 +74,7 @@ RAM and both charge writes to the same memory limit. Filtered launches check the
 reported byte count before starting the agent.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
-at least 512m, 4g with no limit). The shell helper waits for a slot, then uses a private
+rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell helper waits for a slot, then uses a private
 `run.XXXXXX` there when 4 GiB is free. With less space, or on Apple, a gate with no `TMPDIR`
 gets a private `/tmp/coop-gate-run.*` on disk. Both helpers keep a supplied `GOTMPDIR`.
 The owner removes its folder on ordinary exit. Only the box teardown reclaims abandoned
@@ -107,6 +107,8 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-24 — Bound gate scratch on boxes smaller than 2 GiB. Full gates still get a private disk folder when the memory mount is too small.
 
 - 2026-12-23 — Use private disk scratch in small boxes and Apple boxes. Preserve explicit temporary folders.
 

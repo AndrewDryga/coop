@@ -107,7 +107,7 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	if pids == "0" || pids == "unlimited" {
 		pids = ""
 	}
-	var memory, cpu string
+	var memory string
 	if cfg.Memory != "" {
 		n, ok := boxlimit.MemoryBytes(cfg.Memory)
 		if !ok || n <= 0 {
@@ -115,12 +115,9 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 		}
 		memory = strconv.FormatInt(n, 10)
 	}
-	if cfg.CPUs != "" {
-		n, e := strconv.ParseFloat(cfg.CPUs, 64)
-		if e != nil || math.IsNaN(n) || n < 0.01 || n > 10000 {
-			return nil, errors.New("invalid Apple CPU limit")
-		}
-		cpu = fmt.Sprintf("%.0f 100000", n*100000)
+	cpu, err := appleCPUQuota(cfg.CPUs)
+	if err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(struct {
 		Targets     []string
@@ -144,6 +141,19 @@ func prepareAppleGuest(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 	a.options = []string{"--kernel", boot.Kernel, "--kernel-arg", "lsm=lockdown,capability,landlock,yama,apparmor,bpf", "--kernel-arg", fmt.Sprintf("coop.policy=%x", sha256.Sum256(body)), "--init-image", alias, "-v", dir + ":/run/coop-admission"}
 	ok = true
 	return a, nil
+}
+
+// The VM needs a whole number of CPUs, but its workload keeps the
+// fractional ceiling, expressed in microseconds per 100 ms period.
+func appleCPUQuota(cpus string) (string, error) {
+	if cpus == "" {
+		return "", nil
+	}
+	n, err := strconv.ParseFloat(cpus, 64)
+	if err != nil || math.IsNaN(n) || n < 0.01 || n > 10000 {
+		return "", errors.New("invalid Apple CPU limit")
+	}
+	return fmt.Sprintf("%.0f 100000", n*100000), nil
 }
 
 // The admission goroutine is joined before deferred cleanup. Retry a failed

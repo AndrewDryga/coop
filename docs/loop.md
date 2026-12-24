@@ -919,20 +919,19 @@ coop-gate-slot make check
   them through the project's cache. Isolated forks share only the two read-only lock files.
   If a shell starts without the host queue, it can still use these locks.
 
-On Docker, a gate under `coop-gate-slot` also keeps its temp files in memory. A box's `/tmp` is on
-the runtime's disk, where `fsync` can take several times as long as on the host, and Go tests
-write and sync many small files:
+On Docker, `coop-gate-slot` prefers memory for temporary files because many tests write
+and sync small files. A gate keeps any `TMPDIR` and `GOTMPDIR` you set.
 
-- If the gate has no `TMPDIR`, the helper creates a folder for it in `/tmp/coop-gate`, which is
-  held in memory, and sets `TMPDIR` and `GOTMPDIR` to that folder for the gate command only. A gate
-  that already has a `TMPDIR` keeps it. The agent and the rest of `/tmp` are unchanged.
-- `/tmp/coop-gate` can hold a quarter of the box's memory limit (`COOP_MEMORY`), but at least
-  512 MB, and 4 GB in a box with no limit. A gate that writes more fails with
-  `no space left on device`, and its files count against the box's memory.
-- The helper removes the folder when the gate ends. The next gate cleans up abandoned folders
-  older than four hours only if it can lock them. A long build keeps its folder for the entire run.
-  Without `flock`, the shell helper still allocates private scratch and cleans it up on normal exit.
-  A folder left by a killed command in that mode stays until the box exits.
+- Without a `TMPDIR`, the helper creates a private folder in `/tmp/coop-gate` if at least
+  4 GiB is free there. Otherwise it uses a private folder on the box's disk in `/tmp`.
+  The gate and its nested commands share that folder. Other commands keep their usual paths.
+- The memory mount can hold a quarter of the box's memory limit (`COOP_MEMORY`), rounded
+  down to whole MiB with a 1 MiB minimum. Without a limit it can hold 4 GiB. Only files
+  actually stored there count toward the box's memory use.
+- The helper removes its folder when the gate ends. On the memory mount, the next gate
+  cleans up abandoned folders older than four hours only if it can lock them. A long
+  build keeps its folder for the entire run. The box discards abandoned disk folders
+  and folders created without `flock` when it exits.
 
 ### Stop or remove a fork
 

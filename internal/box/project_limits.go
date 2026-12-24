@@ -27,9 +27,9 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 	m := capacity(ctx)
 	next := *cfg
 	if n, err := strconv.ParseFloat(cfg.CPUs, 64); cpus && err == nil && m.CPUs > 0 && n > float64(m.CPUs) {
-		next.CPUs = strconv.Itoa(m.CPUs)
+		next.CPUs = strconv.FormatFloat(float64(runtime.CPUBudgetMillis(m.CPUs))/1000, 'f', -1, 64)
 		if !spec.Quiet && !spec.Batch {
-			ui.Note("Using %s CPUs available to the runtime. The project requested %s.", next.CPUs, cfg.CPUs)
+			ui.Note("Using %s of %d CPUs to leave room for the host. The project requested %s.", next.CPUs, m.CPUs, cfg.CPUs)
 		}
 	}
 	if n, ok := boxlimit.MemoryBytes(cfg.Memory); memory && ok && m.Memory > 0 && n > m.Memory {

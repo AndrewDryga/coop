@@ -88,18 +88,18 @@ exit "$result"`
 			var output strings.Builder
 			command := fmt.Sprintf(`if test -f /sys/fs/cgroup/memory.max; then
   test "$(cat /sys/fs/cgroup/memory.max)" = %d
-  awk '$1 == %d * $2 { ok=1 } END { exit !ok }' /sys/fs/cgroup/cpu.max
+  awk '4 * $1 == 3 * %d * $2 { ok=1 } END { exit !ok }' /sys/fs/cgroup/cpu.max
 else
   test "$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes)" = %d
   cd /sys/fs/cgroup/cpu
-  test "$(cat cpu.cfs_quota_us)" = "$((%d * $(cat cpu.cfs_period_us)))"
+  test "$(cat cpu.cfs_quota_us)" = "$((3 * %d * $(cat cpu.cfs_period_us) / 4))"
 fi`, want, m.CPUs, want, m.CPUs)
 			settings := *cfg
 			code, err := Run(&settings, rt, RunSpec{Ctx: t.Context(), Image: image, Repo: project, Workdir: "/workspace", Batch: true, Quiet: true, Cmd: []string{"sh", "-exc", command}, Stderr: &output})
 			if err != nil || code != 0 {
 				t.Fatalf("capacity check exit %d, %v\n%s", code, err, output.String())
 			}
-			t.Logf("verified %d CPUs and %d of %d bytes", m.CPUs, want, m.Memory)
+			t.Logf("verified %.2f of %d CPUs and %d of %d bytes", float64(m.CPUs)*0.75, m.CPUs, want, m.Memory)
 		})
 		t.Run("limited boxes keep separate scratch", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -153,7 +153,7 @@ test ! -e /tmp/coop-gate/coop-test
 echo gate > /dev/shm/coop-test
 echo gate > /tmp/coop-gate/coop-test
 test "$(df -Pk /dev/shm | awk 'NR==2 {print $2}')" = 131072
-test "$(df -Pk /tmp/coop-gate | awk 'NR==2 {print $2}')" = 524288
+test "$(df -Pk /tmp/coop-gate | awk 'NR==2 {print $2}')" = 131072
 if test -f /sys/fs/cgroup/memory.max; then
   test "$(cat /sys/fs/cgroup/memory.max)" = 536870912
   awk '$1 * 2 != $2 { exit 1 }' /sys/fs/cgroup/cpu.max
