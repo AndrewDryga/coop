@@ -890,6 +890,14 @@ fuller list, run <code>coop secrets find --include-ignored</code> in the fork.</
 <td>JavaScript and TypeScript files directly under <code>.opencode/plugins/</code> or <code>.opencode/plugin/</code></td>
 </tr>
 <tr>
+<td><code>Copilot hooks</code></td>
+<td>JSON files directly in the repository&#39;s <code>.github/hooks/</code>, plus <code>settings.json</code> and <code>settings.local.json</code> in <code>.github/copilot/</code></td>
+</tr>
+<tr>
+<td><code>Antigravity</code></td>
+<td><code>hooks.json</code>, <code>mcp_<wbr/>config.json</code> and files in <code>plugins/&lt;name&gt;/</code> under <code>.agent/</code>, <code>.agents/</code>, <code>_<wbr/>agent/</code> or <code>_<wbr/>agents/</code></td>
+</tr>
+<tr>
 <td><code>editor task</code></td>
 <td><code>.vscode/tasks.json</code>, <code>.vscode/launch.json</code>, <code>.vscode/settings.json</code>, <code>.zed/tasks.json</code>, <code>.zed/settings.json</code>, <code>.idea/*.xml</code></td>
 </tr>
@@ -911,7 +919,8 @@ fuller list, run <code>coop secrets find --include-ignored</code> in the fork.</
 </tr>
 </tbody>
 </table></div></div>
-<p>A file counts in any folder, so <code>services/api/Makefile</code> is listed too. A deleted file is not
+<p>Except for the repository&#39;s Copilot paths, the same rules apply in subfolders. For example,
+<code>services/api/Makefile</code> is listed too. A deleted file is not
 listed. The list does not stop a merge: <a href="#what-stops-a-merge">What stops a merge</a> says which of
 these files do.</p>
 <h3 id="run-your-checks-before-a-merge">Run your checks before a merge</h3>

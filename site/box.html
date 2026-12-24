@@ -290,7 +290,9 @@ ignored files out of that list.</p>
 <p><code>coop secrets find --include-ignored</code> also checks build and startup files in the ignored
 paths it scans. The <a href="loop.html#files-that-run-on-your-computer">loop&#39;s closing summary</a>
 lists changes since launch, including individually ignored files. It skips whole ignored
-folders. These lists help you review changes. They cannot stop an editor from loading a file.</p>
+folders. These lists help you review changes. They cannot stop an editor from loading a file.
+For example, the <a href="forks.html#what-stops-a-merge">fork review</a> can stop a merge that changes
+Copilot hooks or an Antigravity plugin. In a shared checkout, those files change immediately.</p>
 <p>Git&#39;s own settings do not show in a diff, and Git runs the commands they name: <code>core.fsmonitor</code>,
 <code>core.pager</code>, an alias, a filter or a merge driver in <code>.git/config</code>, and every file in <code>.git/hooks</code>.
 Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box reads these paths and cannot change
@@ -407,7 +409,10 @@ starts with <code>~/</code>, stays writable in a box. So does a relative path th
 <li>An unfinished rebase the box leaves in <code>.git</code> can hold <code>exec</code> steps. <code>git status</code> says that a
 rebase is in progress; <code>git rebase --abort</code> runs none of it, <code>git rebase --continue</code> does.</li>
 </ul>
-<p>co:op&#39;s own Git commands are protected from all of them.</p>
+<p>co:op runs its own host Git commands with separate settings. If you use a split index,
+co:op reads the index and its shared file together. A command that updates the index
+can combine them into one file. Your staged changes and Git&#39;s split index preference
+stay in place.</p>
 <h3 id="what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</h3>
 <p>A box shares the checkout&#39;s <code>.git</code>, so its commits and staged files reach you as it works. It can
 also move a tag, delete a branch, drop a stash or leave a rebase unfinished, and <code>git diff</code> shows
@@ -845,7 +850,8 @@ panel under &#34;Files that run on this computer&#34;, with their own two button
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.</p>
 <p>If you switch branches, change sparse checkout or stage a different version of a reviewed
-file or a program it names, check the updated review before applying it. Unrelated edits,
+file or a program it names, check the updated review before applying it. This includes
+staging an empty file you previously marked with <code>git add -N</code>. Unrelated edits,
 staging and commits on the same branch can continue. If Git is updating the index, let
 that operation finish and reopen the review.</p>
 <p>A task that must change one of these files, such as a hook script, goes the same way: the agent

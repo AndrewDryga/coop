@@ -159,6 +159,8 @@ ignored files out of that list.
 paths it scans. The [loop's closing summary](loop.md#files-that-run-on-your-computer)
 lists changes since launch, including individually ignored files. It skips whole ignored
 folders. These lists help you review changes. They cannot stop an editor from loading a file.
+For example, the [fork review](forks.md#what-stops-a-merge) can stop a merge that changes
+Copilot hooks or an Antigravity plugin. In a shared checkout, those files change immediately.
 
 Git's own settings do not show in a diff, and Git runs the commands they name: `core.fsmonitor`,
 `core.pager`, an alias, a filter or a merge driver in `.git/config`, and every file in `.git/hooks`.
@@ -251,7 +253,10 @@ These cases are not covered, and plain Git on the host can still run what the bo
 - An unfinished rebase the box leaves in `.git` can hold `exec` steps. `git status` says that a
   rebase is in progress; `git rebase --abort` runs none of it, `git rebase --continue` does.
 
-co:op's own Git commands are protected from all of them.
+co:op runs its own host Git commands with separate settings. If you use a split index,
+co:op reads the index and its shared file together. A command that updates the index
+can combine them into one file. Your staged changes and Git's split index preference
+stay in place.
 
 ### What changed in Git while a box ran
 
@@ -552,7 +557,8 @@ from the one about network access. A yes writes exactly the files shown. A no le
 the proposal changes.
 
 If you switch branches, change sparse checkout or stage a different version of a reviewed
-file or a program it names, check the updated review before applying it. Unrelated edits,
+file or a program it names, check the updated review before applying it. This includes
+staging an empty file you previously marked with `git add -N`. Unrelated edits,
 staging and commits on the same branch can continue. If Git is updating the index, let
 that operation finish and reopen the review.
 

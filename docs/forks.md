@@ -742,13 +742,16 @@ fuller list, run `coop secrets find --include-ignored` in the fork.
 | `Cursor hooks`, `Cursor worktree setup` | `.cursor/hooks.json`, `.cursor/worktrees.json` |
 | `dev container setup` | `.devcontainer.json`, `.devcontainer/devcontainer.json`, `.devcontainer/<name>/devcontainer.json` |
 | `OpenCode plugin` | JavaScript and TypeScript files directly under `.opencode/plugins/` or `.opencode/plugin/` |
+| `Copilot hooks` | JSON files directly in the repository's `.github/hooks/`, plus `settings.json` and `settings.local.json` in `.github/copilot/` |
+| `Antigravity` | `hooks.json`, `mcp_config.json` and files in `plugins/<name>/` under `.agent/`, `.agents/`, `_agent/` or `_agents/` |
 | `editor task` | `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/settings.json`, `.zed/tasks.json`, `.zed/settings.json`, `.idea/*.xml` |
 | `agent session`, `agent skill`, `MCP server` | files in `.claude/`, `.codex/`, `.gemini/`, `.grok/` and `.agents/`, `opencode.json`, skills in `.agent/skills/`, `.mcp.json` and `mcp.json` |
 | `image build`, `docker compose` | a `Dockerfile`, a Compose file, and the ones `.agent/project.yaml` names |
 | `co:op settings` | `.agent/project.yaml`, `.agent/loop.yaml` |
 | `CI workflow` | files in `.github/workflows/`, which run on the CI runners when you push |
 
-A file counts in any folder, so `services/api/Makefile` is listed too. A deleted file is not
+Except for the repository's Copilot paths, the same rules apply in subfolders. For example,
+`services/api/Makefile` is listed too. A deleted file is not
 listed. The list does not stop a merge: [What stops a merge](#what-stops-a-merge) says which of
 these files do.
 
