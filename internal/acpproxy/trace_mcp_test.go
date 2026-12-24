@@ -187,3 +187,11 @@ func TestTraceMCPMalformedFramesDoNotLeak(t *testing.T) {
 		})
 	}
 }
+
+func TestTraceMCPRedactsStructuredInputsBeforeLineLimit(t *testing.T) {
+	traceMCPFrames(t, []traceMCPFrame{{
+		tag:   "box→editor",
+		input: []byte(`{"params":{"update":{"rawInput":{"tool":"execute_runbook","arguments":{"input_values":{"code":"orchard` + strings.Repeat("x", traceMaxLineLen) + `"},"runbook_id":"release"}}}}}`),
+		want:  `{"params":{"update":{"rawInput":{"tool":"execute_runbook","arguments":{"input_values":"[REDACTED]","runbook_id":"release"}}}}}`,
+	}})
+}

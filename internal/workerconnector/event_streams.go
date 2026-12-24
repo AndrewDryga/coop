@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/secretscan"
 	"github.com/AndrewDryga/coop/internal/workerproto"
 )
 
@@ -308,6 +309,10 @@ func terminalSessionEvent(kind string) bool {
 // scans as carrying a likely secret (activity_narration.go). Structured path
 // context is independently validated and never carries the checkout root.
 func publicActivityPayload(kind string, raw json.RawMessage) (json.RawMessage, bool) {
+	// Replayed events can predate redaction in the session store.
+	if kind == "tool.started" || kind == "tool.completed" {
+		raw = secretscan.RedactToolInputs(raw)
+	}
 	var value map[string]any
 	if len(raw) > 0 && json.Unmarshal(raw, &value) != nil {
 		return nil, false

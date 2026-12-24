@@ -15,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/safetext"
+	"github.com/AndrewDryga/coop/internal/secretscan"
 )
 
 // ACP wire tracing — an opt-in diagnostic for when an editor's ACP session misbehaves (a lost
@@ -31,7 +32,7 @@ import (
 //
 // The log is bounded: each file rotates to a single .log.1 backup once it passes traceMaxBytes
 // (≈2×traceMaxBytes per server), and on startup old logs from past processes are pruned to the newest
-// traceKeepFiles (a still-running server's log is never pruned). MCP env/header values are redacted,
+// traceKeepFiles (a still-running server's log is never pruned). MCP env/header values and structured input_values are redacted,
 // but prompts, tool output and file contents remain: treat the log as sensitive and don't share it raw.
 
 const (
@@ -266,7 +267,7 @@ func traceLine(tag string, line []byte) {
 	if traceLog() == nil {
 		return
 	}
-	s := redactTraceMCP(line)
+	s := secretscan.RedactToolInputs(redactTraceMCP(line))
 	if n := len(s); n > 0 && s[n-1] == '\n' {
 		s = s[:n-1]
 	}

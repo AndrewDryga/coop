@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-23 — Added acpproxy → secretscan so optional traces use the same structured input redaction as session events and controller replay.
 
 - 2026-12-23 — Added the runfiles leaf for recovery of personal drafts. Both box and networkstate
   call it after checking that their respective launches have no consumers.

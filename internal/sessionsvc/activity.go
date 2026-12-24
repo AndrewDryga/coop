@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AndrewDryga/coop/internal/secretscan"
 	"github.com/AndrewDryga/coop/internal/session"
 )
 
@@ -331,6 +332,12 @@ func (a *sessionActivity) observeTool(id, title, kind, status string, rawInput, 
 	if id == "" {
 		return
 	}
+	// Remove structured runbook inputs before path extraction or truncation.
+	// A preview may no longer be valid JSON and cannot be scrubbed later.
+	rawInput = secretscan.RedactToolInputs(rawInput)
+	rawOutput = secretscan.RedactToolInputs(rawOutput)
+	content = secretscan.RedactToolInputs(content)
+	locations = secretscan.RedactToolInputs(locations)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	tool := a.tools[id]

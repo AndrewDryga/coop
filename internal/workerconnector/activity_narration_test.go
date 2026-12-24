@@ -325,3 +325,23 @@ func TestPresetPeerExportsOnlyItsReportedOutcome(t *testing.T) {
 		t.Fatal("invalid role name reached the controller")
 	}
 }
+
+func TestPublicActivityRedactsRunbookInputsOnReplay(t *testing.T) {
+	for _, kind := range []string{"tool.started", "tool.completed"} {
+		raw := json.RawMessage(`{"input":{"server":"ops","tool":"execute_runbook","arguments":{"input_values":{"code":"orchard"},"runbook_id":"release"}},"output":{"input_values":{"code":"orchard"}}}`)
+		payload, ok := publicActivityPayload(kind, raw)
+		if !ok || strings.Contains(string(payload), "orchard") || !strings.Contains(string(payload), "release") {
+			t.Fatalf("replay %s: %s", kind, payload)
+		}
+		req, _ := json.Marshal([]workerproto.SessionEvent{{Type: kind, Payload: raw}})
+		page, err := publicEventPage(req)
+		if err != nil || strings.Contains(string(page), "orchard") || !strings.Contains(string(page), "execute_runbook") {
+			t.Fatalf("page %s: %s %v", kind, page, err)
+		}
+		old := json.RawMessage(`{"input":{"truncated":true,"preview":"{\"arguments\":{\"input_values\":{\"x\":\"orchard"}}`)
+		payload, ok = publicActivityPayload(kind, old)
+		if !ok || strings.Contains(string(payload), "orchard") || !strings.Contains(string(payload), "withheld") {
+			t.Fatalf("old preview %s: %s", kind, payload)
+		}
+	}
+}

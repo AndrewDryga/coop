@@ -768,3 +768,21 @@ func TestAToolBeyondTheCallTableIsNeverReadAsQuiet(t *testing.T) {
 		t.Fatalf("a turn waiting on a tool past the table was stopped as quiet: %v", err)
 	}
 }
+
+func TestSessionActivityRedactsRunbookValuesBeforeTruncation(t *testing.T) {
+	store, sess := newActivityTestStore(t)
+	activity := newSessionActivity(store, sess, "turn-1", sess.Workspace)
+	activity.observe(json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Start runbook","rawInput":{"server":"ops","tool":"execute_runbook","arguments":{"input_values":{"code":"orchard-` + strings.Repeat("x", sessionActivityInputBytes+10) + `"},"runbook_id":"release"}}}}`))
+	activity.observe(json.RawMessage(`{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"input_values":{"code":"orchard"},"ok":true}}}`))
+	activity.close(context.Background())
+	events := activityEvents(t, store, sess.ID)
+	if len(events) != 2 {
+		t.Fatalf("events: %d", len(events))
+	}
+	for _, event := range events {
+		body := string(event.Payload)
+		if strings.Contains(body, "orchard") || !strings.Contains(body, "execute_runbook") || !strings.Contains(body, "release") || !strings.Contains(body, "[REDACTED]") {
+			t.Fatalf("unsafe or missing operation details: %.240s", body)
+		}
+	}
+}

@@ -41,7 +41,7 @@ const (
 // gate happens to run under.
 var allowedEdges = map[string][]string{
 	"acpctl":                {"acpproxy", "agent", "config", "ladder", "preset", "safefile"},
-	"acpproxy":              {"config", "mcp", "safetext"},
+	"acpproxy":              {"config", "mcp", "safetext", "secretscan"},
 	"agent":                 {"config", "egress", "mcp", "prose", "safefile"},
 	"applevm":               {"fsimage", "runtime"},
 	"applevm/init":          nil,

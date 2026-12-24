@@ -2194,6 +2194,10 @@ that turn&#39;s activity events:</p>
 </tr>
 </tbody>
 </table></div></div>
+<p>Tool events replace each structured <code>input_values</code> field with <code>&#34;[REDACTED]&#34;</code> before
+saving previews. The worker applies the same rule when forwarding older events. It
+withholds a partial preview if a value cannot be safely removed. The tool still receives
+its original arguments. Treat free text as sensitive if a tool repeats an input there.</p>
 <p>When the provider reports it, <code>terminal_exit</code> contains the command&#39;s numeric <code>exit_code</code>, its
 termination <code>signal</code> or both. These fields are separate from the output, so truncating an output
 preview doesn&#39;t remove the exit result.</p>

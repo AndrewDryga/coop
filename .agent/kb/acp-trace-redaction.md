@@ -2,8 +2,8 @@
 name: acp-trace-redaction
 description: redact MCP env/header value spans before trace truncation without changing the forwarded wire
 subsystem: acp
-sources: [internal/acpproxy/trace.go, internal/acpproxy/trace_mcp.go, internal/acpproxy/trace_mcp_test.go, internal/acpproxy/proxy.go]
-updated: 2026-11-29
+sources: [internal/acpproxy/trace.go, internal/acpproxy/trace_mcp.go, internal/acpproxy/trace_mcp_test.go, internal/acpproxy/proxy.go, internal/secretscan/tool_inputs.go]
+updated: 2026-12-23
 ---
 
 `forwardClientControlled` traces editor and replay frames before parsing or MCP projection.
@@ -11,15 +11,17 @@ updated: 2026-11-29
 Every `params.mcpServers[*].env[*].value` and `.headers[*].value` becomes `[REDACTED]`.
 For a top-level JSON-RPC batch, the same paths are visited in every member before any protocol
 refusal; ordinary members and separators remain intact.
-Names and all other JSON bytes remain, including duplicate fields, number spelling and whitespace;
-the forwarded input is never modified. Decoded keys match escaped spellings as well.
+The logging copy also masks structured `input_values` using the session activity filter.
+Other JSON bytes remain, including duplicate fields, number spelling and whitespace.
+The forwarded input is never modified. Decoded keys match escaped spellings as well.
 
-The cheap path skips frames with neither `mcpServers` nor a Unicode escape. Malformed candidate
+The cheap path skips frames without `mcpServers`, `input_values` or a Unicode escape. Malformed candidate
 JSON is logged as a fixed omission marker rather than falling back to raw secrets. This is not a
 general secret scrubber: prompts, tool results, URLs and command arguments still need care when
 sharing traces. Existing trace files are not rewritten by this change.
 
 ## Changelog
+- 2026-12-23 — Shared the structured input filter with session activity. The filter runs before trace truncation.
 - 2026-11-29 — reproduced batch-array leakage; extended the existing span traversal by one root
   array level and pinned mixed members, duplicate ancestors, malformed batches and truncation.
   Token decoding keeps JSON numbers, so a large primitive member cannot cause frame omission.

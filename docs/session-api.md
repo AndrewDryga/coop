@@ -1668,6 +1668,11 @@ that turn's activity events:
 | `provider.alive` | `frames`, `bytes`, `last_kind` |
 | `prompt.sent` | `version`, `state`, `text_sha256`, `text_bytes`, `parts`, `blocks` |
 
+Tool events replace each structured `input_values` field with `"[REDACTED]"` before
+saving previews. The worker applies the same rule when forwarding older events. It
+withholds a partial preview if a value cannot be safely removed. The tool still receives
+its original arguments. Treat free text as sensitive if a tool repeats an input there.
+
 When the provider reports it, `terminal_exit` contains the command's numeric `exit_code`, its
 termination `signal` or both. These fields are separate from the output, so truncating an output
 preview doesn't remove the exit result.

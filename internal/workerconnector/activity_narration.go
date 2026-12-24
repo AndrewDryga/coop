@@ -70,6 +70,15 @@ func (n *narration) evidence(key string, raw any) {
 	if raw == nil {
 		return
 	}
+	// A stored preview from an older worker may contain just the beginning
+	// of a structured input. There is no safe end offset for its value.
+	if object, ok := raw.(map[string]any); ok && object["truncated"] == true {
+		preview, _ := object["preview"].(string)
+		if secretscan.PrivateInputPreview(preview) {
+			n.withheld[key] = "private tool input"
+			return
+		}
+	}
 	encoded, err := narrationJSON(raw)
 	if err != nil {
 		n.withheld[key] = "not valid JSON"
