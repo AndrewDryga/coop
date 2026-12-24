@@ -53,7 +53,7 @@ func startFakeHelper(t *testing.T, handle SessionHandler) *fakeHelper {
 	toR, toW := io.Pipe()
 	h := &fakeHelper{t: t, fromHelper: fromW, toHelper: bufio.NewReaderSize(toR, 8<<20), done: make(chan error, 1), ready: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { h.done <- ServeMux(ctx, fromR, toW, func() { close(h.ready) }, handle) }()
+	go func() { h.done <- ServeWithGate(ctx, fromR, toW, func() { close(h.ready) }, handle, nil) }()
 	t.Cleanup(func() {
 		cancel()
 		fromW.Close()
@@ -196,7 +196,7 @@ func TestMuxScriptMultiplexesRealSocketClients(t *testing.T) {
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { done <- ServeMux(ctx, stdout, stdin, func() { close(ready) }, echoHandler()) }()
+	go func() { done <- ServeWithGate(ctx, stdout, stdin, func() { close(ready) }, echoHandler(), nil) }()
 	select {
 	case <-ready:
 	case err := <-done:

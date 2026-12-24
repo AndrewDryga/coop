@@ -678,7 +678,7 @@ func TestBlockLettersTheOptionsAndRefusesARecommendationThatNamesNone(t *testing
 	if want := "- **A.** Yes, after you free disk space.\n- **B.** No: you try a Python project yourself.\n\n**Recommendation:** A. It is the only real check.\n"; !strings.Contains(string(decision), want) {
 		t.Errorf("decision.md lacks %q:\n%s", want, decision)
 	}
-	got, err := tasks.TaskDecisions(filepath.Join(root, tasks.StateBlocked, "t1"))
+	got, _, err := tasks.SourcedTaskDecisions(root, "t1", filepath.Join(root, tasks.StateBlocked, "t1"))
 	if err != nil || len(got) != 1 || got[0].Recommended != "A" || got[0].Options[0] != "A. Yes, after you free disk space." {
 		t.Errorf("decisions = %+v, %v; want option A recommended", got, err)
 	}

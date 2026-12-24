@@ -314,7 +314,7 @@ type SourcedDecision struct {
 	Session string
 }
 
-// SourcedTaskDecisions is TaskDecisions for the task id of the queue root, whose folder is taskDir,
+// SourcedTaskDecisions reads the questions in taskDir/decision.md in file order,
 // with each answer's source: the host record's, when it holds this answer to this question as the
 // file now asks it, and AnswerFromFile otherwise. unreadable says the host record exists and could
 // not be used, so every answer reads as the file's.

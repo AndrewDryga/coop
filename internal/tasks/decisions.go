@@ -445,22 +445,6 @@ func DecisionAnswered(taskDir string) (bool, error) {
 	return decisionResolved(filepath.Join(taskDir, "decision.md"))
 }
 
-// TaskDecisions reads a task's decision.md through the bounded metadata reader: each question in file
-// order, with the person's answer to it. A task without a decision.md has none. The texts are as the
-// file writes them; a caller that prints them sanitizes them.
-func TaskDecisions(taskDir string) ([]TaskDecision, error) {
-	body, exists, err := readOptionalTaskMetadataPath(filepath.Join(taskDir, "decision.md"))
-	if err != nil || !exists {
-		return nil, err
-	}
-	sections := parseDecisions(string(body))
-	decisions := make([]TaskDecision, len(sections))
-	for i, s := range sections {
-		decisions[i] = s.TaskDecision
-	}
-	return decisions, nil
-}
-
 // DecisionAdded is where AddDecision left a question: its number in decision.md, of how many, and the
 // answers of an answered set it filed in log.md first ("" when it filed none).
 type DecisionAdded struct {

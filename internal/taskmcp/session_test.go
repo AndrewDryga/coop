@@ -162,13 +162,13 @@ func TestInteractiveSessionAnswersEachQuestionOfABlockedTask(t *testing.T) {
 		t.Fatalf("the last answer = %s", text)
 	}
 	dir := filepath.Join(root, tasks.StateTodo, "picked")
-	decisions, err := tasks.TaskDecisions(dir)
+	decisions, _, err := tasks.SourcedTaskDecisions(root, "picked", dir)
 	if err != nil || len(decisions) != 3 {
 		t.Fatalf("decisions in Todo = %+v, %v", decisions, err)
 	}
 	for i, want := range []string{"SQLite", "eu", "small"} {
-		if decisions[i].Answer != want {
-			t.Errorf("question %d answer = %q, want %q", i+1, decisions[i].Answer, want)
+		if decisions[i].Answer != want || decisions[i].Source != tasks.AnswerFromSession {
+			t.Errorf("question %d = %+v, want session answer %q", i+1, decisions[i], want)
 		}
 	}
 	if log, err := os.ReadFile(filepath.Join(dir, "log.md")); err != nil || !strings.Contains(string(log), "SQLite; eu; small") {

@@ -451,7 +451,8 @@ func TestForkLoopDecisionStopOmitsTasksCommandForAQueueOutsideTheProject(t *test
 
 // firstAnswer is the answer to the first question of a task's decision.md, "" when it has none.
 func firstAnswer(taskDir string) (string, error) {
-	decisions, err := tasks.TaskDecisions(taskDir)
+	root := filepath.Dir(filepath.Dir(taskDir))
+	decisions, _, err := tasks.SourcedTaskDecisions(root, filepath.Base(taskDir), taskDir)
 	if err != nil || len(decisions) == 0 {
 		return "", err
 	}

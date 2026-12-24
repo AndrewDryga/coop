@@ -47,16 +47,12 @@ type muxFrame struct {
 	Data  *string `json:"d,omitempty"`
 }
 
-// ServeMux demultiplexes the helper stream — frames arriving on from, frames sent on to — into one
+// ServeWithGate demultiplexes the helper stream — frames arriving on from, frames sent on to — into one
 // session per client connection, each served by handle. ready is called once when the helper
 // reports its socket bound. It returns when from ends (the helper exited), on a protocol
 // violation, or when ctx is done; every open session is closed on the way out.
-func ServeMux(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle SessionHandler) error {
-	return ServeWithGate(ctx, from, to, ready, handle, nil)
-}
-
-// ServeWithGate adds a separate lifetime-only gate socket. A gate-only
-// launch passes no task handler and never exposes an MCP listener.
+// A separate gate socket tracks lifetimes. A gate-only launch takes no task
+// handler and never exposes an MCP listener.
 func ServeWithGate(ctx context.Context, from io.Reader, to io.Writer, ready func(), handle, gate SessionHandler) error {
 	m := &mux{handle: handle, gate: gate, to: to, sessions: map[int]*io.PipeWriter{}, pending: map[int]bool{}, ready: ready}
 	ctx, cancel := context.WithCancel(ctx)

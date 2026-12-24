@@ -459,7 +459,7 @@ func TestSessionUnblockPreservesASavedAnswerAndFinishesClaimCleanup(t *testing.T
 	if _, err := UnblockSessionTask(root, task, me, 0, "Replace it."); err == nil {
 		t.Fatal("overwrote a different answer before the host could move the task")
 	}
-	if got, err := TaskDecisions(task.Dir); err != nil || len(got) != 1 || got[0].Answer != answer {
+	if got, _, err := SourcedTaskDecisions(root, task.ID, task.Dir); err != nil || len(got) != 1 || got[0].Answer != answer || got[0].Source != AnswerFromFile {
 		t.Fatalf("saved answer = %+v, %v", got, err)
 	}
 	claim, err := humanClaimRecord(root, task, me)
