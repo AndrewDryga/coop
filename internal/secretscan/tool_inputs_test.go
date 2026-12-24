@@ -90,3 +90,31 @@ func TestRedactQuotedToolInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestToolInputTextFragments(t *testing.T) {
+	prose := strings.Repeat("[info] ", 300) + `"input_values" is required`
+	if RedactToolText(prose) != prose {
+		t.Fatal("ordinary log lines were hidden")
+	}
+	for _, tc := range []struct{ text, want string }{
+		{`[info] plan {"id":"release","input_values":{"code":"orchard"}} done`,
+			`[info] plan {"id":"release","input_values":"[REDACTED]"} done`},
+		{"plan\n" + `{"input\u005fvalues":3} / [{"input_values":"orchard"}]`,
+			"plan\n" + `{"input\u005fvalues":"[REDACTED]"} / [{"input_values":"[REDACTED]"}]`},
+		{`note {"result":"{\"input_values\":42}"} end`, `note {"result":"{\"input_values\":\"[REDACTED]\"}"} end`},
+		{`tool returned {"input_values":{"code":"orchard`, "[REDACTED]"},
+		{`[warn] usage: input_values is required; try {input_values}`, `[warn] usage: input_values is required; try {input_values}`},
+		{`[input_values] {"id":1} end`, `[input_values] {"id":1} end`},
+	} {
+		raw, _ := json.Marshal(tc.text)
+		before := bytes.Clone(raw)
+		got := RedactToolInputs(raw)
+		var text string
+		if err := json.Unmarshal(got, &text); err != nil || text != tc.want || !bytes.Equal(raw, before) || !bytes.Equal(got, RedactToolInputs(got)) {
+			t.Fatalf("masked %q = %q, want %q (%v)", tc.text, got, tc.want, err)
+		}
+	}
+	if !PrivateInputPreview(`{"text":"[info] tool returned {\"input_values\":{\"code\":\"orchard`) {
+		t.Fatal("clipped log prefix retained private inputs")
+	}
+}

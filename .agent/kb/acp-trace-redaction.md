@@ -13,7 +13,9 @@ For a top-level JSON-RPC batch, the same paths are visited in every member befor
 refusal; ordinary members and separators remain intact.
 The logging copy also masks structured `input_values` using the session activity filter.
 A tool result may carry JSON in a string, for example a text block or a serialized argument.
-Inspect only object and array strings. Bound decoded candidates across each call to four
+Parse JSON fragments even when a timestamp, log label or trailing prose surrounds them.
+Skip log labels and bound speculative fragment parses to 256 per string. Cover tool
+titles before saving and when replaying legacy permission events. Bound decoded candidates to four
 layers and 8 MiB. Beyond that, omit the candidate string. Only changed strings are
 re-encoded. Duplicate fields, number spelling and surrounding whitespace survive.
 The forwarded input is never modified. Decoded keys match escaped spellings as well.
@@ -24,6 +26,7 @@ general secret scrubber: prompts, tool results, URLs and command arguments still
 sharing traces. Existing trace files are not rewritten by this change.
 
 ## Changelog
+- 2026-12-24 — Preserve public text around inline JSON and scrub title copies on replay.
 - 2026-12-24 — Cover quoted structured inputs in MCP text results and clipped arguments.
 - 2026-12-23 — Shared the structured input filter with session activity. The filter runs before trace truncation.
 - 2026-11-29 — reproduced batch-array leakage; extended the existing span traversal by one root

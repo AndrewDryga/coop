@@ -334,6 +334,7 @@ func (a *sessionActivity) observeTool(id, title, kind, status string, rawInput, 
 	}
 	// Remove structured runbook inputs before path extraction or truncation.
 	// A preview may no longer be valid JSON and cannot be scrubbed later.
+	title = secretscan.RedactToolText(title)
 	rawInput = secretscan.RedactToolInputs(rawInput)
 	rawOutput = secretscan.RedactToolInputs(rawOutput)
 	content = secretscan.RedactToolInputs(content)

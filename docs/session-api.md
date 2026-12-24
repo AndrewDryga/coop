@@ -1669,9 +1669,10 @@ that turn's activity events:
 | `prompt.sent` | `version`, `state`, `text_sha256`, `text_bytes`, `parts`, `blocks` |
 
 Tool events replace each structured `input_values` field with `"[REDACTED]"` before
-saving previews. This includes JSON objects and arrays inside text results or arguments.
+saving previews. This includes JSON objects and arrays in tool titles, arguments and
+text results, even when a log label or other text surrounds the JSON.
 For deeply nested or oversized JSON strings, the event may omit the whole string.
-The worker applies the same rule when forwarding older events. It
+The worker applies the same rule when forwarding older tool and permission events. It
 withholds a partial preview if a value cannot be safely removed. The tool still receives
 its original arguments. Treat free text as sensitive if a tool repeats an input there.
 

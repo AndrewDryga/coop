@@ -338,7 +338,7 @@ func TestPublicActivityRedactsRunbookInputsOnReplay(t *testing.T) {
 		if err != nil || strings.Contains(string(page), "orchard") || !strings.Contains(string(page), "execute_runbook") {
 			t.Fatalf("page %s: %s %v", kind, page, err)
 		}
-		for _, preview := range []string{`{"arguments":"{\"input\\u005fvalues\":{\"code\":\"orchard`, `{"arguments":"{\"input_values\":\"orchard\u00`} {
+		for _, preview := range []string{`{"text":"[info] tool returned {\"input_values\":{\"x\":\"orchard`, `{"arguments":"{\"input\\u005fvalues\":{\"code\":\"orchard`, `{"arguments":"{\"input_values\":\"orchard\u00`} {
 			clipped, _ := json.Marshal(map[string]any{"tool_call_id": "deploy", "input": map[string]any{"truncated": true, "preview": preview}})
 			got, ok := publicActivityPayload(kind, clipped)
 			if !ok || strings.Contains(string(got), "orchard") || !strings.Contains(string(got), "withheld") || !strings.Contains(string(got), "deploy") {
@@ -349,6 +349,17 @@ func TestPublicActivityRedactsRunbookInputsOnReplay(t *testing.T) {
 		payload, ok = publicActivityPayload(kind, old)
 		if !ok || strings.Contains(string(payload), "orchard") || !strings.Contains(string(payload), "withheld") {
 			t.Fatalf("old preview %s: %s", kind, payload)
+		}
+	}
+}
+
+func TestPublicActivityRedactsPermissionTitlesOnReplay(t *testing.T) {
+	for _, title := range []string{`Plan {"input_values":{"code":"orchard"}}`, `Plan {"input_values":{"code":"orchard`} {
+		raw, _ := json.Marshal(map[string]string{"tool_call_id": "deploy", "outcome": "denied", "title": title})
+		payload, ok := publicActivityPayload("permission.decided", raw)
+		var got map[string]any
+		if !ok || json.Unmarshal(payload, &got) != nil || got["outcome"] != "denied" || got["tool_call_id"] != "deploy" || strings.Contains(string(payload), "orchard") {
+			t.Fatalf("permission replay: %s", payload)
 		}
 	}
 }

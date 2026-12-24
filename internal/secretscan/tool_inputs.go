@@ -111,9 +111,13 @@ func (budget *inputBudget) walk(raw []byte, depth int, visit func(int, int, []by
 
 // MCP text blocks and arguments can hold another JSON document. Bound all
 // nested copies together and omit only the string that exceeds the limit.
+func possibleToolText(text string) bool {
+	return strings.ContainsAny(text, "{[") && strings.Contains(text, `"`) &&
+		(strings.Contains(text, "input_values") || strings.Contains(text, `\u`))
+}
+
 func (budget *inputBudget) quoted(text string, depth int, visit func(int, int, []byte), start, end int) bool {
-	body := strings.TrimLeft(text, " \n\r\t")
-	if len(body) == 0 || body[0] != '{' && body[0] != '[' || !strings.Contains(body, "input_values") && !strings.Contains(body, `\u`) {
+	if !possibleToolText(text) {
 		return true
 	}
 	if depth >= maxQuotedDepth || len(text) > int(*budget) {
@@ -125,18 +129,15 @@ func (budget *inputBudget) quoted(text string, depth int, visit func(int, int, [
 	}
 	*budget -= inputBudget(len(text))
 	raw := []byte(text)
+	clean, ok := budget.fragments(raw, depth+1, visit == nil)
 	if visit == nil {
-		return budget.walk(raw, depth+1, nil)
+		return ok
 	}
-	// A producer may already have clipped the inner JSON. Hide that
-	// string if its prefix includes a private field. Keep plain text.
-	if !json.Valid(raw) {
-		if !budget.walk(raw, depth+1, nil) {
-			visit(start, end, []byte(redactedInput))
-		}
+	if !ok {
+		visit(start, end, []byte(redactedInput))
 		return true
 	}
-	if clean := budget.redact(raw, depth+1); !bytes.Equal(clean, raw) {
+	if !bytes.Equal(clean, raw) {
 		// A short input (for example 1) grows when masked. Account for
 		// the larger copy now so replay cannot lose unrelated fields.
 		growth := inputBudget(max(0, len(clean)-len(raw)))
@@ -149,6 +150,81 @@ func (budget *inputBudget) quoted(text string, depth int, visit func(int, int, [
 		visit(start, end, quoted)
 	}
 	return true
+}
+
+// A terminal line can contain a timestamp, prose and several JSON results.
+// Parse complete documents separately. If a private value is clipped there is
+// no reliable end position, so omit the enclosing string. Bound speculative
+// parses of brackets in prose as well as the total decoded bytes.
+func (budget *inputBudget) fragments(raw []byte, depth int, preview bool) ([]byte, bool) {
+	var out bytes.Buffer
+	copied, pos := 0, 0
+	for attempts := 0; ; {
+		at := bytes.IndexAny(raw[pos:], "{[")
+		if at < 0 {
+			break
+		}
+		pos += at
+		doc := raw[pos:]
+		// A log level such as [info] is not the start of JSON.
+		next := bytes.TrimLeft(doc[1:], " \t\r\n")
+		if len(next) == 0 || (doc[0] == '{' && next[0] != '"') ||
+			(doc[0] == '[' && !strings.ContainsRune(`"[{0123456789-tfn`, rune(next[0]))) {
+			pos++
+			continue
+		}
+		if attempts >= 256 {
+			return nil, false
+		}
+		attempts++
+		dec := json.NewDecoder(bytes.NewReader(doc))
+		var piece json.RawMessage
+		if err := dec.Decode(&piece); err != nil {
+			n := len(doc)
+			if syntax, ok := err.(*json.SyntaxError); ok {
+				n = int(syntax.Offset)
+			}
+			if n > int(*budget) {
+				return nil, false
+			}
+			*budget -= inputBudget(n)
+			if !budget.walk(doc[:n], depth, nil) {
+				return nil, false
+			}
+			pos++
+			continue
+		}
+		if preview {
+			if !budget.walk(piece, depth, nil) {
+				return nil, false
+			}
+		} else if clean := budget.redact(piece, depth); !bytes.Equal(piece, clean) {
+			out.Write(raw[copied:pos])
+			out.Write(clean)
+			copied = pos + len(piece)
+		}
+		pos += len(piece)
+	}
+	if copied == 0 {
+		return raw, true
+	}
+	out.Write(raw[copied:])
+	return out.Bytes(), true
+}
+
+// RedactToolText applies the same rule to a diagnostic field that was
+// already decoded, such as a tool title. Keep its original spelling.
+func RedactToolText(text string) string {
+	if !possibleToolText(text) {
+		return text
+	}
+	if len(text) <= maxQuotedBytes {
+		budget := inputBudget(maxQuotedBytes - len(text))
+		if clean, ok := budget.fragments([]byte(text), 1, false); ok {
+			return string(clean)
+		}
+	}
+	return "[REDACTED]"
 }
 
 // Token cannot return the unfinished string. Complete its available

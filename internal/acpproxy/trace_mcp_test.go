@@ -204,3 +204,12 @@ func TestTraceMCPRedactsQuotedToolResult(t *testing.T) {
 		want:            `{"params":{"update":{"content":[{"type":"text","text":"{\"input_values\":\"[REDACTED]\",\"id\":\"deploy\"}"}]}}}`,
 	}})
 }
+
+func TestTraceMCPRedactsInlineToolResult(t *testing.T) {
+	traceMCPFrames(t, []traceMCPFrame{{
+		tag:             "box→editor",
+		input:           []byte(`{"params":{"update":{"title":"Plan {\"input_values\":{\"code\":\"orchard\"},\"id\":\"deploy\"} finished"}}}`),
+		sensitiveValues: []string{"orchard"},
+		want:            `{"params":{"update":{"title":"Plan {\"input_values\":\"[REDACTED]\",\"id\":\"deploy\"} finished"}}}`,
+	}})
+}
