@@ -96,7 +96,7 @@ type visibleEntry struct {
 // link to a file this very walk hid, which the next launch's decider would hide too. It then
 // refuses a hidden link that leads to a path that is not hidden, as eBPF protection does
 // (refuseExposedLinks): the host saves through the link into a file the box reads.
-func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
+func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount, []string) (rememberedHidden, error), taskViews ...string) ([]Mount, error) {
 	onMountWalk()
 	root, err := os.Lstat(repo)
 	if err != nil {
@@ -106,7 +106,8 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		return nil, invalidMountRoot(repo)
 	}
 	profile := ignoredProfile(repo)
-	ignored, ignoreErr := ignoredHidden(repo, nil, profile, sharedIgnoredFiles(repo), taskViews...)
+	shared := sharedIgnoredFiles(repo)
+	ignored, ignoreErr := ignoredHidden(repo, nil, profile, shared, taskViews...)
 	if ignoreErr != nil {
 		return nil, ignoreErr
 	}
@@ -186,7 +187,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		return nil, err
 	}
 	if remember != nil {
-		record, err := remember(mounts)
+		record, err := remember(mounts, shared)
 		if err != nil {
 			return nil, err
 		}
@@ -305,7 +306,12 @@ func withHiddenAliases(mounts []Mount, aliases []visibleEntry, cover func(visibl
 // It walks the repository once and remembers what it hid (RememberHiddenFiles) before spelling
 // expansion can refuse the launch, so a refused attempt still keeps identities already hidden.
 func launchMounts(cfg *config.Config, repo, workdir string, taskViews ...string) ([]Mount, []string, error) {
-	mounts, err := walkMounts(repo, workdir, true, func(hidden []Mount) (rememberedHidden, error) {
+	return launchMountsWithShares(cfg, repo, workdir, nil, taskViews...)
+}
+
+func launchMountsWithShares(cfg *config.Config, repo, workdir string, shares *sessionShares, taskViews ...string) ([]Mount, []string, error) {
+	mounts, err := walkMounts(repo, workdir, true, func(hidden []Mount, shared []string) (rememberedHidden, error) {
+		shares.record(repo, shared)
 		if err := RememberHiddenFiles(repo, workdir, hidden); err != nil {
 			return nil, err
 		}

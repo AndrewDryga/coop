@@ -127,6 +127,7 @@ type filesystemObject struct {
 type filesystemSnapshot struct {
 	gateCheckout *GateCheckout
 	taskViews    []string
+	shared       []string
 	root         string
 	policy       fsfilter.Policy
 	objects      map[string]filesystemObject
@@ -210,6 +211,7 @@ func captureRootSnapshot(root string, profile fsfilter.Profile, grants []string,
 		return nil, err
 	}
 	s.policy.Ignored = inventory.ignored.steps
+	s.shared = inventory.shared
 	for _, rel := range inventory.paths {
 		// Folder governs a path only. Retaining it by inode would carry
 		// the old name's constraint to a different directory on a rescan.
@@ -284,7 +286,8 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
-	ignored, err := ignoredHidden(root, inventory, profile, sharedIgnoredFiles(root), taskViews...)
+	inventory.shared = sharedIgnoredFiles(root)
+	ignored, err := ignoredHidden(root, inventory, profile, inventory.shared, taskViews...)
 	if err != nil {
 		return nil, err
 	}

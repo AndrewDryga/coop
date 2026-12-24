@@ -480,6 +480,12 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 		Homes: a.cfg.Homes, Network: a.cfg.Network, Cache: a.cfg.Cache,
 	}
 	spec.HandshakeOnly = os.Getenv(acpHandshakeEnv) == "1"
+	if innerProcess && spec.ActivityRole == forkspace.ExecutionRoleWarm && !spec.HandshakeOnly {
+		spec.ExpectedShares = os.Getenv(acpSharingEnv)
+		if spec.ExpectedShares == "" {
+			return 1, errors.New("missing file approval identity for the parked editor box")
+		}
+	}
 	spec.OnServiceLaunchWait, spec.OnOwnBoxesHoldLaunch = acpLaunchWaitReporter()
 	controllerJob, err := box.ControllerJobFromEnvironment()
 	if err != nil {
@@ -896,11 +902,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		child, kind := a.acpRefresh.take(spawn), "replacement"
 		// A parked box was started for a state of the project's box that may have passed.
 		fits := func(child *acpproxy.Child) *acpproxy.Child {
-			if child != nil && child.HoldPrompts != a.acpBoxWait.blockedNow() {
-				child.Stop()
-				return nil
-			}
-			return child
+			return checkedParkedChild(child, a.acpBoxWait.blockedNow())
 		}
 		child = fits(child)
 		if child == nil && pool.HasCandidate(t.Provider) &&
@@ -1189,6 +1191,19 @@ func (a *app) currentACPCapture() *box.CapturedEgress {
 	return a.acpCapture
 }
 
+// Both a network replacement and a warm spare have left their pools here.
+// A holding child runs no turns and needs no file grants.
+func checkedParkedChild(child *acpproxy.Child, holding bool) *acpproxy.Child {
+	if child == nil {
+		return nil
+	}
+	if child.HoldPrompts != holding || !holding && (child.SharesCurrent == nil || !child.SharesCurrent()) {
+		child.Stop()
+		return nil
+	}
+	return child
+}
+
 // acpPolicy is the network policy fingerprint a child started under capture proves: "" when the
 // session is open or offline. A warm box is lent only under the policy a cold start would prove now.
 func acpPolicy(capture *box.CapturedEgress) string {
@@ -1383,7 +1398,7 @@ func cleanACPChildEnv(env []string) []string {
 		switch key {
 		// The network capture is minted per child by this supervisor. An inherited
 		// one names a snapshot this session never admitted, so it never rides in.
-		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
+		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpSharingEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
 			box.SessionNetworkCaptureEnv, acpSweptEnv, desktopRecoveryFD, desktopSlotEnv:
 			continue
 		}
@@ -1576,6 +1591,16 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	// project asks for serves no other kind of child, whatever the wait last heard.
 	admitted := a.currentACPCapture()
 	holdPrompts := a.acpBoxWait.blockedNow() || admitted.HoldsOnly()
+	// A switch may take the spare while it is still starting. The inner
+	// process must prove this same view against its mounts before launch.
+	var sharing string
+	if activityRole == forkspace.ExecutionRoleWarm && !holdPrompts {
+		sharing = a.acpSharing()
+		if sharing == "" {
+			return nil, errors.New("cannot confirm file approvals for a parked editor box")
+		}
+		env = append(env, acpSharingEnv+"="+sharing)
+	}
 	if holdPrompts {
 		env = append(env, acpHandshakeEnv+"=1")
 		if a.acpHoldAdmission != nil && !admitted.HoldsOnly() {
@@ -1746,12 +1771,25 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 			return "", nil
 		}
 	}
+	if sharing != "" {
+		child.SharesCurrent = func() bool { return a.acpSharing() == sharing }
+	}
 	if mcpPath != "" {
 		child.MCPServers = sync.OnceValues(func() (mcp.SessionServers, error) {
 			return box.ReadSessionMCPHandoff(mcpPath, mcpRunID)
 		})
 	}
 	return child, nil
+}
+
+const acpSharingEnv = "COOP_ACP_EXPECTED_SHARING"
+
+func (a *app) acpSharing() string {
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return ""
+	}
+	return box.SessionSharing(repo, a.cfg.Cache)
 }
 
 // acpTaskChannelEnv names the task-channel volume the supervisor chose for a child.

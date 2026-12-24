@@ -2336,3 +2336,28 @@ func TestBoxWaitTellsTheThreadWhyTheBoxCouldNotStart(t *testing.T) {
 		t.Fatalf("a stopped child reported %q", got)
 	}
 }
+
+func TestCheckedParkedChild(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		holds, waiting bool
+		check          func() bool
+		reuse          bool
+	}{
+		{"same approvals", false, false, func() bool { return true }, true},
+		{"revoked", false, false, func() bool { return false }, false},
+		{"no proof", false, false, nil, false},
+		{"holding", true, true, nil, true},
+		{"released", true, false, nil, false},
+		{"now waiting", false, true, nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stops := 0
+			c := &acpproxy.Child{HoldPrompts: test.holds, SharesCurrent: test.check, Stop: func() { stops++ }}
+			got := checkedParkedChild(c, test.waiting)
+			if test.reuse && (got != c || stops != 0) || !test.reuse && (got != nil || stops != 1) {
+				t.Fatalf("returned %p, stopped %d times", got, stops)
+			}
+		})
+	}
+}

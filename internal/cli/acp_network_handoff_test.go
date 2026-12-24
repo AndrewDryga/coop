@@ -101,6 +101,7 @@ func TestACPChildrenRequestTheirOwnMCPHandoff(t *testing.T) {
 	} {
 		t.Run(shape.name, func(t *testing.T) {
 			t.Setenv("COOP_ACP_MCP_ID", "foreign-run")
+			t.Setenv(acpSharingEnv, "foreign-grant")
 			t.Setenv("COOP_SESSION_MCP_HANDOFF", "/foreign-handoff")
 			root := t.TempDir()
 			t.Setenv("TMPDIR", root) // an earlier box may retain a broad bind of this directory
@@ -108,7 +109,7 @@ func TestACPChildrenRequestTheirOwnMCPHandoff(t *testing.T) {
 			body := "#!/bin/sh\numask 077\n" +
 				"if [ -n \"${COOP_SESSION_MCP_HANDOFF-}\" ]; then\n" +
 				"  printf '{\"run_id\":\"%s\",\"mcpServers\":[{\"name\":\"shared\",\"command\":\"node\"}]}\\n' \"${COOP_ACP_MCP_ID-}\" > \"$COOP_SESSION_MCP_HANDOFF\"\nfi\n" +
-				"printf '%s\\n%s\\n' \"${COOP_ACP_MCP_ID-}\" \"${COOP_SESSION_MCP_HANDOFF-}\" > " + strconv.Quote(recorded) + "\n"
+				"printf '%s\\n%s\\n%s\\n' \"${COOP_ACP_MCP_ID-}\" \"${COOP_SESSION_MCP_HANDOFF-}\" \"${COOP_ACP_EXPECTED_SHARING-}\" > " + strconv.Quote(recorded) + "\n"
 			if err := os.WriteFile(shim, []byte(body), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -128,8 +129,15 @@ func TestACPChildrenRequestTheirOwnMCPHandoff(t *testing.T) {
 			wait.For(t, "the actual child MCP handoff", func() bool {
 				data, err := os.ReadFile(recorded)
 				values = strings.Split(string(data), "\n")
-				return err == nil && len(values) == 3
+				return err == nil && len(values) == 4
 			})
+			if shape.role == forkspace.ExecutionRoleWarm {
+				if values[2] == "" || values[2] != a.acpSharing() || child.SharesCurrent == nil || !child.SharesCurrent() {
+					t.Fatal("pending warm child lost its sharing snapshot")
+				}
+			} else if values[2] != "" || child.SharesCurrent != nil {
+				t.Fatal("unexpected warm sharing snapshot")
+			}
 			if shape.role == forkspace.ExecutionRoleProbe {
 				if values[0] != "" || values[1] != "" || child.MCPServers != nil {
 					t.Fatalf("catalog inherited editor MCP authority: %q", values)

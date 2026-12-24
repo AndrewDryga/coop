@@ -21,6 +21,7 @@ type filesystemInventory struct {
 	hostRules    *claudeRules
 	gateCheckout *GateCheckout
 	ignored      ignoreMachine
+	shared       []string
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {

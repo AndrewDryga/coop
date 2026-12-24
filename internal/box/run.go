@@ -290,6 +290,8 @@ type RunSpec struct {
 	// MCPHandoffID binds an editor's tool handoff to one child generation without changing
 	// RunID's runtime and service ownership. Remote sessions use their existing RunID instead.
 	MCPHandoffID string
+	// ExpectedShares binds a parked editor child to its supervisor's file approvals.
+	ExpectedShares string `json:"-"`
 	// networkSmoke is the host preflight permit. Unexported on purpose: only the
 	// in-package setup workflow can drive a smoke through this same engine, so
 	// what it proves is exactly what a workload later gets.
@@ -1038,6 +1040,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	mcpPresent := len(mcpSnapshot) > 0
 	spec.mcpSnapshot = mcpSnapshot
 	// Before secret protection reads the checkout, which then holds any private folder Coop made.
+	var shares *sessionShares
+	if spec.ExpectedShares != "" {
+		shares = newSessionShares(spec.Repo)
+	}
 	privateMounts, err := privateFolderMounts(spec, p.Box.Private, workdir)
 	if err != nil {
 		return -1, err
@@ -1540,6 +1546,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote
 	if spec.filesystem != nil {
 		for _, snapshot := range spec.filesystem.snapshots {
+			shares.record(snapshot.root, snapshot.shared)
 			secretCount += snapshot.secretCount()
 		}
 		if filtered == nil {
@@ -1557,13 +1564,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mounts = spec.filesystem.withHiddenFileCovers(slices.DeleteFunc(mounts, func(m Mount) bool { return m.Kind != Bind }))
 	} else if appleGuard != nil {
 		for _, s := range appleGuard.snapshots {
+			shares.record(s.root, s.shared)
 			secretCount += s.secretCount()
 		}
 		hiddenPaths = appleGuard.hiddenPaths(spec.Repo)
 		mounts = appleGuard.withHiddenFileCovers(mounts)
 	} else if !spec.Login && !spec.GradeSnapshot && !spec.FormatCorrection {
 		// launchMounts remembers what it hid before spelling expansion can refuse the launch.
-		mounts, caseExposed, err = launchMounts(cfg, spec.Repo, workdir, assignedTaskViews(spec)...)
+		mounts, caseExposed, err = launchMountsWithShares(cfg, spec.Repo, workdir, shares, assignedTaskViews(spec)...)
 		if err != nil {
 			return -1, filesystemReport.fallbackError(err)
 		}
@@ -1722,6 +1730,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	for _, m := range privateMounts {
 		spec.privateVolumes = append(spec.privateVolumes, m.Source)
+	}
+	if err := shares.checkMounts(spec.ExpectedShares, privateMounts, workdir); err != nil {
+		return -1, err
 	}
 	mounts = withPrivateFolders(mounts, privateMounts)
 	if mountProtected && spec.DesktopBrief {

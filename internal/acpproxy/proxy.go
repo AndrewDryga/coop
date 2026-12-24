@@ -74,6 +74,8 @@ type Child struct {
 	MissingTranscript func(nativeID, detail string) bool
 	// Launched reports whether this child's box has started, for watchFirstAnswer. Nil if it cannot tell.
 	Launched func() bool
+	// SharesCurrent checks the parked box's file approvals before any replay.
+	SharesCurrent func() bool
 	// WaitsForLock reports that this child says it waits for the project's service launch lock. Nil if
 	// it cannot say.
 	WaitsForLock func() bool
