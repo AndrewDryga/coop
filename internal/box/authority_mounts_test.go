@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -891,5 +892,169 @@ func TestAuthorityPathMissingTailDoesNotHideDanglingAlias(t *testing.T) {
 		if _, err := resolveAuthorityPath(source); err == nil {
 			t.Fatal("dangling alias reconstructed as an unrelated missing tail")
 		}
+	}
+}
+
+func TestMutableMountSourceRelations(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "mutable")
+	outside := filepath.Join(root, "other")
+	for _, dir := range []string{inside, outside} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(outside, "source")
+	writeRepoFile(t, file, "payload")
+	alias := filepath.Join(root, "alias")
+	if err := os.Link(file, alias); err != nil {
+		t.Fatal(err)
+	}
+	link := func(at, to string) string {
+		t.Helper()
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	via := link(filepath.Join(root, "via"), inside)
+	through := link(filepath.Join(inside, "through"), outside)
+	dangling := link(filepath.Join(root, "dangling"), filepath.Join(inside, "absent"))
+	for _, tc := range []struct {
+		writable, source string
+		refuse           bool
+	}{
+		{inside, file, false},
+		{inside, via, false},
+		{file, alias, false},
+		{inside, filepath.Join(via, "future"), true},
+		{via, filepath.Join(inside, "new", "file"), true},
+		{inside, through, true},
+		{inside, dangling, true},
+		{inside, filepath.Join(dangling, "child"), true},
+	} {
+		binds := []authorityBind{{source: tc.source}, {source: tc.writable, writable: true}}
+		if err := checkMutableMountSources(binds); (err != nil) != tc.refuse {
+			t.Errorf("root %s, source %s: %v, want refusal %t", tc.writable, tc.source, err, tc.refuse)
+		}
+	}
+}
+
+func BenchmarkMutableMountSourceRelations(b *testing.B) {
+	root := b.TempDir()
+	var sources []authorityBind
+	for i := range 24 {
+		name := filepath.Join(root, "long", "path", "to", "a", "generated", "provider", "mount", strconv.Itoa(i))
+		if err := os.MkdirAll(name, 0700); err != nil {
+			b.Fatal(err)
+		}
+		sources = append(sources, authorityBind{source: name, writable: i%2 == 0})
+	}
+	for b.Loop() {
+		if err := checkMutableMountSources(sources); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestMountStatsDetectReplacements(t *testing.T) {
+	for _, change := range []string{"missing", "created", "removed", "replaced", "edited"} {
+		t.Run(change, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "source")
+			if change != "missing" && change != "created" {
+				writeRepoFile(t, file, "before")
+			}
+			seen := observeMounts()
+			for range 2 {
+				_, err := seen.stat(file)
+				if change == "missing" || change == "created" {
+					if !os.IsNotExist(err) {
+						t.Fatal("missing path was not preserved")
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if change == "replaced" || change == "removed" {
+				if err := os.Rename(file, file+".old"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if change != "missing" && change != "removed" {
+				if err := os.WriteFile(file, []byte("after"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := change == "edited" || change == "missing"
+			if err := seen.recheck(); (err == nil) != want {
+				t.Fatalf("recheck = %v, want success %t", err, want)
+			}
+		})
+	}
+}
+
+func TestMountObservationsRecheckResolution(t *testing.T) {
+	for _, change := range []string{"changed target", "dangling", "no change"} {
+		t.Run(change, func(t *testing.T) {
+			root := t.TempDir()
+			first, next := filepath.Join(root, "first"), filepath.Join(root, "next")
+			writeRepoFile(t, first, "approved")
+			// The new name even has the same identity as the first.
+			if err := os.Link(first, next); err != nil {
+				t.Fatal(err)
+			}
+			source := filepath.Join(root, "source")
+			if change == "changed target" {
+				if err := os.Symlink(first, source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seen := observeMounts()
+			for range 2 {
+				if _, err := seen.resolve(source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch change {
+			case "changed target":
+				if err := os.Remove(source); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(next, source); err != nil {
+					t.Fatal(err)
+				}
+			case "dangling":
+				if err := os.Symlink(filepath.Join(root, "absent"), source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := seen.recheck(); (err == nil) != (change == "no change") {
+				t.Fatalf("recheck = %v", err)
+			}
+		})
+	}
+}
+
+func TestAuthorityMountGuardRechecksBindAfterVolumeLookup(t *testing.T) {
+	spec, state := anchoredProjectFixture(t)
+	source := filepath.Join(t.TempDir(), "source")
+	if err := os.Symlink(t.TempDir(), source); err != nil {
+		t.Fatal(err)
+	}
+	options := []string{"-v", source + ":/files:ro", "-v", "shared:/data:ro"}
+	checked := false
+	reader := func(context.Context, []string) (runtime.VolumeExposure, error) {
+		if err := os.Remove(source); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(state, source); err != nil {
+			t.Fatal(err)
+		}
+		checked = true
+		return runtime.VolumeExposure{Sources: []string{t.TempDir()}}, nil
+	}
+	err := validateAuthorityMounts(t.Context(), spec, options, state, reader, authorityMountAllowlist{})
+	if !checked || err == nil {
+		t.Fatalf("changed read-only source admitted after volume lookup=%t: %v", checked, err)
 	}
 }

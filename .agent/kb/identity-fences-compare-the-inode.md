@@ -2,8 +2,8 @@
 name: identity-fences-compare-the-inode
 description: inode and timestamp reuse is real; durable fork and network roots use private hardlink anchors, while tasks and destructive plans combine logical identity, semantic checks and live pins
 subsystem: security
-sources: [internal/fsidentity/anchor.go, internal/fsidentity/link_unix.go, internal/forkspace/generation.go, internal/networkstate/project_anchor.go, internal/networkstate/authority.go, internal/box/serviceanchor.go, internal/box/authority_mounts.go, internal/tasks/identity.go, internal/tasks/completion.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/device_fence_test.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go]
-updated: 2026-12-20
+sources: [internal/fsidentity/ancestor.go, internal/fsidentity/anchor.go, internal/fsidentity/link_unix.go, internal/forkspace/generation.go, internal/networkstate/project_anchor.go, internal/networkstate/authority.go, internal/box/serviceanchor.go, internal/box/authority_mounts.go, internal/tasks/identity.go, internal/tasks/completion.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/device_fence_test.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go]
+updated: 2026-12-24
 ---
 
 co:op often needs to answer “is this still the object I authorized?” Linux overlayfs disproved the
@@ -46,6 +46,15 @@ they exist. Filtered launches repeat the mount proof under their launch lock imm
 creating the agent. The generated run files and run-private task volume are the only explicit
 allowlist.
 
+A launch can have dozens of overlapping mount checks. Check binds against private
+roots in one pass. Inspect daemon volumes independently. Compare writable
+sources after those inspections with a fresh set of observations, then
+recheck the original bind decisions. Keep raw parents separate from resolved names.
+Resolve each source again and check every observed identity and missing path
+before accepting the plan. An ordinary in-place edit keeps its identity.
+Never carry observations across launches or share them between an allowlist
+and the source it checks.
+
 Marker and private anchor must be on one filesystem with hardlink support. Failure is actionable
 and has no timestamp fallback. The markers are exact Git exclusions, but a manual `git clean -x`
 can still remove them: network access then needs a fresh `coop approve`; a damaged fork remains
@@ -80,6 +89,8 @@ from a malicious process already running as the host user: that actor can alter 
 records directly. The relevant attacker is repository/model code confined to the box.
 
 ## Changelog
+
+- 2026-12-24 — Bound duplicate path lookups during the final writable source comparison.
 - 2026-12-20 — records paragraph: generation records, reservations and network approvals are
   refused by version in plain words, with no older build named. Verified against
   internal/forkspace/generation.go, internal/forkspace/reservation.go and

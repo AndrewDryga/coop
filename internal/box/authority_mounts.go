@@ -348,7 +348,7 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 			return fmt.Errorf("validate isolated shared markers: %w", err)
 		}
 	}
-	checkSource := func(source string, writable bool, allowed map[string]bool, trees []string, trustedOpaque, daemonStore bool) error {
+	checkSource := func(seen *mountObservations, source string, writable bool, allowed map[string]bool, trees []string, trustedOpaque, daemonStore bool) error {
 		if writable {
 			marked := source
 			if daemonStore {
@@ -374,7 +374,7 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 				return fmt.Errorf("isolated fork mount %q exposes its parent checkout %q; use the fork workspace instead", source, isolatedParent)
 			}
 		}
-		if err := checkAuthoritySource(source, writable, projects, private, forkHomes, allowed, trees); err != nil {
+		if err := seen.checkAuthoritySource(source, writable, projects, private, forkHomes, allowed, trees); err != nil {
 			return err
 		}
 		if isolated && !trustedOpaque {
@@ -454,20 +454,29 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 			sources = append(sources, bind)
 		}
 	}
+	binds := observeMounts()
 	for _, bind := range sources {
-		canonical, err := resolveAuthorityPath(bind.source)
+		canonical, err := binds.resolve(bind.source)
 		if err != nil {
 			return err
 		}
 		if bind.writable && readonlySources[canonical] {
 			return fmt.Errorf("runtime mount %q must be read-only", bind.source)
 		}
-		if err := checkSource(bind.source, bind.writable, allowedSources, allowedSourceTrees, false, false); err != nil {
+		if err := checkSource(binds, bind.source, bind.writable, allowedSources, allowedSourceTrees, false, false); err != nil {
 			return err
 		}
 	}
+	// Inspections can take time. Check the final source set independently
+	// and confirm the original bind decisions still describe those names.
+	finish := func() error {
+		if err := checkMutableMountSources(sources); err != nil {
+			return err
+		}
+		return binds.recheck()
+	}
 	if len(plan.writableVolumes)+len(plan.readonlyVolumes) == 0 {
-		return checkMutableMountSources(sources)
+		return finish()
 	}
 	if volumes == nil {
 		return errors.New("runtime volumes require an inspectable runtime")
@@ -509,14 +518,14 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 				trustedOpaque = err != nil
 			}
 			for _, source := range exposure.Sources {
-				if err := checkSource(source, group.writable, nil, nil, trustedOpaque, slices.Contains(exposure.ManagedParents, source) && !slices.Contains(exposure.BindSources, source)); err != nil {
+				if err := checkSource(nil, source, group.writable, nil, nil, trustedOpaque, slices.Contains(exposure.ManagedParents, source) && !slices.Contains(exposure.BindSources, source)); err != nil {
 					return err
 				}
 				sources = append(sources, authorityBind{source: source, writable: group.writable})
 			}
 		}
 	}
-	return checkMutableMountSources(sources)
+	return finish()
 }
 
 func isolatedMountParents(spec RunSpec) ([]string, error) {
@@ -629,7 +638,82 @@ func validateEvalSource(root string, parts []string, privateThrough int) error {
 	return nil
 }
 
+// A parked provider can have dozens of mounts. Their pairwise comparisons
+// need both the resolved paths and the original parents. Share observations
+// only within a single pass. The writable-parent check starts fresh after
+// inspecting volumes. Neither pass supplies answers for the other.
+type mountObservations struct {
+	paths map[string]string
+	files map[string]os.FileInfo
+}
+
+func observeMounts() *mountObservations {
+	return &mountObservations{map[string]string{}, map[string]os.FileInfo{}}
+}
+
+// A standalone comparison has no observations to share.
+func (seen *mountObservations) resolve(name string) (string, error) {
+	if seen == nil {
+		return resolveAuthorityPath(name)
+	}
+	if resolved, ok := seen.paths[name]; ok {
+		return resolved, nil
+	}
+	resolved, err := resolveAuthorityPath(name)
+	if err == nil {
+		seen.paths[name] = resolved
+	}
+	return resolved, err
+}
+
+func (seen *mountObservations) stat(path string) (os.FileInfo, error) {
+	if seen == nil {
+		return os.Stat(path)
+	}
+	if info, known := seen.files[path]; known {
+		if info == nil {
+			return nil, os.ErrNotExist
+		}
+		return info, nil
+	}
+	info, err := os.Stat(path)
+	if err == nil || errors.Is(err, os.ErrNotExist) {
+		seen.files[path] = info
+	}
+	return info, err
+}
+
+func (seen *mountObservations) recheck() error {
+	// Stat alone cannot distinguish an absent tail from a dangling link.
+	for name, before := range seen.paths {
+		now, err := resolveAuthorityPath(name)
+		if err != nil {
+			return err
+		}
+		if now != before {
+			return fmt.Errorf("mount source %q changed during validation", name)
+		}
+	}
+	for path, before := range seen.files {
+		now, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) && before == nil {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if before == nil || !os.SameFile(before, now) || before.Mode().Type() != now.Mode().Type() {
+			return fmt.Errorf("mount path %q changed during validation", path)
+		}
+	}
+	return nil
+}
+
 func checkMutableMountSources(sources []authorityBind) error {
+	if len(sources) < 2 || !slices.ContainsFunc(sources, func(b authorityBind) bool { return b.writable }) {
+		return nil
+	}
+	seen := observeMounts()
 	for i, root := range sources {
 		if !root.writable {
 			continue
@@ -638,14 +722,14 @@ func checkMutableMountSources(sources []authorityBind) error {
 			if i == j {
 				continue
 			}
-			inside, exact, err := authorityContains(root.source, source.source)
+			inside, exact, err := seen.contains(root.source, source.source)
 			if err != nil {
 				return err
 			}
 			if exact {
 				continue
 			}
-			rawInside, err := fsidentity.AliasesAncestor(root.source, filepath.Dir(filepath.Clean(source.source)))
+			rawInside, err := fsidentity.AliasesAncestorWithStat(root.source, filepath.Dir(filepath.Clean(source.source)), seen.stat)
 			if err != nil {
 				return err
 			}
@@ -654,7 +738,7 @@ func checkMutableMountSources(sources []authorityBind) error {
 			}
 		}
 	}
-	return nil
+	return seen.recheck()
 }
 
 func authorityProtection(spec RunSpec, networkState string) (projects, private, forkHomes []string, err error) {
@@ -787,17 +871,17 @@ func appendProjectPrivateAuthority(private, forkHomes []string, repo string) ([]
 	return private, forkHomes, nil
 }
 
-func checkAuthoritySource(source string, writable bool, projects, private, forkHomes []string, allowed map[string]bool, allowedTrees []string) error {
-	canonical, err := resolveAuthorityPath(source)
+func (seen *mountObservations) checkAuthoritySource(source string, writable bool, projects, private, forkHomes []string, allowed map[string]bool, allowedTrees []string) error {
+	canonical, err := seen.resolve(source)
 	if err != nil {
 		return fmt.Errorf("inspect runtime mount source %q: %w", source, err)
 	}
+	generated := allowed[canonical] || slices.ContainsFunc(allowedTrees, func(root string) bool { return pathContains(root, canonical) })
 	for _, state := range private {
-		overlap, err := authorityPathsOverlap(canonical, state)
+		overlap, err := seen.overlaps(canonical, state)
 		if err != nil {
 			return err
 		}
-		generated := allowed[canonical] || slices.ContainsFunc(allowedTrees, func(root string) bool { return pathContains(root, canonical) })
 		if overlap && !generated {
 			return fmt.Errorf("runtime mount %q overlaps co:op's protected host path %q (even read-only mounts are blocked); remove it from COOP_RUN_ARGS or use a source outside co:op's protected state", source, state)
 		}
@@ -881,42 +965,50 @@ func resolveAuthorityPath(path string) (string, error) {
 }
 
 func authorityPathsOverlap(a, b string) (bool, error) {
-	a, err := resolveAuthorityPath(a)
+	return (*mountObservations)(nil).overlaps(a, b)
+}
+
+func (seen *mountObservations) overlaps(a, b string) (bool, error) {
+	a, err := seen.resolve(a)
 	if err != nil {
 		return false, err
 	}
-	b, err = resolveAuthorityPath(b)
+	b, err = seen.resolve(b)
 	if err != nil {
 		return false, err
 	}
 	if pathContains(a, b) || pathContains(b, a) {
 		return true, nil
 	}
-	left, err := fsidentity.AliasesAncestor(a, b)
+	left, err := fsidentity.AliasesAncestorWithStat(a, b, seen.stat)
 	if err != nil || left {
 		return left, err
 	}
-	return fsidentity.AliasesAncestor(b, a)
+	return fsidentity.AliasesAncestorWithStat(b, a, seen.stat)
 }
 
 func authorityContains(root, path string) (contains, exact bool, err error) {
-	root, err = resolveAuthorityPath(root)
+	return (*mountObservations)(nil).contains(root, path)
+}
+
+func (seen *mountObservations) contains(root, path string) (contains, exact bool, err error) {
+	root, err = seen.resolve(root)
 	if err != nil {
 		return false, false, err
 	}
-	path, err = resolveAuthorityPath(path)
+	path, err = seen.resolve(path)
 	if err != nil {
 		return false, false, err
 	}
 	if pathContains(root, path) {
 		return true, root == path, nil
 	}
-	rootInfo, rootErr := os.Stat(root)
-	pathInfo, pathErr := os.Stat(path)
+	rootInfo, rootErr := seen.stat(root)
+	pathInfo, pathErr := seen.stat(path)
 	if rootErr == nil && pathErr == nil && os.SameFile(rootInfo, pathInfo) {
 		return true, true, nil
 	}
-	contains, err = fsidentity.AliasesAncestor(root, path)
+	contains, err = fsidentity.AliasesAncestorWithStat(root, path, seen.stat)
 	return contains, false, err
 }
 
