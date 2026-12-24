@@ -1158,7 +1158,7 @@ func TestFilteredLaunchNamesTheServicesItStarts(t *testing.T) {
 	}
 }
 
-const mountProtectionLine = "  Secrets saved after the box starts stay readable to it, and the box can change this checkout's Git and Claude Code settings and hooks. `coop doctor` explains why this launch uses mount protection.\n"
+const mountProtectionLine = "  Mount protection hides existing files only. In shared folders the box can read new secrets, create ignored dotfiles and change Git, Claude Code or Codex settings and hooks. Run `coop doctor` for details.\n"
 
 // A launch on kernel protection hides a secret saved later too, so only a mount-protected one says
 // what it leaves out.
