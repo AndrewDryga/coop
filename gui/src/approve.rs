@@ -129,6 +129,8 @@ pub struct Part {
 /// One change a box proposes to a file that runs on this computer.
 #[derive(Clone, Default)]
 pub struct FileChange {
+    /// What kind of an agent's own file it is, such as "settings"; empty for a project's file.
+    pub kind: String,
     /// The path as coop prints it for a person, and create, modify, delete or mode.
     pub path: String,
     pub operation: String,
@@ -156,8 +158,7 @@ impl State {
 /// The proposed changes to files that run on this computer, answered apart from the access.
 #[derive(Clone, Default)]
 pub struct HostFiles {
-    /// Accepted definitions go to the provider's private settings for this project.
-    pub personal_kind: String,
+    /// The changes of every group, one group after the other.
     pub changes: Vec<FileChange>,
     /// How many of them a yes writes.
     pub applicable: usize,
@@ -526,14 +527,17 @@ impl Session {
         let args = {
             let mut state = self.lock();
             let Some(doc) = state.doc.as_ref() else { return };
-            let Some(args) = host_files_args(doc, yes) else { return };
+            let args = host_files_args(doc, yes);
+            if args.is_empty() {
+                return;
+            }
             let applied = host_files_changes(doc).iter().filter(|c| !c.left_out).count();
             // A yes is to the changes the person read, never to ones swapped in under the button.
             if state.files_answer.is_some() || (yes && (applied == 0 || state.files_moved)) {
                 return;
             }
             state.files_moved = false;
-            state.files_args = args.clone();
+            state.files_args = args.concat();
             state.files_after.clear();
             state.files_ok = None;
             if self.dir.is_empty() {
@@ -542,6 +546,7 @@ impl Session {
                 state.files_answered = true;
                 if let Some(doc) = state.doc.as_mut().and_then(Value::as_object_mut) {
                     doc.remove("host_files");
+                    doc.remove("more_host_files");
                 }
                 return;
             }
@@ -550,37 +555,47 @@ impl Session {
         };
         let shared = self.clone();
         std::thread::spawn(move || {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let out = shared.coop(&args);
+            // Every group gets its answer. One that coop refuses never undoes or stops the others.
+            let (mut said, mut refused) = (Vec::new(), None);
+            for args in &args {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                match shared.coop(&args) {
+                    Ok((true, stdout, stderr)) => said.extend(said_lines(&format!("{stdout}\n{stderr}"))),
+                    Ok((false, stdout, stderr)) => {
+                        refused.get_or_insert(crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "co:op applied nothing.".into()));
+                    }
+                    Err(err) => {
+                        refused.get_or_insert(format!("Could not run coop: {err}"));
+                    }
+                }
+            }
             // What still waits, read before the panel changes: the section then shows the result
             // and the new review in one step.
             let next = shared.read_review().ok();
             let mut state = shared.lock();
+            // coop answers only the reviews it showed: with nothing saved, another digest means the
+            // files changed.
             let was = state.doc.as_ref().map(host_files_digest).unwrap_or_default();
-            let moved = next.as_ref().is_some_and(|doc| host_files_digest(doc) != was);
+            let moved = said.is_empty() && next.as_ref().is_some_and(|doc| host_files_digest(doc) != was);
             state.files_answer = None;
             state.files_answered = true;
-            (state.files_after, state.files_ok) = match out {
-                Ok((true, stdout, stderr)) => {
-                    let said = said_lines(&format!("{stdout}\n{stderr}"));
-                    (if said.is_empty() { vec![if yes { "Files applied".into() } else { FILES_DECLINED.into() }] } else { said }, Some(true))
-                }
-                // coop answers only the review it showed: another digest means the files changed.
-                Ok((false, _, _)) if moved => (vec![FILES_CHANGED.into()], Some(false)),
-                Ok((false, stdout, stderr)) => (
-                    vec![crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes()).unwrap_or_else(|| "co:op applied nothing.".into())],
-                    Some(false),
-                ),
-                Err(err) => (vec![format!("Could not run coop: {err}")], Some(false)),
+            (state.files_after, state.files_ok) = match refused {
+                None => (files_said(said, yes), Some(true)),
+                Some(_) if moved => (vec![FILES_CHANGED.into()], Some(false)),
+                Some(why) if said.is_empty() => (vec![why], Some(false)),
+                Some(why) => (files_said(said, yes).into_iter().chain([why]).collect(), Some(false)),
             };
             // Only this section is replaced: the access review beside it keeps the digest shown.
             if let Some(next) = next {
-                let files = next.get("host_files").filter(|f| f.is_object()).cloned();
                 match state.doc.as_mut().and_then(Value::as_object_mut) {
-                    Some(doc) => match files {
-                        Some(files) => drop(doc.insert("host_files".into(), files)),
-                        None => drop(doc.remove("host_files")),
-                    },
+                    Some(doc) => {
+                        for key in ["host_files", "more_host_files"] {
+                            match next.get(key).filter(|v| !v.is_null()).cloned() {
+                                Some(files) => drop(doc.insert(key.into(), files)),
+                                None => drop(doc.remove(key)),
+                            }
+                        }
+                    }
                     None => state.doc = Some(next),
                 }
             }
@@ -648,7 +663,6 @@ impl Session {
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
         if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {
             review.host_files = Some(HostFiles {
-                personal_kind: state.doc.as_ref().map(|doc| text(&doc["host_files"], "personal_kind")).unwrap_or_default(),
                 applicable: changes.iter().filter(|c| !c.left_out).count(),
                 changes,
                 busy: state.files_answer,
@@ -843,17 +857,46 @@ const FILES_DECLINED: &str = "Files not applied.";
 pub const FILES_MOVED: &str = "The proposed files changed while co:op saved your answer. Read them again before you apply them.";
 const FILES_CHANGED: &str = "The proposed files changed after you read them, so nothing was applied. This is the new review.";
 
-/// The digest of the proposed host files, which names what a yes to them applies; empty when the
-/// review has none.
+/// Every group of proposed files: the project's own, then each agent's. All of them are asked about
+/// at once, and coop saves the answer to each by its own digest.
+fn file_groups(doc: &Value) -> Vec<&Value> {
+    doc.get("host_files").into_iter().chain(list(doc, "more_host_files")).filter(|g| g.is_object()).collect()
+}
+
+/// The digests of the proposed files, which name what a yes to them applies; empty when the review
+/// has none.
 fn host_files_digest(doc: &Value) -> String {
-    doc.get("host_files").map(digest).unwrap_or_default()
+    file_groups(doc).into_iter().map(digest).filter(|d| !d.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// `coop approve --host-files-digest <digest> --yes` or `--no`: the answer to the proposed host
-/// files and to nothing else. None when the review proposes none.
-fn host_files_args(doc: &Value, yes: bool) -> Option<Vec<String>> {
-    let digest = host_files_digest(doc);
-    (!digest.is_empty()).then(|| ["approve", "--host-files-digest", &digest, if yes { "--yes" } else { "--no" }].map(String::from).to_vec())
+/// files and to nothing else, one for each group. A yes skips a group with nothing coop can apply.
+fn host_files_args(doc: &Value, yes: bool) -> Vec<Vec<String>> {
+    file_groups(doc)
+        .into_iter()
+        .filter(|group| !yes || group_changes(group).iter().any(|c| !c.left_out))
+        .map(digest)
+        .filter(|d| !d.is_empty())
+        .map(|digest| ["approve", "--host-files-digest", &digest, if yes { "--yes" } else { "--no" }].map(String::from).to_vec())
+        .collect()
+}
+
+/// What coop said about each group, as one result: how many files it applied, then their names.
+fn files_said(said: Vec<String>, yes: bool) -> Vec<String> {
+    let count = |line: &str| line.strip_prefix("Files applied: ").and_then(|n| n.parse::<usize>().ok());
+    let applied: usize = said.iter().filter_map(|l| count(l)).sum();
+    let mut rest: Vec<String> = Vec::new();
+    for line in said {
+        if count(&line).is_none() && !rest.contains(&line) {
+            rest.push(line);
+        }
+    }
+    if applied > 0 {
+        rest.insert(0, format!("Files applied: {applied}"));
+    } else if rest.is_empty() {
+        rest.push(if yes { "Files applied".into() } else { FILES_DECLINED.into() });
+    }
+    rest
 }
 
 /// Each change with the lines coop read for it. A plugin folder is one change with many files, and
@@ -887,14 +930,17 @@ fn with_lines(changes: &[Value], read: Option<&Value>) -> Vec<Value> {
 }
 
 /// Whether the files are an agent's own settings or plugins, whose text the review leaves out.
-fn lists_personal(doc: &Value) -> bool {
-    matches!(doc["host_files"]["personal_kind"].as_str(), Some("settings" | "plugins"))
+fn lists_personal(group: &Value) -> bool {
+    matches!(group["personal_kind"].as_str(), Some("settings" | "plugins"))
 }
 
 /// Each proposed change as the panel draws it: what runs the file, who proposes it, why coop
 /// leaves it out when it does, and every changed line with the marks the other parts use.
 fn host_files_changes(doc: &Value) -> Vec<FileChange> {
-    let Some(files) = doc.get("host_files").filter(|f| f.is_object()) else { return Vec::new() };
+    file_groups(doc).into_iter().flat_map(group_changes).collect()
+}
+
+fn group_changes(files: &Value) -> Vec<FileChange> {
     list(files, "changes")
         .iter()
         .map(|c| {
@@ -949,7 +995,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
+            FileChange { kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }
@@ -1199,16 +1245,26 @@ impl Session {
     /// An agent's own settings and plugins come without their text, which can hold keys. Their
     /// changed lines are read apart, for this digest, with every key hidden, and kept only here.
     fn with_changed_lines(&self, mut doc: Value) -> Value {
-        let digest = host_files_digest(&doc);
-        if digest.is_empty() || !lists_personal(&doc) {
-            return doc;
-        }
-        let read = match self.coop(&["__desktop-approval-files", &digest]) {
-            Ok((true, stdout, _)) => serde_json::from_str::<Value>(&stdout).ok(),
-            _ => None,
-        };
-        if let Some(changes) = doc["host_files"]["changes"].as_array_mut() {
-            *changes = with_lines(changes, read.as_ref());
+        let Some(doc_map) = doc.as_object_mut() else { return doc };
+        for key in ["host_files", "more_host_files"] {
+            let groups = match doc_map.get_mut(key) {
+                Some(Value::Array(groups)) => groups.iter_mut().collect(),
+                Some(group @ Value::Object(_)) => vec![group],
+                _ => Vec::new(),
+            };
+            for group in groups {
+                let digest = digest(group);
+                if digest.is_empty() || !lists_personal(group) {
+                    continue;
+                }
+                let read = match self.coop(&["__desktop-approval-files", &digest]) {
+                    Ok((true, stdout, _)) => serde_json::from_str::<Value>(&stdout).ok(),
+                    _ => None,
+                };
+                if let Some(changes) = group["changes"].as_array_mut() {
+                    *changes = with_lines(changes, read.as_ref());
+                }
+            }
         }
         doc
     }
@@ -2487,13 +2543,30 @@ esac
         let doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "d1", "approve": {"mode": "filtered", "rules": []}});
         let session = Session::simulated("p", Some(doc.clone()));
         assert!(session.review().host_files.is_none());
-        assert_eq!(host_files_args(&doc, true), None);
+        assert!(host_files_args(&doc, true).is_empty());
         session.answer_host_files(true);
         assert!(session.host_files_args().is_empty() && !session.take_host_files_answered() && session.review().host_files.is_none());
         // A null field, as an older document could carry, is no section either.
         let mut null = doc;
         null["host_files"] = Value::Null;
         assert!(Session::simulated("p", Some(null)).review().host_files.is_none());
+    }
+
+    /// Every group of files is asked about at once, and each is answered by its own digest.
+    #[test]
+    fn every_group_of_files_is_answered_by_one_press() {
+        let group = |kind: &str, digest: &str, refused: &str| json!({"personal_kind": kind, "digest": digest, "changes": [
+            {"operation": "create", "path_display": "a", "refused": refused, "origin": "claude account work"}]});
+        let doc = json!({"pending": false, "host_files": group("settings", "s", ""), "more_host_files": [group("plugins", "p", ""), group("rules", "r", "no")]});
+        let session = Session::simulated("p", Some(doc.clone()));
+        let files = session.review().host_files.unwrap();
+        assert_eq!(files.changes.iter().map(|c| c.kind.as_str()).collect::<Vec<_>>(), ["settings", "plugins", "rules"]);
+        assert_eq!(files.applicable, 2);
+        let digests = |yes: bool| host_files_args(&doc, yes).into_iter().map(|a| a[2].clone()).collect::<Vec<_>>();
+        assert_eq!((digests(true), digests(false)), (vec!["s".into(), "p".into()], vec!["s".to_string(), "p".into(), "r".into()]));
+        let said = |lines: &[&str]| files_said(lines.iter().map(|l| l.to_string()).collect(), true);
+        assert_eq!(said(&["Files applied: 1", "settings.json", "Plugin folder applied", "Files applied: 2", "a", "b"]), ["Files applied: 3", "settings.json", "Plugin folder applied", "a", "b"]);
+        assert_eq!((said(&[]), files_said(Vec::new(), false)), (vec!["Files applied".to_string()], vec![FILES_DECLINED.to_string()]));
     }
 
     /// Each proposed change is drawn with what runs it, who proposes it and every changed line; a
@@ -2522,9 +2595,9 @@ esac
     fn personal_roles_require_their_own_file_answer() {
         let mut doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
         doc["host_files"]["personal_kind"] = json!("roles");
-        let answer = host_files_args(&doc, true).unwrap();
+        let answer = host_files_args(&doc, true).concat();
         let files = Session::simulated("p", Some(doc)).review().host_files.expect("personal roles");
-        assert_eq!(files.personal_kind, "roles");
+        assert!(files.changes.iter().all(|c| c.kind == "roles"));
         assert_eq!(answer[1], "--host-files-digest");
     }
 
@@ -2532,7 +2605,7 @@ esac
     fn proposed_host_files_are_shown_change_by_change() {
         let doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
         let files = Session::simulated("p", Some(doc)).review().host_files.expect("the section");
-        assert!(files.personal_kind.is_empty());
+        assert!(files.changes.iter().all(|c| c.kind.is_empty()));
         assert_eq!((files.changes.len(), files.applicable, files.busy, files.ok), (3, 2, None, None));
         let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.depth, r.text.clone())).collect::<Vec<_>>();
         let (hook, refused, settings) = (&files.changes[0], &files.changes[1], &files.changes[2]);
@@ -2579,8 +2652,8 @@ esac
         let (mut doc, keys) = ssh_review();
         doc["host_files"] = json!({"digest": "f1", "changes": [{"path_display": ".mcp.json", "operation": "create", "origin": "box 1",
             "diff": [{"kind": "add", "text": "{}"}]}]});
-        assert_eq!(host_files_args(&doc, true).unwrap(), ["approve", "--host-files-digest", "f1", "--yes"]);
-        assert_eq!(host_files_args(&doc, false).unwrap(), ["approve", "--host-files-digest", "f1", "--no"]);
+        assert_eq!(host_files_args(&doc, true).concat(), ["approve", "--host-files-digest", "f1", "--yes"]);
+        assert_eq!(host_files_args(&doc, false).concat(), ["approve", "--host-files-digest", "f1", "--no"]);
         let every = [(Ssh::Trust, String::new(), true), (Ssh::Changed("b.example.com:22".into()), String::new(), true), (Ssh::AgentKey("a.example.com:22".into()), String::new(), true)];
         for args in [save_args(&doc, None, &[]), save_args(&doc, Some(&keys), &every)] {
             assert!(!args.iter().any(|a| a == "f1" || a.contains("host-files") || a == "--no"), "{args:?}");

@@ -73,6 +73,15 @@ func hostFilesProject(t *testing.T) (a *app, repo, proposals string, end func())
 	return a, repo, proposals, func() { _ = live.Close() }
 }
 
+// firstApprovalGroup is the first group of files that waits for an answer.
+func firstApprovalGroup(cfg *config.Config, repo string) (box.HostFilesReview, error) {
+	groups, err := box.ReviewApprovalGroups(cfg, repo)
+	if err != nil || len(groups) == 0 {
+		return box.HostFilesReview{Repo: repo}, err
+	}
+	return groups[0], nil
+}
+
 // answerHostFilesRun is coop approve --host-files-digest <digest> with one more option.
 func answerHostFilesRun(t *testing.T, a *app, digest, answer string) (int, string, error) {
 	t.Helper()
@@ -314,7 +323,7 @@ func TestApproveAsksAboutHostFilesOnTheirOwn(t *testing.T) {
 	if code != 0 || err != nil || len(prompts) != 0 {
 		t.Fatalf("only a refused change: %d, %v, asked %q", code, err, prompts)
 	}
-	if review, err := box.ReviewApprovalFiles(a.cfg, repo); err != nil || review.Pending() {
+	if review, err := firstApprovalGroup(a.cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("a refused change is shown twice: %+v, %v", review, err)
 	}
 }
@@ -334,7 +343,7 @@ func TestApproveWithoutTerminalRefusesPendingHostFiles(t *testing.T) {
 		t.Fatal("a refusal applied a file")
 	}
 	var review box.HostFilesReview
-	if review, err = box.ReviewApprovalFiles(a.cfg, repo); err != nil || !review.Pending() {
+	if review, err = firstApprovalGroup(a.cfg, repo); err != nil || !review.Pending() {
 		t.Fatalf("the proposal is gone: %+v, %v", review, err)
 	}
 }
@@ -621,7 +630,7 @@ env={ KEY="unshown-value" }
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := box.ReviewApprovalFiles(a.cfg, repo)
+	r, err := firstApprovalGroup(a.cfg, repo)
 	if err != nil {
 		t.Fatal(err)
 	}

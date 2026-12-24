@@ -976,7 +976,7 @@ const TASK_STEPS: &[&str] = &[
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
-    "approval-mcp", "approval-skills", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "approval-mcp", "approval-skills", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
     "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
@@ -2851,6 +2851,21 @@ fn main() {
                                              {"kind":"add","text":"    \"swarm\": { \"enabled\": true }"},{"kind":"add","text":"  },"},
                                              {"kind":"add","text":"  \"mcpServers\": {"},{"kind":"add","text":"    \"ledger\": { \"command\": \"npx\", \"args\": [\"-y\", \"@acme/ledger-mcp\"], \"token\": \"••••••\" }"},
                                              {"kind":"add","text":"  }"},{"kind":"context","text":"}"}]}]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
+                            }
+                            // Everything that can wait at once: a removed secret and three groups of files.
+                            ("approval-all", project) => {
+                                shell.open_approval(project, cx);
+                                let file = |kind: &str, origin: &str, path: &str, rows: &[&str]| serde_json::json!({"personal_kind":kind,"digest":path,"changes":[
+                                    {"path":path,"path_display":path,"operation":"create","mode":"0600","origin":origin,"location":"/Users/sam/.config/coop/agents/x",
+                                     "diff":rows.iter().map(|t| serde_json::json!({"kind":"add","text":t})).collect::<Vec<_>>()}]});
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": true, "digest": "demo",
+                                    "approved": {"mode":"filtered","rules":[],"secrets":{"STAGING_KEY":["GET https://staging.acme.dev/"]}},
+                                    "approve": {"mode":"filtered","rules":[]},
+                                    "host_files": file("settings", "antigravity editor sessions (all accounts)", "home/config/config.json", &["{", "  \"plugins\": { \"swarm\": { \"enabled\": true } }", "}"]),
+                                    "more_host_files": [
+                                        file("settings", "claude editor sessions (all accounts)", "home/settings.json", &["{", "  \"theme\": \"dark\"", "}"]),
+                                        file("plugins", "claude editor sessions (all accounts)", "home/plugins/marketplaces/acme/ledger-tools/commands/reconcile.md", &["Compare both sides of each transfer."])]});
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("approval-roles", project) => {

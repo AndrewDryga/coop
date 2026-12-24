@@ -58,6 +58,9 @@ type approveReviewJSON struct {
 	// Code's settings and hooks. It is a review of its own: no part of Pending, NeedsTerminal or
 	// Digest, and answered by its own digest (host_files_approve.go).
 	HostFiles *approveHostFilesJSON `json:"host_files,omitempty"`
+	// MoreHostFiles are the other groups of files that wait, each with a digest and answer of its
+	// own: HostFiles is only the first.
+	MoreHostFiles []*approveHostFilesJSON `json:"more_host_files,omitempty"`
 	// NeedsTerminal says why only coop approve at a terminal can answer this review: a path JSON
 	// cannot carry exactly. --yes refuses it.
 	NeedsTerminal string `json:"needs_terminal,omitempty"`
@@ -558,11 +561,17 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 			doc.ServicesMissingFiles = netMissingServiceFiles(box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		}
 	}
-	hostFiles, err := box.ReviewApprovalFiles(a.cfg, repo)
+	groups, err := box.ReviewApprovalGroups(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}
-	doc.HostFiles = hostFilesDocument(hostFiles)
+	for i, group := range groups {
+		if i == 0 {
+			doc.HostFiles = hostFilesDocument(group)
+		} else {
+			doc.MoreHostFiles = append(doc.MoreHostFiles, hostFilesDocument(group))
+		}
+	}
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return 1, err

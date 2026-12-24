@@ -1524,6 +1524,10 @@ coop approve --digest &lt;digest&gt; --yes    # save that review
 <td>the changes boxes propose to the <a href="box.html#files-claude-code-runs-on-the-host">files Claude Code runs on the host</a> and to the <a href="box.html#settings-files-in-the-checkout">Git settings files in the checkout</a>, a review of its own: it is no part of <code>pending</code>, <code>needs_<wbr/>terminal</code> or <code>digest</code>. <code>digest</code> names the changes a yes applies. <code>changes</code> lists each one: its <code>path</code> and <code>path_<wbr/>display</code>, <code>location</code> (where a personal settings file or plugin folder can be read, since the review shows no values), <code>operation</code> (<code>create</code>, <code>modify</code>, <code>delete</code> or <code>mode</code>), <code>trigger</code> (what runs the file and when), the proposing <code>box</code>, its <code>origin</code> as the terminal prints it and <code>box_<wbr/>running</code>, <code>base_<wbr/>sha256</code> and <code>base_<wbr/>mode</code> of the version the box started from, <code>candidate_<wbr/>sha256</code> and <code>mode</code> of the proposed one, and <code>diff</code>, the whole change as rows with a <code>kind</code> (<code>context</code>, <code>remove</code>, <code>add</code>, <code>gap</code> for lines left out between two places, or <code>note</code>) and the line&#39;s <code>text</code>, escaped for display with its tabs kept: a character a line cannot show as it is reads as its code, such as <code>\u202E</code>. <code>path_<wbr/>display</code>, <code>origin</code>, <code>names</code>, <code>unread</code>, <code>refused</code> and <code>conflict</code> are escaped the same way, so a program draws them as they are. <code>names</code> lists each script the proposed settings or <code>.mcp.json</code> run that running boxes can still write, and <code>unread</code> each command in them that co:op could not read to the end. <code>refused</code> is why co:op does not apply a change and <code>conflict</code> why it cannot apply it to the file as it is now; such a change has no <code>diff</code>, has <code>candidate_<wbr/>folder</code> (where the proposal is on this computer) and is left out of a yes. <code>applied</code> is set when the checkout already holds the proposal. The field is absent when no box proposes a change</td>
 </tr>
 <tr>
+<td><code>more_<wbr/>host_<wbr/>files</code></td>
+<td>the other groups of files that wait, each shaped like <code>host_<wbr/>files</code> with its own <code>digest</code>: an agent&#39;s own settings and plugins are a group for each agent and account</td>
+</tr>
+<tr>
 <td><code>uses_<wbr/>problem</code></td>
 <td>why the project&#39;s <code>uses:</code> dependencies could not be read, such as a dependency with no checkout on this computer. It isn&#39;t an approval: <code>coop up</code> refuses until it&#39;s fixed, and a yes saves the rest of the review and repeats it as a warning</td>
 </tr>
@@ -1571,7 +1575,8 @@ Without it, co:op leaves the whole review pending so older apps cannot approve a
 did not show.</p>
 <p><code>host_files</code> is answered on its own, with its own digest:
 <code>coop approve --host-files-digest &lt;digest&gt; --yes</code> writes the changes that have no <code>refused</code> and no
-<code>conflict</code>, and <code>--no</code> declines them. Either does nothing and exits <code>1</code> when the proposals or the
+<code>conflict</code>, and <code>--no</code> declines them. The digest of any group in <code>more_host_files</code> is answered the same
+way, one command for each. Either does nothing and exits <code>1</code> when the proposals or the
 files in the checkout are no longer the versions the digest names. A yes applies all of its files
 or none: when a write fails part-way, the files already written are put back, the command exits <code>1</code>
 and prints a <code>restored</code>, <code>unchanged</code> or <code>not restored</code> row for each path. A yes or a no to the rest of the

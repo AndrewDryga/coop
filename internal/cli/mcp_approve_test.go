@@ -36,7 +36,7 @@ func approvedCodexMCPFixture(t *testing.T, cfg *config.Config, repo string) {
 	if _, names := box.ReviewMCPNames(cfg, repo); len(names) != 0 {
 		t.Fatal("unapproved native server in review", names)
 	}
-	review, err := box.ReviewApprovalFiles(cfg, repo)
+	review, err := firstApprovalGroup(cfg, repo)
 	if err != nil || review.PersonalKind() != "settings" {
 		t.Fatalf("settings: %v %+v", err, review)
 	}

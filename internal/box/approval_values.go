@@ -41,14 +41,19 @@ type ApprovalFileText struct {
 // ReadApprovalFileText is the text behind the personal review digest names. It is refused when
 // that review is no longer the one that waits.
 func ReadApprovalFileText(cfg *config.Config, repo, digest string) ([]ApprovalFileText, error) {
-	review, err := ReviewApprovalFiles(cfg, repo)
+	groups, err := ReviewApprovalGroups(cfg, repo)
 	if err != nil {
 		return nil, err
 	}
-	if kind := review.PersonalKind(); kind != "settings" && kind != "plugins" {
+	hidden := slices.DeleteFunc(groups, func(r HostFilesReview) bool {
+		kind := r.PersonalKind()
+		return kind != "settings" && kind != "plugins"
+	})
+	if len(hidden) == 0 {
 		return nil, errors.New("no settings or plugins wait for approval")
 	}
-	if review.Digest() != digest {
+	review, ok := FindApprovalGroup(hidden, digest)
+	if !ok {
 		return nil, ErrHostFilesChanged
 	}
 	h := review.personal.home

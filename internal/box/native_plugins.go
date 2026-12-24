@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -17,6 +19,31 @@ import (
 func (h personalFolder) plugins() personalFolder {
 	h.kind, h.sub = "plugins", "home"
 	return h
+}
+
+// builtinCounter is a note Claude's own built-in plugins keep for themselves, such as how often one
+// ran. It installs nothing and changes with every session, so it is neither asked about nor kept.
+var builtinCounter = regexp.MustCompile(`^store/cc-plugin-[\w.-]+_builtin-[0-9a-f]+\.json$`)
+
+func withoutCounters(files map[string]personalFile) map[string]personalFile {
+	maps.DeleteFunc(files, func(name string, _ personalFile) bool { return builtinCounter.MatchString(name) })
+	return files
+}
+
+// pluginCounters is whether a proposal holds such notes and nothing else.
+func (h personalFolder) pluginCounters(draft personalDraft) bool {
+	manifest, ok := draft.Files["plugins"]
+	return h.kind == "plugins" && ok && len(installedPlugins(manifest)) == 0
+}
+
+// installedPlugins is a manifest's files without those notes; one that cannot be read keeps a name.
+func installedPlugins(manifest personalFile) map[string]string {
+	versions := map[string]string{}
+	if len(manifest.Data) != 0 && json.Unmarshal(manifest.Data, &versions) != nil {
+		return map[string]string{"": ""}
+	}
+	maps.DeleteFunc(versions, func(name, _ string) bool { return builtinCounter.MatchString(name) })
+	return versions
 }
 
 func pluginManifest(files map[string]personalFile) map[string]personalFile {
@@ -44,7 +71,8 @@ func (h personalFolder) pluginFiles(parent *os.File) (map[string]personalFile, e
 		return nil, err
 	}
 	defer root.Close()
-	return h.readPersonalFiles(root)
+	files, err := h.readPersonalFiles(root)
+	return withoutCounters(files), err
 }
 
 func (h personalFolder) checkedPlugins(manifest personalFile, loose bool) (map[string]personalFile, error) {
@@ -65,6 +93,9 @@ func (h personalFolder) checkedPlugins(manifest personalFile, loose bool) (map[s
 	files, err := h.readPersonalFiles(dir)
 	if err != nil {
 		return nil, err
+	}
+	if loose {
+		files = withoutCounters(files)
 	}
 	if !bytes.Equal(pluginManifest(files)["plugins"].Data, manifest.Data) {
 		return nil, ErrHostFilesChanged
@@ -121,7 +152,7 @@ func (h personalFolder) savePlugins(dir string, before personalSnapshot) error {
 		return err
 	}
 	after := pluginManifest(files)
-	if bytes.Equal(before.Files["plugins"].Data, after["plugins"].Data) {
+	if maps.Equal(installedPlugins(before.Files["plugins"]), installedPlugins(after["plugins"])) {
 		return nil
 	}
 	if err := h.storePlugins(files, after["plugins"]); err != nil {

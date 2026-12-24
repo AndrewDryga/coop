@@ -469,24 +469,22 @@ func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot
 	if err != nil {
 		return err
 	}
-	return h.update(ctx, func(root *accountAuthorityRoot, _ personalSnapshot) error {
+	return h.update(ctx, func(root *accountAuthorityRoot, approved personalSnapshot) error {
 		id := h.draftPrefix() + randid.Hex(8) + ".json"
-		if h.kind == "plugins" {
-			// The client can install the same catalog in concurrent fresh homes.
-			// Fold identical proposals without merging edits from different bases.
-			entries, err := os.ReadDir(h.dir)
-			if err != nil {
-				return err
-			}
-			for _, e := range entries {
-				if strings.HasPrefix(e.Name(), h.draftPrefix()) && strings.HasSuffix(e.Name(), ".json") {
-					data, err := os.ReadFile(filepath.Join(h.dir, e.Name()))
-					if err != nil {
-						return err
-					}
-					if bytes.Equal(data, body) {
-						return nil
-					}
+		// Several boxes can make the same change, such as installing one plugin catalog. Fold
+		// identical proposals without merging edits from different bases.
+		entries, err := os.ReadDir(h.dir)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.Name() != approved.LastDraft && strings.HasPrefix(e.Name(), h.draftPrefix()) && strings.HasSuffix(e.Name(), ".json") {
+				data, err := os.ReadFile(filepath.Join(h.dir, e.Name()))
+				if err != nil {
+					return err
+				}
+				if bytes.Equal(data, body) {
+					return nil
 				}
 			}
 		}
@@ -510,6 +508,19 @@ func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot
 		}
 		return writeAccountPrivate(root, id, body)
 	})
+}
+
+// settled is whether everything the draft proposes is what is accepted already, such as the same
+// change approved from another box.
+func (d personalDraft) settled(accepted map[string]personalFile) bool {
+	for path := range d.Base {
+		data, present := d.Files[path]
+		old, exists := accepted[path]
+		if data.version(present) != old.version(exists) {
+			return false
+		}
+	}
+	return true
 }
 
 // leaveOutEmpty takes new empty files out of a settings proposal: a program's own marker, such as
@@ -600,7 +611,8 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 			if !found || source.draft.Owner != h.owner || len(source.draft.Base) == 0 {
 				return r, ErrHostFilesChanged
 			}
-			if h.leaveOutEmpty(&source.draft, snapshot.Files); len(source.draft.Base) == 0 {
+			h.leaveOutEmpty(&source.draft, snapshot.Files)
+			if len(source.draft.Base) == 0 || source.draft.settled(snapshot.Files) || h.pluginCounters(source.draft) {
 				source = &personalReview{home: h}
 				continue
 			}
@@ -765,45 +777,71 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 	return r, nil
 }
 
-// ReviewApprovalFiles keeps checkout changes and private provider changes in
-// separate transactions. The displayed group has its own answer and digest.
-func ReviewApprovalFiles(cfg *config.Config, repo string) (HostFilesReview, error) {
+// ReviewApprovalGroups is every review of files that waits for repo: the changes to the checkout,
+// then each agent's own settings, plugins and other files. Each group is a transaction of its own,
+// with its own digest, and a person sees them all at once.
+func ReviewApprovalGroups(cfg *config.Config, repo string) ([]HostFilesReview, error) {
 	normal, err := ReviewHostFiles(repo)
-	if err != nil || cfg == nil || cfg.ConfigDir == "" || normal.Pending() && (!normal.Waiting() || len(normal.Applicable()) > 0) {
-		return normal, err
+	if err != nil {
+		return nil, err
 	}
-	personal, err := reviewPersonalFiles(cfg, normal.Repo)
-	if err == nil && !personal.Pending() {
-		return normal, nil
+	var groups []HostFilesReview
+	if cfg != nil && cfg.ConfigDir != "" {
+		groups, err = reviewPersonalFiles(cfg, normal.Repo)
 	}
-	return personal, err
+	if normal.Pending() {
+		if normal.Waiting() && len(normal.Applicable()) == 0 {
+			// Nothing in it can be answered yet, so what can be comes first.
+			groups = append(groups, normal)
+		} else {
+			groups = append([]HostFilesReview{normal}, groups...)
+		}
+	}
+	// A folder co:op cannot read never holds up the others. Its error shows once they are answered.
+	if len(groups) != 0 {
+		return groups, nil
+	}
+	return nil, err
 }
 
-// PendingApprovalFilePaths also covers personal file reviews when no checkout
-// files await an answer. Avoid constructing full checkout diffs on status.
+// FindApprovalGroup is the waiting review digest names, and false when none has it.
+func FindApprovalGroup(groups []HostFilesReview, digest string) (HostFilesReview, bool) {
+	i := slices.IndexFunc(groups, func(r HostFilesReview) bool { return r.Digest() == digest })
+	if i < 0 {
+		return HostFilesReview{}, false
+	}
+	return groups[i], true
+}
+
+// PendingApprovalFilePaths is the files of every waiting group, without the full checkout diffs.
 func PendingApprovalFilePaths(cfg *config.Config, repo string) ([]string, error) {
 	paths, err := PendingHostFilePaths(repo)
-	if err != nil || len(paths) != 0 || cfg == nil || cfg.ConfigDir == "" {
+	if err != nil || cfg == nil || cfg.ConfigDir == "" {
 		return paths, err
 	}
-	review, err := reviewPersonalFiles(cfg, hostFilesProject(repo))
-	for _, change := range review.Changes {
-		paths = append(paths, change.Path)
+	groups, err := reviewPersonalFiles(cfg, hostFilesProject(repo))
+	for _, group := range groups {
+		for _, change := range group.Changes {
+			paths = append(paths, change.Path)
+		}
 	}
-	return paths, err
+	if len(paths) != 0 {
+		return paths, nil
+	}
+	return nil, err
 }
 
-func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, error) {
-	normal := HostFilesReview{Repo: repo}
+func reviewPersonalFiles(cfg *config.Config, repo string) ([]HostFilesReview, error) {
 	d, err := resolveHistory(repo)
 	if err != nil {
-		return normal, err
+		return nil, err
 	}
+	var groups []HostFilesReview
 	for _, provider := range agents.Names() {
 		homes := []personalFolder{personalRoleFolder(cfg, d, provider, "", true)}
 		accounts, err := os.ReadDir(filepath.Join(cfg.ConfigDir, provider, "native-homes"))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return normal, err
+			return groups, err
 		}
 		for _, entry := range accounts {
 			if entry.IsDir() && accountNameValid(entry.Name()) {
@@ -814,7 +852,7 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 			var owner nativeHomeOwner
 			found, err := config.ReadRecord(filepath.Join(h.dir, "owner.json"), &owner)
 			if err != nil {
-				return normal, err
+				return groups, err
 			}
 			if !found || owner != h.owner {
 				continue
@@ -833,16 +871,19 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 			for _, folder := range folders {
 				files, err := folder.read()
 				if err != nil {
-					return normal, err
+					return groups, err
 				}
-				group, err := folder.review(normal.Repo, files)
-				if err != nil || group.Pending() {
-					return group, err
+				group, err := folder.review(repo, files)
+				if err != nil {
+					return groups, err
+				}
+				if group.Pending() {
+					groups = append(groups, group)
 				}
 			}
 		}
 	}
-	return normal, nil
+	return groups, nil
 }
 
 func (r HostFilesReview) PersonalKind() string {

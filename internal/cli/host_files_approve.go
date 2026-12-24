@@ -231,13 +231,23 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 // that cannot be applied are shown beside the others and never asked about; shown once, they are
 // not shown again as they are.
 func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, confirm func(string) bool) (int, error) {
-	review, err := box.ReviewApprovalFiles(a.cfg, repo)
+	groups, err := box.ReviewApprovalGroups(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}
-	if !review.Pending() {
-		return 0, nil
+	code := 0
+	var failed error
+	for _, group := range groups {
+		answered, err := approveHostFilesGroup(ctx, w, group, confirm)
+		code, failed = max(code, answered), errors.Join(failed, err)
+		if ctx.Err() != nil {
+			break
+		}
 	}
+	return code, failed
+}
+
+func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFilesReview, confirm func(string) bool) (int, error) {
 	writeHostFilesReview(w, ui.For(os.Stderr), review, ui.TermWidth(os.Stderr))
 	if len(review.Applicable()) == 0 {
 		ui.Note("No file can be applied.")
@@ -266,15 +276,16 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 // answerHostFiles is coop approve --host-files-digest <digest> with --yes or --no: it applies or
 // declines the review a program showed, only while that review still has the digest.
 func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool) (int, error) {
-	review, err := box.ReviewApprovalFiles(a.cfg, repo)
+	groups, err := box.ReviewApprovalGroups(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}
+	review, found := box.FindApprovalGroup(groups, digest)
 	switch {
-	case !review.Pending():
+	case len(groups) == 0:
 		return 1, ui.CommandFailed("No file change is pending for this project, so nothing was applied", "",
 			[2]string{"See the review:", "coop approve --json"})
-	case review.Digest() != digest:
+	case !found:
 		return 1, ui.CommandFailed("The proposed files have another digest, so nothing was applied", "",
 			[2]string{"See the review:", "coop approve --json"})
 	case !yes:

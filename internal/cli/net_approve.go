@@ -300,9 +300,11 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 		return 1, refused
 	}
 	// A proposed host file a yes could apply is a question too.
-	if hostFiles, err := box.ReviewApprovalFiles(a.cfg, repo); err != nil {
+	groups, err := box.ReviewApprovalGroups(a.cfg, repo)
+	if err != nil {
 		return 1, err
-	} else if len(hostFiles.Applicable()) != 0 {
+	}
+	if slices.ContainsFunc(groups, func(r box.HostFilesReview) bool { return len(r.Applicable()) != 0 }) {
 		return 1, refused
 	}
 	if dependencies.usesErr != nil {
