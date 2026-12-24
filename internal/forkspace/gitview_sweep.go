@@ -15,7 +15,7 @@ import (
 var viewName = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 // An interrupted snapshot has no user edits to retain. Match only the
-// private name created by gitScratchDir and require proof its owner exited.
+// private name created by GitScratchDir and require proof its owner exited.
 var snapshotName = regexp.MustCompile(`^snapshot-([1-9][0-9]{0,9})-([a-f0-9]+)-[0-9]{1,10}$`)
 
 func abandonedSnapshot(name string) bool {

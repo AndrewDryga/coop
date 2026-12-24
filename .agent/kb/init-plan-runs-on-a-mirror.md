@@ -3,7 +3,7 @@ name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
 sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -21,13 +21,16 @@ A project keeping its own Claude skills gets the same text at `.agent/kb/coop-se
 The setup commit discovers paths by running init on a stripped mirror. Keep real skill
 source directories empty there so init selects the same guide path without copying
 custom skills. The normal preview still mirrors existing files for no-clobber checks.
+Keep every mirror and the private index in `forkspace.GitScratchDir`. A project-local
+`TMPDIR` can be shared with a box or copied into the very tree being compared.
 
 **The desktop review.** The optional AGENTS.md change belongs inside the review because the
 page scrolls past the checklist. Only the review button sends `--commit-changes` with
 `--apply`. The commit compares pre-write files to the original Git tree, excludes staged
 paths and records the exact reviewed bytes with a private index. An index merge keeps
 other staging. The broader `--commit` remains a separate, explicit action.
-Both desktop paths add `--sign`. If signing fails, the files stay written and
+Both desktop paths add `--sign`. Recheck index compatibility after signing and
+before moving the branch. Unrelated staging can still merge. If signing fails, the files stay written and
 the retry command keeps `--sign`.
 
 For a new generated toolchain, `setup_build` binds the mirror's three build inputs,
@@ -224,6 +227,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+
+- 2026-12-24. Setup mirrors and the temporary index use the private Git snapshot root. Signed setup checks staged paths again after signing.
 
 - 2026-12-23 — Verified setup commit checks against concurrent staging, branch changes and index lock recovery.
 - 2026-12-17 — Desktop setup requests signatures for apply, explicit setup and tool version commits. Checked retry after signing fails.

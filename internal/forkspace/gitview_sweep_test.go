@@ -152,7 +152,7 @@ func TestOpenGitViewLaysOutASweptViewAgain(t *testing.T) {
 func TestSweepGitViewsReclaimsOnlyAbandonedSnapshots(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv(GitViewRootEnv, root)
-	live, err := gitScratchDir(t.TempDir())
+	live, err := GitScratchDir(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,5 +180,24 @@ func TestSweepGitViewsReclaimsOnlyAbandonedSnapshots(t *testing.T) {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Errorf("sweep disturbed %s: %v", kept, err)
 		}
+	}
+}
+
+func TestGitScratchDirChecksTheExistingParentBeforeCreation(t *testing.T) {
+	repo := t.TempDir()
+	child := filepath.Join(repo, "source")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(child, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(GitViewRootEnv, filepath.Join(alias, "coop", "gitviews"))
+	if dir, err := GitScratchDir(repo); err == nil {
+		t.Fatalf("created Git state through a project alias: %s", dir)
+	}
+	if entries, err := os.ReadDir(child); err != nil || len(entries) != 0 {
+		t.Fatalf("preview changed the checkout: %v, %v", entries, err)
 	}
 }

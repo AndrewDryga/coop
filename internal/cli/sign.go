@@ -201,7 +201,7 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	// this pass and stop git through ctx, so the deferred cleanup runs.
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	tempRoot, err := os.MkdirTemp("", "coop-sign-")
+	tempRoot, err := forkspace.GitScratchDir(repo)
 	if err != nil {
 		return 0, fmt.Errorf("create signing scratch: %w", err)
 	}

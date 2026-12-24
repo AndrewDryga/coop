@@ -849,7 +849,7 @@ func orEmpty(list []string) []string {
 
 // planChanges runs setup on a mirror of repo and records how the mirror changed.
 func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error {
-	dir, err := os.MkdirTemp("", "coop-init-plan-")
+	dir, err := forkspace.GitScratchDir(repo)
 	if err != nil {
 		return err
 	}
@@ -1006,7 +1006,7 @@ func (p *initPlanJSON) digest(c initChoices) string {
 
 // setupTree is what the folders setup reads and writes hold now, by path.
 func setupTree(repo string) (map[string]scaffold.TreeEntry, error) {
-	dir, err := os.MkdirTemp("", "coop-init-tree-")
+	dir, err := forkspace.GitScratchDir(repo)
 	if err != nil {
 		return nil, err
 	}

@@ -494,6 +494,8 @@ This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
 
+- 2026-12-24. Setup mirrors and the temporary index use the private Git snapshot root. Signed setup checks staged paths again after signing.
+
 - 2026-12-24 — A project startup approval follows the current worktree's merge, rebase,
   cherry-pick, revert, sequencer and bisect markers. Only during an operation does it bind
   the exact parent commit too. A fresh decision can resolve a conflict. No Git operation

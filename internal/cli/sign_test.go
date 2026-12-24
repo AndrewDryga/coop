@@ -995,7 +995,7 @@ func TestSignUnpushedCleansUpWhenInterrupted(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(dir, "nosystem"))
 	scratch := t.TempDir()
-	t.Setenv("TMPDIR", scratch)
+	t.Setenv(forkspace.GitViewRootEnv, scratch)
 
 	repo := t.TempDir()
 	for _, args := range [][]string{
@@ -1031,7 +1031,7 @@ func TestSignUnpushedCleansUpWhenInterrupted(t *testing.T) {
 	if !pathExists(started) {
 		t.Fatal("git never ran the signing program")
 	}
-	if left, _ := filepath.Glob(filepath.Join(scratch, "coop-sign-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(scratch, "snapshot-*")); len(left) != 0 {
 		t.Errorf("interrupted signing left scratch behind: %v", left)
 	}
 	if list := forkspace.GitOut(repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
@@ -1051,7 +1051,9 @@ func TestSignUnpushedWritesNoTrackedFiles(t *testing.T) {
 	ran, found := filepath.Join(dir, "ran"), filepath.Join(dir, "found")
 	const marker = "tracked-content-7f3a"
 	program := filepath.Join(dir, "look-gpg")
-	script := "#!/bin/sh\n: > " + ran + "\ngrep -rl " + marker + " " + scratch + " > " + found + "\nexit 1\n"
+	script := "#!/bin/sh\nset -- " + shellWord(scratch) + "/snapshot-*\n" +
+		"test -f \"$1/message\" || exit 1\n: > " + shellWord(ran) +
+		"\ngrep -rl " + marker + " \"$1\" > " + shellWord(found) + "\nexit 1\n"
 	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1061,9 +1063,10 @@ func TestSignUnpushedWritesNoTrackedFiles(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", globalCfg)
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(dir, "nosystem"))
-	t.Setenv("TMPDIR", scratch)
+	t.Setenv(forkspace.GitViewRootEnv, scratch)
 
 	repo := t.TempDir()
+	t.Setenv("TMPDIR", repo)
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -1091,7 +1094,7 @@ func TestSignUnpushedWritesNoTrackedFiles(t *testing.T) {
 		}
 	})
 	if !pathExists(ran) {
-		t.Fatal("git never ran the signing program")
+		t.Fatal("expected the signer to see a private message outside the checkout")
 	}
 	if hits, err := os.ReadFile(found); err != nil || len(hits) != 0 {
 		t.Errorf("the signing scratch held tracked file contents while git signed: %q (%v)", hits, err)

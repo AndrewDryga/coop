@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -656,6 +657,66 @@ func TestInitSignedSetupCommits(t *testing.T) {
 			}
 			if !hasSignature(repo, "HEAD") || projectGit(t, repo, "rev-parse", "HEAD^") != before {
 				t.Fatalf("expected a new signed commit on the original parent, got %+v", out)
+			}
+		})
+	}
+}
+
+func TestInitSignedSetupRechecksTheOwnersIndex(t *testing.T) {
+	for _, path := range []string{"AGENTS.md", "unrelated.txt"} {
+		t.Run(path, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("GIT_CONFIG_GLOBAL", hostSigningConfig(t))
+			t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
+			views := t.TempDir()
+			t.Setenv(forkspace.GitViewRootEnv, views)
+			a, repo := planFixture{agent: "codex", files: map[string]string{"go.mod": "module x\n"}}.build(t)
+			projectGit(t, repo, "add", "go.mod")
+			projectGit(t, repo, "commit", "-qm", "Start")
+			before := projectGit(t, repo, "rev-parse", "HEAD")
+			blob := projectGit(t, repo, "rev-parse", "HEAD:go.mod")
+			// Simulate a separate client staging a change while the owner
+			// approves the signature. Keep the working files as reviewed.
+			signer := filepath.Join(t.TempDir(), "sign")
+			stage := shellWords([]string{"git", "-C", repo, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path})
+			script := "#!/bin/sh\nset -e\nenv -i PATH=\"$PATH\" " + stage + "\nexec ssh-keygen \"$@\"\n"
+			if err := os.WriteFile(signer, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			projectGit(t, repo, "config", "--global", "gpg.ssh.program", signer)
+			scratch := filepath.Join(repo, "scratch")
+			if err := os.Mkdir(scratch, 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", scratch)
+			var plan initPlanJSON
+			runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
+			var index string
+			beforeSetupStore = func() {
+				paths, err := filepath.Glob(filepath.Join(views, "snapshot-*", "index"))
+				if err != nil || len(paths) != 1 {
+					t.Errorf("expected one private setup index outside the checkout, got %v, %v", paths, err)
+					return
+				}
+				index = paths[0]
+			}
+			t.Cleanup(func() { beforeSetupStore = nil })
+			var out initApplyJSON
+			if code := runInitJSON(t, a, []string{"--apply", plan.Digest, "--commit-changes", "--sign", "--json"}, &out); code != 0 || !out.Applied {
+				t.Fatalf("setup failed with code %d, applied=%t, %d unexpected changes", code, out.Applied, len(out.Differences))
+			}
+			if _, err := os.Stat(index); index == "" || !os.IsNotExist(err) {
+				t.Errorf("missing or retained setup index %q: %v", index, err)
+			}
+			if got := projectGit(t, repo, "rev-parse", ":"+path); got != blob {
+				t.Fatal("owner's staged content changed")
+			}
+			if path == "AGENTS.md" {
+				if out.Committed != "" || !strings.Contains(out.CommitError, "staging area") || projectGit(t, repo, "rev-parse", "HEAD") != before {
+					t.Fatalf("expected staging conflict before moving the branch, commit=%q error=%q", out.Committed, out.CommitError)
+				}
+			} else if out.Committed == "" || !hasSignature(repo, "HEAD") || projectGit(t, repo, "diff", "--cached", "--name-only") != path {
+				t.Fatalf("unrelated staging interfered with signing: %s", out.CommitError)
 			}
 		})
 	}

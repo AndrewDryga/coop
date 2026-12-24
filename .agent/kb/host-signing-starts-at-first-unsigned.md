@@ -3,7 +3,7 @@ name: host-signing-starts-at-first-unsigned
 description: Host signing preserves ordered parents and signs only unsigned commits and their descendants inside the requested range.
 subsystem: loop
 sources: [internal/cli/sign.go, internal/loop/loop.go, internal/loop/host.go, internal/loop/review_packet.go, internal/forkspace/git.go, internal/cli/commands.go, internal/tasks/pending_review.go, internal/cli/loop_cmd.go]
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
 Four host signing passes use `signRange` in `internal/cli/sign.go`. Review's Sign and
@@ -19,6 +19,8 @@ back in the range when the upstream came in through a second parent.
 Traps:
 - **No checkout.** `resignCommit` passes each ordered parent to `commit-tree -S`,
   substituting just the IDs copied in this pass. Git uses the host committer.
+  Keep the message in a host Git snapshot outside the checkout so a shared
+  temporary folder never exposes the signing scratch. Remove it before the ref update.
   Verify each tree, author, encoding, message, signature header and ordered
   parent list on readback. Verify the total count to catch identical copies
   of two different commits. Commit dates can change the order of parallel
@@ -58,6 +60,8 @@ Regressions: `TestSignUnpushedStartsAtTheFirstUnsignedCommit`, `TestSignUnpushed
 `TestCommitSigned`, all in `internal/cli`.
 
 ## Changelog
+
+- 2026-12-24. Kept the signing message under the Git view root and checked cleanup on interruption.
 - 2026-12-16 — Reproduced Review's sole unsigned merge in the 40 commits of
   `21ba8c048..87e87f647`. Explicit signing preserves all parents. Covered by
   `TestCmdSignPreservesMerges`, `TestCmdSignChecksBothParentsBeforeUpdating`

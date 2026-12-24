@@ -48,7 +48,7 @@ const setupCommitMessage = "Set up co:op"
 // a mirror of it a plan already made, which holds everything setup reads and is far smaller to
 // walk. The desktop app asks often, so the cost matters.
 func (a *app) setupFiles(repo, from string) ([]string, error) {
-	dir, err := os.MkdirTemp("", "coop-init-files-")
+	dir, err := forkspace.GitScratchDir(repo)
 	if err != nil {
 		return nil, err
 	}
@@ -780,7 +780,7 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	if checkout.head != head || checkout.branch != branch || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged
 	}
-	dir, err := os.MkdirTemp("", "coop-init-commit-")
+	dir, err := forkspace.GitScratchDir(repo)
 	if err != nil {
 		return "", err
 	}
@@ -876,8 +876,14 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged
 	}
-	if err := update.Check(ctx, repo); err != nil {
-		return "", initFailed(failed, "Cannot merge the reviewed files with the current staging area.", "Check what is staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)), "No commit was made.")
+	checkIndex := func() error {
+		if err := update.Check(ctx, repo); err != nil {
+			return initFailed(failed, "Cannot merge the reviewed files with the current staging area.", "Check what is staged: git diff --cached -- "+ui.SafeInline(shellWords(setup.paths)), "No commit was made.")
+		}
+		return nil
+	}
+	if err := checkIndex(); err != nil {
+		return "", err
 	}
 	args := []string{"-c", "user.useConfigOnly=true", "commit-tree"}
 	if p.sign {
@@ -905,6 +911,13 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	move := forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, branch, id, old)
 	if branch == "" {
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
+	}
+	// Signing can wait for a person. Check for competing staged edits
+	// again before moving the branch, even if HEAD has not moved.
+	if p.sign {
+		if err := checkIndex(); err != nil {
+			return "", err
+		}
 	}
 	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged

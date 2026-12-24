@@ -43,7 +43,7 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err != nil {
 		return nil, err
 	}
-	dir, err := gitScratchDir(workTree)
+	dir, err := GitScratchDir(workTree)
 	if err != nil {
 		return nil, err
 	}

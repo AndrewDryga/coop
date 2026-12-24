@@ -580,7 +580,7 @@ func TestInitPlanReportsWhatSetupRefuses(t *testing.T) {
 		t.Fatalf("plan over a linked .agent/loop.yaml = (%d, %v), want a refusal", code, err)
 	}
 	text := err.Error()
-	if !strings.Contains(text, "Could not create .agent/loop.yaml") || strings.Contains(text, "coop-init-plan-") || !strings.Contains(text, "No files were changed.") {
+	if !strings.Contains(text, "Could not create .agent/loop.yaml") || strings.Contains(text, "snapshot-") || !strings.Contains(text, "No files were changed.") {
 		t.Errorf("the refusal does not name the project's file: %s", text)
 	}
 	if diff := initTextChange(before, treeText(t, repo)); diff != "" {

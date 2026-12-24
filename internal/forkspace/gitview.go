@@ -263,10 +263,10 @@ func gitViewRoot() (string, error) {
 	return root, nil
 }
 
-// Transient snapshots carry the same authority as a
-// cached view. The box cannot mount the Git view root. TMPDIR, on the
-// other hand, can be a folder shared with a running box.
-func gitScratchDir(repo string) (string, error) {
+// GitScratchDir creates a private directory for transient Git state and
+// setup mirrors. A box cannot mount the Git view root, but it may share
+// TMPDIR with the host. The caller removes the directory when finished.
+func GitScratchDir(repo string) (string, error) {
 	root, err := GitViewRoot()
 	if err != nil {
 		return "", err
@@ -277,6 +277,21 @@ func gitScratchDir(repo string) (string, error) {
 	}
 	if within(root, repo) {
 		return "", errors.New("host Git views must be outside the checkout")
+	}
+	// A missing state folder can be below an alias of a project
+	// subdirectory. Even a refused preview must not create it there.
+	for parent := root; ; parent = filepath.Dir(parent) {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if errors.Is(err, os.ErrNotExist) && parent != filepath.Dir(parent) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if within(resolved, repo) {
+			return "", errors.New("host Git views must be outside the checkout")
+		}
+		break
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
