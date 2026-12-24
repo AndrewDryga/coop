@@ -97,7 +97,13 @@ Before and after comparing tracked bytes, read flags and stage entries together 
 `git ls-files -v --stage -z`. Hash the stage bytes without the tag so old journals still
 match. A change to skip-worktree alone leaves the staged object ID unchanged.
 
+Before writing the checkout, and again before moving the ref, check the
+worktree for an unfinished Git operation. If one starts after checkout
+verification, leave the journal at `checkout_verified`. Revalidate the
+branch and content on retry. A successful retry only moves the pending ref.
+
 ## Changelog
+- 2026-12-23 — Keep a paused host operation separate from fork publication.
 - 2026-12-23 — Split a verified checkout from an attempted ref update. Recovery preserves a
   branch rollback, a reappearing file and a changed checklist. It never repeats the checkout.
 - 2026-12-23 — Recheck index flags on both sides of the parent read. Kept the journal digest stable.

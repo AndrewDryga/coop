@@ -479,24 +479,6 @@ func (s uncommittedSetup) toolVersionsJSON() *initToolVersionsJSON {
 	return &initToolVersionsJSON{Path: toolVersionsFile, Text: string(s.reads[0].text), Digest: s.digest}
 }
 
-// gitOperationInProgress names the rebase, merge, cherry-pick or revert the repository is in the
-// middle of, or "". Git keeps that state in the repository's own git dir.
-func gitOperationInProgress(repo string) string {
-	for _, state := range [][2]string{
-		{"rebase-merge", "rebase"}, {"rebase-apply", "rebase"}, {"MERGE_HEAD", "merge"},
-		{"CHERRY_PICK_HEAD", "cherry-pick"}, {"REVERT_HEAD", "revert"},
-	} {
-		out, err := forkspace.GitRefCommand(context.Background(), repo, "rev-parse", "--path-format=absolute", "--git-path", state[0]).Output()
-		if err != nil {
-			continue
-		}
-		if path := strings.TrimSpace(string(out)); path != "" && fileExists(path) {
-			return state[1]
-		}
-	}
-	return ""
-}
-
 // initCommitJSON is coop init --commit --json.
 type initCommitJSON struct {
 	Version   int  `json:"version"`
@@ -538,9 +520,9 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 	if !repositoryTop(repo) {
 		return 1, initFailed(failed, "This folder is inside a Git repository, and is not its top folder.", "No files were changed.")
 	}
-	if operation := gitOperationInProgress(repo); operation != "" {
-		return 1, initFailed(failed, "A "+operation+" is in progress in this repository.",
-			"Finish or abort the "+operation+", then run coop init --commit again.", "No files were changed.")
+	if err := forkspace.CheckGitPublication(repo); err != nil {
+		return 1, initFailed(failed, sentence(ui.SafeInline(firstLine(err))),
+			"Check git status and finish any pending Git operation, then run coop init --commit again.", "No files were changed.")
 	}
 	checkout := currentSetupBase(repo)
 	var setup uncommittedSetup
@@ -657,7 +639,7 @@ func currentSetupBase(repo string) *setupBase {
 // commitApplied excludes any path carrying earlier work, even a setup file.
 // Compare the original bytes with Git, and commit only the exact reviewed result.
 func (p initPreview) commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
-	if !repositoryTop(repo) || plan.Fork != nil || gitOperationInProgress(repo) != "" {
+	if !repositoryTop(repo) || plan.Fork != nil || forkspace.CheckGitPublication(repo) != nil {
 		return "", errors.New("finish any Git operation and commit from the project root")
 	}
 	changes := map[string]initChangeJSON{}
@@ -795,7 +777,7 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	}
 	// Empty in a repository with no commit, where this commit is the first.
 	head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", tip+"^{commit}")
-	if checkout.head != head || checkout.branch != branch || gitOperationInProgress(repo) != "" {
+	if checkout.head != head || checkout.branch != branch || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged
 	}
 	dir, err := os.MkdirTemp("", "coop-init-commit-")
@@ -891,7 +873,7 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 		}
 	}
 	setup.paths = paths
-	if *currentSetupBase(repo) != *checkout || gitOperationInProgress(repo) != "" {
+	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged
 	}
 	if err := update.Check(ctx, repo); err != nil {
@@ -924,7 +906,7 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	if branch == "" {
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
 	}
-	if *currentSetupBase(repo) != *checkout || gitOperationInProgress(repo) != "" {
+	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
 		return "", errSetupCheckoutChanged
 	}
 	if text, err := move.CombinedOutput(); err != nil {
@@ -932,14 +914,14 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	}
 	published := setupBase{branch: branch, head: id}
 	checkStaging := "Check what is still staged: git diff --cached -- " + ui.SafeInline(shellWords(setup.paths))
-	if *currentSetupBase(repo) != published || gitOperationInProgress(repo) != "" {
+	if *currentSetupBase(repo) != published || forkspace.CheckGitPublication(repo) != nil {
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and the checkout changed",
 			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging)
 	}
 	if err := update.Apply(repo); err != nil {
 		// Name a path-limited repair only if the same change would still
 		// merge. A reset could otherwise discard a competing staged edit.
-		if !toolVersions && p.apply == "" && *currentSetupBase(repo) == published && gitOperationInProgress(repo) == "" && update.Check(ctx, repo) == nil {
+		if !toolVersions && p.apply == "" && *currentSetupBase(repo) == published && forkspace.CheckGitPublication(repo) == nil && update.Check(ctx, repo) == nil {
 			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellWords(setup.paths))
 		}
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",

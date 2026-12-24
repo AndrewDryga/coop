@@ -61,11 +61,16 @@ func parentRefusal(err error, journaled bool) *ui.UsageError {
 	if journaled {
 		kept = "\nco:op kept the journal of the interrupted merge. Do not reset your project. Fix this, then run the merge again."
 	}
+	var operation *forkspace.GitOperationError
 	var locked *parentLockedError
 	var dirty *parentDirtyError
 	switch {
 	case errors.As(err, &dirty) && !journaled:
 		return parentDirtyBlock(dirty)
+	case errors.As(err, &operation):
+		return ui.CommandFailed("Git has an unfinished operation",
+			"Finish the "+operation.Name+" in this checkout before merging the fork."+kept,
+			[2]string{"Check Git:", "git status"})
 	case errors.Is(err, errParentDetached):
 		return ui.CommandFailed("Your project is not on a branch",
 			"A merge puts the fork's commits on the branch your project has checked out, and HEAD is detached."+kept,
@@ -241,6 +246,9 @@ func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int
 		if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
 			return isolatedParent{}, fmt.Errorf("read the branch the project has checked out: %w", err)
 		}
+		if err := forkspace.CheckGitPublication(canonical); err != nil {
+			return isolatedParent{}, err
+		}
 		return isolatedParent{}, errParentDetached
 	}
 	head, err := observed(canonical, "rev-parse", "--verify", "HEAD^{commit}")
@@ -305,6 +313,11 @@ func captureIsolatedCheckoutBounded(repo string, detachedAllowed bool, depth int
 	endIndex, err := isolatedIndex(canonical, depth > 0)
 	if err != nil || !bytes.Equal(index, endIndex) {
 		return isolatedParent{}, errors.Join(errors.New("parent index changed while capturing isolated land"), err)
+	}
+	// Let a real index conflict name the paths that need attention.
+	// A clean index alone does not mean Git finished the operation.
+	if err := forkspace.CheckGitPublication(canonical); err != nil {
+		return isolatedParent{}, err
 	}
 	sum := sha256.Sum256(index)
 	return isolatedParent{canonical, metadata, target, head, tree, fmt.Sprintf("%x", sum), fmt.Sprintf("%x", content.Sum(nil))}, nil

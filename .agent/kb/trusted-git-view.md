@@ -459,7 +459,17 @@ case names the same file, so a delete of `Main` removes `main` (`same_file_name`
 pair). `finish` carries HEAD back only when the real HEAD did not move, so a caller that needs
 the switch to have happened reads HEAD afterwards.
 
+### Publication during a Git operation
+
+`CheckGitPublication` inspects the worktree's own Git directory. A clean
+index can belong to a paused merge. A sequencer can pause between commits.
+The real operation markers, bisect start and index lock count even when a
+private view omits them. A linked checkout does not block its siblings.
+Setup checks again after signing and before applying its staged delta.
+This read takes no lock and cannot reserve the checkout against a later edit.
+
 ## Changelog
+- 2026-12-23 — Share the worktree operation check between setup and isolated publication.
 
 - 2026-12-23 — Verified setup commit checks against concurrent staging, branch changes and index lock recovery.
 - 2026-12-23 — Host-file approvals use one private Git snapshot per observation. The symbolic HEAD binds the branch while staged entries, flags and the cached diff bind the relevant paths. Unrelated staging and same-branch commits can proceed. A busy index holds publication. A change to the common sparse settings, worktree configuration switch, per-worktree file or sparse pattern list requires fresh review. The sparse settings come from the same bounded config parse used for the trusted projection, even for an in-tree linked config.

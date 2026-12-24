@@ -360,6 +360,16 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 				return false, err
 			}
 		}
+		// A merge may pause on a clean index, or the user may switch
+		// branches at the same commit after checkout verification. Keep
+		// the verified journal resumable until we actually attempt the ref.
+		target, err := observed(repo, "symbolic-ref", "--quiet", "HEAD")
+		if err != nil || target != intent.Parent.Target {
+			return false, parentChangedRefusal(true, err)
+		}
+		if err := forkspace.CheckGitPublication(repo); err != nil {
+			return false, parentChangedRefusal(true, err)
+		}
 		intent.Phase = "ref_attempted"
 		if err := writeIsolatedRecord(repo, landIntentPath(repo, intent.Fork), intent); err != nil {
 			return false, err

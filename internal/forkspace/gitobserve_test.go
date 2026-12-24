@@ -245,3 +245,33 @@ func TestReviewBaseTracksLinkedConfig(t *testing.T) {
 		t.Fatal("bare boolean matched explicitly empty value")
 	}
 }
+
+func TestGitPublicationUsesOnlyTheCurrentWorktree(t *testing.T) {
+	repo, run := viewTestRepo(t)
+	work := filepath.Join(t.TempDir(), "linked")
+	run("worktree", "add", "--detach", work, "HEAD")
+	dir, _, err := gitDirsOf(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START", "index.lock"} {
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(dir, name)
+			if err := os.Symlink("missing", marker); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckGitPublication(work); err == nil {
+				t.Fatalf("ignored %s", name)
+			}
+			if err := CheckGitPublication(repo); err != nil {
+				t.Fatalf("blocked sibling: %v", err)
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckGitPublication(work); err != nil {
+				t.Fatalf("did not resume: %v", err)
+			}
+		})
+	}
+}

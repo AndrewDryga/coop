@@ -256,6 +256,15 @@ func TestIsolatedReviewOpenSaysHowTheKeptCopyGoesAway(t *testing.T) {
 	}
 }
 
+func readPublicationFile(t *testing.T, file string) string {
+	t.Helper()
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 func TestIsolatedVerifiedCheckoutResumesOnlyThePendingRef(t *testing.T) {
 	for _, change := range []string{"none", "tracked bytes", "removed file", "index flags", "branch", "index lock", "missing proof", "legacy", "rolled back"} {
 		t.Run(change, func(t *testing.T) {
@@ -319,15 +328,7 @@ func TestIsolatedVerifiedCheckoutResumesOnlyThePendingRef(t *testing.T) {
 			saved := filepath.Join(repo, "notes.local")
 			writeTaskFile(t, saved, "keep\n")
 			index := filepath.Join(repo, ".git", "index")
-			read := func(file string) string {
-				t.Helper()
-				body, err := os.ReadFile(file)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return string(body)
-			}
-			originalIndex := read(index)
+			originalIndex := readPublicationFile(t, index)
 			moves := 0
 			c.afterIsolatedCheckout = func() error { t.Fatal("checkout repeated"); return nil }
 			c.afterLandFastForward = func() error { moves++; return nil }
@@ -351,10 +352,10 @@ func TestIsolatedVerifiedCheckoutResumesOnlyThePendingRef(t *testing.T) {
 					t.Fatal("lost candidate", err)
 				}
 			}
-			if change == "removed file" && read(filepath.Join(repo, "README.md")) != "restored by the editor\n" {
+			if change == "removed file" && readPublicationFile(t, filepath.Join(repo, "README.md")) != "restored by the editor\n" {
 				t.Fatal("recovery removed an external edit")
 			}
-			if read(index) != originalIndex || read(incoming) != want || read(saved) != "keep\n" {
+			if readPublicationFile(t, index) != originalIndex || readPublicationFile(t, incoming) != want || readPublicationFile(t, saved) != "keep\n" {
 				t.Fatal("recovery changed files or staging")
 			}
 		})
@@ -406,5 +407,50 @@ func TestIsolatedRemovalsAllowReviewedDirectoryChanges(t *testing.T) {
 	git(t, repo, "commit", "-qm", "swap directory and file")
 	if err := checkIsolatedRemovals(repo, before, isolatedHead(t, repo)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIsolatedPublicationWaitsForTheCurrentOperation(t *testing.T) {
+	for _, when := range []string{"before checkout", "before ref"} {
+		t.Run(when, func(t *testing.T) {
+			repo, ws, id, c := isolatedTestFork(t)
+			isolatedTestCommit(t, ws, "new.txt", "reviewed\n")
+			before := isolatedHead(t, repo)
+			marker := filepath.Join(repo, ".git", "MERGE_HEAD")
+			pause := func() error {
+				writeTaskFile(t, marker, before+"\n")
+				return nil
+			}
+			if when == "before ref" {
+				c.afterIsolatedCheckout = pause
+			} else {
+				_ = pause()
+			}
+			first, err := c.mergeOne(repo, gatePlan{}, id.Name, false)
+			defer first.approval.close()
+			if err == nil || first.landed || isolatedHead(t, repo) != before || readPublicationFile(t, marker) != before+"\n" {
+				t.Fatalf("changed paused checkout: %+v, %v", first, err)
+			}
+			intent, pending, err := readIsolatedIntent(repo, id)
+			if err != nil || pending != (when == "before ref") || pending && intent.Phase != "checkout_verified" {
+				t.Fatalf("unexpected recovery state: %v %q %v", pending, intent.Phase, err)
+			}
+			if !pending {
+				if _, err := os.Stat(filepath.Join(repo, "new.txt")); !os.IsNotExist(err) {
+					t.Fatal("checkout started during merge")
+				}
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if pending {
+				c.afterIsolatedCheckout = func() error { t.Fatal("checkout repeated"); return nil }
+			}
+			next, err := c.mergeOne(repo, gatePlan{}, id.Name, false)
+			defer next.approval.close()
+			if err != nil || !next.landed || readPublicationFile(t, filepath.Join(repo, "new.txt")) != "reviewed\n" {
+				t.Fatalf("publication failed after merge finished: %+v, %v", next, err)
+			}
+		})
 	}
 }

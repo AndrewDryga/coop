@@ -150,6 +150,9 @@ func CheckoutIsolatedTree(ctx context.Context, repository, before, publication s
 	if err := includeTrustedCheckoutConfig(ctx, view); err != nil {
 		return err
 	}
+	if err := checkGitPublicationDir(view.gitDir); err != nil {
+		return err
+	}
 	// read-tree expects refreshed stat data. The caller already verifies all bytes
 	// semantically; -q leaves unchanged hydrated LFS entries alone without filters.
 	refresh := TrustedGitCommand(ctx, repository, view.envFrom(IndependentGitEnv()),
@@ -170,6 +173,52 @@ func CheckoutIsolatedTree(ctx context.Context, repository, before, publication s
 		return errors.Join(fmt.Errorf("checkout isolated tree: %w: %s", runErr, strings.TrimSpace(string(output))), ctx.Err())
 	}
 	return ctx.Err()
+}
+
+// GitOperationError identifies a paused operation in the target worktree.
+type GitOperationError struct{ Name string }
+
+func (e *GitOperationError) Error() string {
+	return "a " + e.Name + " is in progress in this repository"
+}
+
+// CheckGitPublication refuses to mix a new publication with an unfinished
+// operation in this worktree. The index can already be clean, and a private
+// Git view may omit the sequencer or a lock held by another process.
+func CheckGitPublication(repo string) error {
+	dir, _, err := gitDirsOf(repo)
+	if err != nil {
+		return err
+	}
+	return checkGitPublicationDir(dir)
+}
+
+func checkGitPublicationDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, name := range slices.Concat(viewOperationState, []string{"sequencer", "BISECT_START", "index.lock"}) {
+		_, err := root.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("cannot check Git operation state: %w", err)
+		}
+		operation := gitOperations[name]
+		switch name {
+		case "sequencer":
+			operation = "Git sequence"
+		case "BISECT_START":
+			operation = "bisect"
+		case "index.lock":
+			return errors.New("the Git index is locked")
+		}
+		return &GitOperationError{Name: operation}
+	}
+	return nil
 }
 
 // ObserveReviewBase fingerprints the checkout a host file approval will

@@ -134,7 +134,7 @@ func TestInitCommitIndexAdviceKeepsOtherStagedChanges(t *testing.T) {
 	var plan initPlanJSON
 	runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
 	head := projectGit(t, repo, "rev-parse", "HEAD")
-	// Another Git command holds the index, so the commit's last step cannot write it.
+	// A lock visible before publication stops the commit altogether.
 	lock := filepath.Join(repo, ".git", "index.lock")
 	if err := os.WriteFile(lock, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -143,6 +143,28 @@ func TestInitCommitIndexAdviceKeepsOtherStagedChanges(t *testing.T) {
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
+	if code != 1 || refused.Cause != "The Git index is locked." || projectGit(t, repo, "rev-parse", "HEAD") != head ||
+		projectGit(t, repo, "diff", "--cached", "--name-only") != "staged.go" {
+		t.Fatalf("locked index = exit %d, %+v", code, refused)
+	}
+	// A transient failure only on the live read-tree comes after the
+	// commit. The dry-run must still work to justify the printed advice.
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case " $* " in
+  *" read-tree --no-sparse-checkout --no-recurse-submodules -i -m "*) exit 1 ;;
+esac
+exec ` + shellWords([]string{realGit}) + ` "$@"
+`
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	code, refused = initRefusal(t, a, "--commit", plan.Git.UncommittedDigest, "--json")
 	if code != 1 || refused.Headline != "Committed the setup files, and could not update the index" || projectGit(t, repo, "rev-parse", "HEAD") == head {
 		t.Fatalf("commit = exit %d, %+v", code, refused)
 	}
