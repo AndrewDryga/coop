@@ -2,7 +2,7 @@
 name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
-sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go, internal/forkspace/generation.go, internal/sessionsvc/acp.go, internal/box/run.go, internal/box/native_home_live_test.go, internal/box/native_home_launch_test.go, internal/box/codex_appserver_probe_test.go]
+sources: [internal/agent/fork_history.go, internal/agent/fork_history_test.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go, internal/forkspace/generation.go, internal/sessionsvc/acp.go, internal/box/run.go, internal/box/native_home_live_test.go, internal/box/native_home_launch_test.go, internal/box/codex_appserver_probe_test.go]
 updated: 2026-12-23
 ---
 
@@ -33,11 +33,22 @@ descriptor closure for every registered provider. `BenchmarkSessionLookupLargeHi
 time and allocations diagnostically; it has no machine-sensitive threshold. Do not add a secondary
 index or cache unless this evidence first demonstrates a real bound the adapters cannot meet.
 
-A new isolated fork (generation record v5) has its own native homes per account, its own
+An isolated fork (generation record v4 or v5) has its own native homes per account, its own
 ACP home per provider and its own editor bindings. All three use `resolveHistory`. The
 workspace and generation determine a single key. The matching v2 home owner records both.
-Reusing a name gives the new fork a different key. Ordinary forks (v3) and pre-upgrade
-isolated forks (v4) keep their existing project homes. No previous history is copied.
+Reusing a name gives the new fork a different key. Ordinary forks (v3) keep their project homes. Only v4
+imports conversations. The old home retains its ownership and its files. Take the private
+home lock first, then the parent lock. Before publishing the new owner, copy only session
+data identified by the adapter for a verified workspace spelling. Legacy filenames can
+collide. Check transcript cwd for Claude and first-line metadata for Codex, including archives.
+Use Grok's bucket cwd and Antigravity's single-workspace rows or recall plus a conversation DB.
+Rebuild the summary index in a fresh database. Never attach a shared override to a generation.
+
+A timestamp predating the generation excludes a record. For recovered v4 records the anchor's
+birth time, where available, predates recovery. This filter cannot prove authorship. Treat
+transcripts as data throughout. The importer bounds traversal and copied bytes. A failed
+import keeps the original, leaves the unpublished copy for recovery and retries under lock.
+The ACP import receipt stays beside the owner record, outside the writable home.
 
 Codex declares `ShellSnapshotDir`. In `Run` the whole credential scope gets a fresh scratch
 folder for each client declaring this capability, including peers and format correction.
@@ -67,6 +78,8 @@ lock, judges again, then `os.RemoveAll`; at most 1000 homes per pass. Homes are 
 synced (docs/configuration.md); a synced home would let one machine delete another's history.
 
 ## Changelog
+
+- 2026-12-23 — checked private v4 import, interrupted creation, adapter resume and editor account changes.
 
 - 2026-12-23 — gave each native and ACP launch its own Codex model catalogs.
 

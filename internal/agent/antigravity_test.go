@@ -992,6 +992,30 @@ func TestAntigravityIndexReadsAnUncheckpointedLog(t *testing.T) {
 	if got := antigravityWorkspaceConversations(home, "/private/tmp/repo"); !slices.Equal(got, []string{id}) {
 		t.Fatalf("conversations = %v, want the one only the log holds", got)
 	}
+	mustWriteSessionHistory(t, filepath.Join(state, "conversations", id+".db"), "history")
+	copy := t.TempDir()
+	ids, err := ImportForkHistory(t.Context(), antigravityAgent{}, home, copy, "/private/tmp/repo", time.Time{})
+	if err != nil || !ids[id] || !slices.Equal(antigravityWorkspaceConversations(copy, "/private/tmp/repo"), []string{id}) {
+		t.Fatalf("lost uncheckpointed conversation on import: %v, %v", ids, err)
+	}
+}
+
+func TestAntigravityForkHistoryRecallOnly(t *testing.T) {
+	const id = "14a1076d-4449-4c3f-8cb5-377ef1cc57d3"
+	const cwd = "/repo"
+	from := t.TempDir()
+	state := filepath.Join(from, antigravityState)
+	mustWriteSessionHistory(t, filepath.Join(state, "cache", "last_conversations.json"), `{"/repo":"`+id+`"}`)
+	for _, exists := range []bool{false, true} {
+		if exists {
+			mustWriteSessionHistory(t, filepath.Join(state, "conversations", id+".db"), "history")
+		}
+		dest := t.TempDir()
+		ids, err := ImportForkHistory(t.Context(), antigravityAgent{}, from, dest, cwd, time.Time{})
+		if err != nil || ids[id] != exists || (antigravityLastConversation(dest, cwd) == id) != exists {
+			t.Fatalf("store exists %v: imported %v, %v", exists, ids, err)
+		}
+	}
 }
 
 // The catalog lists the families a target pairs with an effort: from agy's model option when it sends

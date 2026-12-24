@@ -715,6 +715,55 @@ func (a claudeAgent) StartSession(cfg *config.Config, id string) []string {
 	return append(a.base(cfg), "--session-id", id)
 }
 
+func (claudeAgent) importForkHistory(m *forkHistory) error {
+	seen := map[string]bool{}
+	for _, cwd := range m.workspaces {
+		dir := filepath.Join("projects", ClaudeProjectKey(cwd))
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if err := importClaudeBucket(m, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func importClaudeBucket(m *forkHistory, dir string) error {
+	return m.each(dir, func(e os.DirEntry) error {
+		id, ok := strings.CutSuffix(e.Name(), ".jsonl")
+		if !ok || e.IsDir() || !ValidSessionID(id) || m.ids[id] {
+			return nil
+		}
+		// Punctuation collapses to dashes in the bucket name. Check the
+		// transcript itself before crediting an ID to this workspace.
+		err := m.file(filepath.Join(dir, e.Name()), func(f *os.File) string {
+			dec := json.NewDecoder(io.LimitReader(f, 1<<20))
+			for {
+				var event struct{ Cwd, SessionID string }
+				if dec.Decode(&event) != nil {
+					return ""
+				}
+				if event.Cwd == "" {
+					continue
+				}
+				if !slices.Contains(m.workspaces, event.Cwd) || event.SessionID != "" && event.SessionID != id {
+					return ""
+				}
+				return id
+			}
+		})
+		if err != nil || !m.ids[id] {
+			return err
+		}
+		if err := m.sidecars(filepath.Join(dir, id)); err != nil {
+			return err
+		}
+		return m.sidecars(filepath.Join("file-history", id))
+	})
+}
+
 // Resume pins the coop-owned session id — claude stores a session at
 // projects/<cwd>/<id>.jsonl — so re-entry lands on exactly that conversation, never a
 // loop or consult session that merely shares the cwd (which `--continue` would pick).

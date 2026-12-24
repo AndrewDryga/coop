@@ -311,3 +311,44 @@ func TestThreadBindingsLockSurvivesASyncedMode(t *testing.T) {
 		t.Error("a lock others can write was accepted")
 	}
 }
+
+func TestThreadBindingsImportForkOnce(t *testing.T) {
+	src, dst := OpenThreadBindings(t.TempDir()), OpenThreadBindings(t.TempDir())
+	want := acpproxy.SessionBinding{Provider: "codex", AdapterID: "latest"}
+	other := acpproxy.SessionBinding{Provider: "claude", AdapterID: "latest"}
+	src.Save("continued", want)
+	src.Save("changed", want)
+	src.Save("foreign", other)
+	src.Save("unrelated", acpproxy.SessionBinding{Provider: "codex", AdapterID: "different"})
+	dst.Save("changed", other)
+	copied := map[string]map[string]bool{"codex": {"latest": true}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := dst.ImportFork(ctx, src.dir, copied); err == nil {
+		t.Fatal("completed interrupted import")
+	}
+	if err := dst.ImportFork(t.Context(), src.dir, copied); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]acpproxy.SessionBinding{"continued": want, "changed": other} {
+		if got, ok := dst.Lookup(k); !ok || got != v {
+			t.Fatalf("%s: %v, %v", k, got, ok)
+		}
+	}
+	for _, k := range []string{"foreign", "unrelated"} {
+		if _, ok := dst.Lookup(k); ok {
+			t.Fatalf("imported %s", k)
+		}
+	}
+	dst.Forget("continued")
+	dst = OpenThreadBindings(dst.dir)
+	if err := dst.ImportFork(t.Context(), src.dir, copied); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := dst.Lookup("continued"); ok {
+		t.Fatal("reimported deleted thread")
+	}
+	if got, ok := src.Lookup("continued"); !ok || got != want {
+		t.Fatal("source changed")
+	}
+}

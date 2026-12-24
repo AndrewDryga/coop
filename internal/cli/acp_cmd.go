@@ -955,6 +955,13 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		return 1, err
 	}
 	bindings := acpctl.OpenThreadBindings(bindingsDir)
+	source, imported, err := box.LegacyACPThreads(ctx, a.cfg, repo, bindingsDir, bindings.ForkImported)
+	if err != nil {
+		return 1, err
+	}
+	if err := bindings.ImportFork(ctx, source, imported); err != nil {
+		return 1, fmt.Errorf("recover isolated editor threads: %w", err)
+	}
 	// A thread reopened here after its editor restarted keeps the task claims its agent made.
 	followThreadClaims(ctx, a.cfg, repo, bindings)
 	closeRefresh := a.acpRefresh.start(ctrl)

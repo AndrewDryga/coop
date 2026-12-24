@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -50,8 +51,10 @@ func HistoryKey(repo string) (key, project string, err error) {
 }
 
 type historyDomain struct {
-	project    string
-	generation forkspace.Generation
+	project      string
+	generation   forkspace.Generation
+	legacyParent string
+	legacySince  time.Time
 }
 
 func (d historyDomain) key() string {
@@ -90,12 +93,16 @@ func resolveHistory(repo string) (historyDomain, error) {
 	if identity == nil {
 		return historyDomain{project: canonical}, nil
 	}
-	private, err := forkspace.PrivateProviderHomes(project, *identity)
+	private, since, err := forkspace.ProviderHomeScope(project, *identity)
 	if err != nil {
 		return historyDomain{}, err
 	}
 	if private {
-		return historyDomain{project: canonical, generation: identity.Generation}, nil
+		domain := historyDomain{project: canonical, generation: identity.Generation, legacySince: since}
+		if !since.IsZero() {
+			domain.legacyParent, err = filepath.EvalSymlinks(project)
+		}
+		return domain, err
 	}
 	parent, err := filepath.EvalSymlinks(project)
 	if err != nil {

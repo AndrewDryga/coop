@@ -47,8 +47,8 @@ type Identity struct {
 
 // generationRecord binds a fork's logical generation to one physical workspace. Version 3 names a
 // private hardlink anchor whose live inode is compared with the marker in the workspace on every
-// authoritative open. Version 4 isolated forks keep their original shared history. Version 5
-// isolated forks have their own provider homes so a name reused later starts clean.
+// authoritative open. Version 4 used shared homes before migration. Version 5
+// isolated forks have always had their own provider homes.
 type generationRecord struct {
 	Version         int        `json:"version"`
 	Name            string     `json:"name"`
@@ -226,11 +226,22 @@ func IsolatedGeneration(repo string, identity Identity) (bool, error) {
 	return record.Isolated, err
 }
 
-// PrivateProviderHomes is fixed when a fork is created. Reopening older isolated forks keeps
-// their existing conversations available until they can be migrated independently.
-func PrivateProviderHomes(repo string, identity Identity) (bool, error) {
+// ProviderHomeScope keeps the original generation immutable. Only v4
+// needs an import from the previously shared repository home.
+func ProviderHomeScope(repo string, identity Identity) (private bool, importSince time.Time, err error) {
 	record, err := matchingGeneration(repo, identity)
-	return record.Version == forkGenerationIsolatedVersion, err
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	if record.Version == forkGenerationSharedHomeVersion {
+		importSince = record.CreatedAt
+		// A recovered record dates from recovery, but the anchor predates
+		// the first launch. Never use the writable marker's mtime here.
+		if created := anchorCreated(filepath.Join(StateDir(repo), record.WorkspaceAnchor)); !created.IsZero() && created.Before(importSince) {
+			importSince = created
+		}
+	}
+	return record.Isolated, importSince, nil
 }
 
 func matchingGeneration(repo string, identity Identity) (generationRecord, error) {

@@ -283,3 +283,99 @@ func pruneThreadBindings(dir string, now time.Time) {
 		}
 	}
 }
+
+func (s *ThreadBindings) importMarker(provider string) string {
+	return filepath.Join(s.custody(), "imported-"+filepath.Base(s.path(provider)))
+}
+
+// ForkImported avoids reopening an old provider home after the one-time handoff.
+func (s *ThreadBindings) ForkImported(provider string) bool {
+	_, err := os.Lstat(s.importMarker(provider))
+	return err == nil
+}
+
+// ImportFork copies the latest adapter mapping only for conversations the
+// host imported. A completed import cannot bring back a deleted thread.
+// A retry after interruption never overwrites a newer mapping.
+func (s *ThreadBindings) ImportFork(ctx context.Context, source string, imported map[string]map[string]bool) error {
+	if source == "" || len(imported) == 0 {
+		return nil
+	}
+	if source == s.dir {
+		return errors.New("fork editor history still shares the parent bindings")
+	}
+	lock, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	pending := map[string]map[string]bool{}
+	for provider, ids := range imported {
+		if !s.ForkImported(provider) {
+			pending[provider] = ids
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	old := &ThreadBindings{dir: source}
+	reader, err := old.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	dir, err := safefile.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	cutoff := time.Now().Add(-threadBindingMaxAge)
+	for {
+		entries, err := dir.ReadDir(128)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			raw, err := safefile.ReadRegular(dir, entry.Name(), maxThreadBindingBytes)
+			if errors.Is(err, safefile.ErrTooLarge) || errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			var b threadBinding
+			if json.Unmarshal(raw, &b) != nil || b.EditorID == "" || b.Updated.Before(cutoff) ||
+				!bindingToken(b.Provider, 64) || !bindingToken(b.AdapterID, 256) ||
+				!pending[b.Provider][b.AdapterID] || filepath.Base(old.path(b.EditorID)) != entry.Name() {
+				continue
+			}
+			path := s.path(b.EditorID)
+			if _, err := os.Lstat(path); err == nil {
+				continue
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := config.WriteFileAtomic(path, raw); err != nil {
+				return err
+			}
+		}
+	}
+	if err := syncThreadDirectory(s.dir); err != nil {
+		return err
+	}
+	for provider := range pending {
+		if err := config.WriteFileAtomic(s.importMarker(provider), []byte("1\n")); err != nil {
+			return err
+		}
+	}
+	return nil
+}

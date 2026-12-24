@@ -14,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // Ownership is outside the mounted home. A writable native index or settings file
@@ -224,6 +225,11 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 			return "", fmt.Errorf("initialize native home (retained at %s): %w", home, err)
 		}
 	}
+	if domain.legacyParent != "" {
+		if err := domain.importHistory(ctx, cfg, root, home, repo, want); err != nil {
+			return "", fmt.Errorf("copy existing fork conversations from the retained project history: %w", err)
+		}
+	}
 	// The seed is provider code; never publish a home it left readable by others.
 	child, err := os.Open(home)
 	if err != nil {
@@ -248,9 +254,119 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 	if err != nil {
 		return "", err
 	}
+	if domain.generation != "" {
+		if current, err := resolveHistory(repo); err != nil || current != domain {
+			return "", errors.Join(errors.New("fork changed while preparing its conversations"), err)
+		}
+	}
 	// All or nothing: a half-written owner record would refuse this home forever.
 	if err := writeAccountPrivate(root, "owner.json", append(data, '\n')); err != nil {
 		return "", fmt.Errorf("native home publication needs recovery: %w", err)
 	}
 	return home, nil
+}
+
+// The v4 home belongs to the parent. Hold both custody locks while importing
+// from it. Lock order is private fork then parent, never the reverse.
+func (d historyDomain) importHistory(ctx context.Context, cfg *config.Config, root *accountAuthorityRoot, home, repo string, want nativeHomeOwner) error {
+	parent := historyDomain{project: d.legacyParent}
+	parts := []string{want.Provider, "acp-homes", parent.key()}
+	if !want.ACP {
+		parts = []string{want.Provider, "native-homes", want.Account, parent.key()}
+	}
+	path := filepath.Join(append([]string{cfg.ConfigDir}, parts...)...)
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	old, err := openPrivateAccountTree(cfg.ConfigDir, parts...)
+	if err != nil {
+		return err
+	}
+	defer old.close()
+	lock, err := old.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	var owner nativeHomeOwner
+	found, err := config.ReadRecord(filepath.Join(old.path, "owner.json"), &owner)
+	if err != nil || !found {
+		return err
+	}
+	if owner != parent.owner(want.Provider, want.Account, want.ACP) {
+		return errors.New("the previous home has a different owner")
+	}
+	a, ok := agents.Get(want.Provider)
+	if !ok {
+		return errors.New("unknown provider for conversation import")
+	}
+	// Import only this generation's verified paths. A common override
+	// (such as /workspace) cannot identify one fork.
+	if cwd := Workdir(cfg, repo); cwd != repo && cwd != d.project {
+		ui.Warning("Some older "+want.Provider+" conversations may belong to another workspace",
+			"Coop kept conversations under the shared COOP_WORKDIR in the original project.",
+			"Open the original project with that working directory to resume them.")
+	}
+	ids, err := agents.ImportForkHistory(ctx, a, filepath.Join(old.path, "home"), home, d.project, d.legacySince, repo)
+	if err != nil {
+		return err
+	}
+	if !want.ACP {
+		return nil
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return writeAccountPrivate(root, "imported-threads.json", data)
+}
+
+// LegacyACPThreads returns the source directory and the transcript IDs that
+// made it into this exact generation. Cold editor loads resolve a binding
+// before they start the provider, so prepare any existing editor homes now.
+func LegacyACPThreads(ctx context.Context, cfg *config.Config, repo, bindingsDir string, completed func(string) bool) (string, map[string]map[string]bool, error) {
+	d, err := resolveHistory(repo)
+	if err != nil || d.legacyParent == "" {
+		return "", nil, err
+	}
+	if bindingsDir != filepath.Join(cfg.ConfigDir, "acp-threads", d.key(), "bindings") {
+		return "", nil, errors.New("fork changed before editor import")
+	}
+	key := historyKeyOf(d.legacyParent)
+	source := filepath.Join(cfg.ConfigDir, "acp-threads", key, "bindings")
+	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
+		return "", nil, nil
+	} else if err != nil {
+		return "", nil, err
+	}
+	ids := map[string]map[string]bool{}
+	for _, name := range agents.Names() {
+		if completed(name) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(cfg.ConfigDir, name, "acp-homes", key, "owner.json")); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", nil, err
+		}
+		home, err := PrepareNativeHome(ctx, cfg, name, "", repo, true)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", nil, ctx.Err()
+			}
+			ui.Warning("Could not restore older "+name+" editor threads", ui.SafeInline(err.Error()), "The original history is intact. The next editor launch will retry.")
+			continue
+		}
+		if filepath.Base(filepath.Dir(home)) != d.key() {
+			return "", nil, errors.New("fork changed during editor import")
+		}
+		var imported map[string]bool
+		if _, err := config.ReadRecord(filepath.Join(filepath.Dir(home), "imported-threads.json"), &imported); err != nil {
+			return "", nil, err
+		}
+		ids[name] = imported
+	}
+	return source, ids, nil
 }

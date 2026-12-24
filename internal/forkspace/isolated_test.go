@@ -135,7 +135,7 @@ func TestIsolatedGenerationPersistsAndRecoversItsBoundary(t *testing.T) {
 	if isolated, err := IsolatedGeneration(repo, identity); err != nil || !isolated {
 		t.Fatalf("recovery downgraded isolation = %v, %v", isolated, err)
 	}
-	if private, err := PrivateProviderHomes(repo, identity); err != nil || !private {
+	if private, since, err := ProviderHomeScope(repo, identity); err != nil || !private || !since.IsZero() {
 		t.Fatalf("recovered private homes = %v, %v", private, err)
 	}
 }

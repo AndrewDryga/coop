@@ -1538,8 +1538,26 @@ func codexSessionID(root *os.Root, path, cwd, source string) string {
 	if err != nil {
 		return ""
 	}
+	defer f.Close()
+	return codexMetadataID(f, []string{cwd}, source)
+}
+
+func (codexAgent) importForkHistory(m *forkHistory) error {
+	for _, dir := range []string{"sessions", "archived_sessions"} {
+		if err := m.walk(dir, 0, func(path string) error {
+			if !strings.HasSuffix(path, ".jsonl") {
+				return nil
+			}
+			return m.file(path, func(f *os.File) string { return codexMetadataID(f, m.workspaces, "") })
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func codexMetadataID(f io.Reader, workspaces []string, source string) string {
 	line, readErr := bufio.NewReader(io.LimitReader(f, codexSessionMetadataLimit+1)).ReadString('\n')
-	_ = f.Close()
 	if len(line) > codexSessionMetadataLimit || (readErr != nil && readErr != io.EOF) {
 		return ""
 	}
@@ -1550,7 +1568,7 @@ func codexSessionID(root *os.Root, path, cwd, source string) string {
 		} `json:"payload"`
 	}
 	if json.Unmarshal([]byte(line), &meta) != nil || meta.Type != "session_meta" ||
-		meta.Payload.Cwd != cwd || source != "" && meta.Payload.Source != source || !ValidSessionID(meta.Payload.ID) {
+		!slices.Contains(workspaces, meta.Payload.Cwd) || source != "" && meta.Payload.Source != source || !ValidSessionID(meta.Payload.ID) {
 		return ""
 	}
 	return meta.Payload.ID

@@ -2,8 +2,8 @@
 name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
-sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
-updated: 2026-12-21
+sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/box/native_home.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
+updated: 2026-12-23
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -81,7 +81,15 @@ silently still reopens on a fresh session.
 Not covered: stitching the earlier transcripts into the reopened thread. co:op only guarantees the
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
+For a v4 isolated fork, `LegacyACPThreads` prepares earlier editor homes before the first cold
+load. `ImportFork` accepts a provider and adapter ID only from that generation's host receipt.
+It checks the source filename, preserves newer mappings and writes a completion marker per
+provider under binding custody. Forgetting a thread after that point survives restart. A
+provider whose home cannot be copied can retry independently of those already complete.
+
 ## Changelog
+
+- 2026-12-23 — checked v4 provider receipts and binding replay across deletion and restart.
 - 2026-12-21 — a load answered with a fresh session now carries `_meta.coop.recreated: true` in its
   result (`recreatedMeta` in `internal/acpproxy/proxy.go`). A fresh `coop acp` cannot tell an
   unprompted thread from one whose transcript was lost (Antigravity after an app restart), so the

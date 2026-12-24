@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/mcp"
+	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
 type grokAgent struct{}
@@ -536,6 +537,81 @@ func (grokAgent) WatchSessions(home, cwd string) func() []string {
 			return ""
 		}
 		return filepath.Base(filepath.Dir(path))
+	})
+}
+
+func grokImportSummary(m *forkHistory, path string) (os.FileInfo, error) {
+	f, err := safefile.OpenRegular(m.root, filepath.Join(path, "summary.json"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+func (grokAgent) importForkHistory(m *forkHistory) error {
+	return m.each("sessions", func(e os.DirEntry) error {
+		if !e.IsDir() {
+			return nil
+		}
+		bucket := filepath.Join("sessions", e.Name())
+		decoded, err := url.PathUnescape(e.Name())
+		marker := err != nil || !filepath.IsAbs(decoded)
+		if marker {
+			data, err := safefile.ReadRegular(m.root, filepath.Join(bucket, ".cwd"), 4096)
+			if err != nil {
+				return nil
+			}
+			decoded = strings.TrimSpace(string(data))
+		}
+		if !slices.Contains(m.workspaces, decoded) {
+			return nil
+		}
+		return m.each(bucket, func(session os.DirEntry) error {
+			if !session.IsDir() || !ValidSessionID(session.Name()) {
+				return nil
+			}
+			path := filepath.Join(bucket, session.Name())
+			dir, err := safefile.OpenDir(m.root, path)
+			if err != nil {
+				return err
+			}
+			mode, err := safefile.LstatMode(dir, "summary.json")
+			dir.Close()
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !mode.IsRegular() {
+				return nil
+			}
+			info, err := grokImportSummary(m, path)
+			if err != nil {
+				return err
+			}
+			if info.ModTime().Before(m.since) {
+				return nil
+			}
+			if err := m.sidecars(path); err != nil {
+				return err
+			}
+			if copied, err := os.Stat(filepath.Join(m.dest, path, "summary.json")); err != nil || !copied.Mode().IsRegular() {
+				return errors.New("session changed during import")
+			}
+			if marker {
+				check, err := safefile.ReadRegular(m.root, filepath.Join(bucket, ".cwd"), 4096)
+				if err != nil || strings.TrimSpace(string(check)) != decoded {
+					return errors.New("session folder changed during import")
+				}
+				if err := os.WriteFile(filepath.Join(m.dest, bucket, ".cwd"), []byte(decoded), 0600); err != nil {
+					return err
+				}
+			}
+			m.ids[session.Name()] = true
+			return nil
+		})
 	})
 }
 

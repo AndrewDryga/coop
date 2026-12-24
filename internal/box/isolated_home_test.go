@@ -1,6 +1,7 @@
 package box
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -150,11 +151,27 @@ func TestOlderIsolatedForkKeepsResumeAndEditorBindings(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+	transcript, _ := json.Marshal(map[string]string{"cwd": ws, "sessionId": id})
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), transcript, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if identity, err := forkspace.EnsureIsolatedGenerationLocked(repo, name); err != nil || identity.Generation != generation {
+		t.Fatalf("restore v4: %v %v", identity, err)
 	}
 	bindings, err := ACPThreadBindingsDir(cfg, repo)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Preserve a failed first attempt. Neither a half-copy nor an editor
+	// binding from that attempt may become the published version.
+	unpublished, err := NativeHomePath(cfg, "claude", "work", ws, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(unpublished, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unpublished, "partial"), []byte("retain"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	claude, _ := agents.Get("claude")
@@ -164,14 +181,52 @@ func TestOlderIsolatedForkKeepsResumeAndEditorBindings(t *testing.T) {
 			t.Fatalf("reopen = %v, %v", identity, err)
 		}
 		home, err := PrepareNativeHome(t.Context(), cfg, "claude", "work", ws, false)
-		if err != nil || home != parent {
+		if err != nil || home == parent {
 			t.Fatalf("reopened home = %q, %v", home, err)
 		}
 		if _, ok := claude.Resume(cfg, home, ws, id); !ok {
 			t.Fatal("lost the existing conversation")
 		}
-		if dir, err := ACPThreadBindingsDir(cfg, ws); err != nil || dir != bindings {
+		if dir, err := ACPThreadBindingsDir(cfg, ws); err != nil || dir == bindings {
 			t.Fatalf("reopened bindings = %q, %v", dir, err)
 		}
+	}
+	if remnants, _ := filepath.Glob(filepath.Join(filepath.Dir(unpublished), ".home-abandoned-*", "partial")); len(remnants) != 1 {
+		t.Fatalf("lost partial home %v", remnants)
+	}
+	if _, err := os.Stat(filepath.Join(unpublished, "partial")); !os.IsNotExist(err) {
+		t.Fatal("published partial home")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, id+".jsonl")); err != nil || string(data) != string(transcript) {
+		t.Fatal("source transcript changed")
+	}
+	acp, err := PrepareNativeHome(t.Context(), cfg, "claude", "work", repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := filepath.Join(acp, "projects", agents.ClaudeProjectKey(ws))
+	if err := os.MkdirAll(bucket, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bucket, id+".jsonl"), transcript, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := ACPThreadBindingsDir(cfg, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, ids, err := LegacyACPThreads(t.Context(), cfg, ws, dst, func(string) bool { return false })
+	if err != nil || source != bindings || !ids["claude"][id] {
+		t.Fatalf("editor import: %s %v, %v", source, ids, err)
+	}
+	editor, err := PrepareNativeHome(t.Context(), cfg, "claude", "other", ws, true)
+	if err != nil || editor == acp {
+		t.Fatalf("account switch: %s %v", editor, err)
+	}
+	if _, ok := claude.Resume(cfg, editor, ws, id); !ok {
+		t.Fatal("lost editor conversation during account switch")
+	}
+	if _, ids, err := LegacyACPThreads(t.Context(), cfg, ws, dst, func(string) bool { return true }); err != nil || len(ids) != 0 {
+		t.Fatalf("repeated migration: %v %v", ids, err)
 	}
 }

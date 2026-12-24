@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/safefile"
 	_ "modernc.org/sqlite" // agy's conversation index is SQLite
 )
 
@@ -119,4 +121,177 @@ func copySessionFile(root *os.Root, name, dst string) bool {
 	}
 	_, err = io.Copy(out, io.LimitReader(src, antigravitySummaryLimit))
 	return out.Close() == nil && err == nil
+}
+
+// Rebuild only rows belonging to this one workspace with a matching
+// conversation store. No schema or triggers from the parent are imported.
+func (antigravityAgent) importForkHistory(m *forkHistory) error {
+	dir, err := os.MkdirTemp("", "coop-fork-agy-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	const summary = "conversation_summaries.db"
+	recall := map[string]string{}
+	for _, cwd := range m.workspaces {
+		if last := antigravityLastConversation(m.root.Name(), cwd); last != "" {
+			recall[cwd] = last
+		}
+	}
+	for _, name := range []string{summary, summary + "-wal"} {
+		data, err := safefile.ReadRegular(m.root, filepath.Join(antigravityState, name), antigravitySummaryLimit)
+		if errors.Is(err, os.ErrNotExist) {
+			if name == summary {
+				return saveForkSummaries(m, nil, recall)
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			return err
+		}
+	}
+	selected, err := forkSummaries(m, filepath.Join(dir, summary), recall)
+	if err != nil {
+		return err
+	}
+	return saveForkSummaries(m, selected, recall)
+}
+
+type forkSummary struct {
+	id, uris        string
+	title           sql.NullString
+	modified, steps sql.NullInt64
+}
+
+func forkSummaries(m *forkHistory, path string, recall map[string]string) ([]forkSummary, error) {
+	src, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	ctx, cancel := context.WithTimeout(m.ctx, antigravityIndexDeadline)
+	defer cancel()
+	var kind string
+	if err := src.QueryRowContext(ctx, "SELECT type FROM sqlite_master WHERE name = 'conversation_summaries'").Scan(&kind); err != nil {
+		return nil, err
+	}
+	if kind != "table" {
+		return nil, errors.New("invalid conversation index")
+	}
+	// Older indexes have only the two identity columns.
+	var count int
+	if err := src.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('conversation_summaries') WHERE name IN ('title','last_modified_time','step_count')").Scan(&count); err != nil {
+		return nil, err
+	}
+	fields := "NULL,NULL,NULL"
+	if count == 3 {
+		fields = "substr(title,1,65536),last_modified_time,step_count"
+	}
+	rows, err := src.QueryContext(ctx, "SELECT conversation_id, substr(workspace_uris,1,65537), "+fields+
+		" FROM conversation_summaries WHERE length(conversation_id) = 36 LIMIT 100001")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	want := map[string]bool{}
+	for _, cwd := range m.workspaces {
+		want[(&url.URL{Scheme: "file", Path: cwd}).String()] = true
+	}
+	var selected []forkSummary
+	for n := 0; rows.Next(); n++ {
+		if n >= 100000 {
+			return nil, errors.New("conversation index too large")
+		}
+		var row forkSummary
+		if err := rows.Scan(&row.id, &row.uris, &row.title, &row.modified, &row.steps); err != nil {
+			return nil, err
+		}
+		var workspaces []string
+		if antigravityConversation(row.id) && json.Unmarshal([]byte(row.uris), &workspaces) == nil && len(workspaces) == 1 && want[workspaces[0]] {
+			selected = append(selected, row)
+		} else {
+			// A stale cache cannot overrule a different indexed workspace.
+			for cwd, id := range recall {
+				if id == row.id {
+					delete(recall, cwd)
+				}
+			}
+		}
+	}
+	return selected, rows.Err()
+}
+
+func saveForkSummaries(m *forkHistory, selected []forkSummary, recall map[string]string) error {
+	for cwd, id := range recall {
+		if !slices.ContainsFunc(selected, func(row forkSummary) bool { return row.id == id }) {
+			uris, err := json.Marshal([]string{(&url.URL{Scheme: "file", Path: cwd}).String()})
+			if err != nil {
+				return err
+			}
+			selected = append(selected, forkSummary{id: id, uris: string(uris)})
+		}
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	state := filepath.Join(m.dest, antigravityState)
+	if err := os.MkdirAll(filepath.Join(state, "cache"), 0700); err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(state, "conversation_summaries.db")}).String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(m.ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY,
+		workspace_uris TEXT, title TEXT, last_modified_time INTEGER, step_count INTEGER)`); err != nil {
+		return err
+	}
+	for _, row := range selected {
+		id := row.id
+		base := filepath.Join(antigravityState, "conversations", id+".db")
+		if err := m.file(base, func(*os.File) string { return id }); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if !m.ids[id] {
+			continue
+		}
+		for _, rel := range []string{base + "-wal", filepath.Join(antigravityState, "annotations", id+".pbtxt")} {
+			if err := m.file(rel, nil); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		if err := m.sidecars(filepath.Join(antigravityState, "brain", id)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO conversation_summaries VALUES (?,?,?,?,?)", id, row.uris, row.title, row.modified, row.steps); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for cwd, last := range recall {
+		if !m.ids[last] {
+			delete(recall, cwd)
+		}
+	}
+	if len(recall) > 0 {
+		data, err := json.Marshal(recall)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(state, "cache", "last_conversations.json"), data, 0600)
+	}
+	return nil
 }
