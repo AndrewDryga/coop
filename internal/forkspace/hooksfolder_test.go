@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // HooksFolder is core.hooksPath as a folder inside the repository: the repository's own setting
@@ -86,5 +88,38 @@ func TestBlobAt(t *testing.T) {
 	}
 	if _, ok := BlobAt(repo, "HEAD", "web/missing.json", 64); ok {
 		t.Error("BlobAt read a file the revision does not hold")
+	}
+}
+
+func TestGitInputTracked(t *testing.T) {
+	repo, git := gitrepo.NewCommitted(t)
+	write := func(name string) {
+		file := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("tracked"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("incoming")
+	write("folder/tracked")
+	git("add", "incoming", "folder")
+	git("commit", "-qm", "first layout")
+	git("rm", "-q", "incoming")
+	git("commit", "-qm", "second layout")
+	write("incoming/sibling")
+	write("staged")
+	git("add", "incoming", "staged")
+	for name, want := range map[string]bool{
+		"incoming/missing":     true,
+		"STAGED/missing/rules": true,
+		"folder/tracked":       true,
+		"folder/private":       false,
+		"folder/new/rules":     false,
+	} {
+		if got, err := GitInputTracked(t.Context(), repo, name, true); err != nil || got != want {
+			t.Errorf("GitInputTracked(%q) = %t, %v, want %t", name, got, err, want)
+		}
 	}
 }

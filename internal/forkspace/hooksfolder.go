@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -111,6 +112,17 @@ func BlobAt(repo, rev, path string, limit int64) (data []byte, ok bool) {
 // one private view. A branch switch must never check out source into a copy
 // that disappears on exit. Neither query needs an excludes file or hooks.
 func HookFolderTracked(ctx context.Context, repo, rel string, linkedConfig []byte, fold bool) (bool, error) {
+	return gitPathTracked(ctx, repo, rel, linkedConfig, fold, false)
+}
+
+// GitInputTracked also checks for tracked files where protection of a
+// settings path would require a directory. A checkout must remain free
+// to install such a file even when the whole directory is missing now.
+func GitInputTracked(ctx context.Context, repo, rel string, fold bool) (bool, error) {
+	return gitPathTracked(ctx, repo, rel, nil, fold, true)
+}
+
+func gitPathTracked(ctx context.Context, repo, rel string, linkedConfig []byte, fold, parents bool) (bool, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
 		return true, err
@@ -119,23 +131,34 @@ func HookFolderTracked(ctx context.Context, repo, rel string, linkedConfig []byt
 	if err := copyObservationIndex(ctx, view); err != nil {
 		return true, err
 	}
-	spec := ":(literal)" + rel
+	magic := "literal"
 	if fold {
 		// The spelling in Git may predate a case-only change on disk.
-		spec = ":(literal,icase)" + rel
+		magic += ",icase"
 	}
-	for _, args := range [][]string{
-		{"ls-files", "-z", "--", spec},
-		{"rev-list", "--all", "--full-history", "-1", "--", spec},
-	} {
-		var found hookHistoryOutput
-		cmd := TrustedGitCommand(ctx, repo, view.observationEnv(IndependentGitEnv()), args...)
-		cmd.Stdout = &found
-		if err := cmd.Run(); err != nil {
-			return true, err
+	for name := rel; name != "." && name != "/"; name = path.Dir(name) {
+		spec := ":(" + magic + ")" + name
+		for _, args := range [][]string{
+			{"ls-files", "-z", "--", spec},
+			{"rev-list", "--all", "--full-history", "-1", "--", spec},
+		} {
+			if name != rel {
+				// The trailing slash excludes descendants but leaves a
+				// matching file. A tracked sibling needs no special handling.
+				args = append(args, ":(exclude,"+magic+")"+name+"/")
+			}
+			var found hookHistoryOutput
+			cmd := TrustedGitCommand(ctx, repo, view.observationEnv(IndependentGitEnv()), args...)
+			cmd.Stdout = &found
+			if err := cmd.Run(); err != nil {
+				return true, err
+			}
+			if found {
+				return true, nil
+			}
 		}
-		if found {
-			return true, nil
+		if !parents {
+			break
 		}
 	}
 	return false, nil

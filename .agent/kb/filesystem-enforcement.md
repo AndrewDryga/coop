@@ -506,6 +506,17 @@ Facts that are easy to get wrong:
   including checkout conflicts. Recursive updates pass `GIT_DIR=.git` and rely on
   the common directory returned by Git's probe. This launcher is a compatibility aid.
   Filesystem rules still enforce the write restrictions for every program.
+- **Relative child attributes and excludes.** Use the worktree registration or
+  module's `core.worktree` and require a matching return pointer. The common config
+  applies to registered worktrees too. A previous, shorter `config.worktree` route
+  to the same include must not suppress the common one. Bound registrations and
+  history probes independently to 16 each. Use the owning checkout's trusted index
+  and local history for each link and destination. A parent that used to be a file
+  must also remain editable. Exclude descendants when looking for that case.
+  Git can exit zero leaving stale bytes on a refused switch. A registration outside
+  the checkout has no local base. A history failure, including a module config link
+  the trusted Git view refuses, leaves these additional paths shared. Absolute
+  targets, config includes and the original top-level protections stay separate.
 - **Where a relative path starts.** `core.attributesFile` and `core.excludesFile` from the
   checkout's top folder; an include from the folder of the file that names it, by that file's
   name and not where a link leads (`../.gitconfig` in `.git/config` is `.gitconfig`). `~/x` is
@@ -1278,6 +1289,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24 — Bind relative exclude and attribute paths to their own registered checkout and check its history.
 
 - 2026-12-24 — Cover linked common settings and preserve recursive updates in initialized modules.
 

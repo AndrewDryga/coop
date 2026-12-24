@@ -434,6 +434,14 @@ start beside the Git filename, even when that file is a link. co:op checks the m
 first, up to 16 settings files and four levels of includes. It scans up to 16 MiB of extra
 module settings. Ordinary modules that name no other files leave the include budget intact.
 Startup lists the settings co:op could not check.</p>
+<p>For relative <code>core.attributesFile</code> and <code>core.excludesFile</code> paths in initialized
+submodules and linked worktrees inside the project, co:op checks the checkout that
+uses the setting. It protects untracked files and links inside that checkout when
+it can verify the registration and Git history. A file in that checkout&#39;s index
+or history stays editable so a branch switch can replace it. A host Git command
+can read those edits before review. The check covers up to 16 additional checkouts
+and 16 paths. A path outside the child checkout or one whose history could not
+be verified gets no additional protection.</p>
 <p>In co:op&#39;s images, <code>git submodule update</code> can advance an initialized module and its nested
 modules without rewriting an already correct <code>core.worktree</code>. A real settings change still
 needs a host update. A custom Git installation may try to rewrite that setting even when

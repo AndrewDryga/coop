@@ -3489,3 +3489,56 @@ PY`)
 		}
 	}
 }
+
+func TestFilesystemRelativeModuleInputsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	liveServiceState(t)
+	repo, git := gitrepo.New(t)
+	repo = realPath(t, repo)
+	source, child := gitrepo.New(t)
+	putHostFile(t, source, "rules", "*.foo coop-fixture=first\n", 0644)
+	putHostFile(t, source, "other", "first\n", 0644)
+	child("add", "rules", "other")
+	child("commit", "-qm", "first")
+	child("branch", "earlier")
+	child("rm", "-q", "other")
+	putHostFile(t, source, "rules", "*.foo coop-fixture=second\n", 0644)
+	child("commit", "-qam", "second")
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "group/lib")
+	git("commit", "-qm", "with module")
+	git("-C", "group/lib", "config", "include.path", "../../../../settings/common")
+	putHostFile(t, repo, "settings/common", "[core]\n\texcludesFile = local.ignore\n\tattributesFile = other/nested\n\tattributesFile = rules\n", 0644)
+	putHostFile(t, repo, "group/lib/local.ignore", "local.*\n", 0644)
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	var output bytes.Buffer
+	var report FilesystemReport
+	const script = `cd group/lib
+git check-ignore -q local.fixture
+if (echo '# edit' >>local.ignore) 2>/dev/null; then exit 8; fi
+cmp local.ignore /coop/host-files/group/lib/local.ignore
+check() {
+  grep -Fx "*.foo coop-fixture=$1" rules
+  git check-attr coop-fixture -- file.foo | grep -Fx "file.foo: coop-fixture: $1"
+  test -z "$(git status --porcelain)"
+}
+check second
+git switch --detach origin/earlier
+check first
+grep -Fx first other
+git switch --detach HEAD@{1}
+check second
+test ! -e other`
+	spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", script}}
+	spec.OnFilesystemReport = func(r FilesystemReport) { report = r }
+	code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
+	if err != nil || code != 0 || report.Backend != "bpf" {
+		t.Fatalf("module settings with %s: %d %v\n%s", report.Backend, code, err, output.String())
+	}
+	git("-C", "group/lib", "diff", "--quiet")
+	if readFile(t, filepath.Join(repo, "group/lib/local.ignore")) != "local.*\n" {
+		t.Fatal("host ignore rules changed")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1331,5 +1332,60 @@ func TestInitializedModuleCommonIncludes(t *testing.T) {
 	}
 	if _, notes := gitNamedIn(t, repo); len(notes) != 1 || !strings.Contains(notes[0], "module settings are too large") {
 		t.Fatalf("unbounded module configs or ordinary modules consumed the includes budget: %v", notes)
+	}
+}
+
+func TestLinkedCheckoutRelativeInputs(t *testing.T) {
+	repo, git := gitrepo.NewCommitted(t)
+	repo = realPath(t, repo)
+	source, _ := gitrepo.NewCommitted(t)
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", "--name", "group/library", source, "vendor/lib")
+	git("config", "extensions.worktreeConfig", "true")
+	git("worktree", "add", "-q", "--detach", "local/side")
+	git("-C", "local/side", "config", "--worktree", "core.excludesFile", "inputs/ignored")
+	// The checkout-specific config reaches the same file first, but
+	// its common use still applies to the registered side checkout.
+	git("config", "include.path", "../settings/chain")
+	git("config", "--worktree", "include.path", "../settings/shared")
+	putHostFile(t, repo, "settings/chain", "[include]\n\tpath = shared\n", 0644)
+	putHostFile(t, repo, "settings/shared", "[core]\n\tattributesFile = inputs/common\n", 0644)
+	putHostFile(t, repo, "local/side/inputs/common", "*.foo coop-fixture=side\n", 0644)
+	git("-C", "vendor/lib", "config", "include.path", "../../../../settings/module")
+	putHostFile(t, repo, "settings/module", "[core]\n\texcludesFile = inputs/ignored\n\tattributesFile = inputs/attrs\n", 0644)
+	putHostFile(t, repo, "vendor/lib/inputs/original", "*.foo coop-fixture=module\n", 0644)
+	if err := os.Symlink("original", filepath.Join(repo, "vendor/lib/inputs/attrs")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, "inputs/ignored", "ordinary\n", 0644)
+	for _, base := range []string{"vendor/lib", "local/side"} {
+		putHostFile(t, repo, base+"/inputs/ignored", "ignored-fixture\n", 0644)
+		git("-C", base, "check-ignore", "-q", "ignored-fixture")
+	}
+	cmd := exec.Command("git", "-C", filepath.Join(repo, "vendor/lib"), "check-attr", "coop-fixture", "--", "file.foo")
+	cmd.Env = gitrepo.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "file.foo: coop-fixture: module" {
+		t.Fatalf("module's own attributes = %s, %v", out, err)
+	}
+	if _, notes := gitNamedIn(t, repo); len(notes) != 0 {
+		t.Fatalf("settings notes %v", notes)
+	}
+	_, flags, _ := snapshotFlags(t, repo, fsfilter.Profile{})
+	for _, name := range []string{"vendor/lib/inputs/ignored", "vendor/lib/inputs/attrs", "vendor/lib/inputs/original", "local/side/inputs/ignored", "local/side/inputs/common"} {
+		if flags[name]&fsfilter.ReadOnly == 0 {
+			t.Errorf("missing %s", name)
+		}
+	}
+	if flags["inputs/ignored"]&fsfilter.ReadOnly != 0 {
+		t.Fatal("relative settings were resolved at the parent project")
+	}
+	draft := gitProposals(t, repo)
+	putHostFile(t, draft.Source(), "vendor/lib/inputs/original", "*.foo coop-fixture=edited\n", 0644)
+	review := hostFileReview(t, repo)
+	if len(review.Applicable()) != 1 {
+		t.Fatalf("review = %v", review.Changes)
+	}
+	putHostFile(t, repo, "vendor/lib/.git", "gitdir: ../../.git/modules/other\n", 0644)
+	if _, err := review.Publish(t.Context()); err == nil {
+		t.Fatal("published after module changed stores")
 	}
 }

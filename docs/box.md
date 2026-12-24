@@ -280,6 +280,15 @@ first, up to 16 settings files and four levels of includes. It scans up to 16 Mi
 module settings. Ordinary modules that name no other files leave the include budget intact.
 Startup lists the settings co:op could not check.
 
+For relative `core.attributesFile` and `core.excludesFile` paths in initialized
+submodules and linked worktrees inside the project, co:op checks the checkout that
+uses the setting. It protects untracked files and links inside that checkout when
+it can verify the registration and Git history. A file in that checkout's index
+or history stays editable so a branch switch can replace it. A host Git command
+can read those edits before review. The check covers up to 16 additional checkouts
+and 16 paths. A path outside the child checkout or one whose history could not
+be verified gets no additional protection.
+
 In co:op's images, `git submodule update` can advance an initialized module and its nested
 modules without rewriting an already correct `core.worktree`. A real settings change still
 needs a host update. A custom Git installation may try to rewrite that setting even when

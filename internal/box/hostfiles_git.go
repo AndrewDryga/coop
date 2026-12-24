@@ -2,15 +2,18 @@ package box
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
@@ -120,13 +123,14 @@ func gitInputNames(kind string) []string {
 }
 
 type gitSettingsInput struct {
-	origin     string
-	path       string
-	depth      int
-	moduleRoot bool
+	origin string
+	path   string
+	depth  int
+	common bool // inherited through includes, as distinct from config.worktree
 }
 
-func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) []gitSettingsInput {
+func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, string), unread func(string)) ([]gitSettingsInput, map[string][]string) {
+	linked := map[string][]string{}
 	var settings, common []gitSettingsInput
 	worktree := func(dir, origin string) {
 		if rel, ok := t.child(dir, "config.worktree"); ok {
@@ -179,7 +183,7 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 				if t.mode(cfg)&os.ModeSymlink != 0 {
 					record(cfg, hostsurface.GitSettingsFile, cfg)
 				}
-				common = append(common, gitSettingsInput{origin: cfg, path: cfg, moduleRoot: true})
+				common = append(common, gitSettingsInput{origin: cfg, path: cfg, common: true})
 			}
 		}
 		worktree(dir, origin)
@@ -189,6 +193,7 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 		groups := []string{path.Join(dir, "modules")}
 		for _, wt := range t.gitChildren(path.Join(dir, "worktrees"), &left) {
 			if t.mode(wt).IsDir() {
+				linked[dir] = append(linked[dir], wt)
 				worktree(wt, wt)
 				groups = append(groups, path.Join(wt, "modules"))
 			}
@@ -213,7 +218,146 @@ func (t *hostFileTree) linkedGitInputs(git string, record func(string, string, s
 	if left < 0 {
 		unread("could not list all linked worktree and submodule settings")
 	}
-	return append(settings, common...)
+	return append(settings, common...), linked
+}
+
+// Relative attributes and excludes start at the checkout using the
+// settings. Never infer its path from a module name. A submodule records
+// core.worktree in its config, a linked worktree records its .git file
+// in gitdir. In either case require the return pointer to the same store.
+func (t *hostFileTree) gitInputBase(store string) string {
+	var base string
+	if pointer, ok := t.child(store, "gitdir"); ok {
+		file, ok := t.worktreePointer(pointer, "")
+		if !ok || path.Base(file) != ".git" {
+			return ""
+		}
+		base = path.Dir(file)
+	} else {
+		cfg := t.resolve(store + "/config")
+		if !cfg.ok || len(cfg.missing) != 0 || !t.mode(cfg.final).IsRegular() {
+			return ""
+		}
+		data, err := readSmallFile(t.root, cfg.final)
+		if err != nil {
+			return ""
+		}
+		values, err := listGitConfigBytes("", data)
+		paths := values["core.worktree"]
+		if err != nil || len(paths) != 1 {
+			return ""
+		}
+		rel, ok := gitPathInside(t.root, paths[0], store)
+		if !ok {
+			return ""
+		}
+		at := t.resolve(rel)
+		if !at.ok || len(at.missing) > 0 || len(at.links) > 0 || !t.mode(at.final).IsDir() {
+			return ""
+		}
+		base = at.final
+	}
+	back, ok := t.worktreePointer(base+"/.git", "gitdir: ")
+	if !ok || back != store {
+		return ""
+	}
+	return base
+}
+
+// A single common file may name the same relative input in many
+// checkouts. Bound both the number of registrations inspected and
+// the fan-out of each name, even when most registrations are outside.
+type gitInputWorktrees struct {
+	history map[[2]string]bool
+	tree    *hostFileTree
+	main    string
+	linked  map[string][]string
+	bases   map[string]string
+	unread  func(string)
+}
+
+type gitInputLocation struct {
+	base, origin string
+}
+
+func (w *gitInputWorktrees) locations(next gitSettingsInput) []gitInputLocation {
+	store := next.origin
+	if store == "" {
+		store = w.main
+	} else if next.common {
+		store = path.Dir(store)
+	}
+	locations := []gitInputLocation{}
+	add := func(dir, origin string) bool {
+		base, ok := w.bases[dir]
+		if !ok {
+			if len(w.bases)-1 >= maxGitIncludeFiles {
+				w.unread("more than 16 worktrees use relative Git settings. Additional worktrees were not checked")
+				return false
+			}
+			base = w.tree.gitInputBase(dir)
+			w.bases[dir] = base
+		}
+		if base != "" {
+			locations = append(locations, gitInputLocation{base, origin})
+		}
+		return true
+	}
+	add(store, next.origin)
+	if next.common {
+		for _, wt := range w.linked[store] {
+			if !add(wt, wt+"/config") {
+				break
+			}
+		}
+	}
+	return locations
+}
+
+// Use the child's index and local history. Freezing a tracked attribute
+// or excludes file leaves old bytes behind even when git switch exits 0.
+// Only add protection for new, untracked inputs inside that checkout.
+// The existing protections for absolute paths and the main repo stay.
+func (w *gitInputWorktrees) untracked(ctx context.Context, base, rel string) bool {
+	if base == "." {
+		return true
+	}
+	at := w.tree.resolve(rel)
+	if !at.ok {
+		w.unread("a linked checkout's relative Git input cannot be verified")
+		return false
+	}
+	for _, link := range at.links {
+		if !w.untrackedName(ctx, base, link) {
+			return false
+		}
+	}
+	return w.untrackedName(ctx, base, path.Join(append([]string{at.final}, at.missing...)...))
+}
+
+func (w *gitInputWorktrees) untrackedName(ctx context.Context, base, name string) bool {
+	key := [2]string{base, name}
+	if answer, ok := w.history[key]; ok {
+		return answer
+	}
+	if len(w.history) >= maxGitIncludeFiles {
+		w.unread("more than 16 relative Git input paths. Additional paths were not checked")
+		return false
+	}
+	w.history[key] = false
+	local, ok := strings.CutPrefix(name, base+"/")
+	if !ok || !filepath.IsLocal(local) {
+		w.unread("a relative Git input leaves its linked checkout")
+		return false
+	}
+	root := filepath.Join(w.tree.root, base)
+	tracked, err := forkspace.GitInputTracked(ctx, root, local, w.tree.profile.Fold || foldsCase(filepath.Join(root, ".git")))
+	if err != nil {
+		w.unread(name + " stays shared because Git could not check the linked checkout's history")
+		return false
+	}
+	w.history[key] = !tracked
+	return !tracked
 }
 
 // Bound discovery separately from the number of editable proposals. An
@@ -251,15 +395,21 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			out.unread = append(out.unread, row)
 		}
 	}
-	stores := t.linkedGitInputs(git, add, unread)
+	stores, linked := t.linkedGitInputs(git, add, unread)
+	history, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	worktrees := gitInputWorktrees{
+		tree: t, main: git, linked: linked, bases: map[string]string{git: "."},
+		history: map[[2]string]bool{}, unread: unread,
+	}
 	// Ordinary modules have a config even when they name no host files.
 	// Bound the additional reads independently of the include graph.
 	moduleBytes := maxGitIncludeFiles * maxHostFileBytes
 	// config.worktree counts once extensions.worktreeConfig is set, and Git then follows its
 	// includes too. It is read whether or not the extension is set: the file is the box's to
 	// neither make nor change, so reading it costs nothing and misses nothing.
-	queue := []gitSettingsInput{{path: git + "/config"}, {path: git + "/config.worktree"}}
-	// A file is read once for each name it is reached by: a relative include in it starts from
+	queue := []gitSettingsInput{{path: git + "/config", common: true}, {path: git + "/config.worktree"}}
+	// Each name and scope matters. A relative include in a settings file starts from
 	// the folder of that name, so two names give two sets of targets.
 	read := map[[3]string]bool{}
 	for len(queue) > 0 || len(stores) > 0 {
@@ -274,6 +424,9 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		at := t.resolve(next.path)
 		shown := path.Clean(next.path)
 		use := [3]string{next.origin, next.path, at.final}
+		// An include reached through config.worktree first may later
+		// be inherited by every linked checkout via the common config.
+		common, known := read[use]
 		switch {
 		case !at.ok && at.blocked == "" && !filepath.IsLocal(filepath.FromSlash(shown)):
 			continue // outside the project by its name alone: not the box's to write
@@ -285,12 +438,12 @@ func readGitTargets(t *hostFileTree) gitTargets {
 		case !t.mode(at.final).IsRegular():
 			unread(shown + " is not a regular file")
 			continue
-		case read[use]:
+		case known && (common || !next.common):
 			continue
 		}
 		data, err := readSmallFile(t.root, at.final)
 		interesting := mayNameGitInputs(data)
-		if next.moduleRoot {
+		if next.common && next.origin != "" && next.depth == 0 {
 			moduleBytes -= len(data)
 			if moduleBytes < 0 {
 				unread("the module settings are too large; " + shown + " and the rest were not checked")
@@ -300,11 +453,11 @@ func readGitTargets(t *hostFileTree) gitTargets {
 				continue
 			}
 		}
-		if len(read) >= maxGitIncludeFiles {
+		if !known && len(read) >= maxGitIncludeFiles {
 			unread("more than 16 settings files are included; " + shown + " and the rest were not read")
 			return out
 		}
-		read[use] = true
+		read[use] = next.common
 		if err != nil {
 			unread(shown + " could not be read")
 			continue
@@ -320,17 +473,6 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			unread(shown + " is not a settings file Git can list")
 			continue
 		}
-		// Hooks paths refer to the worktree even in an included file. Keep all
-		// branches' candidates, but bound the number of history checks per launch.
-		// An include is relative to its including name. In contrast,
-		// a relative hook or attributes path belongs to its own worktree,
-		// which need not even be mounted under the current checkout.
-		ownPath := func(value string) (string, bool) {
-			if next.origin != "" && !filepath.IsAbs(value) && !strings.HasPrefix(value, "~/") {
-				return "", false
-			}
-			return gitPathInside(t.root, value, ".")
-		}
 		// Generated copies are classified against the current index. The
 		// parent's index cannot tell us whether a child's hooks are tracked.
 		hooks := values["core.hookspath"]
@@ -338,7 +480,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			hooks = nil
 		}
 		for _, value := range hooks {
-			rel, inside := ownPath(value)
+			rel, inside := gitPathInside(t.root, value, ".")
 			if !inside || slices.Contains(out.hooks, rel) {
 				continue
 			}
@@ -348,10 +490,22 @@ func readGitTargets(t *hostFileTree) gitTargets {
 			}
 			out.hooks = append(out.hooks, rel)
 		}
+		var locations []gitInputLocation
 		for _, key := range []string{"core.attributesfile", "core.excludesfile"} {
 			for _, value := range values[key] {
-				if rel, inside := ownPath(value); inside {
-					add(rel, hostsurface.GitAttributesFile, next.origin)
+				if filepath.IsAbs(value) || strings.HasPrefix(value, "~") {
+					if rel, ok := gitPathInside(t.root, value, "."); ok {
+						add(rel, hostsurface.GitAttributesFile, next.origin)
+					}
+					continue
+				}
+				if locations == nil {
+					locations = worktrees.locations(next)
+				}
+				for _, at := range locations {
+					if rel, ok := gitPathInside(t.root, value, at.base); ok && worktrees.untracked(history, at.base, rel) {
+						add(rel, hostsurface.GitAttributesFile, at.origin)
+					}
 				}
 			}
 		}
@@ -377,7 +531,7 @@ func readGitTargets(t *hostFileTree) gitTargets {
 					unread(path.Clean(rel) + " is included more than 4 files deep and was not read")
 					continue
 				}
-				queue = append(queue, gitSettingsInput{origin: next.origin, path: rel, depth: next.depth + 1})
+				queue = append(queue, gitSettingsInput{origin: next.origin, path: rel, depth: next.depth + 1, common: next.common})
 			}
 		}
 	}
