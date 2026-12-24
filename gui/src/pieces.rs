@@ -1425,7 +1425,7 @@ pub(crate) fn menu_head(text: impl Into<SharedString>) -> Div {
 }
 
 /// A control that opens a menu: quiet until hovered, lit while its menu is open.
-pub(crate) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
+pub(crate) fn picker(id: impl Into<gpui::ElementId>, open: bool) -> gpui::Stateful<Div> {
     // A toolbar of several pickers: the tighter side padding keeps them on one line.
     ButtonSize::REGULAR.ghost_frame(id, open).justify_start().px(px(theme::SPACE_8))
 }

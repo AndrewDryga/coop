@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful, Svg, div, prelude::*, px, relative};
+use gpui::{Context, Div, Entity, Focusable, FontWeight, SharedString, Stateful, div, prelude::*, px, relative};
 use serde_json::{Value, json};
 
 use super::loadout::{field, hint, input, part, project_label};
@@ -18,9 +18,8 @@ use crate::ui::*;
 /// Over the Settings sheet, which is itself drawn over the page.
 const OVER: usize = 11;
 
-const AGENT: f32 = 122.;
-const MODEL: f32 = 124.;
-const EFFORT: f32 = 122.;
+/// The agent, model and effort pickers of one row.
+const RUNS: f32 = 270.;
 const CAN: f32 = 122.;
 const ENDS: f32 = 60.;
 
@@ -226,18 +225,6 @@ pub fn owner(w: &World, folder: &str) -> String {
     if folder.is_empty() { "All projects".into() } else { project_label(w, folder) }
 }
 
-/// A menu's button in a row, as the pickers beside a message box draw it.
-fn select(id: impl Into<gpui::ElementId>, lead: Option<Svg>, says: String, open: bool, width: f32) -> Stateful<Div> {
-    ButtonSize::REGULAR
-        .ghost_frame(id, open)
-        .max_w(px(width))
-        .justify_start()
-        .px(px(theme::SPACE_8))
-        .children(lead)
-        .child(div().min_w_0().clipped(says))
-        .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
-}
-
 fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -265,12 +252,17 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let empty = ModelList::default();
     let own = server_now.map(|s| s.list());
     let models = own.as_ref().or_else(|| shell.models.get(&rung.agent)).unwrap_or(&empty);
-    let who = server_now.map_or_else(|| crate::setup::agent_name(&rung.agent), |s| s.label());
+    let who = server_now.map_or_else(|| rung.agent.clone(), |s| s.label());
     let who_icon = |agent: &str| agent_icon(agent, RunKind::Run, theme::ICON_SM, theme::text());
-    let place = |width: f32| div().relative().flex_none().w(px(width)).flex();
-    let agent = place(AGENT)
+    let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
+    let agent = div()
+        .relative()
+        .flex_none()
         .child(
-            select(("preset-agent", id), Some(if server_now.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&rung.agent) }), who, on(AGENT_MENU), AGENT)
+            picker(("preset-agent", id), on(AGENT_MENU))
+                .child(if server_now.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&rung.agent) })
+                .child(who)
+                .child(chevron())
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(AGENT_MENU, at, window, cx))),
         )
         .when(on(AGENT_MENU), |d| {
@@ -283,7 +275,7 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             let servers: Vec<(String, String, String)> = (agents.iter().filter(|_| row == 0))
                 .flat_map(|a| shell.models.get(a).into_iter().flat_map(move |m| m.servers.iter().map(move |s| (a.clone(), s.account.clone(), s.label()))))
                 .collect();
-            let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), crate::setup::agent_name(&a))).chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
+            let choices = agents.into_iter().map(|a| (a.clone(), Vec::new(), a)).chain(servers.into_iter().map(|(a, account, name)| (a, vec![account], name)));
             let rows = choices.enumerate().map(|(i, (agent, accounts, name))| {
                 let same = agent == rung.agent && server_now.map(|s| s.account.as_str()) == accounts.first().map(String::as_str);
                 let mark = if accounts.is_empty() { who_icon(&agent) } else { icon(Glyph::Network, theme::ICON_SM, theme::text()) };
@@ -297,12 +289,19 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
                 }))
             });
             let rows: Vec<_> = rows.collect();
-            d.child(gpui::deferred(below("menu-preset-agent", 210., cx).children(rows)).with_priority(OVER))
+            d.child(gpui::deferred(below("menu-preset-agent", 210., cx).child(menu_head("Agent")).children(rows)).with_priority(OVER))
         });
     let shown = if rung.model.is_empty() { "Default".to_string() } else { models.shown(Some(&rung.model)) };
-    let model = place(MODEL)
+    let model = div()
+        .relative()
+        .min_w_0()
         .child(
-            select(("preset-model", id), None, shown, on(MODEL_MENU), MODEL)
+            picker(("preset-model", id), on(MODEL_MENU))
+                .flex_shrink(1.)
+                .max_w_full()
+                .min_w_0()
+                .child(div().min_w_0().clipped(shown))
+                .child(chevron())
                 .when(!rung.model.is_empty() && !on(MODEL_MENU), |d| d.tipped(rung.model.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(MODEL_MENU, at, window, cx))),
         )
@@ -312,9 +311,15 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             let card = with_menus_below(|| model_menu(&rung.agent, models, server_now, now, &shell.menu_filter, pick, cx));
             d.child(gpui::deferred(card).with_priority(OVER))
         });
-    let effort = place(EFFORT)
+    let effort_now = if rung.effort.is_empty() { "default".into() } else { effort_name(&rung.effort).to_string() };
+    let effort = div()
+        .relative()
+        .flex_none()
         .child(
-            select(("preset-effort", id), Some(icon(Glyph::Options, theme::ICON_SM, theme::body())), if rung.effort.is_empty() { "Default".into() } else { capital(&effort_name(&rung.effort)) }, on(EFFORT_MENU), EFFORT)
+            picker(("preset-effort", id), on(EFFORT_MENU))
+                .px(px(theme::SPACE_6))
+                .child(icon(Glyph::Options, theme::ICON_SM, theme::body()))
+                .when(!on(EFFORT_MENU), |d| d.tipped(format!("Effort: {effort_now}")))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(EFFORT_MENU, at, window, cx))),
         )
         .when(on(EFFORT_MENU), |d| {
@@ -327,9 +332,9 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
                         .on_click(cx.listener(move |this, _, _, cx| this.set_rung(at, cx, |rung| rung.effort = level.into())))
                 })
                 .collect();
-            d.child(gpui::deferred(below("menu-preset-effort", 160., cx).children(rows)).with_priority(OVER))
+            d.child(gpui::deferred(below("menu-preset-effort", 160., cx).child(menu_head("Effort")).children(rows)).with_priority(OVER))
         });
-    div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).child(agent).child(model).child(effort)
+    div().flex().flex_none().max_w(px(RUNS)).items_center().gap(px(theme::SPACE_2)).child(agent).child(model).child(effort)
 }
 
 fn below(id: &'static str, width: f32, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -345,7 +350,9 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Cont
         .w(px(CAN))
         .flex()
         .child(
-            select(("preset-can", row), None, can_label(&role.mode).into(), open, CAN)
+            picker(("preset-can", row), open)
+                .child(can_label(&role.mode))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(CAN_MENU, (row, 0), window, cx))),
         )
         .when(open, |d| {
@@ -387,9 +394,7 @@ fn heads() -> Div {
         .items_center()
         .gap(px(theme::SPACE_8))
         .child(label("Role").flex_1().min_w_0())
-        .child(head("Agent", AGENT))
-        .child(head("Model", MODEL))
-        .child(head("Effort", EFFORT))
+        .child(head("Agent", RUNS))
         .child(head("Can", CAN))
         .child(div().flex_none().w(px(ENDS)))
 }
@@ -456,7 +461,7 @@ fn role_row(shell: &Shell, w: &World, draft: &Draft, at: usize, cx: &mut Context
         .items_center()
         .gap(px(theme::SPACE_8))
         .child(title)
-        .child(rung_controls(shell, w, (at, 0), &first, cx))
+        .child(div().flex().flex_none().w(px(RUNS)).child(rung_controls(shell, w, (at, 0), &first, cx)))
         .child(can)
         .child(ends);
     div().border_t_1().border_color(theme::rule()).when(open, |d| d.bg(theme::wash_hover())).child(row).when(open, |d| d.child(texts(shell, w, role, &now, at, cx)))
@@ -547,7 +552,7 @@ fn name_form(shell: &Shell, w: &World, form: &NameForm, cx: &mut Context<Shell>)
     let place = (form.what != Naming::Rename).then(|| {
         div()
             .relative()
-            .child(select("preset-where", None, owner(w, &form.folder), picking, 180.).h(px(36.)).on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(WHERE_MENU, window, cx))))
+            .child(picker("preset-where", picking).max_w(px(180.)).h(px(36.)).child(div().min_w_0().clipped(owner(w, &form.folder))).child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted())).on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(WHERE_MENU, window, cx))))
             .when(picking, |d| {
                 let query = shell.menu_filter.read(cx).text().trim().to_lowercase();
                 let places = std::iter::once(String::new()).chain(w.projects.iter().map(|p| p.path.clone()));
@@ -1104,6 +1109,8 @@ impl Shell {
             "lead" => self.presets.open = Some(0),
             "new" => self.start_naming(Naming::New, window, cx),
             "model" => self.preset_menu(MODEL_MENU, (1, 0), window, cx),
+            "effort" => self.preset_menu(EFFORT_MENU, (1, 0), window, cx),
+            "agent" => self.preset_menu(AGENT_MENU, (0, 0), window, cx),
             "can" => self.preset_menu(CAN_MENU, (3, 0), window, cx),
             "empty" => (self.presets.list, self.presets.picked) = (Vec::new(), None),
             _ => {}
