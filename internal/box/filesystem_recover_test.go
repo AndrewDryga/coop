@@ -204,8 +204,13 @@ func (d *filesystemRecoveryDaemon) serve(w http.ResponseWriter, r *http.Request)
 		if d.running[name] {
 			state = map[string]any{"Status": "running", "Running": true}
 		}
+		host := map[string]any{"RestartPolicy": map[string]any{"Name": "no"}}
+		if ref.Labels["coop.network.role"] == "controller" {
+			// Even a cancelled gateway create settles and checks its limits.
+			host["Memory"], host["PidsLimit"] = 256<<20, 64
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref.ID, "Name": "/" + name, "Image": d.image, "State": state,
-			"Config": map[string]any{"Labels": ref.Labels}, "HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}}})
+			"Config": map[string]any{"Labels": ref.Labels}, "HostConfig": host})
 		return
 	}
 	http.NotFound(w, r)

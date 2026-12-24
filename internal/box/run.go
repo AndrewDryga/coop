@@ -1423,6 +1423,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			pool = spec.isolatedPool
 		}
 		dockerGate = newProjectGate(filepath.Join(base, pool))
+		if filesystemBinding != nil {
+			// The filtered helper may start alongside admission.
+			dockerGate.planScratch(nativeCtx, cfg.Memory, filesystemBinding.Capacity)
+		}
 		if spec.taskVolume == "" {
 			spec.taskVolume = NewTaskChannelVolume()
 			if filtered != nil {
@@ -1490,6 +1494,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if err != nil {
 		return -1, err
+	}
+	if dockerGate != nil && filesystemBinding == nil {
+		// Unfiltered runs only know the chosen daemon and the lifetime
+		// of their context after filesystem admission.
+		capacity := rt.Capacity
+		if admission != nil && admission.docker != nil {
+			capacity = admission.docker.Capacity
+		}
+		dockerGate.planScratch(nativeCtx, cfg.Memory, capacity)
 	}
 	secretCount, mountProtected := 0, false
 	var hiddenPaths []string // what this box hides in the repository, for hiddenTrackedNote

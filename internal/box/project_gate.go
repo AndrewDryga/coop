@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -10,11 +11,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"golang.org/x/sys/unix"
 )
 
@@ -24,6 +27,8 @@ import (
 type projectGate struct {
 	base, launch string
 	waiting      atomic.Bool
+	scratchBytes int64
+	machine      func() runtime.Machine
 }
 
 func newProjectGate(cache string) *projectGate {
@@ -67,21 +72,82 @@ func (g *projectGate) serveStream(ctx context.Context, conn io.ReadWriter) error
 	}
 	defer slot.close()
 	if !late {
-		if _, err := conn.Write([]byte{'G'}); err == nil {
+		if _, err := conn.Write([]byte{g.grant(ctx, slot)}); err == nil {
 			<-ctx.Done()
 		}
 	}
 	return nil
 }
 
+// The two project slots protect a cache. Different projects still draw from
+// the same VM. Hold a separate lease for the maximum size of this box's
+// memory mount. A failed reservation only changes the temporary directory.
+func (g *projectGate) planScratch(ctx context.Context, memory string, capacity func(context.Context) runtime.Machine) {
+	g.scratchBytes = gateTmpfsBytes(memory)
+	g.machine = sync.OnceValue(func() runtime.Machine { return capacity(ctx) })
+}
+
+func (g *projectGate) grant(ctx context.Context, slot *gateTicket) byte {
+	if g.machine == nil {
+		return 'G' // Apple has no memory mount.
+	}
+	m := g.machine()
+	left := runtime.MemoryBudget(m.Memory)
+	if m.ID == "" || left < g.scratchBytes {
+		return 'D'
+	}
+	root := filepath.Join(filepath.Dir(g.base), fmt.Sprintf(".gate-scratch-%x", sha256.Sum256([]byte(m.ID))))
+	if err := config.EnsurePrivateDir(root); err != nil {
+		return 'D'
+	}
+	guard, err := filesystemControllerLock(ctx, root+".lock", true, false)
+	if err != nil {
+		return 'D'
+	}
+	defer guard.Close()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 'D'
+	}
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		f, err := filesystemControllerLock(ctx, path, true, false)
+		if err == nil {
+			// A crashed controller leaves an unlocked name.
+			_ = os.Remove(path)
+			_ = f.Close()
+			continue
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return 'D'
+		}
+		prefix, _, _ := strings.Cut(entry.Name(), "-")
+		reserved, err := strconv.ParseInt(prefix, 10, 64)
+		if err != nil || reserved <= 0 || reserved > left-g.scratchBytes {
+			return 'D'
+		}
+		left -= reserved
+	}
+	path := filepath.Join(root, fmt.Sprintf("%d-%s", g.scratchBytes, randid.Hex(16)))
+	slot.scratch, err = filesystemControllerLock(ctx, path, true, false)
+	if err != nil {
+		return 'D'
+	}
+	return 'G'
+}
+
 // A ticket is held by flock, including while running. A controller that
 // disappears leaves only unlocked names, reclaimed by the next scan.
 type gateTicket struct {
-	file, slot *os.File
-	path       string
+	file, slot, scratch *os.File
+	path                string
 }
 
 func (t *gateTicket) close() {
+	if t.scratch != nil {
+		_ = os.Remove(t.scratch.Name())
+		_ = t.scratch.Close()
+	}
 	if t.file != nil {
 		_ = os.Remove(t.path)
 		_ = t.file.Close()

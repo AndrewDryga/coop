@@ -1200,6 +1200,10 @@ If a shell starts without the host queue, it can still use these locks.</li>
 <p>On Docker, <code>coop-gate-slot</code> prefers memory for temporary files because many tests write
 and sync small files. A gate keeps any <code>TMPDIR</code> and <code>GOTMPDIR</code> you set.</p>
 <ul>
+<li>Managed gates on the same Docker daemon share a memory allowance across projects.
+Coop counts each gate&#39;s maximum temporary storage against three quarters of the
+daemon&#39;s memory. If the allowance is busy or unknown, the gate can start on disk
+as soon as it gets its normal project slot.</li>
 <li>Without a <code>TMPDIR</code>, the helper creates a private folder in <code>/tmp/coop-gate</code> if at least
 4 GiB is free there. It checks available memory in the Linux VM and the box
 (cgroup v1 or v2) when reported. If either has less than 4 GiB available,

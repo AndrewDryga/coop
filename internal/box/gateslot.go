@@ -79,16 +79,21 @@ const GateTmpPath = "/tmp/coop-gate"
 // allows programs; nothing else is granted.
 const gateTmpfsOptions = "rw,exec,nosuid,nodev"
 
-// gateTmpfs is the --tmpfs value for GateTmpPath. memory is the box's limit (COOP_MEMORY), empty for
+// gateTmpfsBytes sizes the mount and its host lease. memory is the box's limit (COOP_MEMORY), empty for
 // none. Files count against the limit, so even small boxes get only a quarter.
 // The helper falls back to disk for builds. A box with no limit gets 4g: coop's own full gate peaked at
 // 2.6 GiB there (2026-11-29), and its fork merge gate runs in this folder. A tmpfs holds memory
 // only for the files in it, so the size is a cap, not a reservation.
-func gateTmpfs(memory string) string {
+func gateTmpfsBytes(memory string) int64 {
 	size := int64(4 << 30)
 	if limit, ok := boxlimit.MemoryBytes(memory); ok && limit > 0 {
 		size = max(limit/4, 1<<20) // never round to size=0 (unlimited)
 	}
+	return size >> 20 << 20
+}
+
+func gateTmpfs(memory string) string {
+	size := gateTmpfsBytes(memory)
 	unit, shift := "m", 20
 	if size%(1<<30) == 0 {
 		unit, shift = "g", 30

@@ -32,7 +32,7 @@ function stop(signal) {
   if (docker || lostLease) setTimeout(() => signalGroup('SIGKILL'), 3000).unref();
 }
 
-function run(lease) {
+function run(lease, useDisk = false) {
   let diskScratch = false;
   // Docker still takes the shared flock for compatibility with existing boxes.
   if (docker) {
@@ -41,9 +41,9 @@ function run(lease) {
   } else {
     process.env.COOP_GATE_SLOT_HELD = '1';
   }
-  // Apple has no gate tmpfs. Keep disk scratch private to this
-  // invocation. Nested gates inherit it, and Docker uses its shell helper.
-  if (typeof dockerGate === 'undefined' && process.env.COOP_BOX === '1' && !process.env.TMPDIR) {
+  // Apple has no gate tmpfs. Docker uses disk when the VM's memory
+  // allowance is busy. Nested gates inherit the outer gate's folder.
+  if ((useDisk || typeof dockerGate === 'undefined') && process.env.COOP_BOX === '1' && !process.env.TMPDIR) {
     try {
       const scratch = fs.mkdtempSync('/tmp/coop-gate-run.');
       diskScratch = true;
@@ -55,6 +55,8 @@ function run(lease) {
       });
     } catch (err) {
       console.error('coop-gate-slot: cannot create private scratch:', err.message);
+      // A disk grant cannot fall back to the unreserved memory mount.
+      if (useDisk) process.env.TMPDIR = '/tmp';
     }
   }
   child = spawn(args[0], args.slice(1), {stdio:'inherit', detached:docker});
@@ -107,11 +109,11 @@ function acquire() {
     // The host can grant a queued request before the first byte is read.
     for (const status of reply.toString()) {
       checkDeadline();
-      if (status === 'G') {
+      if (status === 'G' || (docker && status === 'D')) {
         lease.off('data', receive);
         lease.setTimeout(0);
         if (waiting) console.error('Got a gate slot after ' + Math.round((Date.now()-waiting)/1000) + 's');
-        run(lease);
+        run(lease, status === 'D');
         return;
       }
       if (status !== 'B' && status !== 'W') return lease.destroy();

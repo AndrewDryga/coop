@@ -9,10 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	coopruntime "github.com/AndrewDryga/coop/internal/runtime"
 )
 
 type gateClient struct {
@@ -87,6 +90,70 @@ func TestProjectGateCancelsQueuedAndRunningLeases(t *testing.T) {
 
 // Leave a live slot and a waiting ticket in a different controller, then
 // exit with both files open. Only kernel lock release can let us proceed.
+
+func TestProjectGateScratchBudget(t *testing.T) {
+	root := t.TempDir()
+	gate := func(pool, daemon, limit string) *projectGate {
+		g := newProjectGate(filepath.Join(root, pool))
+		g.planScratch(t.Context(), limit, func(context.Context) coopruntime.Machine {
+			return coopruntime.Machine{ID: daemon, Memory: 12 << 30}
+		})
+		return g
+	}
+	// Nine GiB can fund two default 4 GiB mounts, or one 6 GiB mount.
+	// A disk grant still owns a regular project slot.
+	a := gate("a", "one", "")
+	first := requestGate(t, t.Context(), a, 'G')
+	second := requestGate(t, t.Context(), gate("b", "one", ""), 'G')
+	disk := requestGate(t, t.Context(), a, 'D')
+	waiter := requestGate(t, t.Context(), gate("a", "one", ""), 'W')
+	requestGate(t, t.Context(), gate("b", "two", ""), 'G')
+	disk.stop()
+	waiter.expect(t, 'D')
+	first.stop()
+	large := gate("large", "one", "24g")
+	requestGate(t, t.Context(), large, 'D').stop()
+	second.stop()
+	requestGate(t, t.Context(), large, 'G')
+	requestGate(t, t.Context(), gate("c", "one", ""), 'D')
+	requestGate(t, t.Context(), gate("c", "", ""), 'D')
+	requestGate(t, t.Context(), gate("small", "two", "8g"), 'G')
+}
+
+func TestProjectGateConcurrentScratch(t *testing.T) {
+	root := t.TempDir()
+	start := make(chan struct{})
+	grants := make(chan byte, 8)
+	for i := range cap(grants) {
+		g := newProjectGate(filepath.Join(root, strconv.Itoa(i)))
+		g.planScratch(t.Context(), "", testGateMachine)
+		ticket := new(gateTicket)
+		t.Cleanup(ticket.close)
+		go func() {
+			<-start
+			grants <- g.grant(t.Context(), ticket)
+		}()
+	}
+	close(start)
+	fast := 0
+	for range cap(grants) {
+		switch <-grants {
+		case 'G':
+			fast++
+		case 'D':
+		default:
+			t.Error("gate refused instead of running with disk scratch")
+		}
+	}
+	if fast != 1 {
+		t.Fatalf("%d simultaneous memory grants, want one", fast)
+	}
+}
+
+func testGateMachine(context.Context) coopruntime.Machine {
+	return coopruntime.Machine{ID: "test", Memory: 8 << 30}
+}
+
 func TestProjectGateControllerExit(t *testing.T) {
 	const childKey = "COOP_TEST_GATE_CACHE"
 	if cache := os.Getenv(childKey); cache != "" {
@@ -98,6 +165,10 @@ func TestProjectGateControllerExit(t *testing.T) {
 		}
 		if err := g.try(t.Context(), dir, &queued); err != nil || queued.file == nil || queued.slot != nil {
 			t.Fatalf("queued: %v", err)
+		}
+		g.planScratch(t.Context(), "", testGateMachine)
+		if g.grant(t.Context(), &active) != 'G' {
+			t.Fatal("expected memory before controller exit")
 		}
 		fmt.Print("ready")
 		_, _ = io.Copy(io.Discard, os.Stdin)
@@ -130,7 +201,12 @@ func TestProjectGateControllerExit(t *testing.T) {
 		_ = in.Close()
 		t.Fatalf("controller did not start: %q %v %v", ready, err, cmd.Wait())
 	}
-	sibling := requestGate(t, t.Context(), newProjectGate(cache), 'W')
+	other := newProjectGate(filepath.Join(filepath.Dir(cache), "other"))
+	other.planScratch(t.Context(), "", testGateMachine)
+	requestGate(t, t.Context(), other, 'D').stop()
+	next := newProjectGate(cache)
+	next.planScratch(t.Context(), "", testGateMachine)
+	sibling := requestGate(t, t.Context(), next, 'W')
 	_ = in.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
@@ -188,6 +264,76 @@ func TestAppleGateSlotQueueClient(t *testing.T) {
 				}
 			} else if endedWith(err) != 1 || !os.IsNotExist(ran) || !strings.Contains(string(out), "did not start") {
 				t.Fatalf("interrupted wait: %v, marker %v: %s", err, ran, out)
+			}
+		})
+	}
+}
+
+// A disk grant still launches the normal Docker wrapper. The helper used by
+// Make must inherit the same scratch even when it would choose its own tmpfs.
+func TestDockerGateDiskGrant(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Docker gate helper needs Node")
+	}
+	for _, mode := range []string{"private", "override", "allocation failure"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			dir := t.TempDir()
+			server, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			bridge := fmt.Sprintf("{host:'127.0.0.1',port:%d}", server.Addr().(*net.TCPAddr).Port)
+			script := strings.Replace(DockerGateSlotScript(), "'/coop/tasks/gate.sock'", bridge, 1)
+			if mode == "allocation failure" {
+				script = strings.Replace(script, "fs.mkdtempSync(", "fs.noSuchMethod(", 1)
+			}
+			file := filepath.Join(dir, "gate.js")
+			if err := os.WriteFile(file, []byte(script), 0600); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				conn, err := server.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+				if _, err := io.WriteString(conn, "WD"); err == nil {
+					_, _ = io.Copy(io.Discard, conn)
+				}
+			}()
+			tmp := ""
+			if mode == "override" {
+				tmp = dir
+			}
+			cmd := exec.CommandContext(ctx, node, file, "sh", "-ec", `test -d "$TMPDIR"; test "$GOTMPDIR" = "$HOME"; echo "$TMPDIR" > "$HOME/path"; exit 17`)
+			cmd.Env = append(os.Environ(), "HOME="+dir, "COOP_GATE_SLOT_HELD=", "COOP_BOX=1", "COOP_GATE_TOOL_TMP=1", "TMPDIR="+tmp, "GOTMPDIR="+dir)
+			out, err := cmd.CombinedOutput()
+			if endedWith(err) != 17 || !strings.Contains(string(out), "Got a gate slot") {
+				t.Fatalf("disk grant: %v: %s", err, out)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "path"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := strings.TrimSpace(string(data))
+			switch mode {
+			case "private":
+				if _, err := os.Stat(path); !strings.HasPrefix(path, "/tmp/coop-gate-run.") || !os.IsNotExist(err) {
+					t.Fatalf("disk scratch %q after exit: %v", path, err)
+				}
+			case "override":
+				if path != dir {
+					t.Fatalf("TMPDIR was replaced by %q", path)
+				}
+			case "allocation failure":
+				if path != "/tmp" || !strings.Contains(string(out), "cannot create private scratch") {
+					t.Fatalf("disk fallback %q: %s", path, out)
+				}
 			}
 		})
 	}

@@ -77,8 +77,20 @@ On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a qua
 rounded down to whole MiB with a 1 MiB minimum, 4g with no limit). The shell helper waits for a slot, then uses a private
 `run.XXXXXX` there when 4 GiB is free. Both helpers also check the box's remaining
 memory on cgroup v1 or v2 and the Linux VM's MemAvailable when reported.
-Only the cgroup usage needs the inactive file cache discount. These readings
-help choose a folder and reserve nothing. With less space, or on Apple, a gate with no `TMPDIR`
+Only the cgroup usage needs the inactive file cache discount. For managed
+Docker gates the host also counts each memory mount at its full size against
+three quarters of the daemon's reported memory. This is a scheduling allowance.
+The kernel only charges actual writes. Project gates with the same private
+runfiles root and daemon share a pool. A nonblocking guard serializes grants.
+A locked file per ticket reserves space until EOF. A controller crash releases
+the lock and the next grant reaps the file. No guest path or claim sets the
+budget. The Docker helper recognizes both `G` (use the guest checks) and `D`
+(choose disk immediately). Both take the ordinary project slot. The host has
+no knowledge of a command's explicit temporary paths, so those can leave a
+reservation unused. The allowance covers neither ordinary box writes nor
+legacy helpers outside the host queue.
+
+With less space, or on Apple, a gate with no `TMPDIR`
 gets a private `/tmp/coop-gate-run.*` on disk. Both helpers keep a supplied `GOTMPDIR`.
 After a failed gate using that fallback, the helpers report how much space remains
 when less than the gate budget is free on the guest disk. The original exit status
@@ -112,6 +124,8 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-24. Share the Docker memory allowance across project gates. Queue order and local checks' smaller scratch threshold stay the same.
 
 - 2026-12-24. Match cgroup v1 and v2 in both gate helpers. Check shared VM headroom even when this box has no memory limit.
 
