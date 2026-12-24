@@ -83,6 +83,8 @@ exit "$result"`
 			if m.CPUs <= 0 || m.Memory <= 0 {
 				t.Fatal("daemon did not report its capacity")
 			}
+			// Keep one quarter for the host and round to whole MiB.
+			want := (m.Memory - m.Memory/4) >> 20 << 20
 			var output strings.Builder
 			command := fmt.Sprintf(`if test -f /sys/fs/cgroup/memory.max; then
   test "$(cat /sys/fs/cgroup/memory.max)" = %d
@@ -91,13 +93,13 @@ else
   test "$(cat /sys/fs/cgroup/memory/memory.limit_in_bytes)" = %d
   cd /sys/fs/cgroup/cpu
   test "$(cat cpu.cfs_quota_us)" = "$((%d * $(cat cpu.cfs_period_us)))"
-fi`, m.Memory, m.CPUs, m.Memory, m.CPUs)
+fi`, want, m.CPUs, want, m.CPUs)
 			settings := *cfg
 			code, err := Run(&settings, rt, RunSpec{Ctx: t.Context(), Image: image, Repo: project, Workdir: "/workspace", Batch: true, Quiet: true, Cmd: []string{"sh", "-exc", command}, Stderr: &output})
 			if err != nil || code != 0 {
 				t.Fatalf("capacity check exit %d, %v\n%s", code, err, output.String())
 			}
-			t.Logf("verified %d CPUs and %d bytes", m.CPUs, m.Memory)
+			t.Logf("verified %d CPUs and %d of %d bytes", m.CPUs, want, m.Memory)
 		})
 		t.Run("limited boxes keep separate scratch", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)

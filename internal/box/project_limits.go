@@ -33,9 +33,15 @@ func fitProjectLimits(cfg *config.Config, b project.Box, spec RunSpec, capacity 
 		}
 	}
 	if n, ok := boxlimit.MemoryBytes(cfg.Memory); memory && ok && m.Memory > 0 && n > m.Memory {
-		next.Memory = strconv.FormatInt(m.Memory, 10)
+		// A substitute for an impossible request should leave room for the
+		// host. Use whole MiB so the limit survives guest page rounding.
+		budget := runtime.MemoryBudget(m.Memory)
+		if budget >= 1<<20 {
+			budget = budget >> 20 << 20
+		}
+		next.Memory = strconv.FormatInt(budget, 10)
 		if !spec.Quiet && !spec.Batch {
-			ui.Note("Using %s available to the runtime. The project requested %s of memory.", ui.Bytes(uint64(m.Memory)), cfg.Memory)
+			ui.Note("Using %s of %s to leave memory for the host. The project requested %s.", ui.Bytes(uint64(budget)), ui.Bytes(uint64(m.Memory)), cfg.Memory)
 		}
 	}
 	return &next

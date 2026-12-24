@@ -690,7 +690,7 @@ its row:</p>
 </tr>
 <tr>
 <td><code>memory</code>, <code>cpus</code></td>
-<td>The box&#39;s memory and CPU limits. Use at least one byte for a positive size and up to nine decimal places for CPUs. co:op rejects sizes of 4 EiB or more and CPU counts above 9223372036.854775807. When the runtime reports less than the project asks for, co:op lowers that limit to the available CPU count or total memory. Explicit host settings still win.</td>
+<td>The box&#39;s memory and CPU limits. Use at least one byte for a positive size and up to nine decimal places for CPUs. co:op rejects sizes of 4 EiB or more and CPU counts above 9223372036.854775807. If the project asks for more CPUs than the runtime has, co:op uses the available CPU count. If it asks for more memory than the runtime has, co:op uses three quarters of the total to leave room for the host. Limits that fit stay unchanged. Explicit host settings still win.</td>
 <td><code>COOP_<wbr/>MEMORY</code>, <code>COOP_<wbr/>CPUS</code></td>
 </tr>
 <tr>

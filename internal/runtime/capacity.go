@@ -17,6 +17,12 @@ type Machine struct {
 	Memory int64
 }
 
+// MemoryBudget leaves one quarter for the OS, image builds and the worker.
+// It is a ceiling for admission, not a measurement of currently free memory.
+func MemoryBudget(total int64) int64 {
+	return total - total/4
+}
+
 // Capacity uses the same daemon selection as the launch. A failed probe
 // must not replace a remote or unknown runtime's limits with host values.
 func (r Runtime) Capacity(ctx context.Context) Machine {

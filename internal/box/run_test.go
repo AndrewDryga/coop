@@ -5031,13 +5031,28 @@ func TestFitProjectLimits(t *testing.T) {
 	base := &config.Config{Pids: "256", NoNewPrivileges: true}
 	asked := applyProjectPolicy(base, p, &spec)
 	fitted := fitProjectLimits(asked, p.Box, spec, capacity)
-	if probes != 1 || fitted.CPUs != "2" || fitted.Memory != "1610612736" || fitted.Pids != "256" || !fitted.NoNewPrivileges ||
+	if probes != 1 || fitted.CPUs != "2" || fitted.Memory != "1207959552" || fitted.Pids != "256" || !fitted.NoNewPrivileges ||
 		asked.CPUs != "2.000000001" || asked.Memory != "2g" || base.CPUs != "" {
 		t.Fatalf("wrong limits or mutated input: %v %v %v", fitted.CPUs, fitted.Memory, asked.Memory)
 	}
 	args := strings.Join(boxLimits(fitted, runtime.Runtime{Name: "docker"}), " ")
-	if !strings.Contains(args, "--memory 1610612736") || !strings.Contains(args, "--cpus 2") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1536m")) {
+	if !strings.Contains(args, "--memory 1207959552") || !strings.Contains(args, "--cpus 2") || !strings.Contains(args, "--shm-size "+SharedMemorySize("1152m")) {
 		t.Fatalf("runtime plan: %s", args)
+	}
+	vm := strings.Join(appleVMResources(fitted.Memory, fitted.CPUs), " ")
+	if vm != "--memory 1207959552 --cpus 2" {
+		t.Fatalf("VM plan: %s", vm)
+	}
+	for _, tc := range []struct{ requested, want string }{
+		{"1536m", "1536m"}, {"1400m", "1400m"}, {"1537m", "1207959552"},
+	} {
+		limit := &config.Config{Memory: tc.requested}
+		got := fitProjectLimits(limit, project.Box{Memory: tc.requested}, spec, func(context.Context) runtime.Machine {
+			return runtime.Machine{Memory: (1536 << 20) + 4096}
+		})
+		if got.Memory != tc.want || got.CPUs != "" {
+			t.Errorf("memory request %s: %s, %s CPUs", tc.requested, got.Memory, got.CPUs)
+		}
 	}
 	unknown := fitProjectLimits(asked, p.Box, spec, func(context.Context) runtime.Machine { return runtime.Machine{} })
 	if unknown.Memory != asked.Memory || unknown.CPUs != asked.CPUs {
@@ -5063,7 +5078,7 @@ func TestFitProjectLimits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			wantCPU, wantMemory := "2", "1610612736"
+			wantCPU, wantMemory := "2", "1207959552"
 			if key == "COOP_CPUS" {
 				wantCPU = "7"
 				t.Setenv(key, wantCPU)

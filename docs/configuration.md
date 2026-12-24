@@ -265,7 +265,7 @@ its row:
 | `ssh` | The servers a run may sign in to. See [SSH hosts](#ssh-hosts-boxssh). | none |
 | `auto_up` | Whether co:op starts the project services. | `COOP_AUTO_UP` |
 | `network` | Whether an open box joins the project services' network. | `COOP_NETWORK` |
-| `memory`, `cpus` | The box's memory and CPU limits. Use at least one byte for a positive size and up to nine decimal places for CPUs. co:op rejects sizes of 4 EiB or more and CPU counts above 9223372036.854775807. When the runtime reports less than the project asks for, co:op lowers that limit to the available CPU count or total memory. Explicit host settings still win. | `COOP_MEMORY`, `COOP_CPUS` |
+| `memory`, `cpus` | The box's memory and CPU limits. Use at least one byte for a positive size and up to nine decimal places for CPUs. co:op rejects sizes of 4 EiB or more and CPU counts above 9223372036.854775807. If the project asks for more CPUs than the runtime has, co:op uses the available CPU count. If it asks for more memory than the runtime has, co:op uses three quarters of the total to leave room for the host. Limits that fit stay unchanged. Explicit host settings still win. | `COOP_MEMORY`, `COOP_CPUS` |
 | `pids` | The process limit, which this key can only lower. To raise or remove the limit, set `COOP_PIDS` yourself. | `COOP_PIDS` |
 
 An agent in the box can edit this file, so the file can tighten security restrictions but can't
