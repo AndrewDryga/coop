@@ -2833,7 +2833,7 @@ fn main() {
                                 let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
                                     "host_files": {"personal_kind":"settings","digest":"demo-settings","changes":[
                                         {"path":"home/config/config.json","path_display":"home/config/config.json","operation":"create","mode":"0600",
-                                         "origin":"antigravity account default","location":"/Users/sam/.config/coop/agents/antigravity/config.json",
+                                         "origin":"antigravity editor sessions (all accounts)","location":"/Users/sam/.config/coop/agents/antigravity/config.json",
                                          "diff":[{"kind":"note","text":"Plugins"}]}]}});
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }

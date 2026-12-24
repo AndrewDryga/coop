@@ -1663,12 +1663,13 @@ fn personal_list(files: &crate::approve::HostFiles, folder: bool, cx: &mut Conte
     }))
 }
 
-/// "codex account work" as the heading and its line name them: the agent and the account.
+/// The agent and the account in "codex account work". An editor's sessions share one copy, which
+/// coop calls "codex editor sessions (all accounts)": that names no account.
 fn personal_origin(origin: &str) -> (String, String) {
-    let (agent, account) = origin.split_once(" account ").unwrap_or((origin, ""));
-    let mut letters = agent.chars();
+    let account = origin.split_once(" account ").map(|(_, account)| account.to_string()).unwrap_or_default();
+    let mut letters = origin.split(' ').next().unwrap_or_default().chars();
     let agent = letters.next().map(|c| c.to_uppercase().collect::<String>() + letters.as_str()).unwrap_or_else(|| "agent".into());
-    (agent, account.to_string())
+    (agent, account)
 }
 
 /// The files boxes propose to change on this computer, such as Claude Code's settings and hooks:
@@ -3666,5 +3667,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(waiting(&w, &narrowed("ledger", &[])), ["api.stripe.com"]);
+    }
+}
+
+#[cfg(test)]
+mod personal_tests {
+    #[test]
+    fn a_personal_files_heading_names_the_agent_alone() {
+        let named = |origin| super::personal_origin(origin);
+        assert_eq!(named("codex account work"), ("Codex".into(), "work".into()));
+        assert_eq!(named("antigravity editor sessions (all accounts)"), ("Antigravity".into(), String::new()));
     }
 }
