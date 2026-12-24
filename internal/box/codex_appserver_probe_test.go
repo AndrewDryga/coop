@@ -21,6 +21,11 @@ const codexAppServerLog = "/tmp/appserver.out"
 // codexAppServerDriver renders the shell that asks codex's app-server one question and holds stdin
 // open exactly until it answers.
 func codexAppServerDriver(method string) string {
+	return codexAppServerQuery(method, "{}")
+}
+
+// The two arguments are fixed test literals, interpolated into a shell program.
+func codexAppServerQuery(method, params string) string {
 	const (
 		initialize  = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"coop-probe","title":"coop-probe","version":"1"}}}`
 		initialized = `{"jsonrpc":"2.0","method":"initialized","params":{}}`
@@ -28,7 +33,7 @@ func codexAppServerDriver(method string) string {
 		// first, an app-server that never answers still ends the run instead of hanging it.
 		await = `i=0; while [ $i -lt 450 ] && ! grep -q '"id":2' ` + codexAppServerLog + ` 2>/dev/null; do sleep 0.2; i=$((i+1)); done`
 	)
-	query := `{"jsonrpc":"2.0","id":2,"method":"` + method + `","params":{}}`
+	query := `{"jsonrpc":"2.0","id":2,"method":"` + method + `","params":` + params + `}`
 	return `export CODEX_HOME="$HOME/.codex"; { printf '%s\n' '` + initialize + `' '` + initialized + `' '` + query + `'; ` +
 		await + `; } | timeout 90 codex app-server > ` + codexAppServerLog + ` 2>&1; cat ` + codexAppServerLog
 }

@@ -164,21 +164,42 @@ func TestFilesystemCodexOfflineModelsRuntime(t *testing.T) {
 	git("commit", "--allow-empty", "-qm", "offline models")
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "1g", Pids: "256", CPUs: "1"}
 	var out bytes.Buffer
-	cmd := "codex --version; " + codexAppServerDriver("model/list")
+	// The second process starts an ephemeral thread without a turn.
+	// A choice from the host menu may be absent from the native catalog.
+	const model = "coop-account-only"
+	cmd := "codex --version; " + codexAppServerDriver("model/list") + "; rm -f " + codexAppServerLog + "; " + codexAppServerQuery("thread/start", `{"model":"`+model+`","ephemeral":true}`)
 	spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Agent: "codex", Homes: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", cmd}}
 	code, err := Run(cfg, fixtureRuntime(t, cfg), spec)
 	if code != 0 || err != nil {
 		t.Fatalf("offline launch %d: %v %.500s", code, err, out.String())
 	}
+	count, selected := 0, false
 	for line := range bytes.Lines(out.Bytes()) {
 		var reply struct {
 			ID     int
-			Result struct{ Data []struct{ ID string } }
+			Result struct {
+				Data  []struct{ ID string }
+				Model string
+			}
 		}
-		if json.Unmarshal(line, &reply) == nil && reply.ID == 2 && len(reply.Result.Data) > 0 && reply.Result.Data[0].ID != "" {
-			t.Logf("%s returned %d offline models", bytes.SplitN(out.Bytes(), []byte("\n"), 2)[0], len(reply.Result.Data))
-			return
+		if json.Unmarshal(line, &reply) != nil || reply.ID != 2 {
+			continue
 		}
+		if len(reply.Result.Data) > 0 && reply.Result.Data[0].ID != "" {
+			count = len(reply.Result.Data)
+			for _, item := range reply.Result.Data {
+				if item.ID == model {
+					t.Fatal("fixture model was bundled")
+				}
+			}
+		}
+		if reply.Result.Model == model {
+			selected = true
+		}
+	}
+	if count > 0 && selected {
+		t.Logf("%s returned %d offline models and accepted an explicit unlisted model", bytes.SplitN(out.Bytes(), []byte("\n"), 2)[0], count)
+		return
 	}
 	t.Fatalf("missing offline model list: %.750s", out.String())
 }

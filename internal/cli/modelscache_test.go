@@ -514,3 +514,14 @@ func TestRefreshFallsBackToExamples(t *testing.T) {
 func writeModelsCache(cfg *config.Config, agent string, models []agents.Model) error {
 	return writeModelsCacheFrom(cfg, agent, cfg.DefaultProfileOf(agent), models)
 }
+
+func TestCodexLastKnownChoiceSurvivesOfflineLaunch(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	a := &app{cfg: cfg}
+	ag, _ := agents.Get("codex")
+	const custom = "coop-account-only"
+	seedModelsCache(t, cfg, "codex", time.Now().Add(-48*time.Hour), time.Now(), "offline", custom)
+	if ids, cached := a.agentModels("codex", ag); !cached || len(ids) != 1 || ids[0] != custom {
+		t.Fatalf("offline choices %v cached=%v", ids, cached)
+	}
+}
