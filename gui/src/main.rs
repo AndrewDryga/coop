@@ -987,7 +987,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1370,6 +1370,13 @@ fn main() {
                         }
                     }
                     ("autoreview", _) => shell.first_read(cx),
+                    // The project's settings forms: beside Boxes, beside Review, and in a fork's Checks tab.
+                    ("box-settings", project) => shell.open_settings_form(project, views::project_settings::Place::Box, cx),
+                    ("edit-checks", project) => shell.open_settings_form(project, views::project_settings::Place::Checks, cx),
+                    ("fork-checks", at) => {
+                        let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                        shell.open_settings_form(project, views::project_settings::Place::Fork(fork.to_string()), cx);
+                    }
                     // "secrets:<project>": the project lists secrets (demo only); "secret-form:<project>"
                     // also opens the save form of the one an agent asks for.
                     // "secret-add:<project>": the Secrets panel with the form that lists a new one.

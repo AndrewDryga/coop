@@ -4,6 +4,8 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: edit a project’s checks in the app.** Review shows them as one “Project checks” row with a line per check. Edit changes them in place, and “Edit checks” in a project’s menu opens the same fields in a side panel. With no checks yet, add them yourself or have an agent set them up.
+- **Desktop: change box settings in Boxes.** The button beside a project’s name sets memory, CPU cores, processes, network access and environment variables. Wider network access still waits for your approval.
 - **The loop repairs a badly formatted review in projects with service rules.** The repair refused to start when the approved network rules named a Compose service.
 - **Temporary image tags do not pile up with Apple’s container tool.** A co:op killed while it started a box left its tags for good. They now go after a day.
 - **AI commit messages work with Apple’s container tool.** Drafting one crashed when the project’s network was restricted. The loop’s repair of a badly formatted review ran the same way and is fixed too.

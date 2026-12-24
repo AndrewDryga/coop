@@ -9,6 +9,7 @@ pub mod needs;
 pub mod network;
 pub mod overview;
 pub mod preview;
+pub mod project_settings;
 pub mod pull_request;
 pub mod review;
 pub mod secrets;

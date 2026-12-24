@@ -719,7 +719,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     // Start services' review sits beside the page, as Network's panels do, so the table takes the
     // width left of it and scrolls sideways when that is less than the table needs.
-    let beside = super::network::services_panel_open(shell);
+    let beside = super::network::services_panel_open(shell) || shell.project_panel_here();
     let side = if beside { PANEL_WIDTH } else { 0. };
     let room = f32::from(window.viewport_size().width) - RAIL - side - 2. * TABLE_PAD;
     let table_width = room.max(MIN_TABLE);
@@ -869,6 +869,23 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             };
             let ownership = format!("{} project containers · {} co:op’s helpers using {helper_memory}", members.len(), with.len());
             header = header.child(num(summary).type_base().text_color(theme::muted()).id(("usage", gi)).tipped(ownership));
+        }
+        if project.is_some() {
+            let (at, on) = (name.clone(), shell.project_panel_here() && shell.project_form.as_ref().is_some_and(|f| f.project == name));
+            header = header.child(
+                crate::controls::small_icon_button(("box-settings", gi))
+                    .when(on, |d| d.bg(theme::wash_control_hover()))
+                    .tipped("Box settings: memory, CPU, network access and variables")
+                    .child(icon(Glyph::Options, theme::ICON_SM, if on { theme::text() } else { theme::muted() }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if on {
+                            this.close_project_form(cx);
+                        } else {
+                            this.open_settings_form(&at, super::project_settings::Place::Box, cx);
+                        }
+                    })),
+            );
         }
         header = header.child(div().flex_1());
         if let Some(p) = project {

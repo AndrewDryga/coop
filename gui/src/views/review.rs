@@ -2436,6 +2436,16 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
     Some(block("Tasks", None, div().flex().flex_col().children(rows)))
 }
 
+/// The mark of one check's line, smaller than its row's.
+fn line_mark(state: StepState) -> AnyElement {
+    match state {
+        StepState::Passed => icon(Glyph::Ticked, theme::ICON_SM, theme::success()).into_any_element(),
+        StepState::Failed => icon(Glyph::Close, theme::ICON_SM, theme::danger()).into_any_element(),
+        StepState::Running => charts::working(Glyph::Loading, theme::ICON_SM, theme::working()).into_any_element(),
+        _ => icon(Glyph::Idle, theme::ICON_SM, theme::glyph_idle()).into_any_element(),
+    }
+}
+
 fn step_mark(state: StepState) -> AnyElement {
     match state {
         StepState::NotRun => icon(Glyph::Idle, theme::ICON_MD, theme::glyph_idle()).into_any_element(),
@@ -2850,6 +2860,12 @@ fn checks_tab(
         review.and_then(|r| r.checks.as_ref()).map(|c| c.list.clone()).unwrap_or_default()
     };
     let mut checks: Vec<Check> = if run.is_some() { read.checks.clone() } else { last.map(|l| l.list.clone()).unwrap_or_default() };
+    // A finished run of other checks than the project has now says nothing about these.
+    let same = |ran: &[Check]| ran.len() <= listed.len() && ran.iter().zip(&listed).all(|(a, b)| a.name == b.name && a.command == b.command);
+    let edited = !project.checks.is_empty() && !checks.is_empty() && !same(&checks) && (run.is_none() || exit.is_some());
+    if edited {
+        checks.clear();
+    }
     for check in listed.into_iter().skip(checks.len()) {
         checks.push(check);
     }
@@ -2894,7 +2910,7 @@ fn checks_tab(
     // The step whose output shows: the one clicked, else the first failed check, else the last
     // check that has printed.
     let ran = run.is_some();
-    let printed = |c: &Check| ran && (c.state != StepState::NotRun || !c.lines.is_empty());
+    let printed = |c: &Check| ran && !edited && (c.state != StepState::NotRun || !c.lines.is_empty());
     let scroll = shell.scroll_on("check-log", &shell.log_scroll);
     let source = |step: &str| {
         let mut key = DefaultHasher::new();
@@ -3034,47 +3050,101 @@ fn checks_tab(
             ));
         }
     }
-    if unset {
-        let name = project.name.clone();
-        steps = steps.child(
-            row(
-                "gate".into(),
-                StepState::NotRun,
-                "Project checks".into(),
-                None,
-                "None are set up, so a merge runs none.".into(),
-                None,
-                false,
-            )
-            .child(if shell.checks_asked.contains(&project.name) {
-                idle_button("ask-checks", "Asked for checks", "A task to set up the checks is in this project’s queue.").h(px(26.)).flex_none()
-            } else {
-                button("ask-checks", "Ask for checks", false)
-                    .h(px(26.))
-                    .flex_none()
-                    .tipped("Adds a task to this project’s queue for its agent to set up the checks a merge runs.")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.ask_for_checks(&name, cx);
-                    }))
-            }),
-        );
-    }
-    for (i, c) in checks.iter().enumerate() {
-        // The check that failed on what the fork is now can go to the fork's agent from its row.
-        let failed = fix.as_ref().filter(|x| c.state == StepState::Failed && x.name == c.title());
-        steps = steps.child(row(
-            format!("check:{i}"),
-            c.state,
-            c.title(),
-            Some(c.command.clone()).filter(|c| !c.is_empty()),
-            check_says(c),
-            match (failed.map(|failed| fix_button("check-fix", shell, &project.name, f, failed, false, cx)), run_checks.take().map(in_row)) {
-                (Some(fix), Some(run)) => Some(div().id(("check-actions", i)).flex().items_center().gap(px(theme::SPACE_8)).child(fix).child(run)),
-                (fix, run) => fix.or(run),
-            },
-            printed(c),
-        ));
+    // The project's checks are one row: the buttons act on all of them, and a line under it is one
+    // check with its own output. The editor takes the lines' place.
+    let editor = super::project_settings::fork_editor(shell, &project.name, &f.name, cx);
+    let edit = |label: &'static str, cx: &Context<Shell>| {
+        let (at, fork) = (project.name.clone(), f.name.clone());
+        in_row(button("checks-edit", label, false))
+            .tipped("The checks every fork of this project runs before it merges")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_settings_form(&at, super::project_settings::Place::Fork(fork.clone()), cx);
+            }))
+    };
+    let actions = || div().id("checks-actions").flex().flex_none().items_center().gap(px(theme::SPACE_8));
+    let count = |state: StepState| checks.iter().filter(|c| c.state == state).count();
+    let (passed, failed) = (count(StepState::Passed), count(StepState::Failed));
+    let (state, says) = if editor.is_some() {
+        (StepState::NotRun, format!("Every fork of {} runs these before it merges.", project.name))
+    } else if checks.is_empty() {
+        (StepState::NotRun, "None are set up, so a merge runs none.".to_string())
+    } else if count(StepState::Running) > 0 {
+        (StepState::Running, format!("Running, {} of {} done", passed + failed, checks.len()))
+    } else if failed > 0 {
+        (StepState::Failed, if passed > 0 { format!("{failed} failed, {passed} passed") } else { format!("{failed} failed") })
+    } else if passed == checks.len() {
+        (StepState::Passed, format!("{passed} passed in {}", lasted(checks.iter().map(|c| took(c).floor()).sum())))
+    } else {
+        // Not run, or stopped part way: the first check that did not run says why.
+        (StepState::NotRun, checks.iter().find(|c| c.state == StepState::NotRun).map(&check_says).unwrap_or_default())
+    };
+    if editor.is_some() || unset || !checks.is_empty() {
+        let buttons = match (&editor, checks.is_empty()) {
+            (Some(_), _) => None,
+            (None, true) => Some(actions().child(edit("Add checks", cx)).child(in_row(super::project_settings::ask_button("ask-checks", shell, &project.name, ButtonSize::REGULAR, cx)))),
+            (None, false) => Some(actions().child(edit("Edit", cx)).children(run_checks.take().map(in_row))),
+        };
+        let (editing, fields) = editor.unzip();
+        steps = steps.child(row("gate".into(), state, "Project checks".into(), None, says, buttons, false).children(editing));
+        let inset = theme::SPACE_16 + theme::ICON_MD + theme::SPACE_12;
+        if let Some(fields) = fields {
+            steps = steps.child(fields.pl(px(inset)).pr(px(theme::SPACE_16)).pb(px(theme::SPACE_16)));
+        } else if !checks.is_empty() {
+            let mut lines = div().flex().flex_col().pl(px(inset - theme::SPACE_8)).pr(px(theme::SPACE_8)).pb(px(theme::SPACE_8));
+            for (i, c) in checks.iter().enumerate() {
+                // The check that failed on what the fork is now can go to the fork's agent from its line.
+                let fix = fix.as_ref().filter(|x| c.state == StepState::Failed && x.name == c.title());
+                let fix = fix.map(|failed| in_row(fix_button("check-fix", shell, &project.name, f, failed, false, cx)));
+                let (key, opens) = (format!("check:{i}"), printed(c));
+                let on = picked == key && (opens || c.state == StepState::Failed);
+                let short = match c.state {
+                    StepState::Passed => lasted(took(c)),
+                    StepState::NotRun if run.is_some() && exit.is_none() => "Waiting".to_string(),
+                    StepState::NotRun if run.is_some() => "Did not run".to_string(),
+                    StepState::NotRun | StepState::Attention => String::new(),
+                    StepState::Running | StepState::Failed => check_says(c),
+                };
+                lines = lines.child(
+                    action_if(SharedString::from(key.clone()), opens)
+                        .min_h(px(36.))
+                        .px(px(theme::SPACE_8))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_8))
+                        .rounded(px(theme::RADIUS_8))
+                        .when(on, |d| d.bg(theme::wash_selected()))
+                        .when(opens, |d| {
+                            d.when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()))).on_click(cx.listener(move |this, _, _, cx| {
+                                this.step = Some(key.clone());
+                                cx.notify();
+                            }))
+                        })
+                        .child(div().flex_none().child(line_mark(c.state)))
+                        .when(!c.name.is_empty(), |d| {
+                            d.child(div().flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(c.name.clone()))
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .px(px(theme::SPACE_6))
+                                .rounded(px(theme::RADIUS_4))
+                                .bg(theme::fill_control())
+                                .font_family(MONO)
+                                .type_xs()
+                                .text_color(theme::body())
+                                .clipped(c.command.clone()),
+                        )
+                        .child(div().flex_1())
+                        .children(fix)
+                        .child(div().flex_none().type_sm().text_color(if c.state == StepState::Failed { theme::danger() } else { theme::muted() }).child(short))
+                        .child(div().size(px(theme::ICON_SM)).flex_none().when(opens, |d| {
+                            d.child(icon(Glyph::GoTo, theme::ICON_SM, if on { theme::text() } else { theme::glyph_idle() }))
+                        })),
+                );
+            }
+            steps = steps.child(lines);
+        }
     }
     let steps =
         steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, None, false)).child(
@@ -3438,7 +3508,7 @@ fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut
     }
 }
 
-fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> [Stateful<Div>; 2] {
+fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> Vec<Stateful<Div>> {
     let history = if watch.is_some_and(|w| !w.history.is_empty()) {
         let name = project.to_owned();
         let in_fork = fork.is_some();
@@ -3461,6 +3531,7 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
         disabled_menu_row("open-undo", super::checkout::DISCARDED, why)
     };
     let name = project.to_owned();
+    let in_project = fork.is_none();
     let fork = fork.map(str::to_owned);
     let editor = menu_row("checkout-open", None, "Open in editor".into(), None, false)
         .tipped(format!("Opens {}", fork.as_ref().unwrap_or(&name)))
@@ -3472,7 +3543,15 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
                 this.open_folder_in_editor(&name, cx);
             }
         }));
-    [history, editor]
+    // A fork's own Checks tab has the editor.
+    let checks = in_project.then(|| {
+        let name = project.to_owned();
+        menu_row("edit-checks", None, "Edit checks".into(), None, false).tipped("The checks a fork runs before it merges").on_click(cx.listener(move |this, _, _, cx| {
+            this.shut_run_menu(cx);
+            this.open_settings_form(&name, super::project_settings::Place::Checks, cx);
+        }))
+    });
+    [history, editor].into_iter().chain(checks).collect()
 }
 
 fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Option<Div> {
@@ -3485,12 +3564,13 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
     // offers its folder, which a fork has in its own menu.
     if !matches!(watch.and_then(|w| w.count), Some(Ok(1..) | Err(_))) && watch.is_none_or(|w| w.history.is_empty()) {
         let name = project.to_owned();
+        let choices = (fork.is_none() && shell.run_menu == Some("checkout-more"))
+            .then(|| crate::pieces::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
         return fork.is_none().then(|| {
-            div().flex_none().child(
-                button("checkout-open", "Open in editor", false)
-                    .tipped(format!("Opens {name}"))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&name, cx))),
-            )
+            let face = button("checkout-open", "Open in editor", false)
+                .tipped(format!("Opens {name}"))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_folder_in_editor(&name, cx)));
+            split_action(face, "checkout-more", choices, false, "More checkout actions", cx)
         });
     }
     let changes = match watch.and_then(|w| w.count) {

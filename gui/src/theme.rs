@@ -985,7 +985,7 @@ pub(crate) mod tests {
         // Diffs, code, logs, console output and a command an agent runs.
         "diff_row", "row_frame", "shift", "console", "console_panel", "log", "log_panel", "output_rows", "rich_view", "draw_prose",
         "styled", "styled_runs", "render", "change_viewer", "line", "review", "said", "agent_notes", "note_line", "run_row",
-        "agent_side", "editor", "checks_tab",
+        "agent_side", "editor", "checks_tab", "pair_rows",
         // Paths and file names.
         "conflict_card", "conflict_files_list", "file_row", "fork_commits", "fork_unread", "heading", "new_project", "page",
         "link_preview", "web_link_preview", "also_starts", "fork_ask", "build_card",

@@ -945,6 +945,8 @@ pub struct Shell {
     pub approval_files: bool,
     /// The form that saves a secret's value, open beside the Network page.
     pub secret_form: Option<views::secrets::SecretForm>,
+    /// The open form of a project's checks or box settings.
+    pub project_form: Option<views::project_settings::ProjectForm>,
     /// The saved secret whose Remove was pressed once, as (project, name): the next press deletes it.
     /// The row whose delete button is armed: the secret, and a project that uses that value.
     pub secret_remove: Option<(String, String)>,
@@ -2523,6 +2525,7 @@ impl Shell {
             run_preset_agents: HashMap::new(),
             preset_agents_cache: HashMap::new(),
             secret_form: None,
+            project_form: None,
             secret_remove: None,
             secret_seen: Default::default(),
             secret_deleting: Vec::new(),
@@ -10208,6 +10211,7 @@ impl Shell {
         self.blocked = None;
         self.secret_form = None;
         self.secret_add = None;
+        self.project_form = None;
         self.blocked_fork = None;
         self.blocked_info = None;
         self.approval = None;
@@ -12151,6 +12155,8 @@ impl Shell {
         } else if self.secret_form.is_some() || self.secret_remove.is_some() {
             self.secret_remove = None;
             self.close_secret(cx)
+        } else if self.project_form_here() {
+            self.close_project_form(cx)
         } else if self.fork_ask.is_some() {
             self.cancel_fork_ask(cx)
         } else if self.handoff.is_some() {
@@ -13504,6 +13510,7 @@ impl Render for Shell {
             window.focus(&field, cx);
         }
         self.secret_rows_follow(window, cx);
+        self.project_rows_follow(cx);
         self.note_secret_uses();
         self.note_approvals();
         let _time = RenderTime(std::time::Instant::now());
@@ -13796,9 +13803,16 @@ impl Render for Shell {
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
                 let network_panel = self.page.holds_panels() && views::network::has_side_panel(self, w);
-                let net_panel = network_panel || (self.start_review_here() && views::network::services_panel_open(self));
+                let settings_panel = self.project_panel_here();
+                let net_panel = network_panel || settings_panel || (self.start_review_here() && views::network::services_panel_open(self));
                 // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
-                self.net_modal.set(network_panel && !views::network::panel_fits(window));
+                self.net_modal.set((network_panel || (settings_panel && self.page == Page::Review)) && !views::network::panel_fits(window));
+                // Review shares the window with the panel; Boxes makes the room itself.
+                let page = if settings_panel && self.page == Page::Review && !self.net_modal.get() {
+                    div().flex_1().min_h_0().flex().flex_col().mr(px(PANEL_WIDTH)).child(page).into_any_element()
+                } else {
+                    page
+                };
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 let agent = self.agent_panel(w, window, cx).filter(|_| !bare);
                 let console = self.console_panel(w, window, cx);
@@ -13906,6 +13920,10 @@ impl Render for Shell {
             .when(self.showing_activity() && !onboarding, |d| {
                 let modal = self.net_modal.get();
                 d.children(views::network::blocked_panel(self, w, cx).map(|panel| self.detail_panel("blocked-panel", modal, window, cx).child(panel)))
+            })
+            .when(self.project_panel_here() && !onboarding, |d| {
+                let modal = self.net_modal.get();
+                d.children(views::project_settings::panel(self, w, cx).map(|panel| self.detail_panel("project-panel", modal, window, cx).child(panel)))
             })
             .when(self.start_review_here() && !onboarding, |d| {
                 let modal = self.net_modal.get();
