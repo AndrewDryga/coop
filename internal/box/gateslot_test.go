@@ -214,7 +214,10 @@ func TestGateSlotRunsTheGateWithoutASlotWhenFlockIsMissing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "coop-gate-slot"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sh", "mktemp", "rm"} {
+	if err := os.WriteFile(filepath.Join(bin, "df"), []byte("#!/bin/sh\necho header\necho fs 0 0 4194304 0 /tmp\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sh", "mktemp", "rm", "awk"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			t.Fatal(err)
@@ -386,6 +389,11 @@ func envWithout(drop []string, set ...string) []string {
 // these tests.
 func gateTmpHelper(t *testing.T, tmp string) string {
 	t.Helper()
+	return gateTmpHelperWithFree(t, tmp, 4<<20)
+}
+
+func gateTmpHelperWithFree(t *testing.T, tmp string, freeKiB int) string {
+	t.Helper()
 	if _, err := exec.LookPath("flock"); err != nil {
 		bin, _ := gateSlotHost(t, t.TempDir())
 		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
@@ -396,7 +404,10 @@ func gateTmpHelper(t *testing.T, tmp string) string {
 		t.Fatalf("the script has no %q line to point at the test folder", line)
 	}
 	helper := filepath.Join(t.TempDir(), "coop-gate-slot")
-	if err := os.WriteFile(helper, []byte(strings.Replace(GateSlotScript(), line, "tmp="+tmp+"\n", 1)), 0o755); err != nil {
+	// A test running in another gate may have almost no free tmpfs.
+	script := strings.Replace(GateSlotScript(), line, "tmp="+tmp+"\n", 1)
+	script = strings.Replace(script, `df -Pk "$tmp"`, `printf 'header\nfs 0 0 `+strconv.Itoa(freeKiB)+` 0 /tmp\n'`, 1)
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return helper
@@ -406,7 +417,7 @@ func gateTmpHelper(t *testing.T, tmp string) string {
 // gate: COOP_GATE_SLOT_HELD makes it run at once, without taking another slot.
 func gateTmpCommand(helper string, vars []string, gate ...string) *exec.Cmd {
 	cmd := exec.Command(helper, append([]string{"--"}, gate...)...)
-	cmd.Env = envWithout([]string{"TMPDIR", "GOTMPDIR", "COOP_GATE_SLOT_HELD"}, append(vars, "COOP_GATE_SLOT_HELD=1")...)
+	cmd.Env = envWithout([]string{"TMPDIR", "GOTMPDIR", "COOP_GATE_SLOT_HELD", "COOP_BOX", "COOP_GATE_TOOL_TMP"}, append(vars, "COOP_GATE_SLOT_HELD=1")...)
 	return cmd
 }
 
@@ -718,5 +729,38 @@ net.createConnection=()=>{
 	}
 	if _, err := os.Stat(mark); !os.IsNotExist(err) {
 		t.Fatal("a late grant started the gate")
+	}
+}
+
+func TestGateSlotPrivateDiskFallback(t *testing.T) {
+	for _, client := range []string{"shell", "apple"} {
+		t.Run(client, func(t *testing.T) {
+			const check = `test "$TMPDIR" = "$GOTMPDIR" && test -d "$TMPDIR" || exit 3
+printf '%s' "$TMPDIR"
+echo ok > "$TMPDIR/sample"
+exit 17`
+			var cmd *exec.Cmd
+			if client == "apple" {
+				node, err := exec.LookPath("node")
+				if err != nil {
+					t.Skip("Apple gate client requires Node")
+				}
+				script := filepath.Join(t.TempDir(), "gate.js")
+				if err := os.WriteFile(script, []byte(appleGateScript), 0600); err != nil {
+					t.Fatal(err)
+				}
+				cmd = exec.Command(node, script, "sh", "-ec", check)
+				cmd.Env = envWithout([]string{"TMPDIR", "GOTMPDIR", "COOP_GATE_SLOT_HELD", "COOP_BOX"}, "COOP_BOX=1", "COOP_GATE_SLOT_HELD=1")
+			} else {
+				cmd = gateTmpCommand(gateTmpHelperWithFree(t, t.TempDir(), 512<<10), []string{"COOP_BOX=1"}, "sh", "-ec", check)
+			}
+			out, err := cmd.CombinedOutput()
+			if endedWith(err) != 17 || !strings.HasPrefix(string(out), "/tmp/coop-gate-run.") {
+				t.Fatalf("gate scratch: %q, %v", out, err)
+			}
+			if _, err := os.Stat(string(out)); !os.IsNotExist(err) {
+				t.Fatalf("scratch remained: %v", err)
+			}
+		})
 	}
 }

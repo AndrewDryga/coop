@@ -168,7 +168,7 @@ unset TMPDIR GOTMPDIR COOP_GATE_SLOT_HELD
 for status in 0 17; do
   result=0
   coop-gate-slot sh -ec '
-    case "$TMPDIR" in /tmp/coop-gate/run.*) ;; *) exit 2 ;; esac
+    case "$TMPDIR" in /tmp/coop-gate-run.*) ;; *) exit 2 ;; esac
     test "$TMPDIR" = "$GOTMPDIR"
     echo "$TMPDIR" > location
     echo ok > "$TMPDIR/sample"

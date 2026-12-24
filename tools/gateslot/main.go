@@ -117,9 +117,8 @@ func gate(dir, tmp string, tmpMin uint64, n int, poll time.Duration, stderr io.W
 
 // gateTmpEnv returns the variables that keep a gate's temp files in a folder of its own in tmp, and
 // the cleanup that removes it, as coop-gate-slot does: TMPDIR, and GOTMPDIR unless the gate set
-// one. A gate with a TMPDIR keeps it, and so does one where tmp is missing or not writable, such as
-// a host, or has less than need bytes free: a box's memory folder is a quarter of its memory limit,
-// and a gate that fills it fails with "no space left on device" where it would pass on disk. Free
+// one. A gate with a TMPDIR keeps it. A box with insufficient room or no writable memory
+// folder uses a private directory on disk. A host keeps its normal temporary directory. Free
 // space decides, once as the gate starts, so a gate running beside it or one killed before its
 // cleanup sends this one to disk instead of into a full folder. Folders a killed gate left over four
 // hours ago are removed first, provided no gate holds their lock.
@@ -144,17 +143,29 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 		}
 	}
 	var fs syscall.Statfs_t
-	if err := syscall.Statfs(tmp, &fs); err != nil || uint64(fs.Bavail)*uint64(fs.Bsize) < need {
-		return nil, nothing
+	var run string
+	var lock *os.File
+	if syscall.Statfs(tmp, &fs) == nil && uint64(fs.Bavail)*uint64(fs.Bsize) >= need {
+		if dir, err := os.MkdirTemp(tmp, "run."); err == nil {
+			if lock = lockScratch(dir); lock != nil {
+				run = dir
+			} else {
+				_ = os.Remove(dir)
+			}
+		}
 	}
-	run, err := os.MkdirTemp(tmp, "run.")
-	if err != nil {
-		return nil, nothing
-	}
-	lock := lockScratch(run)
-	if lock == nil {
-		_ = os.Remove(run)
-		return nil, nothing
+	if run == "" {
+		if os.Getenv("COOP_BOX") != "1" {
+			return nil, nothing
+		}
+		// The box's disk lasts until teardown. Clean our own directory
+		// on exit, but never scan or remove other folders in /tmp.
+		var err error
+		run, err = os.MkdirTemp("/tmp", "coop-gate-run.")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gateslot: cannot create private scratch: %v\n", err)
+			return nil, nothing
+		}
 	}
 	env := []string{"TMPDIR=" + run}
 	if os.Getenv("GOTMPDIR") == "" {
@@ -162,7 +173,9 @@ func gateTmpEnv(tmp string, need uint64, now time.Time) ([]string, func()) {
 	}
 	return env, func() {
 		_ = os.RemoveAll(run)
-		lock.Close()
+		if lock != nil {
+			lock.Close()
+		}
 	}
 }
 

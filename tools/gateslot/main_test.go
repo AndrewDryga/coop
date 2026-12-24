@@ -261,6 +261,7 @@ func TestGateKeepsTheTempFoldersItWasGiven(t *testing.T) {
 		}
 	})
 	t.Run("no memory folder", func(t *testing.T) {
+		t.Setenv("COOP_BOX", "")
 		t.Setenv("TMPDIR", "")
 		t.Setenv("GOTMPDIR", "")
 		if tmpdir, gotmpdir, code := gateTemps(t, filepath.Join(tmp, "missing"), 0, 0); tmpdir != "" || gotmpdir != "" || code != 0 {
@@ -275,6 +276,7 @@ func TestGateKeepsTheTempFoldersItWasGiven(t *testing.T) {
 // A memory folder with less free space than the gate needs is left alone, so the gate runs on disk
 // instead of failing for space; one with room is used. Its free space is never above its size.
 func TestGateUsesOnlyAMemoryFolderWithRoom(t *testing.T) {
+	t.Setenv("COOP_BOX", "")
 	tmp := t.TempDir()
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(tmp, &fs); err != nil {
@@ -447,4 +449,22 @@ func TestGateWaiterKeepsTheNextFreeSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	next.Close()
+}
+
+func TestGateUsesPrivateDiskWhenMemoryIsTight(t *testing.T) {
+	t.Setenv("COOP_BOX", "1")
+	t.Setenv("TMPDIR", "")
+	for _, given := range []string{"", t.TempDir()} {
+		t.Setenv("GOTMPDIR", given)
+		tmp, goTmp, code := gateTemps(t, t.TempDir(), ^uint64(0), 17)
+		if given == "" {
+			given = tmp
+		}
+		if !strings.HasPrefix(tmp, "/tmp/coop-gate-run.") || goTmp != given || code != 17 {
+			t.Fatalf("TMPDIR %q GOTMPDIR %q exit %d", tmp, goTmp, code)
+		}
+		if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+			t.Fatalf("disk scratch remained: %v", err)
+		}
+	}
 }

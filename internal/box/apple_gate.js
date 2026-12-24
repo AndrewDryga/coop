@@ -2,6 +2,7 @@
 'use strict';
 // Only the lease crosses the bridge. The command and its environment stay here.
 const net = require('node:net');
+const fs = require('node:fs');
 const {spawn} = require('node:child_process');
 const {signals} = require('node:os').constants;
 const args = process.argv.slice(2);
@@ -38,6 +39,21 @@ function run(lease) {
     args.unshift('/bin/sh', '-c', dockerGate, process.argv[1]);
   } else {
     process.env.COOP_GATE_SLOT_HELD = '1';
+  }
+  // Apple has no gate tmpfs. Keep disk scratch private to this
+  // invocation. Nested gates inherit it, and Docker uses its shell helper.
+  if (typeof dockerGate === 'undefined' && process.env.COOP_BOX === '1' && !process.env.TMPDIR) {
+    try {
+      const scratch = fs.mkdtempSync('/tmp/coop-gate-run.');
+      process.env.TMPDIR = scratch;
+      process.env.GOTMPDIR ||= scratch;
+      process.once('exit', () => {
+        try { fs.rmSync(scratch, {recursive: true, force: true}); }
+        catch (err) { console.error('coop-gate-slot:', err.message); }
+      });
+    } catch (err) {
+      console.error('coop-gate-slot: cannot create private scratch:', err.message);
+    }
   }
   child = spawn(args[0], args.slice(1), {stdio:'inherit', detached:docker});
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) {

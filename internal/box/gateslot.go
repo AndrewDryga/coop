@@ -118,13 +118,9 @@ func IsGateTmpfs(value, memory string) bool { return value == gateTmpfs(memory) 
 // there would let two merges, each holding one, wait for each other forever. tools/gateslot sets and
 // reads the same variable.
 //
-// A gate with no TMPDIR gets a temp folder of its own, made inside GateTmpPath when the box has that
-// folder and the helper can write to it, and removed when the gate ends. TMPDIR is set to it, and so
-// is GOTMPDIR unless the gate set one. A gate that already has a TMPDIR keeps it, and Go's temp
-// folder, which follows it, so a project that points its temp files at a bigger disk is left alone.
-// Where the box has no such folder, such as a runtime that mounts no memory folder, the gate keeps
-// the temp folder it had. A gate killed before it can clean up leaves its folder, so each gate starts
-// by removing unlocked folders more than four hours old.
+// A gate with no TMPDIR gets a private folder. Prefer the memory
+// mount when it has room for the full gate, otherwise use box-local
+// disk. Go's own temp files follow TMPDIR unless GOTMPDIR was set.
 func GateSlotScript() string { return gateSlotScript }
 
 func requiresGateRelay(spec RunSpec) bool {
@@ -153,43 +149,51 @@ const gateSlotScript = `#!/bin/sh
 tmp=/tmp/coop-gate
 run=
 locked=
-if [ -z "${COOP_GATE_TOOL_TMP-}" ] && [ -z "${TMPDIR-}" ] && [ -d "$tmp" ] && [ -w "$tmp" ]; then
-	if ! command -v flock >/dev/null 2>&1; then
-		# Never expose an unlocked, live folder to another gate's cleanup.
-		run=$(mktemp -d "$tmp/unlocked.XXXXXX" 2>/dev/null) || run=
-	else
-		# A long gate can go hours without touching its top directory. Match tools/gateslot:
-		# hold the directory lock until exit, and reclaim only unlocked leftovers.
-		find "$tmp" -maxdepth 1 -type d -name 'run.*' -mmin +240 -exec sh -c '
-			for old do
-				(flock -n 7 && rm -rf "$old") 7<"$old"
-			done
-		' sh {} + 2>/dev/null
-		if run=$(mktemp -d "$tmp/run.XXXXXX" 2>/dev/null); then
-			exec 7<"$run"
-			if flock -n 7; then
-				locked=1
+gate_tmp() {
+	[ -z "${COOP_GATE_TOOL_TMP-}" ] && [ -z "${TMPDIR-}" ] || return 0
+	if [ -d "$tmp" ] && [ -w "$tmp" ]; then
+		if command -v flock >/dev/null 2>&1; then
+			# Reclaim only stale unlocked folders on the private memory mount.
+			find "$tmp" -maxdepth 1 -type d -name 'run.*' -mmin +240 -exec sh -c '
+				for old do
+					(flock -n 7 && rm -rf "$old") 7<"$old"
+				done
+			' sh {} + 2>/dev/null
+		fi
+		# Match Make's full gate. A small box can fill its entire
+		# memory allowance long before the compiler is finished.
+		if df -Pk "$tmp" 2>/dev/null | awk 'NR==2 {room=($4 >= 4194304)} END {exit !room}'; then
+			if ! command -v flock >/dev/null 2>&1; then
+				run=$(mktemp -d "$tmp/unlocked.XXXXXX" 2>/dev/null) || run=
+			elif run=$(mktemp -d "$tmp/run.XXXXXX" 2>/dev/null); then
+				exec 7<"$run"
+				if flock -n 7; then
+					locked=1
+				else
+					exec 7<&-
+					rmdir "$run" 2>/dev/null
+					run=
+				fi
 			else
-				exec 7<&-
-				rmdir "$run" 2>/dev/null
 				run=
 			fi
-		else
-			run=
 		fi
 	fi
+	if [ -z "$run" ] && [ "${COOP_BOX-}" = 1 ]; then
+		# /tmp belongs to this box. Never sweep another process's files there.
+		run=$(mktemp -d /tmp/coop-gate-run.XXXXXX) || { df -Pk /tmp >&2; return 0; }
+	fi
 	if [ -n "$run" ]; then
-		# A trap on TERM or INT would hold the signal until the gate ends.
 		trap 'rm -rf "$run"' EXIT
 		export TMPDIR="$run" GOTMPDIR="${GOTMPDIR:-$run}"
 	fi
-fi
+}
 # With a folder to remove, the gate runs under this script, which removes it after. Without one the
 # gate takes this script's place.
 run_gate() {
 	if [ -n "$locked" ]; then "$@" 7<&-; else "$@"; fi
 }
-launch() { [ -n "$run" ] || exec "$@"; run_gate "$@"; exit $?; }
+launch() { gate_tmp; [ -n "$run" ] || exec "$@"; run_gate "$@"; exit $?; }
 [ -z "${COOP_GATE_SLOT_HELD-}" ] || launch "$@"
 dir="$HOME/.cache/coop-gate/slots"
 if [ -d /coop/gate-slots ]; then dir=/coop/gate-slots; fi
@@ -250,6 +254,7 @@ while :; do
 			fi
 			[ -z "$told" ] || echo "Got a gate slot after $(($(date +%s) - start))s" >&2
 			export COOP_GATE_SLOT_HELD=1
+			gate_tmp 9<&-
 			run_gate "$@" 9<&-
 			exit $?
 		fi

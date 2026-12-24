@@ -74,9 +74,11 @@ RAM and both charge writes to the same memory limit. Filtered launches check the
 reported byte count before starting the agent.
 
 On Docker, a box with that helper also mounts a tmpfs at `/tmp/coop-gate` (a quarter of `--memory`,
-at least 512m, 4g with no limit), and a gate with no `TMPDIR` gets a folder of its own in it
-(`run.XXXXXX`): `coop-gate-slot` points `TMPDIR` and `GOTMPDIR` there for the gate it runs and removes
-the folder on exit. A box's `/tmp` is on OrbStack's VM disk, where an fsync takes several times what
+at least 512m, 4g with no limit). The shell helper waits for a slot, then uses a private
+`run.XXXXXX` there when 4 GiB is free. With less space, or on Apple, a gate with no `TMPDIR`
+gets a private `/tmp/coop-gate-run.*` on disk. Both helpers keep a supplied `GOTMPDIR`.
+The owner removes its folder on ordinary exit. Only the box teardown reclaims abandoned
+disk directories. No helper sweeps the shared system temporary directory. A box's `/tmp` is on OrbStack's VM disk, where an fsync takes several times what
 it takes on the host, and Go's race tests sync many small files. A gate that already has a `TMPDIR`
 keeps it, and Go's folder with it. The exit trap does not run when dash is killed by a signal, and a
 trap on TERM would hold a helper-only SIGTERM until the gate ends, so a killed gate leaves its folder
@@ -97,14 +99,16 @@ with no other gate's files in it (a leftover or a second full gate would not fit
 `TMPDIR` and `GOTMPDIR` there, and filled the old 2g folder ("no space left on device"). Both must
 stay together: with `GOTMPDIR` on disk the sessionsvc tests' `t.TempDir` folders landed there while
 teststate's root stayed in memory, and the fork code refused the two disks ("forks need the fork's
-folder ... on one disk"). The fork merge gate runs `coop-gate-slot make check`, which puts the whole
-full gate in the folder; the owner chose the 4g size over a too-small fallback in the helper
-(2026-11-29), so a box with a smaller folder can still run out of space in a fork merge.
+folder ... on one disk"). A fork merge now uses the same 4 GiB threshold as the full gate.
+The free-space check chooses a location for a build. It does not reserve space or enforce
+a quota for other work done in the box.
 
 `coop init` in this repo also installs its generic `.githooks/` gate and sets `core.hooksPath`; coop
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-23 — Use private disk scratch in small boxes and Apple boxes. Preserve explicit temporary folders.
 
 - 2026-12-23 — record Docker shared memory sizing and verification.
 
