@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -1271,6 +1272,54 @@ func (a codexAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []stri
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (codexAgent) NativeMCPFile() string { return "config.toml" }
 
+func (codexAgent) DefaultSettings(workdir string) string {
+	defaults, _ := ensureCodexTrust("", workdir)
+	return defaults
+}
+
+func (codexAgent) ValidateSettings(path string, shared bool) error {
+	return mcp.ValidateCodexSettings(path, shared)
+}
+
+// SettingsChanges describes changes without echoing private values, arbitrary
+// key names, comments or command lines into an approval document.
+func (codexAgent) SettingsChanges(before, after []byte) ([]string, error) {
+	var old, next map[string]any
+	if err := toml.Unmarshal(before, &old); err != nil {
+		return nil, err
+	}
+	if err := toml.Unmarshal(after, &next); err != nil {
+		return nil, err
+	}
+	var notes []string
+	for _, field := range []struct{ key, label string }{
+		{"mcp_servers", "MCP servers"}, {"notify", "Notification command"}, {"hooks", "Hooks"},
+		{"projects", "Project trust"}, {"approval_policy", "Approval policy"}, {"sandbox_mode", "Sandbox mode"},
+		{"model", "Model"}, {"model_providers", "Model providers"}, {"profiles", "Profiles"},
+		{"features", "Features"}, {"plugins", "Plugins"}, {"agents", "Agent roles"},
+	} {
+		a, had := old[field.key]
+		b, has := next[field.key]
+		switch {
+		case had && !has:
+			notes = append(notes, field.label+" removed")
+		case !had && has:
+			notes = append(notes, field.label+" added")
+		case !reflect.DeepEqual(a, b):
+			notes = append(notes, field.label+" changed")
+		}
+		delete(old, field.key)
+		delete(next, field.key)
+	}
+	if (len(old) != 0 || len(next) != 0) && !reflect.DeepEqual(old, next) {
+		notes = append(notes, "Other settings changed")
+	}
+	if len(notes) == 0 {
+		notes = append(notes, "File contents or permissions changed")
+	}
+	return notes, nil
+}
+
 // MCP builds the config.toml mounted over the profile's own in every codex box — the direct CLI
 // and codex-acp read the same CODEX_HOME — so the managed-client defaults (no update check, no
 // analytics or OTEL export; see mcp.CodexManagedDefaults) apply without a host write, and the
@@ -1279,31 +1328,31 @@ func (codexAgent) NativeMCPFile() string { return "config.toml" }
 // the environment names the box must carry: the pinned client resolves env_http_headers and
 // bearer_token_env_var itself, so no header value is written into the generated file.
 func (codexAgent) MCP(cfg *config.Config, workdir string) (MCPConfig, error) {
-	dir, err := cfg.AgentSettingsDir("codex")
-	if err != nil {
-		return MCPConfig{}, err
-	}
-	cx, requiredEnv, err := mcp.GenerateCodex(cfg.MCPFile, filepath.Join(dir, "config.toml"))
-	if err != nil {
-		return MCPConfig{}, err
-	}
-	cx, _ = ensureCodexTrust(cx, workdir)
-	cx = codexServiceTier(cx, cfg.FastFor("codex"))
-	return MCPConfig{
-		Mounts:      []MCPMount{{Content: cx, BoxPath: cfg.HomeInBox + "/.codex/config.toml"}},
-		RequiredEnv: requiredEnv,
-	}, nil
+	return codexMCP(cfg, workdir, false)
 }
 
 // ControllerJobMCP is MCP for a controller job's box: the same config with Codex's plugin
 // features off (mcp.GenerateCodexControllerJob), so each of the job's sessions starts from the
 // same prompt instead of one listing whichever curated plugins had synced by then.
 func (codexAgent) ControllerJobMCP(cfg *config.Config, workdir string) (MCPConfig, error) {
+	return codexMCP(cfg, workdir, true)
+}
+
+func codexMCP(cfg *config.Config, workdir string, controller bool) (MCPConfig, error) {
 	dir, err := cfg.AgentSettingsDir("codex")
 	if err != nil {
 		return MCPConfig{}, err
 	}
-	cx, requiredEnv, err := mcp.GenerateCodexControllerJob(cfg.MCPFile, filepath.Join(dir, "config.toml"))
+	path := filepath.Join(dir, "config.toml")
+	var cx string
+	var requiredEnv []string
+	if body, selected := cfg.NativeSettings("codex"); selected {
+		cx, requiredEnv, err = mcp.GenerateCodexSnapshot(cfg.MCPFile, path, body, controller)
+	} else if controller {
+		cx, requiredEnv, err = mcp.GenerateCodexControllerJob(cfg.MCPFile, path)
+	} else {
+		cx, requiredEnv, err = mcp.GenerateCodex(cfg.MCPFile, path)
+	}
 	if err != nil {
 		return MCPConfig{}, err
 	}

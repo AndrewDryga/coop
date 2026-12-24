@@ -66,6 +66,21 @@ func (r ProjectMCPReview) Approve() error {
 // PersonalMCPNames is the MCP server names the person configured: shared, in the shared MCP file,
 // and native, in the own config of each agent that keeps one. A project server never takes one.
 func PersonalMCPNames(cfg *config.Config) (shared, native []string) {
+	return personalMCPNames(cfg, nil)
+}
+
+// ReviewMCPNames describes possible name conflicts for the current account
+// and editor. The actual launch uses only the homes it selected.
+func ReviewMCPNames(cfg *config.Config, repo string) (shared, native []string) {
+	d, err := resolveHistory(repo)
+	if err != nil {
+		shared, _ = mcp.ServerNames(cfg.MCPFile)
+		return shared, nil
+	}
+	return personalMCPNames(cfg, &d)
+}
+
+func personalMCPNames(cfg *config.Config, review *historyDomain) (shared, native []string) {
 	shared, _ = mcp.ServerNames(cfg.MCPFile) // an unreadable shared file refuses the launch anyway
 	for _, name := range agents.Names() {
 		a, _ := agents.Get(name)
@@ -73,8 +88,27 @@ func PersonalMCPNames(cfg *config.Config) (shared, native []string) {
 		if !ok {
 			continue
 		}
+		if _, reviewed := a.(agents.ReviewedSettings); review != nil && reviewed {
+			account := cfg.ActiveProfile(name)
+			if !accountNameValid(account) {
+				continue
+			}
+			for _, editor := range []bool{false, true} {
+				h := personalRoleFolder(cfg, *review, name, account, editor).settings()
+				if snapshot, err := h.read(); err == nil {
+					path := filer.NativeMCPFile()
+					native = append(native, mcp.NativeServerNamesFromBytes(path, snapshot.Files[path].Data)...)
+				}
+			}
+			continue
+		}
 		if dir, err := cfg.AgentSettingsDir(name); err == nil && filepath.IsAbs(dir) {
-			native = append(native, mcp.NativeServerNames(filepath.Join(dir, filer.NativeMCPFile()))...)
+			path := filepath.Join(dir, filer.NativeMCPFile())
+			if body, selected := cfg.NativeSettings(name); selected {
+				native = append(native, mcp.NativeServerNamesFromBytes(path, []byte(body))...)
+			} else {
+				native = append(native, mcp.NativeServerNames(path)...)
+			}
 		}
 	}
 	slices.Sort(native)

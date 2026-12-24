@@ -25,13 +25,7 @@ func usesAndMCPProject(t *testing.T) (a *app, consumer, producer string) {
 	if err := os.WriteFile(cfg.MCPFile, []byte(`{"mcpServers":{"playwright":{"command":"mine"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	codex := cfg.AgentProfileDir("codex", "")
-	if err := os.MkdirAll(codex, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(codex, "config.toml"), []byte("[mcp_servers.Docs]\ncommand = \"mine\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	approvedCodexMCPFixture(t, cfg, consumer)
 	return &app{cfg: cfg}, consumer, producer
 }
 

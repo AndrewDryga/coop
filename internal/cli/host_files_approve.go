@@ -210,7 +210,7 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 			case "gap":
 				fmt.Fprintln(w, "      ...")
 			default:
-				fmt.Fprintf(w, "      (%s)\n", line.Text)
+				rows("      ", "("+ui.SafeInline(line.Text)+")", plain)
 			}
 		}
 	}

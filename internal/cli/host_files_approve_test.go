@@ -596,3 +596,42 @@ func TestApprovePersonalInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestApprovePersonalSettingsHidesValues(t *testing.T) {
+	a, repo := servicesProject(t, "", "")
+	home, err := box.PrepareNativeHome(t.Context(), a.cfg, "codex", "work", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "config.toml")
+	writeHostFileFixture(t, path, `notify=["unshown-cmd","unshown-arg"]
+[mcp_servers.unshown-name]
+command="unshown-program"
+env={ KEY="unshown-value" }
+`)
+	doc, _ := approveJSONRun(t, a)
+	if doc.HostFiles == nil || doc.HostFiles.PersonalKind != "settings" {
+		t.Fatal("missing personal settings")
+	}
+	b, err := json.Marshal(doc.HostFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := box.ReviewApprovalFiles(a.cfg, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	writeHostFilesReview(&out, ui.Palette{}, r, 110)
+	for _, s := range []string{out.String(), string(b)} {
+		if strings.Contains(s, "unshown-") || !strings.Contains(s, "MCP servers added") || !strings.Contains(s, "Notification command added") || !strings.Contains(s, "SHA-256") {
+			t.Fatalf("unsafe or insufficient settings preview: %s", s)
+		}
+	}
+	if code, _, err := answerHostFilesRun(t, a, doc.HostFiles.Digest, "--yes"); code != 0 || err != nil {
+		t.Fatalf("settings approval: %d %v", code, err)
+	}
+	if next, _ := approveJSONRun(t, a); next.HostFiles != nil {
+		t.Fatal("accepted settings appeared again")
+	}
+}

@@ -24,6 +24,27 @@ func projectMCPRepo(t *testing.T, body string) string {
 	return repo
 }
 
+func approvedCodexMCPFixture(t *testing.T, cfg *config.Config, repo string) {
+	t.Helper()
+	dir, err := box.PrepareNativeHome(t.Context(), cfg, "codex", cfg.ActiveProfile("codex"), repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[mcp_servers.Docs]\ncommand = \"mine\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, names := box.ReviewMCPNames(cfg, repo); len(names) != 0 {
+		t.Fatal("unapproved native server in review", names)
+	}
+	review, err := box.ReviewApprovalFiles(cfg, repo)
+	if err != nil || review.PersonalKind() != "settings" {
+		t.Fatalf("settings: %v %+v", err, review)
+	}
+	if _, err := review.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // coop approve lists each server's command line and environment, names the one the person's own
 // file replaces, and asks again only after a change.
 func TestApproveProjectMCPShowsServersAndAsksOnChange(t *testing.T) {
@@ -34,13 +55,7 @@ func TestApproveProjectMCPShowsServersAndAsksOnChange(t *testing.T) {
 	if err := os.WriteFile(own, []byte(`{"mcpServers":{"playwright":{"command":"mine"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	codex := cfg.AgentProfileDir("codex", "")
-	if err := os.MkdirAll(codex, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(codex, "config.toml"), []byte("[mcp_servers.Docs]\ncommand = \"mine\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	approvedCodexMCPFixture(t, cfg, repo)
 	asked, answer := 0, false
 	confirm := func(prompt string) bool {
 		asked++
@@ -56,7 +71,7 @@ func TestApproveProjectMCPShowsServersAndAsksOnChange(t *testing.T) {
 	want := "MCP servers (mcp: in .agent/project.yaml)\n" +
 		"  db  db-mcp 'a b'\n" +
 		"  docs  docs-mcp\n" +
-		"    skipped  your Codex, Grok or Antigravity config has a server named docs\n" +
+		"    skipped when the selected agent already has a server named docs\n" +
 		"  playwright  npx --no-install @playwright/mcp --headless\n" +
 		"    env      PLAYWRIGHT_BROWSERS_PATH=/ms-playwright\n" +
 		"    skipped  your mcp.json has a server named playwright\n\n"

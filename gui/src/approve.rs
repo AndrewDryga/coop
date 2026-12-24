@@ -784,7 +784,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
             }
             if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
                 let removed = match files["personal_kind"].as_str() {
-                    Some("roles" | "skills" | "commands" | "rules") => "Future sessions stop using this file.",
+                    Some("roles" | "skills" | "commands" | "rules" | "settings") => "Future sessions stop using this file.",
                     _ => "The file is removed from the project.",
                 };
                 rows.push(row(' ', 0, removed.into()));
@@ -1355,7 +1355,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         rows.extend(list(&server, "env_display").iter().filter_map(Value::as_str).map(|e| Row { mark: ' ', depth: 1, text: format!("env {e}") }));
         let instead = match s(&server, "skipped").as_str() {
             "shared" => "Skipped: your mcp.json has a server with this name, which runs instead.",
-            "agent" => "Skipped: your Codex, Grok or Antigravity config has a server with this name, which runs instead.",
+            "agent" => "Skipped when the selected agent already has a server with this name.",
             _ => "",
         };
         if !instead.is_empty() {
@@ -2325,7 +2325,7 @@ esac
 
     #[test]
     fn a_personal_rule_or_command_deletion_only_affects_future_sessions() {
-        for kind in ["rules", "commands"] {
+        for kind in ["rules", "commands", "settings"] {
             let doc = json!({"host_files":{"personal_kind":kind, "changes":[{"operation":"delete","path_display":"sample.md"}]}});
             let files = host_files_changes(&doc);
             assert!(files[0].rows.iter().any(|row| row.text == "Future sessions stop using this file."));

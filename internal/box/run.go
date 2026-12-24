@@ -985,6 +985,19 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if mcpSnapshot, err = mcpForProject(cfg, spec, policyRepo, mcpSnapshot); err != nil {
 			return -1, fmt.Errorf("choose the project's MCP servers: %w", err)
 		}
+	}
+	if spec.Homes && !spec.Login {
+		for _, name := range credentialScope(cfg, spec) {
+			provider, _ := agents.Get(name)
+			if settings, ok := provider.(agents.ReviewedSettings); ok {
+				cfg, err = selectNativeSettings(cfg, spec, name, settings, len(mcpSnapshot) > 0)
+				if err != nil {
+					return -1, fmt.Errorf("assemble MCP config for %s: %w", name, err)
+				}
+			}
+		}
+	}
+	if spec.Homes && !spec.Login && !spec.FormatCorrection {
 		// Merged before every projection, so each agent gets them.
 		if mcpSnapshot, spec.projectMCPNames, err = projectMCPForRun(cfg, spec, policyRepo, p, mcpSnapshot); err != nil {
 			return -1, fmt.Errorf("mcp: in %s: %w", project.File, err)

@@ -95,6 +95,7 @@ type Config struct {
 	activeProfiles  map[string]string // per-run selected credential profile; AgentDir resolves to it
 	defaultProfiles map[string]string // per-agent default profile (from DefaultsFile), used when none is selected
 	pinnedDefaults  map[string]string // PinDefaultProfile's, which outlive a reload of DefaultsFile
+	nativeSettings  map[string]string // immutable settings bytes selected with a repository home
 	nativeHomes     map[string]string // explicit runtime settings/history selection, separate from account authority
 
 	activeModels map[string]string // per-run explicit one-off model — the top tier
@@ -425,6 +426,7 @@ func (c *Config) AgentDir(agent string) string {
 // A non-nil empty selection is deliberate: it authorizes no native home.
 func (c *Config) WithNativeHomes(homes map[string]string) *Config {
 	out := c.Clone()
+	out.nativeSettings = nil
 	out.nativeHomes = make(map[string]string, len(homes))
 	for provider, home := range homes {
 		out.nativeHomes[provider] = home
@@ -442,6 +444,7 @@ func (c *Config) NativeAuthorityConfig() *Config {
 	out.ConfigDir = c.nativeAuthorityDir
 	out.nativeAuthorityDir = ""
 	out.nativeHomes = nil
+	out.nativeSettings = nil
 	out.defaultProfiles = loadDefaultsFile(out.DefaultsFile())
 	for agent, name := range c.pinnedDefaults {
 		out.defaultProfiles[agent] = name
@@ -466,6 +469,23 @@ func (c *Config) NativeHome(provider string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s has no selected repository native home", provider)
+}
+
+// WithNativeSettings pins one provider's reviewed input for name checks and
+// rendering. An empty selection still means the renderer must not read home.
+func (c *Config) WithNativeSettings(provider, body string) *Config {
+	out := c.Clone()
+	if out.nativeSettings == nil {
+		out.nativeSettings = make(map[string]string)
+	}
+	out.nativeSettings[provider] = body
+	return out
+}
+
+// NativeSettings returns the input selected for this launch, if any.
+func (c *Config) NativeSettings(provider string) (string, bool) {
+	body, ok := c.nativeSettings[provider]
+	return body, ok
 }
 
 // AgentSettingsDir is used by adapter settings renderers, both host sign-in and runtime.
@@ -1482,6 +1502,7 @@ func (c *Config) Clone() *Config {
 	out.defaultProfiles = maps.Clone(c.defaultProfiles)
 	out.pinnedDefaults = maps.Clone(c.pinnedDefaults)
 	out.nativeHomes = maps.Clone(c.nativeHomes)
+	out.nativeSettings = maps.Clone(c.nativeSettings)
 	out.activeModels = maps.Clone(c.activeModels)
 	out.targetModels = maps.Clone(c.targetModels)
 	out.activeEfforts = maps.Clone(c.activeEfforts)

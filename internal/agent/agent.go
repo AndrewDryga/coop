@@ -124,6 +124,16 @@ type NativeMCPFiler interface {
 	NativeMCPFile() string
 }
 
+// ReviewedSettings is a provider whose primary settings file is always
+// rendered into a read-only mount. The writable history home can hold an
+// older copy or a new proposal. Only reviewed bytes feed the renderer.
+type ReviewedSettings interface {
+	NativeMCPFiler
+	DefaultSettings(workdir string) string
+	ValidateSettings(path string, shared bool) error
+	SettingsChanges(before, after []byte) ([]string, error)
+}
+
 // PersonalInputs declares additional folders of user-authored definitions
 // read by the client. Each is a direct child of the provider home and gets
 // its own review. Keep credentials, history and generated state separate.

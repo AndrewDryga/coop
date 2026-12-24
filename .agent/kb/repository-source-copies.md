@@ -43,7 +43,7 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-Approved personal roles, skills, rules and commands live beside a provider's mounted home. The owner record, generation and
+Approved personal roles, skills, rules, commands and Codex settings live beside a provider's mounted home. The owner record, generation and
 account or editor scope select one approved snapshot. A writable launch copy produces a
 separate draft on exit. Presets include the approved files in a read-only directory with
 generated names winning. The `host_files` panel answers one group at a time. A personal file digest
@@ -90,6 +90,8 @@ receives no approval. It can include links or incomplete files. Only the host ca
 an immediate child of a run folder or its filtered `files` folder.
 
 ## Changelog
+
+- 2026-12-23 — keep Codex settings proposals in the provider home and selected bytes in host custody. See the MCP projection card.
 - 2026-12-23 — Added adapter-declared home rules and commands to the same review and recovery as roles. Keep new folder kinds in sync with runfiles.RescueDrafts and both provider fixture checks.
 
 - 2026-12-23 — recover interrupted edits at cleanup and delay saves until the writer stops.

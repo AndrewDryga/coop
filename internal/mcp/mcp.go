@@ -96,7 +96,7 @@ var codexManaged = managedTOML{block: CodexManagedDefaults, keys: []string{"anal
 // own [mcp_servers.*] tables when shared MCP is active (mcp.json is authoritative then) — then the
 // shared servers. An empty mcpFile means no shared MCP: the native servers stay.
 func GenerateCodex(mcpFile, existing string) (string, []string, error) {
-	return generateTOML(mcpFile, existing, codexManaged, codexHeaders)
+	return generateTOML(mcpFile, existing, nil, codexManaged, codexHeaders)
 }
 
 // A controller job's Codex syncs nothing at start that its first prompt would list. The curated
@@ -116,7 +116,7 @@ var codexControllerJobManaged = managedTOML{
 // GenerateCodexControllerJob is GenerateCodex for a controller job's box: the same config with
 // the plugin features off. Unrelated host features keep their values in the box copy.
 func GenerateCodexControllerJob(mcpFile, existing string) (string, []string, error) {
-	return generateTOML(mcpFile, existing, codexControllerJobManaged, codexHeaders)
+	return generateTOML(mcpFile, existing, nil, codexControllerJobManaged, codexHeaders)
 }
 
 // GenerateGrok emits the shared servers in Grok's [mcp_servers.*] shape. Grok reads HTTP headers
@@ -124,7 +124,7 @@ func GenerateCodexControllerJob(mcpFile, existing string) (string, []string, err
 // header while its value stays in the captured runtime environment. No managed block: Grok's
 // update and telemetry controls are unverified, and an unknown key could refuse the whole file.
 func GenerateGrok(mcpFile, existing string) (string, []string, error) {
-	return generateTOML(mcpFile, existing, managedTOML{}, grokHeaders)
+	return generateTOML(mcpFile, existing, nil, managedTOML{}, grokHeaders)
 }
 
 // GenerateAntigravity builds agy's mcp_config.json from the shared servers: serverUrl for a remote
@@ -242,7 +242,24 @@ const (
 	codexHeaders
 )
 
-func generateTOML(mcpFile, existing string, managed managedTOML, dialect headerDialect) (string, []string, error) {
+// GenerateCodexSnapshot renders the same settings as the file-based callers
+// from one already captured input, including the explicitly empty case.
+func GenerateCodexSnapshot(mcpFile, existing, body string, controller bool) (string, []string, error) {
+	managed := codexManaged
+	if controller {
+		managed = codexControllerJobManaged
+	}
+	return generateTOML(mcpFile, existing, &body, managed, codexHeaders)
+}
+
+// ValidateCodexSettings retains the existing errors for malformed native
+// configuration without copying the candidate into a launch.
+func ValidateCodexSettings(path string, shared bool) error {
+	_, _, err := keepNative(path, nil, shared, codexManaged.keys)
+	return err
+}
+
+func generateTOML(mcpFile, existing string, snapshot *string, managed managedTOML, dialect headerDialect) (string, []string, error) {
 	var servers map[string]server
 	if mcpFile != "" {
 		var err error
@@ -250,7 +267,7 @@ func generateTOML(mcpFile, existing string, managed managedTOML, dialect headerD
 			return "", nil, err
 		}
 	}
-	native, removed, err := keepNative(existing, mcpFile != "", managed.keys)
+	native, removed, err := keepNative(existing, snapshot, mcpFile != "", managed.keys)
 	if err != nil {
 		return "", nil, err
 	}
@@ -613,16 +630,19 @@ func envReference(value string) (string, referenceShape) {
 // proven by re-parsing: exactly those keys are gone and nothing else changed. A spelling the
 // textual strip cannot remove (a quoted or dotted table name, an array table) fails closed instead
 // of surviving beside the generated authority. Only an initially absent path is an empty config.
-func keepNative(path string, stripMCP bool, managedKeys []string) (string, map[string]any, error) {
+func keepNative(path string, snapshot *string, stripMCP bool, managedKeys []string) (string, map[string]any, error) {
 	if path == "" {
 		return "", nil, nil
 	}
-	data, err := readNativeConfig(path)
-	if err != nil {
-		return "", nil, err
-	}
-	if data == nil {
-		return "", nil, nil
+	var data []byte
+	if snapshot != nil {
+		data = []byte(*snapshot)
+	} else {
+		var err error
+		data, err = readNativeConfig(path)
+		if err != nil || data == nil {
+			return "", nil, err
+		}
 	}
 	original, err := parseTOML(path, data)
 	if err != nil {
@@ -994,6 +1014,11 @@ func NativeServerNames(path string) []string {
 	if err != nil || !present {
 		return nil
 	}
+	return NativeServerNamesFromBytes(path, data)
+}
+
+// NativeServerNamesFromBytes checks the same settings snapshot the client will read.
+func NativeServerNamesFromBytes(path string, data []byte) []string {
 	if strings.HasSuffix(path, ".toml") {
 		var doc struct {
 			Servers map[string]any `toml:"mcp_servers"`

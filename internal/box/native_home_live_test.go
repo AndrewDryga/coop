@@ -83,7 +83,12 @@ test "$(cat shell_snapshots/current)" = launch
 					t.Fatalf("launch snapshot persisted in provider home: %v", err)
 				}
 			}
-			run(`echo saved > session-marker
+			settingsPath := filepath.Join(home, "config.toml")
+			if err := os.WriteFile(settingsPath, []byte("model = \"personal-sample\"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			run(`! grep -q personal-sample config.toml
+echo saved > session-marker
 mkdir -p skills/verify skills/.system
 echo bundled > skills/.system/install
 echo sample > skills/verify/SKILL.md
@@ -94,7 +99,8 @@ mv rules/new rules/sample.rules
 echo helper > agents/new
 mv agents/new agents/personal.toml
 exit 17`, 17)
-			run(`test "$(cat session-marker)" = saved
+			run(`! grep -q personal-sample config.toml
+test "$(cat session-marker)" = saved
 test ! -e skills/.system/install
 test ! -e skills/verify
 test ! -e rules/sample.rules
@@ -120,7 +126,15 @@ test ! -e agents/personal.toml`, 0)
 			if _, err := rules.Publish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			run(`test "$(cat session-marker)" = saved
+			settings, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil || settings.PersonalKind() != "settings" || len(settings.Applicable()) != 1 {
+				t.Fatalf("missing settings proposal: %+v %v", settings, err)
+			}
+			if _, err := settings.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			run(`grep -q personal-sample config.toml
+test "$(cat session-marker)" = saved
 test ! -e skills/.system/install
 test "$(cat skills/verify/SKILL.md)" = sample
 test -x skills/verify/check.sh

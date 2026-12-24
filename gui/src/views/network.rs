@@ -1628,6 +1628,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             "Personal skills for future sessions",
             "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.",
         )
+    } else if files.personal_kind == "settings" {
+        (
+            "Personal settings for future sessions",
+            "Check the file on this computer before applying. It can start commands and MCP servers. The original stays in place.",
+        )
     } else if files.personal_kind == "rules" {
         (
             "Personal rules for future sessions",

@@ -360,7 +360,7 @@ func (a *app) reviewProjectDependencies(ctx context.Context, repo string) (appro
 		}
 	}
 	if len(p.MCP) != 0 {
-		reviews.shared, reviews.native = box.PersonalMCPNames(a.cfg)
+		reviews.shared, reviews.native = box.ReviewMCPNames(a.cfg, repo)
 		servers, err := box.ReviewProjectMCP(repo, p, reviews.shared)
 		if err != nil {
 			return reviews, err

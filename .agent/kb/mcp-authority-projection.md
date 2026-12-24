@@ -3,7 +3,7 @@ name: mcp-authority-projection
 description: one validated shared snapshot fans out to native configs, direct command args, nested wrappers, and ACP without widening credential scope
 subsystem: box
 sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go, internal/box/project_mcp.go, internal/project/mcp.go, internal/cli/mcp_approve.go]
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 `COOP_MCP_FILE` is one host authority, but a box has four different consumers. `box.Run` captures
@@ -34,7 +34,14 @@ empty ones. Its session parser silently skips definitions missing these fields b
 adapter sees them. Testing the exported adapter directly bypasses this boundary; qualify the
 serialized definitions and the real editor connection instead.
 
-Every projection crosses the same host-file boundary before parsing. Shared and native config must
+A Codex launch pins the accepted config.toml bytes before checking project names.
+An empty selection suppresses the legacy file too. Both renderers and the ACP handoff
+use that selection. The host validates the old file's shape on upgrade. A new home records
+only a digest of the expected generated defaults, so an ordinary fork can set up the home
+without prompting the parent. Settings review uses a summary of changed sections, the
+exact path and the digest, keeping secret values out of CLI and desktop output.
+
+Every file-based projection crosses the same host-file boundary before parsing. Shared and native config must
 be regular files opened with nonblocking, no-follow semantics; co:op validates and reads the same
 descriptor and retains at most 4 MiB. Only a path absent at the initial observation is inert, and
 only for the default file: a `COOP_MCP_FILE` the operator named that is absent refuses the launch
@@ -244,6 +251,8 @@ including `${...}` syntax; Codex does not run a second expansion after the share
 Native Codex TOML still owns its distinct exact-reference restriction.
 
 ## Changelog
+
+- 2026-12-23 — pin approved Codex settings for name checks, native launches and controller jobs.
 - 2026-12-14 — a new fork takes the parent's `mcp:` digest at creation with its uses: record
   (2026-12-14-give-a-new-fork-the-parent-s-uses-and-mcp-approv).
 - 2026-12-14 — project `mcp:` servers merge into the snapshot after approval; the person's server

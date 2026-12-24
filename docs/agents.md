@@ -59,6 +59,20 @@ a finished turn can be reopened after the box stops or the editor restarts. A se
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.
 
+### Personal Codex settings
+
+To change your personal Codex settings, edit `config.toml` in the provider folder on
+this computer and run `coop approve` in the project. The desktop app offers the same
+review. Settings can start commands or MCP servers. Check the file at the path shown
+before applying it. The preview lists the kinds of changes and the file's SHA-256.
+It leaves out values because they can contain credentials.
+
+Each session starts with the last settings you accepted, plus co:op's managed defaults
+and the project's approved MCP configuration. On upgrade, review existing custom
+settings once. Declining keeps the original on disk. Changing the file during review
+requires a new answer. Native accounts have separate settings. Editor sessions keep
+their settings when you switch accounts.
+
 ### Personal roles and skills
 
 Use `coop approve` in the project to review changes to personal roles and skills

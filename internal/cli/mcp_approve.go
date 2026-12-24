@@ -26,7 +26,7 @@ func approveProjectMCP(w io.Writer, repo string, cfg *config.Config, confirm fun
 	if err != nil || len(p.MCP) == 0 {
 		return 0, nil // the network review reports a project.yaml that does not load
 	}
-	shared, native := box.PersonalMCPNames(cfg)
+	shared, native := box.ReviewMCPNames(cfg, repo)
 	review, err := box.ReviewProjectMCP(repo, p, shared)
 	if err != nil {
 		return 1, err
@@ -63,7 +63,7 @@ func writeProjectMCPReview(w io.Writer, pal ui.Palette, review box.ProjectMCPRev
 		case slices.Contains(review.Skipped, name):
 			fmt.Fprintf(w, "    skipped  your mcp.json has a server named %s\n", ui.SafeInline(name))
 		case nativeSkips[name]:
-			fmt.Fprintf(w, "    skipped  your Codex, Grok or Antigravity config has a server named %s\n", ui.SafeInline(name))
+			fmt.Fprintf(w, "    skipped when the selected agent already has a server named %s\n", ui.SafeInline(name))
 		}
 	}
 	if len(shared) == 0 {

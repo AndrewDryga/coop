@@ -110,6 +110,14 @@ func (h personalFolder) folders() []personalFolder {
 	}
 	return all
 }
+
+// A settings file already has a read-only generated mount. Its original is
+// a proposal only, never a directory to overlay on the history home.
+func (h personalFolder) settings() personalFolder {
+	h.kind, h.sub = "settings", "home"
+	return h
+}
+
 func (h personalFolder) approvedFile() string { return "approved-" + h.kind + ".json" }
 func (h personalFolder) draftPrefix() string  { return strings.TrimSuffix(h.kind, "s") + "-draft-" }
 
@@ -171,7 +179,7 @@ func personalHash(data []byte, exists bool) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func readPersonalFile(dir *os.File, name string) (personalFile, error) {
+func readPersonalFile(dir *os.File, name string, limit int) (personalFile, error) {
 	f, err := safefile.OpenRegular(dir, name)
 	if err != nil {
 		return personalFile{}, err
@@ -181,12 +189,12 @@ func readPersonalFile(dir *os.File, name string) (personalFile, error) {
 	if err != nil {
 		return personalFile{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxOwnAgentFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err != nil {
 		return personalFile{}, err
 	}
-	if len(data) > maxOwnAgentFileBytes {
-		return personalFile{}, errors.New("file exceeds 1 MiB")
+	if len(data) > limit {
+		return personalFile{}, fmt.Errorf("file exceeds %d MiB", limit>>20)
 	}
 	return personalFile{Data: data, Executable: info.Mode()&0111 != 0}, nil
 }
@@ -243,7 +251,7 @@ func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFil
 				}
 				continue
 			}
-			data, err := readPersonalFile(dir, name)
+			data, err := readPersonalFile(dir, name, maxOwnAgentFileBytes)
 			if err != nil {
 				return fmt.Errorf("read personal file %q: %w", path, err)
 			}
@@ -264,6 +272,26 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		return nil, err
 	}
 	defer root.Close()
+	if h.kind == "settings" {
+		provider, _ := agents.Get(h.owner.Provider)
+		a := provider.(agents.ReviewedSettings)
+		path := a.NativeMCPFile()
+		data, err := readPersonalFile(root, path, 4<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var seed string
+		if _, err := config.ReadRecord(filepath.Join(h.dir, "settings-default.json"), &seed); err != nil {
+			return nil, err
+		}
+		if personalHash(data.Data, true) == seed || string(data.Data) == a.DefaultSettings(Workdir(h.cfg, h.owner.Project)) {
+			return nil, nil
+		}
+		return map[string]personalFile{path: data}, nil
+	}
 	dir, err := safefile.OpenDir(root, h.sub)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -439,7 +467,26 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		if source.draft.Base[path] != versions[h.group(path)] {
 			change.Conflict = "another version was accepted after this box started"
 		}
-		change.Diff, change.Refused = hostFileDiff(old.Data, data.Data, &change)
+		if h.kind != "settings" {
+			change.Diff, change.Refused = hostFileDiff(old.Data, data.Data, &change)
+		} else {
+			// Settings may include bearer tokens, inline credentials or command
+			// arguments. Never include raw values in JSON, the terminal or the app.
+			change.Trigger = "Future sessions can start commands and MCP servers from this file."
+			if present {
+				provider, _ := agents.Get(h.owner.Provider)
+				a := provider.(agents.ReviewedSettings)
+				notes, err := a.SettingsChanges(old.Data, data.Data)
+				if err != nil {
+					change.Refused = "The settings file could not be parsed. Fix the file and review it again."
+				} else {
+					notes = append(notes, "Review the whole file on this computer before applying. It may contain credentials.", filepath.Join(h.dir, change.Path), "SHA-256 "+change.CandidateSHA256)
+					for _, note := range notes {
+						change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: note})
+					}
+				}
+			}
+		}
 		r.Changes = append(r.Changes, change)
 	}
 	if h.kind == "skills" {
@@ -511,7 +558,12 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 			if !found || owner != h.owner {
 				continue
 			}
-			for _, folder := range h.folders() {
+			folders := h.folders()
+			a, _ := agents.Get(provider)
+			if _, ok := a.(agents.ReviewedSettings); ok {
+				folders = append(folders, h.settings())
+			}
+			for _, folder := range folders {
 				files, err := folder.read()
 				if err != nil {
 					return normal, err
@@ -587,7 +639,7 @@ func (r HostFilesReview) answerPersonalFiles(ctx context.Context, yes bool) (Hos
 				return err
 			}
 		}
-		if yes {
+		if yes && h.kind != "settings" {
 			if err := h.validatePersonalFiles(root.path, snapshot.Files); err != nil {
 				return err
 			}
@@ -650,6 +702,28 @@ func (h personalFolder) validatePersonalFiles(parent string, files map[string]pe
 }
 
 func personalNames(files map[string]personalFile) []string { return slices.Sorted(maps.Keys(files)) }
+
+func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provider agents.ReviewedSettings, shared bool) (*config.Config, error) {
+	h, err := selectedPersonalFolder(cfg, spec, name)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := h.settings().read()
+	if err != nil {
+		return nil, err
+	}
+	path := provider.NativeMCPFile()
+	// Preserve the adapter's diagnostics on upgrade. Once the owner has
+	// decided, a broken proposal cannot take the previous settings offline.
+	if len(snapshot.Seen) == 0 && len(snapshot.Files) == 0 {
+		if err := provider.ValidateSettings(filepath.Join(h.dir, "home", path), shared); err != nil {
+			return nil, err
+		}
+	} else if err := checkNativeFileTarget(cfg, name, path, "settings"); err != nil {
+		return nil, err
+	}
+	return cfg.WithNativeSettings(name, string(snapshot.Files[path].Data)), nil
+}
 
 func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (personalFolder, error) {
 	d, err := resolveHistory(spec.Repo)
