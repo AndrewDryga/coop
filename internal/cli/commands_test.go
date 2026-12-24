@@ -978,8 +978,12 @@ func TestACPPlainInnerTargetDoesNotLoadPreset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(args), "source="+shared+",target=/home/node/.claude") || strings.Contains(string(args), "acp-sessions") {
-		t.Fatalf("plain inner ACP did not select a complete repository-local home:\n%s", args)
+	mounts := string(args)
+	if !strings.Contains(mounts, "source="+shared+"/projects,target=/home/node/.claude/projects") ||
+		!strings.Contains(mounts, "source="+shared+"/file-history,target=/home/node/.claude/file-history") ||
+		!strings.Contains(mounts, "coop-settings-claude-draft-") ||
+		strings.Contains(mounts, "source="+shared+",target=/home/node/.claude") || strings.Contains(mounts, "acp-sessions") {
+		t.Fatalf("plain inner ACP needs private settings and repository-local conversations:\n%s", args)
 	}
 }
 

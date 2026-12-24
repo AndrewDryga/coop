@@ -136,8 +136,12 @@ func TestProjectAccountFallbackAndEditorNotice(t *testing.T) {
 		t.Fatalf("fallback: %s %v %v", lead, rungs, err)
 	}
 	write("[codex@elsewhere, claude]")
-	if _, _, err := a.presetNamed("team"); err == nil || !strings.Contains(err.Error(), "coop login") {
-		t.Fatalf("single launch substituted another account: %v", err)
+	single, found, err := a.presetNamed("team")
+	if err != nil || !found {
+		t.Fatalf("preset discovery: %t %v", found, err)
+	}
+	if code, err := a.launchPreset(single, nil); code != 2 || err == nil || !strings.Contains(err.Error(), "coop login") {
+		t.Fatalf("single launch substituted another account: %d %v", code, err)
 	}
 	p, err := a.loadRunPreset(loopCommand, "team")
 	if err != nil {
@@ -152,7 +156,11 @@ func TestProjectAccountFallbackAndEditorNotice(t *testing.T) {
 		t.Fatal("signing in granted the project access")
 	}
 	write("[claude, codex@elsewhere]")
-	if _, _, err := a.presetNamed("team"); err != nil {
+	single, _, err = a.presetNamed("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyPinnedPreset(single, "claude"); err != nil {
 		t.Fatalf("unused fallback interrupted single run: %v", err)
 	}
 	if err := os.MkdirAll(a.cfg.GlobalPresetsDir(), 0700); err != nil {
@@ -201,5 +209,34 @@ func TestTrialProjectAccountsCarryOnlyTheCheckedPreset(t *testing.T) {
 	writePresetFile(t, workspace, "team", "lead: {agent: codex@work}\n")
 	if _, err := a.loadRunPreset(loopCommand, "team"); err == nil {
 		t.Fatal("trial retained its approval")
+	}
+}
+
+func TestTerminalPresetRequiresApprovalInTheSelectedProject(t *testing.T) {
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	a, repo := servicesProject(t, "box:\n  egress: filtered\n", "")
+	signInCred(t, a.cfg, "codex", "work")
+	writePresetFile(t, repo, "team", "lead: {agent: [codex@work, claude]}\n")
+	p, ok, err := a.presetNamed("team")
+	if err != nil || !ok {
+		t.Fatalf("preset discovery: %v, %v", ok, err)
+	}
+	before := a.cfg.ActiveProfile("codex")
+	for _, step := range []struct{ root, reason string }{
+		{repo, "coop approve"},
+		{t.TempDir(), "preset location changed"},
+	} {
+		a.cfg.RepoOverride = step.root
+		if _, err := a.launchPreset(p, nil); err == nil || !strings.Contains(err.Error(), step.reason) {
+			t.Fatalf("expected %q, got %v", step.reason, err)
+		}
+		if a.preset != nil || a.cfg.ActiveProfile("codex") != before {
+			t.Fatal("refused preset changed the selected account")
+		}
+	}
+	a.cfg.RepoOverride = repo
+	approveTestProjectAccounts(t, a.cfg, repo)
+	if err := a.applyPinnedPreset(p, "codex"); err != nil || a.cfg.ActiveProfile("codex") != "work" {
+		t.Fatalf("approved account was not selected: %v", err)
 	}
 }

@@ -32,6 +32,24 @@ func checkPresetAccounts(cfg *config.Config, repo string, p *preset.Preset) erro
 	return err
 }
 
+// A project cannot fix an unavailable account by approving its use.
+// Consult the ordinary rotation diagnostics on a refused ladder only.
+// Its expansion is never returned or used to select an account.
+func projectLadderRefusal(cfg *config.Config, targets []agents.Target, refusal error) error {
+	var pending *box.ProjectAccountRequired
+	var missing *agents.SignInError
+	if len(targets) == 0 || !(errors.As(refusal, &pending) || errors.As(refusal, &missing)) {
+		return refusal
+	}
+	if _, err := expandLadder(cfg, targets[0].Provider, targets); err != nil {
+		if asUsage(err) != nil {
+			return err
+		}
+		return ui.CommandFailed(err.Error(), "")
+	}
+	return refusal
+}
+
 // A broken preset or loop cannot launch. Leave its error to that command so it
 // doesn't prevent the person from reviewing an unrelated request.
 func reviewAccountRequests(cfg *config.Config, repo string) (*box.ProjectAccountReview, error) {

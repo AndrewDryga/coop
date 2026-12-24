@@ -544,11 +544,15 @@ func (a *app) selectRunProfile(tool, profile string) error {
 	if err := a.requireProfile(tool, profile); err != nil {
 		return err
 	}
+	a.warnRunProfile(tool, profile)
+	a.cfg.SetActiveProfile(tool, profile)
+	return nil
+}
+
+func (a *app) warnRunProfile(tool, profile string) {
 	if need := box.ProfileSignIn(a.cfg, tool, profile, time.Now()); need != agents.SignedIn {
 		warnSignIn(profile, need, tool+"@"+profile)
 	}
-	a.cfg.SetActiveProfile(tool, profile)
-	return nil
 }
 
 // selectRunModel points cfg at the model chosen by a run target (a no-op when model is "").

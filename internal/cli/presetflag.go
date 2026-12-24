@@ -11,6 +11,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
@@ -36,6 +37,9 @@ func (a *app) loadRunPreset(command, name string) (*preset.Preset, error) {
 		return nil, err
 	}
 	if err := checkPresetAccounts(a.cfg, repo, p); err != nil {
+		if command == loopCommand || command == "coop acp" {
+			err = projectLadderRefusal(a.cfg, p.LeadTargets, err)
+		}
 		return nil, err
 	}
 	return p, nil
@@ -86,16 +90,6 @@ func (a *app) presetNamed(word string) (p *preset.Preset, ok bool, err error) {
 	p, err = preset.Load(repo, globalDir, word)
 	if err != nil {
 		return nil, true, presetLoadErr(repo, word, err)
-	}
-	// A terminal run uses only the first account, with no rotation. Never
-	// substitute a fallback or require approval for unused rungs.
-	if first := p.Lead(); first.Account() != "" {
-		single := *p
-		first.Accounts = []string{first.Account()}
-		single.LeadTargets = []agents.Target{first}
-		if err := checkPresetAccounts(a.cfg, repo, &single); err != nil {
-			return nil, true, err
-		}
 	}
 	return p, true, nil
 }
@@ -150,9 +144,28 @@ func (a *app) applyPinnedPreset(p *preset.Preset, lead string) error {
 	if p != nil && lead == p.Lead().Provider {
 		first := p.Lead()
 		if acct := first.Account(); acct != "" {
-			if err := a.selectRunProfile(lead, acct); err != nil {
+			if err := a.requireProfile(lead, acct); err != nil {
 				return fmt.Errorf("preset %s first lead rung %s: %w", p.Name, first.String(), err)
 			}
+			// Peer syntax and account availability come first. A terminal
+			// run never rotates, so authorize only the first account and
+			// leave the active selection untouched on refusal.
+			repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+			if err != nil {
+				return err
+			}
+			// A different project must not make the old local preset look global.
+			global := a.cfg.GlobalPresetsDir()
+			if p.Dir != filepath.Join(repo, preset.Dir, p.Name) && (global == "" || p.Dir != filepath.Join(global, p.Name)) {
+				return errors.New("the preset location changed, run the command again")
+			}
+			single := *p
+			first.Accounts = []string{acct}
+			single.LeadTargets = []agents.Target{first}
+			if err := checkPresetAccounts(a.cfg, repo, &single); err != nil {
+				return err
+			}
+			a.warnRunProfile(lead, acct)
 		}
 	}
 	a.applyPreset(p, lead)

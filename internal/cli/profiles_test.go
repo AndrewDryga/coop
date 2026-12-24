@@ -151,9 +151,9 @@ func TestAccountRefusalsNameAFailedListing(t *testing.T) {
 		{"remove", func(account string) (int, error) { return a.cmdCredentials([]string{"claude", account, "rm"}) }},
 		{"launch", func(account string) (int, error) { return a.launchAgent("claude@"+account, nil) }},
 		{"preset", func(account string) (int, error) {
-			p, err := a.loadRunPreset("coop", "lead-"+account)
-			if err != nil {
-				return 0, err
+			p, found, err := a.presetNamed("lead-" + account)
+			if err != nil || !found {
+				t.Fatalf("preset discovery: %t, %v", found, err)
 			}
 			return a.launchPreset(p, nil)
 		}},

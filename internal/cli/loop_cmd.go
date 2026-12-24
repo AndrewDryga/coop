@@ -593,10 +593,11 @@ func (a *app) resolveWorkAgent(rungs []string) (agent string, p *preset.Preset, 
 		if err != nil {
 			return "", nil, nil, err
 		}
-		targets, err = box.ApprovedProjectLadder(a.cfg, repo, "loop work", targets)
+		approved, err := box.ApprovedProjectLadder(a.cfg, repo, "loop work", targets)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, projectLadderRefusal(a.cfg, targets, err)
 		}
+		targets = approved
 		agent = targets[0].Provider
 		if p != nil {
 			// Keep the first preset's roles, but seed from the checked lead.

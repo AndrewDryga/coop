@@ -67,7 +67,18 @@ provider or message type is safe only when it is plumbed through one of those �
 `c.cached[...]` (or any of the other caches above) from a new call site. This is a semantic property a `check:` can't verify reliably (whether a new call site
 "routed through" the resync path is a design read, not a grep), so review is what catches a violation.
 
+### Preset account checks
+
+A terminal launch checks peer syntax and the first account before asking
+for project approval. Its preset must still belong to this checkout or the
+configured global folder. A loop or editor checks the full rotation. When
+approval refuses a ladder, normal rotation diagnostics can explain why no
+account is usable. Discard those diagnostic targets. Only the approved
+ladder reaches the supervisor. The selector keeps typed sign-in and review
+errors so it can offer the appropriate command.
+
 ## Changelog
+- 2026-12-23 — Keep account and peer diagnostics ahead of approval without selecting a refused account.
 - 2026-12-23 — Documented the account check shared with loop stages and terminal launches.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which also takes its model by `session/set_model`
   (`antigravityAgent.ACPSessionSettings`).
