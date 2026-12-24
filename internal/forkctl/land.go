@@ -3,6 +3,7 @@ package forkctl
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,17 +209,120 @@ func endGoneForkLandLocked(repo, name string, identity forkspace.Identity) error
 	return nil
 }
 
-func restoreCandidateWorkspace(repo, ws, name string, candidate tasks.ForkCandidate) error {
+// A later empty commit or message amendment can have exactly the
+// reviewed tree. Require the recorded parent and the same authors
+// and messages in order. Re-signing may change commit IDs.
+func interruptedRebaseMatches(repo, ws, name, head string, intent landIntent) bool {
+	parent := intent.ParentBefore
+	if head != parent {
+		if ok, err := tasks.InRawHistory(ws, parent, head); err != nil || !ok {
+			return false
+		}
+		if later, err := tasks.InRawHistory(ws, intent.Candidate.Head, head); err != nil || later {
+			return false
+		}
+	}
+	history := func(from, to string) ([]byte, error) {
+		cmd, err := forkspace.GitCommand(context.Background(), ws, "log", "--no-patch", "--no-notes",
+			"--no-show-signature", "--encoding=none", "--format=%an%x00%ae%x00%at%x00%B%x00", from+".."+to, "--")
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.New()
+		cmd.Stdout = digest
+		err = cmd.Run()
+		return digest.Sum(nil), err
+	}
+	from, _, err := tasks.ForkOwnBase(ws, parent, intent.Candidate.Head, intent.Candidate.TaskIDs())
+	if err != nil {
+		return false
+	}
+	original, err := history(from, intent.Candidate.Head)
+	if err != nil {
+		return false
+	}
+	if after, err := history(parent, head); err != nil || !bytes.Equal(original, after) {
+		return false
+	}
+	intent.RebasedHead = head
+	intent.RebasedTree = forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD^{tree}")
+	return forkspace.ValidObjectID(intent.RebasedTree) && landedAsReviewed(ws, name, gitBranch(repo), intent) == nil
+}
+
+// Staging can already match the destination when a checkout stopped
+// before installing all files. Inspect the working column separately.
+func forkFilesMatchIndex(ctx context.Context, ws string) error {
+	cmd, closeView, err := forkspace.ReviewStatusCommand(ctx, ws, forkspace.IndependentGitEnv(),
+		"--no-renames", "--ignore-submodules=all", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	defer closeView()
+	return forkspace.VisitGitRecords(cmd, func(row string) error {
+		if len(row) < 4 || row[0] != '1' || row[3] != '.' {
+			return errors.New("the fork has uncommitted work")
+		}
+		return nil
+	})
+}
+
+// A failed gate can outlive a pause and a resolution in the fork. Only
+// move between the two journaled trees. A retry may find either index
+// with either tip, including an older Coop's ref-first restoration.
+func restoreCandidateWorkspace(repo, ws, name string, intent landIntent) error {
 	if err := recoverInterruptedRebase(repo, ws, name); err != nil {
 		return err
 	}
-	// `checkout -B` split in two: HEAD is rewritten on the real git dir (a view would keep that to
-	// itself), then the branch, index and files reset under the view, where the repository's
-	// config can name no filter for the checkout to run.
-	if err := forkspace.GitRefCommand(context.Background(), ws, "update-ref", "refs/heads/"+name, candidate.Head).Run(); err != nil {
-		return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
+	ref := "refs/heads/" + name
+	head := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
+	target := intent.Candidate.Head
+	changed := fmt.Errorf("%s: the fork changed during recovery. Its work was kept. Check %s before retrying", name, ForkGitCommand(ws, "status"))
+	if !forkspace.ValidObjectID(head) || forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") != ref {
+		return changed
 	}
-	if err := forkspace.GitSwitchBranch(context.Background(), ws, name); err != nil {
+	before := intent.RebasedHead
+	if intent.Phase == landPreparing {
+		// A crash after rebase but before saving its tip leaves no
+		// second endpoint. Verify the reviewed delta before accepting it.
+		if head == target {
+			return requireTrackedClean(ws, name)
+		}
+		if !interruptedRebaseMatches(repo, ws, name, head, intent) {
+			return changed
+		}
+		before = head
+	}
+	if head != before && head != target {
+		return changed
+	}
+	ctx := context.Background()
+	stagedAt := func(commit string) bool {
+		_, err := forkspace.ObserveGit(ctx, ws, "diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", commit, "--")
+		return err == nil
+	}
+	if err := forkFilesMatchIndex(ctx, ws); err != nil {
+		return errors.Join(changed, err)
+	}
+	if !stagedAt(target) {
+		if !stagedAt(before) {
+			return changed
+		}
+		// The two-tree checkout also refuses to overwrite a new save
+		// or an untracked file where the reviewed tree needs to write.
+		if err := forkspace.CheckoutIsolatedTree(ctx, ws, before, target); err != nil {
+			return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
+		}
+		if err := forkFilesMatchIndex(ctx, ws); err != nil {
+			return errors.Join(changed, err)
+		}
+	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return err
+	}
+	if forkspace.GitOut(ws, "symbolic-ref", "--quiet", "HEAD") != ref || !stagedAt(target) {
+		return changed
+	}
+	if err := forkspace.GitRefCommand(ctx, ws, "update-ref", ref, target, head).Run(); err != nil {
 		return fmt.Errorf("%s: restore reviewed candidate after interrupted land: %w", name, err)
 	}
 	return nil
@@ -239,7 +343,7 @@ func resetLandAfterParentAdvance(repo, ws, name string, intent landIntent, paren
 	if !forkspace.ValidObjectID(parentHead) {
 		return intent, errors.New("parent has no exact HEAD for land retry")
 	}
-	if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
+	if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
 		return intent, err
 	}
 	intent.ParentBefore = parentHead
@@ -257,7 +361,7 @@ func resetLandAfterParentAdvance(repo, ws, name string, intent landIntent, paren
 // check's box never started, when that is what happened; a journal replayed after a crash has
 // neither, only the red result it recorded.
 func (c *Control) finishRejectedTaskLand(repo, ws, name string, intent landIntent, run checkRun, gateErr error) (landIntent, bool, error) {
-	if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
+	if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
 		return intent, false, errors.Join(errors.New("merge gate failed"), err)
 	}
 	if c.afterLandCandidateRestore != nil {
@@ -317,17 +421,16 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		if parentHead == "" {
 			return intent, false, errors.New("parent has no exact HEAD for task landing")
 		}
-		if parentHead != intent.ParentBefore {
-			intent.ParentBefore = parentHead
-			if err := writeLandIntent(repo, intent); err != nil {
+		// An interrupted rebase belongs to the original parent. Retain
+		// that endpoint until the reviewed branch is back in place.
+		if head := forkspace.GitOut(ws, "rev-parse", "HEAD"); head != intent.Candidate.Head {
+			if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
 				return intent, false, err
 			}
 		}
-		if head := forkspace.GitOut(ws, "rev-parse", "HEAD"); head != intent.Candidate.Head {
-			if forkspace.ValidObjectID(head) {
-				ui.Warn("fork %s is at %s, not its reviewed commit; co:op puts the reviewed commit back to finish the merge, and the fork's reflog keeps %s", name, head, head[:12])
-			}
-			if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
+		if parentHead != intent.ParentBefore {
+			intent.ParentBefore = parentHead
+			if err := writeLandIntent(repo, intent); err != nil {
 				return intent, false, err
 			}
 		}
@@ -368,7 +471,7 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			if err := writeLandIntent(repo, intent); err != nil {
 				return intent, false, err
 			}
-			if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
+			if err := restoreCandidateWorkspace(repo, ws, name, intent); err != nil {
 				return intent, false, err
 			}
 			if err := removeLandIntent(repo, intent); err != nil {
@@ -395,6 +498,9 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		}
 	}
 	if intent.Phase == landRebased {
+		if err := checkForkOperation(ws, name); err != nil {
+			return intent, false, err
+		}
 		if forkspace.GitOut(ws, "rev-parse", "HEAD") != intent.RebasedHead || forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}") != intent.RebasedTree {
 			return intent, false, errors.New("rebased fork changed before its merge gate")
 		}
@@ -409,6 +515,9 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			}
 		} else {
 			c.noteUncommittedGate(repo, nil)
+		}
+		if err := checkForkOperation(ws, name); err != nil {
+			return intent, false, err
 		}
 		intent.Phase = landApproved
 		if err := writeLandIntent(repo, intent); err != nil {
@@ -441,6 +550,10 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 			if forkspace.GitOut(repo, "rev-parse", "--verify", "refs/heads/review/"+name) != intent.RebasedHead {
 				release()
 				return intent, false, errors.New("fetched fork ref does not match approved rebased HEAD")
+			}
+			if err := checkForkOperation(ws, name); err != nil {
+				release()
+				return intent, false, err
 			}
 			if err := checkParentOperation(repo, intent.ParentRef, true); err != nil {
 				release()

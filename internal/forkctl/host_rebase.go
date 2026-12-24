@@ -27,6 +27,9 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 			"Its state ("+filepath.Base(dir)+") is in the fork's own git dir, which co:op does not run Git against. Nothing was rebased, reviewed or merged.",
 			unfinishedRebaseRows(ws, [2]string{"Then run its loop again:", continueCmd})...)
 	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return nil, err
+	}
 	// Only Coop's trusted view holds this state, and only a host rebase of this kind or a merge's left
 	// it: neither can still be running while the fork's loop holds the fork.
 	if leftoverRebaseState(ws) != "" {
@@ -61,6 +64,9 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 			[2]string{"Commit or discard them in the fork:", ForkGitCommand(ws, "status")}, ForkGitDrivers,
 			[2]string{"Then run its loop again:", continueCmd})
 	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return nil, err
+	}
 	_, rebaseErr := forkspace.GitOutErr(ws, "rebase", onto, name)
 	if rebaseErr == nil {
 		return nil, nil
@@ -69,6 +75,9 @@ func RebaseOnHost(ws, name, onto, continueCmd string) (conflicts []string, err e
 	// leaves no state to abort, and its own error says why.
 	if leftoverRebaseState(ws) == "" {
 		return nil, fmt.Errorf("%s: rebase onto %s: %w", name, onto, rebaseErr)
+	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return nil, err
 	}
 	conflicts = unmergedPaths(ws)
 	if _, err := forkspace.GitOutErr(ws, "rebase", "--abort"); err != nil {

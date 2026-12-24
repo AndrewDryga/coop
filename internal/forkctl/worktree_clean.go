@@ -29,6 +29,9 @@ func forkWorktreeClean(ws string, depth int, remaining *int) error {
 		return errors.New("too many nested submodules; keeping the workspace")
 	}
 	*remaining--
+	if err := forkspace.CheckGitPublication(ws); err != nil {
+		return fmt.Errorf("keeping the workspace: %w", err)
+	}
 	top, err := forkspace.GitOutput(ws, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return fmt.Errorf("inspect fork Git root: %w", err)

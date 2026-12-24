@@ -924,6 +924,11 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 			if err := c.refuseReviewedMergeCommits(repo, name, candidate); err != nil {
 				return mergeOutcome{}, err
 			}
+			// A new receipt must not make a later resolution look like
+			// the interrupted rebase of this candidate.
+			if err := checkForkOperation(ws, name); err != nil {
+				return mergeOutcome{}, err
+			}
 			intent := landIntent{
 				Version: landIntentVersion, Candidate: candidate, ParentRef: plan.parentRef,
 				ParentBefore: forkspace.GitOut(repo, "rev-parse", "HEAD"), Phase: landPreparing, CreatedAt: time.Now().UTC(),
@@ -1052,6 +1057,9 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 		if forkspace.GitOut(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name) == "" {
 			return fmt.Errorf("%s: the fork has no branch %s — nothing was merged", name, name)
 		}
+		if err := checkForkOperation(ws, name); err != nil {
+			return err
+		}
 		if err := forkspace.GitSwitchBranch(context.Background(), ws, name); err != nil {
 			return fmt.Errorf("%s: switching the fork to its own branch: %w", name, err)
 		}
@@ -1084,6 +1092,9 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 	var rebaseErr error
 	var signOutput []byte
 	signing := forkspace.WantsSigning()
+	if err := checkForkOperation(ws, name); err != nil {
+		return err
+	}
 	if signing {
 		args := append(forkspace.TrustedSignArgs(), "rebase", "-f", "--gpg-sign")
 		signOutput, rebaseErr = gitSignQuiet(ws, append(append(args, upstream...), name)...)
@@ -1095,6 +1106,9 @@ func (c *Control) rebaseForkOntoParent(repo, ws, name, head string, candidate *t
 		conflicts := unmergedPaths(ws)
 		if len(conflicts) == 0 {
 			_, _ = os.Stderr.Write(signOutput) // what the signer said; a conflict's git hints stay out
+		}
+		if err := checkForkOperation(ws, name); err != nil {
+			return err
 		}
 		_ = forkspace.GitRun(ws, "rebase", "--abort")
 		return &rebaseFailedError{name: name, branch: gitBranch(repo), ws: ws, onto: head, conflicts: conflicts, signing: signing, cause: rebaseErr}
@@ -1166,6 +1180,15 @@ func untrustedRebaseState(ws string) string {
 	return ""
 }
 
+// A clean staging area is possible halfway through a Git operation.
+// Only Coop's private rebase state belongs to the recovery path.
+func checkForkOperation(ws, name string) error {
+	if err := forkspace.CheckGitPublication(ws); err != nil {
+		return fmt.Errorf("%s: %w. Check the fork with %s and finish the operation before retrying", name, err, ForkGitCommand(ws, "status"))
+	}
+	return nil
+}
+
 // recoverInterruptedRebase clears rebase state a CRASHED land left in the fork's clone, so the next
 // merge recovers instead of failing on it forever. Recovery is destructive — `rebase --abort` resets
 // that worktree — so it runs only when the fork's lifecycle state names nobody who could still be
@@ -1174,6 +1197,9 @@ func untrustedRebaseState(ws string) string {
 func recoverInterruptedRebase(repo, ws, name string) error {
 	if dir := untrustedRebaseState(ws); dir != "" {
 		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which co:op does not run checkouts against — finish it by hand (%s; %s), then re-run the merge. %s", name, ws, filepath.Base(dir), ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
+	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return err
 	}
 	dir := leftoverRebaseState(ws)
 	if dir == "" {
@@ -1267,6 +1293,9 @@ func (c *Control) FastForwardParent(repo, ws, name string, update ForkUpdate) er
 	}
 	if !forkspace.ValidObjectID(update.ParentHead) || forkspace.GitOut(repo, "rev-parse", "HEAD") != update.ParentHead {
 		return fmt.Errorf("%s: the parent changed during the merge — nothing landed. Retry to rebase onto the new HEAD", name)
+	}
+	if err := checkForkOperation(ws, name); err != nil {
+		return err
 	}
 	if err := checkParentOperation(repo, update.ParentRef, false); err != nil {
 		return err

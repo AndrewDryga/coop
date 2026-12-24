@@ -538,6 +538,17 @@ An ordinary fork checks before starting work and again under ref authority
 after its gate. A reviewed task that pauses there keeps its approved journal
 for retry. When the branch already contains the commit, recovery can finish
 bookkeeping without another fast-forward.
+Check the real fork as well as the destination. Before beginning or
+aborting a private rebase, a clean index cannot rule out a paused Git
+operation. Refuse before writing a new task receipt. Recheck before and
+after project checks. A failed gate records the need to restore the
+reviewed commit. During recovery keep the original parent until that
+restore succeeds. Compare the recorded tips, staged tree and working
+files, then use a two-tree checkout and compare-and-swap the branch.
+This handles interruptions on either side of the file update. Unrelated
+commits or resolutions must survive. Automatic removal inspects every
+populated submodule for paused operations and index locks too.
+
 An ordinary merge pins its full branch ref (or detached HEAD) for the
 command, including mixed batches. Each fork uses its own parent commit
 and the commit sent to its checks. Both fast-forwards verify the fetched
@@ -546,6 +557,8 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24 — Protect unfinished Git operations in forks and submodules through merge recovery and removal.
 
 - 2026-12-24 — Check the first setup install and recovery under the same lock. Retain the original split base.
 

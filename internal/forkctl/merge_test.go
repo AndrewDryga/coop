@@ -3669,3 +3669,162 @@ func TestForkMergeAdoptsLegacyJournalTargetOnce(t *testing.T) {
 		t.Fatalf("retrying approved work = %v, %v", landed, err)
 	}
 }
+
+func TestMergeWaitsForForkOperationBeforeRecovery(t *testing.T) {
+	repo, ws := forkWithInterruptedRebase(t)
+	c := &Control{cfg: &config.Config{}}
+	state := leftoverRebaseState(ws)
+	marker := filepath.Join(ws, ".git", "MERGE_HEAD")
+	if err := os.WriteFile(marker, []byte("pending\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := mergeOneForTest(t, c, repo, "", "perf", false); landed || err == nil || !strings.Contains(err.Error(), "merge is in progress") || leftoverRebaseState(ws) != state {
+		t.Fatalf("changed a paused fork: %v, %v", landed, err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if landed, err := mergeOneForTest(t, c, repo, "", "perf", false); !landed || err != nil {
+		t.Fatalf("retry: %v, %v", landed, err)
+	}
+}
+
+func TestTaskCandidateMergeKeepsForkPausedDuringGate(t *testing.T) {
+	for _, green := range []bool{true, false} {
+		repo, ws, _, identity, c := prepareForkTaskCandidate(t, "paused-at-gate")
+		head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		marker := filepath.Join(ws, ".git", "CHERRY_PICK_HEAD")
+		var version, tip string
+		c.gateOK = func(_, _, _ string) bool {
+			if err := os.WriteFile(marker, []byte(head+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tip = forkspace.GitOut(ws, "rev-parse", "HEAD")
+			var err error
+			version, err = forkspace.IndexGeneration(t.Context(), ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return green
+		}
+		landed, err := mergeOneForTest(t, c, repo, "gate-img", identity.Name, false)
+		if landed || err == nil || !strings.Contains(err.Error(), "cherry-pick is in progress") {
+			t.Fatalf("gate %v: %v, %v", green, landed, err)
+		}
+		if current, err := forkspace.IndexGeneration(t.Context(), ws); err != nil || current != version || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip || forkspace.GitOut(repo, "rev-parse", "HEAD") != head {
+			t.Fatalf("moved the parent or the fork during a pause: %v", err)
+		}
+		if _, pending, err := readLandIntent(repo, identity); !pending || err != nil {
+			t.Fatalf("land intent lost: %v", err)
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		c.gateOK = func(_, _, _ string) bool { return true }
+		if !green {
+			if landed, err := mergeOneForTest(t, c, repo, "gate-img", identity.Name, false); landed || err == nil || !strings.Contains(err.Error(), "candidate restored") {
+				t.Fatalf("restore: %v %v", landed, err)
+			}
+		}
+		if landed, err := mergeOneForTest(t, c, repo, "gate-img", identity.Name, false); !landed || err != nil {
+			t.Fatalf("retry: %v %v", landed, err)
+		}
+	}
+}
+
+func TestTaskCandidateMergeKeepsResolvedWork(t *testing.T) {
+	for _, mode := range []string{"initial", "staged", "committed"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, ws, _, identity, c := prepareForkTaskCandidate(t, "preserve-resolution")
+			marker := filepath.Join(ws, ".git", "CHERRY_PICK_HEAD")
+			pause := func(_, _, _ string) bool {
+				if err := os.WriteFile(marker, []byte(forkspace.GitOut(ws, "rev-parse", "HEAD")+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return false
+			}
+			if mode == "initial" {
+				pause("", "", "")
+			}
+			c.gateOK = pause
+			merge := func() (bool, error) { return mergeOneForTest(t, c, repo, "gate-img", identity.Name, false) }
+			if landed, err := merge(); landed || err == nil {
+				t.Fatalf("accepted pause: %v %v", landed, err)
+			}
+			if _, pending, err := readLandIntent(repo, identity); err != nil || pending != (mode != "initial") {
+				t.Fatalf("pending receipt: %v %v", pending, err)
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(ws, "feature.txt"), []byte("resolved\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			git(t, ws, "add", "feature.txt")
+			if mode != "staged" {
+				git(t, ws, "commit", "-qm", "resolution")
+			}
+			tip := forkspace.GitOut(ws, "rev-parse", "HEAD")
+			c.gateOK = func(_, _, _ string) bool { t.Fatal("unexpected checks"); return false }
+			if landed, err := merge(); landed || err == nil || forkspace.GitOut(ws, "rev-parse", "HEAD") != tip || forkspace.GitOut(ws, "show", ":feature.txt") != "resolved" {
+				t.Fatalf("lost resolution on retry: %v %v", landed, err)
+			}
+		})
+	}
+}
+
+func TestTaskCandidateMergeChecksInterruptedRebase(t *testing.T) {
+	for _, mode := range []string{"advance", "amend", "empty", "partial", "partial flagged"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, ws, _, identity, c := prepareForkTaskCandidate(t, "interrupted-replay")
+			candidate, ok, err := tasks.ReadForkCandidate(repo, identity)
+			if err != nil || !ok {
+				t.Fatalf("candidate: %v %v", ok, err)
+			}
+			if mode != "amend" && mode != "empty" {
+				commitLines(t, repo, "parent-only.txt", 2)
+			}
+			parent := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			intent := landIntent{Version: landIntentVersion, Candidate: candidate, ParentBefore: parent, Phase: landPreparing, CreatedAt: time.Now().UTC()}
+			switch mode {
+			case "amend":
+				git(t, ws, "commit", "-q", "--amend", "-m", "new message\n\nCoop-Task: canonical-task")
+			case "empty":
+				git(t, ws, "commit", "-q", "--allow-empty", "-m", "keep this commit")
+			default:
+				if err := c.rebaseForkOntoParent(repo, ws, identity.Name, parent, &candidate); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "advance" {
+					commitLines(t, repo, "later.txt", 3)
+				} else {
+					intent.RebasedHead = forkspace.GitOut(ws, "rev-parse", "HEAD")
+					intent.RebasedTree = forkspace.GitOut(ws, "rev-parse", "HEAD^{tree}")
+					intent.Phase = landRestoring
+					git(t, ws, "read-tree", candidate.Head)
+					if mode == "partial flagged" {
+						git(t, ws, "update-index", "--assume-unchanged", "feature.txt")
+					}
+					writeTaskFile(t, filepath.Join(ws, "feature.txt"), "new save\n")
+				}
+			}
+			if err := writeLandIntent(repo, intent); err != nil {
+				t.Fatal(err)
+			}
+			head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+			landed, err := mergeOneForTest(t, c, repo, "", identity.Name, false)
+			if mode == "advance" {
+				if !landed || err != nil || !pathExists(filepath.Join(repo, "later.txt")) || !pathExists(filepath.Join(repo, "feature.txt")) {
+					t.Fatalf("recovery onto new parent: %v %v", landed, err)
+				}
+				return
+			}
+			if landed || err == nil || forkspace.GitOut(ws, "rev-parse", "HEAD") != head {
+				t.Fatalf("changed a fork with intervening work: %v %v", landed, err)
+			}
+			if _, pending, err := readLandIntent(repo, identity); err != nil || !pending {
+				t.Fatalf("missing receipt: %v", err)
+			}
+		})
+	}
+}

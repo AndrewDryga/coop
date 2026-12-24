@@ -198,3 +198,35 @@ func TestRebaseOnHostRefusesUncommittedChanges(t *testing.T) {
 		t.Fatalf("RebaseOnHost over uncommitted changes = %v", err)
 	}
 }
+
+func TestRebaseOnHostPreservesOtherOperations(t *testing.T) {
+	ws, onto := hostRebaseFork(t, "other.txt", "fork\n", "parent\n")
+	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	version, err := forkspace.IndexGeneration(t.Context(), ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "sequencer", "index.lock"} {
+		path := filepath.Join(ws, ".git", name)
+		if name == "sequencer" {
+			err = os.Mkdir(path, 0700)
+		} else {
+			err = os.WriteFile(path, []byte(onto+"\n"), 0600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RebaseOnHost(ws, "hide", onto, "coop fork hide --loop"); err == nil {
+			t.Fatalf("accepted a fork with %s", name)
+		}
+		if after, err := forkspace.IndexGeneration(t.Context(), ws); err != nil || version != after || forkspace.GitOut(ws, "rev-parse", "HEAD") != head {
+			t.Fatalf("changed the fork with %s present: %v", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conflicts, err := RebaseOnHost(ws, "hide", onto, "coop fork hide --loop"); err != nil || len(conflicts) != 0 {
+		t.Fatalf("retry: %v %v", conflicts, err)
+	}
+}

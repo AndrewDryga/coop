@@ -276,7 +276,7 @@ func TestForkMergeAllTerminalRefusal(t *testing.T) {
 }
 
 func TestDestroyLandedForkInspectsEveryPopulatedSubmodule(t *testing.T) {
-	for _, mode := range []string{"clean", "whitespace child", "empty uninitialized", "top ignore", "nested ignore", "nested assume", "nested skip", "inactive nested assume", "nested commit", "inactive nested commit", "hidden untracked", "missing Git file", "foreign Git root", "symlinked child"} {
+	for _, mode := range []string{"clean", "whitespace child", "empty uninitialized", "paused child", "top ignore", "nested ignore", "nested assume", "nested skip", "inactive nested assume", "nested commit", "inactive nested commit", "hidden untracked", "missing Git file", "foreign Git root", "symlinked child"} {
 		t.Run(mode, func(t *testing.T) {
 			leafSource, middleSource, repo := initRepo(t), initRepo(t), initRepo(t)
 			leafName := "leaf"
@@ -303,6 +303,12 @@ func TestDestroyLandedForkInspectsEveryPopulatedSubmodule(t *testing.T) {
 			middle, leaf := filepath.Join(ws, "middle"), filepath.Join(ws, "middle", leafName)
 			target, file := leaf, "README.md"
 			switch mode {
+			case "paused child":
+				dir, err := exec.Command("git", "-C", leaf, "rev-parse", "--absolute-git-dir").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				target, file = strings.TrimSpace(string(dir)), "BISECT_START"
 			case "top ignore":
 				git(t, ws, "config", "diff.ignoreSubmodules", "all")
 				target = middle
@@ -363,7 +369,7 @@ func TestDestroyLandedForkInspectsEveryPopulatedSubmodule(t *testing.T) {
 }
 
 func TestDestroyLandedForkPreservesPostLandWork(t *testing.T) {
-	for _, change := range []string{"tracked", "untracked", "commit", "unreadable index", "assume-unchanged", "skip-worktree"} {
+	for _, change := range []string{"tracked", "untracked", "commit", "unreadable index", "assume-unchanged", "skip-worktree", "paused"} {
 		t.Run(change, func(t *testing.T) {
 			repo := initRepo(t)
 			ws, err := forkspace.Setup(repo, "landed")
@@ -377,6 +383,9 @@ func TestDestroyLandedForkPreservesPostLandWork(t *testing.T) {
 				t.Fatalf("land = %v, %v", result, err)
 			}
 			file := "README.md"
+			if change == "paused" {
+				file = ".git/REVERT_HEAD"
+			}
 			if change == "untracked" {
 				file = "late-work.txt"
 			}
