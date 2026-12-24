@@ -262,7 +262,7 @@ func TestInitCommitBindsBranchAtPrompt(t *testing.T) {
 		t.Fatalf("setup preview: %v %v", setup.paths, err)
 	}
 	projectGit(t, repo, "switch", "-qc", "other")
-	if _, err := (initPreview{}).commitPaths(repo, &setup, setupCommitMessage, before); err != errSetupCheckoutChanged || projectGit(t, repo, "rev-parse", "HEAD") != before.head {
+	if _, err := a.commitPaths(repo, initPreview{}, &setup, setupCommitMessage, before); err != errSetupCheckoutChanged || projectGit(t, repo, "rev-parse", "HEAD") != before.head {
 		t.Fatalf("expected refusal on switched branch: %v", err)
 	}
 }

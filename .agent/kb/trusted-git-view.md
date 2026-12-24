@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [internal/forkspace/execution.go, internal/forkspace/private_objects_test.go, internal/forkspace/private_objects.go, internal/forkctl/own_range.go, internal/forkctl/review.go, internal/forkspace/review_branch.go, internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
+sources: [internal/forkspace/execution.go, internal/forkspace/private_objects_test.go, internal/forkspace/private_objects.go, internal/forkctl/own_range.go, internal/forkctl/review.go, internal/forkspace/review_branch.go, internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/forkspace/reviewed_recovery.go, internal/cli/init_recovery.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
 updated: 2026-12-24
 ---
 
@@ -498,6 +498,17 @@ just before moving the branch. A mismatch leaves the original commits in place.
 The lock coordinates Coop controllers only. The branch update compares its old ID,
 and does not lock an entire namespace against an external Git client.
 
+### Recovering a published setup commit
+
+The private setup receipt names the parent, branch, tip, tree delta and original
+index generation. A retry verifies the commit and checks only the selected paths.
+If they already match, no staging change is needed. Otherwise prepare the two-tree
+merge in a snapshot, flatten any private split base and check the original generation
+again under the live index lock. An absent index requires an explicit empty index
+in the snapshot. Otherwise Git assumes a first checkout and stages unrelated paths.
+Preserve another writer's lock. A process killed while holding its own lock can leave
+an ordinary Git lock for the owner to inspect. See [[init-plan-runs-on-a-mirror]].
+
 ### Publication during a Git operation
 
 `CheckGitPublication` inspects the worktree's own Git directory. A clean
@@ -518,6 +529,8 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24 — verify setup publication against the original checkout, signed tree and index generation after an interruption. An absent index needs explicit empty initialization to preserve staged deletions.
 
 - 2026-12-24 — signing rechecks logical replacements across a signing prompt.
 

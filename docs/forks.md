@@ -27,9 +27,15 @@ never committed is not: commit it yourself, because the box Dockerfile copies it
 cannot be built without it. `coop init --plan --json` has a notice with the command while that is
 so. Other staged changes stay staged, and co:op leaves your other
 changed, untracked and ignored files as they are. Your Git settings choose the author, and the
-commit is not signed. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
+commit is unsigned unless you add `--sign`. co:op refuses during a rebase, merge or cherry-pick, and when Git has no
 `user.name` and `user.email`. Without the commit, the fork's agent may write its own `AGENTS.md`,
 which then conflicts with yours at the merge.
+
+If setup created the commit but stopped before updating the staging area, retry the
+same command with the original digest and options. co:op checks the commit and
+finishes the index update without signing again. If you changed branches or edited
+the staging area, inspect `git --no-optional-locks status` and `git diff --cached`
+before deciding what to keep.
 
 Commit hooks do not run for this commit, and co:op says so (`Hooks:  not run`). A hook is a
 program in the project, in a folder an agent's box can write, and co:op never runs a project's

@@ -155,6 +155,9 @@ func addProjectServices(repo string, services []string) ([]scaffold.Notice, erro
 
 // initPreview is the --plan, --apply and --check request.
 type initPreview struct {
+	fresh         bool
+	request       string
+	notices       []initNoticeJSON
 	plan          bool
 	readiness     bool
 	apply         string
@@ -551,6 +554,20 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if p.readiness {
 		return a.initCheck(repo)
 	}
+	if p.commitChanges {
+		p.request = p.publicationKey(c)
+		recovered, err := a.recoverSetup(repo, p.request)
+		if recovered != nil {
+			out := initApplyJSON{Version: 1, Applied: true, Committed: recovered.Tip, Notices: recovered.Notices, Differences: []string{}, Uncommitted: []string{}}
+			if err != nil {
+				out.CommitError = sentence(ui.SafeInline(firstLine(err)))
+			}
+			return a.reportAppliedSetup(repo, p, out)
+		}
+		if err != nil {
+			return 1, err
+		}
+	}
 	plan, err := a.initPlan(repo, c)
 	if err != nil {
 		return 1, err
@@ -623,14 +640,24 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
 	// A commit failure cannot turn a successful write into an invitation to apply it again.
 	if base != nil && len(out.Differences) == 0 {
-		out.Committed, err = p.commitApplied(repo, plan, before, base)
+		p.notices = out.Notices
+		out.Committed, err = a.commitApplied(repo, p, plan, before, base)
 		if err != nil {
 			out.CommitError = sentence(ui.SafeInline(firstLine(err)))
+			if errors.Is(err, errSetupRefUncertain) {
+				return 0, printInitJSON(out)
+			}
 		}
 	}
+	return a.reportAppliedSetup(repo, p, out)
+}
+
+func (a *app) reportAppliedSetup(repo string, p initPreview, out initApplyJSON) (int, error) {
 	// The changes are made whether or not this list can be read, and the plan reports a list it
 	// cannot read.
-	if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
+	if out.CommitError != "" && out.Committed != "" {
+		out.CommitError += " Retry the original coop init --apply command to finish the index for " + shortCommitID(out.Committed) + "."
+	} else if setup, err := a.uncommittedSetupFiles(repo); err == nil && len(setup.paths) > 0 {
 		out.Uncommitted, out.UncommittedDigest = setup.paths, setup.digest
 		out.Commit = []string{"coop", "init", "--commit", setup.digest, "--json"}
 		if p.sign {

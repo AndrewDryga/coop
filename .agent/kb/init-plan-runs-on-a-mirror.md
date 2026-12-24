@@ -2,7 +2,7 @@
 name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
-sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
+sources: [internal/cli/init_recovery.go, internal/cli/init_recovery_test.go, gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
 updated: 2026-12-24
 ---
 
@@ -185,6 +185,14 @@ recovery advice cover only the actual tree delta. With a busy `index.lock` and a
 index the ordinary setup commit can suggest `git reset -- <the committed paths>`. With an
 overlapping edit it asks the person to inspect the staged diff instead.
 
+**Interrupted commits.** Before moving the branch, store the request and commit
+identities under the private state root. Both explicit commit paths look up their
+request before listing files or recomputing a plan. A repeated plan never consumes
+the record. A matching published commit allows a checked index repair with no new
+signature. A different checkout, ref or staging generation stops recovery. If the
+ref update itself was uncertain, a fresh terminal confirmation can supersede the
+prior intent. Never offer to commit the whole pending list as an index repair.
+
 **A pinned `.tool-versions`.** The file is the project's own, so it is not a setup file, except
 while it holds pins the last commit lacks. `uncommittedAmong` adds it to the list when
 `scaffold.SetupPinnedTools` says so: the file is a regular file, its last lines are exactly the
@@ -227,6 +235,8 @@ inside the project. The plan does not get that far: `planToolchains` sees the li
 and returns a notice with the lines to add to the link's target.
 
 ## Changelog
+
+- 2026-12-24 — retain the signed setup commit and recover the index on an exact retry after publication.
 
 - 2026-12-24. Setup mirrors and the temporary index use the private Git snapshot root. Signed setup checks staged paths again after signing.
 

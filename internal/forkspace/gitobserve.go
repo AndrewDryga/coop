@@ -54,21 +54,25 @@ func copyObservationIndex(ctx context.Context, view *gitView) error {
 	if err != nil {
 		return err
 	}
+	return errors.Join(copyObservationIndexFrom(ctx, view, root), root.Close())
+}
+
+func copyObservationIndexFrom(ctx context.Context, view *gitView, root *os.File) error {
 	// The copy keeps git off the box-writable index, so a FIFO there cannot stall it; its limit
 	// keeps a box from making Coop write a terabyte of holes out in full.
-	err = copyGitMetadataFile(ctx, root, "index", filepath.Join(view.dir, "index"), gitStoreFileLimit)
+	err := copyGitMetadataFile(ctx, root, "index", filepath.Join(view.dir, "index"), gitStoreFileLimit)
 	var tooLarge *gitFileTooLargeError
 	if errors.As(err, &tooLarge) {
 		// Index version 4 compresses the paths, which git documents as 30-50% smaller on large repositories.
 		err = fmt.Errorf("%w; if it should, `git update-index --index-version 4` in the repository writes a smaller one", err)
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return root.Close() // a new repository has no index yet
+		return nil // a new repository has no index yet
 	}
 	if err == nil {
 		err = view.splitIndex(ctx, root, true)
 	}
-	return errors.Join(err, root.Close())
+	return err
 }
 
 func (v *gitView) observationEnv(base []string) []string {
@@ -237,7 +241,11 @@ func checkGitPublicationDir(dir string) error {
 		return err
 	}
 	defer root.Close()
-	for _, name := range slices.Concat(checkoutOperations, []string{"index.lock"}) {
+	return checkOperationMarkers(root, slices.Concat(checkoutOperations, []string{"index.lock"}))
+}
+
+func checkOperationMarkers(root *os.Root, names []string) error {
+	for _, name := range names {
 		_, err := root.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

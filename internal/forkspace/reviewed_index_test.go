@@ -89,3 +89,72 @@ func TestReviewedIndexUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewedIndexRecovery(t *testing.T) {
+	for _, mode := range []string{"split", "unchanged", "restaged", "locked", "switched", "replaced lock", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			repo, git := viewTestRepo(t)
+			out := func(args ...string) string { return strings.TrimSpace(string(readOut(t, repo, args...))) }
+			base := out("rev-parse", "HEAD")
+			index := filepath.Join(repo, ".git", "index")
+			lock := index + ".lock"
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(repo, "one"), "candidate")
+			git("add", "one")
+			u := ReviewedIndexUpdate{Before: base, After: out("write-tree")}
+			git("read-tree", base)
+			if mode == "split" {
+				git("update-index", "--skip-worktree", "tracked.txt")
+				git("update-index", "--split-index")
+			}
+			if mode == "absent" {
+				if err := os.Remove(index); err != nil {
+					t.Fatal(err)
+				}
+			}
+			version, err := IndexGeneration(t.Context(), repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "restaged":
+				git("read-tree", u.After)
+				git("read-tree", base)
+			case "locked":
+				write(lock, "other")
+			}
+			prior := out("ls-files", "-sv")
+			err = u.Resume(t.Context(), repo, version, func() bool {
+				if _, err := os.Lstat(lock); err != nil {
+					t.Fatal("missing index lock")
+				}
+				if mode == "replaced lock" {
+					if err := os.Rename(lock, lock+".old"); err != nil {
+						t.Fatal(err)
+					}
+					write(lock, "other")
+				}
+				return mode != "switched"
+			})
+			if mode == "locked" || mode == "replaced lock" {
+				if data, err := os.ReadFile(lock); err != nil || string(data) != "other" {
+					t.Fatalf("foreign lock lost: %q %v", data, err)
+				}
+			} else if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+				t.Fatalf("index lock leaked: %v", err)
+			}
+			if mode == "split" || mode == "unchanged" || mode == "absent" {
+				if err != nil || out("show", ":one") != "candidate" || out("ls-files", "-sv", "tracked.txt") != prior {
+					t.Fatalf("unexpected result %v, index %q, prior %q", err, out("ls-files", "-sv"), prior)
+				}
+			} else if err == nil || out("ls-files", "-sv") != prior {
+				t.Fatalf("expected refusal and unchanged staging, got %v", err)
+			}
+		})
+	}
+}

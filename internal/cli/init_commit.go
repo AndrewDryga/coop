@@ -21,6 +21,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/scaffold"
+	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -524,6 +525,16 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 		return 1, initFailed(failed, sentence(ui.SafeInline(firstLine(err))),
 			"Check git status and finish any pending Git operation, then run coop init --commit again.", "No files were changed.")
 	}
+	if digest != "" {
+		p.request = p.publicationKey(initChoices{})
+		recovered, err := a.recoverSetup(repo, p.request)
+		if err != nil {
+			return 1, initFailed("Could not finish the previous setup commit", sentence(ui.SafeInline(firstLine(err))), "Check git --no-optional-locks status and git diff --cached before committing again.")
+		}
+		if recovered != nil {
+			return p.reportSetupCommit(recovered.Tip, recovered.Paths, message)
+		}
+	}
 	checkout := currentSetupBase(repo)
 	var setup uncommittedSetup
 	var err error
@@ -587,7 +598,12 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 			return 0, nil
 		}
 	}
-	id, err := p.commitPaths(repo, &setup, message, checkout)
+	if digest == "" {
+		p.fresh = true
+		p.commitDigest = setup.digest
+		p.request = p.publicationKey(initChoices{})
+	}
+	id, err := a.commitPaths(repo, p, &setup, message, checkout)
 	if err != nil {
 		var refused *ui.UsageError
 		if errors.As(err, &refused) {
@@ -599,20 +615,24 @@ func (a *app) initCommit(repo string, p initPreview) (int, error) {
 		}
 		return 1, initFailed(failed, sentence(ui.SafeInline(firstLine(err))), "No commit was made.", kept)
 	}
-	if asJSON {
-		out := initCommitJSON{Version: 1, Committed: true, Commit: id, Paths: setup.paths, Uncommitted: []string{}}
-		return 0, printInitJSON(out)
-	}
 	if digest == "" {
 		ui.Note("")
 	}
-	if toolVersions {
+	return p.reportSetupCommit(id, setup.paths, message)
+}
+
+func (p initPreview) reportSetupCommit(id string, paths []string, message string) (int, error) {
+	if p.json {
+		out := initCommitJSON{Version: 1, Committed: true, Commit: id, Paths: paths, Uncommitted: []string{}}
+		return 0, printInitJSON(out)
+	}
+	if p.toolVersions {
 		ui.OK(toolVersionsFile + " committed")
 	} else {
 		ui.OK("Setup files committed")
 	}
 	ui.Note("  Commit: %s %s", shortCommitID(id), message)
-	ui.Note("  Files:  %d", len(setup.paths))
+	ui.Note("  Files:  %d", len(paths))
 	// The project's commit checks are hooks, and this commit ran none.
 	ui.Note("  Hooks:  not run")
 	return 0, nil
@@ -625,20 +645,26 @@ func commitWhat(toolVersions bool) string {
 	return "the setup files"
 }
 
-type setupBase struct{ branch, head string }
+type setupBase struct{ branch, head, identity string }
+
+func (b setupBase) current(repo string) bool {
+	return b.identity != "" && *currentSetupBase(repo) == b && forkspace.CheckGitPublication(repo) == nil
+}
 
 var errSetupCheckoutChanged = errors.New("the Git checkout changed during setup. Review the files before committing")
 
 func currentSetupBase(repo string) *setupBase {
+	identity, _ := forkspace.PublicationCheckout(context.Background(), repo)
 	return &setupBase{
-		branch: forkspace.GitOut(repo, "symbolic-ref", "-q", "HEAD"),
-		head:   forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"),
+		identity: identity,
+		branch:   forkspace.GitOut(repo, "symbolic-ref", "-q", "HEAD"),
+		head:     forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"),
 	}
 }
 
 // commitApplied excludes any path carrying earlier work, even a setup file.
 // Compare the original bytes with Git, and commit only the exact reviewed result.
-func (p initPreview) commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
+func (a *app) commitApplied(repo string, p initPreview, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
 	if !repositoryTop(repo) || plan.Fork != nil || forkspace.CheckGitPublication(repo) != nil {
 		return "", errors.New("finish any Git operation and commit from the project root")
 	}
@@ -719,7 +745,7 @@ func (p initPreview) commitApplied(repo string, plan *initPlanJSON, before map[s
 		return "", nil
 	}
 	selected.digest = readsDigest(selected.reads)
-	return p.commitPaths(repo, &selected, setupCommitMessage, base)
+	return a.commitPaths(repo, p, &selected, setupCommitMessage, base)
 }
 
 func gitFileModeFromPlan(mode string) string {
@@ -756,7 +782,7 @@ var beforeSetupStore func()
 // of .gitattributes, and refuses before step 2 when the stored blobs are not what the digest names.
 // If the person staged another version of a changed path, refuse the commit. Step 4 checks
 // again under Git’s index lock and leaves even intervening edits intact.
-func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message string, checkout *setupBase) (string, error) {
+func (a *app) commitPaths(repo string, p initPreview, setup *uncommittedSetup, message string, checkout *setupBase) (string, error) {
 	toolVersions := p.toolVersions
 	ctx := context.Background()
 	failed := setupCommitFailed
@@ -873,7 +899,7 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 		}
 	}
 	setup.paths = paths
-	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
+	if !checkout.current(repo) {
 		return "", errSetupCheckoutChanged
 	}
 	checkIndex := func() error {
@@ -912,6 +938,11 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 	if branch == "" {
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
 	}
+	release, err := tasks.LockRefAuthority(a.cfg, repo)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	// Signing can wait for a person. Check for competing staged edits
 	// again before moving the branch, even if HEAD has not moved.
 	if p.sign {
@@ -919,26 +950,55 @@ func (p initPreview) commitPaths(repo string, setup *uncommittedSetup, message s
 			return "", err
 		}
 	}
-	if *currentSetupBase(repo) != *checkout || forkspace.CheckGitPublication(repo) != nil {
+	if !checkout.current(repo) {
 		return "", errSetupCheckoutChanged
 	}
-	if text, err := move.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("git update-ref: %s", lastLine(string(text), err))
+	state, err := forkspace.OpenStateRoot(repo, "setup", true)
+	if err != nil {
+		return "", err
 	}
-	published := setupBase{branch: branch, head: id}
+	defer state.Close()
+	version, err := forkspace.IndexGeneration(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	record := setupPublication{Request: p.request, Checkout: checkout.identity, Branch: branch, Parent: head, Tip: id, Index: version, Update: update, Paths: setup.paths, Notices: p.notices}
+	if err := record.save(state, p.fresh); err != nil {
+		return "", err
+	}
+	if !checkout.current(repo) {
+		return "", errors.Join(errSetupCheckoutChanged, state.Remove(p.request))
+	}
+	published := *checkout
+	published.head = id
+	if _, err := move.CombinedOutput(); err != nil && *currentSetupBase(repo) != published {
+		if p.commitChanges {
+			return "", fmt.Errorf("%w for commit %s", errSetupRefUncertain, shortCommitID(id))
+		}
+		return "", initFailed("Could not confirm the setup commit", "Git did not confirm the branch update.",
+			"Check git --no-optional-locks status and commit "+shortCommitID(id)+" before retrying.", p.retryAdvice())
+	}
 	checkStaging := "Check what is still staged: git diff --cached -- " + ui.SafeInline(shellWords(setup.paths))
-	if *currentSetupBase(repo) != published || forkspace.CheckGitPublication(repo) != nil {
+	if !published.current(repo) {
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and the checkout changed",
-			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging)
+			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())
 	}
-	if err := update.Apply(repo); err != nil {
+	if version == "absent" && head != "" {
+		err = update.Resume(ctx, repo, version, func() bool { return *currentSetupBase(repo) == published })
+	} else {
+		err = update.Apply(repo)
+	}
+	if err != nil {
 		// Name a path-limited repair only if the same change would still
 		// merge. A reset could otherwise discard a competing staged edit.
-		if !toolVersions && p.apply == "" && *currentSetupBase(repo) == published && forkspace.CheckGitPublication(repo) == nil && update.Check(ctx, repo) == nil {
+		if !toolVersions && p.apply == "" && published.current(repo) && update.Check(ctx, repo) == nil {
 			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellWords(setup.paths))
 		}
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",
-			sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message, checkStaging)
+			sentence(ui.SafeInline(firstLine(err))), "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())
+	}
+	if err := state.Remove(p.request); err != nil {
+		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not clear the recovery record", "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())
 	}
 	return id, nil
 }
