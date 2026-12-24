@@ -2,7 +2,7 @@
 name: repository-source-copies
 description: skills and fallback copies retain rooted content authority and validate links only after relocation; a lead's own agents are copied without following any link
 subsystem: box
-sources: [internal/box/native_roles.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
+sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
 updated: 2026-12-23
 ---
 
@@ -80,7 +80,18 @@ must parse their actual writable mount shape, count the selected provider's targ
 each temporary source after Run. Making those copies read-only changes native CLI behavior;
 it is not an assertion repair. Instruction and MCP mounts have separate read-only contracts.
 
+A writable personal role or skill copy carries a host-created `-draft-` name.
+The temporary source list still authorizes the mount, but its cleanup skips that copy.
+A filtered launch waits for the workload, guard and controller to leave before saving.
+An ordinary launch waits for filesystem retirement. If the owner disappeared, the
+ordinary run sweep or filtered artifact cleanup moves remaining drafts as opaque trees
+to private `personal-recovery-*` folders under the same state root. The new folder
+receives no approval. It can include links or incomplete files. Only the host can name
+an immediate child of a run folder or its filtered `files` folder.
+
 ## Changelog
+
+- 2026-12-23 — recover interrupted edits at cleanup and delay saves until the writer stops.
 
 - 2026-12-23 — include personal skills and their executable scripts in provider file review.
 

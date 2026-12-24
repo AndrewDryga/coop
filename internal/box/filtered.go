@@ -116,6 +116,7 @@ func capturedSessionWorkspace(capture *CapturedEgress, spec RunSpec, runRepo str
 }
 
 type filteredExecution struct {
+	finishPersonal      func() error // saves edits only after removal of every consumer
 	agentIdentity       agentIdentity
 	store               *networkstate.Store
 	docker              filteredDocker

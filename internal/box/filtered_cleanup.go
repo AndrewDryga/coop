@@ -181,6 +181,10 @@ func (f *filteredExecution) cleanupWithFilesystem(workload string, retire func()
 		}
 		consumersGone := agentGone && f.resource("guard").State == "gone" && f.resource("controller").State == "gone"
 		if consumersGone {
+			if f.finishPersonal != nil {
+				networkErr = errors.Join(networkErr, f.finishPersonal())
+				f.finishPersonal = nil
+			}
 			// With every consumer gone the two volumes are independent too.
 			var ipcErr, observationsErr error
 			var volumes sync.WaitGroup

@@ -15,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 )
 
 // Artifact is the one exact-owned private directory of an execution. It holds
@@ -286,6 +287,9 @@ func (s *Store) removeArtifact(ctx context.Context, artifact Artifact) error {
 	bound, err := root.Stat(".")
 	if err != nil || !os.SameFile(info, bound) {
 		return errors.New("network artifact directory identity changed")
+	}
+	if err := runfiles.RescueDrafts(s.root, filepath.Join(artifact.Name, artifactFilesDir)); err != nil {
+		return err
 	}
 	for {
 		if err := ctx.Err(); err != nil {

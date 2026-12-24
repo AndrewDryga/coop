@@ -220,3 +220,34 @@ func TestArtifactCleanupRefusesAReplacedDirectory(t *testing.T) {
 		t.Fatal("replacement directory was removed", err)
 	}
 }
+
+func TestArtifactCleanupRescuesInterruptedDraftsAfterLastConsumer(t *testing.T) {
+	s, record := executionFixture(t)
+	record = prepareFixtureLaunch(t, s, record)
+	files, err := s.RunFilesPath(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := "coop-skills-codex-draft-123"
+	draft := filepath.Join(files, leaf)
+	if err := os.Mkdir(draft, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draft, "SKILL.md"), []byte("unpublished"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	evidence := fixtureEvidence(t, s)
+	if _, err := evidence.CleanupArtifacts(t.Context(), record.ID, record.Revision); err == nil {
+		t.Fatal("moved a live draft")
+	}
+	if _, err := os.Stat(draft); err != nil {
+		t.Fatal(err)
+	}
+	record = confirmFixtureConsumersGone(t, evidence, record)
+	if done, err := evidence.CleanupArtifacts(t.Context(), record.ID, record.Revision); err != nil || done.Artifact.State != "gone" {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(s.Path(), "personal-recovery-"+leaf, "draft", "SKILL.md")); err != nil || string(body) != "unpublished" {
+		t.Fatalf("lost draft %q: %v", body, err)
+	}
+}

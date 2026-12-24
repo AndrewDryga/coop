@@ -13,6 +13,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/processidentity"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -335,6 +336,18 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 			!judge.runFolderUnused(path, info.ModTime()) {
 			keep(KeptRunFolder{})
 			continue
+		}
+		if strings.HasPrefix(name, runDirPrefix) && info.IsDir() {
+			root, err := os.OpenRoot(dir)
+			if err == nil {
+				err = runfiles.RescueDrafts(root, name)
+				root.Close()
+			}
+			if err != nil {
+				failures = append(failures, err)
+				keep(KeptRunFolder{Error: err.Error()})
+				continue
+			}
 		}
 		if err := os.RemoveAll(path); err != nil {
 			failures = append(failures, err)

@@ -695,16 +695,16 @@ func seedPersonalFiles(dir string, files map[string]personalFile) error {
 
 // The run removes individual temporary directories and then their parent.
 // Neither cleanup may remove the only copy of an unsaved edit.
-func (h personalFolder) finish(before personalSnapshot, dir string, dirs *[]string, retain *bool) error {
+func (h personalFolder) finish(before personalSnapshot, dir string, retain *bool) error {
 	err := h.save(context.Background(), before, dir)
 	if err == nil {
-		return nil
+		return os.RemoveAll(dir)
 	}
 	kept, moveErr := h.recover(dir)
 	if moveErr != nil {
 		kept = dir
 		*retain = true
-		*dirs = slices.DeleteFunc(*dirs, func(path string) bool { return path == dir })
+		moveErr = fmt.Errorf("%w. After cleanup look for personal-recovery-%s in the private run or network folder", moveErr, filepath.Base(dir))
 	}
 	return fmt.Errorf("save changes to personal %s for %s: %w. Check the saved files at %s", h.kind, h.owner.Provider, errors.Join(err, moveErr), kept)
 }

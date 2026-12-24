@@ -742,3 +742,31 @@ func TestANativeRunRecordsTheDaemonItsOwnerIsBoundTo(t *testing.T) {
 		})
 	}
 }
+
+func TestReapRunfilesRescuesInterruptedPersonalEdits(t *testing.T) {
+	cfg, root := newRunfiles(t)
+	run := runFolder(t, root, "coop-run-personal", "daemon-a", 3*time.Hour)
+	leaf := "coop-roles-codex-draft-123"
+	draft := filepath.Join(run, leaf)
+	if err := os.Mkdir(draft, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(draft, "work"), []byte("draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(run, then, then); err != nil {
+		t.Fatal(err)
+	}
+	m := fakeMounts{daemon: "daemon-a", sources: map[string]runtime.MountHolder{draft: {}}}
+	if n, _, err := ReapOrphanRunfiles(t.Context(), m, cfg, time.Now()); err != nil || n != 0 || !exists(draft) {
+		t.Fatalf("live copy moved: %d %v", n, err)
+	}
+	m.sources = nil
+	if n, _, err := ReapOrphanRunfiles(t.Context(), m, cfg, time.Now()); err != nil || n != 1 || exists(run) {
+		t.Fatalf("run cleanup: %d %v", n, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "personal-recovery-"+leaf, "draft", "work")); err != nil || string(data) != "draft" {
+		t.Fatalf("lost personal copy %q: %v", data, err)
+	}
+}

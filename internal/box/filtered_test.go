@@ -1920,3 +1920,35 @@ func TestRefusedBoxCreateNamesAMissingImage(t *testing.T) {
 		t.Fatal("an unrelated error was rewritten")
 	}
 }
+
+func TestFilteredPersonalSaveFollowsConfirmedRemoval(t *testing.T) {
+	for _, refuse := range []string{"", "agent", "guard", "controller"} {
+		t.Run("retain-"+refuse, func(t *testing.T) {
+			f, d := filteredFixture(t)
+			d.refuseRemoval = refuse
+			if _, err := f.launch(t.Context(), RunSpec{}, nil, nil, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			saves := 0
+			f.finishPersonal = func() error {
+				saves++
+				for _, role := range []string{"agent", "guard", "controller"} {
+					if f.resource(role).State != "gone" {
+						t.Errorf("saved before %s removal", role)
+					}
+				}
+				if _, err := os.Stat(f.runfiles); err != nil {
+					t.Errorf("personal edits gone before save: %v", err)
+				}
+				return nil
+			}
+			_, err := f.cleanup("exited")
+			if refuse == "" && (err != nil || saves != 1) {
+				t.Fatalf("normal retirement saved %d times: %v", saves, err)
+			}
+			if refuse != "" && (err == nil || saves != 0) {
+				t.Fatalf("uncertain retirement saved %d times: %v", saves, err)
+			}
+		})
+	}
+}

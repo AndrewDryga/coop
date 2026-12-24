@@ -31,6 +31,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"github.com/AndrewDryga/coop/internal/sshagent"
@@ -1267,6 +1268,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		defer stopFilesystemInterrupt()
 	}
 	var admission *filesystemAdmission
+	var personalSaves []func() error
+	finishPersonal := func() error {
+		var err error
+		for _, save := range personalSaves {
+			err = errors.Join(err, save())
+		}
+		personalSaves = nil
+		return err
+	}
 	filesystemClosed := false
 	// Register before the join: together also waits for peers before rethrowing
 	// a panic, and a successful admission still needs cleanup on that path.
@@ -1275,12 +1285,19 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			// Retire before composition artifacts, after native credential revocation.
 			// The local admission also survives a panic before normal assignment.
 			filtered.filesystem = admission
+			filtered.finishPersonal = finishPersonal
 			filteredTornDown = true
 			result, teardownErr = filtered.teardown(spec, sections, execution, exitCode, result, stopped)
 		} else if admission != nil && !filesystemClosed {
 			// A box that could not be removed did not stop cleanly, whatever stopped the launch.
 			teardownErr = admission.close()
 			result = errors.Join(result, teardownErr)
+			if teardownErr != nil {
+				retainArtifacts = true
+			}
+		}
+		if filtered == nil && !retainArtifacts {
+			result = errors.Join(result, finishPersonal())
 		}
 	}()
 	// Revoke credentials before filesystem reconciliation can wait on Docker.
@@ -1338,11 +1355,16 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	var tmpFiles []string
 	var tmpDirs []string
+	// Personal copies are still needed until teardown proves the writer has stopped.
+	pendingPersonal := map[string]bool{}
 	defer func() {
 		for _, f := range tmpFiles {
 			_ = os.Remove(f)
 		}
 		for _, d := range tmpDirs {
+			if pendingPersonal[d] {
+				continue
+			}
 			_ = os.RemoveAll(d)
 		}
 	}()
@@ -2019,7 +2041,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if err != nil {
 					return -1, err
 				}
-				dir, err := composedCopyDir(spec.Repo, artifacts.parent, "coop-"+folder.kind+"-"+name+"-", privateRoots...)
+				dir, err := composedCopyDir(spec.Repo, artifacts.parent, runfiles.DraftPrefix(folder.kind, name), privateRoots...)
 				if err != nil {
 					return -1, err
 				}
@@ -2028,11 +2050,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return -1, err
 				}
 				synthMounts = append(synthMounts, extraMount{dir, target})
-				defer func() {
-					if saveErr := folder.finish(snapshot, dir, &tmpDirs, &retainArtifacts); saveErr != nil {
-						result = errors.Join(result, saveErr)
-					}
-				}()
+				pendingPersonal[dir] = true
+				personalSaves = append(personalSaves, func() error {
+					return folder.finish(snapshot, dir, &retainArtifacts)
+				})
 			}
 		}
 
@@ -2997,6 +3018,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			_, cleanupErr := rt.RemoveByLabel(cleanupCtx, appleLaunchLabel, appleLaunch)
+			if cleanupErr != nil {
+				retainArtifacts = true
+			}
 			// Preserve any second error, including failure to reap the client.
 			if joined, ok := runErr.(interface{ Unwrap() []error }); ok && stepCtx.Err() == context.Canceled && len(joined.Unwrap()) == 1 && joined.Unwrap()[0] == context.Canceled {
 				runErr = interruptedRun{}
@@ -3013,7 +3037,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if spec.Ctx != nil {
 		code, runErr := runCancelable(spec.Ctx, stdin, stdout, stderr, args...)
-		if spec.Ctx.Err() == nil || spec.RunID == "" {
+		if spec.Ctx.Err() == nil {
+			return finish(code, runErr)
+		}
+		if spec.RunID == "" {
+			// There is no exact box identity to remove. Leave the copies for
+			// the orphan sweep once the daemon confirms no consumer remains.
+			retainArtifacts = len(personalSaves) > 0
 			return finish(code, runErr)
 		}
 		// Killing a Docker client does not guarantee its daemon-owned container exits.
@@ -3021,6 +3051,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, cleanupErr := removeCanceled(cleanupCtx, LabelRun, spec.RunID)
+		if cleanupErr != nil {
+			retainArtifacts = true
+		}
 		return finish(code, errors.Join(runErr, cleanupErr))
 	}
 	code, runErr := runPlain(stdin, stdout, stderr, args...)

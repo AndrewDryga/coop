@@ -46,6 +46,9 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+
+- 2026-12-23 — Added the runfiles leaf for recovery of personal drafts. Both box and networkstate
+  call it after checking that their respective launches have no consumers.
 - 2026-12-23 — Added the boxlimit leaf for config, project and box. Both settings sources now use the same CPU range and the memory parser used by the runtimes and gate scratch sizing.
 - 2026-12-23 — +2 edges: `loop → hostsurface` and `loop → gitdiff`. The loop lists the files its commits changed that run on the host, with hostsurface's one table (`Configured.Runs`) over a `gitdiff.NameStatus` reading of the range. Both are leaves below loop (hostsurface imports only gitdiff), so no cycle.
 - 2026-12-22 — Added `box → hostsurface`: the box protects and takes proposals for the files Claude Code runs on the host, and hostsurface is the one place that says which paths those are (`ClaudeHostFile`, `ReadClaudeCommands`). hostsurface imports only gitdiff, so no cycle.

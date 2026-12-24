@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -229,5 +230,41 @@ func TestModelCacheTargetsPreserveOldHome(t *testing.T) {
 	}
 	if data, err := os.ReadFile(target); err != nil || string(data) != "previous" {
 		t.Fatalf("legacy cache changed: %v", err)
+	}
+}
+
+func TestPersonalCopiesSurviveUnconfirmedCancellation(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	cfg.MCPFile = filepath.Join(cfg.ConfigDir, "mcp.json")
+	base, err := config.PrivateRunfiles(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var copyPath string
+	spec := RunSpec{Ctx: ctx, Image: "i", Repo: t.TempDir(), Cmd: []string{"true"}, Agent: "codex", Homes: true, Batch: true, Quiet: true,
+		OnRuntimeLaunch: func() {
+			defer cancel()
+			paths, err := filepath.Glob(filepath.Join(base, "coop-run-*", "coop-roles-codex-draft-*"))
+			if err != nil || len(paths) != 1 {
+				t.Errorf("missing launch copy: %q %v", paths, err)
+				return
+			}
+			copyPath = filepath.Join(paths[0], "pending.toml")
+			if err := os.WriteFile(copyPath, []byte("unfinished"), 0600); err != nil {
+				t.Error(err)
+			}
+		}}
+	_, err = Run(cfg, recorderRuntime(t, filepath.Join(t.TempDir(), "runtime")), spec)
+	if err == nil || copyPath == "" {
+		t.Fatalf("launch cancellation: %v", err)
+	}
+	if body, err := os.ReadFile(copyPath); err != nil || string(body) != "unfinished" {
+		t.Fatalf("lost unfinished edit: %q %v", body, err)
+	}
+	if review, err := ReviewApprovalFiles(cfg, spec.Repo); err != nil || review.Pending() {
+		t.Fatalf("saved before confirmed retirement: %v", err)
 	}
 }

@@ -71,6 +71,10 @@ session starts with the last version you accepted. If two boxes change the same 
 accepting one leaves the other for review as a conflict. Generated roles from a preset take
 precedence and their folder remains read-only. Project roles in the checkout stay live.
 
+If co:op stops before it can save a draft, cleanup keeps the unfinished copy in a
+`personal-recovery-*` folder in co:op's private run files or network state. You can
+inspect the files there. A new session won't load them automatically.
+
 A skill and its scripts go together. If a file cannot be reviewed in full, co:op leaves
 the whole skill out. Other skills can still be accepted. The review includes changes to
 whether a script can run. Codex installs its bundled skills in a fresh `.system` folder

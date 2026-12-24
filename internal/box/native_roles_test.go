@@ -137,11 +137,10 @@ func TestPersonalRoleRecoveryKeepsTheOriginalOnMoveFailure(t *testing.T) {
 	if err := os.Symlink("missing", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	dirs := []string{"other", dir}
 	retain := false
-	err := h.finish(personalSnapshot{}, dir, &dirs, &retain)
-	if err == nil || !strings.Contains(err.Error(), dir) || !retain || len(dirs) != 1 || dirs[0] != "other" {
-		t.Fatalf("lost failed copy: %v, retained %t, cleanup %q", err, retain, dirs)
+	err := h.finish(personalSnapshot{}, dir, &retain)
+	if err == nil || !strings.Contains(err.Error(), dir) || !retain {
+		t.Fatalf("lost failed copy: %v, retained %t", err, retain)
 	}
 }
 
