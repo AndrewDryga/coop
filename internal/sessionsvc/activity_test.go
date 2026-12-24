@@ -66,6 +66,8 @@ func TestSessionActivityRetainsTerminalDeltasAndExit(t *testing.T) {
 		exit   map[string]any
 	}{
 		{"repeated chunks", []string{"same\n", "same\n", "last\n"}, map[string]any{"exit_code": 7, "signal": nil}},
+		{"split inputs", []string{`{"runbook":"deploy","input_`, `values":{"code":"orchard"}}`}, map[string]any{"exit_code": 0, "signal": nil}},
+		{"truncated inputs", []string{`{"input_values":{"code":"orchard`, strings.Repeat("x", sessionActivityInputBytes)}, map[string]any{"exit_code": 1, "signal": nil}},
 		{"empty output", nil, map[string]any{"exit_code": 0, "signal": nil}},
 		{"signal", []string{"interrupted"}, map[string]any{"exit_code": nil, "signal": "SIGTERM"}},
 		{"bounded output", []string{strings.Repeat("x", sessionActivityInputBytes*2), "tail"}, map[string]any{"exit_code": 1, "signal": nil}},
@@ -103,15 +105,29 @@ func TestSessionActivityRetainsTerminalDeltasAndExit(t *testing.T) {
 			if !ok {
 				t.Fatalf("terminal output missing: %+v", payload)
 			}
-			if test.name == "bounded output" {
+			if strings.Contains(string(events[1].Payload), "orchard") {
+				t.Fatal("terminal activity retained private input")
+			}
+			switch test.name {
+			case "split inputs":
+				if output["formatted_output"] != `{"runbook":"deploy","input_values":"[REDACTED]"}` {
+					t.Fatal("missing public runbook or masked input")
+				}
+			case "truncated inputs":
+				if output["formatted_output"] != "[REDACTED]" || output["truncated"] != true {
+					t.Fatal("expected a masked, truncated terminal value")
+				}
+			case "bounded output":
 				if output["truncated"] != true {
 					t.Fatalf("output truncation not reported: %+v", output)
 				}
 				if len(events[1].Payload) > sessionActivityInputBytes*2 {
 					t.Fatalf("unbounded terminal evidence: %d", len(events[1].Payload))
 				}
-			} else if output["formatted_output"] != strings.Join(test.chunks, "") {
-				t.Fatalf("terminal output = %+v, chunks = %q", output, test.chunks)
+			default:
+				if output["formatted_output"] != strings.Join(test.chunks, "") {
+					t.Fatalf("terminal output = %+v, chunks = %q", output, test.chunks)
+				}
 			}
 			terminalExit, ok := payload["terminal_exit"].(map[string]any)
 			if !ok {

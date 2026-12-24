@@ -219,6 +219,8 @@ The traps the code does not make obvious:
   survives durable delivery.
 
 ## Changelog
+
+- 2026-12-24. Session activity also masks structured runbook inputs after joining terminal deltas, including a value cut off by the output limit.
 - 2026-12-24 — Apply the [[acp-trace-redaction]] input filter to quoted JSON. Withhold private previews even if the string ends during an escape.
 - 2026-12-23 — Tool activity masks structured `input_values` before storing a preview. The connector repeats that projection for older events and the ACP trace masks the same fields in its private copy. This does not recognize values repeated in free text. Keep the trace private.
 - 2026-11-17 — `Run` backs a poll the controller never answered off to 30 s and restores the interval on its first answer; a repeated identical poll error is reported once, then at a doubling interval up to 5 min, with a "worker poll recovered" line when it clears (connector.go `repeatReporter`, task 2026-11-17-warn-once-about-a-lasting-worker-poll-error-and).

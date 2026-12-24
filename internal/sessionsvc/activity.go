@@ -429,7 +429,9 @@ func (a *sessionActivity) observeTool(id, title, kind, status string, rawInput, 
 			output["exit_code"], output["signal"] = tool.terminalExit.Code, tool.terminalExit.Signal
 		}
 		raw, _ := json.Marshal(output)
-		tool.output = boundedActivityInput(raw)
+		// Terminal deltas can split a private field name or its value.
+		// Redact the assembled diagnostic before building a preview.
+		tool.output = boundedActivityInput(secretscan.RedactToolInputs(raw))
 	}
 	payload := map[string]any{
 		"tool_call_id": id,
