@@ -46,7 +46,13 @@ func RescueDrafts(root *os.Root, dir string) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if !(strings.HasPrefix(name, "coop-roles-") || strings.HasPrefix(name, "coop-skills-")) || !strings.Contains(name, "-draft-") {
+		kind, _, _ := strings.Cut(strings.TrimPrefix(name, "coop-"), "-")
+		if !strings.HasPrefix(name, "coop-") || !strings.Contains(name, "-draft-") {
+			continue
+		}
+		switch kind {
+		case "roles", "skills", "rules", "commands":
+		default:
 			continue
 		}
 		if !entry.IsDir() {

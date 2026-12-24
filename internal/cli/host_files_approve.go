@@ -152,6 +152,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		heading = "Personal " + kind + " for future sessions"
 	}
 	fmt.Fprintln(w, pal.Bold(heading))
+	if review.PersonalKind() == "rules" {
+		rows("  ", "These rules can change which instructions an agent follows or which commands it can run without asking.", plain)
+	}
 	for _, c := range review.Changes {
 		rows("  "+c.Operation+"  ", ui.SafeInline(c.Path), pal.Bold)
 		// row is a fact in co:op's own words; chosen is one that holds text a box chose, such as

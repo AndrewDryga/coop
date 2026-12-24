@@ -43,7 +43,7 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-Personal roles and skills live beside a provider's mounted home. The owner record, generation and
+Approved personal roles, skills, rules and commands live beside a provider's mounted home. The owner record, generation and
 account or editor scope select one approved snapshot. A writable launch copy produces a
 separate draft on exit. Presets include the approved files in a read-only directory with
 generated names winning. The `host_files` panel answers one group at a time. A personal file digest
@@ -80,7 +80,7 @@ must parse their actual writable mount shape, count the selected provider's targ
 each temporary source after Run. Making those copies read-only changes native CLI behavior;
 it is not an assertion repair. Instruction and MCP mounts have separate read-only contracts.
 
-A writable personal role or skill copy carries a host-created `-draft-` name.
+Each writable personal copy carries a host-created `-draft-` name.
 The temporary source list still authorizes the mount, but its cleanup skips that copy.
 A filtered launch waits for the workload, guard and controller to leave before saving.
 An ordinary launch waits for filesystem retirement. If the owner disappeared, the
@@ -90,6 +90,7 @@ receives no approval. It can include links or incomplete files. Only the host ca
 an immediate child of a run folder or its filtered `files` folder.
 
 ## Changelog
+- 2026-12-23 — Added adapter-declared home rules and commands to the same review and recovery as roles. Keep new folder kinds in sync with runfiles.RescueDrafts and both provider fixture checks.
 
 - 2026-12-23 — recover interrupted edits at cleanup and delay saves until the writer stops.
 

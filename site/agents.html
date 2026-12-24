@@ -273,7 +273,10 @@ closed during its first turn may have nothing saved. co:op then starts a new ses
 desktop app sends the conversation so far with your next message.</p>
 <h3 id="personal-roles-and-skills">Personal roles and skills</h3>
 <p>Use <code>coop approve</code> in the project to review changes to personal roles and skills
-that an agent loads from its home. The desktop approval panel shows the same files. A native session uses
+that an agent loads from its home. The same review covers Codex and Claude rules
+and Claude commands. Rules can change the instructions an agent follows or which
+commands it can run without asking. The desktop approval panel shows the same files.</p>
+<p>A native session uses
 the files you accepted for that project, provider and account. Editor sessions keep their own
 settings across account switches.</p>
 <p>Each box can edit a private copy. When it exits, co:op saves the changes for review. A new
@@ -292,7 +295,7 @@ project skills at the same location, that copy keeps precedence.</p>
 Declining a version keeps the file and leaves the last accepted definition in use. If the
 project also has pending changes to host files, co:op shows those first. Reopen the review
 to see the next group. Review each group separately. Approving network access never approves
-personal roles.</p>
+personal files.</p>
 <h3 id="resume-a-session">Resume a session</h3>
 <p>When an interactive agent exits, co:op prints the command that continues its session:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-text">Resume this session with co:op:

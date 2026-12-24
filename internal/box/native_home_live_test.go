@@ -89,12 +89,15 @@ echo bundled > skills/.system/install
 echo sample > skills/verify/SKILL.md
 echo check > skills/verify/check.sh
 chmod +x skills/verify/check.sh
+echo example > rules/new
+mv rules/new rules/sample.rules
 echo helper > agents/new
 mv agents/new agents/personal.toml
 exit 17`, 17)
 			run(`test "$(cat session-marker)" = saved
 test ! -e skills/.system/install
 test ! -e skills/verify
+test ! -e rules/sample.rules
 test ! -e agents/personal.toml`, 0)
 			review, err := ReviewApprovalFiles(cfg, repo)
 			if err != nil || review.PersonalKind() != "roles" || len(review.Applicable()) != 1 {
@@ -110,10 +113,18 @@ test ! -e agents/personal.toml`, 0)
 			if _, err := skills.Publish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			rules, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil || rules.PersonalKind() != "rules" || len(rules.Applicable()) != 1 {
+				t.Fatalf("unexpected rules proposal: %+v %v", rules, err)
+			}
+			if _, err := rules.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			run(`test "$(cat session-marker)" = saved
 test ! -e skills/.system/install
 test "$(cat skills/verify/SKILL.md)" = sample
 test -x skills/verify/check.sh
+test "$(cat rules/sample.rules)" = example
 test "$(cat agents/personal.toml)" = helper`, 0)
 			if r, err := ReviewApprovalFiles(cfg, repo); err != nil || r.Pending() {
 				t.Fatalf("unchanged personal inputs surfaced again: %+v, %v", r, err)
@@ -152,4 +163,52 @@ func TestFilesystemCodexOfflineModelsRuntime(t *testing.T) {
 		}
 	}
 	t.Fatalf("missing offline model list: %.750s", out.String())
+}
+
+func TestFilesystemClaudePersonalInputsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	repo, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "personal files")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	run := func(script string) {
+		t.Helper()
+		var out bytes.Buffer
+		spec := RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Agent: "claude", Homes: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", "cd /home/node/.claude\n" + script}}
+		if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); code != 0 || err != nil {
+			t.Fatalf("launch exit %d: %v\n%s", code, err, out.String())
+		}
+	}
+	run(`echo saved > session-marker
+for name in commands rules; do
+  echo "$name" > "$name/new"
+  mv "$name/new" "$name/example.md"
+done`)
+	run(`test "$(cat session-marker)" = saved
+test ! -e commands/example.md
+test ! -e rules/example.md`)
+	for _, kind := range []string{"commands", "rules"} {
+		review, err := ReviewApprovalFiles(cfg, repo)
+		if err != nil || review.PersonalKind() != kind || len(review.Applicable()) != 1 {
+			t.Fatalf("missing %s: %+v %v", kind, review, err)
+		}
+		if kind == "commands" {
+			_, err = review.Publish(t.Context())
+		} else {
+			_, err = review.Dismiss(t.Context())
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(`test "$(cat commands/example.md)" = commands
+test ! -e rules/example.md
+test "$(cat session-marker)" = saved`)
+	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
+		t.Fatalf("settled group offered again: %+v %v", review, err)
+	}
 }

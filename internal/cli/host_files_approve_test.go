@@ -538,3 +538,61 @@ func TestApprovePersonalRoles(t *testing.T) {
 		t.Fatal("removal proposed again")
 	}
 }
+
+func TestApprovePersonalInputs(t *testing.T) {
+	for _, tc := range []struct {
+		provider, kind string
+		editor         bool
+	}{
+		{"codex", "rules", true}, {"claude", "rules", false}, {"claude", "commands", true},
+	} {
+		t.Run(tc.provider+"/"+tc.kind, func(t *testing.T) {
+			a, repo := servicesProject(t, "", "")
+			home, err := box.PrepareNativeHome(t.Context(), a.cfg, tc.provider, "work", repo, tc.editor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := filepath.Join(tc.kind, "sample.md")
+			if tc.provider == "codex" {
+				name = filepath.Join(tc.kind, "sample.rules")
+			}
+			path := filepath.Join(home, name)
+			writeHostFileFixture(t, path, "previous version\n")
+			review := func() string {
+				t.Helper()
+				doc, _ := approveJSONRun(t, a)
+				group := doc.HostFiles
+				if group == nil || group.PersonalKind != tc.kind || len(group.Changes) != 1 || group.Changes[0].Path != name {
+					t.Fatalf("unexpected review: %+v", group)
+				}
+				return group.Digest
+			}
+			first := review()
+			writeHostFileFixture(t, path, "later version\n")
+			if code, _, err := answerHostFilesRun(t, a, first, "--yes"); code == 0 || err == nil {
+				t.Fatal("stale version accepted")
+			}
+			if code, _, err := answerHostFilesRun(t, a, review(), "--no"); code != 0 || err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "later version\n" {
+				t.Fatal("legacy file changed")
+			}
+			if doc, _ := approveJSONRun(t, a); doc.HostFiles != nil {
+				t.Fatal("declined version offered twice")
+			}
+			writeHostFileFixture(t, path, "my version\n")
+			var out bytes.Buffer
+			code, err := a.approveHostFiles(t.Context(), &out, repo, func(prompt string) bool { return strings.Contains(prompt, "personal "+tc.kind) })
+			if code != 0 || err != nil || tc.kind == "rules" && !strings.Contains(strings.Join(strings.Fields(out.String()), " "), "run without asking") {
+				t.Fatalf("approve %s: %d %v %s", tc.kind, code, err, out.String())
+			}
+			if doc, _ := approveJSONRun(t, a); doc.HostFiles != nil {
+				t.Fatal("approved version offered twice")
+			}
+			if _, err := os.Stat(filepath.Join(repo, name)); !os.IsNotExist(err) {
+				t.Fatal("changed checkout")
+			}
+		})
+	}
+}

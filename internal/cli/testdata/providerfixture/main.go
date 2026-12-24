@@ -858,7 +858,7 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
-		if !m.ReadOnly && personalRoleMount(root, m, providerHomes) {
+		if !m.ReadOnly && personalInputMount(root, m, providerHomes) {
 			continue
 		}
 		if leaf, ok := strings.CutPrefix(m.Target, "/home/node/.codex/"); ok && slices.Contains(names, leaf) {
@@ -1945,17 +1945,30 @@ func exitFixtureAlias(label string, err error) {
 	fatalf("%s: %v", label, err)
 }
 
-// A provider can edit a private copy of its own roles. A preset's
+// A provider can edit its own per-launch copies. A preset's
 // generated roles remain in the ordinary read-only mount checks.
-func personalRoleMount(root string, m mount, providers []string) bool {
+func personalInputMount(root string, m mount, providers []string) bool {
 	for _, name := range providers {
 		provider, ok := agents.Get(name)
-		if !ok || m.Target != "/home/node/"+provider.NativeSubagents().HomeDir {
+		if !ok {
+			continue
+		}
+		kind := ""
+		if m.Target == "/home/node/"+provider.NativeSubagents().HomeDir {
+			kind = "roles"
+		} else if inputs, ok := provider.(agents.PersonalInputs); ok {
+			for _, dir := range inputs.PersonalInputDirs() {
+				if m.Target == "/home/node/"+agents.HomeDir(name)+"/"+dir {
+					kind = dir
+				}
+			}
+		}
+		if kind == "" {
 			continue
 		}
 		base, err := generatedFixtureArtifactName(root, m.Source)
 		info, statErr := os.Lstat(m.Source)
-		return err == nil && strings.HasPrefix(base, "coop-roles-"+name+"-") && statErr == nil && info.IsDir()
+		return err == nil && strings.HasPrefix(base, "coop-"+kind+"-"+name+"-draft-") && statErr == nil && info.IsDir()
 	}
 	return false
 }

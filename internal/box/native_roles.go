@@ -91,12 +91,22 @@ func personalRoleFolder(cfg *config.Config, d historyDomain, provider, account s
 	return personalFolder{cfg, d.owner(provider, account, editor), parts, filepath.Join(cfg.ConfigDir, filepath.Join(parts...)), sub, "roles"}
 }
 
-// The two folders use independent accepted versions and draft queues.
+// Each folder has an independent accepted version and draft queue.
 func (h personalFolder) folders() []personalFolder {
 	all := []personalFolder{h}
-	if provider, ok := agents.Get(h.owner.Provider); ok && provider.SkillsCapable() {
+	provider, ok := agents.Get(h.owner.Provider)
+	if !ok {
+		return all
+	}
+	if provider.SkillsCapable() {
 		h.sub, h.kind = "skills", "skills"
 		all = append(all, h)
+	}
+	if inputs, ok := provider.(agents.PersonalInputs); ok {
+		for _, name := range inputs.PersonalInputDirs() {
+			h.sub, h.kind = name, name
+			all = append(all, h)
+		}
 	}
 	return all
 }
@@ -654,7 +664,16 @@ func selectedPersonalFolder(cfg *config.Config, spec RunSpec, name string) (pers
 	if home != filepath.Join(h.dir, "home") || !filepath.IsLocal(h.sub) || h.sub == "." {
 		return personalFolder{}, errors.New("personal folder does not match the selected home")
 	}
-	return h, h.checkTarget()
+	for _, folder := range h.folders() {
+		// Skills may be supplied by the project's fallback. The mount
+		// builder checks them once it knows which source won.
+		if folder.kind != "skills" {
+			if err := folder.checkTarget(); err != nil {
+				return personalFolder{}, err
+			}
+		}
+	}
+	return h, nil
 }
 func (h personalFolder) checkTarget() error {
 	home := filepath.Join(h.dir, "home")

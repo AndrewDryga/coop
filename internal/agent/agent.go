@@ -124,6 +124,13 @@ type NativeMCPFiler interface {
 	NativeMCPFile() string
 }
 
+// PersonalInputs declares additional folders of user-authored definitions
+// read by the client. Each is a direct child of the provider home and gets
+// its own review. Keep credentials, history and generated state separate.
+type PersonalInputs interface {
+	PersonalInputDirs() []string
+}
+
 // BundledSkills names the direct child of the skills folder that a client
 // regenerates from its own distribution. It is never a personal proposal.
 type BundledSkills interface {

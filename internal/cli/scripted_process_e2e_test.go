@@ -474,6 +474,13 @@ func recordedClientInputs(m processMount, provider string) bool {
 			}
 		}
 	}
+	if inputs, ok := adapter.(agents.PersonalInputs); ok {
+		for _, dir := range inputs.PersonalInputDirs() {
+			if m.Target == prefix+dir {
+				return strings.HasPrefix(base, "coop-"+dir+"-"+provider+"-draft-")
+			}
+		}
+	}
 	if m.Target == prefix+"skills" {
 		return adapter.SkillsCapable() && strings.HasPrefix(base, "coop-skills-"+provider+"-")
 	}

@@ -24,36 +24,38 @@ func TestRescueDrafts(t *testing.T) {
 			t.Fatalf("accepted %s", name)
 		}
 	}
-	leaf := DraftPrefix("skills", "codex") + "123"
-	src := filepath.Join("launch", leaf)
-	if err := root.Mkdir(src, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := root.Symlink("unresolved", filepath.Join(src, "link")); err != nil {
-		t.Fatal(err)
-	}
-	old := "personal-recovery-" + leaf
-	if err := root.Mkdir(old, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := RescueDrafts(root, "launch"); err != nil {
-		t.Fatal(err)
-	}
-	if err := RescueDrafts(root, "launch"); err != nil {
-		t.Fatal(err)
-	}
-	if entries, err := os.ReadDir(filepath.Join(dir, old)); err != nil || len(entries) != 0 {
-		t.Fatal("changed prior recovery")
-	}
-	matches, err := filepath.Glob(filepath.Join(dir, old+"-*"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("fresh directory: %v %v", matches, err)
-	}
-	old = filepath.Base(matches[0])
-	if st, err := root.Stat(old); err != nil || st.Mode().Perm() != 0700 {
-		t.Fatalf("recovery folder permissions: %v %v", st, err)
-	}
-	if got, err := root.Readlink(filepath.Join(old, "draft/link")); err != nil || got != "unresolved" {
-		t.Fatalf("opaque content %q: %v", got, err)
+	for _, kind := range []string{"skills", "commands", "roles", "rules"} {
+		leaf := DraftPrefix(kind, "claude") + "123"
+		src := filepath.Join("launch", leaf)
+		if err := root.Mkdir(src, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := root.Symlink("unresolved", filepath.Join(src, "link")); err != nil {
+			t.Fatal(err)
+		}
+		old := "personal-recovery-" + leaf
+		if err := root.Mkdir(old, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := RescueDrafts(root, "launch"); err != nil {
+			t.Fatal(err)
+		}
+		if err := RescueDrafts(root, "launch"); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(filepath.Join(dir, old)); err != nil || len(entries) != 0 {
+			t.Fatal("changed prior recovery")
+		}
+		matches, err := filepath.Glob(filepath.Join(dir, old+"-*"))
+		if err != nil || len(matches) != 1 {
+			t.Fatalf("fresh directory: %v %v", matches, err)
+		}
+		old = filepath.Base(matches[0])
+		if st, err := root.Stat(old); err != nil || st.Mode().Perm() != 0700 {
+			t.Fatalf("recovery folder permissions: %v %v", st, err)
+		}
+		if got, err := root.Readlink(filepath.Join(old, "draft/link")); err != nil || got != "unresolved" {
+			t.Fatalf("opaque content %q: %v", got, err)
+		}
 	}
 }

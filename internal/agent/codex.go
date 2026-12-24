@@ -705,11 +705,12 @@ func (codexAgent) Scaffold() ScaffoldSpec {
 
 func init() { register(codexAgent{}) }
 
-func (codexAgent) Name() string             { return "codex" }
-func (codexAgent) SkillsCapable() bool      { return true }
-func (codexAgent) BundledSkillsDir() string { return ".system" }
-func (codexAgent) DisplayName() string      { return "Codex" }
-func (codexAgent) Vendor() string           { return "OpenAI" }
+func (codexAgent) Name() string                { return "codex" }
+func (codexAgent) PersonalInputDirs() []string { return []string{"rules"} }
+func (codexAgent) SkillsCapable() bool         { return true }
+func (codexAgent) BundledSkillsDir() string    { return ".system" }
+func (codexAgent) DisplayName() string         { return "Codex" }
+func (codexAgent) Vendor() string              { return "OpenAI" }
 
 // LockedClients pins the exact CLI and ACP adapter builds the qualified client
 // image installs. Both drive the same vendored native codex executable.

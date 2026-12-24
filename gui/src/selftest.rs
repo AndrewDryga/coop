@@ -2635,6 +2635,28 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, _, cx| shell.close_approval(cx));
     }
 
+    // A personal file uses the same buttons, independently of network approval.
+    for (kind, path) in [("rules", "rules/review.rules"), ("commands", "commands/review.md")] {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.open_approval("ledger", cx);
+            let doc = serde_json::json!({
+                "version":2, "project":"/ledger", "pending":false,
+                "host_files":{"personal_kind":kind, "digest":digest, "changes":[{
+                    "path_display":path, "path":path, "operation":"create", "mode":"0600",
+                    "origin": if kind=="rules" { "codex account work" } else { "claude account work" },
+                    "diff":[{"kind":"add", "text":"# Review project changes"}]
+                }]}
+            });
+            shell.approve = Some(crate::approve::Session::simulated("ledger", Some(doc)));
+            cx.notify();
+        });
+        send(cx, vec![]);
+        let opened = files_shown(cx);
+        check(&format!("personal {kind} open separately for review"), (opened.0, opened.1, opened.2) == (true, 1, 1));
+        snap(cx, &format!("personal-{kind}"));
+        let _ = window.update(cx, |shell, _, cx| shell.close_approval(cx));
+    }
+
     // Services with no rules: coop's offer to add them is answered in the panel, not a terminal.
     let _ = window.update(cx, |shell, _, cx| {
         shell.demo.update(|w| demo::services_need_rules(w, "orbit-web"));

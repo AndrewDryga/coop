@@ -129,16 +129,20 @@ func TestParseRuntimeTakesOnlyTheGatesTmpfs(t *testing.T) {
 
 func TestPersonalRoleMountMatchesTheSelectedHome(t *testing.T) {
 	root := t.TempDir()
-	dir := filepath.Join(root, "xdg", "state", "coop", "runfiles", "coop-run-test", "coop-roles-codex-test")
+	dir := filepath.Join(root, "xdg", "state", "coop", "runfiles", "coop-run-test", "coop-roles-codex-draft-test")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	m := mount{Source: dir, Target: "/home/node/.codex/agents"}
-	if !personalRoleMount(root, m, []string{"codex"}) || personalRoleMount(root, m, []string{"claude"}) {
+	if !personalInputMount(root, m, []string{"codex"}) || personalInputMount(root, m, []string{"claude"}) {
 		t.Fatal("provider mismatch")
 	}
+	m.Target = "/home/node/.codex/rules"
+	if personalInputMount(root, m, []string{"codex"}) {
+		t.Fatal("accepted role copy for rules")
+	}
 	m.Target = "/home/node/.claude/agents"
-	if personalRoleMount(root, m, []string{"claude"}) {
+	if personalInputMount(root, m, []string{"claude"}) {
 		t.Fatal("accepted another provider's role folder")
 	}
 }

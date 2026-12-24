@@ -1624,7 +1624,20 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         })
     }
     let (heading, detail) = if files.personal_kind == "skills" {
-        ("Personal skills for future sessions", "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.")
+        (
+            "Personal skills for future sessions",
+            "Apply these changes to use the skills in the sessions shown below. Your project files stay as they are.",
+        )
+    } else if files.personal_kind == "rules" {
+        (
+            "Personal rules for future sessions",
+            "These rules can change which instructions an agent follows or which commands it can run without asking.",
+        )
+    } else if files.personal_kind == "commands" {
+        (
+            "Personal commands for future sessions",
+            "Apply these changes to make the commands available in the sessions shown below. Your project files stay as they are.",
+        )
     } else if files.personal_kind == "roles" {
         ("Personal roles for future sessions", "Apply these changes to use the roles in the sessions shown below. Your project files stay as they are.")
     } else {

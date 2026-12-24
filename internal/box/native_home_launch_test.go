@@ -111,6 +111,22 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 			roleDir == "" || !strings.Contains(string(args), roleDir+":"+cfg.HomeInBox+"/"+support.HomeDir+":ro") {
 			t.Fatalf("%s: expected selected home and read-only role folder", marker)
 		}
+		if inputs, ok := ag.(agents.PersonalInputs); ok {
+			for _, dir := range inputs.PersonalInputDirs() {
+				count := 0
+				for _, arg := range strings.Fields(string(args)) {
+					if source, found := strings.CutSuffix(arg, ":"+target+"/"+dir); found {
+						count++
+						if !strings.HasPrefix(filepath.Base(source), "coop-"+dir+"-"+name+"-draft-") {
+							t.Errorf("wrong %s source %s", dir, source)
+						}
+					}
+				}
+				if count != 1 {
+					t.Errorf("%s: got %d copies of %s, want one", marker, count, dir)
+				}
+			}
+		}
 		var snapshots string
 		for _, arg := range strings.Fields(string(args)) {
 			if dir, found := strings.CutSuffix(arg, ":"+target+"/shell_snapshots"); found {

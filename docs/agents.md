@@ -62,7 +62,11 @@ desktop app sends the conversation so far with your next message.
 ### Personal roles and skills
 
 Use `coop approve` in the project to review changes to personal roles and skills
-that an agent loads from its home. The desktop approval panel shows the same files. A native session uses
+that an agent loads from its home. The same review covers Codex and Claude rules
+and Claude commands. Rules can change the instructions an agent follows or which
+commands it can run without asking. The desktop approval panel shows the same files.
+
+A native session uses
 the files you accepted for that project, provider and account. Editor sessions keep their own
 settings across account switches.
 
@@ -85,7 +89,7 @@ On upgrade, co:op leaves existing personal files in place and shows them for rev
 Declining a version keeps the file and leaves the last accepted definition in use. If the
 project also has pending changes to host files, co:op shows those first. Reopen the review
 to see the next group. Review each group separately. Approving network access never approves
-personal roles.
+personal files.
 
 ### Resume a session
 
