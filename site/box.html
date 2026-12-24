@@ -303,7 +303,11 @@ stay private. <strong>Your editor can load tracked edits before you review them.
 versions at the same path. It leaves siblings alone. New forks inherit the choice at
 creation. To remove it, run <code>coop approve --unshare-file .vscode/tasks.json</code> in the
 checkout where you want to stop sharing. Restart running boxes and services to pick
-up the change. Git, Claude, Codex, secret and <code>.coopignore</code> protections still apply.</p>
+up the change. When a new box joins a Docker session, co:op checks whether
+its services still have the right file access. If that changed, co:op follows
+the normal service startup path. It may wait for other boxes to finish. Ordinary
+source edits keep the services running. Git, Claude, Codex, secret and <code>.coopignore</code>
+protections still apply.</p>
 <p>The box uses the index and ignore rules from launch, including nested <code>.gitignore</code>
 files and exceptions. <a href="secrets.html#how-hiding-works">Kernel protection</a> also refuses
 new matching paths, even when absent at startup. It can report a permission error

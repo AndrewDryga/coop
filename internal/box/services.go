@@ -164,7 +164,10 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if len(labels) > 0 {
 		if mark, _ := ctx.Value(markServiceDefinitionKey{}).(bool); mark {
 			labels = maps.Clone(labels)
-			labels[serviceDefinitionLabel] = checkout.definition(data, services)
+			labels[serviceDefinitionLabel], err = checkout.dockerDefinition(shadowPlansFrom(ctx), workspace, file, data, services)
+			if err != nil {
+				return started, err
+			}
 		}
 		override, cleanup, err := writeServiceLabelOverride(services, labels, workspace, exposedRoots...)
 		if err != nil {
@@ -403,12 +406,12 @@ func snapshotComposeArgsForStartDataMode(plans *shadowPlans, workspace, file, ow
 		return nil, nil, nil, fmt.Errorf("project secret shadowing into sibling services: %w", err)
 	}
 	if len(hidden) > 0 {
-		if approval, ok := ApprovedServiceSecrets(workspace, abs, data); ok {
+		if paths := plans.approval(workspace, abs, data).Paths; len(paths) > 0 {
 			// Only the files the human actually saw and approved come out from behind a decoy.
-			decoys, hidden = keepDecoysOutside(decoys, approval.Paths)
+			decoys, hidden = keepDecoysOutside(decoys, paths)
 		}
 	}
-	shadow, needed, err := writeServiceShadowOverride(workspace, decoys, dir)
+	shadow, needed, err := writeServiceShadowOverride(plans, workspace, decoys, dir)
 	if err != nil {
 		cleanup()
 		return nil, nil, nil, fmt.Errorf("project secret shadowing into sibling services: %w", err)

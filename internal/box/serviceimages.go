@@ -165,8 +165,8 @@ func activeElevatedServiceNames(plans *shadowPlans, workspace, file string, data
 // pinServiceStart adds a private Compose override for approved host-data consumers only.
 // Missing image IDs fail before any Compose command can create a container.
 func pinServiceStart(ctx context.Context, rt runtime.Runtime, workspace, file string, data []byte, args []string, exposedRoots ...string) ([]string, func(), error) {
-	approval, ok := ApprovedServiceSecrets(workspace, file, data)
-	if !ok {
+	approval := shadowPlansFrom(ctx).approval(workspace, file, data)
+	if len(approval.Images) == 0 {
 		return args, func() {}, nil
 	}
 	names, err := activeElevatedServiceNames(shadowPlansFrom(ctx), workspace, file, data, approval)

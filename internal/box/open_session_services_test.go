@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,9 +16,20 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
+
+func testDockerDefinition(t *testing.T, repo, file string, data []byte, names []string) string {
+	t.Helper()
+	def, err := testServiceCheckout(t, repo).dockerDefinition(nil, repo, file, data, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return def
+}
 
 func testServiceCheckout(t *testing.T, repo string) serviceCheckout {
 	t.Helper()
@@ -299,7 +311,7 @@ func TestAColdBoxThatWouldJoinIsNotPutOnHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	definition := testServiceCheckout(t, repo).definition(data, []string{"db", "migrate"})
+	definition := testDockerDefinition(t, repo, compose, data, []string{"db", "migrate"})
 	if err := os.WriteFile(d.definition, []byte(definition), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -360,4 +372,146 @@ func TestOnlyASessionsStartLabelsItsDefinition(t *testing.T) {
 
 func projectHostPort(repo, owner string) int {
 	return project.HostPortFor(servicePortScope(repo, owner), "db:5432")
+}
+
+// A session keeps its running stack while the host saves source. The same Compose
+// bytes can require different mounts after a private file appears or a grant changes.
+func TestServiceJoinFollowsPrivateFiles(t *testing.T) {
+	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	repo, _ := gitrepo.NewCommitted(t)
+	compose := filepath.Join(repo, "compose.yml")
+	writeRepoFile(t, compose, "services:\n  db:\n    image: app:1\n    depends_on: [migrate]\n    volumes: [./src:/work:ro]\n  migrate:\n    image: app:1\n")
+	writeRepoFile(t, filepath.Join(repo, ".gitignore"), "src/.zed/user.json\n")
+	source := filepath.Join(repo, "src", "main")
+	writeRepoFile(t, source, "one")
+	const owner = "supervisor-one"
+	projectName := ComposeProjectFor(repo, owner)
+	session := RunSpec{Repo: repo, ActivitySource: owner, SupervisorID: owner}
+	d := newOpenSessionDaemon(t)
+	digests, err := composeServiceDigests(compose, repo, false, []string{"db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := serviceGrants(servicePolicy(t, "db"))
+	approval := &networkstate.Approval{Services: digests}
+	db := openSessionContainer{id: strings.Repeat("a", 64), status: "running", health: "healthy", hostPort: projectHostPort(repo, owner)}
+	migrate := openSessionContainer{id: strings.Repeat("b", 64), status: "exited"}
+	filtered := &filteredDaemonFixture{composeServices: map[string]string{"db": db.id, "migrate": migrate.id},
+		extraNetworks: []runtime.DockerNetwork{{Name: projectName + "_filtered", Internal: true, IsolatedGateway: true,
+			Subnets: []netip.Prefix{netip.MustParsePrefix("172.31.0.0/16")}, Gateways: []netip.Addr{netip.MustParseAddr("172.31.0.1")}}}}
+	start := func() {
+		t.Helper()
+		data, err := os.ReadFile(compose)
+		if err != nil {
+			t.Fatal(err)
+		}
+		def := testDockerDefinition(t, repo, compose, data, []string{"db", "migrate"})
+		filtered.serviceDefinition = def
+		if err := os.WriteFile(d.definition, []byte(def), 0600); err != nil {
+			t.Fatal(err)
+		}
+		d.write(t, d.inspectDB, "db", compose, projectName, db, def)
+		d.write(t, d.inspectMigrate, "migrate", compose, projectName, migrate, def)
+	}
+	check := func(step string, want bool) {
+		t.Helper()
+		_, open := stackRunning(t.Context(), d.rt, repo, compose, owner, false)
+		joined := sessionServicesRunning(t.Context(), filtered, d.rt, session, compose, approval, grants) != nil
+		if open != want || joined != want {
+			t.Errorf("%s: open/filtered joined %t/%t, want %t", step, open, joined, want)
+		}
+	}
+	const name = "src/.zed/user.json"
+	share := func(allow bool) {
+		t.Helper()
+		if err := ReviewIgnoredFileShare(t.Context(), repo, name, allow, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	writeRepoFile(t, source, "two")
+	check("ordinary save", true)
+	writeRepoFile(t, filepath.Join(repo, name), "personal")
+	check("new private file", false)
+	start()
+	check("covered", true)
+	share(true)
+	check("grant", false)
+	start()
+	check("shared", true)
+	_, _, _, joining, err := resolveServiceBindings(t.Context(), filtered, d.rt, session, compose, approval, grants, nil, nil)
+	if err != nil || joining == nil || joining.joinedIDs == nil {
+		t.Fatalf("initial join failed: %v", err)
+	}
+	share(false)
+	check("revocation", false)
+	if err := joining.check(t.Context(), filtered, "", ""); err == nil || !strings.Contains(err.Error(), "file access changed") {
+		t.Fatalf("revoked while joining: %v", err)
+	}
+	start()
+	writeRepoFile(t, filepath.Join(repo, ".gitignore"), "src/.zed/user.json\nsrc/.absent\n")
+	check("new rule for a missing name", false)
+	writeRepoFile(t, filepath.Join(repo, "src/.coopignore"), "missing\n")
+	start()
+	check("same policy", true)
+	writeRepoFile(t, filepath.Join(repo, "src/.coopignore"), "other\n")
+	check("changed policy bytes", false)
+}
+
+func TestSessionJoinsPinApprovedServiceImages(t *testing.T) {
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	repo, compose := writeCompose(t, "services:\n  app:\n    image: app:1\n    volumes: [../tls.key:/key:ro]\n  db:\n    image: db:1\n")
+	writeRepoFile(t, filepath.Join(repo, "tls.key"), "fixture")
+	data, err := os.ReadFile(compose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, rel, anchor, key, err := serviceApprovalScope(repo, compose, data, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := serviceApprovalRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	approve := func(image string) {
+		t.Helper()
+		err := writeServiceApproval(root, key, ServiceApproval{Version: serviceApprovalVersion, Anchor: anchor, Digest: composeDigest(data), File: rel, Workspace: canonical, Paths: []string{"tls.key"}, Images: map[string]string{"app": image}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkout := testServiceCheckout(t, repo)
+	names := []string{"app"}
+	approve("sha256:" + strings.Repeat("a", 64))
+	plans := &shadowPlans{}
+	before, err := checkout.dockerDefinition(plans, repo, compose, data, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Apple checks again at admission while Docker keeps mounts and pins
+	// together for the lifetime of one launch plan.
+	review := &ServiceStartReview{workspace: repo, file: compose, data: data, images: plans.approval(repo, compose, data).Images}
+	ctx := context.WithValue(t.Context(), shadowPlansKey{}, plans)
+	apple := runtime.Runtime{Name: "container"}
+	if err := review.verify(ctx, apple, repo, compose, data); err != nil {
+		t.Fatal(err)
+	}
+	approve("sha256:" + strings.Repeat("b", 64))
+	if err := review.verify(ctx, apple, repo, compose, data); err == nil || !strings.Contains(err.Error(), "image approval changed") {
+		t.Fatalf("Apple reused a stale approval: %v", err)
+	}
+	if current, err := checkout.dockerDefinition(plans, repo, compose, data, names); err != nil || current != before {
+		t.Fatalf("one launch used two approvals: %v", err)
+	}
+	if testDockerDefinition(t, repo, compose, data, names) == before {
+		t.Error("new launch accepted old image")
+	}
+	if db := []string{"db"}; testDockerDefinition(t, repo, compose, data, db) != checkout.definition(data, db) {
+		t.Error("unrelated service required a restart")
+	}
 }

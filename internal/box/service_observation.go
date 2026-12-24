@@ -2,6 +2,8 @@ package box
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"go.yaml.in/yaml/v3"
 )
 
 const composeServiceLabel = "com.docker.compose.service"
@@ -155,12 +158,80 @@ func (c serviceCheckout) definition(data []byte, services []string) string {
 	return serviceDefinition(data, append(names, fmt.Sprintf("checkout:%x:%x:%x:%t", c.dev, c.ino, c.generation, c.hasGeneration)))
 }
 
+// Docker sessions reuse an existing set of mounts. A new ignored file, a
+// grant or a revocation can change those mounts without changing Compose.
+// Keep file contents and ordinary saves out of the label.
+func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string, data []byte, services []string) (string, error) {
+	if plans == nil {
+		plans = &shadowPlans{}
+	}
+	base := c.definition(data, services)
+	var doc composeDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return "", err
+	}
+	approval := plans.approval(repo, file, data)
+	bound := slices.ContainsFunc(services, func(name string) bool {
+		for _, entry := range doc.Services[name].Volumes {
+			source, _ := bindSourceTarget(entry)
+			if serviceVolumeIsBind(entry, source) {
+				return true
+			}
+		}
+		return false
+	})
+	if !bound && len(approval.Volumes) == 0 {
+		return base, nil
+	}
+	var pinned []string
+	if len(approval.Images) > 0 {
+		var err error
+		pinned, err = activeElevatedServiceNames(plans, repo, file, data, approval)
+		if err != nil {
+			return "", err
+		}
+	}
+	plan := plans.lookup(repo, file, data)
+	if plan.err != nil {
+		return "", plan.err
+	}
+	covers := plan.decoys
+	if len(approval.Paths) > 0 {
+		covers, _ = keepDecoysOutside(covers, approval.Paths)
+	}
+	h := sha256.New()
+	fmt.Fprint(h, base)
+	if bound {
+		h.Write(plan.rules[:])
+	}
+	for _, name := range slices.Sorted(slices.Values(services)) {
+		if slices.Contains(pinned, name) {
+			if approval.Images[name] == "" {
+				return "", fmt.Errorf("service %q has no approved image ID — run 'coop up' again", name)
+			}
+			fmt.Fprintf(h, "\nimage %q %q", name, approval.Images[name])
+		}
+		for _, d := range covers[name] {
+			policy := ""
+			if d.bindSource != "" {
+				src, err := plans.policySnapshot(repo, d.source)
+				if err != nil {
+					return "", err
+				}
+				policy = filepath.Base(src)
+			}
+			fmt.Fprintf(h, "\n%q %q %q %t %t %t %q", name, d.source, d.target, d.dir, d.private, d.writable, policy)
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // joinOpenSessionServices is joinSessionServices for an open session. It has no approval to compare
 // with, so it matches what the session itself started: the file's bytes and service list, on the label
 // that start wrote. Every service must still be up, with the ports it was given, or be a declared one-shot
 // that finished (declaredOneShots), or `up` has work to do and the full launch path does it, with its wait.
-// Reading the file opens no bind source, so the shared side of what a start takes is enough
-// (lockServiceJoin). It reports whether this box joined.
+// Recompute the covers under the shared side of the launch lock. A mismatch
+// follows the regular start path, which takes the exclusive lock.
 func joinOpenSessionServices(ctx context.Context, rt runtime.Runtime, spec RunSpec, projectRepo, file, owner string, sections *launchSections, exposedRoots ...string) (startedServices, bool) {
 	if spec.SupervisorID == "" || owner == "" || spec.IsolatedParent != "" || spec.Review {
 		return startedServices{}, false
@@ -200,7 +271,8 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 	if err != nil || refuseRunningServiceWriters(ctx, bound, repo) != nil {
 		return startedServices{}, false
 	}
-	args, cleanup, _, err := snapshotComposeArgsForStartData(repo, file, owner, data, true, exposedRoots...)
+	plans := &shadowPlans{}
+	args, cleanup, _, err := snapshotComposeArgsForStartDataMode(plans, repo, file, owner, data, true, true, false, exposedRoots...)
 	if err != nil {
 		return startedServices{}, false
 	}
@@ -231,7 +303,14 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 		composeOneoffLabel:     "False",
 	}
 	if owner != "" {
-		labels[serviceDefinitionLabel] = checkout.definition(data, services)
+		if bound.AppleReady() {
+			labels[serviceDefinitionLabel] = checkout.definition(data, services)
+		} else {
+			labels[serviceDefinitionLabel], err = checkout.dockerDefinition(plans, repo, file, data, services)
+			if err != nil {
+				return startedServices{}, false
+			}
+		}
 	}
 	var protections map[string]string
 	if bound.AppleReady() {

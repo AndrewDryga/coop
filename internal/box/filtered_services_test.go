@@ -431,6 +431,9 @@ func TestFilteredFinalServiceStartRechecksBindsAndNewSecrets(t *testing.T) {
 			recorder := filepath.Join(t.TempDir(), "runtime.log")
 			prepared := &preparedFilteredServices{checkout: testServiceCheckout(t, repo), runtime: recorderRuntime(t, recorder), repo: repo, file: compose, data: data,
 				selected: []string{"db"}}
+			prepared.owner = "supervisor-one"
+			prepared.addresses = map[string]netip.Addr{"db": netip.MustParseAddr("172.31.0.2")}
+			prepared.definition = testDockerDefinition(t, repo, compose, data, prepared.selected)
 			if changed == "escaped bind" {
 				if err := os.Remove(shared); err != nil {
 					t.Fatal(err)
@@ -453,7 +456,7 @@ func TestFilteredFinalServiceStartRechecksBindsAndNewSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			calls, err := os.ReadFile(recorder)
-			if err != nil || !strings.Contains(string(calls), "coop-compose-override-shadow.yml") {
+			if err != nil || !strings.Contains(string(calls), "coop-compose-override-shadow.yml") || !strings.Contains(string(calls), "coop-compose-override-labels.yml") {
 				t.Fatalf("new secret was not shadowed at final launch: %v\n%s", err, calls)
 			}
 		})
@@ -609,7 +612,7 @@ func TestSessionBoxJoinsTheServicesItsSessionRuns(t *testing.T) {
 	}
 	const owner = "supervisor-one"
 	session := RunSpec{Repo: repo, ActivitySource: owner, SupervisorID: owner}
-	running := testServiceCheckout(t, repo).definition(body, []string{"cache", "db"})
+	running := testDockerDefinition(t, repo, compose, body, []string{"cache", "db"})
 	fixture := func() *filteredDaemonFixture {
 		return &filteredDaemonFixture{serviceDefinition: running,
 			composeServices: map[string]string{"db": strings.Repeat("a", 64), "cache": strings.Repeat("b", 64)},

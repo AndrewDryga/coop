@@ -733,7 +733,14 @@ func (r *ServiceStartReview) verify(ctx context.Context, rt runtime.Runtime, wor
 	if !sameServiceVolumes(volumes, r.Volumes) {
 		return errors.New("compose volumes changed after review")
 	}
-	approval, ok := ApprovedServiceSecrets(workspace, file, data)
+	// Apple repeats this check at volume admission after planning the VM.
+	// That second check must see a changed or revoked approval.
+	var plans *shadowPlans
+	if rt.IsDocker() {
+		plans = shadowPlansFrom(ctx)
+	}
+	approval := plans.approval(workspace, file, data)
+	ok := len(approval.Images) > 0
 	if ok && r.images != nil && !approvedServiceImagesMatch(approval.Images, r.images) {
 		return errors.New("service image approval changed after review — run 'coop up' again")
 	}

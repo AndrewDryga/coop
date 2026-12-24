@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -41,10 +42,7 @@ const serviceCoverLimit = 8192
 // letter case, a hidden file or .coopignore inside a folder bind also gets a cover for every other
 // spelling of its name, as a box's does (ComputeMounts); uncovered lists those it could not cover.
 func serviceShadowPlan(repo, composeFile string, data []byte) (decoys map[string][]serviceDecoy, hiddenPaths, uncovered []string, err error) {
-	if shadowPlanWalked != nil {
-		shadowPlanWalked()
-	}
-	return walkServiceShadowPlan(repo, composeFile, data)
+	return (*shadowPlans)(nil).plan(repo, composeFile, data)
 }
 
 // shadowPlans is the service shadow plans one start or one review computed, so its image, approval,
@@ -52,11 +50,14 @@ func serviceShadowPlan(repo, composeFile string, data []byte) (decoys map[string
 // again. It lives exactly as long as that start or review: the plan must follow the bytes and the
 // files on disk at that moment, so it is never kept across operations. A nil one computes afresh.
 type shadowPlans struct {
-	mu    sync.Mutex
-	plans map[string]shadowPlan
+	mu        sync.Mutex
+	plans     map[string]shadowPlan
+	approvals map[string]ServiceApproval
+	policies  map[string]string
 }
 
 type shadowPlan struct {
+	rules             [sha256.Size]byte
 	decoys            map[string][]serviceDecoy
 	hidden, uncovered []string
 	err               error
@@ -78,28 +79,7 @@ func shadowPlansFrom(ctx context.Context) *shadowPlans {
 // plan is serviceShadowPlan for this start or review: the first call for a repository, file and
 // content walks, later ones get a copy of its answer.
 func (p *shadowPlans) plan(repo, composeFile string, data []byte) (map[string][]serviceDecoy, []string, []string, error) {
-	if p == nil {
-		return serviceShadowPlan(repo, composeFile, data)
-	}
-	// Keyed by the resolved paths: a review names the repository as the person typed it and its
-	// approval by its canonical spelling, and both plan the same folders.
-	realRepo, repoErr := resolveExisting(repo)
-	realFile, fileErr := resolveExisting(composeFile)
-	if repoErr != nil || fileErr != nil {
-		return serviceShadowPlan(repo, composeFile, data)
-	}
-	sum := sha256.Sum256(data)
-	key := realRepo + "\x00" + realFile + "\x00" + hex.EncodeToString(sum[:])
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	found, ok := p.plans[key]
-	if !ok {
-		found.decoys, found.hidden, found.uncovered, found.err = serviceShadowPlan(repo, composeFile, data)
-		if p.plans == nil {
-			p.plans = map[string]shadowPlan{}
-		}
-		p.plans[key] = found
-	}
+	found := p.lookup(repo, composeFile, data)
 	if found.err != nil {
 		return nil, nil, nil, found.err
 	}
@@ -110,10 +90,67 @@ func (p *shadowPlans) plan(repo, composeFile string, data []byte) (map[string][]
 	return decoys, slices.Clone(found.hidden), slices.Clone(found.uncovered), nil
 }
 
+func shadowKey(repo, file string, data []byte) string {
+	if real, err := resolveExisting(repo); err == nil {
+		repo = real
+	}
+	if real, err := resolveExisting(file); err == nil {
+		file = real
+	}
+	sum := sha256.Sum256(data)
+	return repo + "\x00" + file + "\x00" + hex.EncodeToString(sum[:])
+}
+
+// The cached slices stay immutable. Call plan for a copy before sorting or filtering.
+func (p *shadowPlans) lookup(repo, file string, data []byte) shadowPlan {
+	var key string
+	if p != nil {
+		key = shadowKey(repo, file, data)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if found, ok := p.plans[key]; ok {
+			return found
+		}
+	}
+	if shadowPlanWalked != nil {
+		shadowPlanWalked()
+	}
+	var found shadowPlan
+	found.decoys, found.hidden, found.uncovered, found.err = found.walk(repo, file, data)
+	if p != nil {
+		if p.plans == nil {
+			p.plans = map[string]shadowPlan{}
+		}
+		p.plans[key] = found
+	}
+	return found
+}
+
+// Read approval once for both the definition label and the actual mounts.
+// A review may have recorded a new approval since it first walked the tree.
+func (p *shadowPlans) approval(repo, file string, data []byte) ServiceApproval {
+	if p == nil {
+		approval, _ := ApprovedServiceSecrets(repo, file, data)
+		return approval
+	}
+	key := shadowKey(repo, file, data)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if approval, ok := p.approvals[key]; ok {
+		return approval
+	}
+	approval, _ := ApprovedServiceSecrets(repo, file, data)
+	if p.approvals == nil {
+		p.approvals = map[string]ServiceApproval{}
+	}
+	p.approvals[key] = approval
+	return approval
+}
+
 // shadowPlanWalked counts computed plans; tests set it.
 var shadowPlanWalked func()
 
-func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[string][]serviceDecoy, hiddenPaths, uncovered []string, err error) {
+func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[string][]serviceDecoy, hiddenPaths, uncovered []string, err error) {
 	var doc composeDoc
 	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
 		return nil, nil, nil, err
@@ -133,6 +170,11 @@ func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[st
 			if err != nil {
 				return false, false, err
 			}
+			h := sha256.New()
+			if err := binary.Write(h, binary.LittleEndian, ignored.steps); err != nil {
+				return false, false, err
+			}
+			copy(plan.rules[:], h.Sum(nil))
 			loaded = true
 		}
 		secret, err = shadowed(rel)
@@ -189,6 +231,12 @@ func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[st
 				continue // a source that does not exist yet has nothing to hide
 			}
 			_, writable := serviceVolumeTargetAccess(entry)
+			// Even an empty bind can receive a new name under the launch rules.
+			if rel == "." && !loaded {
+				if _, _, err := classify(".", true); err != nil {
+					return nil, nil, nil, err
+				}
+			}
 			if rel != "." {
 				secret, private, err := classify(filepath.ToSlash(rel), info.IsDir())
 				if err != nil {
@@ -331,6 +379,35 @@ func serviceDecoyPaths() (file, dir string, err error) {
 	return file, dir, nil
 }
 
+// The snapshot filename contains the hash of the bounded, no-follow read.
+// Every spelling and the launch label refer to that same immutable copy.
+func (p *shadowPlans) policySnapshot(repo, name string) (string, error) {
+	key := filepath.Join(repo, filepath.FromSlash(name))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if src := p.policies[key]; src != "" {
+		return src, nil
+	}
+	sources, err := openRepositorySources(repo)
+	if err != nil {
+		return "", err
+	}
+	defer sources.Close()
+	policy, err := sources.readRegularFileNoFollow(filepath.FromSlash(name), coopIgnoreSnapshotLimit)
+	if err != nil {
+		return "", fmt.Errorf("snapshot service policy %s: %w", name, err)
+	}
+	src, err := durableServicePolicySnapshot(policy)
+	if err != nil {
+		return "", err
+	}
+	if p.policies == nil {
+		p.policies = map[string]string{}
+	}
+	p.policies[key] = src
+	return src, nil
+}
+
 // writeServiceShadowOverride writes the override that mounts an empty decoy over every planned
 // target. The override itself is per-start (dir is the private snapshot dir, gone when the command
 // returns), but its decoy SOURCES are not: `compose up -d` leaves the sidecars running long after
@@ -338,7 +415,7 @@ func serviceDecoyPaths() (file, dir string, err error) {
 // on a restart the runtime resolves it to whatever it invents. So the decoys live in coop's own
 // state directory, created once and shared: they are empty and read-only, so sharing them costs
 // nothing. (The primary box's decoy stays a temp file: that container dies inside the same Run.)
-func writeServiceShadowOverride(repo string, decoys map[string][]serviceDecoy, dir string) (string, bool, error) {
+func writeServiceShadowOverride(plans *shadowPlans, repo string, decoys map[string][]serviceDecoy, dir string) (string, bool, error) {
 	if len(decoys) == 0 {
 		return "", false, nil
 	}
@@ -351,14 +428,9 @@ func writeServiceShadowOverride(repo string, decoys map[string][]serviceDecoy, d
 	if err != nil {
 		return "", false, err
 	}
-	var sources *repositorySources
-	defer func() {
-		if sources != nil {
-			_ = sources.Close()
-		}
-	}()
-	// A .coopignore's covers share its snapshot: one read and one stored copy per file.
-	policies := map[string]string{}
+	if plans == nil {
+		plans = &shadowPlans{}
+	}
 	var b strings.Builder
 	b.WriteString("services:\n")
 	for _, name := range names {
@@ -371,22 +443,9 @@ func writeServiceShadowOverride(repo string, decoys map[string][]serviceDecoy, d
 		for _, d := range list {
 			source := decoyFile
 			if d.bindSource != "" {
-				if source = policies[d.source]; source == "" {
-					if sources == nil {
-						sources, err = openRepositorySources(repo)
-						if err != nil {
-							return "", false, err
-						}
-					}
-					policy, readErr := sources.readRegularFileNoFollow(filepath.FromSlash(d.source), coopIgnoreSnapshotLimit)
-					if readErr != nil {
-						return "", false, fmt.Errorf("snapshot service policy %s: %w", d.source, readErr)
-					}
-					source, err = durableServicePolicySnapshot(policy)
-					if err != nil {
-						return "", false, err
-					}
-					policies[d.source] = source
+				source, err = plans.policySnapshot(repo, d.source)
+				if err != nil {
+					return "", false, err
 				}
 			} else if d.dir {
 				source = decoyDir

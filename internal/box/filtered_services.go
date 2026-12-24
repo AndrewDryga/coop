@@ -367,6 +367,7 @@ const (
 )
 
 type preparedFilteredServices struct {
+	definition string
 	checkout   serviceCheckout
 	runtime    runtime.Runtime
 	repo       string
@@ -392,6 +393,15 @@ func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDoc
 	}
 	if err := s.checkout.check(s.repo); err != nil {
 		return err
+	}
+	if s.joinedIDs != nil && s.definition != "" {
+		current, err := s.checkout.dockerDefinition(nil, s.repo, s.file, s.data, slices.Collect(maps.Keys(s.addresses)))
+		if err != nil {
+			return err
+		}
+		if current != s.definition {
+			return errors.New("service file access changed while joining the session. Start the box again")
+		}
 	}
 	members, err := docker.NetworkMembers(ctx, network)
 	if err != nil {
@@ -442,6 +452,23 @@ func (s *preparedFilteredServices) startOnce(ctx context.Context) (result error)
 	defer cleanup()
 	if s.override != "" {
 		args = append(args, "-f", s.override)
+	}
+	// A fresh start rebuilds its mounts after gateway preparation. Label
+	// that final plan, including a private file that appeared meanwhile.
+	if s.definition != "" {
+		names := slices.Sorted(maps.Keys(s.addresses))
+		current, err := s.checkout.dockerDefinition(shadowPlansFrom(ctx), s.repo, s.file, s.data, names)
+		if err != nil {
+			return err
+		}
+		if current != s.definition {
+			path, cleanupLabels, err := writeServiceLabelOverride(names, map[string]string{serviceDefinitionLabel: current}, s.repo, s.roots...)
+			if err != nil {
+				return err
+			}
+			defer cleanupLabels()
+			args = append(args, "-f", path)
+		}
 	}
 	var stderr bytes.Buffer
 	filesystem, err := prepareServiceFilesystemStart(ctx, s.runtime, s.repo, s.file, s.data, args, s.selected, s.allowCases, false)
@@ -521,7 +548,10 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		if err != nil {
 			return "", nil, nil, nil, err
 		}
-		return joined.network, bindings, clients, &preparedFilteredServices{joinedIDs: joined.ids, repo: spec.Repo, checkout: joined.checkout, addresses: joined.addresses}, nil
+		return joined.network, bindings, clients, &preparedFilteredServices{
+			joinedIDs: joined.ids, repo: spec.Repo, checkout: joined.checkout, addresses: joined.addresses,
+			file: composeFile, data: joined.data, definition: joined.definition,
+		}, nil
 	}
 	ctx, unlockLaunch, err := beginServiceStart(ctx, rt, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), spec, sections)
 	if err != nil {
@@ -633,8 +663,13 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		return "", nil, nil, nil, err
 	}
 	labels := runServiceLabels(spec, owner)
+	var definition string
 	if labels != nil {
-		labels[serviceDefinitionLabel] = checkout.definition(data, closure)
+		definition, err = checkout.dockerDefinition(shadowPlansFrom(ctx), spec.Repo, composeFile, data, closure)
+		if err != nil {
+			return "", nil, nil, nil, err
+		}
+		labels[serviceDefinitionLabel] = definition
 	}
 	var composeErr bytes.Buffer
 	// The addresses come from the network alone, so an internal, isolated network that already
@@ -692,7 +727,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 		return "", nil, nil, nil, err
 	}
 	keepSnapshot = true
-	prepared := &preparedFilteredServices{checkout: checkout, runtime: rt, repo: spec.Repo, file: composeFile, data: data, owner: owner,
+	prepared := &preparedFilteredServices{definition: definition, checkout: checkout, runtime: rt, repo: spec.Repo, file: composeFile, data: data, owner: owner,
 		mountScope: spec.gateMounts(),
 		allowCases: spec.allowCaseExposed,
 		readOnly:   spec.RepoReadOnly, override: finalPath, roots: slices.Clone(exposedRoots), selected: selected, names: selected, sections: sections, addresses: addresses,
@@ -774,18 +809,20 @@ func filteredServiceGrants(grants []egress.Grant, closure []string, addresses ma
 }
 
 type joinedServices struct {
-	ids       map[string]string
-	checkout  serviceCheckout
-	network   string
-	closure   []string
-	addresses map[string]netip.Addr
+	definition string
+	data       []byte
+	ids        map[string]string
+	checkout   serviceCheckout
+	network    string
+	closure    []string
+	addresses  map[string]netip.Addr
 }
 
 // joinSessionServices lets a box of an editor session use the services an earlier box of that session
 // started, if they still run what this box would start. Starting them again would recreate them under
 // those boxes, and where starts still wait for boxes (serviceStartsNeedBarrier) it would wait for them
-// too. Joining opens no bind source, so the shared side of what a start takes (lockServiceJoin) is
-// enough to keep a start out while this looks. Anything else returns nil, and the full launch path
+// too. The shared side of the launch lock keeps a start out while this checks the current
+// file covers and running containers. Anything else returns nil, and the full launch path
 // decides and reports.
 func joinSessionServices(ctx context.Context, docker filteredDocker, rt runtime.Runtime, spec RunSpec, projectRepo, composeFile string, approval *networkstate.Approval, grants []egress.Grant, sections *launchSections) *joinedServices {
 	if !sessionMayJoinServices(spec) {
@@ -827,7 +864,12 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		return nil
 	}
 	composeProject := ComposeProjectFor(spec.Repo, owner)
-	definition := checkout.definition(data, closure)
+	// A failed join releases the shared lock. Do not cache this walk for
+	// the subsequent exclusive start.
+	definition, err := checkout.dockerDefinition(nil, spec.Repo, composeFile, data, closure)
+	if err != nil {
+		return nil
+	}
 	ids := make(map[string]string, len(closure))
 	for _, name := range closure {
 		id, err := docker.LabeledComposeServiceID(ctx, composeProject, name, serviceDefinitionLabel, definition)
@@ -847,7 +889,7 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		}
 		// The launch's own check proves each service sits at the address worked out here.
 		if _, addresses, err := filteredServiceAddresses(candidate, closure); err == nil && candidate.IsolatedGateway {
-			return &joinedServices{ids: ids, checkout: checkout, network: name, closure: closure, addresses: addresses}
+			return &joinedServices{definition: definition, data: data, ids: ids, checkout: checkout, network: name, closure: closure, addresses: addresses}
 		}
 	}
 	return nil

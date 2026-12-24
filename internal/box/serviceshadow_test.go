@@ -191,7 +191,7 @@ func serviceShadowOverride(repo, composeFile string, data []byte, dir string) (s
 	if err != nil {
 		return "", false, err
 	}
-	return writeServiceShadowOverride(repo, decoys, dir)
+	return writeServiceShadowOverride(nil, repo, decoys, dir)
 }
 
 // On a disk that ignores letter case a service opens a hidden file under any spelling of its name,
@@ -246,7 +246,7 @@ func TestServiceShadowCoversEverySpellingWhereTheDiskIgnoresCase(t *testing.T) {
 	if !slices.Equal(hidden, []string{".env", "config/credentials.json"}) {
 		t.Errorf("hidden = %v: covers of other spellings are no extra hidden paths", hidden)
 	}
-	path, _, err := writeServiceShadowOverride(repo, decoys, t.TempDir())
+	path, _, err := writeServiceShadowOverride(nil, repo, decoys, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

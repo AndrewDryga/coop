@@ -174,7 +174,11 @@ This lets new boxes and project services read and change that file, including fu
 versions at the same path. It leaves siblings alone. New forks inherit the choice at
 creation. To remove it, run `coop approve --unshare-file .vscode/tasks.json` in the
 checkout where you want to stop sharing. Restart running boxes and services to pick
-up the change. Git, Claude, Codex, secret and `.coopignore` protections still apply.
+up the change. When a new box joins a Docker session, co:op checks whether
+its services still have the right file access. If that changed, co:op follows
+the normal service startup path. It may wait for other boxes to finish. Ordinary
+source edits keep the services running. Git, Claude, Codex, secret and `.coopignore`
+protections still apply.
 
 The box uses the index and ignore rules from launch, including nested `.gitignore`
 files and exceptions. [Kernel protection](secrets.md#how-hiding-works) also refuses

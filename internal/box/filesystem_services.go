@@ -221,15 +221,15 @@ func (s *serviceFilesystemStart) retain() error {
 // A grant is a source the service reads, so the spelling covers in the plan add nothing: each one
 // carries its decoy's source and is kept or dropped with it.
 func serviceFilesystemGrants(plans *shadowPlans, repo, file string, data []byte) (map[string][]string, error) {
-	approval, ok := ApprovedServiceSecrets(repo, file, data)
-	if !ok {
+	paths := plans.approval(repo, file, data).Paths
+	if len(paths) == 0 {
 		return map[string][]string{}, nil
 	}
 	decoys, _, _, err := plans.plan(repo, file, data)
 	if err != nil {
 		return nil, err
 	}
-	kept, _ := keepDecoysOutside(decoys, approval.Paths)
+	kept, _ := keepDecoysOutside(decoys, paths)
 	return grantedFilesystemPaths(decoys, kept), nil
 }
 
@@ -292,15 +292,15 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		if !deferred {
 			return s, nil
 		}
-		if approval, ok := ApprovedServiceSecrets(repo, file, data); ok {
-			decoys, _ = keepDecoysOutside(decoys, approval.Paths)
+		if paths := shadowPlansFrom(ctx).approval(repo, file, data).Paths; len(paths) > 0 {
+			decoys, _ = keepDecoysOutside(decoys, paths)
 		}
 		dir, err := privateWorkspaceTempDir(repo, "coop-service-filesystem-")
 		if err != nil {
 			return nil, err
 		}
 		s.temporary = dir
-		shadow, needed, err := writeServiceShadowOverride(repo, decoys, dir)
+		shadow, needed, err := writeServiceShadowOverride(shadowPlansFrom(ctx), repo, decoys, dir)
 		if needed {
 			s.args = append(s.args, "-f", shadow)
 		}
