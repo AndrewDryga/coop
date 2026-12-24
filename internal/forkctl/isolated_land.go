@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,7 +173,15 @@ func writeIsolatedRecord(repo, path string, value any) error {
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	return state.Rename(tmp, filepath.Base(path))
+	if err := state.Rename(tmp, filepath.Base(path)); err != nil {
+		return err
+	}
+	// The next step may change a branch. Persist the phase transition first.
+	dir, err := state.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }
 
 func validateIsolatedIntent(repo string, identity forkspace.Identity, intent isolatedLandIntent) error {
@@ -181,11 +190,11 @@ func validateIsolatedIntent(repo string, identity forkspace.Identity, intent iso
 		!forkspace.ValidObjectID(intent.Parent.Head) || !forkspace.ValidObjectID(intent.Parent.Tree) || len(intent.Parent.Index) != 64 ||
 		len(intent.Parent.Content) != 64 || !forkspace.ValidObjectID(intent.Parent.Content) ||
 		intent.PublicationContent != "" && (len(intent.PublicationContent) != 64 || !forkspace.ValidObjectID(intent.PublicationContent)) ||
-		intent.Phase == "landed" && intent.PublicationContent == "" ||
+		intent.Phase != "started" && intent.PublicationContent == "" ||
 		!forkspace.ValidObjectID(intent.PublicationHead) || !forkspace.ValidObjectID(intent.PublicationTree) ||
 		!strings.HasPrefix(intent.Parent.Target, "refs/heads/") || len(intent.Parent.Metadata) == 0 ||
 		filepath.Base(intent.Custody) != intent.Custody || !strings.HasPrefix(intent.Custody, ".isolated-candidate-") ||
-		(intent.Phase != "started" && intent.Phase != "landed") {
+		(intent.Phase != "started" && intent.Phase != "checkout_verified" && intent.Phase != "ref_attempted" && intent.Phase != "landed") {
 		return errors.New("invalid isolated v2 land intent")
 	}
 	if intent.Candidate != nil {
@@ -234,6 +243,14 @@ func parentChangedRefusal(journaled bool, cause error) error {
 	return errors.New("isolated parent is neither unchanged nor coherently landed on the recorded target; preserve journal/custody and reconcile")
 }
 
+// The logical index is checked against the publication tree by
+// captureIsolatedCheckoutTree, including the bits that could hide files.
+func (intent isolatedLandIntent) matchesCheckout(p isolatedParent) bool {
+	return p.Repo == intent.Parent.Repo && p.Target == intent.Parent.Target &&
+		slices.Equal(p.Metadata, intent.Parent.Metadata) && p.Tree == intent.PublicationTree &&
+		intent.PublicationContent != "" && p.Content == intent.PublicationContent
+}
+
 // advanceIsolatedLand carries a publication as far as it goes. A fresh one, journaled false, writes
 // its journal itself, once every refusal that leaves the parent as it was has passed and the first
 // change to the parent is next: a refused merge leaves nothing for the next one to finish. One from
@@ -262,17 +279,35 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 		return false, err
 	}
 	defer unlock()
-	parent, err := captureIsolatedParent(repo)
-	if err != nil {
-		return false, parentChangedRefusal(journaled, err)
-	}
-	landed := parent.Head == intent.PublicationHead && parent.Tree == intent.PublicationTree &&
-		intent.PublicationContent != "" && parent.Content == intent.PublicationContent &&
-		parent.Repo == intent.Parent.Repo && parent.Target == intent.Parent.Target &&
-		strings.Join(parent.Metadata, "\x00") == strings.Join(intent.Parent.Metadata, "\x00")
-	if !landed {
-		if intent.Phase == "landed" || !sameIsolatedParent(parent, intent.Parent) {
-			return false, parentChangedRefusal(journaled, nil)
+	ctx := context.Background()
+	landed := false
+	if intent.PublicationContent != "" {
+		// An older started journal with a checksum might already have moved the
+		// branch. A later user rollback can look just like a pre-update crash.
+		// Only checkout_verified proves that no ref update was attempted.
+		checked, err := captureIsolatedCheckoutTree(repo, false, 0, intent.PublicationHead)
+		if err != nil || !intent.matchesCheckout(checked) {
+			return false, parentChangedRefusal(journaled, err)
+		}
+		if intent.Phase == "checkout_verified" && checked.Head != intent.Parent.Head {
+			return false, parentChangedRefusal(true, nil)
+		}
+		landed = checked.Head == intent.PublicationHead
+		if !landed {
+			if !journaled || intent.Phase != "checkout_verified" || checked.Head != intent.Parent.Head {
+				return false, parentChangedRefusal(journaled, nil)
+			}
+			if err := forkspace.VerifyLFS(ctx, repo, intent.PublicationHead); err != nil {
+				return false, parentChangedRefusal(true, err)
+			}
+			if err := checkIsolatedRemovals(repo, intent.Parent.Head, intent.PublicationHead); err != nil {
+				return false, parentChangedRefusal(true, err)
+			}
+		}
+	} else {
+		parent, err := captureIsolatedParent(repo)
+		if err != nil || !sameIsolatedParent(parent, intent.Parent) {
+			return false, parentChangedRefusal(journaled, err)
 		}
 		if err := checkIsolatedIntroductions(repo, candidate.dir, intent.Parent.Head, intent.PublicationHead); err != nil {
 			return false, err
@@ -287,7 +322,6 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 				return false, err
 			}
 		}
-		ctx := context.Background()
 		if err := forkspace.ImportIsolatedObjects(ctx, candidate.dir, repo, intent.PublicationHead); err != nil {
 			return false, fmt.Errorf("isolated publication started; journal/custody retained: %w", err)
 		}
@@ -301,13 +335,32 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 			return false, fmt.Errorf("isolated LFS publication interrupted; preserve checkout and journal: %w", err)
 		}
 		checked, err := captureIsolatedCheckoutTree(repo, false, 0, intent.PublicationHead)
-		if err != nil || checked.Head != intent.Parent.Head || checked.Target != intent.Parent.Target ||
-			checked.Repo != intent.Parent.Repo || strings.Join(checked.Metadata, "\x00") != strings.Join(intent.Parent.Metadata, "\x00") {
+		intent.PublicationContent = checked.Content
+		if err != nil || checked.Head != intent.Parent.Head || !intent.matchesCheckout(checked) {
 			return false, errors.Join(errors.New("isolated checkout changed before ref publication; custody/journal retained"), err)
 		}
-		// Bind the verified hydrated/native checkout before CAS. A crash after
-		// ref publication must not mint this proof from whatever bytes exist later.
-		intent.PublicationContent = checked.Content
+		intent.Phase = "checkout_verified"
+		if err := writeIsolatedRecord(repo, landIntentPath(repo, intent.Fork), intent); err != nil {
+			return false, err
+		}
+		if c.afterIsolatedCheckout != nil {
+			if err := c.afterIsolatedCheckout(); err != nil {
+				return false, err
+			}
+		}
+	}
+	if !landed {
+		// Ownership and the canonical checklist may have changed while the
+		// checkout was being written or while this merge was interrupted.
+		if intent.Candidate != nil {
+			if err := tasks.ValidateForkCandidateLocked(repo, *intent.Candidate, intent.SourceHead, intent.SourceTree); err != nil {
+				return false, err
+			}
+			if err := tasks.CheckForkCandidateTaskFiles(repo, *intent.Candidate); err != nil {
+				return false, err
+			}
+		}
+		intent.Phase = "ref_attempted"
 		if err := writeIsolatedRecord(repo, landIntentPath(repo, intent.Fork), intent); err != nil {
 			return false, err
 		}
@@ -322,10 +375,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 			}
 		}
 		confirmed, err := captureIsolatedParent(repo)
-		if err != nil || confirmed.Head != intent.PublicationHead || confirmed.Tree != intent.PublicationTree ||
-			confirmed.Content != intent.PublicationContent ||
-			confirmed.Target != intent.Parent.Target || confirmed.Repo != intent.Parent.Repo ||
-			strings.Join(confirmed.Metadata, "\x00") != strings.Join(intent.Parent.Metadata, "\x00") {
+		if err != nil || confirmed.Head != intent.PublicationHead || !intent.matchesCheckout(confirmed) {
 			return true, errors.Join(errors.New("isolated publication cannot be coherently confirmed; preserve journal/custody and reconcile"), err)
 		}
 		landed = true

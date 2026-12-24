@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 // isolatedRecords lists what isolated forks keep in the fork records folder: candidates, previews
@@ -252,5 +253,158 @@ func TestIsolatedReviewOpenSaysHowTheKeptCopyGoesAway(t *testing.T) {
 	}
 	if !strings.HasPrefix(filepath.Base(preview), forkspace.IsolatedRecordPrefix("candidate", identity)) {
 		t.Errorf("the kept copy %s is not named for its fork, so deleting the fork could not find it", preview)
+	}
+}
+
+func TestIsolatedVerifiedCheckoutResumesOnlyThePendingRef(t *testing.T) {
+	for _, change := range []string{"none", "tracked bytes", "removed file", "index flags", "branch", "index lock", "missing proof", "legacy", "rolled back"} {
+		t.Run(change, func(t *testing.T) {
+			repo, ws, id, c := isolatedTestFork(t)
+			const text = "reviewed\n"
+			if change == "removed file" {
+				git(t, ws, "rm", "README.md")
+			}
+			isolatedTestCommit(t, ws, "new.txt", text)
+			before := isolatedHead(t, repo)
+			pause := errors.New("interrupted after verifying checkout")
+			if change == "rolled back" {
+				c.afterLandFastForward = func() error { return pause }
+			} else {
+				c.afterIsolatedCheckout = func() error { return pause }
+			}
+			first, err := c.mergeOne(repo, gatePlan{}, id.Name, false)
+			defer first.approval.close()
+			if !errors.Is(err, pause) || first.landed != (change == "rolled back") {
+				t.Fatalf("expected interruption, got %+v, %v", first, err)
+			}
+			intent, pending, err := readIsolatedIntent(repo, id)
+			if err != nil || !pending || intent.PublicationContent == "" {
+				t.Fatalf("missing checkout proof: %v", err)
+			}
+			if change == "rolled back" {
+				if intent.Phase != "ref_attempted" {
+					t.Fatalf("attempt never recorded: %s", intent.Phase)
+				}
+				// Preserve an intentional branch rollback even if the index
+				// and every file still match the original publication.
+				git(t, repo, "update-ref", intent.Parent.Target, before, intent.PublicationHead)
+			} else if intent.Phase != "checkout_verified" || isolatedHead(t, repo) != before {
+				t.Fatal("branch changed before publication")
+			}
+			want := text
+			incoming := filepath.Join(repo, "new.txt")
+			switch change {
+			case "tracked bytes":
+				want = "personal\n"
+				writeTaskFile(t, incoming, want)
+			case "removed file":
+				writeTaskFile(t, filepath.Join(repo, "README.md"), "restored by the editor\n")
+			case "index flags":
+				git(t, repo, "update-index", "--assume-unchanged", "new.txt")
+			case "branch":
+				git(t, repo, "branch", "another", before)
+				git(t, repo, "symbolic-ref", "HEAD", "refs/heads/another")
+			case "index lock":
+				writeTaskFile(t, filepath.Join(repo, ".git", "index.lock"), "outside editor\n")
+			case "missing proof", "legacy":
+				if change == "missing proof" {
+					intent.PublicationContent = ""
+				} else {
+					intent.Phase = "started"
+				}
+				if err := writeIsolatedRecord(repo, landIntentPath(repo, id), intent); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved := filepath.Join(repo, "notes.local")
+			writeTaskFile(t, saved, "keep\n")
+			index := filepath.Join(repo, ".git", "index")
+			read := func(file string) string {
+				t.Helper()
+				body, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(body)
+			}
+			originalIndex := read(index)
+			moves := 0
+			c.afterIsolatedCheckout = func() error { t.Fatal("checkout repeated"); return nil }
+			c.afterLandFastForward = func() error { moves++; return nil }
+			next, err := c.mergeOne(repo, gatePlan{}, id.Name, false)
+			defer next.approval.close()
+			if change == "none" {
+				if err != nil || !next.landed || moves != 1 || isolatedHead(t, repo) != intent.PublicationHead {
+					t.Fatalf("pending ref was not advanced once: %+v, %v, moves=%d", next, err, moves)
+				}
+				if pending, err := ForkHasPendingLand(repo, id); err != nil || pending {
+					t.Fatalf("journal remained: %v, %v", pending, err)
+				}
+			} else {
+				if err == nil || next.landed || moves != 0 || isolatedHead(t, repo) != before {
+					t.Fatalf("unexpected replay: %+v, %v, moves=%d", next, err, moves)
+				}
+				if _, err := os.Stat(landIntentPath(repo, id)); err != nil {
+					t.Fatal("lost journal", err)
+				}
+				if _, err := os.Stat(intentCandidate(repo, intent).dir); err != nil {
+					t.Fatal("lost candidate", err)
+				}
+			}
+			if change == "removed file" && read(filepath.Join(repo, "README.md")) != "restored by the editor\n" {
+				t.Fatal("recovery removed an external edit")
+			}
+			if read(index) != originalIndex || read(incoming) != want || read(saved) != "keep\n" {
+				t.Fatal("recovery changed files or staging")
+			}
+		})
+	}
+}
+
+func TestIsolatedVerifiedCheckoutRechecksCanonicalTasks(t *testing.T) {
+	repo, _, root, id, c := prepareForkTaskCandidateMode(t, "verified-checklist", true, true, nil)
+	before := isolatedHead(t, repo)
+	pause := errors.New("interrupted before updating the branch")
+	c.afterIsolatedCheckout = func() error { return pause }
+	if landed, err := mergeOneForTest(t, c, repo, "", id.Name, false); landed || !errors.Is(err, pause) {
+		t.Fatalf("expected interrupted merge: %t, %v", landed, err)
+	}
+	c.afterIsolatedCheckout = nil
+	item, _ := mustCurrentTask(t, root, "canonical-task")
+	path := filepath.Join(item.Dir, "task.md")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTaskFile(t, path, strings.Replace(string(body), "- [x] required", "- [ ] required", 1))
+	var differs *tasks.TaskChecklistDiffersError
+	if landed, err := mergeOneForTest(t, c, repo, "", id.Name, false); landed || !errors.As(err, &differs) || isolatedHead(t, repo) != before {
+		t.Fatalf("checklist edit lost: %t, %v", landed, err)
+	}
+	if intent, pending, err := readIsolatedIntent(repo, id); err != nil || !pending || intent.Phase != "checkout_verified" {
+		t.Fatalf("changed checklist lost recovery point: %+v, %v", intent, err)
+	}
+	writeTaskFile(t, path, string(body))
+	if landed, err := mergeOneForTest(t, c, repo, "", id.Name, false); !landed || err != nil {
+		t.Fatalf("could not finish with reviewed checklist: %t, %v", landed, err)
+	}
+	if item, ok := mustCurrentTask(t, root, "canonical-task"); !ok || item.State != tasks.StateDone {
+		t.Fatalf("task did not finish after branch update: %+v", item)
+	}
+}
+
+func TestIsolatedRemovalsAllowReviewedDirectoryChanges(t *testing.T) {
+	repo := initRepo(t)
+	writeTaskFile(t, filepath.Join(repo, "old", "file"), "one\n")
+	git(t, repo, "add", "old")
+	git(t, repo, "commit", "-qm", "original")
+	before := isolatedHead(t, repo)
+	git(t, repo, "rm", "README.md", "old/file")
+	writeTaskFile(t, filepath.Join(repo, "README.md", "file"), "one\n")
+	writeTaskFile(t, filepath.Join(repo, "old"), "two\n")
+	git(t, repo, "add", "README.md/file", "old")
+	git(t, repo, "commit", "-qm", "swap directory and file")
+	if err := checkIsolatedRemovals(repo, before, isolatedHead(t, repo)); err != nil {
+		t.Fatal(err)
 	}
 }

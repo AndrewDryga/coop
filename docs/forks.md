@@ -343,8 +343,15 @@ again.
 Once co:op starts changing your checkout, it records each step in a journal, and an interruption can
 leave the checkout partly updated. Keep the exact reviewed changes and the journal, then run
 `coop fork merge <name>` again. co:op can resume only if the checkout exactly matches its original
-clean state or the complete merged state recorded for that merge. Recovery stops so you can resolve
-the mismatch when co:op finds:
+clean state or the complete merged state recorded for that merge.
+
+For an isolated fork, if co:op finished checking the files and recorded that the branch update
+had yet to start, the retry can finish that update without writing the files again. It checks
+the files, staging, branch and task checklist again first. If an earlier attempt might have
+already moved the branch and the branch is back at its old commit, co:op leaves it there.
+It keeps the journal and the reviewed copy so you can check what happened.
+
+Other reasons recovery can stop include
 
 - unrelated edits
 - a partly updated checkout

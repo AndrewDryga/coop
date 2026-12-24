@@ -100,6 +100,8 @@ type Control struct {
 	// askDelete is the test seam for rm's delete question: a test answers it as a person at the
 	// terminal would. nil asks the terminal, through ui.DestroyGate's own prompt.
 	askDelete func(question string) bool
+	// afterIsolatedCheckout interrupts tests after the verified checkout is durable.
+	afterIsolatedCheckout func() error
 	// afterLandFastForward injects a crash-shaped failure after parent Git authority moved but
 	// before the land journal advances. Production leaves it nil; replay tests prove exact recovery.
 	afterLandFastForward func() error

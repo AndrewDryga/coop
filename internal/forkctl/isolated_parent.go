@@ -531,3 +531,50 @@ func checkIsolatedIntroductions(repo, candidate, base, publication string) error
 	}
 	return nil
 }
+
+// A verified checkout proves what was written, but its tree has no entries
+// for deletions. On restart, preserve a file that has since reappeared.
+func checkIsolatedRemovals(repo, base, publication string) error {
+	before, err := isolatedTree(repo, base)
+	if err != nil {
+		return err
+	}
+	after, err := isolatedTree(repo, publication)
+	if err != nil {
+		return err
+	}
+	// A new child replaces an old file with a directory. Conversely a new
+	// file at an ancestor already accounts for every old child.
+	paths := make(map[string]bool, len(after))
+	for _, entry := range after {
+		paths[entry.path] = true
+		for parent := filepath.Dir(entry.path); parent != "."; parent = filepath.Dir(parent) {
+			if _, ok := paths[parent]; ok {
+				break
+			}
+			paths[parent] = false
+		}
+	}
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+next:
+	for _, old := range before {
+		if _, ok := paths[old.path]; ok {
+			continue
+		}
+		for parent := filepath.Dir(old.path); parent != "."; parent = filepath.Dir(parent) {
+			if paths[parent] {
+				continue next
+			}
+		}
+		if _, err := root.Lstat(old.path); err == nil {
+			return fmt.Errorf("the merge removed %q but it is present again", old.path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}

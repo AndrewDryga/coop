@@ -54,8 +54,13 @@ Persist the verified publication checksum before CAS; both confirmation and cohe
 it. LF/CRLF and LFS pointer/payload equivalence never erase external physical byte changes.
 An exact fully hydrated no-effect publication binds the original checksum; pointer-only LFS parents
 take the normal journaled hydration path, even without new commits. Missing proof refuses recovery.
-This is roll-forward, not atomic unchanged-parent publication. Only exact unchanged or coherent
-published state replays; partial/foreign states retain custody and never reset/stash/delete locks.
+This is roll-forward, not atomic unchanged-parent publication. After checking the files, persist `checkout_verified`.
+A retry can finish the pending ref update only from that phase, after checking the physical
+tree, staging, removed paths, original branch, LFS payload and assigned tasks again.
+Sync `ref_attempted` and its containing directory before updating the branch. That phase and a
+legacy `started` journal carrying a publication checksum might already have updated it. If the
+branch has returned to the original commit, preserve the checkout and journal for reconciliation.
+An exact published checkout can still finish task receipts. Partial or foreign states keep custody.
 
 Task authority always binds original source HEAD/tree. Kept-fork boundaries record that original
 HEAD, not rebased publication. The private rebase replays only source after that boundary and
@@ -93,6 +98,8 @@ Before and after comparing tracked bytes, read flags and stage entries together 
 match. A change to skip-worktree alone leaves the staged object ID unchanged.
 
 ## Changelog
+- 2026-12-23 — Split a verified checkout from an attempted ref update. Recovery preserves a
+  branch rollback, a reappearing file and a changed checklist. It never repeats the checkout.
 - 2026-12-23 — Recheck index flags on both sides of the parent read. Kept the journal digest stable.
 - 2026-11-27 — the launch scan (`checkIsolatedControlSource`, internal/box/isolated_launch.go) got
   the same second look as `ValidateIndependentGit` below. A box that starts on an isolated fork
