@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,7 +21,10 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
 
@@ -83,6 +87,7 @@ type gitSettings struct {
 	dir        string // the folder the box mounts at GitSettingsPath
 	lock       *os.File
 	start      gitSettingsStart
+	view       gitConfigView
 }
 
 // The box may start with earlier box settings overlaid on the host config.
@@ -90,6 +95,7 @@ type gitSettings struct {
 // Both stay outside the mount so interrupted launches make the same comparison.
 type gitSettingsStart struct {
 	legacy  bool
+	Source  string          `json:"source,omitempty"`
 	Initial []byte          `json:"initial"`
 	Bases   gitConfigValues `json:"bases,omitempty"`
 }
@@ -129,19 +135,114 @@ func gitSettingsRoot(repo string) (string, error) {
 	return filepath.Join(root, hex.EncodeToString(sum[:])), nil
 }
 
+// gitConfigView is the launch's view of a linked config. A file hidden
+// behind another mount must not reappear through the private Git folder.
+type gitConfigView struct {
+	workdir  string
+	snapshot *filesystemSnapshot
+	mounts   []Mount
+	hooks    []hookFolderCopy
+}
+
+func (v gitConfigView) visible(repo string, at resolved) bool {
+	covered := map[string]bool{}
+	for _, m := range v.mounts {
+		if rel, ok := strings.CutPrefix(m.Target, v.workdir+"/"); ok {
+			covered[hostsurface.Key(rel)] = true
+		}
+	}
+	for _, folder := range v.hooks {
+		covered[hostsurface.Key(folder.rel)] = true
+	}
+	var shadowed func(string) (bool, error)
+	if v.snapshot != nil {
+		for rel := range v.snapshot.secretPaths() {
+			covered[hostsurface.Key(rel)] = true
+		}
+	} else {
+		shadowed = NewShadowDecider(repo)
+	}
+	for _, name := range append(slices.Clone(at.links), at.final) {
+		for rel := name; rel != "."; rel = path.Dir(rel) {
+			if covered[hostsurface.Key(rel)] {
+				return false
+			}
+			if shadowed != nil {
+				if hidden, err := shadowed(rel); err != nil || hidden {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// A plain config keeps its old empty source key. For a link, bind the
+// launch and saved values to the route, not the inode. An editor can
+// atomically replace a config without losing unrelated local settings.
+func (v gitConfigView) read(repo string, expected *string) ([]byte, string, error) {
+	invalid := errors.New("the project's .git/config must be a visible regular file of at most 1 MiB inside the checkout")
+	root, err := safefile.OpenRoot(repo)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	tree := hostFileTree{root: repo}
+	at := tree.resolve(".git/config")
+	if !at.ok || len(at.missing) != 0 {
+		return nil, "", invalid
+	}
+	source := ""
+	if len(at.links) != 0 {
+		if !v.visible(repo, at) {
+			return nil, "", invalid
+		}
+		chain, err := hostLinkChain(root, at.links)
+		if err != nil {
+			return nil, "", invalid
+		}
+		sum := sha256.Sum256([]byte(chain + at.final))
+		source = hex.EncodeToString(sum[:])
+	}
+	if expected != nil && *expected != source {
+		return nil, "", errors.New("the project's Git settings link changed")
+	}
+	file, err := safefile.OpenRegular(root, filepath.FromSlash(at.final))
+	if err != nil {
+		return nil, "", invalid
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, "", invalid
+	}
+	id, ok := identityOf(info)
+	if !ok || v.snapshot != nil && v.snapshot.protected[id]&fsfilter.Secret != 0 {
+		return nil, "", invalid
+	}
+	if len(at.links) > 0 && info.Sys().(*syscall.Stat_t).Nlink > 1 {
+		return nil, "", invalid
+	}
+	data, ok := readBounded(file, maxGitConfig)
+	if !ok {
+		return nil, "", invalid
+	}
+	return data, source, nil
+}
+
 // prepareGitSettings builds a new private Git folder for one box of repo, or returns nil when the
 // project's .git is not a real folder (a linked worktree, a submodule, or no repository): the box
 // then cannot reach that repository's Git folder at all. workdir is the project's path in the box.
 // The caller closes what it gets once the box has ended. mounted lists the host folders that
 // containers of co:op boxes bind now; it is asked only when a folder was left behind.
-func prepareGitSettings(repo, workdir string, mounted func() ([]string, error)) (*gitSettings, error) {
+func prepareGitSettings(repo string, view gitConfigView, mounted func() ([]string, error)) (*gitSettings, error) {
 	gitDir := filepath.Join(repo, ".git")
 	if info, err := os.Lstat(gitDir); err != nil || !info.IsDir() {
 		return nil, nil
 	}
-	hostConfig, ok := readRegularFile(filepath.Join(gitDir, "config"), maxGitConfig)
-	if !ok {
-		return nil, errors.New("the project's .git/config is not a regular file of at most 1 MiB")
+	hostConfig, source, err := view.read(repo, nil)
+	if err != nil {
+		return nil, err
 	}
 	root, err := gitSettingsRoot(repo)
 	if err != nil {
@@ -154,13 +255,14 @@ func prepareGitSettings(repo, workdir string, mounted func() ([]string, error)) 
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
-	reapGitSettings(root, repo, mounted)
+	reapGitSettings(root, repo, view, mounted)
 	removeStaleGitSettingsFiles(root)
 	s, err := newGitSettingsBox(root, repo)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.build(hostConfig, gitDir, workdir+"/.git"); err != nil {
+	s.view, s.start.Source = view, source
+	if err := s.build(hostConfig, gitDir, view.workdir+"/.git"); err != nil {
 		s.remove()
 		return nil, err
 	}
@@ -231,7 +333,7 @@ func (s *gitSettings) close() {
 	if s == nil {
 		return
 	}
-	harvestGitSettings(s.root, s.repo, s.dir, s.start)
+	harvestGitSettings(s.root, s.repo, s.dir, s.start, s.view)
 	s.remove()
 }
 
@@ -268,7 +370,7 @@ func removeBoxFolder(base string) {
 // leave its container running, and that box still uses its folder. So a folder is removed only
 // when the runtime's list of mounted folders was read and does not hold it. Whatever it cannot
 // read or remove stays for a later launch and never stops this one.
-func reapGitSettings(root, repo string, mounted func() ([]string, error)) {
+func reapGitSettings(root, repo string, view gitConfigView, mounted func() ([]string, error)) {
 	entries, err := os.ReadDir(filepath.Join(root, "boxes"))
 	if err != nil {
 		return
@@ -305,7 +407,7 @@ func reapGitSettings(root, repo string, mounted func() ([]string, error)) {
 			if linked, err := os.Lstat(path); err == nil && os.SameFile(info, linked) && !inUse(id) {
 				dir := filepath.Join(root, "boxes", id)
 				if start, ok := readGitSettingsStart(dir + ".initial"); ok {
-					harvestGitSettings(root, repo, dir, start)
+					harvestGitSettings(root, repo, dir, start, view)
 				}
 				removeGitSettingsBox(root, id)
 			}
@@ -516,6 +618,7 @@ func savableGitValues(key string, values []string) bool {
 // own config had for it then. No values means the box removed the key. When the project's values
 // are no longer those, a person changed the setting on the host since, and the host's wins.
 type savedGitSetting struct {
+	Source string   `json:"source,omitempty"`
 	Values []string `json:"values"`
 	Base   []string `json:"base"`
 }
@@ -534,7 +637,7 @@ func savedGitSettingsPath(root string) string { return filepath.Join(root, "save
 func savedGitSettingsFit(saved map[string]savedGitSetting) bool {
 	size := 0
 	for key, setting := range saved {
-		size += len(key)
+		size += len(key) + len(setting.Source)
 		for _, value := range setting.Values {
 			size += len(value)
 		}
@@ -592,7 +695,7 @@ func (s *gitSettings) applySavedGitSettings(config string, hostConfig []byte) er
 		if !savableGitKey(key) || !savableGitValues(key, setting.Values) {
 			continue
 		}
-		if !slices.Equal(host[key], setting.Base) {
+		if s.start.Source != setting.Source || !slices.Equal(host[key], setting.Base) {
 			stale = append(stale, key)
 			continue
 		}
@@ -629,7 +732,7 @@ func (s *gitSettings) applySavedGitSettings(config string, hostConfig []byte) er
 		_ = updateSavedGitSettings(root, repo, func(record map[string]savedGitSetting) bool {
 			before := len(record)
 			for _, key := range stale {
-				if slices.Equal(record[key].Base, saved[key].Base) {
+				if record[key].Source == saved[key].Source && slices.Equal(record[key].Base, saved[key].Base) && slices.Equal(record[key].Values, saved[key].Values) {
 					delete(record, key)
 				}
 			}
@@ -661,7 +764,7 @@ func writeGitSetting(text *strings.Builder, key string, values []string) {
 // Keys the box did not change keep whatever another box saved. A config that is not a small
 // regular file, or that Git cannot read, saves nothing, and so does a box whose settings would
 // take the record over its bounds: the record then stays as it was.
-func harvestGitSettings(root, repo, dir string, start gitSettingsStart) {
+func harvestGitSettings(root, repo, dir string, start gitSettingsStart, view gitConfigView) {
 	initial := start.Initial
 	final, ok := readBoxGitConfig(dir)
 	if !ok || bytes.Equal(final, initial) {
@@ -690,8 +793,8 @@ func harvestGitSettings(root, repo, dir string, start gitSettingsStart) {
 		return
 	}
 	_ = updateSavedGitSettings(root, repo, func(saved map[string]savedGitSetting) bool {
-		hostConfig, ok := readRegularFile(filepath.Join(repo, ".git", "config"), maxGitConfig)
-		if !ok {
+		hostConfig, _, err := view.read(repo, &start.Source)
+		if err != nil {
 			return false
 		}
 		host, err := listGitConfigBytes(root, hostConfig)
@@ -706,7 +809,7 @@ func harvestGitSettings(root, repo, dir string, start gitSettingsStart) {
 			}
 			// Old records did not distinguish an overlay from the underlying
 			// host value. A known overlay is not evidence of the host's base.
-			if prior, ok := saved[key]; start.legacy && ok && slices.Equal(given[key], prior.Values) {
+			if prior, ok := saved[key]; start.legacy && ok && prior.Source == start.Source && slices.Equal(given[key], prior.Values) {
 				base = prior.Base
 			}
 			// A host edit wins even when an older box exits last.
@@ -714,12 +817,12 @@ func harvestGitSettings(root, repo, dir string, start gitSettingsStart) {
 				continue
 			}
 			if slices.Equal(values, host[key]) {
-				if _, ok := saved[key]; !ok {
+				if prior, ok := saved[key]; !ok || prior.Source != start.Source {
 					continue
 				}
 				delete(saved, key)
 			} else {
-				saved[key] = savedGitSetting{Values: append([]string{}, values...), Base: append([]string{}, host[key]...)}
+				saved[key] = savedGitSetting{Source: start.Source, Values: append([]string{}, values...), Base: append([]string{}, host[key]...)}
 			}
 			modified = true
 		}

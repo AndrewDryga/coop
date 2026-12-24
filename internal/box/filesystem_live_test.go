@@ -1740,7 +1740,7 @@ git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/ho
 		return
 	}
 	mounted := gitSettingsMounted(t.Context(), rt)
-	dead, err := prepareGitSettings(repo, repo, mounted)
+	dead, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, mounted)
 	if err != nil || dead == nil {
 		t.Fatalf("prepareGitSettings = %v, %v", dead, err)
 	}
@@ -1759,7 +1759,7 @@ git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/ho
 	}
 	defer stop()
 	dead.lock.Close() // the launch is gone, its container is not
-	next, err := prepareGitSettings(repo, repo, mounted)
+	next, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, mounted)
 	if err != nil || next == nil {
 		t.Fatalf("prepareGitSettings = %v, %v", next, err)
 	}
@@ -1768,7 +1768,7 @@ git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/ho
 		t.Fatalf("the folder of a box whose container runs was removed: %v", err)
 	}
 	stop()
-	next, err = prepareGitSettings(repo, repo, mounted)
+	next, err = prepareGitSettings(repo, gitConfigView{workdir: repo}, mounted)
 	if err != nil || next == nil {
 		t.Fatalf("prepareGitSettings = %v, %v", next, err)
 	}
@@ -3101,5 +3101,30 @@ echo source > ordinary
 				t.Logf("%s preserved %s and shared ordinary edits", backend, dir)
 			}
 		})
+	}
+}
+
+func TestFilesystemLinkedGitSettingsRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	repo := linkedGitSettingsProject(t)
+	liveServiceState(t)
+	host := filepath.Join(repo, "settings/project")
+	before := readFile(t, host)
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	for _, command := range []string{
+		`test "$(git config --get project.value)" = included && git remote add local /tmp/local.git`,
+		`test "$(git remote get-url local)" = /tmp/local.git && test "$(git config --get project.value)" = included`,
+	} {
+		var output bytes.Buffer
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", command}})
+		if err != nil || code != 0 {
+			t.Fatalf("linked Git settings %q: %d %v\n%s", command, code, err, output.String())
+		}
+		if readFile(t, host) != before {
+			t.Fatal("box changed the host config")
+		}
 	}
 }

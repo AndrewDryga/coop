@@ -373,8 +373,16 @@ The launcher:
   `description`, `gc.log`, `gc.pid`.
 - **The mount passes the validators as an exact source.** The folder is inside co:op's state
   folder, which `authorityProtection` fences, so `protectRunPrivateState` allows
-  `spec.gitSettingsDir` alone. A filtered launch copies the spec when it is prepared, so the folder
-  is made before that. The launcher is a generated run file like `coop-gate-slot`.
+  `spec.gitSettingsDir` alone. Prepare it after private volumes and task mounts are known. Update
+  `filtered.authoritySpec` with just this box's folder. The launcher is a generated run file like
+  `coop-gate-slot`.
+- **Linked configs use the same private copy.** Resolve each component in disk order. Check the
+  route against hidden names and mounts and read the regular destination through a pinned root.
+  The source key covers the link chain and final name. Plain files have an empty source key.
+  A change of route invalidates saved keys and unfinished edits. A replacement at the same
+  path still uses the host comparison per key. Relative includes keep their `.git` anchor.
+- **Save only after confirmed retirement.** An uncertain cancellation releases the lock. A
+  new launch checks runtime mounts before recovering a draft. Never harvest a live copy.
 
 Tests: gitsettings_test.go (the list, the save, the bounded read, dead boxes, the launcher against
 a fake Git that counts how often it is started, and the launcher with the real Git across two
@@ -1166,6 +1174,7 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-23 — Allow visible linked configs and retain Git settings on uncertain cancellation.
 - 2026-12-23 — Bind linked Git proposals to their resolved names and use through publication.
 - 2026-12-23 — Bind direct project helpers to settings reviews, including writer coverage, file versions and the order of publication.
 

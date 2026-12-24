@@ -138,6 +138,16 @@ type resolved struct {
 	blocked string
 }
 
+// checkoutSuffix preserves ".." for resolve to interpret after each link.
+func checkoutSuffix(root, target string) (string, bool) {
+	root = strings.TrimSuffix(root, "/")
+	if target == root {
+		return ".", true
+	}
+	tail, inside := strings.CutPrefix(target, root+"/")
+	return strings.TrimLeft(tail, "/"), inside
+}
+
 // resolve follows rel from the project's top folder, one name at a time, as the disk does: ".."
 // is the folder above where the names before it led, which after a link is not the folder above
 // the link. A link is followed only to a place inside the project.
@@ -175,8 +185,10 @@ func (t *hostFileTree) resolve(rel string) resolved {
 				return result
 			}
 			if filepath.IsAbs(target) {
-				inside, err := filepath.Rel(t.root, target)
-				if err != nil || !filepath.IsLocal(inside) {
+				// Rel and Clean would collapse ".." before following a
+				// preceding link. Keep the suffix for the component walk.
+				inside, ok := checkoutSuffix(t.root, target)
+				if !ok {
 					return result
 				}
 				result.final, target = ".", inside
@@ -494,12 +506,8 @@ func projectRelative(repo, target string) (string, bool) {
 		}
 		return target, true
 	}
-	target = filepath.Clean(target)
-	if rel, err := filepath.Rel(repo, target); err == nil && filepath.IsLocal(rel) {
-		if rel == "." {
-			return "", false
-		}
-		return filepath.ToSlash(rel), true
+	if rel, inside := checkoutSuffix(repo, target); inside {
+		return rel, rel != "." && filepath.IsLocal(rel)
 	}
 	real, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -511,12 +519,12 @@ func projectRelative(repo, target string) (string, bool) {
 		return "", false
 	}
 	for i := 1; i < len(parts); i++ {
-		above, err := filepath.EvalSymlinks(string(filepath.Separator) + filepath.Join(parts[:i]...))
+		above, err := filepath.EvalSymlinks("/" + strings.Join(parts[:i], "/"))
 		if err != nil {
 			return "", false // a folder that does not exist leads nowhere
 		}
 		if above == real {
-			if rel := filepath.Join(parts[i:]...); filepath.IsLocal(rel) {
+			if rel := strings.TrimLeft(strings.Join(parts[i:], "/"), "/"); rel != "." && filepath.IsLocal(rel) {
 				return filepath.ToSlash(rel), true
 			}
 			return "", false

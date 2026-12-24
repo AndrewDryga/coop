@@ -344,9 +344,13 @@ them:</p>
 <p>Commits, merges, rebases, fetches, pushes, tags, stashes and <code>git worktree add</code> work as before,
 because none of them writes these paths.</p>
 <p>Commands that save a setting work in the box too: <code>git config</code>, <code>git remote add</code>, <code>git remote set-url</code>, <code>git branch -u</code>, <code>git push -u</code>, <code>git submodule init</code>, and a new branch that records its
-upstream. The box cannot write <code>.git/config</code>, so each box starts with a private copy of it. Git in
-the box reads and writes that copy, and your <code>.git/config</code> does not change. This holds under every
-protection, also where the rules above are off.</p>
+upstream. The <code>git</code> command on the box&#39;s <code>PATH</code> saves these changes in a private copy
+of <code>.git/config</code>. Your host settings stay in place.</p>
+<p>If <code>.git/config</code> is a symbolic link, its destination must be a visible regular file inside the
+checkout, at most 1 MiB, with no other hard links. Relative includes still start in <code>.git</code>.
+When you redirect the link, the next box starts from the new config. Saved settings from the
+old link do not follow it. If the runtime cannot confirm that a box stopped, co:op waits until
+a later launch confirms the folder is unused before recovering its settings.</p>
 <p>When a box ends, co:op keeps these settings from its copy and gives them to the next box of the
 same checkout:</p>
 <ul>
@@ -821,8 +825,8 @@ such as <code>/coop/host-files/.claude/settings.json</code>. The agent changes t
 <code>/coop/host-files/.claude/hooks/</code>, or removes a copy to remove the file. The Codex files are there
 under <code>/coop/host-files/.codex/</code>, and the
 <a href="#settings-files-in-the-checkout">Git settings files in the checkout</a> are there too. A change to
-one of those is refused when your Git settings no longer name the path, or when the agent spells
-the path in another way than the checkout does. Nothing changes in the
+one of those needs a fresh proposal if Git now uses a different path or reads the file for a
+different purpose. The proposed path must match the spelling on disk. Nothing changes in the
 checkout until you answer the review, in the desktop app or with <code>coop approve</code> on the host. In a
 terminal it reads:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Changing one of these files from a box code example" tabindex="0"><code class="language-text">Files that run on this computer

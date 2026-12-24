@@ -182,9 +182,14 @@ because none of them writes these paths.
 
 Commands that save a setting work in the box too: `git config`, `git remote add`, `git remote
 set-url`, `git branch -u`, `git push -u`, `git submodule init`, and a new branch that records its
-upstream. The box cannot write `.git/config`, so each box starts with a private copy of it. Git in
-the box reads and writes that copy, and your `.git/config` does not change. This holds under every
-protection, also where the rules above are off.
+upstream. The `git` command on the box's `PATH` saves these changes in a private copy
+of `.git/config`. Your host settings stay in place.
+
+If `.git/config` is a symbolic link, its destination must be a visible regular file inside the
+checkout, at most 1 MiB, with no other hard links. Relative includes still start in `.git`.
+When you redirect the link, the next box starts from the new config. Saved settings from the
+old link do not follow it. If the runtime cannot confirm that a box stopped, co:op waits until
+a later launch confirms the folder is unused before recovering its settings.
 
 When a box ends, co:op keeps these settings from its copy and gives them to the next box of the
 same checkout:
@@ -523,8 +528,8 @@ such as `/coop/host-files/.claude/settings.json`. The agent changes the copy, ad
 `/coop/host-files/.claude/hooks/`, or removes a copy to remove the file. The Codex files are there
 under `/coop/host-files/.codex/`, and the
 [Git settings files in the checkout](#settings-files-in-the-checkout) are there too. A change to
-one of those is refused when your Git settings no longer name the path, or when the agent spells
-the path in another way than the checkout does. Nothing changes in the
+one of those needs a fresh proposal if Git now uses a different path or reads the file for a
+different purpose. The proposed path must match the spelling on disk. Nothing changes in the
 checkout until you answer the review, in the desktop app or with `coop approve` on the host. In a
 terminal it reads:
 

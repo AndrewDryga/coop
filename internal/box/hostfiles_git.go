@@ -84,7 +84,7 @@ func gitPathInside(root, value, base string) (string, bool) {
 		if err != nil {
 			return "", false
 		}
-		value = filepath.Join(home, value[2:])
+		value = home + value[1:]
 	case strings.HasPrefix(value, "~"), strings.HasPrefix(value, "%(prefix)"):
 		return "", false // another person's home, or Git's own install folder
 	}

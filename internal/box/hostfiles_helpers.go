@@ -23,6 +23,23 @@ type hostHelper struct {
 	Mode                          os.FileMode
 }
 
+func hostLinkChain(root *os.File, links []string) (string, error) {
+	var chain string
+	for _, link := range links {
+		dir, leaf, err := openParentAt(root, link, false)
+		if err != nil {
+			return "", err
+		}
+		target, err := safefile.ReadLink(dir, leaf)
+		dir.Close()
+		if err != nil {
+			return "", err
+		}
+		chain += link + "\x00" + target + "\x00"
+	}
+	return chain, nil
+}
+
 func readHostHelper(root *os.File, name string, hidden []string) (hostHelper, error) {
 	h := hostHelper{Name: name}
 	tree := hostFileTree{root: root.Name()}
@@ -34,18 +51,11 @@ func readHostHelper(root *os.File, name string, hidden []string) (hostHelper, er
 	if slices.Contains(hidden, name) || slices.Contains(hidden, h.Resolved) {
 		return h, ErrHostFilesChanged
 	}
-	for _, link := range at.links {
-		dir, leaf, err := openParentAt(root, link, false)
-		if err != nil {
-			return h, err
-		}
-		target, err := safefile.ReadLink(dir, leaf)
-		dir.Close()
-		if err != nil {
-			return h, err
-		}
-		h.Links += link + "\x00" + target + "\x00"
+	chain, err := hostLinkChain(root, at.links)
+	if err != nil {
+		return h, err
 	}
+	h.Links = chain
 	file, err := safefile.OpenRegular(root, filepath.FromSlash(h.Resolved))
 	if errors.Is(err, os.ErrNotExist) && len(at.missing) > 0 {
 		return h, nil

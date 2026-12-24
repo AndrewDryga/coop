@@ -1058,20 +1058,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	} else if spec.RepoReadOnly && len(mounts) > 0 {
 		mounts[0].RO = true // ComputeMounts guarantees the primary repo bind is first
 	}
-	// A box that can write the checkout gets a private Git folder for this launch, since the
-	// project's .git/config is read-only to it (gitsettings.go). Built here, before a filtered
-	// launch copies the spec its mount check uses, and closed once the box has ended, which saves
-	// what the box changed. It is a convenience, so a failure costs the box the commands that save
-	// a setting and not the launch.
 	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
-		settings, err := prepareGitSettings(spec.Repo, workdir, gitSettingsMounted(spec.Ctx, rt))
-		if err != nil {
-			ui.Warning("Git commands that save a setting will fail in this box", err.Error(), "")
-		}
-		if settings != nil {
-			defer settings.close()
-			spec.gitSettingsDir = settings.dir
-		}
 		// The same box can move refs and leave a rebase behind in the project's .git, which stays
 		// writable so commits are shared live. Recorded here and compared once the box is gone; a
 		// repository Git cannot read gets no report, and the launch goes on.
@@ -1304,6 +1291,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		defer stopFilesystemInterrupt()
 	}
 	var admission *filesystemAdmission
+	// If retirement is uncertain, leave the Git folder for the next
+	// launch to reconcile after checking the runtime's mounts.
+	var settings *gitSettings
+	defer func() {
+		if settings != nil {
+			settings.lock.Close()
+		}
+	}()
 	var personalSaves []func() error
 	finishPersonal := func() error {
 		var err error
@@ -1702,6 +1697,33 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			spec.briefSource = brief.Source
 			if filtered != nil {
 				filtered.authoritySpec.briefSource = brief.Source
+			}
+		}
+	}
+	// A linked config can point at a file covered by the launch's
+	// private volumes or snapshots. Only copy it once those are known.
+	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot && !spec.FormatCorrection {
+		view := gitConfigView{workdir: workdir, mounts: mounts, hooks: spec.hookFolders}
+		for _, snapshot := range repoSnapshots {
+			if snapshot.root == spec.Repo {
+				view.snapshot = snapshot
+				break
+			}
+		}
+		var settingsErr error
+		settings, settingsErr = prepareGitSettings(spec.Repo, view, gitSettingsMounted(spec.Ctx, rt))
+		if settingsErr != nil {
+			ui.Warning("Git commands that save a setting will fail in this box", settingsErr.Error(), "")
+		}
+		if settings != nil {
+			personalSaves = append(personalSaves, func() error {
+				settings.close()
+				settings = nil
+				return nil
+			})
+			spec.gitSettingsDir = settings.dir
+			if filtered != nil {
+				filtered.authoritySpec.gitSettingsDir = settings.dir
 			}
 		}
 	}

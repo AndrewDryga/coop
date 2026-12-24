@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -71,7 +73,7 @@ func nothingMounted() ([]string, error) { return nil, nil }
 
 func prepared(t *testing.T, repo string) *gitSettings {
 	t.Helper()
-	s, err := prepareGitSettings(repo, repo, nothingMounted)
+	s, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, nothingMounted)
 	if err != nil || s == nil {
 		t.Fatalf("prepareGitSettings = %v, %v", s, err)
 	}
@@ -226,7 +228,7 @@ func TestPrepareGitSettingsBuildsAFreshFolder(t *testing.T) {
 	hostConfig := readFile(t, filepath.Join(repo, ".git", "config"))
 	before := folderNames(t, filepath.Join(repo, ".git"))
 
-	s, err := prepareGitSettings(repo, "/work", nothingMounted)
+	s, err := prepareGitSettings(repo, gitConfigView{workdir: "/work"}, nothingMounted)
 	if err != nil || s == nil {
 		t.Fatalf("prepareGitSettings = %v, %v", s, err)
 	}
@@ -302,7 +304,7 @@ func TestPrepareGitSettingsSkipsAGitFolderThatIsNotOne(t *testing.T) {
 		if err := plant(filepath.Join(repo, ".git")); err != nil {
 			t.Fatal(err)
 		}
-		if s, err := prepareGitSettings(repo, repo, nothingMounted); err != nil || s != nil {
+		if s, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, nothingMounted); err != nil || s != nil {
 			t.Errorf("%s: prepareGitSettings = %v, %v, want no folder and no error", name, s, err)
 		}
 	}
@@ -314,7 +316,7 @@ func TestPrepareGitSettingsSkipsAGitFolderThatIsNotOne(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".git", "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if s, err := prepareGitSettings(repo, repo, nothingMounted); err == nil || s != nil {
+	if s, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, nothingMounted); err == nil || s != nil {
 		t.Errorf("a folder as config: prepareGitSettings = %v, %v, want an error", s, err)
 	}
 }
@@ -491,7 +493,7 @@ func TestPrepareGitSettingsClearsTheFoldersOfDeadBoxes(t *testing.T) {
 		"the runtime does not answer": func() ([]string, error) { return nil, errors.New("no runtime") },
 		"nobody can ask":              nil,
 	} {
-		s, err := prepareGitSettings(repo, repo, mounted)
+		s, err := prepareGitSettings(repo, gitConfigView{workdir: repo}, mounted)
 		if err != nil || s == nil {
 			t.Fatalf("%s: prepareGitSettings = %v, %v", name, s, err)
 		}
@@ -1486,5 +1488,185 @@ func TestGitSettingsRecoveryWithOldOrIncompleteLaunchData(t *testing.T) {
 				t.Fatalf("recovered settings = %q", got)
 			}
 		})
+	}
+}
+
+func linkedGitSettingsProject(t *testing.T) string {
+	t.Helper()
+	repo, git := gitSettingsProject(t)
+	git("config", "include.path", "../shared.gitconfig")
+	putHostFile(t, repo, "shared.gitconfig", "[project]\n\tvalue = included\n", 0644)
+	link := filepath.Join(repo, ".git/config")
+	if err := os.Mkdir(filepath.Join(repo, "settings"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(link, filepath.Join(repo, "settings/project")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../selected/project", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("settings", filepath.Join(repo, "selected")); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+func TestGitSettingsLinkedConfig(t *testing.T) {
+	for _, mode := range []string{"save", "atomic host save", "restart", "retarget", "retarget before restart", "retarget after save"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := linkedGitSettingsProject(t)
+			host := filepath.Join(repo, "settings/project")
+			text := readFile(t, host)
+			box := prepared(t, repo)
+			if got := boxConfigList(t, box)["include.path"]; !slices.Equal(got, []string{repo + "/.git/../shared.gitconfig"}) {
+				t.Fatalf("include = %q", got)
+			}
+			boxGitConfig(t, box, "remote.origin.url", "/box")
+			boxGitConfig(t, box, "branch.main.merge", "refs/heads/new")
+			url, branch := "/box", "refs/heads/new"
+			if mode == "atomic host save" {
+				text = strings.Replace(text, "/host/origin.git", "/new", 1)
+				putHostFile(t, repo, "next", text, 0644)
+				if err := os.Rename(filepath.Join(repo, "next"), host); err != nil {
+					t.Fatal(err)
+				}
+				url = "/new"
+			}
+			if mode == "retarget after save" {
+				box.close()
+			}
+			if strings.HasPrefix(mode, "retarget") {
+				// Same final file and host values. Only the link chain changes.
+				if err := os.Symlink("./settings", filepath.Join(repo, "next")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(repo, "next"), filepath.Join(repo, "selected")); err != nil {
+					t.Fatal(err)
+				}
+				url, branch = "/host/origin.git", "refs/heads/main"
+			}
+			if strings.HasSuffix(mode, "restart") {
+				box.lock.Close()
+			} else if mode != "retarget after save" {
+				box.close()
+			}
+			next := prepared(t, repo)
+			defer next.close()
+			got := boxConfigList(t, next)
+			if !slices.Equal(got["remote.origin.url"], []string{url}) || !slices.Equal(got["branch.main.merge"], []string{branch}) || readFile(t, host) != text {
+				t.Fatalf("unexpected settings for %s: %v", mode, got)
+			}
+		})
+	}
+}
+
+func TestGitSettingsLinkedConfigHonorsVisibility(t *testing.T) {
+	for _, mode := range []string{"hidden", "ancestor", "link", "private", "hooks", "ignored", "alias", "outside"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := linkedGitSettingsProject(t)
+			view := gitConfigView{workdir: "/work"}
+			switch mode {
+			case "hidden", "ignored":
+				putHostFile(t, repo, ".coopignore", "settings/project\n", 0644)
+				if mode == "hidden" {
+					snapshot, err := captureFilesystemSnapshot(repo, fsfilter.Profile{}, nil, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					view.snapshot = snapshot
+				}
+			case "ancestor":
+				view.mounts = []Mount{{Kind: DirDecoy, Target: "/work/Settings"}}
+			case "link":
+				view.mounts = []Mount{{Kind: DirDecoy, Target: "/work/selected"}}
+			case "private":
+				view.mounts = []Mount{{Kind: Bind, Target: "/work/settings"}}
+			case "hooks":
+				view.hooks = []hookFolderCopy{{rel: "settings"}}
+			case "alias":
+				if err := os.Link(filepath.Join(repo, "settings/project"), filepath.Join(repo, "another")); err != nil {
+					t.Fatal(err)
+				}
+			case "outside":
+				outside := t.TempDir()
+				putHostFile(t, outside, "project", "[core]\n", 0644)
+				if err := os.Symlink(outside, filepath.Join(repo, "new")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(repo, "new"), filepath.Join(repo, "selected")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := prepareGitSettings(repo, view, nothingMounted)
+			if s != nil || err == nil {
+				s.close()
+				t.Fatalf("copied %s destination: %v", mode, err)
+			}
+		})
+	}
+}
+
+func TestGitSettingsAbsoluteConfigFollowsTheDisk(t *testing.T) {
+	repo := linkedGitSettingsProject(t)
+	if err := os.Symlink("settings/nested", filepath.Join(repo, "jump")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, "settings/nested"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, repo, "project", "[remote \"origin\"]\n\turl = /other\n", 0644)
+	if err := os.Symlink(repo, filepath.Join(repo, "root")); err != nil {
+		t.Fatal(err)
+	}
+	target := repo + "//root/jump/../project"
+	if rel, ok := projectRelative(repo, target); !ok || rel != "root/jump/../project" {
+		t.Fatalf("absolute project path = %q, %t", rel, ok)
+	}
+	if err := os.Symlink(target, filepath.Join(repo, "new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(repo, "new"), filepath.Join(repo, ".git/config")); err != nil {
+		t.Fatal(err)
+	}
+	box := prepared(t, repo)
+	defer box.close()
+	if !slices.Equal(boxConfigList(t, box)["remote.origin.url"], []string{"/host/origin.git"}) {
+		t.Fatal("read a different config from host Git")
+	}
+}
+
+func TestGitSettingsRetainUnconfirmedLaunch(t *testing.T) {
+	repo := linkedGitSettingsProject(t)
+	root, err := gitSettingsRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
+	var dir string
+	spec := RunSpec{Ctx: ctx, Image: "i", Repo: repo, Cmd: []string{"true"}, Batch: true, Quiet: true,
+		OnRuntimeLaunch: func() {
+			defer cancel()
+			files, err := filepath.Glob(filepath.Join(root, "boxes", "*", ".git", "config"))
+			if err != nil || len(files) != 1 {
+				t.Errorf("missing private config %v %v", files, err)
+				return
+			}
+			dir = filepath.Dir(filepath.Dir(files[0]))
+			boxGitConfig(t, &gitSettings{dir: dir}, "remote.origin.url", "/box")
+		}}
+	_, err = Run(cfg, recorderRuntime(t, filepath.Join(t.TempDir(), "runtime")), spec)
+	if err == nil || dir == "" || len(loadSavedGitSettings(root)) != 0 {
+		t.Fatalf("unconfirmed cancellation: %q %v", dir, err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	}
+	next := prepared(t, repo)
+	defer next.close()
+	if !slices.Equal(boxConfigList(t, next)["remote.origin.url"], []string{"/box"}) {
+		t.Fatal("lost private settings after confirmed retirement")
 	}
 }
