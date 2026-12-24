@@ -175,9 +175,8 @@ func ignoreGlob(glob string) (string, error) {
 }
 
 type ignoreMachine struct {
-	volumes []string
-	steps   []fsfilter.IgnoreStep
-	edges   map[[2]uint32]uint32
+	steps []fsfilter.IgnoreStep
+	edges map[[2]uint32]uint32
 }
 
 func (m ignoreMachine) private(rel string, dir bool, profile fsfilter.Profile) bool {

@@ -210,7 +210,8 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			return shadowed(rel)
 		}
 		links = append(links, linksInside(repo, hiddenDirs)...)
-		if err := refuseExposedLinks(repo, ignored.linksToCheck(repo, links, profile), mountedLinkObject(repo, hiddenAt)); err != nil {
+		links = ignored.linksToCheck(repo, links, profile, func(parent string) bool { return covers(decoys, parent) })
+		if err := refuseExposedLinks(repo, links, mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
 		}
 	}

@@ -233,7 +233,6 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 		}
 		f.Close()
 		retain(path.Dir(folder), true)
-		machine.volumes = append(machine.volumes, folder)
 	}
 	if len(exceptions) == 0 {
 		return machine, nil
@@ -246,22 +245,20 @@ func ignoredHidden(root string, inventory *filesystemInventory, profile fsfilter
 	for _, name := range names {
 		rules = append(rules, ignoreRule{expr: regexp.QuoteMeta(ignoreBytes(name)), exception: true})
 	}
-	final, err := compileIgnore(rules)
-	final.volumes = machine.volumes
-	return final, err
+	return compileIgnore(rules)
 }
 
-// A private virtual environment often links to the computer's interpreter.
-// Its link is inside the volume cover and its absolute target is outside the
-// checkout. Do not relax the existing checks on secret or .coopignore links.
-func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilter.Profile) []string {
-	if len(m.volumes) == 0 || len(links) == 0 {
+// Ignored virtual environments often link to the computer's interpreter.
+// The whole parent must be hidden, with or without a box.private volume.
+// Do not relax the existing checks on secret or .coopignore links.
+func (m ignoreMachine) linksToCheck(root string, links []string, profile fsfilter.Profile, covered func(string) bool) []string {
+	if len(m.steps) == 0 || len(links) == 0 {
 		return links
 	}
 	shadowed := NewShadowDecider(root)
 	return slices.DeleteFunc(links, func(rel string) bool {
 		parent := path.Dir(rel)
-		if !covers(m.volumes, parent) || !m.private(parent, true, profile) {
+		if !m.private(parent, true, profile) || !covered(parent) {
 			return false
 		}
 		if hidden, err := shadowed(rel); hidden || err != nil {

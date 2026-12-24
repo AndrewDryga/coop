@@ -175,6 +175,11 @@ func TestIgnoredHiddenExactShares(t *testing.T) {
 }
 
 func TestIgnoredHiddenPrivateToolLink(t *testing.T) {
+	t.Run("ignored", func(t *testing.T) { testIgnoredToolLink(t, false) })
+	t.Run("private volume", func(t *testing.T) { testIgnoredToolLink(t, true) })
+}
+
+func testIgnoredToolLink(t *testing.T, volume bool) {
 	pinHome(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	repo, _ := gitrepo.New(t)
@@ -190,12 +195,14 @@ func TestIgnoredHiddenPrivateToolLink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(alias, "tool"), filepath.Join(repo, ".venv/bin/python")); err != nil {
 		t.Fatal(err)
 	}
-	review, err := ReviewPrivateFolders(repo, []string{".venv"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := review.save(t.Context(), review.effective()); err != nil {
-		t.Fatal(err)
+	if volume {
+		review, err := ReviewPrivateFolders(repo, []string{".venv"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := review.save(t.Context(), review.effective()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	snapshot, err := captureRememberedFilesystemSnapshot(t.Context(), repo, ignoredProfile(repo), nil)
 	if err != nil {
@@ -203,6 +210,9 @@ func TestIgnoredHiddenPrivateToolLink(t *testing.T) {
 	}
 	if err := snapshot.revalidate(); err != nil {
 		t.Fatal(err)
+	}
+	if !snapshot.secretPaths()[".venv/bin/python"] {
+		t.Fatal("the host interpreter link was visible")
 	}
 	writeRepoFile(t, filepath.Join(repo, ".coopignore"), ".venv/bin/python\n")
 	if _, err := captureFilesystemSnapshot(repo, ignoredProfile(repo), nil, nil); err == nil || !strings.Contains(err.Error(), ".venv/bin/python") {

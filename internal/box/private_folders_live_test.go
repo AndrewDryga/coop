@@ -80,9 +80,10 @@ review:
     CHECK_BUILD: review
 `
 	files := map[string]string{
-		".gitignore":                 ".next/\nnode_modules/\n.cache/\n.venv/\n",
+		".gitignore":                 ".next/\nnode_modules/\n.cache/\n.venv/\n.local-env/\n",
 		".cache/other/host":          "private\n",
 		".cache/webpack/host":        "private\n",
+		".local-env/bin/activate":    "host\n",
 		".venv/bin/activate":         "host\n",
 		project.File:                 settings,
 		"web/" + project.File:        "box:\n  env:\n    DEV_BUILD: member\nreview:\n  env:\n    CHECK_BUILD: member\n",
@@ -99,8 +100,10 @@ review:
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("/usr/bin/true", filepath.Join(repo, ".venv/bin/python")); err != nil {
-		t.Fatal(err)
+	for _, env := range []string{".venv", ".local-env"} {
+		if err := os.Symlink("/usr/bin/true", filepath.Join(repo, env, "bin/python")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	spec := RunSpec{Image: cfg.BaseImage, Repo: repo, Cache: true, Batch: true, Quiet: true}
 	cacheVolume, _, err := projectCacheVolume(spec)
@@ -139,7 +142,7 @@ review:
 	first := run(spec, `set -eu
 [ "$DEV_BUILD" = first ]
 [ -z "${CHECK_BUILD+x}" ]
-for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt .cache/other/host .cache/webpack/host .venv/bin; do
+for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt .cache/other/host .cache/webpack/host .venv/bin .local-env/bin; do
   if [ -e "$f" ]; then echo "HOST FILE VISIBLE: $f"; exit 1; fi
 done
 [ -w node_modules ] && [ -w .next ] && [ -w build/out ]

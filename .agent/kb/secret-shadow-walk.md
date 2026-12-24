@@ -10,6 +10,10 @@ The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the 
 decisions before spelling expansion (see [[filesystem-enforcement]]). It walks the whole repository, skipping only
 `.git` and directories it hides, and asks `shadowpath.NewDecider` about each path. The separate
 `ignoredHidden` check also covers Git-ignored dotfiles and ignored children of dot folders.
+Inside a fully hidden ignored folder (for example a virtual environment), an absolute
+link to a tool outside the checkout can stay behind the cover. Both the written target
+and its resolved path must be outside. Keep secret-name, moved-file and `.coopignore`
+checks and recheck the target at admission even if the link inode is unchanged.
 Task state has dedicated access rules, so `.agent/tasks`
 (artifacts, `tmp/` worktrees and clones) is walked too and can't be skipped. A secret in a task's
 scratch clone is still a secret.
@@ -185,6 +189,7 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+- 2026-12-24 — Checked ignored virtual environments with and without private volumes.
 - 2026-12-24 — Checked the decider and both launch paths. Git ignores are a separate
   admission layer. Existing hidden names still participate in identity and link checks.
   Host scans can include more files than a running box can open.

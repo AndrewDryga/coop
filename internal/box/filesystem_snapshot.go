@@ -348,7 +348,8 @@ func hiddenLinksStayHidden(root string, inventory *filesystemInventory, flags ma
 			links = append(links, rel)
 		}
 	}
-	return refuseExposedLinks(root, inventory.ignored.linksToCheck(root, links, profile), func(rel string) (linkObject, error) {
+	links = inventory.ignored.linksToCheck(root, links, profile, func(parent string) bool { return flags[parent]&fsfilter.Secret != 0 })
+	return refuseExposedLinks(root, links, func(rel string) (linkObject, error) {
 		object, ok := objects[rel]
 		return linkObject{exists: ok, dir: object.mode.IsDir(), hidden: flags[rel]&fsfilter.Secret != 0}, nil
 	})
