@@ -111,7 +111,7 @@ func (a *app) recoverSetup(repo, request string) (*setupPublication, error) {
 		return &r, err
 	}
 	if !done {
-		if err := r.Update.Resume(ctx, repo, r.Index, func() bool { return *currentSetupBase(repo) == want }); err != nil {
+		if err := r.Update.Apply(ctx, repo, r.Index, func() bool { return *currentSetupBase(repo) == want }); err != nil {
 			return &r, err
 		}
 	}

@@ -52,10 +52,17 @@ func TestReviewedIndexUpdate(t *testing.T) {
 			case "invalid":
 				u.After = "HEAD"
 			}
+			apply := func() error {
+				version, err := IndexGeneration(t.Context(), repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return u.Apply(t.Context(), repo, version, func() bool { return true })
+			}
 			staged := out("ls-files", "-sv")
 			if mode == "replay" || mode == "skip-worktree" || mode == "split" || mode == "global" {
 				for range 2 {
-					if err := u.Apply(repo); err != nil {
+					if err := apply(); err != nil {
 						t.Fatal(err)
 					}
 					if mode == "split" || mode == "global" {
@@ -74,7 +81,7 @@ func TestReviewedIndexUpdate(t *testing.T) {
 				if mode != "locked" && u.Check(t.Context(), repo) == nil {
 					t.Fatal("preflight accepted incompatible change")
 				}
-				if err := u.Apply(repo); err == nil || out("ls-files", "-sv") != staged {
+				if err := apply(); err == nil || out("ls-files", "-sv") != staged {
 					t.Fatalf("expected refusal with unchanged index, got %v, %s", err, out("ls-files", "-sv"))
 				}
 			}
@@ -91,7 +98,7 @@ func TestReviewedIndexUpdate(t *testing.T) {
 }
 
 func TestReviewedIndexRecovery(t *testing.T) {
-	for _, mode := range []string{"split", "unchanged", "restaged", "locked", "switched", "replaced lock", "absent"} {
+	for _, mode := range []string{"split", "unchanged", "restaged", "locked", "switched", "replaced lock", "changed lock", "paused", "moved index", "absent"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, git := viewTestRepo(t)
 			out := func(args ...string) string { return strings.TrimSpace(string(readOut(t, repo, args...))) }
@@ -117,6 +124,10 @@ func TestReviewedIndexRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			shared := out("rev-parse", "--shared-index-path")
+			if mode == "split" && shared == "" {
+				t.Fatal("expected a split index")
+			}
 			version, err := IndexGeneration(t.Context(), repo)
 			if err != nil {
 				t.Fatal(err)
@@ -129,11 +140,25 @@ func TestReviewedIndexRecovery(t *testing.T) {
 				write(lock, "other")
 			}
 			prior := out("ls-files", "-sv")
-			err = u.Resume(t.Context(), repo, version, func() bool {
+			err = u.Apply(t.Context(), repo, version, func() bool {
 				if _, err := os.Lstat(lock); err != nil {
 					t.Fatal("missing index lock")
 				}
-				if mode == "replaced lock" {
+				switch mode {
+				case "paused":
+					write(filepath.Join(repo, ".git", "MERGE_HEAD"), base+"\n")
+				case "moved index":
+					data, err := os.ReadFile(index)
+					if err != nil {
+						t.Fatal(err)
+					}
+					write(index+".other", string(data))
+					if err := os.Rename(index+".other", index); err != nil {
+						t.Fatal(err)
+					}
+				case "changed lock":
+					write(lock, "stray write")
+				case "replaced lock":
 					if err := os.Rename(lock, lock+".old"); err != nil {
 						t.Fatal(err)
 					}
@@ -147,6 +172,9 @@ func TestReviewedIndexRecovery(t *testing.T) {
 				}
 			} else if _, err := os.Lstat(lock); !os.IsNotExist(err) {
 				t.Fatalf("index lock leaked: %v", err)
+			}
+			if got := out("rev-parse", "--shared-index-path"); got != shared {
+				t.Fatalf("split base changed from %q to %q", shared, got)
 			}
 			if mode == "split" || mode == "unchanged" || mode == "absent" {
 				if err != nil || out("show", ":one") != "candidate" || out("ls-files", "-sv", "tracked.txt") != prior {

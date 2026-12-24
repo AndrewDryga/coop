@@ -237,7 +237,8 @@ a preview shows every byte of it. It is committed as mode 100644 whatever its mo
 the file as it is now under `tool_versions` (`uncommitted` stays empty), and a link, a file the last commit has, or another staged version is refused.
 The desktop setup page shows the text and commits it on a second press. Once confirmed, the
 operation runs to completion. After moving the ref, a two-tree `read-tree -i -m` merges the
-addition into the index under Git's own lock. A different version staged during the commit
+addition in a private snapshot. Coop takes Git's index lock and verifies both
+the original staging and the prepared index before installing the result. A different version staged during the commit
 survives and the error names the commit that landed. The working tree stays untouched.
 
 **A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and co:op edits
@@ -250,6 +251,7 @@ and returns a notice with the lines to add to the link's target.
 
 - 2026-12-24. Verify retained and generated hooks across registered worktrees before changing the Git hooks path.
 
+- 2026-12-24 — use the same staging checks on first publication and retry, including split indexes.
 - 2026-12-24 — retain the signed setup commit and recover the index on an exact retry after publication.
 
 - 2026-12-24. Setup mirrors and the temporary index use the private Git snapshot root. Signed setup checks staged paths again after signing.

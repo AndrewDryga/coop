@@ -121,7 +121,12 @@ func TestRecordToolVersionsPreservesConcurrentStaging(t *testing.T) {
 	projectGit(t, repo, "add", "README.md", ".tool-versions")
 	writeSetupFile(t, repo, ".tool-versions", "nodejs 24.0.0\n")
 	before := projectGit(t, repo, "write-tree")
-	if err := (forkspace.ReviewedIndexUpdate{Before: base, After: id}).Apply(repo); err == nil {
+	version, err := forkspace.IndexGeneration(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := forkspace.ReviewedIndexUpdate{Before: base, After: id}
+	if err := update.Apply(t.Context(), repo, version, func() bool { return true }); err == nil {
 		t.Fatal("overwrote a competing staged version")
 	}
 	if projectGit(t, repo, "write-tree") != before || projectGit(t, repo, "show", ":.tool-versions") != "nodejs 25.0.0" {

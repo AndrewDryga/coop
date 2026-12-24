@@ -335,7 +335,7 @@ host. `commitPaths` (`internal/cli/init_commit.go`) uses plumbing the view alrea
 `commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
 config name, refused when there is none), `update-ref HEAD <new> <old>` through
 `GitRefCommand`, then `ReviewedIndexUpdate.Apply` merges the two trees on the live index with
-`read-tree -i -m`. Git checks staging under the index lock and leaves working files alone.
+`read-tree -i -m`. Coop verifies staging under the index lock and leaves working files alone.
 `Check` first tests the same merge against a disposable index before signing, so no lock
 spans a prompt or signer. `forkspace.GitCommandWithIndex` (`gitindex.go`) uses `GitCommand` with
 `GIT_INDEX_FILE` naming the caller's own index, for `read-tree`, `update-index`, `write-tree` and
@@ -502,9 +502,12 @@ and does not lock an entire namespace against an external Git client.
 
 The private setup receipt names the parent, branch, tip, tree delta and original
 index generation. A retry verifies the commit and checks only the selected paths.
-If they already match, no staging change is needed. Otherwise prepare the two-tree
-merge in a snapshot, flatten any private split base and check the original generation
-again under the live index lock. An absent index requires an explicit empty index
+If they already match, no staging change is needed. On both first publication
+and retry, prepare the two-tree merge in a snapshot. Only a snapshot with a
+verified split input may override the normal split policy. Use the existing
+base and reject a new base or an oversized pair. Under the live index lock,
+recheck the checkout, original staging generation, operation markers, lock
+identity and prepared bytes. Sync the directory before retiring the receipt. An absent index requires an explicit empty index
 in the snapshot. Otherwise Git assumes a first checkout and stages unrelated paths.
 Preserve another writer's lock. A process killed while holding its own lock can leave
 an ordinary Git lock for the owner to inspect. See [[init-plan-runs-on-a-mirror]].
@@ -543,6 +546,8 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24 — Check the first setup install and recovery under the same lock. Retain the original split base.
 
 - 2026-12-24 — Report local command edits behind Git index hints in the CLI,
   fork, session and loop readers. Checked split and cone sparse indexes, staged

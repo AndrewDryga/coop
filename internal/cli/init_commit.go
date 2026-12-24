@@ -983,15 +983,12 @@ func (a *app) commitPaths(repo string, p initPreview, setup *uncommittedSetup, m
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and the checkout changed",
 			"The staging area was left alone.", "Commit: "+shortCommitID(id)+" "+message, checkStaging, p.retryAdvice())
 	}
-	if version == "absent" && head != "" {
-		err = update.Resume(ctx, repo, version, func() bool { return *currentSetupBase(repo) == published })
-	} else {
-		err = update.Apply(repo)
-	}
+	err = update.Apply(ctx, repo, version, func() bool { return *currentSetupBase(repo) == published })
 	if err != nil {
 		// Name a path-limited repair only if the same change would still
 		// merge. A reset could otherwise discard a competing staged edit.
-		if !toolVersions && p.apply == "" && published.current(repo) && update.Check(ctx, repo) == nil {
+		if current, checkErr := forkspace.IndexGeneration(ctx, repo); checkErr == nil && current == version &&
+			!toolVersions && p.apply == "" && published.current(repo) && update.Check(ctx, repo) == nil {
 			checkStaging = "Update the index: git reset -- " + ui.SafeInline(shellWords(setup.paths))
 		}
 		return id, initFailed("Committed "+commitWhat(toolVersions)+", and could not update the index",

@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
 )
 
-// Only the live two-tree merge fails. The prepublication dry run, private
-// read-tree and the signed ref update all succeed.
-func interruptSetupMerge(t *testing.T, after bool) func() {
+// Only the post-publication two-tree merge fails. The prepublication
+// dry run and signed ref update both succeed.
+func interruptSetupMerge(t *testing.T, touch string) func() {
 	t.Helper()
 	path := os.Getenv("PATH")
 	git, err := exec.LookPath("git")
@@ -20,8 +22,10 @@ func interruptSetupMerge(t *testing.T, after bool) func() {
 	bin := t.TempDir()
 	run := shellWords([]string{git}) + ` "$@"`
 	attempt := ""
-	if after {
-		attempt = run
+	if touch != "" {
+		// The owner replaced the index with the same entries between
+		// publication and private merge. Let the merge itself succeed.
+		attempt = "touch -t 202001010000 " + shellWords([]string{touch}) + " && exec " + run
 	}
 	script := `#!/bin/sh
 case " $* " in
@@ -38,7 +42,7 @@ exec ` + run + "\n"
 }
 
 func TestInitRecoversPublishedSetup(t *testing.T) {
-	for _, scenario := range []string{"before index", "after index", "staged", "branch", "apply unborn"} {
+	for _, scenario := range []string{"before index", "after index", "restaged", "split", "staged", "branch", "apply unborn"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
 			t.Setenv("GIT_CONFIG_GLOBAL", hostSigningConfig(t))
@@ -53,10 +57,21 @@ func TestInitRecoversPublishedSetup(t *testing.T) {
 			writeSetupFile(t, repo, "other", "staged\n")
 			projectGit(t, repo, "add", "other")
 			writeSetupFile(t, repo, "other", "working\n")
+			var shared, touch string
+			if scenario == "split" {
+				projectGit(t, repo, "update-index", "--split-index")
+				shared = projectGit(t, repo, "rev-parse", "--shared-index-path")
+				if shared == "" {
+					t.Fatal("missing shared base")
+				}
+			}
+			if scenario == "restaged" {
+				touch = filepath.Join(repo, ".git/index")
+			}
 			var preview initPlanJSON
 			runInitJSON(t, a, []string{"--plan", "--json"}, &preview)
 			args := []string{"--commit", preview.Git.UncommittedDigest, "--sign", "--json"}
-			restore := interruptSetupMerge(t, scenario == "after index")
+			restore := interruptSetupMerge(t, touch)
 			if apply {
 				args = []string{"--apply", preview.Digest, "--commit-changes", "--sign", "--json"}
 				var out initApplyJSON
@@ -67,6 +82,30 @@ func TestInitRecoversPublishedSetup(t *testing.T) {
 				t.Fatalf("expected index failure: %v", refusal)
 			}
 			restore()
+			if scenario == "after index" {
+				// Finish the real install, then simulate a crash between
+				// installing the index and deleting the receipt.
+				root, err := forkspace.OpenStateRoot(repo, "setup", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer root.Close()
+				files, err := filepath.Glob(filepath.Join(root.Name(), "*.json"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("pending setup: %v, %v", files, err)
+				}
+				body, err := os.ReadFile(files[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				var installed initCommitJSON
+				if runInitJSON(t, a, args, &installed) != 0 || !installed.Committed {
+					t.Fatal("did not install the index")
+				}
+				if err := os.WriteFile(files[0], body, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			tip := projectGit(t, repo, "rev-parse", "HEAD")
 			if !hasSignature(repo, tip) {
 				t.Fatal("setup was not signed")
@@ -83,7 +122,7 @@ func TestInitRecoversPublishedSetup(t *testing.T) {
 			}
 			var plan initPlanJSON
 			runInitJSON(t, a, []string{"--plan", "--json"}, &plan)
-			if scenario == "staged" || scenario == "branch" {
+			if scenario == "staged" || scenario == "branch" || scenario == "restaged" {
 				staged := projectGit(t, repo, "ls-files", "--stage")
 				if code, _ := initRefusal(t, a, args...); code == 0 || projectGit(t, repo, "ls-files", "--stage") != staged || projectGit(t, repo, "rev-parse", "HEAD") != tip {
 					t.Fatal("replayed across a conflict")
@@ -100,6 +139,9 @@ func TestInitRecoversPublishedSetup(t *testing.T) {
 				if runInitJSON(t, a, args, &out) != 0 || !out.Committed || out.Commit != tip || len(out.Paths) == 0 {
 					t.Fatalf("retry did not recover %s: %+v", tip, out)
 				}
+			}
+			if shared != "" && projectGit(t, repo, "rev-parse", "--shared-index-path") != shared {
+				t.Fatal("recovery changed the split base")
 			}
 			if projectGit(t, repo, "rev-parse", "HEAD") != tip || projectGit(t, repo, "diff", "--cached", "--name-only") != "other" ||
 				projectGit(t, repo, "show", ":other") != "staged" || projectGit(t, repo, "status", "--short", "--", "other") != "AM other" {
