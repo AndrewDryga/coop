@@ -198,7 +198,11 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	if oldHead == "" || resolvedBase == "" {
 		return 0, fmt.Errorf("cannot resolve signing range %s..HEAD", base)
 	}
-	base, err := signRangeBase(repo, resolvedBase, oldHead)
+	replacements, err := forkspace.ObserveReplacements(context.Background(), repo)
+	if err != nil {
+		return 0, fmt.Errorf("check Git replacements before signing: %w", err)
+	}
+	base, err = signRangeBase(repo, resolvedBase, oldHead)
 	if err != nil {
 		return 0, err
 	}
@@ -258,6 +262,19 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	if err := checkSigningTarget(repo, branchRef, plan.roots); err != nil {
 		return 0, err
 	}
+	current, err := forkspace.ObserveReplacements(ctx, repo)
+	if err != nil {
+		return 0, fmt.Errorf("recheck Git replacements before applying signed commits: %w", err)
+	}
+	if current != replacements {
+		return 0, ui.CommandFailed("Could not apply the signed commits", "Git replacements changed while co:op was signing.",
+			[2]string{"", "Review the replacements before running coop sign again."})
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	// Once started, finish the swap and carry any reopened reviews even if
+	// the signer is interrupted. A killed Git may already have moved the ref.
 	if err := forkspace.GitRefCommand(context.Background(), repo, "update-ref", "-m", forkspace.ResignReflogMessage, branchRef, newHead, oldHead).Run(); err != nil {
 		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while co:op was signing.\n"+err.Error(),
 			[2]string{"", "Review the current branch before running coop sign again."})

@@ -493,6 +493,10 @@ The view ignores replacements when it reads objects. A host program can still us
 `ObserveReviewBase` binds the sorted logical replacement names, IDs and symbolic
 targets in the same snapshot. Packing refs and adding unrelated tags keep the review
 valid. Omitting an empty set keeps existing approvals valid in an ordinary repository.
+Signing compares the same mapping before planning and under the ref authority lock
+just before moving the branch. A mismatch leaves the original commits in place.
+The lock coordinates Coop controllers only. The branch update compares its old ID,
+and does not lock an entire namespace against an external Git client.
 
 ### Publication during a Git operation
 
@@ -514,6 +518,8 @@ without a branch adopts the selected destination on its first retry.
 These reads cannot reserve the checkout against a later external edit.
 
 ## Changelog
+
+- 2026-12-24 — signing rechecks logical replacements across a signing prompt.
 
 - 2026-12-24 — Existing ordinary forks separate linked Git objects on writable use.
   The copy and its retry state stay under the private generation authority. Rechecks

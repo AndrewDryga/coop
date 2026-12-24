@@ -253,6 +253,28 @@ func checkGitPublicationDir(dir string) error {
 	return nil
 }
 
+// ObserveReplacements pins the mapping a host client may apply to otherwise
+// unchanged object IDs. Never refresh the working index for this observation.
+func ObserveReplacements(ctx context.Context, repo string) ([sha256.Size]byte, error) {
+	view, err := snapshotGitView(ctx, repo, nil)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	defer os.RemoveAll(view.dir)
+	return replacementDigest(ctx, repo, view.observationEnv(IndependentGitEnv()))
+}
+
+func replacementDigest(ctx context.Context, repo string, env []string) (digest [sha256.Size]byte, err error) {
+	replacements := sha256.New()
+	list := TrustedGitCommand(ctx, repo, env, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/replace/")
+	list.Stdout = replacements
+	if err := list.Run(); err != nil {
+		return digest, err
+	}
+	replacements.Sum(digest[:0])
+	return digest, nil
+}
+
 // ObserveReviewBase fingerprints the checkout a host file approval will
 // affect. Read HEAD and the requested index entries from the same private
 // snapshot. Never refresh the actual index or run a worktree filter.
@@ -331,15 +353,12 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 	// Our commands ignore replacements. A host tool can see different
 	// contents under an unchanged object ID. Bind logical replacements
 	// only, so packing refs and creating unrelated tags stay invisible.
-	replacements := sha256.New()
-	list := TrustedGitCommand(ctx, repo, env, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(objectname)%00%(symref)", "refs/replace/")
-	list.Stdout = replacements
-	if err := list.Run(); err != nil {
+	digest, err := replacementDigest(ctx, repo, env)
+	if err != nil {
 		return "", err
 	}
-	empty := sha256.Sum256(nil)
-	if digest := replacements.Sum(nil); !bytes.Equal(digest, empty[:]) {
-		_ = enc.Encode([]any{"replacements", digest})
+	if digest != sha256.Sum256(nil) {
+		_ = enc.Encode([]any{"replacements", digest[:]})
 	}
 	prefix := ":(literal)"
 	if fold {

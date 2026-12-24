@@ -4,7 +4,7 @@ description: full implementation requests continue past verified slices through 
 scope: agent-workflow
 sources: [AGENTS.md, .agent/skills/work/SKILL.md, .agent/skills/spec/SKILL.md, .agent/skills/sweep/SKILL.md, internal/scaffold/templates/skills/work/SKILL.md, internal/scaffold/templates/skills/spec/SKILL.md, internal/scaffold/templates/skills/sweep/SKILL.md]
 check: none
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # Let the requested outcome control when work stops
@@ -31,6 +31,11 @@ the user explicitly confirms that ownership, resume the same task and reconcile 
 the lifecycle command; do not ask again for authority already supplied. This never authorizes taking
 over a genuinely separate active task, stopping another worker, overwriting its changes, or ignoring
 the single-writer rule. Coordinate those workers while continuing independent authorized work.
+
+When a user asks for continuity across interruptions, record the next concrete action,
+pending checks and current writer in the task. A tracker state or a scheduled retry
+is not a reason to stop local work. On resumption, check for a live writer before
+editing and continue the first actionable item, even if a different task is blocked.
 
 A request to finish faster changes execution, not the approved scope or verification bar. Optimize
 delegation, dependency ordering and feedback latency; do not substitute a smaller first release for
@@ -65,6 +70,10 @@ and options using simple language and show recommended one". The final answer mu
 choices itself; a linked spec is supporting detail, not a substitute for an understandable question.
 
 ## Changelog
+
+- 2026-12-24 — the owner reported another premature stop. Checked AGENTS.md and
+  both copies of work, spec and sweep. None makes a retry a substitute for doing
+  the work. A live writer and a stale claim still require different handling.
 
 - 2026-12-23 — the owner asked why work stopped with authorized fixes still open. Checked
   AGENTS.md and both copies of work, spec and sweep. All seven support continuing after

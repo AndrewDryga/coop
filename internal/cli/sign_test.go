@@ -1182,3 +1182,46 @@ func TestSigningLeavesPausedMergeAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestSigningRechecksReplacementRefs(t *testing.T) {
+	for _, change := range []string{"added", "repointed", "removed", "packed with unrelated tag"} {
+		t.Run(change, func(t *testing.T) {
+			repo, git := signingRepo(t)
+			git("commit", "-q", "--allow-empty", "-m", "first")
+			first := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git("commit", "-q", "--allow-empty", "-m", "base")
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			git("commit", "-q", "--allow-empty", "-m", "candidate")
+			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			name := "refs/replace/" + head
+			if change != "added" {
+				git("update-ref", name, first)
+			}
+			a := &app{cfg: &config.Config{}}
+			a.beforeSignRefUpdate = func(_, _, _, _ string) {
+				switch change {
+				case "added", "repointed":
+					git("update-ref", name, base)
+				case "removed":
+					git("update-ref", "-d", name)
+				default:
+					git("tag", "unrelated", base)
+					git("pack-refs", "--all")
+				}
+			}
+			n, err := a.signUnpushed(repo, base)
+			if change == "packed with unrelated tag" {
+				if err != nil || n != 1 || !hasSignature(repo, "HEAD") {
+					t.Fatalf("signing after packing = %d, %v", n, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "replacement") || n != 0 {
+				t.Fatalf("signing after replacement %s = %d, %v", change, n, err)
+			}
+			if got := forkspace.GitOut(repo, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("branch changed to %s, want %s", got, head)
+			}
+		})
+	}
+}
