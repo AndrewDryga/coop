@@ -3,7 +3,7 @@ name: acp-trace-redaction
 description: redact MCP env/header value spans before trace truncation without changing the forwarded wire
 subsystem: acp
 sources: [internal/acpproxy/trace.go, internal/acpproxy/trace_mcp.go, internal/acpproxy/trace_mcp_test.go, internal/acpproxy/proxy.go, internal/secretscan/tool_inputs.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `forwardClientControlled` traces editor and replay frames before parsing or MCP projection.
@@ -12,7 +12,10 @@ Every `params.mcpServers[*].env[*].value` and `.headers[*].value` becomes `[REDA
 For a top-level JSON-RPC batch, the same paths are visited in every member before any protocol
 refusal; ordinary members and separators remain intact.
 The logging copy also masks structured `input_values` using the session activity filter.
-Other JSON bytes remain, including duplicate fields, number spelling and whitespace.
+A tool result may carry JSON in a string, for example a text block or a serialized argument.
+Inspect only object and array strings. Bound decoded candidates across each call to four
+layers and 8 MiB. Beyond that, omit the candidate string. Only changed strings are
+re-encoded. Duplicate fields, number spelling and surrounding whitespace survive.
 The forwarded input is never modified. Decoded keys match escaped spellings as well.
 
 The cheap path skips frames without `mcpServers`, `input_values` or a Unicode escape. Malformed candidate
@@ -21,6 +24,7 @@ general secret scrubber: prompts, tool results, URLs and command arguments still
 sharing traces. Existing trace files are not rewritten by this change.
 
 ## Changelog
+- 2026-12-24 — Cover quoted structured inputs in MCP text results and clipped arguments.
 - 2026-12-23 — Shared the structured input filter with session activity. The filter runs before trace truncation.
 - 2026-11-29 — reproduced batch-array leakage; extended the existing span traversal by one root
   array level and pinned mixed members, duplicate ancestors, malformed batches and truncation.

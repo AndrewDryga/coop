@@ -773,7 +773,7 @@ func TestSessionActivityRedactsRunbookValuesBeforeTruncation(t *testing.T) {
 	store, sess := newActivityTestStore(t)
 	activity := newSessionActivity(store, sess, "turn-1", sess.Workspace)
 	activity.observe(json.RawMessage(`{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Start runbook","rawInput":{"server":"ops","tool":"execute_runbook","arguments":{"input_values":{"code":"orchard-` + strings.Repeat("x", sessionActivityInputBytes+10) + `"},"runbook_id":"release"}}}}`))
-	activity.observe(json.RawMessage(`{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"input_values":{"code":"orchard"},"ok":true}}}`))
+	activity.observe(json.RawMessage(`{"update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"input_values":{"code":"orchard"},"ok":true},"content":[{"type":"text","text":"{\"input_values\":{\"code\":\"orchard\"},\"id\":\"deploy\"}"}]}}`))
 	activity.close(context.Background())
 	events := activityEvents(t, store, sess.ID)
 	if len(events) != 2 {

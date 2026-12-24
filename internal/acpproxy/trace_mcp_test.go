@@ -195,3 +195,12 @@ func TestTraceMCPRedactsStructuredInputsBeforeLineLimit(t *testing.T) {
 		want:  `{"params":{"update":{"rawInput":{"tool":"execute_runbook","arguments":{"input_values":"[REDACTED]","runbook_id":"release"}}}}}`,
 	}})
 }
+
+func TestTraceMCPRedactsQuotedToolResult(t *testing.T) {
+	traceMCPFrames(t, []traceMCPFrame{{
+		tag:             "box→editor",
+		input:           []byte(`{"params":{"update":{"content":[{"type":"text","text":"{\"input_values\":{\"code\":\"orchard` + strings.Repeat("x", traceMaxLineLen) + `\"},\"id\":\"deploy\"}"}]}}}`),
+		sensitiveValues: []string{"orchard"},
+		want:            `{"params":{"update":{"content":[{"type":"text","text":"{\"input_values\":\"[REDACTED]\",\"id\":\"deploy\"}"}]}}}`,
+	}})
+}

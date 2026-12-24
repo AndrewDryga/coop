@@ -328,7 +328,7 @@ func TestPresetPeerExportsOnlyItsReportedOutcome(t *testing.T) {
 
 func TestPublicActivityRedactsRunbookInputsOnReplay(t *testing.T) {
 	for _, kind := range []string{"tool.started", "tool.completed"} {
-		raw := json.RawMessage(`{"input":{"server":"ops","tool":"execute_runbook","arguments":{"input_values":{"code":"orchard"},"runbook_id":"release"}},"output":{"input_values":{"code":"orchard"}}}`)
+		raw := json.RawMessage(`{"input":{"server":"ops","tool":"execute_runbook","arguments":{"input_values":{"code":"orchard"},"runbook_id":"release"}},"output":{"input_values":{"code":"orchard"}},"content":[{"type":"text","text":"{\"input_values\":{\"code\":\"orchard\"},\"id\":\"deploy\"}"}]}`)
 		payload, ok := publicActivityPayload(kind, raw)
 		if !ok || strings.Contains(string(payload), "orchard") || !strings.Contains(string(payload), "release") {
 			t.Fatalf("replay %s: %s", kind, payload)
@@ -337,6 +337,13 @@ func TestPublicActivityRedactsRunbookInputsOnReplay(t *testing.T) {
 		page, err := publicEventPage(req)
 		if err != nil || strings.Contains(string(page), "orchard") || !strings.Contains(string(page), "execute_runbook") {
 			t.Fatalf("page %s: %s %v", kind, page, err)
+		}
+		for _, preview := range []string{`{"arguments":"{\"input\\u005fvalues\":{\"code\":\"orchard`, `{"arguments":"{\"input_values\":\"orchard\u00`} {
+			clipped, _ := json.Marshal(map[string]any{"tool_call_id": "deploy", "input": map[string]any{"truncated": true, "preview": preview}})
+			got, ok := publicActivityPayload(kind, clipped)
+			if !ok || strings.Contains(string(got), "orchard") || !strings.Contains(string(got), "withheld") || !strings.Contains(string(got), "deploy") {
+				t.Fatalf("nested preview %s: %s", kind, got)
+			}
 		}
 		old := json.RawMessage(`{"input":{"truncated":true,"preview":"{\"arguments\":{\"input_values\":{\"x\":\"orchard"}}`)
 		payload, ok = publicActivityPayload(kind, old)
