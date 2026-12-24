@@ -17,6 +17,7 @@ import (
 type editableHome struct {
 	dir     string
 	history []string
+	store   string // conversation index with its live WAL and sidecars
 	initial map[string]personalFile
 	files   *historyFiles
 	plugins personalSnapshot

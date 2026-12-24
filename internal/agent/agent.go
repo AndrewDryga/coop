@@ -146,6 +146,13 @@ type EditableSettings interface {
 	SettingsHistoryDir() string
 }
 
+// ConversationSettings keeps an index next to atomically replaced preferences.
+// Only the named history entries may follow a session into its private home.
+type ConversationSettings interface {
+	ConversationStorage() (dir, index string, folders []string)
+	ConversationPreferences(raw []byte, workdir string) ([]byte, error)
+}
+
 // HistorySidecars lists data directories used for prompt recall and undo.
 // They follow the same owner and generation as the conversation store.
 type HistorySidecars interface {

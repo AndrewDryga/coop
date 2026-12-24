@@ -59,10 +59,17 @@ func PrepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 	}
 	inHome := func(home string) *config.Config { return cfg.WithNativeHomes(map[string]string{provider: home}) }
 	var refresh func(string) error
-	if refresher, ok := ag.(agents.DefaultsRefresher); ok {
+	_, privateState := ag.(agents.ConversationSettings)
+	if refresher, ok := ag.(agents.DefaultsRefresher); ok && !privateState {
 		refresh = func(home string) error { return refresher.RefreshDefaults(inHome(home), Workdir(cfg, repo)) }
 	}
 	return prepareNativeHome(ctx, cfg, provider, account, repo, acp, func(home string) error {
+		if state, ok := ag.(agents.ConversationSettings); ok {
+			// Only the conversation store is durable. Generate onboarding and
+			// workspace trust in the per-launch copy, even on first use.
+			dir, _, _ := state.ConversationStorage()
+			return os.MkdirAll(filepath.Join(home, dir, "cache"), 0700)
+		}
 		return ag.EnsureDefaults(inHome(home), Workdir(cfg, repo))
 	}, refresh)
 }

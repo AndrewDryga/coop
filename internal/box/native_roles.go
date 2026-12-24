@@ -119,6 +119,16 @@ func (h personalFolder) settings() personalFolder {
 	return h
 }
 
+func (h personalFolder) preferences(a agents.ConversationSettings) personalFolder {
+	state, _, _ := a.ConversationStorage()
+	h.kind, h.sub = "preferences", filepath.Join("home", state)
+	return h
+}
+
+func (h personalFolder) privateSettings() bool {
+	return h.kind == "settings" || h.kind == "preferences"
+}
+
 func (h personalFolder) nestedSettings() bool { return h.kind == "settings" && h.sub != "home" }
 func (h personalFolder) grouped() bool {
 	return h.kind == "skills" || h.kind == "hooks" || h.nestedSettings()
@@ -213,9 +223,12 @@ func (h personalFolder) readPersonalFiles(root *os.File) (map[string]personalFil
 
 func (h personalFolder) readInputs(root *os.File, generated string) (map[string]personalFile, error) {
 	out := map[string]personalFile{}
-	if h.kind == "settings" && h.sub == "home" {
-		provider, _ := agents.Get(h.owner.Provider)
-		path := provider.(agents.ReviewedSettings).SettingsFile()
+	if h.kind == "preferences" || h.kind == "settings" && h.sub == "home" {
+		path := "settings.json"
+		if h.kind == "settings" {
+			provider, _ := agents.Get(h.owner.Provider)
+			path = provider.(agents.ReviewedSettings).SettingsFile()
+		}
 		data, err := readPersonalFile(root, path, 4<<20)
 		if errors.Is(err, os.ErrNotExist) {
 			return out, nil
@@ -341,7 +354,7 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		return map[string]personalFile{path: data}, nil
 	}
 	sub := h.sub
-	if h.kind == "settings" {
+	if h.privateSettings() {
 		sub = strings.TrimPrefix(sub, "home/")
 	}
 	dir, err := safefile.OpenDir(root, sub)
@@ -353,6 +366,15 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 	}
 	defer dir.Close()
 	files, err := h.readPersonalFiles(dir)
+	if err == nil && h.kind == "preferences" {
+		if data, ok := files["settings.json"]; ok {
+			a, _ := agents.Get(h.owner.Provider)
+			body, err := a.(agents.ConversationSettings).ConversationPreferences(data.Data, Workdir(h.cfg, h.owner.Project))
+			if err == nil && len(body) == 0 {
+				return nil, nil
+			}
+		}
+	}
 	if err == nil && h.nestedSettings() {
 		// Older generated file mounts may leave an empty placeholder.
 		provider, _ := agents.Get(h.owner.Provider)
@@ -467,7 +489,7 @@ func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot
 				}
 			}
 		}
-		if h.kind == "settings" {
+		if h.privateSettings() {
 			// The exact file a person reads stays outside every mounted home.
 			if h.sub != "home" {
 				dir := filepath.Join(root.path, id+".raw")
@@ -600,7 +622,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 					}
 				}
 			}
-		} else if h.kind != "settings" {
+		} else if !h.privateSettings() {
 			change.Diff, change.Refused = hostFileDiff(old.Data, data.Data, &change)
 		} else {
 			// Settings may include bearer tokens, inline credentials or command
@@ -635,7 +657,10 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				}
 				notes := []string{"Personal configuration file"}
 				var err error
-				if path == filepath.Base(a.SettingsFile()) {
+				if h.kind == "preferences" {
+					notes = []string{"Personal session preferences"}
+					_, err = provider.(agents.ConversationSettings).ConversationPreferences(data.Data, Workdir(h.cfg, h.owner.Project))
+				} else if path == filepath.Base(a.SettingsFile()) {
 					notes, err = a.SettingsChanges(old.Data, data.Data)
 				}
 				if err != nil {
@@ -732,6 +757,9 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 			a, _ := agents.Get(provider)
 			if _, ok := a.(agents.ReviewedSettings); ok {
 				folders = append(folders, h.settings())
+				if state, ok := a.(agents.ConversationSettings); ok {
+					folders = append(folders, h.preferences(state))
+				}
 				if _, ok := a.(agents.HistorySidecars); ok {
 					folders = append(folders, h.plugins())
 				}
@@ -754,6 +782,9 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 func (r HostFilesReview) PersonalKind() string {
 	if r.personal == nil {
 		return ""
+	}
+	if r.personal.home.privateSettings() {
+		return "settings"
 	}
 	return r.personal.home.kind
 }
@@ -866,7 +897,7 @@ func (h personalFolder) retireDraft(dir, id string) error {
 	if err := archive(id); err != nil {
 		return err
 	}
-	if h.kind == "settings" {
+	if h.privateSettings() {
 		return archive(id + ".raw")
 	}
 	return nil

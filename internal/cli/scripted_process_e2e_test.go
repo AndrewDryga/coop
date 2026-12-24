@@ -397,6 +397,10 @@ func processNativeHome(t *testing.T, layout procharness.Layout, provider, accoun
 
 func processPersistentDir(provider string) string {
 	a, _ := agents.Get(provider)
+	if state, ok := a.(agents.ConversationSettings); ok {
+		dir, _, _ := state.ConversationStorage()
+		return dir
+	}
 	if editable, ok := a.(agents.EditableSettings); ok {
 		return editable.SettingsHistoryDir()
 	}
@@ -404,6 +408,9 @@ func processPersistentDir(provider string) string {
 }
 
 func processProfileTarget(provider string) string {
+	if provider == "antigravity" {
+		return "<container>/home/node/.gemini/.coop-history"
+	}
 	return filepath.Join("<container>/home/node", agents.HomeDir(provider), processPersistentDir(provider))
 }
 
@@ -517,6 +524,9 @@ func recordedClientInputs(m processMount, provider string) bool {
 	base := filepath.Base(m.Source)
 	prefix := "<container>/home/node/" + agents.HomeDir(provider) + "/"
 	if a, ok := adapter.(agents.ReviewedSettings); ok && filepath.Dir(a.SettingsFile()) != "." && m.Target == prefix+filepath.Dir(a.SettingsFile()) {
+		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
+	}
+	if _, ok := adapter.(agents.ConversationSettings); ok && m.Target+"/" == prefix {
 		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
 	}
 	if _, ok := adapter.(agents.EditableSettings); ok && m.Target+"/" == prefix {

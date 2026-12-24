@@ -329,6 +329,41 @@ func (antigravityAgent) CredentialBroker() CredentialBrokerSpec {
 	}
 }
 
+func (antigravityAgent) ConversationStorage() (string, string, []string) {
+	return antigravityState, "conversation_summaries.db", []string{"conversations", "annotations", "brain"}
+}
+
+// The launcher selects the account family and records trust for this
+// workspace on every start. Neither is a change to the person's settings.
+func (antigravityAgent) ConversationPreferences(raw []byte, workdir string) ([]byte, error) {
+	if err := mcp.RejectDuplicateJSONKeys(raw); err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, fmt.Errorf("expected a settings object")
+	}
+	if family := string(fields["modelProvider"]); family == `"gemini"` || family == `""` {
+		delete(fields, "modelProvider")
+	}
+	if data, found := fields["trustedWorkspaces"]; found {
+		var dirs []string
+		if err := json.Unmarshal(data, &dirs); err != nil {
+			return nil, err
+		}
+		dirs = slices.DeleteFunc(dirs, func(dir string) bool { return dir == workdir })
+		if len(dirs) == 0 {
+			delete(fields, "trustedWorkspaces")
+		} else {
+			fields["trustedWorkspaces"], _ = json.Marshal(dirs)
+		}
+	}
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(fields)
+}
+
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (antigravityAgent) NativeMCPFile() string { return filepath.Join("config", "mcp_config.json") }
 

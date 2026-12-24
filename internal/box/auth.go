@@ -98,6 +98,9 @@ func mountedWritables(cfg *config.Config, spec RunSpec) []mountedWritable {
 			target := cfg.HomeInBox + "/" + agents.HomeDir(name)
 			if draft, ok := spec.editableHomes[name]; ok {
 				out = append(out, mountedWritable{Host: draft.dir, Box: target, Kind: name + " private settings"})
+				if draft.store != "" {
+					out = append(out, mountedWritable{Host: filepath.Join(home, draft.store), Box: filepath.Join(target, conversationStore), Kind: name + " conversation history"})
+				}
 				for _, history := range draft.history {
 					out = append(out, mountedWritable{Host: filepath.Join(home, history), Box: filepath.Join(target, history), Kind: name + " conversation history"})
 				}

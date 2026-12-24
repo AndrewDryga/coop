@@ -2122,6 +2122,31 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				return -1, err
 			}
 			client, _ := agents.Get(name)
+			if adapter, ok := client.(agents.ConversationSettings); ok {
+				dir, err := composedCopyDir(spec.Repo, artifacts.parent, runfiles.DraftPrefix("settings", name), privateRoots...)
+				if err != nil {
+					return -1, err
+				}
+				tmpDirs = append(tmpDirs, dir)
+				preferences := selected.preferences(adapter)
+				launch, err := preferences.prepareConversations(&spec, adapter, dir)
+				if err != nil {
+					return -1, err
+				}
+				if filtered != nil {
+					filtered.authoritySpec.editableHomes = spec.editableHomes
+				}
+				store := path.Join(cfg.HomeInBox, agents.HomeDir(name), conversationStore)
+				instructionMounts = append(instructionMounts, extraMount{decoyDir, path.Join(store, "cache")})
+				for _, file := range launch.masked {
+					instructionMounts = append(instructionMounts, extraMount{decoy.Name(), path.Join(store, file)})
+				}
+				pendingPersonal[dir] = true
+				personalSaves = append(personalSaves, func() error {
+					err := errors.Join(preferences.checkEditableAuth(spec.native, dir), launch.save(preferences, dir))
+					return preferences.cleanupPersonal(dir, &retainArtifacts, err)
+				})
+			}
 			if adapter, ok := client.(agents.ReviewedSettings); ok && path.Dir(adapter.SettingsFile()) != "." {
 				// The provider keeps settings in their own folder with the
 				// independently reviewed agents directory mounted below it.
@@ -3903,6 +3928,9 @@ func resolvedRoleTargets(cfg *config.Config, role *preset.Role) []agents.Target 
 func ensureAgentDefaults(cfg *config.Config, spec RunSpec, workdir string) error {
 	for _, name := range credentialScope(cfg, spec) {
 		if ag, ok := agents.Get(name); ok {
+			if draft, ok := spec.editableHomes[name]; ok && draft.store != "" {
+				continue // prepareConversations already generated defaults in the private root
+			}
 			if err := ag.EnsureDefaults(cfg, workdir); err != nil {
 				return fmt.Errorf("prepare %s defaults: %w", name, err)
 			}

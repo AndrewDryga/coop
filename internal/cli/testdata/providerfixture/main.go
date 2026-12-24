@@ -353,17 +353,33 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 		cmd := exec.Command(self, childArgs...)
 		cmd.Dir = parsed.Run.HostWorkdir
 		if activeScenario.NativeSession != nil {
+			var launchHome string
 			for _, m := range parsed.Run.Mounts {
-				if m.Target == "/home/node/"+agents.HomeDir(parsed.Run.Provider) {
+				target := "/home/node/" + agents.HomeDir(parsed.Run.Provider)
+				source := m.Source
+				if parsed.Run.Provider == "antigravity" {
+					if m.Target == target && !m.ReadOnly {
+						launchHome = m.Source
+					}
+					target += "/.coop-history"
+					source = filepath.Dir(m.Source)
+				}
+				if m.Target == target {
 					expected, pathErr := box.NativeHomePath(&config.Config{ConfigDir: filepath.Join(root, "config")}, parsed.Run.Provider, activeScenario.NativeSession.Account, parsed.Run.HostWorkdir, false)
-					if pathErr != nil || m.Source != expected || m.ReadOnly {
+					if pathErr != nil || source != expected || m.ReadOnly {
 						return errors.New("native session account does not match its mounted home")
 					}
-					parsed.Run.Env["COOP_PROVIDER_FIXTURE_NATIVE_HOME"] = m.Source
+					parsed.Run.Env["COOP_PROVIDER_FIXTURE_NATIVE_HOME"] = source
 				}
 			}
 			if parsed.Run.Env["COOP_PROVIDER_FIXTURE_NATIVE_HOME"] == "" {
 				return errors.New("native session has no mounted home")
+			}
+			if parsed.Run.Provider == "antigravity" {
+				if launchHome == "" {
+					return errors.New("missing private Antigravity home")
+				}
+				parsed.Run.Env["COOP_PROVIDER_FIXTURE_NATIVE_HOME"] = launchHome
 			}
 		}
 		cmd.Env = providerEnvironment(root, image, trace, scenarioPath, parsed.Run.Env)
@@ -876,7 +892,7 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		return err
 	}
 	repoMounts := 0
-	var codexHomes, snapshots, grokHomes, grokSessions, claudeHomes, claudeProjects int
+	var codexHomes, snapshots, grokHomes, grokSessions, claudeHomes, claudeProjects, agyHomes, agyHistory int
 	names, expired := modelCacheFixture()
 	targets := map[string]bool{}
 	sources := map[string]bool{}
@@ -916,6 +932,20 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 				return fmt.Errorf("repo mount source %q is not a directory", m.Source)
 			}
 			continue
+		}
+		if !m.ReadOnly && slices.Contains(providerHomes, "antigravity") {
+			switch m.Target {
+			case "/home/node/.gemini":
+				if name, err := generatedFixtureArtifactName(root, m.Source); err == nil && strings.HasPrefix(name, "coop-settings-antigravity-draft-") {
+					agyHomes++
+					continue
+				}
+			case "/home/node/.gemini/.coop-history":
+				if filepath.Base(m.Source) == "antigravity-cli" && credentialSourceMatches(root, "antigravity", filepath.Dir(m.Source), run) {
+					agyHistory++
+					continue
+				}
+			}
 		}
 		if !m.ReadOnly && slices.Contains(providerHomes, "claude") {
 			leaf := filepath.Base(m.Target)
@@ -1062,6 +1092,9 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			return err
 		}
 	}
+	if agyHomes != agyHistory || agyHomes > 1 {
+		return fmt.Errorf("run has %d Antigravity homes and %d conversation folders", agyHomes, agyHistory)
+	}
 	if claudeHomes != claudeProjects || claudeHomes > 1 {
 		return fmt.Errorf("run has %d Claude homes and %d conversation folders", claudeHomes, claudeProjects)
 	}
@@ -1125,6 +1158,9 @@ func validateGeneratedReadOnlyMount(root string, run runCommand, m mount, provid
 	providerHome := "/home/node/" + agents.HomeDir(run.Provider)
 	switch {
 	case strings.HasPrefix(name, "coop-decoy-"):
+		if slices.Contains(providerHomes, "antigravity") && filepath.Dir(m.Target) == "/home/node/.gemini/.coop-history" && slices.Contains([]string{"cache", "settings.json", "antigravity-oauth-token"}, filepath.Base(m.Target)) {
+			return nil
+		}
 		if !pathAtOrBelow(run.Workdir, m.Target) {
 			return fmt.Errorf("decoy mount target %q is outside the repo", m.Target)
 		}

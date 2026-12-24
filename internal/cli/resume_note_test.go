@@ -282,8 +282,17 @@ func TestEveryProviderPrintsTheExactInteractiveResumeCommand(t *testing.T) {
 					lastRun = line
 				}
 			}
+			source, target := f.home, "/home/node/"+agents.HomeDir(provider)
+			adapter, _ := agents.Get(provider)
+			if editable, ok := adapter.(agents.EditableSettings); ok {
+				source, target = filepath.Join(source, editable.SettingsHistoryDir()), filepath.Join(target, editable.SettingsHistoryDir())
+			}
+			if conversations, ok := adapter.(agents.ConversationSettings); ok {
+				state, _, _ := conversations.ConversationStorage()
+				source, target = filepath.Join(source, state), filepath.Join(target, ".coop-history")
+			}
 			if !strings.HasSuffix(lastRun, " "+verb+" "+resumedSession) ||
-				!strings.Contains(lastRun, "source="+f.home+",target=/home/node/"+agents.HomeDir(provider)) {
+				!strings.Contains(lastRun, "source="+source+",target="+target) {
 				t.Errorf("resume command did not pass the exact ID and mount the same home:\n%s", lastRun)
 			}
 		})

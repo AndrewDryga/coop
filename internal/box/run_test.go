@@ -3888,8 +3888,9 @@ func TestRunMountsAntigravityHomeInstructionsAndSkillsUnderDotGemini(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !containsSeq(args, []string{"--mount", networkMount("bind", home, "/home/node/.gemini", false)}) {
-				t.Errorf("Antigravity's home is not mounted at ~/.gemini:\n%q", args)
+			if containsSeq(args, []string{"--mount", networkMount("bind", home, "/home/node/.gemini", false)}) ||
+				!containsSeq(args, []string{"--mount", networkMount("bind", filepath.Join(home, "antigravity-cli"), "/home/node/.gemini/"+conversationStore, false)}) {
+				t.Error("expected the conversation store and a private settings root")
 			}
 			instructions, skills := false, false
 			for i := 0; i+1 < len(args); i++ {

@@ -91,7 +91,12 @@ to keep the changes for future sessions. You can resume the conversation immedia
 When co:op supplies MCP servers, the merged file stays read-only. To change accounts,
 use `coop login grok`.
 
-Antigravity uses a private copy of its `config/` folder. You can save a personal
+Each Antigravity session gets a fresh `.gemini` folder. Your conversations, plans
+and annotations stay available. Review changes to `antigravity-cli/settings.json`
+with `coop approve` after the session ends. co:op sets up your current workspace
+and account automatically. Those steps need no separate approval.
+
+Antigravity also gets a private copy of its `config/` folder. You can save a personal
 `mcp_config.json` there when co:op supplies no MCP servers. Review the configuration
 and its helper files together with `coop approve`. The review lists changes to
 `config/agents/` separately. Your conversation history stays available throughout.

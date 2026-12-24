@@ -113,8 +113,16 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 				t.Fatal("persistent settings root mounted")
 			}
 		}
-		if !strings.Contains(string(args), networkMount("bind", filepath.Join(home, leaf), filepath.Join(target, leaf), false)) ||
-			strings.Contains(string(args), networkMount("bind", other, target, false)) ||
+		dst := filepath.Join(target, leaf)
+		if state, ok := ag.(agents.ConversationSettings); ok {
+			leaf, _, _ = state.ConversationStorage()
+			dst = filepath.Join(target, conversationStore)
+			if strings.Contains(string(args), networkMount("bind", home, target, false)) {
+				t.Fatal("persistent settings root mounted")
+			}
+		}
+		if !strings.Contains(string(args), networkMount("bind", filepath.Join(home, leaf), dst, false)) ||
+			strings.Contains(string(args), networkMount("bind", filepath.Join(other, leaf), dst, false)) ||
 			roleDir == "" || !strings.Contains(string(args), roleDir+":"+cfg.HomeInBox+"/"+support.HomeDir+":ro") {
 			t.Fatalf("%s: expected selected home and read-only role folder", marker)
 		}

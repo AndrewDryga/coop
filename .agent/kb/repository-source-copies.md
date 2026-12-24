@@ -2,7 +2,7 @@
 name: repository-source-copies
 description: skills and fallback copies retain rooted content authority and validate links only after relocation; a lead's own agents are copied without following any link
 subsystem: box
-sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/native_editable.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
+sources: [internal/runfiles/drafts.go, internal/box/filtered_cleanup.go, internal/box/reap.go, internal/networkstate/artifact.go, internal/box/native_roles.go, internal/box/native_conversations.go, internal/box/native_editable.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
 updated: 2026-12-23
 ---
 
@@ -89,7 +89,16 @@ to private `personal-recovery-*` folders under the same state root. The new fold
 receives no approval. It can include links or incomplete files. Only the host can name
 an immediate child of a run folder or its filtered `files` folder.
 
+Antigravity keeps its index under the same host path. Its SQLite sidecars must stay in
+one writable directory across overlapping launches. Only the guest gets generated links
+to the index and the conversation, annotation and brain directories. Read-only mounts
+hide the original cache, existing sign-in and prior settings at that second location.
+A private cache starts with the current workspace’s last conversation. On exit a short
+home lock protects the merge of that entry. A stale writer yields to a changed hint.
+An unreadable list stays on disk and the summary database remains available.
+
 ## Changelog
+- 2026-12-23 — Separated Antigravity preferences and first-run answers from conversation storage. Retained independent approval for its MCP inputs.
 
 - 2026-12-23 — Claude settings and plugin manifests bind to separate approval records. Recheck the complete plugin tree before each launch. See claude-first-run-answers.
 - 2026-12-23 — Keep Claude personal hooks together for review. An existing project hooks mount takes precedence and stays outside the personal draft.

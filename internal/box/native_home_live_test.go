@@ -4,11 +4,13 @@ package box
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
@@ -317,16 +319,34 @@ func checkAntigravitySettings(t *testing.T) {
 			t.Fatalf("Antigravity launch exit %d: %v\n%s", code, err, out.String())
 		}
 	}
-	run(`echo resume > antigravity-cli/fixture
+	home, err := PrepareNativeHome(t.Context(), cfg, "antigravity", "default", repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(home, "antigravity-cli", "settings.json"), `{"modelProvider":"gemini"}`)
+	run(`test ! -s .coop-history/settings.json
+ test ! -w .coop-history/settings.json
+ test ! -w .coop-history/cache
+ echo resume > antigravity-cli/brain/fixture
+ echo draft > antigravity-cli/unknown
+ echo root > private-root
+ echo '{"theme":"solarized","modelProvider":"gemini"}' > antigravity-cli/prefs
+ mv antigravity-cli/prefs antigravity-cli/settings.json
+ node -e 'const db=new(require("node:sqlite").DatabaseSync)("antigravity-cli/conversation_summaries.db");db.exec("PRAGMA journal_mode=WAL; CREATE TABLE fixture(id); INSERT INTO fixture VALUES(41)");db.close()'
  echo '{"mcpServers":{"personal":{"command":"node"}}}' > config/next
  mv config/next config/mcp_config.json
  echo user > config/prefs
  echo role > config/agents/first.md`)
-	run(`test "$(cat antigravity-cli/fixture)" = resume
+	run(`test "$(cat antigravity-cli/brain/fixture)" = resume
+ test ! -e private-root
+ test ! -e antigravity-cli/unknown
+ ! grep -q solarized antigravity-cli/settings.json
+ grep -q trustedWorkspaces antigravity-cli/settings.json
+ node -e 'const db=new(require("node:sqlite").DatabaseSync)("antigravity-cli/conversation_summaries.db");if(db.prepare("SELECT id FROM fixture").get().id!==41)process.exit(1);db.close()'
  test ! -e config/mcp_config.json
  test ! -e config/prefs
  test ! -e config/agents/first.md`)
-	for _, kind := range []string{"roles", "settings"} {
+	for _, kind := range []string{"roles", "settings", "settings"} {
 		review, err := ReviewApprovalFiles(cfg, repo)
 		if err != nil || review.PersonalKind() != kind || len(review.Applicable()) == 0 {
 			t.Fatalf("missing %s: %+v %v", kind, review, err)
@@ -337,7 +357,8 @@ func checkAntigravitySettings(t *testing.T) {
 	}
 	cfg.MCPFile = filepath.Join(cfg.ConfigDir, "mcp.json")
 	writeCopyFixture(t, cfg.MCPFile, `{"mcpServers":{"shared":{"command":"node"}}}`)
-	run(`grep -q shared config/mcp_config.json
+	run(`grep -q solarized antigravity-cli/settings.json
+ grep -q shared config/mcp_config.json
  test ! -w config/mcp_config.json
  test "$(cat config/prefs)" = user
  test "$(cat config/agents/first.md)" = role`)
@@ -346,5 +367,65 @@ func checkAntigravitySettings(t *testing.T) {
 	}
 	cfg.MCPFile = ""
 	run(`grep -q personal config/mcp_config.json
- test "$(cat antigravity-cli/fixture)" = resume`)
+ test "$(cat antigravity-cli/brain/fixture)" = resume`)
+
+	// Keep the first connection open. A second launch must use the same
+	// SQLite locks and read its committed WAL before either one exits.
+	rt := fixtureRuntime(t, cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		var out bytes.Buffer
+		script := `cd "$HOME/.gemini/antigravity-cli"
+node -e '
+ const db=new(require("node:sqlite").DatabaseSync)("conversation_summaries.db")
+ db.exec("PRAGMA journal_mode=WAL; INSERT INTO fixture VALUES(42)")
+ const fs=require("fs")
+ fs.writeFileSync("brain/ready","ok")
+ const timer=setInterval(()=>{
+   if (!fs.existsSync("brain/done")) return
+   clearInterval(timer)
+   if (db.prepare("select sum(id) as n from fixture").get().n!==126) process.exit(1)
+   db.close()
+ }, 100)
+ setTimeout(()=>process.exit(2),35000).unref()
+'`
+		spec := RunSpec{Ctx: ctx, Repo: repo, Image: image, Agent: "antigravity", Homes: true, ShareACPSessions: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", script}}
+		code, err := Run(cfg, rt, spec)
+		if err != nil || code != 0 {
+			done <- fmt.Errorf("overlapping launch exit %d: %v %s", code, err, out.String())
+		}
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(home, "antigravity-cli", "brain", "ready")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("writer exited early: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	run(`test -s .coop-history/conversation_summaries.db-wal
+ cd antigravity-cli
+ node -e '
+ const db=new(require("node:sqlite").DatabaseSync)("conversation_summaries.db")
+ if (db.prepare("select sum(id) as n from fixture").get().n!==83) process.exit(1)
+ db.exec("INSERT INTO fixture VALUES(43)")
+ db.close()'
+ echo done > brain/done`)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	run(`cd antigravity-cli
+ node -e 'const db=new(require("node:sqlite").DatabaseSync)("conversation_summaries.db");if(db.prepare("select sum(id) as n from fixture").get().n!==126)process.exit(1);db.close()'`)
 }
