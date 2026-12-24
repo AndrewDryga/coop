@@ -60,17 +60,22 @@ func (candidate isolatedCandidate) committedPreview(repo string) (_ string, err 
 			_ = os.RemoveAll(preview)
 		}
 	}()
-	ctx := context.Background()
-	if err = forkspace.GitClonePinnedContext(ctx, candidate.dir, preview, candidate.head); err != nil {
-		return "", err
-	}
-	if err = forkspace.CheckoutIndependent(ctx, preview, candidate.head, ""); err != nil {
-		return "", err
-	}
-	if err = forkspace.MaterializeIndependentTree(ctx, repo, preview, candidate.parent.Head, candidate.head, candidate.dir); err != nil {
+	if err = candidate.checkout(context.Background(), repo, preview, ""); err != nil {
 		return "", err
 	}
 	return preview, nil
+}
+
+// A preview stays detached and a gate gets its own branch. Both start
+// from the same commit, independent modules and verified LFS content.
+func (candidate isolatedCandidate) checkout(ctx context.Context, repo, dir, branch string) error {
+	if err := forkspace.GitClonePinnedContext(ctx, candidate.dir, dir, candidate.head); err != nil {
+		return err
+	}
+	if err := forkspace.CheckoutIndependent(ctx, dir, candidate.head, branch); err != nil {
+		return err
+	}
+	return forkspace.MaterializeIndependentTree(ctx, repo, dir, candidate.parent.Head, candidate.head, candidate.dir)
 }
 
 // Lifecycle admission excludes registered model writers. Native outside writers
@@ -640,19 +645,13 @@ func (c *Control) gateIsolatedCandidate(repo string, plan gatePlan, candidate is
 	if plan.image == "" {
 		return checkRun{}, nil
 	}
-	dir, err := os.MkdirTemp("", "coop-isolated-gate-")
+	dir, err := box.PrivateReviewDir(c.cfg, repo, forkspace.Workspace(repo, candidate.identity.Name), candidate.dir)
 	if err != nil {
 		return checkRun{}, err
 	}
 	defer os.RemoveAll(dir)
 	ctx := context.Background()
-	if err := forkspace.GitClonePinnedContext(ctx, candidate.dir, dir, candidate.head); err != nil {
-		return checkRun{}, err
-	}
-	if err := forkspace.CheckoutIndependent(ctx, dir, candidate.head, "candidate"); err != nil {
-		return checkRun{}, err
-	}
-	if err := forkspace.MaterializeIndependentTree(ctx, repo, dir, candidate.parent.Head, candidate.head, candidate.dir); err != nil {
+	if err := candidate.checkout(ctx, repo, dir, "candidate"); err != nil {
 		return checkRun{}, err
 	}
 	base := forkspace.GitRefCommand(ctx, dir, "update-ref", "refs/coop/session-parent", candidate.parent.Head)

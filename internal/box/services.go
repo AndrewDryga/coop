@@ -455,6 +455,13 @@ func CheckServiceTempDir(workspace string, exposedRoots ...string) error {
 	return os.RemoveAll(dir)
 }
 
+// PrivateReviewDir keeps a gate's temporary checkout outside both of
+// its sources, including when TMPDIR names a symlink into a fork.
+func PrivateReviewDir(cfg *config.Config, repo, fork string, sources ...string) (string, error) {
+	roots := append(ConfigExposureRoots(cfg), fork)
+	return privateWorkspaceTempDir(repo, "coop-fork-review-", append(roots, sources...)...)
+}
+
 func privateWorkspaceTempDir(workspace, pattern string, exposedRoots ...string) (string, error) {
 	return privateTempDirUnder(os.TempDir(), workspace, pattern, exposedRoots...)
 }

@@ -140,8 +140,8 @@ func (c forkReviewCandidate) detachBase() error {
 // and rebases that branch in the scratch clone. Neither source repo is modified: local clone/fetch
 // reads objects only, and every checkout/rebase occurs under c.dir. Preview rebases stay unsigned;
 // signing changes commit identity, not the tree the gate checks, and must not invoke pinentry here.
-func prepareForkReviewCandidate(repo, ws, name string) (c forkReviewCandidate, err error) {
-	c.dir, err = os.MkdirTemp("", "coop-fork-review-")
+func prepareForkReviewCandidate(cfg *config.Config, repo, ws, name string) (c forkReviewCandidate, err error) {
+	c.dir, err = box.PrivateReviewDir(cfg, repo, ws)
 	if err != nil {
 		return c, err
 	}
@@ -301,7 +301,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	var results []checkResult
 	loopRebases := false
 	if gate {
-		candidate, err := prepareForkReviewCandidate(repo, ws, name)
+		candidate, err := prepareForkReviewCandidate(c.cfg, repo, ws, name)
 		if err != nil {
 			return -1, err
 		}

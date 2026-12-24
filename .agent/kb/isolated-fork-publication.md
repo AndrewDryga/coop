@@ -3,7 +3,7 @@ name: isolated-fork-publication
 description: optional independent execution, exact private review, semantic parent preconditions and durable forward-only publication
 subsystem: forkspace
 sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `--isolated` is opt-in; ordinary shared-write behavior stays trusted collaboration. Host-private
@@ -78,6 +78,12 @@ Checkout-only views project safe system/global built-in conversion values before
 trusted drivers, includes themselves and external attribute paths never enter the execution config.
 Native default LFS stores include common metadata for linked worktrees/gitfiles; custom storage
 is explicitly refused before publication. Private attribute enumeration builds a pinned index.
+Interactive previews and gates materialize the same pinned commit, modules and LFS files.
+A preview stays detached in private state. A gate checks a disposable branch. Ordinary fork
+review and isolated gate copies resolve their temporary parent before allocation and reject
+a parent inside either source, the retained candidate or configured provider and control directories. The resolved path is used through
+cleanup even if a temporary-directory link changes.
+
 GUI/custom review previews are retained and never merge input; direct `fork open` is untrusted.
 Candidates, previews and the source receipt are named by the fork's generation
 (forkspace.IsolatedRecordPrefix), so deleting the fork sweeps exactly its own, and its log, in
@@ -103,6 +109,8 @@ verification, leave the journal at `checkout_verified`. Revalidate the
 branch and content on retry. A successful retry only moves the pending ref.
 
 ## Changelog
+
+- 2026-12-24 — Share the pinned checkout for previews and gates. Keep temporary review copies outside the original checkouts.
 - 2026-12-23 — Keep a paused host operation separate from fork publication.
 - 2026-12-23 — Split a verified checkout from an attempted ref update. Recovery preserves a
   branch rollback, a reappearing file and a changed checklist. It never repeats the checkout.

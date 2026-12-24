@@ -1,12 +1,14 @@
 package forkctl
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -70,7 +72,7 @@ func TestPrepareForkReviewCandidate(t *testing.T) {
 		repo := initRepo(t)
 		tmp := t.TempDir()
 		t.Setenv("TMPDIR", tmp)
-		if _, err := prepareForkReviewCandidate(repo, filepath.Join(repo, "missing"), "perf"); err == nil {
+		if _, err := prepareForkReviewCandidate(nil, repo, filepath.Join(repo, "missing"), "perf"); err == nil {
 			t.Fatal("missing fork source should fail")
 		}
 		entries, err := os.ReadDir(tmp)
@@ -583,5 +585,46 @@ func TestForkReviewDoesNotCopyForkTags(t *testing.T) {
 	}
 	if tags := forkspace.GitOut(repo, "for-each-ref", "refs/tags"); tags != "" {
 		t.Fatalf("the review copied the fork's tags into the parent: %q", tags)
+	}
+}
+
+func TestReviewCheckoutsStayOutsideBothSources(t *testing.T) {
+	repo, ws := setupReviewGateFork(t, false)
+	parent, fork, identity, ctl := isolatedTestFork(t)
+	isolatedTestCommit(t, fork, "good.txt", "candidate\n")
+	candidate, err := prepareIsolatedCandidate(parent, identity.Name, identity, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.cleanup()
+	ctl.gateOK = func(_, dir, _ string) bool {
+		t.Errorf("gate saw exposed directory %s", dir)
+		return true
+	}
+	for name, root := range map[string]string{
+		"parent": repo, "fork": ws, "provider": ctl.cfg.ConfigDir,
+		"isolated parent": parent, "isolated fork": fork, "isolated candidate": candidate.dir,
+		"isolated provider": ctl.cfg.ConfigDir,
+	} {
+		t.Run(name, func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "alias")
+			if err := os.Symlink(root, link); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TMPDIR", link)
+			var err error
+			if strings.HasPrefix(name, "isolated") {
+				_, err = ctl.gateIsolatedCandidate(parent, gatePlan{image: "fixture"}, candidate, true)
+			} else {
+				var review forkReviewCandidate
+				review, err = prepareForkReviewCandidate(ctl.cfg, repo, ws, "perf")
+				if review.dir != "" {
+					defer review.cleanup()
+				}
+			}
+			if !errors.Is(err, box.ErrExposedTempDir) {
+				t.Fatalf("scratch in %s: %v", name, err)
+			}
+		})
 	}
 }
