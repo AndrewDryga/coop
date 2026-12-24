@@ -339,6 +339,13 @@ func envFileValues(data []byte) map[string]string {
 // KEY=value or as a bare KEY passed through from the host's environment. Every other line, comment
 // and the file's mode stay as they were. A missing file has nothing to remove.
 func RemoveEnvFileKeys(path string, keys []string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return config.WithLock(path, func() error { return removeEnvFileKeys(path, keys) })
+}
+
+func removeEnvFileKeys(path string, keys []string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

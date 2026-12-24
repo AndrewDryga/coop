@@ -2,7 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -11,6 +11,8 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/networkreport"
+	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/sshagent"
 )
 
@@ -30,6 +32,49 @@ type desktopLoadout struct {
 	// SSHUnread counts the runs whose SSH log could not be read, or did not keep every decision, so
 	// the counts above can be short.
 	SSHUnread int `json:"ssh_unread,omitempty"`
+	// Servers is the person's shared MCP file, and ServersError why it could not be read.
+	Servers       []desktopMCPServer      `json:"servers"`
+	ServersDigest string                  `json:"servers_digest"`
+	ServersError  string                  `json:"servers_error,omitempty"`
+	Projects      []desktopLoadoutProject `json:"projects"`
+}
+
+type desktopMCPServer struct {
+	Name     string   `json:"name"`
+	URL      string   `json:"url,omitempty"`
+	Program  string   `json:"program,omitempty"` // the command line, as the form edits it
+	Token    string   `json:"token"`             // none, saved, missing, or own: only the file can change it
+	Counted  bool     `json:"counted"`
+	Testable bool     `json:"testable"`
+	All      bool     `json:"all"`
+	Projects []string `json:"projects"`
+}
+
+// desktopLoadoutProject is what one project's file asks for itself.
+type desktopLoadoutProject struct {
+	Folder  string              `json:"folder"`
+	Name    string              `json:"name"` // as the counts and the shared servers name it
+	Digest  string              `json:"digest"`
+	SSH     []desktopSSHHost    `json:"ssh"`
+	MCP     []desktopProjectMCP `json:"mcp"`
+	MCPWait bool                `json:"mcp_waits,omitempty"` // its servers wait for coop approve
+	Error   string              `json:"error,omitempty"`
+}
+
+type desktopSSHHost struct {
+	Host     string   `json:"host"`
+	Port     int      `json:"port"`
+	User     string   `json:"user,omitempty"`
+	Key      string   `json:"key,omitempty"`
+	HostKey  string   `json:"host_key,omitempty"`
+	Approved bool     `json:"approved"`
+	UseKey   string   `json:"use_key,omitempty"`
+	Identity []string `json:"identity,omitempty"`
+}
+
+type desktopProjectMCP struct {
+	Name    string `json:"name"`
+	Program string `json:"program"`
 }
 
 // desktopSSHUse is one server's sign-ins from one project's boxes in the last seven days.
@@ -48,10 +93,8 @@ type desktopSSHRefusal struct {
 	Last    time.Time `json:"last"`
 }
 
+// cmdDesktopLoadout prints the page's data; args are the folders of the projects the app has open.
 func (a *app) cmdDesktopLoadout(args []string) (int, error) {
-	if len(args) != 0 {
-		return 1, errors.New("__desktop-loadout takes no argument")
-	}
 	logs, unread, err := netSSHLogs()
 	if err != nil {
 		return 1, err
@@ -67,7 +110,74 @@ func (a *app) cmdDesktopLoadout(args []string) (int, error) {
 			out.SSHUnread++
 		}
 	}
+	out.Servers = []desktopMCPServer{}
+	servers, digest, err := box.MCPServerInfos(a.cfg)
+	if err != nil {
+		out.ServersError = sentence(err.Error())
+	}
+	out.ServersDigest = digest
+	for _, server := range servers {
+		view := desktopMCPServer{Name: server.Name, URL: server.URL, Token: "none", Counted: server.Counted, All: server.All, Projects: server.Projects,
+			Testable: server.Transport == "http" && !server.OwnAuth}
+		if server.Command != "" {
+			view.Program = joinWords(append([]string{server.Command}, server.Args...))
+		}
+		switch {
+		case server.OwnAuth:
+			view.Token = "own"
+		case server.HasToken:
+			view.Token = "saved"
+		case server.TokenEnv != "":
+			view.Token = "missing"
+		}
+		out.Servers = append(out.Servers, view)
+	}
+	shared, _ := box.PersonalMCPNames(a.cfg)
+	out.Projects = []desktopLoadoutProject{}
+	for _, folder := range args {
+		out.Projects = append(out.Projects, a.loadoutProject(folder, shared))
+	}
 	return 0, json.NewEncoder(os.Stdout).Encode(out)
+}
+
+func (a *app) loadoutProject(folder string, shared []string) desktopLoadoutProject {
+	out := desktopLoadoutProject{Folder: folder, SSH: []desktopSSHHost{}, MCP: []desktopProjectMCP{}}
+	fail := func(err error) desktopLoadoutProject {
+		out.Error = sentence(err.Error())
+		return out
+	}
+	var err error
+	if out.Name, err = box.SecretProject(folder); err != nil {
+		return fail(err)
+	}
+	settings, err := scaffold.ReadProjectSettings(folder)
+	if err != nil {
+		return fail(err)
+	}
+	out.Digest = settings.Digest
+	hosts, err := box.ProjectSSHHosts(a.cfg, folder, settings.SSH)
+	if err != nil {
+		return fail(err)
+	}
+	for _, host := range hosts {
+		out.SSH = append(out.SSH, desktopSSHHost{Host: host.Host, Port: host.Port, User: host.User, Key: host.Key, HostKey: host.HostKey,
+			Approved: host.Approved, UseKey: host.UseKey, Identity: host.Identity})
+	}
+	p, err := project.Load(folder)
+	if err != nil {
+		return fail(err)
+	}
+	review, err := box.ReviewProjectMCP(folder, p, shared)
+	if err != nil {
+		return fail(err)
+	}
+	out.MCPWait = review.Pending()
+	for _, name := range slices.Sorted(maps.Keys(review.Servers)) {
+		if server := review.Servers[name]; !slices.Contains(review.Skipped, name) {
+			out.MCP = append(out.MCP, desktopProjectMCP{Name: name, Program: joinWords(append([]string{server.Command}, server.Args...))})
+		}
+	}
+	return out
 }
 
 func loadoutOldest(now time.Time) time.Time {

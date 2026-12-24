@@ -609,6 +609,10 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return 0, nil
 	case "__desktop-loadout":
 		return a.cmdDesktopLoadout(rest)
+	case "__desktop-mcp":
+		return a.cmdDesktopMCP(rest, os.Stdin)
+	case "__desktop-ssh":
+		return a.cmdDesktopSSH(rest, os.Stdin)
 	case "__desktop-secrets":
 		return a.cmdDesktopSecrets(rest, os.Stdin)
 	case "__desktop-project":

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/project"
@@ -34,6 +35,7 @@ type ProjectSettings struct {
 	Digest string
 	Checks []project.Check // one check without a name is the one-command form
 	Box    BoxSettings
+	SSH    []project.SSHHost
 }
 
 // ReadProjectSettings reads the settings the app edits. A missing file has none set.
@@ -44,7 +46,7 @@ func ReadProjectSettings(repo string) (ProjectSettings, error) {
 		if err != nil {
 			return err
 		}
-		settings = ProjectSettings{Digest: settingsDigest(before.data), Checks: gateChecks(p.Gate), Box: BoxSettings{
+		settings = ProjectSettings{Digest: settingsDigest(before.data), Checks: gateChecks(p.Gate), SSH: p.Box.SSH, Box: BoxSettings{
 			Memory: p.Box.Memory, CPUs: p.Box.CPUs, Pids: p.Box.Pids, Egress: egressWord(p.Box.Egress), Env: p.Box.Env,
 		}}
 		return nil
@@ -78,6 +80,54 @@ func SetProjectChecks(repo, digest string, checks []project.Check) error {
 			p.Gate.Checks = slices.Clone(checks)
 		}
 	})
+}
+
+// SetProjectSSH replaces the box.ssh entry for the address was with host, adds host when was is empty,
+// or takes the entry out when host is nil. Every other entry keeps its own lines. It grants nothing:
+// a new or changed server still waits for coop approve.
+func SetProjectSSH(repo, digest, was string, host *project.SSHHost) error {
+	var want []project.SSHHost
+	return changeProjectSettings(repo, digest, func(data []byte) ([]byte, error) {
+		now, err := project.Parse(data)
+		if err != nil {
+			return nil, err
+		}
+		value := settingValue{}
+		found := was == ""
+		for i, entry := range now.Box.SSH {
+			switch {
+			case entry.Address() != was:
+				value.rows = append(value.rows, settingRow{kept: i + 1})
+				want = append(want, entry)
+				continue
+			case host != nil:
+				value.rows = append(value.rows, sshRow(*host))
+				want = append(want, *host)
+			}
+			found = true
+		}
+		if !found {
+			return nil, ErrSettingsChanged
+		}
+		if was == "" && host != nil {
+			value.rows = append(value.rows, sshRow(*host))
+			want = append(want, *host)
+		}
+		return setSetting(data, "box", "ssh", value)
+	}, func(p *project.Project) { p.Box.SSH = want })
+}
+
+func sshRow(host project.SSHHost) settingRow {
+	row := settingRow{fields: []settingEntry{{"host", host.Host}}}
+	if host.Port != project.DefaultSSHPort {
+		row.fields = append(row.fields, settingEntry{"port", strconv.Itoa(host.Port)})
+	}
+	for _, field := range []settingEntry{{"user", host.User}, {"key", host.Key}, {"host_key", host.HostKey}} {
+		if field.value != "" {
+			row.fields = append(row.fields, field)
+		}
+	}
+	return row
 }
 
 // SetProjectBox gives box: these values and leaves its other settings alone. It grants nothing: a
@@ -173,14 +223,11 @@ func changeProjectSettings(repo, digest string, edit func([]byte) ([]byte, error
 		if err != nil {
 			return err
 		}
-		want(wanted)
 		next, err := edit(before.data)
 		if err != nil {
 			return err
 		}
-		if string(next) == string(before.data) {
-			return nil
-		}
+		want(wanted)
 		got, err := project.Parse(next)
 		if err != nil {
 			return err
@@ -188,11 +235,17 @@ func changeProjectSettings(repo, digest string, edit func([]byte) ([]byte, error
 		if len(got.Box.Env) == 0 && len(wanted.Box.Env) == 0 {
 			got.Box.Env, wanted.Box.Env = nil, nil
 		}
+		if len(got.Box.SSH) == 0 && len(wanted.Box.SSH) == 0 {
+			got.Box.SSH, wanted.Box.SSH = nil, nil
+		}
 		if len(got.Gate.Checks) == 0 && len(wanted.Gate.Checks) == 0 {
 			got.Gate.Checks, wanted.Gate.Checks = nil, nil
 		}
 		if !reflect.DeepEqual(got, wanted) || len(next) > maxReadBytes {
 			return ErrSettingLayout
+		}
+		if string(next) == string(before.data) {
+			return nil
 		}
 		if present {
 			return swapSecretFile(root, before, next)
@@ -207,10 +260,18 @@ func changeProjectSettings(repo, digest string, edit func([]byte) ([]byte, error
 
 type settingEntry struct{ key, value string }
 
-// settingValue is one scalar, or a mapping's entries in order. The zero value takes the key out.
+// settingRow is one mapping of a list: the one at kept, counted from 1, as it is written, or new fields.
+type settingRow struct {
+	kept   int
+	fields []settingEntry
+}
+
+// settingValue is one scalar, a mapping's entries in order, or a list's rows. The zero value takes the
+// key out.
 type settingValue struct {
 	scalar  string
 	entries []settingEntry
+	rows    []settingRow
 }
 
 // setSetting gives key, at the top level or in the parent mapping, a new value and changes no other
@@ -313,6 +374,43 @@ func setSetting(data []byte, parent, key string, value settingValue) ([]byte, er
 				return nil, err
 			}
 			body = append(body, inner+name+": "+text)
+		}
+	case len(value.rows) > 0:
+		keyLine, inner := indent+key+":", indent+"  "
+		var own [][]string
+		if old != nil {
+			if old.Kind != yaml.SequenceNode || old.Style&yaml.FlowStyle != 0 || len(old.Content) == 0 {
+				return nil, ErrSettingLayout
+			}
+			keyLine, inner = lines[keyNode.Line-1], strings.Repeat(" ", old.Column-1)
+			from := keyNode.Line
+			for _, item := range old.Content {
+				to := lastNetworkLine(item)
+				own = append(own, lines[from:to])
+				from = to
+			}
+		}
+		body = []string{keyLine}
+		for _, row := range value.rows {
+			if row.kept != 0 {
+				if row.kept > len(own) {
+					return nil, ErrSettingLayout
+				}
+				body = append(body, own[row.kept-1]...)
+				continue
+			}
+			lead := inner + "- "
+			for _, field := range row.fields {
+				text := field.value
+				if field.key != "port" { // a number, which quotes would make text
+					var err error
+					if text, err = yamlScalar(field.value); err != nil {
+						return nil, err
+					}
+				}
+				body = append(body, lead+field.key+": "+text)
+				lead = inner + "  "
+			}
 		}
 	case keyNode == nil:
 		return data, nil

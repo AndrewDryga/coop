@@ -17,7 +17,7 @@ import (
 )
 
 // What `coop approve` reads on the host: the person's agent keys, to choose the client key a
-// box.ssh host uses, and a server's host keys, to pin them. Nothing here signs anything.
+// box.ssh host uses, and a server's host keys, to pin them. Only SignIn signs anything.
 
 // AgentKey is one key the person's agent holds, as ssh-add -l shows it.
 type AgentKey struct {
@@ -89,6 +89,89 @@ func KeyTypeName(algorithm string) string {
 	default:
 		return strings.ToUpper(clean(algorithm))
 	}
+}
+
+const signInTimeout = 30 * time.Second // a key in hardware waits for a touch
+
+// SignIn signs in to a server once, as user with the agent's key of this fingerprint, and leaves: the
+// app's test of an approved server. It accepts only the pinned host keys and runs nothing there.
+func SignIn(ctx context.Context, host string, port int, user, fingerprint string, pinned []ssh.PublicKey) error {
+	path := os.Getenv("SSH_AUTH_SOCK")
+	if path == "" {
+		return ErrNoAgent
+	}
+	ctx, cancel := context.WithTimeout(ctx, signInTimeout)
+	defer cancel()
+	var dialer net.Dialer
+	upstream, err := dialer.DialContext(ctx, "unix", path)
+	if err != nil {
+		return errors.New("co:op could not reach your SSH agent")
+	}
+	defer upstream.Close()
+	defer context.AfterFunc(ctx, func() { upstream.Close() })()
+	signers, err := agent.NewClient(upstream).Signers()
+	if err != nil {
+		return errors.New("your SSH agent did not list its keys")
+	}
+	signers = slices.DeleteFunc(signers, func(s ssh.Signer) bool {
+		public := s.PublicKey()
+		if parsed, err := ssh.ParsePublicKey(public.Marshal()); err == nil {
+			public = parsed // the agent's own type does not say it is a certificate
+		}
+		if cert, ok := public.(*ssh.Certificate); ok {
+			public = cert.Key
+		}
+		return ssh.FingerprintSHA256(public) != fingerprint
+	})
+	if len(signers) == 0 {
+		return errors.New("your SSH agent does not hold the approved key; add it with ssh-add")
+	}
+	var algorithms []string
+	for _, key := range pinned {
+		if key.Type() == ssh.KeyAlgoRSA {
+			algorithms = append(algorithms, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256)
+		} else {
+			algorithms = append(algorithms, key.Type())
+		}
+	}
+	if len(algorithms) == 0 {
+		return errors.New("the approval holds no identity of this server")
+	}
+	address := net.JoinHostPort(host, strconv.Itoa(port))
+	conn, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return errors.New("co:op could not reach the server")
+	}
+	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	other := false
+	client, channels, requests, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{
+		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signers...)}, HostKeyAlgorithms: algorithms,
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			other = !slices.ContainsFunc(pinned, func(k ssh.PublicKey) bool { return string(k.Marshal()) == string(key.Marshal()) })
+			if other {
+				return errors.New("another host key")
+			}
+			return nil
+		},
+	})
+	switch {
+	case other:
+		return errors.New("the server has another identity than the one you approved")
+	case err != nil && ctx.Err() != nil:
+		return errors.New("the server did not finish the sign-in in time")
+	case err != nil && strings.Contains(err.Error(), "unable to authenticate"):
+		return fmt.Errorf("the server did not accept the key for %s", clean(user))
+	case err != nil:
+		return errors.New("the server ended the connection before the sign-in")
+	}
+	go ssh.DiscardRequests(requests)
+	go func() {
+		for channel := range channels {
+			_ = channel.Reject(ssh.Prohibited, "")
+		}
+	}()
+	return client.Close()
 }
 
 // scanAlgorithms are the host key algorithms ScanHostKeys asks for, one handshake each, like
