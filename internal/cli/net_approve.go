@@ -53,7 +53,11 @@ func (a *app) cmdApprove(args []string) (int, error) {
 			switch name {
 			case "--share-file", "--unshare-file":
 				if len(args) != n {
-					return 2, errors.New("use " + name + " on its own with one checkout-relative path")
+					return 2, &ui.UsageError{
+						Headline: fmt.Sprintf("Use %q on its own in %q", name, "coop approve"),
+						Cause:    "Give one path relative to the checkout.",
+						Rows:     [][2]string{{"Usage:", "coop approve " + name + " <path>"}},
+					}
 				}
 				if !ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr) {
 					return 2, netTerminalOnly("coop approve " + name)

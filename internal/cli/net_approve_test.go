@@ -1134,9 +1134,10 @@ func TestApprovalFileFailureDoesNotPublishNetworkOrReportSuccess(t *testing.T) {
 }
 
 func TestApproveIndividualHiddenFile(t *testing.T) {
-	for _, args := range [][]string{{"--share-file"}, {"--share-file", ".config", "--yes"}, {"--share-file", ".config", "--json"}, {"--share-file", ".config", "--unshare-file", ".other"}} {
-		if code, err := (&app{}).cmdApprove(args); code != 2 || err == nil {
-			t.Errorf("accepted %q (%d, %v)", args, code, err)
+	for _, args := range [][]string{{"--share-file"}, {"--share-file", ".config", "--yes"}, {"--share-file", ".config", "--json"}, {"--share-file", ".config", "--unshare-file", ".other"}, {"--unshare-file=.config", "--yes"}, {"--yes", "--share-file=.config"}} {
+		var refusal *ui.UsageError
+		if code, err := (&app{}).cmdApprove(args); code != 2 || !errors.As(err, &refusal) || strings.Contains(err.Error(), ".config") {
+			t.Errorf("expected usage refusal without the private path for %q (%d, %v)", args, code, err)
 		}
 	}
 	repo, git := gitrepo.New(t)

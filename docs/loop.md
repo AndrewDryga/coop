@@ -923,7 +923,7 @@ On Docker, `coop-gate-slot` prefers memory for temporary files because many test
 and sync small files. A gate keeps any `TMPDIR` and `GOTMPDIR` you set.
 
 - Managed gates on the same Docker daemon share a memory allowance across projects.
-  Coop counts each gate's maximum temporary storage against three quarters of the
+  co:op counts each gate's maximum temporary storage against three quarters of the
   daemon's memory. If the allowance is busy or unknown, the gate can start on disk
   as soon as it gets its normal project slot.
 - Without a `TMPDIR`, the helper creates a private folder in `/tmp/coop-gate` if at least
