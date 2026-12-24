@@ -634,7 +634,7 @@ func TestHostFilesRefuseAGitProposalUnderAnotherSpelling(t *testing.T) {
 }
 
 func TestHostFilesPinCheckout(t *testing.T) {
-	for _, change := range []string{"branch", "staged", "flag", "sparse", "during publish", "editor", "busy", "related commit", "unrelated", "dismiss"} {
+	for _, change := range []string{"branch", "staged", "flag", "sparse", "common sparse", "worktree config", "during publish", "editor", "busy", "related commit", "unrelated", "dismiss"} {
 		t.Run(change, func(t *testing.T) {
 			pinHome(t)
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -659,6 +659,10 @@ func TestHostFilesPinCheckout(t *testing.T) {
 				putHostFile(t, repo, helper, "// base\n", 0644)
 			case "flag":
 				git("update-index", "--skip-worktree", helper)
+			case "common sparse":
+				git("config", "core.sparseCheckout", "true")
+			case "worktree config":
+				git("config", "extensions.worktreeConfig", "true")
 			case "sparse":
 				putHostFile(t, repo, ".git/info/sparse-checkout", "/*\n", 0644)
 			case "related commit":
@@ -699,6 +703,7 @@ func TestHostFilesPinCheckout(t *testing.T) {
 				}
 				t.Cleanup(func() { hostFilePublishStep = nil })
 			case "unrelated":
+				git("config", "remote.backup.url", "https://example.invalid/repo")
 				putHostFile(t, repo, "outside", "new commit\n", 0644)
 				git("add", "--", "outside")
 				git("commit", "-qm", "outside")

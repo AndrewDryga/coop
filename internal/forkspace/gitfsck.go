@@ -1,11 +1,13 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -85,7 +87,15 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 			return nil, err
 		}
 	}
-	config, err := trustedGitConfig(ctx, filepath.Join(dir, "config"), dir)
+	source, err := readGitConfigSource(filepath.Join(dir, "config"))
+	if err != nil {
+		return nil, err
+	}
+	records, err := gitConfigRecords(ctx, source, dir)
+	if err != nil {
+		return nil, err
+	}
+	config, err := projectGitRecords(records)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +105,17 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err := os.Symlink(filepath.Join(commonDir, "objects"), filepath.Join(dir, "objects")); err != nil {
 		return nil, err
 	}
-	return &gitView{workTree: workTree, gitDir: gitDir, commonDir: commonDir, dir: dir}, nil
+	view := &gitView{workTree: workTree, gitDir: gitDir, commonDir: commonDir, dir: dir}
+	// Bind checkout reviews to sparse settings in this exact snapshot.
+	// Keep them out of the commands that operate on the private index.
+	for _, record := range records {
+		key, _, _ := bytes.Cut(record, []byte{'\n'})
+		switch strings.ToLower(string(key)) {
+		case "extensions.worktreeconfig", "core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse":
+			view.sparseConfig = append(view.sparseConfig, record)
+		}
+	}
+	return view, nil
 }
 
 func copyGitRefs(ctx context.Context, source *os.File, dest string) error {

@@ -201,6 +201,9 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 		return "", err
 	}
 	_ = enc.Encode(head)
+	if len(view.sparseConfig) > 0 {
+		_ = enc.Encode(view.sparseConfig)
+	}
 	// Worktree-specific sparse settings can change without touching HEAD.
 	rel, err := filepath.Rel(repo, view.gitDir)
 	if err != nil {

@@ -32,18 +32,6 @@ var trustedGitConfigKeys = []*regexp.Regexp{
 // a table the view's symlinked refs/ and packed-refs cannot stand in for.
 var errRefStorageUnsupported = errors.New("repository uses reftable ref storage, which co:op's trusted git view does not support")
 
-// trustedGitConfig projects the repository's local config onto the allowlist. It reads a private
-// COPY of the file (git config --file, which follows no include), so the result is a snapshot: a
-// value the agent writes after the copy is never seen by anything that executes. The returned
-// bytes are a complete config file git reads verbatim as $GIT_DIR/config.
-func trustedGitConfig(ctx context.Context, localConfig, scratchDir string) ([]byte, error) {
-	data, err := readGitConfigSource(localConfig)
-	if err != nil {
-		return nil, err
-	}
-	return projectGitConfig(ctx, data, scratchDir)
-}
-
 // readGitConfigSource reads the repository's local config as a bounded regular file, so a FIFO or
 // a device the agent put there fails fast, and a link is refused (readGitConfigNoFollow); a missing
 // file is an empty config.
@@ -58,13 +46,17 @@ func readGitConfigSource(localConfig string) ([]byte, error) {
 // projectGitConfig is the allowlisted projection of config bytes already read: git's own parse
 // of exactly those bytes, so the same bytes always give the same projection.
 func projectGitConfig(ctx context.Context, data []byte, scratchDir string) ([]byte, error) {
-	entries, err := listGitConfig(ctx, data, scratchDir)
+	records, err := gitConfigRecords(ctx, data, scratchDir)
 	if err != nil {
 		return nil, err
 	}
+	return projectGitRecords(records)
+}
+
+func projectGitRecords(records [][]byte) ([]byte, error) {
 	sections := map[string][]string{}
 	var order []string
-	for _, entry := range entries {
+	for _, entry := range gitConfigEntries(records) {
 		key, value := entry[0], entry[1]
 		if !trustedGitConfigKey(key) {
 			continue
@@ -106,6 +98,13 @@ func trustedGitConfigKey(key string) bool {
 // continuations, and case folding follow git's rules, not a reimplementation. Includes are not
 // followed: --file reads exactly one file.
 func listGitConfig(ctx context.Context, data []byte, scratchDir string) ([][2]string, error) {
+	records, err := gitConfigRecords(ctx, data, scratchDir)
+	return gitConfigEntries(records), err
+}
+
+// Preserve the difference between a bare boolean (true) and an explicit
+// empty value (false) when binding a review to a checkout.
+func gitConfigRecords(ctx context.Context, data []byte, scratchDir string) ([][]byte, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
 	}
@@ -143,15 +142,19 @@ func listGitConfig(ctx context.Context, data []byte, scratchDir string) ([][2]st
 		}
 		return nil, fmt.Errorf("read repository config: %w", err)
 	}
+	return bytes.Split(out, []byte{0}), nil
+}
+
+func gitConfigEntries(records [][]byte) [][2]string {
 	var entries [][2]string
-	for _, record := range bytes.Split(out, []byte{0}) {
+	for _, record := range records {
 		if len(record) == 0 {
 			continue
 		}
 		key, value, _ := bytes.Cut(record, []byte{'\n'})
 		entries = append(entries, [2]string{string(key), string(value)})
 	}
-	return entries, nil
+	return entries
 }
 
 // Checkout views need the host's effective built-in conversion settings, but

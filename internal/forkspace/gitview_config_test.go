@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+func trustedGitConfig(ctx context.Context, localConfig, scratchDir string) ([]byte, error) {
+	data, err := readGitConfigSource(localConfig)
+	if err != nil {
+		return nil, err
+	}
+	return projectGitConfig(ctx, data, scratchDir)
+}
+
 // The projected config keeps what git needs to operate on the repository and nothing it would
 // execute: drivers, includes, aliases, credential helpers, hook paths, and submodule settings are
 // gone; remotes, branches, identity, and extensions survive with their exact values.

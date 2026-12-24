@@ -458,7 +458,7 @@ pair). `finish` carries HEAD back only when the real HEAD did not move, so a cal
 the switch to have happened reads HEAD afterwards.
 
 ## Changelog
-- 2026-12-23 — Host-file approvals use one private Git snapshot per observation. The symbolic HEAD binds the branch while staged entries, flags and the cached diff bind the relevant paths. Unrelated staging and same-branch commits can proceed. A busy index holds publication.
+- 2026-12-23 — Host-file approvals use one private Git snapshot per observation. The symbolic HEAD binds the branch while staged entries, flags and the cached diff bind the relevant paths. Unrelated staging and same-branch commits can proceed. A busy index holds publication. A change to the common sparse settings, worktree configuration switch, per-worktree file or sparse pattern list requires fresh review. The sparse settings come from the same bounded config parse used for the trusted projection, even for an in-tree linked config.
 - 2026-12-19 — the desktop branch menu (`branch_op`): what the view hides from git's own
   refusals, found by its security review and covered in `gui/src/git/tests.rs`.
 - 2026-12-17 — Checked setup and Review commit creation, host signing settings, failure handling and retry commands.

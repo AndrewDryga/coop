@@ -195,3 +195,53 @@ func TestObservedCheckoutNeverSearchesAboveItsRepository(t *testing.T) {
 		return ObserveCheckoutBlob(t.Context(), nested, object, "tracked.txt", io.Discard)
 	})
 }
+
+func TestReviewBaseTracksSparseSettingsInLinkedCheckout(t *testing.T) {
+	_, run := viewTestRepo(t)
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(temp, "linked")
+	run("worktree", "add", "--detach", work, "HEAD")
+	read := func() string {
+		t.Helper()
+		got, err := ObserveReviewBase(t.Context(), work, []string{"tracked.txt"}, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	base := read()
+	run("config", "user.name", "New Name")
+	if base != read() {
+		t.Fatal("identity invalidated review")
+	}
+	for _, key := range []string{"extensions.worktreeConfig", "core.sparseCheckout", "core.sparseCheckoutCone", "index.sparse"} {
+		run("config", key, "true")
+		next := read()
+		if base == next {
+			t.Fatal(key)
+		}
+		base = next
+	}
+	run("-C", work, "config", "--worktree", "core.sparseCheckoutCone", "false")
+	if base == read() {
+		t.Fatal("missed per-worktree change")
+	}
+}
+
+func TestReviewBaseTracksLinkedConfig(t *testing.T) {
+	repo, _ := viewTestRepo(t)
+	read := func(value string) string {
+		t.Helper()
+		got, err := ObserveReviewBase(t.Context(), repo, []string{"tracked.txt"}, []byte("[core]\n\tsparseCheckout"+value+"\n"), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if read("") == read(" =") {
+		t.Fatal("bare boolean matched explicitly empty value")
+	}
+}

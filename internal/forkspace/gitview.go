@@ -76,6 +76,7 @@ type gitView struct {
 	// projection; projected says there is one.
 	configSource, config []byte
 	projected            bool
+	sparseConfig         [][]byte // snapshot only, never passed to Git
 }
 
 var (
