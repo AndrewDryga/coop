@@ -8990,7 +8990,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "blocked-activity");
     // A bar chart is one Tab stop: Left goes to its newest bar and shows the bar's card, Right
-    // stays on it. The activity bars first, then the Secrets page's use chart.
+    // stays on it. The activity bars first, then the Loadout page's use chart.
     let bars = |cx: &mut gpui::AsyncApp, name: &'static str| {
         let _ = window.update(cx, |s, window, cx| {
             let stop = s.scroll_stop(name, cx);
@@ -9022,17 +9022,58 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "activity-bars-key");
     let _ = window.update(cx, |s, _, cx| {
         s.activity.open = false;
-        // The demo's secrets have uses in the last day, so the chart has bars.
-        s.shared().update(|w| crate::demo::secrets(w, "atlas-api"));
-        s.go(Page::Secrets, cx);
+        // The demo's servers and secrets have uses in the last day, so the tiles have lines.
+        s.shared().update(|w| {
+            crate::demo::secrets(w, "atlas-api");
+            crate::demo::loadout(w, "atlas-api");
+        });
+        s.go(Page::Loadout, cx);
     });
     send(cx, vec![]);
-    let use_bars = bars(cx, "secret-use-plot");
-    snap(cx, "secret-use-key");
-    check("the activity bars and the secrets use chart are one Tab stop each, where Left and Right show a bar's card", activity_bars && use_bars);
+    check("the activity bars are one Tab stop, where Left and Right show a bar's card", activity_bars);
+    let mut opened = Vec::new();
+    for step in ["all", "mcp", "ssh", "secrets", "one", "mcp-form", "mcp-new", "ssh-form", "ssh-new"] {
+        let _ = window.update(cx, |s, _, cx| {
+            s.clear_network_panel();
+            s.loadout_step(step, cx);
+        });
+        send(cx, vec![]);
+        opened.push(window.update(cx, |s, _, _| (s.loadout.tab, s.loadout.mcp.is_some(), s.loadout.ssh.is_some())).ok());
+    }
+    use crate::views::loadout::Kind;
+    let wanted = [(None, false, false), (Some(Kind::Mcp), false, false), (Some(Kind::Ssh), false, false), (Some(Kind::Secrets), false, false), (Some(Kind::Mcp), false, false), (Some(Kind::Mcp), true, false), (Some(Kind::Mcp), true, false), (Some(Kind::Ssh), false, true), (Some(Kind::Ssh), false, true)];
+    // One press leaves the form, the next the table.
+    let mut left = Vec::new();
+    for _ in 0..2 {
+        let _ = window.update(cx, |s, _, cx| s.dismiss(cx));
+        left.push(window.update(cx, |s, _, _| (s.loadout.panel(), s.loadout.tab)).ok());
+    }
+    check(
+        "the Loadout page opens each table and form, and Escape leaves the form and then the table",
+        opened == wanted.map(Some) && left == [Some((false, Some(Kind::Ssh))), Some((false, None))],
+    );
+    // A secret's form can be open in the chat drawer beside a server's panel: a key goes to the
+    // field that has the keyboard, and never into the other form.
+    let typed = window.update(cx, |s, window, cx| {
+        use crate::views::secrets::ValueIn;
+        s.loadout_step("mcp-new", cx);
+        let server = s.loadout.mcp.take();
+        s.open_secret_add("atlas-api", window, cx);
+        s.loadout.mcp = server;
+        let press = gpui::KeyDownEvent { keystroke: gpui::Keystroke { key_char: Some("x".into()), ..gpui::Keystroke::parse("x").unwrap() }, is_held: false, prefer_character_input: false };
+        s.secret_key(ValueIn::Add, &press, cx);
+        let first = s.values_empty();
+        s.secret_key(ValueIn::Mcp, &press, cx);
+        let both = s.values_empty();
+        s.secret_add = None;
+        s.clear_network_panel();
+        (first, both)
+    });
+    check("a key typed in one open value field never lands in another form", typed.ok() == Some(((Some(true), Some(false)), (Some(false), Some(false)))));
     let _ = window.update(cx, |s, window, cx| {
         window.blur(cx);
         s.shared().update(|w| w.projects.iter_mut().for_each(|p| p.secrets = None));
+        s.set_scope(None, None, cx);
         s.go(Page::Network, cx);
         s.open_activity(true, false, cx);
     });

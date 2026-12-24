@@ -23,6 +23,7 @@ mod input;
 mod keys;
 mod links;
 mod live;
+mod loadout;
 mod markdown;
 mod model;
 mod net_rule;
@@ -77,7 +78,7 @@ actions!(
         GoNetwork,
         GoBoxes,
         GoAccounts,
-        GoSecrets,
+        GoLoadout,
         PreviousPage,
         NextPage,
         PreviousView,
@@ -219,7 +220,7 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-3", GoTasks, None),
         KeyBinding::new("ctrl-4", GoReview, None),
         // In the sidebar's order: Secrets is above Network.
-        KeyBinding::new("ctrl-5", GoSecrets, None),
+        KeyBinding::new("ctrl-5", GoLoadout, None),
         KeyBinding::new("ctrl-6", GoNetwork, None),
         KeyBinding::new("ctrl-7", GoBoxes, None),
         KeyBinding::new("ctrl-8", GoAccounts, None),
@@ -280,7 +281,7 @@ pub fn palette_commands() -> Vec<(&'static str, Box<dyn Action>)> {
         c("Go to Needs you", GoNeeds),
         c("Go to Tasks", GoTasks),
         c("Go to Review", GoReview),
-        c("Go to Secrets", GoSecrets),
+        c("Go to Loadout", GoLoadout),
         c("Go to Network", GoNetwork),
         c("Go to Boxes", GoBoxes),
         c("Go to Accounts", GoAccounts),
@@ -320,7 +321,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                         Box::new(GoNeeds),
                         Box::new(GoTasks),
                         Box::new(GoReview),
-                        Box::new(GoSecrets),
+                        Box::new(GoLoadout),
                         Box::new(GoNetwork),
                         Box::new(GoBoxes),
                         Box::new(GoAccounts),
@@ -644,7 +645,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     go_on::<GoNetwork>(cx, Page::Network);
     go_on::<GoBoxes>(cx, Page::Boxes);
     go_on::<GoAccounts>(cx, Page::Accounts);
-    go_on::<GoSecrets>(cx, Page::Secrets);
+    go_on::<GoLoadout>(cx, Page::Loadout);
     cx.bind_keys(window_keys());
     // After the window's own keys: a key both bind, such as an arrow, goes to the text field that has
     // focus, and to the window only when none has.
@@ -683,7 +684,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             MenuItem::action("Needs You", GoNeeds),
             MenuItem::action("Tasks", GoTasks),
             MenuItem::action("Review", GoReview),
-            MenuItem::action("Secrets", GoSecrets),
+            MenuItem::action("Loadout", GoLoadout),
             MenuItem::action("Network", GoNetwork),
             MenuItem::action("Boxes", GoBoxes),
             MenuItem::action("Accounts", GoAccounts),
@@ -987,7 +988,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["loadout", "box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1382,7 +1383,8 @@ fn main() {
                     // "secret-add:<project>": the Secrets panel with the form that lists a new one.
                     ("secret-add", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
-                        shell.page = ui::Page::Secrets;
+                        shell.page = ui::Page::Loadout;
+                        shell.loadout.tab = Some(views::loadout::Kind::Secrets);
                         shell.set_scope(Some(project.to_string()), None, cx);
                         let url = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
                         url.update(cx, |i, cx| i.set_text("https://api.github.com/repos/acme/app/**", cx));
@@ -1392,14 +1394,26 @@ fn main() {
                         shell.secret_add = Some(add);
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
                     }
-                    // "secrets-none:<project>": the Secrets page of a project that lists none.
+                    // "loadout:<what>": the Loadout page with servers and secrets (demo only). <what> is
+                    // "all", "mcp", "ssh", "secrets", "one" (one project), "mcp-form", "mcp-new", "ssh-form" or "ssh-new".
+                    ("loadout", what) if mode == Mode::Demo => {
+                        shell.shared().update(|w| {
+                            demo::secrets(w, "atlas-api");
+                            demo::loadout(w, "atlas-api");
+                        });
+                        shell.page = ui::Page::Loadout;
+                        shell.loadout_step(what, cx);
+                    }
+                    // "secrets-none:<project>": the secrets of a project that lists none.
                     ("secrets-none", project) if mode == Mode::Demo => {
-                        shell.page = ui::Page::Secrets;
+                        shell.page = ui::Page::Loadout;
+                        shell.loadout.tab = Some(views::loadout::Kind::Secrets);
                         shell.set_scope(Some(project.to_string()), None, cx);
                     }
                     ("secrets", project) | ("secret-form", project) if mode == Mode::Demo => {
                         shell.shared().update(|w| demo::secrets(w, project));
-                        shell.page = ui::Page::Secrets;
+                        shell.page = ui::Page::Loadout;
+                        shell.loadout.tab = Some(views::loadout::Kind::Secrets);
                         // The list is of every project, so a name's several values show; the form
                         // is opened from the project, on the value it shares with another.
                         if what.starts_with("secret-form") {
@@ -1589,7 +1603,7 @@ fn main() {
                     }
                 }
             }
-            // COOP_GUI_SECRETS runs a script on the Secrets page of a scratch project, steps split
+            // COOP_GUI_SECRETS runs a script on the Loadout page of a scratch project, steps split
             // by ";": each is one press or typed field (see `Shell::secret_step`), "wait=<seconds>"
             // waits, and "film=<seconds>" saves every frame that differs from the one before into
             // COOP_GUI_FILM, named by the step it follows and the time since that step.

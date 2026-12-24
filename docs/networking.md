@@ -543,6 +543,9 @@ box:
 coop claude --ssh deploy.example.com   # one run, after you confirm
 ```
 
+In the desktop app, **Loadout** lists the SSH servers of every project, with their sign-ins and
+refusals. You can add, change, test and delete one there; each project then asks for approval.
+
 When `ssh` in the box connects, co:op's gateway checks the host name and port against that list,
 resolves the host name and connects only to a public address. The box still can't reach the
 server's address directly. This works for anything that reads `/etc/ssh/ssh_config`, such as `ssh`

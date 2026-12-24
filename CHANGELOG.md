@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Desktop: Loadout, one page for what agents are given.** It replaces Secrets and adds MCP servers and SSH servers. Each tile shows a count, its use over 24 hours or 7 days, and what was refused; a press opens its table. Add, change, test and delete servers there, and choose which projects get each one.
 - **Give an MCP server only to the projects you choose.** `coop mcp projects <server> <folder>...` limits a server from your shared MCP file. Other projects get neither the server nor its token. Servers you don’t limit still go to every project.
 - **Desktop: edit a project’s checks in the app.** Review shows them as one “Project checks” row with a line per check. Edit changes them in place, and “Edit checks” in a project’s menu opens the same fields in a side panel. With no checks yet, add them yourself or have an agent set them up.
 - **Desktop: change box settings in Boxes.** The button beside a project’s name sets memory, CPU cores, processes, network access and environment variables. Wider network access still waits for your approval.

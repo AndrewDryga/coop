@@ -3802,6 +3802,8 @@ pub struct World {
     /// The free bytes on the fullest disk that holds the projects or the container runtime's data,
     /// once read.
     pub free_disk: Option<u64>,
+    /// The MCP and SSH servers agents are given, with their counted use.
+    pub loadout: std::sync::Arc<crate::loadout::Loadout>,
     pub boxes_loaded: bool,
     /// Start of the last successful inventory, independent of the faster stats samples.
     pub inventory_at: Option<Instant>,

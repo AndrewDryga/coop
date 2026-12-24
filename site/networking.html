@@ -730,6 +730,8 @@ value. See <a href="secrets.html#api-secrets">API secrets</a>, which has an exam
 </code></pre></div>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="SSH code example" tabindex="0"><code class="language-bash">coop claude --ssh deploy.example.com   # one run, after you confirm
 </code></pre></div>
+<p>In the desktop app, <strong>Loadout</strong> lists the SSH servers of every project, with their sign-ins and
+refusals. You can add, change, test and delete one there; each project then asks for approval.</p>
 <p>When <code>ssh</code> in the box connects, co:op&#39;s gateway checks the host name and port against that list,
 resolves the host name and connects only to a public address. The box still can&#39;t reach the
 server&#39;s address directly. This works for anything that reads <code>/etc/ssh/ssh_config</code>, such as <code>ssh</code>

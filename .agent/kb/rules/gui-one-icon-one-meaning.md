@@ -4,7 +4,7 @@ description: in the desktop app one icon has one meaning and one meaning has one
 scope: architecture
 sources: [gui/src/glyph.rs, gui/src/theme.rs, gui/src/charts.rs, gui/src/pieces.rs, gui/src/icon_sheet.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
 check: make desktop-test
-updated: 2026-12-20
+updated: 2026-12-23
 ---
 
 # Give each icon one meaning, and each meaning one icon
@@ -63,6 +63,8 @@ and up, `merge` at 11 only in the Merging button beside its word, and `bot@worki
 | commits that wait to be signed (a Needs you row) | `stamp` |
 | several files at once (a discard of several files) | `files` |
 | a preset of agents | `blocks` |
+| an MCP server | `plug` |
+| an SSH server | `server` |
 | a native role (a subagent inside the lead's own CLI) | `corner-down-right` |
 | collapse a drawer to its tab below | `panel-bottom-close` |
 | traffic no rule or run accounts for | `circle-dashed` |
@@ -77,7 +79,7 @@ the states each meaning has, `theme::icon_svg` draws each as `<file>@<state>`, a
 
 | meaning | states |
 |---|---|
-| the rail's pages (Overview, Needs you, Tasks, Review, Network, Boxes, Accounts, All projects) | `chosen`: the page shown now, its closed parts filled |
+| the rail's pages (Overview, Needs you, Tasks, Review, Loadout, Network, Boxes, Accounts, All projects) | `chosen`: the page shown now, its closed parts filled |
 | Needs you | `empty`: the tray with nothing above it; `chosen-empty` |
 | the side list | rest: shown (chevron points left, to hide); `off`: hidden (chevron points right) |
 | wrap | rest: on (the line returns); `off`: the line runs past the right edge |
@@ -226,3 +228,6 @@ variant for its meaning.
 - 2026-12-20 — the Network chart under Reduce Motion (task 2026-12-20-desktop-hold-the-overview-s-network-chart-still):
   its right edge sat `lag` behind the clock; held, it now sits on the newest sample, and the
   self-test compares the chart's own box.
+- 2026-12-23 — Loadout replaces Secrets in the rail (task 2026-12-23-desktop-loadout-page): `backpack`
+  for the page, because sliders already mean Options; `plug` for an MCP server and `server` for an
+  SSH server. The key stays one secret.

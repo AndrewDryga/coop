@@ -228,6 +228,43 @@ pub fn sparkline(values: Vec<f32>, color: Hsla) -> impl IntoElement + Styled {
     )
 }
 
+/// Use over time from a zero baseline, with a dashed mark where something was refused. `marks` are
+/// indexes into `values`.
+pub fn use_line(values: Vec<f32>, marks: Vec<usize>, color: Hsla, mark: Hsla) -> impl IntoElement + Styled {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let max = values.iter().cloned().fold(0.0f32, f32::max);
+            if values.len() < 2 || w < 8.0 {
+                return;
+            }
+            let step = w / (values.len() - 1) as f32;
+            for at in &marks {
+                let x = (x0 + *at as f32 * step).clamp(x0, x0 + w - 1.0);
+                let mut y = y0;
+                while y < y0 + h {
+                    window.paint_quad(fill(Bounds { origin: pt(x, y), size: size(px(1.0), px(3.0f32.min(y0 + h - y))) }, mark));
+                    y += 6.0;
+                }
+            }
+            if max <= 0.0 {
+                window.paint_quad(fill(Bounds { origin: pt(x0, y0 + h - 1.0), size: size(px(w), px(1.0)) }, theme::rule()));
+                return;
+            }
+            let pts: Vec<(f32, f32)> =
+                values.iter().enumerate().map(|(i, v)| (x0 + i as f32 * step, y0 + 2.0 + (h - 3.0) * (1.0 - v / max))).collect();
+            if let Some(p) = area(&pts, y0 + h) {
+                window.paint_path(p, fade(color, 0.16));
+            }
+            if let Some(p) = stroke(&pts, 1.5) {
+                window.paint_path(p, color);
+            }
+        },
+    )
+}
+
 /// A trend drawn faintly, to sit behind a figure without competing with it.
 /// It rises from a zero baseline and has no dot, because the figure in front
 /// is the value.

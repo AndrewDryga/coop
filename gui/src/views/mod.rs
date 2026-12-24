@@ -5,6 +5,7 @@ pub mod boxes;
 pub mod checkout;
 mod draft;
 pub mod lightbox;
+pub mod loadout;
 pub mod needs;
 pub mod network;
 pub mod overview;

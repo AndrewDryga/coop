@@ -3387,6 +3387,54 @@ fn demo_hours(hours: &[(u64, u64, u64)]) -> Vec<(std::time::SystemTime, u64, u64
     hours.iter().map(|(ago, uses, refused)| (std::time::UNIX_EPOCH + std::time::Duration::from_secs((now - ago) * 3600), *uses, *refused)).collect()
 }
 
+/// The MCP and SSH servers of the demo, with a day of use. `project` lists the ones it asks for.
+pub fn loadout(w: &mut World, project: &str) {
+    use crate::loadout::*;
+    let hour = |n: u64| std::time::SystemTime::now() - std::time::Duration::from_secs(n * 3600);
+    let used = |hours: &[(u64, u64, u64)]| Use {
+        hours: demo_hours(hours),
+        last: hours.iter().filter(|h| h.1 > 0).map(|h| h.0).min().map(hour),
+        last_refused: hours.iter().filter(|h| h.2 > 0).map(|h| h.0).min().map(hour),
+    };
+    let folders: Vec<String> = w.projects.iter().filter(|p| p.worktree_of.is_empty()).map(|p| p.path.clone()).collect();
+    let Some(mine) = w.project(project).map(|p| p.path.clone()) else { return };
+    let other = folders.iter().find(|f| **f != mine).cloned().unwrap_or_default();
+    let web = |name: &str, url: &str, token: Token, all: bool, projects: Vec<String>| McpServer { name: name.into(), url: url.into(), token, counted: true, testable: true, all, projects, ..Default::default() };
+    let program = |name: &str, program: &str, projects: Vec<String>| McpServer { name: name.into(), program: program.into(), projects, ..Default::default() };
+    let staging = SshHost {
+        host: "staging.acme.dev".into(),
+        port: 22,
+        user: "deploy".into(),
+        key: "SHA256:demoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemoKey0".into(),
+        approved: true,
+        identity: vec!["SHA256:demoHostDemoHostDemoHostDemoHostDemoHostDe".into()],
+        ..Default::default()
+    };
+    let mac = SshHost { host: "mac.acme.dev".into(), port: 2222, user: "ci".into(), ..Default::default() };
+    let projects = folders.iter().map(|folder| ProjectLoadout {
+        folder: folder.clone(),
+        name: folder.clone(),
+        digest: "demo".into(),
+        ssh: if *folder == mine { vec![staging.clone()] } else if *folder == other { vec![staging.clone(), mac.clone()] } else { Vec::new() },
+        ..Default::default()
+    });
+    w.loadout = std::sync::Arc::new(Loadout {
+        loaded: true,
+        servers: vec![
+            web("sentry", "https://mcp.sentry.dev/mcp", Token::Saved, false, vec![mine.clone(), other.clone()]),
+            web("grafana", "https://mcp.grafana.acme.dev/mcp", Token::Saved, true, Vec::new()),
+            web("linear", "https://mcp.linear.app/mcp", Token::Missing, false, vec![mine.clone()]),
+            program("postgres", "npx -y @acme/postgres-mcp", vec![other.clone()]),
+            program("playwright", "npx -y @playwright/mcp", vec![mine.clone()]),
+        ],
+        mcp: vec![("grafana".into(), used(&[(20, 2, 0), (11, 3, 0)])), ("sentry".into(), used(&[(21, 5, 0), (19, 8, 0), (10, 12, 0), (5, 9, 0), (2, 3, 0)]))],
+        ssh: vec![(mine.clone(), "staging.acme.dev:22".into(), used(&[(18, 1, 0), (9, 3, 0), (5, 0, 1), (1, 1, 0)])), (other.clone(), "mac.acme.dev:2222".into(), used(&[(10, 1, 0)]))],
+        refused: vec![SshRefusal { project: mine.clone(), what: "root@staging.acme.dev".into(), reason: "Only deploy is approved.".into(), count: 1, last: Some(hour(5)) }],
+        projects: projects.collect(),
+        ..Default::default()
+    });
+}
+
 pub fn approve(w: &mut World, project: &str) {
     grant(w, project);
     approval_needs(w);

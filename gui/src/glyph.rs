@@ -50,6 +50,9 @@ glyphs! {
     Unattributed => "circle-dashed", "Traffic no rule or run accounts for.";
     Boxes => "box", "Boxes, and services in them.";
     Accounts => "accounts", "Accounts.";
+    Loadout => "backpack", "What agents are given to work with: MCP servers, secrets, SSH servers.";
+    McpServer => "plug", "An MCP server.";
+    Server => "server", "A server agents sign in to over SSH.";
     AllProjects => "layers", "All projects.";
     Preset => "blocks", "A preset of agents.";
     NativeRole => "corner-down-right", "A native role: a subagent inside the lead’s own CLI.";
@@ -177,7 +180,7 @@ impl Glyph {
     pub const fn states(self) -> &'static [State] {
         use State::*;
         match self {
-            Glyph::Overview | Glyph::Tasks | Glyph::Diff | Glyph::Network | Glyph::Boxes | Glyph::Accounts | Glyph::AllProjects => &[Chosen],
+            Glyph::Overview | Glyph::Tasks | Glyph::Diff | Glyph::Network | Glyph::Boxes | Glyph::Accounts | Glyph::Loadout | Glyph::AllProjects => &[Chosen],
             Glyph::NeedsYou => &[Empty, Chosen, ChosenEmpty],
             Glyph::Sidebar | Glyph::Wrap | Glyph::FoldAll => &[Off],
             Glyph::Look => &[Unseen, Done],

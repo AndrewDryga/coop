@@ -70,12 +70,16 @@ func MCPServerInfos(cfg *config.Config) ([]MCPServerInfo, string, error) {
 		}
 		out = append(out, info)
 	}
-	return out, mcpDigest(data), nil
+	return out, mcpDigest(data, limited), nil
 }
 
-func mcpDigest(data []byte) string {
+// mcpDigest covers the servers and the projects each goes to: a form drawn before either changed must
+// not write the old list back.
+func mcpDigest(data []byte, limited map[string][]string) string {
+	projects, _ := json.Marshal(limited) // strings only: it cannot fail
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	limits := sha256.Sum256(projects)
+	return hex.EncodeToString(sum[:]) + hex.EncodeToString(limits[:])
 }
 
 func readMCPFile(cfg *config.Config) ([]byte, error) {
@@ -256,7 +260,11 @@ func changeMCPFile(cfg *config.Config, digest string, edit func([]byte) (next []
 		if err != nil {
 			return err
 		}
-		if mcpDigest(data) != digest {
+		limited, err := readMCPProjects(cfg)
+		if err != nil {
+			return err
+		}
+		if mcpDigest(data, limited) != digest {
 			return ErrMCPChanged
 		}
 		next, after, err := edit(data)

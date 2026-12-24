@@ -40,15 +40,15 @@ pub enum Page {
     Network,
     Boxes,
     Accounts,
-    Secrets,
+    Loadout,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Secrets, Page::Network, Page::Boxes, Page::Accounts];
+    pub const ALL: [Page; 8] = [Page::Overview, Page::Needs, Page::Tasks, Page::Review, Page::Loadout, Page::Network, Page::Boxes, Page::Accounts];
 
-    /// Whether the page has the side panels of the Network page: Secrets has the two secret forms.
+    /// Whether the page has the side panels of the Network page: Loadout has its forms.
     pub fn holds_panels(self) -> bool {
-        matches!(self, Page::Network | Page::Secrets)
+        matches!(self, Page::Network | Page::Loadout)
     }
 
     pub fn title(self) -> &'static str {
@@ -60,7 +60,7 @@ impl Page {
             Page::Network => "Network",
             Page::Boxes => "Boxes",
             Page::Accounts => "Accounts",
-            Page::Secrets => "Secrets",
+            Page::Loadout => "Loadout",
         }
     }
 
@@ -73,7 +73,7 @@ impl Page {
             Page::Network => Glyph::Network,
             Page::Boxes => Glyph::Boxes,
             Page::Accounts => Glyph::Accounts,
-            Page::Secrets => Glyph::SignIn,
+            Page::Loadout => Glyph::Loadout,
         }
     }
 
@@ -958,7 +958,7 @@ pub struct Shell {
     /// The entries the person typed in this window, as (folder, name, request lines): the sites
     /// of such an entry are theirs, so its value form asks for no tick.
     pub secret_typed: Vec<(String, String, Vec<String>)>,
-    /// The open access request is shown beside the Secrets page, which stays as it is.
+    /// The open access request is shown beside the Loadout page, which stays as it is.
     pub approval_here: bool,
     /// A secret form stays drawn over the approval panel until the review is read.
     pub approval_covered: bool,
@@ -966,11 +966,11 @@ pub struct Shell {
     pub recent_closed: Vec<String>,
     /// Holds new status back while a form covers the panel.
     pub approval_hold: Option<live::Hold>,
-    /// The review as it was drawn before its yes finished: beside the Secrets page the panel
+    /// The review as it was drawn before its yes finished: beside the Loadout page the panel
     /// keeps that shape until it closes or moves to the next project.
     pub approval_kept: std::cell::RefCell<Option<(String, crate::approve::Review)>>,
     /// The projects one save of a secret changed whose access requests wait: each takes the
-    /// panel beside the Secrets page once the one before it is approved.
+    /// panel beside the Loadout page once the one before it is approved.
     pub approval_next: Vec<String>,
     /// Conversations that showed an access request still waiting, as (project, conversation):
     /// each is told once when the request no longer waits.
@@ -985,6 +985,7 @@ pub struct Shell {
     /// The open form that lists a new secret in a project: its project, whether coop is writing
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
     pub secret_add: Option<views::secrets::SecretAdd>,
+    pub loadout: views::loadout::State,
     pub secret_name: gpui::Entity<crate::input::TextInput>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
@@ -1113,7 +1114,7 @@ pub struct Shell {
     pub task_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the Review page's list of forks, branches, worktrees and commits.
     pub review_search: gpui::Entity<crate::input::TextInput>,
-    /// The Secrets page's filter: a name, a site or a project.
+    /// The Loadout page's filter: a name, a site or a project.
     pub secret_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
@@ -2124,7 +2125,7 @@ impl Shell {
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
         let review_search = cx.new(|cx| crate::input::TextInput::new("Search forks and commits", cx).bare());
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
-        let secret_search = cx.new(|cx| crate::input::TextInput::new("Filter by name, site or project", cx).bare());
+        let secret_search = cx.new(|cx| crate::input::TextInput::new("Find", cx).bare());
         cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
         // Down or Return in a search field goes to the list it filters.
         for search in [&task_search, &review_search, &secret_search] {
@@ -2541,6 +2542,7 @@ impl Shell {
             approval_tell: Vec::new(),
             secret_marks: Default::default(),
             secret_add: None,
+            loadout: Default::default(),
             secret_name,
             blocked: None,
             blocked_fork: None,
@@ -10211,6 +10213,7 @@ impl Shell {
         self.blocked = None;
         self.secret_form = None;
         self.secret_add = None;
+        (self.loadout.mcp, self.loadout.ssh) = (None, None);
         self.project_form = None;
         self.blocked_fork = None;
         self.blocked_info = None;
@@ -10900,10 +10903,10 @@ impl Shell {
         self.open_review(project, None, false, cx);
     }
 
-    /// Opens a project's access request beside the Secrets page, which keeps its place and its
+    /// Opens a project's access request beside the Loadout page, which keeps its place and its
     /// list, so a secret's save and its approval are one flow. From another page it opens on Network.
     pub fn open_approval_here(&mut self, project: &str, cx: &mut Context<Self>) {
-        if self.page != Page::Secrets {
+        if self.page != Page::Loadout {
             return self.open_approval(project, cx);
         }
         self.clear_network_panel();
@@ -12104,7 +12107,7 @@ impl Shell {
         let search = match self.page {
             Page::Tasks => &self.task_search,
             Page::Review => &self.review_search,
-            Page::Secrets => &self.secret_search,
+            Page::Loadout => &self.secret_search,
             _ => return false,
         };
         if search.read(cx).text().is_empty() {
@@ -12141,7 +12144,7 @@ impl Shell {
 
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if !self.close_top(cx) {
+        if !self.close_top(cx) && !self.leave_loadout_tab(cx) {
             self.clear_picked(cx)
         }
     }
@@ -12150,6 +12153,8 @@ impl Shell {
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sheet.take().is_some() {
             cx.notify();
+        } else if self.loadout.panel() && self.run_menu.is_none() {
+            self.close_loadout(cx)
         } else if self.secret_add.is_some() {
             self.close_secret_add(cx)
         } else if self.secret_form.is_some() || self.secret_remove.is_some() {
@@ -12800,11 +12805,10 @@ impl Shell {
                 }
                 // Boxes, not containers: co:op's helper containers come and go with each box.
                 Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).filter(|b| !b.internal).count() as u32, false),
-                Page::Secrets => {
-                    // Secrets a run waits for: listed, approved or asked for, with no saved value.
-                    let waits = w.projects.iter().filter(|p| self.scope.project.as_ref().is_none_or(|s| *s == p.name)).filter_map(|p| p.secrets.as_ref()).flat_map(|s| &s.entries).filter(|e| !e.saved).count() as u32;
+                Page::Loadout => {
+                    let waits = views::loadout::waiting(w, self.scope.project.as_deref()) as u32;
                     if waits > 0 {
-                        explain = if waits == 1 { "1 secret has no saved value".to_string() } else { format!("{waits} secrets have no saved value") };
+                        explain = if waits == 1 { "1 waits for you".to_string() } else { format!("{waits} wait for you") };
                     }
                     (Vec::new(), waits, waits > 0)
                 }
@@ -13327,7 +13331,7 @@ impl Shell {
             Page::Boxes if self.diagnostics.open => None,
             Page::Boxes => Some("boxes"),
             Page::Accounts => Some("accounts"),
-            Page::Secrets => Some("secrets"),
+            Page::Loadout => Some("loadout"),
             Page::Tasks | Page::Review => None,
         }
         .map(|key| -f32::from(self.scroll(key).handle.offset().y))
@@ -13432,6 +13436,7 @@ impl Shell {
             .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && !views::network::approval_open(self, w), |d| {
                 d.children(views::network::header_action(self, w, cx))
             })
+            .when(self.page == Page::Loadout && side == 0., |d| d.child(views::loadout::header_tools(self, cx)))
             // One project's preview, on its Overview.
             .when(self.page == Page::Overview && side == 0., |d| {
                 d.children(self.scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| p.dev_server).map(|p| views::preview::control(self, w, p, None, cx)))
@@ -13731,7 +13736,7 @@ impl Render for Shell {
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
             Page::Accounts => views::accounts::render(self, w, window, cx).into_any_element(),
-            Page::Secrets => views::secrets::render(self, w, window, cx).into_any_element(),
+            Page::Loadout => views::loadout::render(self, w, window, cx).into_any_element(),
         };
         // The console takes the bottom of the middle of the window: the rail and an open side
         // panel run the window's whole height beside it.
@@ -13918,6 +13923,8 @@ impl Render for Shell {
                 d.children(views::network::approval_panel(self, w, cx).filter(|_| !covered).map(|panel| self.detail_panel("approval-panel", modal, window, cx).child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| self.detail_panel("blocked-panel", modal, window, cx).child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| self.detail_panel("record-panel", modal, window, cx).child(panel)))
+                    .children(views::loadout::mcp_panel(self, w, cx).map(|panel| self.detail_panel("mcp-panel", modal, window, cx).child(panel)))
+                    .children(views::loadout::ssh_panel(self, w, cx).map(|panel| self.detail_panel("ssh-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::form_panel(self, w, cx).map(|panel| self.detail_panel("secret-panel", modal, window, cx).child(panel)))
                     .children(views::secrets::add_panel(self, w, cx).map(|panel| self.detail_panel("secret-add-panel", modal, window, cx).child(panel)))
             })

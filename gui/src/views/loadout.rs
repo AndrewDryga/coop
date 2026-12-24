@@ -1,0 +1,1839 @@
+//! The Loadout page: what agents are given to work with. Its tiles count the MCP servers, the
+//! secrets and the SSH servers with their use, and a press on one shows its table. The forms run in
+//! the side panel; coop writes every file, and a project's own file then asks for approval.
+
+use std::time::{Duration, SystemTime};
+
+use gpui::{Context, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use serde_json::{Value, json};
+
+use super::network::review_frame;
+use super::secrets::{self, SecretValue, ValueIn, ValueOf, fault_line, label, value_field};
+use crate::input::TextInput;
+use crate::live;
+use crate::loadout::{self, Body, Loadout, McpServer, ProjectLoadout, Saved, SshHost, Token, Use};
+use crate::model::*;
+use crate::theme;
+use crate::ui::*;
+
+static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+const PROJECT_MENU: &str = "loadout-project";
+const KEY_MENU: &str = "loadout-key";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Mcp,
+    Secrets,
+    Ssh,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::Mcp, Kind::Secrets, Kind::Ssh];
+
+    fn title(self) -> &'static str {
+        match self {
+            Kind::Mcp => "MCP servers",
+            Kind::Secrets => "Secrets",
+            Kind::Ssh => "SSH servers",
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Kind::Mcp => Glyph::McpServer,
+            Kind::Secrets => Glyph::SignIn,
+            Kind::Ssh => Glyph::Server,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    /// The table under the tiles. None shows what waits and what was refused.
+    pub tab: Option<Kind>,
+    /// The tiles count seven days instead of 24 hours.
+    pub week: bool,
+    pub mcp: Option<McpForm>,
+    pub ssh: Option<SshForm>,
+    /// The server whose switch was pressed and where it goes, while coop saves it.
+    switching: Option<(String, bool)>,
+}
+
+impl State {
+    pub fn panel(&self) -> bool {
+        self.mcp.is_some() || self.ssh.is_some()
+    }
+
+}
+
+#[derive(Clone, PartialEq)]
+enum Tested {
+    No,
+    Running,
+    /// The tools a server offers, as (name, what it says it does), and the seconds it took.
+    Tools(Vec<(String, String)>, f64),
+    SignedIn,
+    Failed(String),
+}
+
+pub struct McpForm {
+    /// The server as coop gave it. None for a new one.
+    was: Option<McpServer>,
+    digest: String,
+    pub name: Entity<TextInput>,
+    program: bool,
+    pub address: Entity<TextInput>,
+    command: Entity<TextInput>,
+    pub token: SecretValue,
+    focus: FocusHandle,
+    all: bool,
+    projects: Vec<String>,
+    pub busy: bool,
+    pub error: Option<String>,
+    armed: bool,
+    tested: Tested,
+    /// The address and whether it is a new token the shown test was for: a change hides the result.
+    tested_for: String,
+    /// Which test runs: a token typed since makes its answer old.
+    test: u64,
+    opened: u64,
+}
+
+pub struct SshForm {
+    /// The server as the projects listed it. None for a new one.
+    was: Option<SshHost>,
+    held: Held,
+    pub host: Entity<TextInput>,
+    port: Entity<TextInput>,
+    user: Entity<TextInput>,
+    key: String,
+    /// The folders of the projects that get it.
+    projects: Vec<String>,
+    /// The keys of the person's SSH agent, as (fingerprint, type, comment). None while coop reads them.
+    keys: Option<Result<Vec<(String, String, String)>, String>>,
+    busy: bool,
+    error: Option<String>,
+    armed: bool,
+    tested: Tested,
+    opened: u64,
+}
+
+// ---- what the page counts ----
+
+type Hours = [(SystemTime, u64, u64)];
+
+/// One tile's line: a value for each step of the window, the steps with a refusal, and the sums.
+#[derive(Default, PartialEq, Debug)]
+struct Line {
+    values: Vec<f32>,
+    marks: Vec<usize>,
+    uses: u64,
+    refused: u64,
+}
+
+fn hour_of(at: SystemTime) -> u64 {
+    at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 3600)
+}
+
+/// How many steps the line has, and the hours in one.
+fn window_of(week: bool) -> (u64, u64) {
+    if week { (56, 3) } else { (24, 1) }
+}
+
+fn line_of<'a>(all: impl Iterator<Item = &'a Hours>, week: bool, now: u64) -> Line {
+    let (steps, hours) = window_of(week);
+    let mut line = Line { values: vec![0.; steps as usize], ..Default::default() };
+    let mut refused = vec![0; steps as usize];
+    for (at, uses, no) in all.flatten() {
+        let ago = now.saturating_sub(hour_of(*at));
+        if ago >= steps * hours {
+            continue;
+        }
+        let step = (steps - 1 - ago / hours) as usize;
+        line.values[step] += *uses as f32;
+        refused[step] += no;
+        line.uses += uses;
+        line.refused += no;
+    }
+    line.marks = refused.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, _)| i).collect();
+    line
+}
+
+/// A server's use in the window, in a few words, and what was refused.
+fn use_words(all: &[&Hours], last: Option<SystemTime>, week: bool) -> (String, u64) {
+    let line = line_of(all.iter().copied(), week, hour_of(SystemTime::now()));
+    let text = match (line.uses, last) {
+        (0, None) => "Not used yet".to_string(),
+        (0, Some(at)) => fmt_ago(at),
+        (n, Some(at)) => format!("{} · {}", fmt_count(n), fmt_ago(at)),
+        (n, None) => fmt_count(n),
+    };
+    (text, line.refused)
+}
+
+// ---- which projects ----
+
+fn project_label(w: &World, folder: &str) -> String {
+    match w.projects.iter().find(|p| p.path == folder) {
+        Some(p) => p.name.clone(),
+        None => std::path::Path::new(folder).file_name().map_or_else(|| folder.to_string(), |f| f.to_string_lossy().into_owned()),
+    }
+}
+
+/// A project as the shared servers' file names it, in the window's words.
+fn named_label(w: &World, name: &str) -> String {
+    let folder = w.loadout.projects.iter().find(|p| p.name == name).map_or(name, |p| p.folder.as_str());
+    project_label(w, folder)
+}
+
+/// Whether a log's project is the one in `folder`: coop logs a folder's resolved path.
+fn is_project(l: &Loadout, folder: &str, logged: &str) -> bool {
+    folder == logged || l.project(folder).is_some_and(|p| p.name == logged)
+}
+
+fn scoped<'a>(shell: &Shell, w: &'a World) -> Option<&'a ProjectLoadout> {
+    let project = w.project(shell.scope.project.as_deref()?)?;
+    w.loadout.project(&project.path)
+}
+
+fn on_for(server: &McpServer, project: &ProjectLoadout) -> bool {
+    server.all || server.projects.contains(&project.name)
+}
+
+/// One SSH server with every project that lists it the same way.
+struct SshRow<'a> {
+    host: &'a SshHost,
+    projects: Vec<&'a ProjectLoadout>,
+    /// The first of them whose access request holds the server back.
+    waits: Option<&'a ProjectLoadout>,
+    /// The key and identity of an approval, for the form.
+    use_key: &'a str,
+    identity: &'a [String],
+}
+
+fn ssh_rows<'a>(l: &'a Loadout, only: Option<&ProjectLoadout>) -> Vec<SshRow<'a>> {
+    let mut rows: Vec<SshRow> = Vec::new();
+    for project in &l.projects {
+        for host in &project.ssh {
+            let same = |r: &&mut SshRow| (&r.host.host, r.host.port, &r.host.user, &r.host.key, &r.host.host_key) == (&host.host, host.port, &host.user, &host.key, &host.host_key);
+            let row = match rows.iter_mut().position(|mut r| same(&&mut r)) {
+                Some(at) => &mut rows[at],
+                None => {
+                    rows.push(SshRow { host, projects: Vec::new(), waits: None, use_key: "", identity: &[] });
+                    rows.last_mut().expect("a row was just added")
+                }
+            };
+            row.projects.push(project);
+            if host.approved {
+                (row.use_key, row.identity) = (&host.use_key, &host.identity);
+            } else {
+                row.waits = row.waits.or(Some(project));
+            }
+        }
+    }
+    rows.retain(|r| only.is_none_or(|p| r.projects.iter().any(|q| q.folder == p.folder)));
+    rows.sort_by(|a, b| a.host.host.cmp(&b.host.host));
+    rows
+}
+
+// ---- what waits, and what was refused ----
+
+#[derive(Clone)]
+enum Act {
+    Approve(String),
+    Secret(String, String),
+    Mcp(String),
+}
+
+struct Wait {
+    kind: Kind,
+    name: String,
+    words: &'static str,
+    why: String,
+    place: String,
+    project: String,
+    act: Act,
+}
+
+fn waits(w: &World, only: Option<&str>) -> Vec<Wait> {
+    let l = &w.loadout;
+    let one = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
+    let here = |p: &&ProjectLoadout| one.is_none_or(|folder| folder == p.folder);
+    let mut all: Vec<Wait> = Vec::new();
+    for server in l.servers.iter().filter(|s| s.token == Token::Missing) {
+        if one.is_some_and(|folder| l.project(folder).is_none_or(|p| !on_for(server, p))) {
+            continue;
+        }
+        all.push(Wait {
+            kind: Kind::Mcp,
+            name: server.name.clone(),
+            words: "Needs a token",
+            why: "Agents cannot use it until you add its token.".into(),
+            place: address_shown(server),
+            project: String::new(),
+            act: Act::Mcp(server.name.clone()),
+        });
+    }
+    for project in l.projects.iter().filter(here) {
+        let name = project_label(w, &project.folder);
+        for (server, program) in project.mcp.iter().filter(|_| project.mcp_waits) {
+            all.push(Wait {
+                kind: Kind::Mcp,
+                name: server.clone(),
+                words: "Waits for approval",
+                why: "The project’s file asks for it.".into(),
+                place: program.clone(),
+                project: name.clone(),
+                act: Act::Approve(name.clone()),
+            });
+        }
+    }
+    all.extend(secrets::waiting(w, only).into_iter().map(|s| Wait {
+        kind: Kind::Secrets,
+        words: s.words,
+        why: s.why,
+        place: s.sites,
+        act: if s.approve { Act::Approve(s.project.clone()) } else { Act::Secret(s.project.clone(), s.name.clone()) },
+        project: s.project,
+        name: s.name,
+    }));
+    for project in l.projects.iter().filter(here) {
+        let name = project_label(w, &project.folder);
+        for host in project.ssh.iter().filter(|h| !h.approved) {
+            all.push(Wait {
+                kind: Kind::Ssh,
+                name: host.shown(),
+                words: "Waits for approval",
+                why: "Agents cannot sign in until you approve it.".into(),
+                place: signs_in(host),
+                project: name.clone(),
+                act: Act::Approve(name.clone()),
+            });
+        }
+    }
+    all
+}
+
+/// How many things on the page wait for the person: the sidebar's number.
+pub fn waiting(w: &World, only: Option<&str>) -> usize {
+    waits(w, only).len()
+}
+
+struct Refused {
+    kind: Kind,
+    name: String,
+    says: String,
+    at: SystemTime,
+}
+
+fn refusals(w: &World, only: Option<&str>, week: bool) -> Vec<Refused> {
+    let (steps, hours) = window_of(week);
+    let oldest = SystemTime::now() - Duration::from_secs(steps * hours * 3600);
+    let folder = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
+    let mut all: Vec<Refused> = Vec::new();
+    for r in w.loadout.refused.iter().filter(|r| folder.is_none_or(|f| is_project(&w.loadout, f, &r.project))) {
+        let times = if r.count > 1 { format!(" {} times.", r.count) } else { String::new() };
+        all.extend(r.last.map(|at| Refused { kind: Kind::Ssh, name: r.what.clone(), says: format!("{}{times}", r.reason), at }));
+    }
+    let mut counted = |kind: Kind, name: &str, spent: &Hours, says: &str| {
+        let recent = spent.iter().filter(|(at, _, no)| *no > 0 && *at >= oldest);
+        let (count, last) = recent.fold((0, None), |(n, last), (at, _, no)| (n + no, last.max(Some(*at))));
+        all.extend(last.map(|at| Refused { kind, name: name.to_string(), says: format!("{} {says}", plural(count, "request")), at }));
+    };
+    for (name, spent) in secrets::uses(w, only) {
+        counted(Kind::Secrets, name, spent, "it is not approved for");
+    }
+    for (name, spent) in mcp_uses(w, only) {
+        counted(Kind::Mcp, name.rsplit('#').next().unwrap_or(name), spent, "co:op did not let through");
+    }
+    all.retain(|r| r.at >= oldest);
+    all.sort_by_key(|r| std::cmp::Reverse(r.at));
+    all
+}
+
+fn plural(n: u64, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{} {one}s", fmt_count(n)) }
+}
+
+/// The counted requests of the servers a project gets, or of all of them.
+fn mcp_uses<'a>(w: &'a World, only: Option<&str>) -> Vec<(&'a str, &'a Hours)> {
+    let l = &w.loadout;
+    let project = only.and_then(|name| w.project(name)).and_then(|p| l.project(&p.path));
+    let fits = |name: &str| match (only, project) {
+        (None, _) => true,
+        (_, None) => false,
+        (_, Some(p)) => match name.split_once('#') {
+            Some((of, _)) => of == p.name,
+            None => l.servers.iter().any(|s| s.name == name && on_for(s, p)),
+        },
+    };
+    l.mcp.iter().filter(|(name, _)| fits(name)).map(|(name, u)| (name.as_str(), u.hours.as_slice())).collect()
+}
+
+fn ssh_uses<'a>(w: &'a World, only: Option<&str>) -> Vec<&'a Use> {
+    let folder = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
+    w.loadout.ssh.iter().filter(|(project, _, _)| folder.is_none_or(|f| is_project(&w.loadout, f, project))).map(|(_, _, u)| u).collect()
+}
+
+// ---- the page ----
+
+fn address_shown(server: &McpServer) -> String {
+    if server.url.is_empty() {
+        return server.program.chars().take(200).collect();
+    }
+    let rest = server.url.split_once("://").map_or(server.url.as_str(), |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+fn signs_in(host: &SshHost) -> String {
+    if host.user.is_empty() { host.shown() } else { format!("{}@{}", host.user, host.shown()) }
+}
+
+/// The window's controls at the right of the page's title.
+pub fn header_tools(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let week = shell.loadout.week;
+    let range = |id: &'static str, text: &'static str, on: bool, to: bool| {
+        segment(id, text, on).on_click(cx.listener(move |this, _, _, cx| {
+            this.loadout.week = to;
+            cx.notify();
+        }))
+    };
+    let ranges = [range("loadout-day", "24 hours", !week, false), range("loadout-week", "7 days", week, true)];
+    div().flex().items_center().gap(px(theme::SPACE_12)).child(segmented(ranges)).child(div().w(px(220.)).child(search_field("loadout-search-clear", &shell.secret_search, cx)))
+}
+
+pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let beside = super::network::has_side_panel(shell, w) && super::network::panel_fits(window);
+    let body = match shell.loadout.tab {
+        None => overview(shell, w, beside, cx).into_any_element(),
+        Some(Kind::Mcp) => mcp_table(shell, w, beside, cx).into_any_element(),
+        Some(Kind::Secrets) => secrets::table(shell, w, window, cx).into_any_element(),
+        Some(Kind::Ssh) => ssh_table(shell, w, beside, cx).into_any_element(),
+    };
+    div()
+        .id("loadout")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(theme::SPACE_28))
+        .pb(px(theme::SPACE_28))
+        .when(beside, |d| d.pr(px(PANEL_WIDTH + 28.)))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_16))
+        .child(tiles(shell, w, beside, cx))
+        .when(!w.loadout.error.is_empty(), |d| d.child(notice(Tone::Warn, "Your servers could not be read", w.loadout.error.clone())))
+        .child(body)
+        .scrolled(&shell.scroll("loadout"))
+}
+
+fn tiles(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
+    let only = shell.scope.project.as_deref();
+    let week = shell.loadout.week;
+    let now = hour_of(SystemTime::now());
+    let waiting = waits(w, only);
+    let read = w.loadout.loaded;
+    div().flex_none().flex().gap(px(theme::SPACE_12)).children(Kind::ALL.map(|kind| {
+        let (count, line, one, many) = match kind {
+            Kind::Mcp => {
+                let count = match scoped(shell, w) {
+                    Some(p) => w.loadout.servers.iter().filter(|s| on_for(s, p)).count() + p.mcp.len(),
+                    None => w.loadout.servers.len() + w.loadout.projects.iter().map(|p| p.mcp.len()).sum::<usize>(),
+                };
+                (count, line_of(mcp_uses(w, only).into_iter().map(|(_, h)| h), week, now), "request", "requests")
+            }
+            Kind::Secrets => (secrets::count(w, only), line_of(secrets::uses(w, only).into_iter().map(|(_, h)| h), week, now), "use", "uses"),
+            Kind::Ssh => (ssh_rows(&w.loadout, scoped(shell, w)).len(), line_of(ssh_uses(w, only).into_iter().map(|u| u.hours.as_slice()), week, now), "sign-in", "sign-ins"),
+        };
+        let on = shell.loadout.tab == Some(kind);
+        let needs = waiting.iter().filter(|n| n.kind == kind).count();
+        let known = read || kind == Kind::Secrets;
+        let pill = (needs > 0).then(|| match beside {
+            true => div().flex_none().size(px(6.)).rounded_full().bg(theme::attention()),
+            false => chip(if needs == 1 { "1 needs you".to_string() } else { format!("{needs} need you") }, theme::attention()),
+        });
+        let caption = div()
+            .flex()
+            .gap(px(theme::SPACE_4))
+            .type_sm()
+            .text_color(theme::muted())
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .child(if !known { "Reading…".to_string() } else if line.uses == 1 { format!("1 {one}") } else { format!("{} {many}", fmt_count(line.uses)) })
+            .when(line.refused > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {} refused", fmt_count(line.refused)))));
+        let mut says = if on { "Shows what waits and what was refused".to_string() } else { format!("Shows the {}", kind.title()) };
+        if only.is_some() && kind != Kind::Ssh {
+            says.push_str(". Use is counted for every project that shares them");
+        }
+        let tile = panel()
+            .flex_1()
+            .min_w_0()
+            .p(px(theme::SPACE_16))
+            .flex()
+            .flex_col()
+            .when(on, |d| d.bg(theme::raised()).border_color(theme::border_selected()))
+            .child(
+                div()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .child(icon(kind.glyph(), theme::ICON_SM, theme::muted()))
+                    .child(div().flex_1().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(if on { theme::text() } else { theme::muted() }).clipped(kind.title()))
+                    .children(pill),
+            )
+            .child(div().mt(px(theme::SPACE_6)).child(figure(if known { count.to_string() } else { "–".to_string() })))
+            .child(div().mt(px(theme::SPACE_8)).h(px(36.)).child(crate::charts::use_line(line.values, line.marks, theme::cyan(), theme::danger()).size_full()))
+            .child(div().mt(px(theme::SPACE_8)).child(caption));
+        crate::controls::linked_tile(kind.title(), tile, &says).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+            this.loadout.tab = if this.loadout.tab == Some(kind) { None } else { Some(kind) };
+            cx.notify();
+        }))
+    }))
+}
+
+fn table_row(id: (&'static str, usize)) -> Stateful<Div> {
+    row_frame(div().id(id))
+}
+
+fn row_frame(base: Stateful<Div>) -> Stateful<Div> {
+    base.px(px(theme::SPACE_16)).py(px(theme::SPACE_8)).min_h(px(44.)).flex().items_center().gap(px(theme::SPACE_16)).border_t_1().border_color(theme::rule())
+}
+
+fn cell(width: f32) -> Div {
+    div().flex_none().w(px(width)).min_w_0().type_base().text_color(theme::muted()).truncate()
+}
+
+/// A row's first cell: the name, what it waits for, and why in one line below.
+fn name_cell(name: String, state: Option<&'static str>, why: Option<String>) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_2))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(div().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).truncate().child(name))
+                .children(state.map(|s| chip(s, theme::attention()))),
+        )
+        .children(why.map(|why| div().type_sm().text_color(theme::muted()).truncate().child(why)))
+}
+
+fn project_tags(names: &[String], wide: bool) -> Div {
+    let shown = if wide { 2 } else { 1 };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .overflow_hidden()
+        .children(names.iter().take(shown).map(|name| tag_sized(PillSize::Regular).max_w(px(130.)).child(div().truncate().child(name.clone()))))
+        .when(names.len() > shown, |d| d.child(div().flex_none().type_sm().text_color(theme::muted()).child(format!("+{}", names.len() - shown))))
+}
+
+fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
+    let only = shell.scope.project.as_deref();
+    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
+    let has = |parts: &[&str]| query.is_empty() || parts.iter().any(|t| t.to_lowercase().contains(&query));
+    let waiting: Vec<Wait> = waits(w, only).into_iter().filter(|n| has(&[&n.name, &n.place, &n.project])).collect();
+    let refused: Vec<Refused> = refusals(w, only, shell.loadout.week).into_iter().filter(|r| has(&[&r.name, &r.says])).collect();
+    let head = |title: &'static str, count: usize, color: gpui::Hsla| {
+        div()
+            .h(px(theme::PANEL_HEAD))
+            .px(px(theme::SPACE_16))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
+            .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(color).child(title))
+            .child(count_num(count.to_string()))
+    };
+    let none = waiting.is_empty() && refused.is_empty();
+    let total = waiting.len();
+    let wait_rows = waiting.into_iter().enumerate().map(|(i, n)| {
+        let (words, tip) = match &n.act {
+            Act::Approve(project) => ("Review", format!("Opens {project}’s access request")),
+            Act::Secret(..) if n.words != "Needs a value" => ("Open", "Opens the secret’s form".to_string()),
+            Act::Secret(..) => ("Add the value", "Opens the form where you type the value. No agent sees it.".to_string()),
+            Act::Mcp(_) => ("Add the token", "Opens the server’s settings".to_string()),
+        };
+        let act = n.act.clone();
+        table_row(("loadout-wait", i))
+            .child(icon(n.kind.glyph(), theme::ICON_SM, theme::attention()))
+            .child(name_cell(n.name, Some(n.words), Some(n.why)))
+            .when(!beside, |d| d.child(cell(220.).child(n.place)))
+            .when(!beside, |d| d.child(cell(150.).when(!n.project.is_empty(), |d| d.child(project_tags(&[n.project], false)))))
+            .child(div().flex_none().w(px(116.)).flex().justify_end().child(ButtonSize::SMALL.button(("loadout-wait-act", i), words, true).tipped(tip).on_click(cx.listener(
+                move |this, _, _, cx| match &act {
+                    Act::Approve(project) => this.open_approval_here(project, cx),
+                    Act::Secret(project, name) => this.open_secret(project, name, cx),
+                    Act::Mcp(name) => this.open_mcp(Some(name), cx),
+                },
+            ))))
+    });
+    let wait_rows: Vec<Stateful<Div>> = wait_rows.collect();
+    const MOST: usize = 12;
+    let more = refused.len().saturating_sub(MOST);
+    let count = refused.len();
+    let refused_rows: Vec<Stateful<Div>> = refused
+        .into_iter()
+        .take(MOST)
+        .enumerate()
+        .map(|(i, r)| {
+            let kind = r.kind;
+            row_frame(crate::controls::action(("loadout-refused", i)))
+                .hover(|s| s.bg(theme::wash_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.loadout.tab = Some(kind);
+                    cx.notify();
+                }))
+                .child(icon(kind.glyph(), theme::ICON_SM, theme::danger()))
+                .child(div().flex_none().w(px(if beside { 150. } else { 260. })).type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).truncate().child(r.name))
+                .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).truncate().child(r.says))
+                .child(ago(("loadout-refused-at", i), r.at).flex_none().type_base().text_color(theme::muted()))
+        })
+        .collect();
+    let quiet = match () {
+        _ if !query.is_empty() => empty("Nothing matches", "Clear the filter to see everything."),
+        _ if !w.loadout.loaded && !w.demo => empty("Reading your servers", ""),
+        _ => empty("Nothing waits for you", "Open a tile to see or add what agents can use."),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_16))
+        .when(total > 0, |d| d.child(panel().flex().flex_col().overflow_hidden().child(head("Needs you", total, theme::attention())).children(wait_rows)))
+        .when(count > 0, |d| {
+            d.child(panel().flex().flex_col().overflow_hidden().child(head("Refused", count, theme::text())).children(refused_rows).when(more > 0, |d| {
+                d.child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_8)).border_t_1().border_color(theme::rule()).type_sm().text_color(theme::muted()).child(format!("{more} older ones")))
+            }))
+        })
+        .when(none, |d| d.child(div().pt(px(theme::SPACE_32)).child(quiet)))
+}
+
+fn table_frame(kind: Kind, count: usize, add: Stateful<Div>, columns: Vec<Div>, rows: Vec<gpui::AnyElement>, none: Div) -> Div {
+    let head = div()
+        .h(px(theme::PANEL_HEAD))
+        .px(px(theme::SPACE_16))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(kind.title()))
+        .when(count > 0, |d| d.child(count_num(count.to_string())))
+        .child(div().flex_1())
+        .child(add);
+    let blank = rows.is_empty();
+    panel()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(head)
+        .when(!blank, |d| d.child(div().px(px(theme::SPACE_16)).pb(px(theme::SPACE_6)).flex().items_center().gap(px(theme::SPACE_16)).children(columns)))
+        .children(rows)
+        .when(blank, |d| d.child(div().pb(px(theme::SPACE_28)).child(none)))
+}
+
+fn column(text: &'static str, width: Option<f32>) -> Div {
+    let label = section_label(text, None);
+    match width {
+        Some(width) => label.flex_none().w(px(width)),
+        None => label.flex_1().min_w_0(),
+    }
+}
+
+pub(super) fn add_button(id: &'static str, tip: &'static str) -> Stateful<Div> {
+    ButtonSize::SMALL.icon(icon(Glyph::Add, theme::ICON_SM, theme::text())).button(id, "Add", false).tipped(tip)
+}
+
+const ADDRESS: f32 = 200.;
+const PROJECTS: f32 = 210.;
+const PROJECTS_BESIDE: f32 = 150.;
+const USED: f32 = 190.;
+const LAST: f32 = 80.;
+
+fn use_cell(words: String, refused: u64) -> Div {
+    div()
+        .flex_none()
+        .w(px(USED))
+        .flex()
+        .gap(px(theme::SPACE_4))
+        .type_base()
+        .text_color(theme::muted())
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .child(words)
+        .when(refused > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {} refused", fmt_count(refused)))))
+}
+
+fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
+    let l = &w.loadout;
+    let project = scoped(shell, w);
+    let one = shell.scope.project.is_some();
+    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
+    let week = shell.loadout.week;
+    let users = |s: &McpServer| -> Vec<String> {
+        if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() }
+    };
+    let has = |parts: &[&str], names: &[String]| query.is_empty() || parts.iter().copied().chain(names.iter().map(String::as_str)).any(|t| t.to_lowercase().contains(&query));
+    let mut servers: Vec<&McpServer> = l.servers.iter().filter(|s| has(&[&s.name, &s.url, &s.program], &users(s))).collect();
+    servers.sort_by_key(|s| (s.token != Token::Missing, project.is_some_and(|p| !on_for(s, p)), s.name.clone()));
+    let mut rows: Vec<gpui::AnyElement> = Vec::new();
+    // The servers a project's own file asks for: only that file changes them.
+    let own = l.projects.iter().filter(|p| if one { project.is_some_and(|q| q.folder == p.folder) } else { true }).flat_map(|p| p.mcp.iter().map(move |s| (p, s)));
+    let mut own: Vec<_> = own.filter(|(p, (name, program))| has(&[name, program], &[project_label(w, &p.folder)])).collect();
+    own.sort_by_key(|(p, _)| !p.mcp_waits);
+    let total = servers.len() + own.len();
+    let own_row = |i: usize, p: &ProjectLoadout, name: &str, program: &str| {
+        let label = project_label(w, &p.folder);
+        let open = label.clone();
+        let (words, refused) = match l.mcp_use(&format!("{}#{name}", p.name)) {
+            Some(u) => use_words(&[&u.hours], u.last, week),
+            None => ("Not counted: runs in the box".to_string(), 0),
+        };
+        table_row(("mcp-own", i))
+            .child(name_cell(name.to_string(), p.mcp_waits.then_some("Waits for approval"), Some("Set in the project’s .agent/project.yaml".into())))
+            .when(!beside, |d| d.child(cell(ADDRESS).child(program.to_string())))
+            .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(if one { div().child("Only here") } else { project_tags(&[label], !beside) }))
+            .when(!beside, |d| d.child(use_cell(words, refused)))
+            .child(div().flex_none().w(px(LAST)).flex().justify_end().when(p.mcp_waits, |d| {
+                d.child(ButtonSize::SMALL.button(("mcp-own-review", i), "Review", true).tipped(format!("Opens {open}’s access request")).on_click(cx.listener(move |this, _, _, cx| this.open_approval_here(&open, cx))))
+            }))
+            .into_any_element()
+    };
+    for (i, (p, (name, program))) in own.iter().enumerate().filter(|(_, (p, _))| p.mcp_waits) {
+        rows.push(own_row(i, p, name, program));
+    }
+    let after: Vec<_> = own.iter().enumerate().filter(|(_, (p, _))| !p.mcp_waits).map(|(i, (p, (name, program)))| own_row(i, p, name, program)).collect();
+    for (i, s) in servers.into_iter().enumerate() {
+        let open = s.name.clone();
+        let (words, refused) = match (s.counted, l.mcp_use(&s.name)) {
+            (false, _) => (if s.url.is_empty() { "Not counted: runs in the box" } else { "Not counted" }.to_string(), 0),
+            (true, Some(u)) => use_words(&[&u.hours], u.last, week),
+            (true, None) => ("Not used yet".to_string(), 0),
+        };
+        let names = users(s);
+        let on = project.is_some_and(|p| on_for(s, p));
+        let others: Vec<String> = match project {
+            Some(p) if !s.all => s.projects.iter().filter(|n| **n != p.name).map(|n| named_label(w, n)).collect(),
+            _ => names.clone(),
+        };
+        let used_by = match (one, others.is_empty()) {
+            (true, true) if on => div().child("Only here"),
+            (true, true) | (false, true) => div().child("No project"),
+            (true, false) => div().truncate().child(others.join(", ")),
+            (false, false) => project_tags(&others, !beside),
+        };
+        let editing = shell.loadout.mcp.as_ref().and_then(|f| f.was.as_ref()).map(|was| was.name.as_str());
+        let toggle = project.map(|p| {
+            let moving = shell.loadout.switching.as_ref();
+            let shown = moving.filter(|(name, _)| *name == s.name).map_or(on, |(_, to)| *to);
+            let why: Option<SharedString> = match () {
+                _ if moving.is_some() => Some("Saving".into()),
+                _ if editing == Some(s.name.as_str()) => Some("Its settings are open beside the list".into()),
+                _ if s.all => Some("Every project gets it. Open it to choose the projects".into()),
+                _ => None,
+            };
+            let (name, at) = (s.name.clone(), p.name.clone());
+            let says = if on { "Agents here stop getting it at their next start" } else { "Agents here get it at their next start" };
+            crate::controls::switch(("mcp-switch", i), shown, why.clone()).when(why.is_none(), |d| {
+                d.tipped(says).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.switch_mcp(&name, &at, !on, cx);
+                }))
+            })
+        });
+        let chosen = shell.loadout.mcp.as_ref().and_then(|f| f.was.as_ref()).is_some_and(|was| was.name == s.name);
+        rows.push(
+            row_frame(crate::controls::action(("mcp-row", i)))
+                .when(chosen, |d| d.bg(theme::wash_selected()))
+                .hover(|d| d.bg(theme::wash_hover()))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_mcp(Some(&open), cx)))
+                .child(name_cell(s.name.clone(), (s.token == Token::Missing).then_some("Needs a token"), (s.token == Token::Missing).then(|| "Agents cannot use it until you add its token.".to_string())))
+                .when(!beside, |d| d.child(cell(ADDRESS).child(address_shown(s))))
+                .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(used_by))
+                .when(!beside, |d| d.child(use_cell(words, refused)))
+                .when(one || !beside, |d| d.child(div().flex_none().w(px(LAST)).flex().justify_end().children(toggle)))
+                .into_any_element(),
+        );
+    }
+    rows.extend(after);
+    let mut columns = vec![column("Name", None)];
+    if !beside {
+        columns.push(column("Address", Some(ADDRESS)));
+    }
+    columns.push(column(if one { "Also in" } else { "Projects" }, Some(if beside { PROJECTS_BESIDE } else { PROJECTS })));
+    if !beside {
+        columns.push(column("Use", Some(USED)));
+    }
+    if one || !beside {
+        columns.push(column(if one { "On" } else { "" }, Some(LAST)).justify_end());
+    }
+    let none = match () {
+        _ if !query.is_empty() => empty("No server matches", "Clear the filter to see all of them."),
+        _ if !l.loaded => empty("Reading your servers", ""),
+        _ => empty("No MCP servers yet", "Add one and choose the projects whose agents get its tools."),
+    };
+    let add = add_button("mcp-add", "Adds a server and chooses the projects that get it").on_click(cx.listener(|this, _, _, cx| this.open_mcp(None, cx)));
+    table_frame(Kind::Mcp, total, add, columns, rows, none)
+}
+
+fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
+    let l = &w.loadout;
+    let project = scoped(shell, w);
+    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
+    let week = shell.loadout.week;
+    let mut found = ssh_rows(l, project);
+    let labels = |r: &SshRow| r.projects.iter().map(|p| project_label(w, &p.folder)).collect::<Vec<_>>();
+    found.retain(|r| query.is_empty() || signs_in(r.host).to_lowercase().contains(&query) || labels(r).iter().any(|n| n.to_lowercase().contains(&query)));
+    found.sort_by_key(|r| r.waits.is_none());
+    let total = found.len();
+    let rows = found.iter().enumerate().map(|(i, r)| {
+        let address = r.host.address();
+        let used: Vec<&Use> = l.ssh.iter().filter(|(folder, server, _)| *server == address && r.projects.iter().any(|p| p.folder == *folder || p.name == *folder)).map(|(_, _, u)| u).collect();
+        let (words, refused) = use_words(&used.iter().map(|u| u.hours.as_slice()).collect::<Vec<_>>(), used.iter().filter_map(|u| u.last).max(), week);
+        let names = labels(r);
+        let others: Vec<String> = names.iter().filter(|n| shell.scope.project.as_ref() != Some(*n)).cloned().collect();
+        let review = r.waits.map(|p| project_label(w, &p.folder)).map(|name| {
+            ButtonSize::SMALL.button(("ssh-review", i), "Review", true).tipped(format!("Opens {name}’s access request. Agents sign in once you approve it.")).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.open_approval_here(&name, cx);
+            }))
+        });
+        let (open, folder) = (r.host.clone(), r.projects[0].folder.clone());
+        let chosen = shell.loadout.ssh.as_ref().and_then(|f| f.was.as_ref()).is_some_and(|was| was.address() == address && was.user == r.host.user);
+        row_frame(crate::controls::action(("ssh-row", i)))
+            .when(chosen, |d| d.bg(theme::wash_selected()))
+            .hover(|d| d.bg(theme::wash_hover()))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_ssh(Some((&open, &folder)), cx)))
+            .child(name_cell(r.host.shown(), r.waits.map(|_| "Waits for approval"), None))
+            .when(!beside, |d| d.child(cell(ADDRESS).child(if r.host.user.is_empty() { "Any user".to_string() } else { r.host.user.clone() })))
+            .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(match (project.is_some(), others.is_empty()) {
+                (true, true) => div().child("Only here"),
+                (true, false) => div().truncate().child(others.join(", ")),
+                _ => project_tags(&names, !beside),
+            }))
+            .when(!beside, |d| d.child(use_cell(words, refused)))
+            .child(div().flex_none().w(px(LAST)).flex().justify_end().children(review))
+            .into_any_element()
+    });
+    let rows: Vec<gpui::AnyElement> = rows.collect();
+    let mut columns = vec![column("Server", None)];
+    if !beside {
+        columns.push(column("Signs in as", Some(ADDRESS)));
+    }
+    columns.push(column(if project.is_some() { "Also in" } else { "Projects" }, Some(if beside { PROJECTS_BESIDE } else { PROJECTS })));
+    if !beside {
+        columns.push(column("Use", Some(USED)));
+    }
+    columns.push(column("", Some(LAST)));
+    let none = match () {
+        _ if !query.is_empty() => empty("No server matches", "Clear the filter to see all of them."),
+        _ if !l.loaded => empty("Reading your servers", ""),
+        _ => empty("No SSH servers yet", "Add one and agents can sign in to it with your key. The key never enters the box."),
+    };
+    let add = add_button("ssh-add", "Adds a server to the projects you choose. You approve each one after.").on_click(cx.listener(|this, _, _, cx| this.open_ssh(None, cx)));
+    table_frame(Kind::Ssh, total, add, columns, rows, none)
+}
+
+// ---- the panels ----
+
+fn part(title: &'static str, body: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(theme::SPACE_6)).child(label(title)).child(body)
+}
+
+fn hint(text: impl Into<SharedString>) -> Div {
+    div().type_sm().text_color(theme::muted()).child(text.into())
+}
+
+fn field(input: &Entity<TextInput>, bad: bool) -> Div {
+    super::project_settings::frame(input, bad).h(px(36.)).child(div().flex_1().min_w_0().type_md().child(input.clone()))
+}
+
+fn good(text: impl Into<SharedString>) -> Div {
+    div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::success()).child(icon(Glyph::Ticked, theme::ICON_SM, theme::success())).child(text.into())
+}
+
+fn body_frame(shell: &Shell, id: &'static str) -> Stateful<Div> {
+    div().id(id).flex_1().min_h_0().overflow_y_scroll().p(px(theme::SPACE_20)).flex().flex_col().gap(px(theme::SPACE_16)).scrolled(&shell.scroll(id))
+}
+
+/// Delete at the left, which asks once more in place; Cancel and Save at the right.
+fn foot(delete: Option<(bool, String)>, busy: bool, why_not: Option<SharedString>, cx: &mut Context<Shell>) -> Div {
+    let delete = delete.map(|(armed, says)| match armed {
+        true => div()
+            .flex()
+            .gap(px(theme::SPACE_8))
+            .child(
+                crate::controls::destroys(ButtonSize::LARGE.button("loadout-delete", "Delete it", false), "loadout-delete")
+                    .text_color(theme::danger())
+                    .tipped(says)
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_loadout(cx))),
+            )
+            .child(ButtonSize::LARGE.button("loadout-keep", "Keep", false).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(false, cx)))),
+        false => div().child(
+            ButtonSize::LARGE.button("loadout-delete", "Delete", false).text_color(theme::danger()).tipped(format!("{says} Asks once more first.")).on_click(cx.listener(|this, _, _, cx| this.arm_loadout(true, cx))),
+        ),
+    });
+    let save = match (busy, why_not) {
+        (true, _) => ButtonSize::LARGE.busy("loadout-save", "Saving…"),
+        (_, Some(why)) => ButtonSize::LARGE.idle("loadout-save", "Save", why),
+        _ => ButtonSize::LARGE.button("loadout-save", "Save", true).on_click(cx.listener(|this, _, _, cx| this.save_loadout(cx))),
+    };
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_20))
+        .py(px(theme::SPACE_16))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .border_t_1()
+        .border_color(theme::rule())
+        .children(delete.filter(|_| !busy))
+        .child(div().flex_1())
+        .child(ButtonSize::LARGE.button("loadout-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_loadout(cx))))
+        .child(save)
+}
+
+/// The chosen projects as chips, and the menu that adds one. `chosen` and `offers` are (key, label).
+fn project_chips(shell: &Shell, chosen: Vec<(String, String)>, offers: Vec<(String, String)>, open: bool, cx: &mut Context<Shell>) -> Div {
+    let picking = shell.run_menu == Some(PROJECT_MENU);
+    let found = super::tasks::matching(offers.iter().map(|(_, label)| label.as_str()), &shell.menu_filter.read(cx).text());
+    let chips: Vec<Div> = chosen
+        .into_iter()
+        .enumerate()
+        .map(|(i, (key, label))| match open {
+            false => tag(label),
+            true => tag_removable(
+                label,
+                crate::controls::remove_x(("loadout-project-drop", i)).tipped("Takes this project off").on_click(cx.listener(move |this, _, _, cx| this.loadout_project(&key, false, cx))),
+            ),
+        })
+        .collect();
+    let add = (open && !offers.is_empty()).then(|| {
+        div()
+            .relative()
+            .child(super::tasks::add_chip("loadout-project-add", "Add project", picking).on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu(PROJECT_MENU, window, cx))))
+            .when(picking, |d| {
+                let card = menu_card("menu-loadout-project", 240., cx)
+                    .top(gpui::relative(1.))
+                    .left_0()
+                    .below_gap(4.)
+                    .child(crate::controls::search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
+                    .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
+                    .child(menu_rows("loadout-project-rows").children(found.into_iter().map(|n| {
+                        let (key, label) = offers[n].clone();
+                        menu_row(("loadout-project-choice", n), None, label, None, false).on_click(cx.listener(move |this, _, _, cx| {
+                            this.shut_run_menu(cx);
+                            this.loadout_project(&key, true, cx);
+                        }))
+                    })));
+                d.child(gpui::deferred(card).with_priority(2))
+            })
+    });
+    div().flex().flex_wrap().items_center().gap(px(theme::SPACE_6)).children(chips).children(add)
+}
+
+fn host_of(url: &str) -> String {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or("").to_lowercase()
+}
+
+/// What is wrong with a server's name as typed. coop decides; this only says the usual reasons early.
+fn mcp_name_fault(name: &str, taken: bool) -> Option<&'static str> {
+    let name = name.trim();
+    match () {
+        _ if name.is_empty() => None,
+        _ if taken => Some("You already have a server by this name"),
+        _ if name.len() > 64 => Some("Use at most 64 characters"),
+        _ if !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) => Some("Use letters, digits, dashes and underscores"),
+        _ => None,
+    }
+}
+
+fn address_fault(url: &str) -> Option<&'static str> {
+    let url = url.trim();
+    let web = ["https://", "http://"].iter().any(|s| url.starts_with(s));
+    let starting = ["https://", "http://"].iter().any(|s| s.starts_with(url));
+    (!url.is_empty() && !web && !starting || web && host_of(url).is_empty() && url.len() > 8).then_some("Use a full address, such as https://mcp.example.com/mcp")
+}
+
+impl McpForm {
+    pub fn token_empty(&self) -> bool {
+        self.token.is_empty()
+    }
+
+    /// The token field, for a key in it. A test's answer was for the token before it.
+    pub fn token_typed(&mut self) -> (&mut SecretValue, &mut Option<String>) {
+        (self.tested, self.test) = (Tested::No, self.test + 1);
+        (&mut self.token, &mut self.error)
+    }
+
+    fn moved(&self, cx: &gpui::App) -> bool {
+        self.was.as_ref().is_some_and(|was| was.token != Token::None && host_of(&was.url) != host_of(&self.address.read(cx).text()))
+    }
+
+    fn why_not(&self, l: &Loadout, cx: &gpui::App) -> Option<&'static str> {
+        let (name, address, command) = (self.name.read(cx).text(), self.address.read(cx).text(), self.command.read(cx).text());
+        let taken = self.was.is_none() && l.servers.iter().any(|s| s.name == name.trim());
+        let same = self.was.as_ref().is_some_and(|was| {
+            let place = if self.program { !was.url.is_empty() || was.program != command.trim() } else { was.url != address.trim() };
+            !place && self.token.is_empty() && was.all == self.all && was.projects == self.projects
+        });
+        match () {
+            _ if name.trim().is_empty() => Some("Give the server a name"),
+            _ if mcp_name_fault(&name, taken).is_some() => Some("Fix the name first"),
+            _ if self.program && command.trim().is_empty() => Some("Add the command that starts it"),
+            _ if !self.program && (host_of(&address).is_empty() || address_fault(&address).is_some()) => Some("Add the server’s address"),
+            _ if !self.program && self.moved(cx) && self.was.as_ref().is_some_and(|w| w.token == Token::Own) => Some("Change this server’s address in your mcp.json, with its headers"),
+            _ if !self.program && self.moved(cx) && self.token.is_empty() => Some("Enter the token for the new address"),
+            _ if same => Some("Nothing has changed"),
+            _ => None,
+        }
+    }
+
+    fn json(&self, cx: &gpui::App) -> Value {
+        let text = |on: bool, field: &Entity<TextInput>| if on { field.read(cx).text().trim().to_string() } else { String::new() };
+        json!({
+            "digest": self.digest,
+            "new": self.was.is_none(),
+            "name": self.name.read(cx).text().trim(),
+            "url": text(!self.program, &self.address),
+            "program": text(self.program, &self.command),
+            "all": self.all,
+            "projects": if self.all { Vec::new() } else { self.projects.clone() },
+        })
+    }
+
+    fn body(&self, cx: &gpui::App) -> Body {
+        if self.program { Body::new(&self.json(cx)) } else { Body::with_token(&self.json(cx), self.token.text()) }
+    }
+}
+
+pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let form = shell.loadout.mcp.as_ref()?;
+    let l = &w.loadout;
+    let open = !form.busy;
+    let close = icon_button("close-loadout", Glyph::Close, "Closes the form. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.close_loadout(cx)));
+    let name = form.name.read(cx).text();
+    let taken = form.was.is_none() && l.servers.iter().any(|s| s.name == name.trim());
+    let (name_says, address_says) = (mcp_name_fault(&name, taken), address_fault(&form.address.read(cx).text()));
+    let way = |id: &'static str, text: &'static str, program: bool| {
+        segment(id, text, form.program == program).when(open, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(form) = this.loadout.mcp.as_mut() {
+                    (form.program, form.tested) = (program, Tested::No);
+                }
+                cx.notify();
+            }))
+        })
+    };
+    let ways = segmented([way("mcp-web", "Web address", false), way("mcp-program", "Program in the box", true)]);
+    let share = |id: &'static str, text: &'static str, all: bool| {
+        segment(id, text, form.all == all).when(open, |d| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(form) = this.loadout.mcp.as_mut() {
+                    form.all = all;
+                }
+                cx.notify();
+            }))
+        })
+    };
+    let shares = segmented([share("mcp-chosen", "Chosen projects", false), share("mcp-all", "All projects", true)]);
+    let chosen: Vec<(String, String)> = form.projects.iter().map(|p| (p.clone(), named_label(w, p))).collect();
+    let mut offers: Vec<(String, String)> = Vec::new();
+    for p in l.projects.iter().filter(|p| !p.name.is_empty() && !form.projects.contains(&p.name)) {
+        if !offers.iter().any(|(name, _)| *name == p.name) {
+            offers.push((p.name.clone(), project_label(w, &p.folder)));
+        }
+    }
+    let chips = (!form.all).then(|| project_chips(shell, chosen, offers, open, cx));
+    let own = form.was.as_ref().is_some_and(|was| was.token == Token::Own);
+    let saved = form.was.as_ref().is_some_and(|was| was.token == Token::Saved);
+    let token = match (form.program, own) {
+        (true, _) => None,
+        (_, true) => Some(part("Token", hint("This server signs in with headers of its own. Change them in your mcp.json."))),
+        _ => {
+            let empty = match (saved, form.moved(cx)) {
+                (true, true) => "Enter the token for the new address",
+                (true, false) => "Leave empty to keep the saved token",
+                _ => "Paste it if the server needs one",
+            };
+            let of = ValueOf { of: ValueIn::Mcp, value: &form.token, sent: 0, focus: &form.focus, empty, bad: false };
+            Some(part("Token", div().child(value_field(of, cx))).child(hint("Sent to this server only. co:op adds it outside the box wherever it can.")))
+        }
+    };
+    let testing = form.tested == Tested::Running;
+    let test = match () {
+        _ if form.program => ButtonSize::SMALL.idle("mcp-test", "Test", "It runs in the box, so co:op cannot test it from here"),
+        _ if own && !form.was.as_ref().is_some_and(|was| was.testable) => ButtonSize::SMALL.idle("mcp-test", "Test", "co:op cannot sign in to this server the way its headers ask"),
+        _ if testing => ButtonSize::SMALL.busy("mcp-test", "Testing…"),
+        _ if host_of(&form.address.read(cx).text()).is_empty() || address_says.is_some() => ButtonSize::SMALL.idle("mcp-test", "Test", "Add the server’s address first"),
+        _ => ButtonSize::SMALL.button("mcp-test", "Test", false).tipped("Connects from this Mac and lists the server’s tools. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx))),
+    };
+    let seen = if form.tested_for == form.address.read(cx).text() { &form.tested } else { &Tested::No };
+    let tools = match seen {
+        Tested::Tools(tools, _) if !tools.is_empty() => Some(
+            div().p(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).rounded(px(theme::RADIUS_8)).bg(theme::inset()).border_1().border_color(theme::rule()).children(tools.iter().take(40).map(|(name, says)| {
+                div()
+                    .flex()
+                    .gap(px(theme::SPACE_12))
+                    .child(div().flex_none().w(px(170.)).truncate().child(mono(name.clone()).type_sm().text_color(theme::text())))
+                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).truncate().child(says.lines().next().unwrap_or("").to_string()))
+            }))
+            .when(tools.len() > 40, |d| d.child(hint(format!("{} more", tools.len() - 40)))),
+        ),
+        _ => None,
+    };
+    let answered = match seen {
+        Tested::Tools(tools, seconds) => Some(good(format!("{} in {seconds:.1} s", plural(tools.len() as u64, "tool")))),
+        _ => None,
+    };
+    let failed = match seen {
+        Tested::Failed(why) => Some(notice(Tone::Warn, "The server did not answer as an MCP server", why.clone())),
+        _ => None,
+    };
+    let body = body_frame(shell, "mcp-body")
+        .when(form.was.is_none(), |d| d.child(part("Name", field(&form.name, name_says.is_some())).children(name_says.map(fault_line))))
+        .child(part("Runs as", div().flex().child(ways)))
+        .map(|d| match form.program {
+            true => d.child(part("Command", field(&form.command, false)).child(hint("Runs beside the agent in the box, with the project’s access and nothing more."))),
+            false => d.child(part("Address", field(&form.address, address_says.is_some())).children(address_says.map(fault_line))),
+        })
+        .children(token)
+        .child(part("Projects", div().flex().child(shares)).children(chips.map(|c| div().mt(px(theme::SPACE_4)).child(c))))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_8))
+                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(label("Tools it offers")).child(div().flex_1()).children(answered).child(test))
+                .children(tools)
+                .children(failed),
+        )
+        .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
+    let delete = form.was.as_ref().map(|_| (form.armed, "Takes this server and its token off this Mac. Agents stop getting it at their next start.".to_string()));
+    let state = match form.was.as_ref() {
+        None => ("New", theme::muted()),
+        Some(was) if was.token == Token::Missing => ("Needs a token", theme::attention()),
+        Some(_) => ("Ready", theme::success()),
+    };
+    let title = form.was.as_ref().map_or("Add an MCP server".to_string(), |was| was.name.clone());
+    let foot = foot(delete, form.busy, form.why_not(l, cx).map(Into::into), cx);
+    Some(review_frame(state, "MCP server".to_string(), None, close, title, body, Some(foot)))
+}
+
+impl SshForm {
+    fn port(&self, cx: &gpui::App) -> Option<u16> {
+        let text = self.port.read(cx).text();
+        if text.trim().is_empty() { Some(22) } else { text.trim().parse().ok().filter(|n| *n > 0) }
+    }
+
+    fn typed(&self, cx: &gpui::App) -> SshHost {
+        SshHost {
+            host: self.host.read(cx).text().trim().to_string(),
+            port: self.port(cx).unwrap_or(0),
+            user: self.user.read(cx).text().trim().to_string(),
+            key: self.key.clone(),
+            // A server's identity a file pins holds for that server only.
+            host_key: self.was.as_ref().filter(|was| was.host == self.host.read(cx).text().trim()).map(|was| was.host_key.clone()).unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    fn entry_changed(&self, cx: &gpui::App) -> bool {
+        let new = self.typed(cx);
+        self.was.as_ref().is_none_or(|was| (&was.host, was.port, &was.user, &was.key) != (&new.host, new.port, &new.user, &new.key))
+    }
+
+    fn why_not(&self, cx: &gpui::App) -> Option<&'static str> {
+        let host = self.host.read(cx).text();
+        match () {
+            _ if host.trim().is_empty() => Some("Add the server’s host"),
+            _ if ssh_host_fault(&host).is_some() => Some("Fix the host first"),
+            _ if self.port(cx).is_none() => Some("Fix the port first"),
+            _ if self.projects.is_empty() => Some("Choose at least one project, or delete the server"),
+            _ if !self.entry_changed(cx) && self.changes(cx).is_empty() => Some("Nothing has changed"),
+            _ => None,
+        }
+    }
+
+    fn changes(&self, cx: &gpui::App) -> Vec<(String, Value)> {
+        self.held.changes(&self.typed(cx), &self.projects)
+    }
+}
+
+/// What each project's file holds of the open server, as this form last read or wrote it.
+#[derive(Default)]
+struct Held {
+    /// The projects that list it, each with its entry. A save that stops half way leaves the ones it
+    /// wrote here as written, so the next one goes on from them.
+    had: Vec<(String, SshHost)>,
+    /// Each project's settings when the form was drawn from them: a save is refused once they change.
+    digests: Vec<(String, String)>,
+}
+
+impl Held {
+    /// What Save sends to each project whose file must change: (folder, the form for coop).
+    fn changes(&self, new: &SshHost, projects: &[String]) -> Vec<(String, Value)> {
+        let host = json!({"host": new.host, "port": new.port, "user": new.user, "key": new.key, "host_key": new.host_key});
+        let same = |h: &SshHost| (&h.host, h.port, &h.user, &h.key, &h.host_key) == (&new.host, new.port, &new.user, &new.key, &new.host_key);
+        let mut all: Vec<(String, Value)> = Vec::new();
+        for folder in projects {
+            let had = self.had.iter().find(|(f, _)| f == folder).map(|(_, h)| h);
+            if !had.is_some_and(same) {
+                all.push((folder.clone(), json!({"digest": self.digest(folder), "was": had.map(SshHost::address).unwrap_or_default(), "host": host})));
+            }
+        }
+        all.extend(self.removals().into_iter().filter(|(folder, _)| !projects.contains(folder)));
+        all
+    }
+
+    /// Takes the server out of every file that holds it.
+    fn removals(&self) -> Vec<(String, Value)> {
+        self.had.iter().map(|(folder, h)| (folder.clone(), json!({"digest": self.digest(folder), "was": h.address(), "host": null}))).collect()
+    }
+
+    fn digest(&self, folder: &str) -> &str {
+        self.digests.iter().find(|(f, _)| f == folder).map_or("", |(_, d)| d)
+    }
+
+    /// Notes the projects a stopped save wrote. `new` is what they hold now, None once taken out.
+    fn wrote(&mut self, done: &[String], new: impl Fn(&str) -> Option<SshHost>, now: &Loadout) {
+        for folder in done {
+            self.had.retain(|(f, _)| f != folder);
+            self.had.extend(new(folder).map(|h| (folder.clone(), h)));
+            self.digests.retain(|(f, _)| f != folder);
+            self.digests.extend(now.project(folder).map(|p| (folder.clone(), p.digest.clone())));
+        }
+    }
+}
+
+fn ssh_host_fault(host: &str) -> Option<&'static str> {
+    let host = host.trim();
+    match () {
+        _ if host.contains('@') => Some("Put the user in its own field"),
+        _ if host.contains("://") || host.contains('/') || host.contains(char::is_whitespace) => Some("Use a host name or an IP address"),
+        _ => None,
+    }
+}
+
+fn short_print(print: &str) -> String {
+    let chars: Vec<char> = print.chars().collect();
+    if chars.len() <= 30 { print.to_string() } else { chars[..18].iter().chain(['…'].iter()).chain(chars[chars.len() - 10..].iter()).collect() }
+}
+
+pub fn ssh_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let form = shell.loadout.ssh.as_ref()?;
+    let l = &w.loadout;
+    let open = !form.busy;
+    let close = icon_button("close-loadout", Glyph::Close, "Closes the form. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.close_loadout(cx)));
+    let host_says = ssh_host_fault(&form.host.read(cx).text());
+    let bad_port = form.port(cx).is_none();
+    let keys: &[(String, String, String)] = match &form.keys {
+        Some(Ok(keys)) => keys,
+        _ => &[],
+    };
+    // A key is shown by the name its owner gave it; the file and the approval hold its fingerprint.
+    let key_name = |print: &str| match keys.iter().find(|(p, _, _)| p == print) {
+        Some((_, kind, comment)) => format!("{} · {kind}", if comment.is_empty() { short_print(print) } else { comment.clone() }),
+        None => short_print(print),
+    };
+    let picking = shell.run_menu == Some(KEY_MENU);
+    let key = div()
+        .relative()
+        .flex()
+        .child(
+            ButtonSize::REGULAR
+                .chevron()
+                .button("ssh-key", if form.key.is_empty() { "Choose when I approve it".to_string() } else { key_name(&form.key) }, false)
+                .when(picking, |d| d.bg(theme::wash_control_hover()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.run_menu = if this.run_menu == Some(KEY_MENU) { None } else { Some(KEY_MENU) };
+                    cx.notify();
+                })),
+        )
+        .when(picking && open, |d| {
+            let choices = std::iter::once((String::new(), "Choose when I approve it".to_string())).chain(keys.iter().map(|(print, _, _)| (print.clone(), key_name(print))));
+            let mut card = menu_card("menu-loadout-key", 320., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
+            for (n, (print, text)) in choices.enumerate() {
+                card = card.child(menu_row(("ssh-key-choice", n), None, text, None, print == form.key).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(form) = this.loadout.ssh.as_mut() {
+                        form.key = print.clone();
+                    }
+                    this.shut_run_menu(cx);
+                })));
+            }
+            d.child(gpui::deferred(card).with_priority(2))
+        });
+    let key_says = match &form.keys {
+        Some(Err(why)) => why.clone(),
+        Some(Ok(keys)) if keys.is_empty() => "Your SSH agent holds no key. Add one with ssh-add.".to_string(),
+        _ => "From your SSH agent. The key stays on this Mac.".to_string(),
+    };
+    let row = form.was.as_ref().and_then(|was| ssh_rows(l, None).into_iter().find(|r| r.host.address() == was.address() && r.host.user == was.user && form.held.had.iter().any(|(f, _)| r.projects.iter().any(|p| p.folder == *f))));
+    let moved = form.was.as_ref().is_some_and(|was| was.host != form.host.read(cx).text().trim() || Some(was.port) != form.port(cx));
+    let identity = row.as_ref().filter(|_| !moved).map(|r| r.identity).unwrap_or(&[]);
+    let identity = match identity.is_empty() {
+        true => hint("co:op shows you the server’s identity when you approve it."),
+        false => div()
+            .p(px(theme::SPACE_12))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_6))
+            .rounded(px(theme::RADIUS_8))
+            .bg(theme::inset())
+            .border_1()
+            .border_color(theme::rule())
+            .children(identity.iter().map(|print| mono(short_print(print)).type_sm().text_color(theme::text())))
+            .child(good("You approved this identity")),
+    };
+    let chosen: Vec<(String, String)> = form.projects.iter().map(|p| (p.clone(), project_label(w, p))).collect();
+    let offers = l.projects.iter().filter(|p| p.error.is_empty() && !form.projects.contains(&p.folder)).map(|p| (p.folder.clone(), project_label(w, &p.folder))).collect();
+    let chips = project_chips(shell, chosen, offers, open, cx);
+    let waits = row.as_ref().is_some_and(|r| r.waits.is_some());
+    let test = match () {
+        _ if form.tested == Tested::Running => ButtonSize::SMALL.busy("ssh-test", "Testing…"),
+        _ if form.was.is_none() || form.entry_changed(cx) => ButtonSize::SMALL.idle("ssh-test", "Test", "Save the server first"),
+        _ if waits => ButtonSize::SMALL.idle("ssh-test", "Test", "Approve the server first"),
+        _ if form.user.read(cx).text().trim().is_empty() => ButtonSize::SMALL.idle("ssh-test", "Test", "Add the user to sign in as first"),
+        _ => ButtonSize::SMALL.button("ssh-test", "Test", false).tipped("Signs in from this Mac with your key, runs nothing and signs out").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx))),
+    };
+    let seen = if form.entry_changed(cx) { &Tested::No } else { &form.tested };
+    let tested = match seen {
+        Tested::SignedIn => Some(good(format!("Signed in as {}", form.user.read(cx).text().trim()))),
+        _ => None,
+    };
+    let failed = match seen {
+        Tested::Failed(why) => Some(notice(Tone::Warn, "Could not sign in", why.clone())),
+        _ => None,
+    };
+    let body = body_frame(shell, "ssh-body")
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(theme::SPACE_12))
+                .child(part("Host", field(&form.host, host_says.is_some())).flex_1().min_w_0().children(host_says.map(fault_line)))
+                .child(part("Port", field(&form.port, bad_port)).flex_none().w(px(88.)).children(bad_port.then(|| fault_line("Use 1 to 65535")))),
+        )
+        .child(part("User", field(&form.user, false)))
+        .child(part("Your key", key).child(hint(key_says)))
+        .child(part("Server’s identity", identity))
+        .child(part("Projects", chips).child(hint("Each project’s file lists the server and asks for your approval.")))
+        .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(test).children(tested))
+        .children(failed)
+        .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
+    let count = form.held.had.len();
+    let delete = form.was.as_ref().map(|_| (form.armed, format!("Takes this server out of {}.", if count == 1 { "1 project’s file".to_string() } else { format!("{count} projects’ files") })));
+    let state = match (&form.was, waits) {
+        (None, _) => ("New", theme::muted()),
+        (_, true) => ("Waits for approval", theme::attention()),
+        _ => ("Ready", theme::success()),
+    };
+    let title = form.was.as_ref().map_or("Add an SSH server".to_string(), |was| was.shown());
+    let foot = foot(delete, form.busy, form.why_not(cx).map(Into::into), cx);
+    Some(review_frame(state, "SSH server".to_string(), None, close, title, body, Some(foot)))
+}
+
+// ---- what the page does ----
+
+fn input(placeholder: &'static str, text: &str, cx: &mut Context<Shell>) -> Entity<TextInput> {
+    let field = cx.new(|cx| TextInput::new(placeholder, cx).bare());
+    field.update(cx, |i, cx| i.set_text(text, cx));
+    field
+}
+
+const CHANGED: &str = "Your servers changed while this form was open. Nothing was saved. The projects show the list as it is now: check them, then save once more.";
+
+impl Shell {
+    fn loadout_now(&self) -> std::sync::Arc<Loadout> {
+        let shared = self.shared();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        world.loadout.clone()
+    }
+
+    fn loadout_opened(&self) -> Option<u64> {
+        self.loadout.mcp.as_ref().map(|f| f.opened).or(self.loadout.ssh.as_ref().map(|f| f.opened))
+    }
+
+    pub fn open_mcp(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        let was = name.and_then(|name| l.servers.iter().find(|s| s.name == name)).cloned();
+        if name.is_some() && was.is_none() {
+            return self.warn("This server is no longer in your file", cx);
+        }
+        let here = self.scope.project.as_deref().and_then(|p| self.project_folder(p)).and_then(|folder| l.project(&folder).map(|p| p.name.clone()));
+        self.clear_network_panel();
+        (self.page, self.loadout.tab) = (Page::Loadout, Some(Kind::Mcp));
+        let of = was.clone().unwrap_or_default();
+        self.loadout.mcp = Some(McpForm {
+            digest: l.digest.clone(),
+            name: input("sentry", &of.name, cx),
+            program: !of.program.is_empty() && of.url.is_empty(),
+            address: input("https://mcp.example.com/mcp", &of.url, cx),
+            command: input("npx -y @acme/mcp-server", &of.program, cx),
+            token: SecretValue::new(),
+            focus: cx.focus_handle(),
+            all: of.all,
+            projects: if was.is_some() { of.projects } else { here.into_iter().collect() },
+            was,
+            busy: false,
+            error: None,
+            armed: false,
+            tested: Tested::No,
+            tested_for: String::new(),
+            test: 0,
+            opened: OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+        });
+        cx.notify();
+    }
+
+    /// The folder of a project of the window, on this Mac or in the demo.
+    fn project_folder(&self, name: &str) -> Option<String> {
+        let shared = self.shared();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(name).map(|p| p.path.clone())
+    }
+
+    /// Opens an SSH server as the project in `folder` lists it, or the form for a new one.
+    pub fn open_ssh(&mut self, of: Option<(&SshHost, &str)>, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        let was = of.and_then(|(host, folder)| ssh_rows(&l, None).into_iter().find(|r| r.host.address() == host.address() && r.host.user == host.user && r.projects.iter().any(|p| p.folder == folder)));
+        let had: Vec<(String, SshHost)> = was.iter().flat_map(|r| r.projects.iter().map(|p| (p.folder.clone(), r.host.clone()))).collect();
+        let was = was.map(|r| r.host.clone());
+        if of.is_some() && was.is_none() {
+            return self.warn("No project lists this server any more", cx);
+        }
+        let here = self.scope.project.as_deref().and_then(|p| self.project_folder(p)).filter(|folder| l.project(folder).is_some());
+        self.clear_network_panel();
+        (self.page, self.loadout.tab) = (Page::Loadout, Some(Kind::Ssh));
+        let host = was.clone().unwrap_or(SshHost { port: 22, ..Default::default() });
+        let opened = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.loadout.ssh = Some(SshForm {
+            host: input("staging.example.com", &host.host, cx),
+            port: input("22", &host.port.to_string(), cx),
+            user: input("deploy", &host.user, cx),
+            key: host.key,
+            projects: if was.is_some() { had.iter().map(|(p, _)| p.clone()).collect() } else { here.into_iter().collect() },
+            held: Held { had, digests: l.projects.iter().map(|p| (p.folder.clone(), p.digest.clone())).collect() },
+            was,
+            keys: None,
+            busy: false,
+            error: None,
+            armed: false,
+            tested: Tested::No,
+            opened,
+        });
+        cx.notify();
+        if self.mode == Mode::Demo {
+            let form = self.loadout.ssh.as_mut().expect("the form was just opened");
+            form.keys = Some(Ok(vec![("SHA256:demoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemoKey0".into(), "ED25519".into(), "you@macbook".into())]));
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async { loadout::ask("__desktop-ssh", "keys", None, None) }).await.unwrap_or_default();
+            let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+            let keys = match (answer["keys"].as_array(), text(&answer["error"])) {
+                (Some(keys), why) if why.is_empty() => Ok(keys.iter().map(|k| (text(&k["fingerprint"]), text(&k["type"]), text(&k["comment"]))).collect()),
+                (_, why) => Err(if why.is_empty() { "co:op could not reach your SSH agent.".to_string() } else { why }),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(form) = this.loadout.ssh.as_mut().filter(|f| f.opened == opened) {
+                    form.keys = Some(keys);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn close_loadout(&mut self, cx: &mut Context<Self>) {
+        (self.loadout.mcp, self.loadout.ssh) = (None, None);
+        if matches!(self.run_menu, Some(PROJECT_MENU | KEY_MENU)) {
+            self.run_menu = None;
+        }
+        cx.notify();
+    }
+
+    fn arm_loadout(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(form) = self.loadout.mcp.as_mut() {
+            form.armed = on;
+        }
+        if let Some(form) = self.loadout.ssh.as_mut() {
+            form.armed = on;
+        }
+        cx.notify();
+    }
+
+    fn loadout_project(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
+        let projects = match (self.loadout.mcp.as_mut(), self.loadout.ssh.as_mut()) {
+            (Some(form), _) => &mut form.projects,
+            (_, Some(form)) => &mut form.projects,
+            _ => return,
+        };
+        projects.retain(|p| p != key);
+        if on {
+            projects.push(key.to_string());
+        }
+        cx.notify();
+    }
+
+    fn save_loadout(&mut self, cx: &mut Context<Self>) {
+        if self.loadout.mcp.is_some() { self.save_mcp(cx) } else { self.save_ssh(false, cx) }
+    }
+
+    fn delete_loadout(&mut self, cx: &mut Context<Self>) {
+        if self.loadout.mcp.is_some() { self.send_mcp("delete", cx) } else { self.save_ssh(true, cx) }
+    }
+
+    pub fn save_mcp(&mut self, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        if self.loadout.mcp.as_ref().is_some_and(|f| !f.busy && f.why_not(&l, cx).is_none()) {
+            self.send_mcp("save", cx);
+        }
+    }
+
+    fn send_mcp(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            self.close_loadout(cx);
+            return self.say("The demo changes nothing", cx);
+        }
+        let Some(form) = self.loadout.mcp.as_mut().filter(|f| !f.busy) else { return };
+        let body = if what == "delete" { Body::new(&json!({"digest": form.digest, "name": form.was.as_ref().map(|w| &w.name)})) } else { form.body(cx) };
+        let (name, opened) = (form.name.read(cx).text().trim().to_string(), form.opened);
+        (form.busy, form.error, form.armed) = (true, None, false);
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    let saved = loadout::saved(loadout::ask("__desktop-mcp", what, None, Some(body)));
+                    live::refresh_loadout();
+                    saved
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let l = this.loadout_now();
+                let form = this.loadout.mcp.as_mut().filter(|f| f.opened == opened);
+                match (saved, form) {
+                    (Saved::Done, form) => {
+                        if form.is_some() {
+                            this.close_loadout(cx);
+                        }
+                        crate::diagnostics::note("", "Save MCP server", 0., "Saved");
+                        this.say(if what == "delete" { format!("Deleted {name}") } else { format!("Saved {name}. Agents get it at their next start") }, cx);
+                    }
+                    (Saved::Changed, Some(form)) => {
+                        // What the person did not touch follows the file; what they typed stays.
+                        if let Some(now) = form.was.as_ref().and_then(|was| l.servers.iter().find(|s| s.name == was.name)).cloned() {
+                            let was = form.was.replace(now.clone()).unwrap_or_default();
+                            for (field, old, new) in [(&form.address, &was.url, &now.url), (&form.command, &was.program, &now.program)] {
+                                if field.read(cx).text() == *old {
+                                    field.update(cx, |i, cx| i.set_text(new, cx));
+                                }
+                            }
+                            (form.all, form.projects) = (now.all, now.projects);
+                        }
+                        form.digest = l.digest.clone();
+                        (form.busy, form.error) = (false, Some(CHANGED.into()));
+                    }
+                    (Saved::Refused(why), Some(form)) => (form.busy, form.error) = (false, Some(why)),
+                    (Saved::Refused(why), None) => this.warn(why, cx),
+                    (Saved::Changed, None) => this.warn(CHANGED, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Gives a server to one more project, or takes it from it, from the row's switch.
+    fn switch_mcp(&mut self, name: &str, project: &str, on: bool, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        let Some(server) = l.servers.iter().find(|s| s.name == name && !s.all).filter(|_| self.loadout.switching.is_none()) else { return };
+        let mut projects = server.projects.clone();
+        projects.retain(|p| p != project);
+        if on {
+            projects.push(project.to_string());
+        }
+        if self.mode == Mode::Demo {
+            let (name, projects) = (name.to_string(), projects);
+            self.shared().update(|w| {
+                if let Some(s) = std::sync::Arc::make_mut(&mut w.loadout).servers.iter_mut().find(|s| s.name == name) {
+                    s.projects = projects;
+                }
+            });
+            return cx.notify();
+        }
+        let form = json!({"digest": l.digest, "new": false, "name": server.name, "url": server.url, "program": server.program, "all": false, "projects": projects});
+        self.loadout.switching = Some((name.to_string(), on));
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move {
+                    let saved = loadout::saved(loadout::ask("__desktop-mcp", "save", None, Some(Body::new(&form))));
+                    live::refresh_loadout();
+                    saved
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loadout.switching = None;
+                match saved {
+                    Saved::Done => {}
+                    Saved::Changed => this.warn("Your MCP file changed. Press the switch again", cx),
+                    Saved::Refused(why) => this.warn(why, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Writes the SSH server into each project's file that changes. The first project that then
+    /// asks for approval opens beside the page, and the others follow it.
+    fn save_ssh(&mut self, delete: bool, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            self.close_loadout(cx);
+            return self.say("The demo changes nothing", cx);
+        }
+        let Some(form) = self.loadout.ssh.as_mut().filter(|f| !f.busy && (delete || f.why_not(cx).is_none())) else { return };
+        let changes = if delete { form.held.removals() } else { form.changes(cx) };
+        let (opened, name) = (form.opened, form.host.read(cx).text().trim().to_string());
+        (form.busy, form.error, form.armed) = (true, None, false);
+        cx.spawn(async move |this, cx| {
+            let (done, stopped) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut done: Vec<String> = Vec::new();
+                    let mut stopped = None;
+                    for (folder, change) in changes {
+                        match loadout::saved(loadout::ask("__desktop-ssh", "save", Some(&folder), Some(Body::new(&change)))) {
+                            Saved::Done => {
+                                live::refresh_now(&folder);
+                                done.push(folder);
+                            }
+                            other => {
+                                stopped = Some((folder, other));
+                                break;
+                            }
+                        }
+                    }
+                    live::refresh_loadout();
+                    (done, stopped)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let label = |this: &Shell, folder: &str| {
+                    let shared = this.shared();
+                    let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                    project_label(&world, folder)
+                };
+                let saved: Vec<String> = done.iter().map(|f| label(this, f)).collect();
+                let here = this.loadout.ssh.as_ref().is_some_and(|f| f.opened == opened);
+                let now = this.loadout_now();
+                if let Some((folder, why)) = stopped {
+                    let why = match why {
+                        Saved::Refused(why) => why,
+                        _ => "its settings changed while this form was open. Close it and open the server again.".to_string(),
+                    };
+                    let mut says = format!("{}: {why}", label(this, &folder));
+                    if !saved.is_empty() {
+                        says.push_str(&format!(" Already saved in {}.", saved.join(", ")));
+                    }
+                    if let Some(form) = this.loadout.ssh.as_mut().filter(|_| here) {
+                        // The projects written so far hold the new entry: the next save starts from them.
+                        (form.busy, form.error) = (false, Some(says));
+                        let new = form.typed(cx);
+                        let kept = |folder: &str| (!delete && form.projects.iter().any(|p| p == folder)).then(|| new.clone());
+                        form.held.wrote(&done, kept, &now);
+                    } else {
+                        this.warn(says, cx);
+                    }
+                    return cx.notify();
+                }
+                if here {
+                    this.close_loadout(cx);
+                }
+                crate::diagnostics::note("", "Save SSH server", 0., "Saved");
+                let waiting: Vec<String> = saved.into_iter().filter(|p| this.approval_waits(p)).collect();
+                this.say(if delete { format!("Deleted {name}") } else { format!("Saved {name}{}", if waiting.is_empty() { "" } else { ". It works after you approve it" }) }, cx);
+                if let Some(first) = waiting.first().cloned().filter(|_| here && !delete) {
+                    this.approval_next = waiting;
+                    this.open_approval_here(&first, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn test_loadout(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("The demo connects to nothing", cx);
+        }
+        let Some(opened) = self.loadout_opened() else { return };
+        let (command, dir, body) = match (self.loadout.mcp.as_mut(), self.loadout.ssh.as_mut()) {
+            (Some(form), _) => {
+                (form.tested, form.test, form.tested_for) = (Tested::Running, form.test + 1, form.address.read(cx).text());
+                ("__desktop-mcp", None, form.body(cx))
+            }
+            (_, Some(form)) => {
+                let Some(was) = form.was.as_ref() else { return };
+                let (dir, body) = (form.held.had.first().map(|(folder, _)| folder.clone()), Body::new(&json!({"was": was.address()})));
+                form.tested = Tested::Running;
+                ("__desktop-ssh", dir, body)
+            }
+            _ => return,
+        };
+        let mcp = command == "__desktop-mcp";
+        let test = self.loadout.mcp.as_ref().map_or(0, |f| f.test);
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { loadout::ask(command, "test", dir.as_deref(), Some(body)) }).await;
+            let tested = if mcp { tools_of(answer) } else {
+                match loadout::saved(answer) {
+                    Saved::Done => Tested::SignedIn,
+                    Saved::Refused(why) => Tested::Failed(why),
+                    Saved::Changed => Tested::Failed("The project’s file changed. Open the server again.".into()),
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.loadout_opened() != Some(opened) {
+                    return;
+                }
+                if let Some(form) = this.loadout.mcp.as_mut() {
+                    if form.test == test {
+                        form.tested = tested;
+                    }
+                } else if let Some(form) = this.loadout.ssh.as_mut() {
+                    form.tested = tested;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Opens a part of the page for a picture or a test: see "loadout" in `DO_STEPS`.
+    pub fn loadout_step(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.loadout.tab = match what {
+            "mcp" | "one" => Some(Kind::Mcp),
+            "ssh" => Some(Kind::Ssh),
+            "secrets" => Some(Kind::Secrets),
+            _ => None,
+        };
+        match what {
+            "one" => self.set_scope(Some("atlas-api".into()), None, cx),
+            "mcp-form" => {
+                self.open_mcp(Some("sentry"), cx);
+                if let Some(form) = self.loadout.mcp.as_mut() {
+                    let tool = |name: &str, says: &str| (name.to_string(), says.to_string());
+                    form.tested_for = "https://mcp.sentry.dev/mcp".into();
+                    form.tested = Tested::Tools(vec![tool("search_issues", "Find errors by text or tag"), tool("get_issue", "Read one error and its trace"), tool("list_projects", "List Sentry projects")], 0.4);
+                }
+            }
+            "mcp-new" => self.open_mcp(None, cx),
+            "ssh-form" => {
+                let l = self.loadout_now();
+                if let Some(row) = ssh_rows(&l, None).iter().find(|r| r.host.user == "deploy") {
+                    self.open_ssh(Some((row.host, &row.projects[0].folder)), cx);
+                }
+            }
+            "ssh-new" => self.open_ssh(None, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Escape on the page itself goes back from a table to the overview.
+    pub fn leave_loadout_tab(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.page != Page::Loadout || self.loadout.tab.take().is_none() {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+}
+
+/// What a test of an MCP server answered. The server's own words are bounded, plain text.
+fn tools_of(answer: Option<Value>) -> Tested {
+    let answer = answer.unwrap_or_default();
+    let text = |v: &Value| v.as_str().unwrap_or("").chars().take(200).collect::<String>();
+    match (answer["tools"].as_array(), answer["error"].as_str().unwrap_or("")) {
+        (Some(tools), "") => Tested::Tools(tools.iter().take(500).map(|t| (text(&t["name"]), text(&t["description"]))).collect(), answer["seconds"].as_f64().unwrap_or(0.)),
+        (_, "") => Tested::Failed("co:op could not run the test.".into()),
+        (_, why) => Tested::Failed(why.chars().take(300).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(hours_ago: u64, now: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs((now - hours_ago) * 3600)
+    }
+
+    #[test]
+    fn a_line_sums_its_window_and_marks_refusals() {
+        let now = 500_000;
+        let hours = vec![(at(0, now), 3, 0), (at(2, now), 1, 2), (at(30, now), 9, 1)];
+        let day = line_of([hours.as_slice()].into_iter(), false, now);
+        assert_eq!((day.uses, day.refused, day.marks.as_slice(), day.values.len()), (4, 2, &[21][..], 24));
+        assert_eq!(day.values[23], 3.);
+        let week = line_of([hours.as_slice()].into_iter(), true, now);
+        assert_eq!((week.uses, week.refused, week.marks.as_slice()), (13, 3, &[45, 55][..]));
+    }
+
+    #[test]
+    fn a_server_listed_the_same_way_is_one_row() {
+        let host = |user: &str, approved: bool| SshHost { host: "staging".into(), port: 22, user: user.into(), approved, ..Default::default() };
+        let project = |folder: &str, ssh: Vec<SshHost>| ProjectLoadout { folder: folder.into(), ssh, ..Default::default() };
+        let l = Loadout { projects: vec![project("/a", vec![host("deploy", true)]), project("/b", vec![host("deploy", false), host("root", true)])], ..Default::default() };
+        let rows = ssh_rows(&l, None);
+        assert_eq!(rows.iter().map(|r| (r.host.user.as_str(), r.projects.len(), r.waits.map(|p| p.folder.as_str()))).collect::<Vec<_>>(), [("deploy", 2, Some("/b")), ("root", 1, None)]);
+        assert_eq!(ssh_rows(&l, l.project("/a")).len(), 1);
+    }
+
+    #[test]
+    fn a_stopped_ssh_save_goes_on_from_the_projects_it_wrote() {
+        let host = |user: &str| SshHost { host: "staging".into(), port: 22, user: user.into(), ..Default::default() };
+        let two = ["/a".to_string(), "/b".to_string()];
+        let mut held = Held {
+            had: two.iter().map(|p| (p.clone(), host("old"))).collect(),
+            digests: two.iter().map(|p| (p.clone(), format!("{p}1"))).collect(),
+        };
+        let folders = |c: &[(String, Value)]| c.iter().map(|(f, v)| (f.clone(), v["digest"].as_str().unwrap().to_string(), v["host"].is_null())).collect::<Vec<_>>();
+        let one = |f: &str, d: &str, gone: bool| (f.to_string(), d.to_string(), gone);
+        assert!(held.changes(&host("old"), &two).is_empty());
+        assert_eq!(folders(&held.changes(&host("new"), &two)), [one("/a", "/a1", false), one("/b", "/b1", false)]);
+        // /a was written, then /b's file refused: only /b is left, still with the digest it was drawn from.
+        let now = Loadout { projects: two.iter().map(|p| ProjectLoadout { folder: p.clone(), digest: format!("{p}2"), ..Default::default() }).collect(), ..Default::default() };
+        held.wrote(&two[..1], |_| Some(host("new")), &now);
+        assert_eq!(folders(&held.changes(&host("new"), &two)), [one("/b", "/b1", false)]);
+        assert_eq!(folders(&held.changes(&host("new"), &two[1..])), [one("/b", "/b1", false), one("/a", "/a2", true)]);
+        assert_eq!(folders(&held.removals()).len(), 2);
+        held.wrote(&two[..1], |_| None, &now);
+        assert_eq!(folders(&held.removals()), [one("/b", "/b1", true)]);
+    }
+
+    #[test]
+    fn faults_say_what_to_change() {
+        assert!(mcp_name_fault("a b", false).is_some() && mcp_name_fault("sentry", true).is_some() && mcp_name_fault("sentry-2", false).is_none());
+        assert!(address_fault("mcp.example.com").is_some() && address_fault("https://mcp.example.com").is_none() && address_fault("htt").is_none());
+        assert!(ssh_host_fault("root@host").is_some() && ssh_host_fault("10.0.0.1").is_none());
+        assert_eq!(host_of("https://MCP.example.com/mcp?x"), "mcp.example.com");
+    }
+
+    #[test]
+    fn a_test_answer_without_tools_or_reason_failed() {
+        assert!(matches!(tools_of(None), Tested::Failed(_)));
+        assert!(matches!(tools_of(Some(json!({"tools": [], "error": "no"}))), Tested::Failed(why) if why == "no"));
+        assert!(matches!(tools_of(Some(json!({"tools": [{"name": "a"}], "seconds": 0.4}))), Tested::Tools(t, _) if t[0].0 == "a"));
+    }
+}

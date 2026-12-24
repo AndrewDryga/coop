@@ -300,7 +300,7 @@ fn hint(text: impl Into<gpui::SharedString>) -> Div {
     div().type_sm().text_color(theme::muted()).child(text.into())
 }
 
-fn frame(field: &Entity<TextInput>, bad: bool) -> Div {
+pub(super) fn frame(field: &Entity<TextInput>, bad: bool) -> Div {
     let rest = if bad { theme::danger() } else { theme::ring() };
     crate::input::framed(div().h(px(30.)).px(px(theme::SPACE_8)).flex().items_center().rounded(px(theme::RADIUS_8)).bg(theme::bg()).border_1(), field, rest)
 }
@@ -541,7 +541,7 @@ fn box_fields(form: &ProjectForm, w: &World, body: Stateful<Div>, cx: &mut Conte
                 .gap(px(theme::SPACE_6))
                 .child(field_label("Environment variables"))
                 .child(pair_rows(form, cx))
-                .child(hint("Agents can read these. Keep tokens in Secrets.")),
+                .child(hint("Agents can read these. Keep tokens in Loadout, under Secrets.")),
         )
 }
 

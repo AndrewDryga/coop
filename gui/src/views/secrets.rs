@@ -1,4 +1,4 @@
-//! The Secrets page: one row per secret on this Mac, and the forms that add and change one.
+//! The secrets on the Loadout page: one row per secret on this Mac, and the forms that add and change one.
 //!
 //! The value a person types here goes to one place only: the standard input of `coop
 //! __desktop-secrets save`. It is never in a `TextInput`, a draft, the undo history, the clipboard,
@@ -30,7 +30,7 @@ const BULLETS: usize = 40;
 pub struct SecretValue(Vec<u8>);
 
 impl SecretValue {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         SecretValue(Vec::with_capacity(VALUE_LIMIT + 4))
     }
 
@@ -60,12 +60,17 @@ impl SecretValue {
         self.0.clear();
     }
 
-    fn is_empty(&self) -> bool {
+    pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
+    /// The value, for the one buffer that takes it to coop.
+    pub(super) fn text(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or("")
+    }
+
     /// Characters typed, for the count beside the field.
-    fn chars(&self) -> usize {
+    pub(super) fn chars(&self) -> usize {
         self.0.iter().filter(|b| **b & 0xC0 != 0x80).count()
     }
 }
@@ -83,7 +88,7 @@ impl Drop for SecretValue {
 }
 
 /// Overwrites bytes in a way the compiler may not drop as a dead store.
-fn wipe(bytes: &mut [u8]) {
+pub(crate) fn wipe(bytes: &mut [u8]) {
     for byte in bytes.iter_mut() {
         // SAFETY: `byte` is a valid, exclusive reference to one initialized byte.
         unsafe { std::ptr::write_volatile(byte, 0) };
@@ -799,11 +804,11 @@ pub fn url_fault(url: &str) -> Option<&'static str> {
 }
 
 /// The small line under a field that cannot be used as typed.
-fn fault_line(text: &'static str) -> Div {
+pub(super) fn fault_line(text: &'static str) -> Div {
     div().type_sm().text_color(theme::danger()).child(text)
 }
 
-fn label(text: &'static str) -> Div {
+pub(super) fn label(text: &'static str) -> Div {
     div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text)
 }
 
@@ -839,15 +844,14 @@ fn matches(n: &Named, query: &str) -> bool {
         || n.shares.iter().any(|path| has(path))
 }
 
-/// The Secrets page: one table with a row per saved value, the rows that need the person first.
+/// The secrets of the Loadout page: one table with a row per saved value, the rows that need the person first.
 /// A selected project keeps the rows it is in, and the filter the rows it matches.
-pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
     let query = shell.secret_search.read(cx).content.trim().to_lowercase();
     let mut all = named(w, only);
     // A deleted row goes at the press, not when coop's next reading arrives.
     all.retain(|n| !shell.secret_deleting.iter().any(|(name, project, at)| at.elapsed() < DELETE_HIDES && *name == n.name && n.has(project)));
-    let total = all.len();
     all.retain(|n| matches(n, &query));
     // Stable: within a group the rows stay by name.
     all.sort_by_key(|n| std::cmp::Reverse(n.ask.is_some() as u8 + need(n.worst())));
@@ -860,12 +864,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .when(total > 4 || !query.is_empty(), |d| d.child(div().w(px(260.)).child(search_field("secret-search-clear", &shell.secret_search, cx))))
             .when(shell.secret_add.is_none(), |d| {
                 d.child(
-                    ButtonSize::SMALL
-                        .button("secret-add", "Add", false)
-                        .tipped("Lists a new secret in a project’s .agent/project.yaml. You type its value and approve the change after.")
+                    super::loadout::add_button("secret-add", "Lists a new secret in a project’s .agent/project.yaml. You type its value and approve the change after.")
                         .on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx))),
                 )
             }),
@@ -940,21 +941,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 d.child(div().mt(px(theme::SPACE_32)).child(ButtonSize::REGULAR.button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)))))
             })
     });
-    let usage = usage_panel(&all, shell, window, cx);
-    div()
-        .id("secrets")
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .px(px(theme::SPACE_28))
-        .pb(px(theme::SPACE_28))
-        .when(beside, |d| d.pr(px(crate::ui::PANEL_WIDTH + 28.)))
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_16))
-        .children(usage)
-        .child(if blank { div().flex_none().children(none) } else { panel().flex_none().flex().flex_col().overflow_hidden().child(head).when(!all.is_empty(), |d| d.child(columns)).children(rows).children(none) })
-        .scrolled(&shell.scroll("secrets"))
+    if blank {
+        return div().flex_none().children(none);
+    }
+    panel().flex_none().flex().flex_col().overflow_hidden().child(head).when(!all.is_empty(), |d| d.child(columns)).children(rows).children(none)
 }
 
 /// The path of a secret in three steps, for the page with none yet: what the sandbox holds, what
@@ -1015,94 +1005,49 @@ fn how_it_works() -> Div {
         .child(stop("Site", held("Bearer ghp_••••••", theme::text()), "only the sites you chose"))
 }
 
-/// How runs on this Mac used each secret, one bar per name: the requests that carried it and the
-/// ones co:op refused, on one scale. Nothing when no run used or was refused a secret yet.
-fn usage_panel(all: &[Named], shell: &Shell, window: &gpui::Window, cx: &mut Context<Shell>) -> Option<Div> {
-    const HOURS: u64 = 24;
-    const PLOT: f32 = 56.;
-    // A bar is a thin stroke in its hour's column, not the column's whole width.
-    const BAR: f32 = 6.;
-    // Usage is counted per name, so two values of a name are one series.
-    let mut names: Vec<(&str, &SecretEntry)> = Vec::new();
-    for n in all {
-        let Some(saved) = n.saved() else { continue };
-        if saved.uses + saved.refused > 0 && !names.iter().any(|(name, _)| *name == n.name) {
-            names.push((n.name, saved));
+/// What a secret still needs from the person, for the overview of the Loadout page.
+pub struct Waiting {
+    pub name: String,
+    pub project: String,
+    pub words: &'static str,
+    pub why: String,
+    pub sites: String,
+    /// The value is saved: only the project's access request is left.
+    pub approve: bool,
+}
+
+pub fn waiting(w: &World, only: Option<&str>) -> Vec<Waiting> {
+    let rows = named(w, only).into_iter().filter(|n| n.ask.is_some() || need(n.worst()) > 0);
+    rows.map(|n| {
+        let entry = n.worst();
+        let approve = n.listed.iter().find(|(_, e)| e.saved && e.covered && !e.approved).filter(|_| need(entry) == 1);
+        let first = n.listed.iter().find(|(p, _)| only == Some(p.name.as_str())).unwrap_or(&n.listed[0]);
+        let why = match (n.ask, need(entry)) {
+            (Some(ask), _) => ask.reason.clone(),
+            (_, 3) => "A box that needs it cannot start.".to_string(),
+            (_, 2) => "A request line names a site the value is not saved for.".to_string(),
+            _ => "Works once you approve the project’s access.".to_string(),
+        };
+        let sites = offered(&n.listed.iter().map(|(_, e)| *e).collect::<Vec<_>>()).into_iter().cloned().collect::<Vec<_>>().join(", ");
+        Waiting { name: n.name.to_string(), project: approve.unwrap_or(first).0.name.clone(), words: state(entry).0, why, sites, approve: approve.is_some() }
+    })
+    .collect()
+}
+
+/// Each secret's counted use, by name: coop counts per name, so two values of one are one series.
+pub fn uses<'a>(w: &'a World, only: Option<&str>) -> Vec<(&'a str, &'a [(std::time::SystemTime, u64, u64)])> {
+    let mut all: Vec<(&str, &[_])> = Vec::new();
+    for n in named(w, only) {
+        if let Some(saved) = n.saved().filter(|_| !all.iter().any(|(name, _)| *name == n.name)) {
+            all.push((n.name, &saved.hours));
         }
     }
-    if names.is_empty() {
-        return None;
-    }
-    names.sort_by_key(|(name, e)| (std::cmp::Reverse(e.uses + e.refused), *name));
-    let colors = [theme::success(), theme::cyan(), theme::ansi_magenta(), theme::amber(), theme::ansi_blue(), theme::working()];
-    let color = |i: usize| colors[i % colors.len()];
-    let hour_of = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 3600).unwrap_or(0);
-    let now = hour_of(std::time::SystemTime::now());
-    // One column an hour, oldest first: each name's sent count, and what was refused in all.
-    let columns: Vec<(Vec<u64>, u64)> = (0..HOURS)
-        .map(|i| {
-            let hour = now + 1 + i - HOURS;
-            let at = |e: &SecretEntry, refused: bool| e.hours.iter().filter(|(t, _, _)| hour_of(*t) == hour).map(|(_, uses, no)| if refused { *no } else { *uses }).sum::<u64>();
-            (names.iter().map(|(_, e)| at(e, false)).collect(), names.iter().map(|(_, e)| at(e, true)).sum())
-        })
-        .collect();
-    let most = columns.iter().map(|(sent, refused)| sent.iter().sum::<u64>() + refused).max().unwrap_or(0).max(1) as f32;
-    let refused_any = names.iter().any(|(_, e)| e.refused > 0);
-    let key = |color: gpui::Hsla, text: String| {
-        div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).child(div().size(px(6.)).rounded_full().bg(color)).child(text)
-    };
-    let legend = div()
-        .flex()
-        .flex_wrap()
-        .justify_end()
-        .items_center()
-        .gap_x(px(theme::SPACE_12))
-        // Only the names with a bar in the window, the most used first. The numbers are on the bars.
-        .children(names.iter().enumerate().filter(|(i, _)| columns.iter().any(|(sent, _)| sent[*i] > 0)).take(4).map(|(i, (name, _))| key(color(i), name.to_string())))
-        .when(refused_any, |d| d.child(key(theme::danger(), "Refused".to_string())));
-    let head = panel_head("Use in the last 24 hours", legend);
-    // The plot is one Tab stop: Left and Right go from hour to hour and show the hour's card.
-    let filled: Vec<usize> = columns.iter().enumerate().filter(|(_, (sent, refused))| refused + sent.iter().sum::<u64>() > 0).map(|(i, _)| i).collect();
-    let (plot, keyed) = shell.bars_stop(div().id("secret-use-plot"), "secret-use-plot", filled, window, cx);
-    let bars = columns.into_iter().enumerate().map(|(i, (sent, refused))| {
-        let part = |n: u64| px((n as f32 / most * PLOT).max(2.));
-        let ago = HOURS as usize - 1 - i;
-        let mut says = if ago == 0 { "This hour".to_string() } else { format!("{ago}h ago") };
-        for (k, n) in sent.iter().enumerate().filter(|(_, n)| **n > 0) {
-            says.push_str(&format!("\n{} {} sent", names[k].0, crate::model::fmt_count(*n)));
-        }
-        if refused > 0 {
-            says.push_str(&format!("\n{} refused", crate::model::fmt_count(refused)));
-        }
-        let any = refused + sent.iter().sum::<u64>() > 0;
-        div()
-            .id(("secret-use-hour", i))
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_end()
-            .gap(px(1.))
-            .when(refused > 0, |d| d.child(div().w(px(BAR)).h(part(refused)).rounded(px(theme::RADIUS_2)).bg(theme::danger())))
-            // Drawn top down: the first name sits on the baseline. An hour with no use draws
-            // nothing: the baseline under the plot is the zero.
-            .children(sent.iter().enumerate().rev().filter(|(_, n)| **n > 0).map(|(k, n)| div().w(px(BAR)).h(part(*n)).rounded(px(theme::RADIUS_2)).bg(color(k))))
-            .relative()
-            .when(keyed == Some(i), |d| d.child(crate::controls::bar_card(says.clone())))
-            .when(any, |d| d.tipped(says))
-    });
-    let tick = |text: &'static str| div().type_xs().text_color(theme::faint()).child(text);
-    Some(
-        panel()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(head)
-            .child(plot.mx(px(theme::SPACE_16)).h(px(PLOT)).flex().items_end().border_b_1().border_color(theme::rule()).children(bars))
-            .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_6)).pb(px(theme::SPACE_12)).flex().justify_between().child(tick("24h ago")).child(tick("12h ago")).child(tick("now"))),
-    )
+    all
+}
+
+/// How many secrets the page lists.
+pub fn count(w: &World, only: Option<&str>) -> usize {
+    named(w, only).len()
 }
 
 /// One value in the table: its name and state, where it may go, the projects that use it, how
@@ -1340,7 +1285,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .child(part("Project", project).children(no_project.then(|| fault_line("Choose the project that uses it."))))
         .child(part("Name", div().child(shell.secret_name.clone())).children(name_says.map(fault_line)))
         .children(add.focus.as_ref().map(|focus| {
-            let field = value_field(ValueOf { value: &add.value, sent: add.sent, focus, empty: "Paste it now, or add it later" }, cx);
+            let field = value_field(ValueOf { of: ValueIn::Add, bad: short(&add.value).is_some(), value: &add.value, sent: add.sent, focus, empty: "Paste it now, or add it later" }, cx);
             part("Value", div().child(field)).children(short(&add.value).map(fault_line))
         }))
         .child(
@@ -1373,17 +1318,29 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
 }
 
 /// What a value field draws: the typed value of the open value form or of the form that adds a secret.
-struct ValueOf<'a> {
-    value: &'a SecretValue,
+/// The form a value field belongs to. Two can be open at once, such as a card in the chat drawer
+/// beside a server's panel: a key goes to the field that has the keyboard, never to the other form.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ValueIn {
+    Mcp,
+    Add,
+    Form,
+}
+
+pub(super) struct ValueOf<'a> {
+    pub(super) value: &'a SecretValue,
     /// The characters of a value a save holds now: drawn in place of the value it took.
-    sent: usize,
-    focus: &'a FocusHandle,
-    empty: &'static str,
+    pub(super) sent: usize,
+    pub(super) focus: &'a FocusHandle,
+    pub(super) empty: &'static str,
+    /// The value cannot be used as typed: the field gets a red frame.
+    pub(super) bad: bool,
+    pub(super) of: ValueIn,
 }
 
 impl SecretForm {
     fn field(&self) -> ValueOf<'_> {
-        ValueOf { value: &self.value, sent: self.sent, focus: &self.focus, empty: if self.saved { "Leave empty to keep the saved value" } else if self.inline.is_some() { "Paste the value. The agent never sees it" } else { "Type or paste the value" } }
+        ValueOf { of: ValueIn::Form, bad: short(&self.value).is_some(), value: &self.value, sent: self.sent, focus: &self.focus, empty: if self.saved { "Leave empty to keep the saved value" } else if self.inline.is_some() { "Paste the value. The agent never sees it" } else { "Type or paste the value" } }
     }
 }
 
@@ -1393,9 +1350,9 @@ fn short(value: &SecretValue) -> Option<&'static str> {
 }
 
 /// The field a value is typed or pasted into. It shows bullets and a count, never the value.
-fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+pub(super) fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let typed = if of.value.is_empty() { of.sent } else { of.value.chars() };
-    let fault = short(of.value);
+    let (place, focus) = (of.of, of.focus.clone());
     div()
         .id("secret-value")
         .key_context("SecretInput")
@@ -1408,20 +1365,21 @@ fn value_field(of: ValueOf, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
         .rounded(px(theme::RADIUS_8))
         .bg(theme::inset())
         .border_1()
-        .border_color(if fault.is_some() { theme::danger() } else { theme::border_field() })
-        .when(fault.is_none(), |d| d.focus(|s| s.border_color(theme::cyan())))
+        .border_color(if of.bad { theme::danger() } else { theme::border_field() })
+        .when(!of.bad, |d| d.focus(|s| s.border_color(theme::cyan())))
         .cursor_text()
         // keys: Tab reaches the field
-        .on_click(cx.listener(|this, _, window, cx| {
-            let focus = this.secret_add.as_ref().and_then(|a| a.focus.clone()).or_else(|| this.secret_form.as_ref().map(|f| f.focus.clone()));
-            if let Some(focus) = focus {
-                window.focus(&focus, cx);
-            }
+        .on_click(cx.listener(move |_, _, window, cx| {
+            window.focus(&focus, cx);
             cx.notify();
         }))
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.secret_key(event, cx)))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| this.secret_key(place, event, cx)))
         // Enter is the window's "open" key everywhere else: here it saves.
-        .on_action(cx.listener(|this, _: &crate::OpenStep, _, cx| if this.secret_add.is_some() { this.save_secret_add(cx) } else { this.save_secret(cx) }))
+        .on_action(cx.listener(move |this, _: &crate::OpenStep, _, cx| match place {
+            ValueIn::Mcp => this.save_mcp(cx),
+            ValueIn::Add => this.save_secret_add(cx),
+            ValueIn::Form => this.save_secret(cx),
+        }))
         .child(if typed == 0 {
             div().flex_1().type_md().text_color(theme::placeholder()).child(of.empty)
         } else {
@@ -2044,15 +2002,15 @@ impl Shell {
         }
     }
 
-    /// Opens the form of one secret beside the Secrets page. `project` is the one it opens from.
+    /// Opens the form of one secret beside the Loadout page. `project` is the one it opens from.
     pub fn open_secret(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         self.secret_remove = None;
         let Some(form) = self.secret_form_of(project, name, cx) else {
             return self.warn("No project lists this secret any more", cx);
         };
         self.clear_network_panel();
-        self.page = Page::Secrets;
-        self.secret_remove = None;
+        self.page = Page::Loadout;
+        self.loadout.tab = Some(super::loadout::Kind::Secrets);
         self.secret_form = Some(form);
         cx.notify();
     }
@@ -2345,11 +2303,20 @@ impl Shell {
 
     /// A key in the value field. The field takes typed characters, a paste, Backspace and
     /// Command-Backspace. It has no selection, no copy, no cut and no undo.
-    fn secret_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let (value, error) = match (self.secret_add.as_mut().filter(|a| !a.busy), self.secret_form.as_mut().filter(|f| !f.busy)) {
-            (Some(add), _) => (&mut add.value, &mut add.error),
-            (None, Some(form)) => (&mut form.value, &mut form.error),
-            _ => return,
+    /// Whether the value fields of the open server and secret forms are empty, for the self-test.
+    pub(crate) fn values_empty(&self) -> (Option<bool>, Option<bool>) {
+        (self.loadout.mcp.as_ref().map(|f| f.token_empty()), self.secret_add.as_ref().map(|a| a.value.is_empty()))
+    }
+
+    pub(crate) fn secret_key(&mut self, place: ValueIn, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let open = match place {
+            ValueIn::Mcp => self.loadout.mcp.as_mut().filter(|f| !f.busy).map(|f| f.token_typed()),
+            ValueIn::Add => self.secret_add.as_mut().filter(|a| !a.busy).map(|a| (&mut a.value, &mut a.error)),
+            ValueIn::Form => self.secret_form.as_mut().filter(|f| !f.busy).map(|f| (&mut f.value, &mut f.error)),
+        };
+        let (value, error) = match open {
+            Some(open) => open,
+            None => return,
         };
         let key = &event.keystroke;
         let mods = key.modifiers;
@@ -2673,7 +2640,7 @@ impl Shell {
     }
 }
 
-/// The steps of a scripted check of the Secrets page (`COOP_GUI_SECRETS`), for a scratch project
+/// The steps of a scripted check of the Loadout page (`COOP_GUI_SECRETS`), for a scratch project
 /// with a throwaway config folder. Each does what one press or one typed field does.
 #[cfg(feature = "shots")]
 impl Shell {
@@ -2682,11 +2649,11 @@ impl Shell {
         let method = |m: &str| METHODS.into_iter().find(|k| *k == m).unwrap_or("GET");
         match name {
             "page" => {
-                self.page = Page::Secrets;
+                self.page = Page::Loadout;
                 self.set_scope((!value.is_empty()).then(|| value.to_string()), None, cx);
             }
             "add" => {
-                self.page = Page::Secrets;
+                self.page = Page::Loadout;
                 self.open_secret_add(parts[0], window, cx);
                 self.secret_name.update(cx, |i, cx| i.set_text(parts.get(1).copied().unwrap_or(""), cx));
                 let mut rows = Vec::new();

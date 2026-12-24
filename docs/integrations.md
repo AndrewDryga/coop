@@ -474,6 +474,10 @@ co:op keeps the list in `~/.config/coop/mcp-projects.json`, outside every box. I
 read, co:op refuses to start a box that loads your servers. A project can't take the name of one of
 your servers for its own, even when it doesn't get that server.
 
+In the desktop app, **Loadout** does the same: select a project and use the switch on a server's row,
+or open the server to change its address, token and projects. **Test** connects from your computer
+and lists the server's tools.
+
 ### How each agent gets them
 
 At launch, co:op passes the shared servers to each agent in the agent's own format:

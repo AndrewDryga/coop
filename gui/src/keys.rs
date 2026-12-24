@@ -185,7 +185,7 @@ fn of_page(page: Page) -> Place {
         Page::Tasks => Place::Board,
         Page::Review => Place::ReviewList,
         Page::Needs => Place::Needs,
-        Page::Overview | Page::Network | Page::Secrets => Place::Cards,
+        Page::Overview | Page::Network | Page::Loadout => Place::Cards,
         Page::Boxes | Page::Accounts => Place::Lists,
     }
 }

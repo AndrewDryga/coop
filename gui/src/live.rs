@@ -684,6 +684,7 @@ struct Parts {
     offline: bool,
     /// The free bytes on the fullest disk that holds a project or the container runtime's data.
     free_disk: Option<u64>,
+    loadout: Arc<crate::loadout::Loadout>,
     /// coop listed no project when the window opened.
     fresh: bool,
     /// The first answer to "which projects are there" has come.
@@ -1386,6 +1387,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
     });
     w.offline = parts.offline;
     w.free_disk = parts.free_disk;
+    w.loadout = parts.loadout.clone();
     (w.runtime_down, w.notes) = plain_notes(&parts.notes, parts.offline);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
@@ -5087,7 +5089,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     } else {
         live.update_aux(|parts| parts.listed = true);
     }
-    for work in [accounts_loop as fn(Arc<Live>), network_loop, day_loop, projects_loop, container_loop, sample_loop, offline_loop, disk_loop] {
+    for work in [accounts_loop as fn(Arc<Live>), network_loop, day_loop, projects_loop, container_loop, sample_loop, offline_loop, disk_loop, loadout_loop] {
         let live = live.clone();
         std::thread::spawn(move || work(live));
     }
@@ -6007,6 +6009,50 @@ fn busy(live: &Live, path: &str) -> bool {
         || !p.running.is_empty()
         || p.project.forks.iter().any(|f| f.running)
         || p.project.tasks.iter().any(|t| t.state == TaskState::InProgress)
+}
+
+/// Reads what the projects are given now, after a save of it. Blocking, as `refresh_now` is.
+pub fn refresh_loadout() {
+    if let Some(live) = LIVE.get() {
+        read_loadout(live);
+    }
+}
+
+fn read_loadout(live: &Live) {
+    // One at a time: an older reading never lands on a newer one.
+    static READING: Mutex<()> = Mutex::new(());
+    let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
+    let paths: Vec<String> = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.project.path.clone()).collect();
+    let mut args = vec!["__desktop-loadout"];
+    args.extend(paths.iter().map(String::as_str));
+    let read = live.coop(&args, None).and_then(|out| crate::loadout::parse(&out));
+    live.update_aux(|parts| match read {
+        Some(read) => parts.loadout = Arc::new(read),
+        // What was read before stays, with the reason it may be old.
+        None => {
+            let kept = Arc::make_mut(&mut parts.loadout);
+            (kept.loaded, kept.error) = (true, "co:op tries again in a minute.".into());
+        }
+    });
+}
+
+/// The servers change when the person edits a file or a form, and their counts once a run writes
+/// them: a minute is soon enough, and a new project is read at once.
+fn loadout_loop(live: Arc<Live>) {
+    let mut seen = (0, None::<Instant>);
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if !live.shared.is_active() {
+            continue;
+        }
+        let projects = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.len();
+        let every = if crate::charts::window_active() { 60 } else { 300 };
+        if projects == seen.0 && seen.1.is_some_and(|at| at.elapsed() < Duration::from_secs(every)) {
+            continue;
+        }
+        read_loadout(&live);
+        seen = (projects, Some(Instant::now()));
+    }
 }
 
 /// Reads one project now, for a change no file time shows coop's watch, such as an approval.

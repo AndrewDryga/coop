@@ -178,6 +178,8 @@ func TestMCPServerSaveCrashGivesNoMore(t *testing.T) {
 	if err := os.Chmod(kept, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// The failed save had already limited the new server to its project, so a retry reads that first.
+	change.Digest = mcpEditDigest(t, cfg)
 	if err := SaveMCPServer(cfg, change); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +189,26 @@ func TestMCPServerSaveCrashGivesNoMore(t *testing.T) {
 	}
 	want, _ := secretProject(b)
 	if limits, err := readMCPProjects(cfg); err != nil || !slices.Equal(limits["x"], []string{want}) {
+		t.Fatalf("limits = %v, %v", limits, err)
+	}
+}
+
+// A form drawn before a project switch changed must not write the old list back.
+func TestMCPServerSaveRefusesAChangedProjectList(t *testing.T) {
+	cfg, a := mcpEditConfig(t), secretStoreRepo(t)
+	b := secretStoreRepo(t)
+	change := MCPServerChange{Digest: mcpEditDigest(t, cfg), New: true, Name: "x", URL: "https://x.example", Projects: []string{a}}
+	if err := SaveMCPServer(cfg, change); err != nil {
+		t.Fatal(err)
+	}
+	change.New, change.Digest = false, mcpEditDigest(t, cfg)
+	if err := SetMCPServerProjects(cfg, "x", false, []string{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveMCPServer(cfg, change); !errors.Is(err, ErrMCPChanged) {
+		t.Fatalf("a save over a changed project list = %v", err)
+	}
+	if limits, err := readMCPProjects(cfg); err != nil || len(limits["x"]) != 2 {
 		t.Fatalf("limits = %v, %v", limits, err)
 	}
 }
@@ -203,7 +225,7 @@ func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // server to another address.
 func TestTestMCPServer(t *testing.T) {
 	cfg := mcpEditConfig(t)
-	if err := SaveMCPServer(cfg, MCPServerChange{Digest: mcpDigest(nil), New: true, Name: "a", URL: "https://a.example/mcp", Token: "good", All: true}); err != nil {
+	if err := SaveMCPServer(cfg, MCPServerChange{Digest: mcpDigest(nil, nil), New: true, Name: "a", URL: "https://a.example/mcp", Token: "good", All: true}); err != nil {
 		t.Fatal(err)
 	}
 	stream := false

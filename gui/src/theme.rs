@@ -481,6 +481,9 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         "branch" => icon!(
             r#"<line x1="6" x2="6" y1="3" y2="15"/> <circle cx="18" cy="6" r="3"/> <circle cx="6" cy="18" r="3"/> <path d="M18 9a9 9 0 0 1-9 9"/>"#
         ),
+        "backpack" => icon!(r#"<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/> <path d="M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6"/> <path d="M8 10h8"/> <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>"#),
+        "plug" => icon!(r#"<path d="M12 22v-5"/> <path d="M9 8V2"/> <path d="M15 8V2"/> <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>"#),
+        "server" => icon!(r#"<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/> <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/> <path d="M6 6h.01"/> <path d="M6 18h.01"/>"#),
         "key" => icon!(
             r#"<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>"#
         ),
@@ -647,6 +650,7 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         ),
         "tray@empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>"#),
         // The page shown now, in the rail: the same outline with its closed parts filled.
+        "backpack@chosen" => icon!(r#"<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/> <path d="M8 22v-6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v6z" fill="currentColor"/> <path d="M8 10h8"/> <path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>"#),
         "tray@chosen" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="currentColor"/> <circle cx="12" cy="5" r="1.75" fill="currentColor"/>"#),
         "tray@chosen-empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="currentColor"/>"#),
         "overview@chosen" => icon!(

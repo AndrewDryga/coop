@@ -2405,6 +2405,23 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
         .child(icon(Glyph::GoTo, theme::ICON_SM, theme::cyan()))
 }
 
+/// An on and off switch at the end of a row. `why` says what stops a press; the switch is then dim.
+pub fn switch(id: impl Into<ElementId>, on: bool, why: Option<SharedString>) -> Stateful<Div> {
+    let open = why.is_none();
+    let track = div().w(px(30.)).h(px(18.)).p(px(theme::SPACE_2)).flex().flex_none().items_center().rounded_full().when(on, |d| d.justify_end());
+    let track = track.bg(match (on, open) {
+        (true, true) => theme::cyan(),
+        (true, false) => theme::cyan().opacity(0.4), // opacity: a switch that cannot be pressed now
+        _ => theme::fill_control(),
+    });
+    let knob = div().size(px(14.)).rounded_full().bg(if on { theme::bg() } else if open { theme::muted() } else { theme::text_disabled() });
+    let base = action_if(id, open).rounded_full().child(track.child(knob));
+    match why {
+        Some(why) => disabled(base, why),
+        None => base,
+    }
+}
+
 /// A stat tile that opens what it counts: the same tile, a lighter border on hover, and a tooltip
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {

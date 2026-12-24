@@ -458,23 +458,24 @@ optional secret only goes missing from the next box.
 
 ### In the desktop app
 
-The Secrets page has one row per saved value: the secret's name, the sites the value may go to,
+The Loadout page holds what agents are given: MCP servers, secrets and SSH servers. Its **Secrets**
+tile shows how often runs used a secret and opens a table with one row per saved value: the secret's name, the sites the value may go to,
 how runs used the name, and the projects that use the value. A secret that projects list and
 nobody saved has a row with **Add the value**. Selecting a project in the sidebar keeps the rows
 of that project.
 
-**Edit** opens a panel beside the page. Leave the value field empty to keep the saved value, or
+A press on a row opens a panel beside the page. Leave the value field empty to keep the saved value, or
 type a new one. Under it you tick the sites the value may be sent to and the projects that use
 it. A project that lists the name and has another value, or none, is listed too: ticking it gives
 it this value. Unticking a project takes it off the value, and its file keeps the entry.
 
-**Add** in the panel's head lists a new secret in a project. You choose the project and give the
+**Add** above the table lists a new secret in a project. You choose the project and give the
 name and one row per request it may be sent with: a method and an `https` URL, such as `GET` and
 `https://api.github.com/repos/acme/app/**`. The form marks a field it can't use as you type.
 co:op adds the entry under `box.secrets` in `.agent/project.yaml` and changes no other line. The
 form then asks for the value, and after that opens the project's access request for your approval.
 
-The **×** on a row deletes that value, after it asks once more, and takes the entry out of the
+**Delete** in the panel deletes that value, after it asks once more, and takes the entry out of the
 file of each project that used it. Other values of the same name stay.
 
 Saving a value approves nothing. The request lines still wait for your approval under Needs you,
@@ -491,7 +492,7 @@ undo, the clipboard, search, diagnostics and the files it writes for agents.
 
 An agent can't save or receive a secret. It has one tool, `secrets_request`, which tells you that
 its work needs a secret the project file lists, with one line of reason. The request appears in the
-desktop app under Needs you and on the Secrets page, with the agent's reason shown as its
+desktop app under Needs you and on the Loadout page, with the agent's reason shown as its
 own words. You save the value there, or decline.
 
 The tool tells the agent only how far your answer has come: waiting, saved, ready or declined. It

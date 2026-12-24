@@ -1400,7 +1400,7 @@ pub fn recent_blocked(w: &World, scope: &Scope) -> usize {
 /// Settings are available even when the project has no pending request, and an approval's
 /// result stays in the panel until the person closes it.
 pub fn approval_open(shell: &Shell, w: &World) -> bool {
-    let here = shell.approval_here && shell.page == Page::Secrets;
+    let here = shell.approval_here && shell.page == Page::Loadout;
     shell.approval.as_ref().is_some_and(|name| (here || shell.scope.project.as_ref() == Some(name)) && w.project(name).is_some())
 }
 
@@ -1842,7 +1842,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
     if shell.activity.open {
         return shell.blocked.is_some();
     }
-    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some() || shell.secret_add.is_some()
+    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some() || shell.secret_form.is_some() || shell.secret_add.is_some() || shell.loadout.panel()
 }
 
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.
@@ -1867,7 +1867,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     }
     let mut name = shell.approval.clone()?;
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
-    // Beside the Secrets page the panel closes itself once the approved project was read again:
+    // Beside the Loadout page the panel closes itself once the approved project was read again:
     // until then it stays as it was while coop saved the yes.
     if shell.approval_here {
         let mut kept = shell.approval_kept.borrow_mut();
@@ -3034,7 +3034,7 @@ impl Shell {
             self.start_after_access = None;
             return;
         };
-        let here = self.approval_here && self.page == Page::Secrets;
+        let here = self.approval_here && self.page == Page::Loadout;
         // A form stays over the panel until the review it opened is read.
         if here && self.approval_covered {
             let read = self.approve.as_ref().is_none_or(|s| s.review().loaded);
@@ -3072,7 +3072,7 @@ impl Shell {
         }
         // The result stays in the panel until the person closes it: no toast repeats it.
         if session.done() == Some(true) {
-            // Beside the Secrets page the rows change with the panel: no status is applied before.
+            // Beside the Loadout page the rows change with the panel: no status is applied before.
             let held = (here && self.mode == Mode::Live).then(live::hold);
             match self.mode {
                 // A fork's approval is its own: the project's request stays as it is.
@@ -3106,7 +3106,7 @@ impl Shell {
             {
                 self.start_after_approval(after, page, scope, cx);
             }
-            // Beside the Secrets page the approval ends a secret's save. The panel closes once the
+            // Beside the Loadout page the approval ends a secret's save. The panel closes once the
             // project was read again, so its rows change in the same step.
             if here {
                 let dir = self.approval_dir(&project).filter(|_| self.mode == Mode::Live);
