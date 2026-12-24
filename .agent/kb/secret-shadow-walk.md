@@ -2,14 +2,15 @@
 name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
-sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
-updated: 2026-12-18
+sources: [internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
+updated: 2026-12-24
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
 decisions before spelling expansion (see [[filesystem-enforcement]]). It walks the whole repository, skipping only
-`.git` and directories it hides, and asks `shadowpath.NewDecider` about each path. Everything in
-the checkout is visible in the box, gitignored working state included, so `.agent/tasks`
+`.git` and directories it hides, and asks `shadowpath.NewDecider` about each path. The separate
+`ignoredHidden` check also covers Git-ignored dotfiles and ignored children of dot folders.
+Task state has dedicated access rules, so `.agent/tasks`
 (artifacts, `tmp/` worktrees and clones) is walked too and can't be skipped. A secret in a task's
 scratch clone is still a secret.
 
@@ -184,6 +185,9 @@ builds alternated, load 8 to 10), a filtered start in this checkout took 2.62 s 
 and a clean clone 2.30 s; on 2026-10-04 the same checkout took 8.1 s.
 
 ## Changelog
+- 2026-12-24 — Checked the decider and both launch paths. Git ignores are a separate
+  admission layer. Existing hidden names still participate in identity and link checks.
+  Host scans can include more files than a running box can open.
 - 2026-12-17 — desktop commit drafts now check remembered moves as well as path rules.
 - 2026-12-14 — a launch that hides nothing keeps no record or lock; record version 2 names its
   checkout and the daily pass removes gone checkouts' records (task

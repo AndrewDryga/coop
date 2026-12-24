@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // TestPrivateFoldersLiveInARealBox is box.private in real boxes, under each secret protection this
@@ -62,7 +63,8 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 	if !ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
 	}
-	repo, err := filepath.EvalSymlinks(t.TempDir())
+	checkout, _ := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +72,7 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 	// volume replaces the whole folder, so that mount has to go rather than land inside the volume.
 	const settings = `subprojects: [web]
 box:
-  private: [node_modules, .next, build/out]
+  private: [node_modules, .next, build/out, .cache/webpack, .venv]
   env:
     DEV_BUILD: first
 review:
@@ -78,6 +80,10 @@ review:
     CHECK_BUILD: review
 `
 	files := map[string]string{
+		".gitignore":                 ".next/\nnode_modules/\n.cache/\n.venv/\n",
+		".cache/other/host":          "private\n",
+		".cache/webpack/host":        "private\n",
+		".venv/bin/activate":         "host\n",
 		project.File:                 settings,
 		"web/" + project.File:        "box:\n  env:\n    DEV_BUILD: member\nreview:\n  env:\n    CHECK_BUILD: member\n",
 		"node_modules/host-only.txt": "macOS build\n",
@@ -93,6 +99,9 @@ review:
 			t.Fatal(err)
 		}
 	}
+	if err := os.Symlink("/usr/bin/true", filepath.Join(repo, ".venv/bin/python")); err != nil {
+		t.Fatal(err)
+	}
 	spec := RunSpec{Image: cfg.BaseImage, Repo: repo, Cache: true, Batch: true, Quiet: true}
 	cacheVolume, _, err := projectCacheVolume(spec)
 	if err != nil {
@@ -100,7 +109,7 @@ review:
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
-		if n, err := RemovePrivateVolumes(ctx, rt, repo); err != nil || n != 3 {
+		if n, err := RemovePrivateVolumes(ctx, rt, repo); err != nil || n != 5 {
 			t.Errorf("removed %d private volumes: %v", n, err)
 		}
 		if !rt.IsApple() {
@@ -130,10 +139,12 @@ review:
 	first := run(spec, `set -eu
 [ "$DEV_BUILD" = first ]
 [ -z "${CHECK_BUILD+x}" ]
-for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt; do
+for f in node_modules/host-only.txt node_modules/pkg .next/host-build.txt .cache/other/host .cache/webpack/host .venv/bin; do
   if [ -e "$f" ]; then echo "HOST FILE VISIBLE: $f"; exit 1; fi
 done
 [ -w node_modules ] && [ -w .next ] && [ -w build/out ]
+echo cached > .cache/webpack/box
+echo built > .venv/box
 echo linux > node_modules/box.txt
 mkdir -p .next/cache && echo built > .next/cache/out.txt
 echo out > build/out/app.js
@@ -157,6 +168,8 @@ echo FIRST-OK`)
 	second := run(spec, `set -eu
 [ "$DEV_BUILD" = second ]
 [ -z "${CHECK_BUILD+x}" ]
+[ "$(cat .cache/webpack/box)" = cached ]
+[ "$(cat .venv/box)" = built ]
 cat node_modules/box.txt .next/cache/out.txt build/out/app.js
 echo SECOND-OK`)
 	if want := "linux\nbuilt\nout\nSECOND-OK"; !strings.Contains(second, want) {
@@ -174,15 +187,22 @@ echo SECOND-OK`)
 	run(spec, `set -eu
 [ ! -e .next/host-build.txt ]
 [ "$(cat .next/cache/out.txt)" = built ]`)
-	change, err := ReviewPrivateFolders(repo, []string{"node_modules", "build/out"})
+	change, err := ReviewPrivateFolders(repo, []string{"node_modules", "build/out", ".cache/webpack", ".venv"})
 	if err != nil || !slices.Equal(change.Shared, []string{".next"}) {
 		t.Fatalf("review: %+v, %v", change, err)
 	}
 	if err := change.Approve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// Removing box.private does not also approve ignored local files.
 	run(spec, `set -eu
-[ -f .next/host-build.txt ]
+[ ! -f .next/host-build.txt ]
+[ ! -f .next/cache/out.txt ]`)
+	if err := ReviewIgnoredFileShare(t.Context(), repo, ".next/host-build.txt", true, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	run(spec, `set -eu
+[ "$(cat .next/host-build.txt)" = "host build" ]
 [ ! -e .next/cache/out.txt ]
 [ ! -e node_modules/host-only.txt ]`)
 	writeSettings(updated)
@@ -201,9 +221,11 @@ echo SECOND-OK`)
 [ "$CHECK_BUILD" = member ]
 [ "$COOP_REVIEW" = 1 ]`)
 	for dir, want := range map[string][]string{
-		"node_modules": {"host-only.txt", "pkg"},
-		".next":        {"host-build.txt"},
-		"build/out":    nil,
+		"node_modules":   {"host-only.txt", "pkg"},
+		".next":          {"host-build.txt"},
+		"build/out":      nil,
+		".venv":          {"bin"},
+		".cache/webpack": {"host"},
 	} {
 		entries, err := os.ReadDir(filepath.Join(repo, filepath.FromSlash(dir)))
 		if err != nil {

@@ -111,6 +111,7 @@
 <li><a href="#private-folders-boxprivate">Private folders: box.private</a></li>
 <li><a href="#piped-input-and-terminals">Piped input and terminals</a></li>
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
+<li><a href="#local-editor-settings">Local editor settings</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
 <li class="reference-subsection"><a href="#what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</a></li>
 <li class="reference-subsection"><a href="#settings-files-in-the-checkout">Settings files in the checkout</a></li>
@@ -289,6 +290,29 @@ coop fork docs claude -d               # tasks in the background
 <code>coop secrets find</code> scans the files you would commit for secrets pasted into them, and
 <code>coop secrets add</code> keeps your app&#39;s API tokens outside the box. See <a href="secrets.html">secrets</a> for all
 three and how hiding works.</p>
+</section><section class="doc-section reference-section" id="local-editor-settings"><h2>Local editor settings</h2>
+<p>In a Git checkout, co:op hides ignored dotfiles and ignored files inside dot folders.
+For example, if you track <code>.vscode/settings.json</code> and ignore <code>.vscode/tasks.json</code>,
+the box can edit the settings and switch between versions in Git. Your local tasks
+stay private. <strong>Your editor can load tracked edits before you review them.</strong> Check
+<code>git diff</code> and <code>git diff --cached</code> before reloading a project you trust.</p>
+<p>To share one existing file, run this in a terminal on your computer from the checkout.</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Local editor settings code example" tabindex="0"><code class="language-bash">coop approve --share-file .vscode/tasks.json
+</code></pre></div>
+<p>This lets new boxes and project services read and change that file, including future
+versions at the same path. It leaves siblings alone. New forks inherit the choice at
+creation. To remove it, run <code>coop approve --unshare-file .vscode/tasks.json</code> in the
+checkout where you want to stop sharing. Restart running boxes and services to pick
+up the change. Git, Claude, Codex, secret and <code>.coopignore</code> protections still apply.</p>
+<p>The box uses the index and ignore rules from launch, including nested <code>.gitignore</code>
+files and exceptions. <a href="secrets.html#how-hiding-works">Kernel protection</a> also refuses
+new matching paths, even when absent at startup. It can report a permission error
+when saving one. Mount-only protection covers paths present at launch. It cannot
+stop creation of a missing name in a shared folder. Run <code>coop doctor</code> to see
+which protection you have. Use a new box after changing ignore rules or
+switching to a branch that starts tracking a previously private file.</p>
+<p>Ordinary ignored build folders, including <code>node_modules/.bin</code>, stay usable. The
+task queue, app context and attachments retain their dedicated access rules.</p>
 </section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
 <p>Before a build, install or editor restart, check for changes to files such as <code>Makefile</code>,
 <code>package.json</code> scripts and editor settings. <a href="https://git-scm.com/docs/git-diff" target="_blank" rel="nofollow noopener"><code>git diff</code></a>

@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
+sources: [internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
 updated: 2026-12-24
 ---
 
@@ -870,6 +870,21 @@ Proof: `TestReadClaudeCommands` (the Runners table), `TestReadCodexCommands`,
 `TestFilesystemSnapshotIsQuietAboutPackageRunners`,
 `TestFilesystemSnapshotCodexSettingsThatCannotBeRead`, `TestHostFilesProposedMCPListNamesWhatItRuns`.
 
+## Ignored hidden paths
+
+`ignoredHidden` snapshots the inert index and ignore rules at admission. Match the bytes
+of the normalized name. An excluded ordinary build tree such as `node_modules` stays
+usable. The task queue and runtime inputs keep their own policy. A person's exact host
+exceptions are stored under the service identity and copied only when creating a fork.
+An exception only removes this layer. Keep other restrictions and identity checks.
+
+`Policy.Ignored` carries the transitions in a separate key space of the frozen path map.
+Both host checks and the kernel evaluate the same table. Check it again before launch and
+include it in service reuse decisions even if no path matches yet. Version 2 controller
+receipts include the spelling map. Keep both per-task allocations below 8 KiB. A 39 KiB
+single allocation loaded on OrbStack but failed at the first protected stat. Read version 1
+receipts for cleanup with the original image.
+
 ## Trusted-host snapshot contract
 
 The host and external editor are trusted. Public edits/hardlinks/moves work normally. Existing
@@ -1218,6 +1233,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+- 2026-12-24 — Added ignored hidden names and exact sharing. Verified the kernel guard
+  with a mixed editor folder, two real branch switches and a share and revoke cycle.
 
 - 2026-12-24. Check requested gate scratch and controller service limits, including the CPU representation observed with Compose 5.5.0.
 

@@ -2460,7 +2460,10 @@ func TestFilesystemGitHostFilesRuntime(t *testing.T) {
 // proves EACCES, or the box cannot start it at all: on native Linux the image's layers share the
 // protected disk, and a dead owner denies that whole disk, the image's own python3 included.
 func deniedAfterOwnerDeath(ctx context.Context, docker *runtime.Docker, ref runtime.DockerRef, script string) error {
-	out, err := exec.CommandContext(ctx, "docker", "--host", docker.Endpoint(), "exec", ref.ID, "python3", "-c", script).CombinedOutput()
+	// The client image starts in /workspace. After owner loss Docker itself
+	// cannot stat that folder. Start outside it so Python checks both absolute
+	// paths and their exact errors, even when the project was the image's cwd.
+	out, err := exec.CommandContext(ctx, "docker", "--host", docker.Endpoint(), "exec", "--workdir", "/", ref.ID, "python3", "-c", script).CombinedOutput()
 	if err == nil || goruntime.GOOS == "linux" && bytes.Contains(out, []byte(`exec: "python3": executable file not found`)) {
 		return nil
 	}
@@ -3183,4 +3186,109 @@ printf '\n[project]\n\tlabel = reviewed\n' >>/coop/host-files/settings/module`
 		t.Fatalf("linked module approval: %+v, %v", result, err)
 	}
 	git("-C", "group/lib", "config", "--get", "project.label", "^reviewed$")
+}
+
+func TestFilesystemIgnoredHiddenRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit local Docker qualification")
+	}
+	liveServiceState(t)
+	root, git := gitrepo.New(t)
+	repo, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) { t.Helper(); writeRepoFile(t, filepath.Join(repo, name), body) }
+	write(".gitignore", ".vscode/*.json\n!.vscode/open.json\n.local-*\n.private/\n")
+	write(".vscode/tasks.json", "host")
+	write(".vscode/settings.json", "first")
+	write("src/.gitignore", ".zed/*.json\n!.zed/open.json\n")
+	git("add", "-f", ".vscode/settings.json", ".gitignore", "src/.gitignore")
+	git("commit", "-qm", "first settings")
+	git("switch", "-qc", "second")
+	write(".vscode/settings.json", "second")
+	git("commit", "-qam", "second settings")
+	git("switch", "-q", "main")
+	launch := func(script string) {
+		t.Helper()
+		var out bytes.Buffer
+		var report FilesystemReport
+		cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+		code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &out, Stderr: &out, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", script}})
+		if err != nil || code != 0 || report.Backend != "bpf" {
+			t.Fatalf("ignored paths in %s: %d %v %s\n%s", report.Backend, code, err, report.Reason, out.String())
+		}
+	}
+	launch(`from pathlib import Path
+import errno, subprocess
+def git(*args):
+    return subprocess.check_output(['git',*args],text=True).strip()
+settings=Path('.vscode/settings.json')
+assert settings.read_text()=='first'
+settings.write_text('edit')
+assert '+edit' in git('diff','--',str(settings))
+git('restore','--',str(settings))
+for branch,expected in [('second','second'),('main','first')]:
+    git('switch',branch)
+    assert settings.read_text()==expected
+    assert git('status','--porcelain')==''
+tasks=Path('.vscode/tasks.json')
+try: assert tasks.read_bytes()==b''
+except PermissionError: pass
+Path('src/.zed').mkdir()
+long=Path('a'*180)/('b'*180)
+long.mkdir(parents=True)
+(long/'public').write_text('ok')
+# A change to checkout rules cannot change a running box.
+Path('.gitignore').write_text('')
+for name in [long/'.local-new','.vscode/tasks.json','.vscode/new.json','src/.zed/local.json','.local-new','.local-été']:
+    try: Path(name).write_text('box')
+    except OSError as e:
+        assert e.errno in (errno.EACCES,errno.EROFS,errno.EPERM), e
+        continue
+    raise AssertionError(name)
+try: Path('.private').mkdir()
+except PermissionError: pass
+else: raise AssertionError('created private folder')
+git('restore','--','.gitignore')
+for name in ['src/.zed/open.json','.vscode/open.json','public']:
+    Path(name).write_text('ok')
+`)
+	check := func(name, want string) {
+		t.Helper()
+		got, err := os.ReadFile(filepath.Join(repo, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+	check(".vscode/tasks.json", "host")
+	check(".vscode/settings.json", "first")
+	check("src/.zed/open.json", "ok")
+	check(".vscode/open.json", "ok")
+	for _, name := range []string{".vscode/new.json", "src/.zed/local.json", ".local-new", ".local-été", ".private", filepath.Join(strings.Repeat("a", 180), strings.Repeat("b", 180), ".local-new")} {
+		if _, err := os.Lstat(filepath.Join(repo, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host path %s: %v", name, err)
+		}
+	}
+	if err := ReviewIgnoredFileShare(t.Context(), repo, ".vscode/tasks.json", true, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	launch(`from pathlib import Path
+p=Path(".vscode/tasks.json")
+assert p.read_text()=="host"
+p.write_text("shared")
+try: Path(".vscode/new.json").write_text("no")
+except PermissionError: pass
+else: raise AssertionError('shared a sibling')
+`)
+	check(".vscode/tasks.json", "shared")
+	if err := ReviewIgnoredFileShare(t.Context(), repo, ".vscode/tasks.json", false, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	launch(`from pathlib import Path
+try: assert Path(".vscode/tasks.json").read_bytes()==b""
+except PermissionError: pass
+`)
+	check(".vscode/tasks.json", "shared")
 }

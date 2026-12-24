@@ -188,3 +188,17 @@ func TestKernelPolicyIsVersionedAndPropagatesWriteFailure(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestIgnorePolicyRejectsBrokenTransitions(t *testing.T) {
+	for _, steps := range [][]IgnoreStep{
+		{{1, 0, 2}}, {{1, 0, 1}, {1, 0, 1}}, {{1, 0, 1}, {1, 256, 1}}, {{1, 1, 1}}, {{1, 0, IgnoreDir}}, {{2, 0, 2}},
+	} {
+		if _, err := (Policy{Ignored: steps}).Compile(1); err == nil {
+			t.Errorf("accepted %v", steps)
+		}
+	}
+	p := Policy{Ignored: []IgnoreStep{{1, 0, 1}, {1, '.', 2 | IgnoreDir}, {2, 0, 2 | IgnoreFile}}}
+	if _, err := p.Compile(1); err != nil {
+		t.Fatal(err)
+	}
+}

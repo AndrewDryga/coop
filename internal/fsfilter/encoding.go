@@ -37,7 +37,7 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 		for _, entry := range policy.Entries {
 			// Folder governs the name. The loader pins an existing directory
 			// with the same custody as any other ancestor.
-			flags := entry.Flags
+			flags := entry.kernelFlags()
 			if flags == Folder {
 				flags = Custody
 			}
@@ -102,6 +102,9 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 		if policy.Profile.Fold {
 			flags |= 2
 		}
+		if len(policy.Ignored) > 0 {
+			flags |= 4
+		}
 		if err := write([2]uint32{uint32(i + 1), flags}); err != nil {
 			return err
 		}
@@ -119,6 +122,9 @@ func WriteKernelPolicies(w io.Writer, policies []Policy, unicodeData []byte) err
 		}
 		if a.A < b.A || a.A == b.A && a.B < b.B {
 			return -1
+		}
+		if a.A == b.A && a.B == b.B && a.Reserved != b.Reserved {
+			return int(a.Reserved) - int(b.Reserved)
 		}
 		if a == b {
 			return 0

@@ -156,6 +156,37 @@ co:op hides `.env` files, private keys and the paths you list in `.coopignore` f
 `coop secrets add` keeps your app's API tokens outside the box. See [secrets](secrets.md) for all
 three and how hiding works.
 
+## Local editor settings
+
+In a Git checkout, co:op hides ignored dotfiles and ignored files inside dot folders.
+For example, if you track `.vscode/settings.json` and ignore `.vscode/tasks.json`,
+the box can edit the settings and switch between versions in Git. Your local tasks
+stay private. **Your editor can load tracked edits before you review them.** Check
+`git diff` and `git diff --cached` before reloading a project you trust.
+
+To share one existing file, run this in a terminal on your computer from the checkout.
+
+```bash
+coop approve --share-file .vscode/tasks.json
+```
+
+This lets new boxes and project services read and change that file, including future
+versions at the same path. It leaves siblings alone. New forks inherit the choice at
+creation. To remove it, run `coop approve --unshare-file .vscode/tasks.json` in the
+checkout where you want to stop sharing. Restart running boxes and services to pick
+up the change. Git, Claude, Codex, secret and `.coopignore` protections still apply.
+
+The box uses the index and ignore rules from launch, including nested `.gitignore`
+files and exceptions. [Kernel protection](secrets.md#how-hiding-works) also refuses
+new matching paths, even when absent at startup. It can report a permission error
+when saving one. Mount-only protection covers paths present at launch. It cannot
+stop creation of a missing name in a shared folder. Run `coop doctor` to see
+which protection you have. Use a new box after changing ignore rules or
+switching to a branch that starts tracking a previously private file.
+
+Ordinary ignored build folders, including `node_modules/.bin`, stay usable. The
+task queue, app context and attachments retain their dedicated access rules.
+
 ## Your checkout and Git
 
 Before a build, install or editor restart, check for changes to files such as `Makefile`,

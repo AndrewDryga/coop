@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/AndrewDryga/coop/internal/forkspace"
 	"io/fs"
 	"maps"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/secretname"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
@@ -194,6 +194,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 	if err != nil {
 		return nil, err
 	}
+	s.policy.Ignored = inventory.ignored.steps
 	for _, rel := range inventory.paths {
 		// Folder governs a path only. Retaining it by inode would carry
 		// the old name's constraint to a different directory on a rescan.
@@ -215,7 +216,7 @@ func captureFilesystemSnapshot(root string, profile fsfilter.Profile, grants []s
 			flags[rel] |= f
 		}
 	}
-	if err := hiddenLinksStayHidden(root, inventory.paths, s.objects, flags); err != nil {
+	if err := hiddenLinksStayHidden(root, inventory, flags, profile); err != nil {
 		return nil, err
 	}
 	// Grants are object authority. Policy files and directories cannot acquire it,
@@ -268,6 +269,11 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 	flags := map[string]uint32{}
 	suppressed := map[string]bool{}
 	decide := shadowpath.NewInventoryDecider(root, slices.Values(inventory.paths))
+	ignored, err := ignoredHidden(root, inventory, profile, sharedIgnoredFiles(root))
+	if err != nil {
+		return nil, err
+	}
+	inventory.ignored = ignored
 	gitFlags, _ := hostMetadata(root, inventory, profile)
 	for _, rel := range inventory.paths {
 		object := inventory.objects[rel]
@@ -295,6 +301,11 @@ func filesystemNamedFlags(root string, inventory *filesystemInventory, before re
 						return nil, err
 					}
 					if hidden || foldedSecretName(name, profile) {
+						f |= fsfilter.Secret
+					} else if ignored.private(rel, directory, profile) {
+						if directory && !moved && f&fsfilter.Secret == 0 {
+							f |= fsfilter.LocalFolder
+						}
 						f |= fsfilter.Secret
 					}
 				}
@@ -329,14 +340,15 @@ func foldedSecretName(name string, profile fsfilter.Profile) bool {
 // one (secret_target in filter.c). A link made before the launch, by hand or by a box under mount
 // protection, is refused here: a hidden link must lead to what this launch hides,
 // or to a name the filter would let the box link to.
-func hiddenLinksStayHidden(root string, paths []string, objects map[string]filesystemObject, flags map[string]uint32) error {
+func hiddenLinksStayHidden(root string, inventory *filesystemInventory, flags map[string]uint32, profile fsfilter.Profile) error {
+	objects := inventory.objects
 	var links []string
-	for _, rel := range paths {
+	for _, rel := range inventory.paths {
 		if flags[rel]&fsfilter.Secret != 0 && objects[rel].mode&fs.ModeSymlink != 0 {
 			links = append(links, rel)
 		}
 	}
-	return refuseExposedLinks(root, links, func(rel string) (linkObject, error) {
+	return refuseExposedLinks(root, inventory.ignored.linksToCheck(root, links, profile), func(rel string) (linkObject, error) {
 		object, ok := objects[rel]
 		return linkObject{exists: ok, dir: object.mode.IsDir(), hidden: flags[rel]&fsfilter.Secret != 0}, nil
 	})
@@ -478,8 +490,13 @@ func (s *filesystemSnapshot) revalidate() error {
 	}
 	// A Git folder made since the capture, such as a new linked worktree, has paths to reserve, and
 	// so does a .claude folder made or removed since.
-	if _, reserved := hostMetadata(s.root, inventory, s.policy.Profile); !slices.Equal(reserved, s.policy.Reserved) {
+	if _, reserved := hostMetadata(s.root, inventory, s.policy.Profile); !slices.Equal(reserved, s.policy.Reserved) || !slices.Equal(inventory.ignored.steps, s.policy.Ignored) {
 		return errors.New("protected filesystem paths changed during admission; retry the launch")
+	}
+	// A private tool link can resolve somewhere else without changing
+	// the link's own identity or the hidden folder's rules.
+	if err := hiddenLinksStayHidden(s.root, inventory, expected, s.policy.Profile); err != nil {
+		return err
 	}
 	// Another admission can remember a newly classified inode while this walk
 	// runs. Only a full identity census can find its ordinary-looking aliases.
@@ -494,7 +511,7 @@ func (s *filesystemSnapshot) revalidateFull() error {
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) {
+	if !slices.Equal(s.policy.Entries, next.policy.Entries) || !slices.Equal(s.policy.Reserved, next.policy.Reserved) || !slices.Equal(s.policy.Ignored, next.policy.Ignored) {
 		return errors.New("protected filesystem paths changed during admission; retry the launch")
 	}
 	for _, p := range s.protectedPaths() {

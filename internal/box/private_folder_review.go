@@ -117,11 +117,11 @@ func (r PrivateFolderReview) save(ctx context.Context, folders []string) error {
 		if !slices.Equal(current, r.Previous) {
 			return errors.New("the checkout's private folders changed, try again")
 		}
-		return writePrivateFolders(file, folders)
+		return writePathList(file, folders)
 	})
 }
 
-func writePrivateFolders(file string, folders []string) error {
+func writePathList(file string, folders []string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err
 	}
@@ -195,5 +195,5 @@ func snapshotPrivateFolders(parent, fork string) error {
 	if err != nil {
 		return err
 	}
-	return writePrivateFolders(file, paths)
+	return writePathList(file, paths)
 }

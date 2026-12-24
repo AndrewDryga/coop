@@ -252,6 +252,13 @@ func retireForkServiceApprovals(fork, root string) error {
 			return fmt.Errorf("retire fork service approval: %w", err)
 		}
 	}
+	shares, err := ignoredShareRecord(anchor)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(shares); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	caseExposure, err := caseExposurePath(anchor)
 	if err != nil {
 		return err
@@ -320,7 +327,11 @@ func snapshotForkServiceApprovals(parent, fork, root string) (undo func() error,
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return undo, err
 	}
-	if len(approvals) == 0 && exposure == nil {
+	shared, err := readIgnoredShares(anchor)
+	if err != nil {
+		return undo, err
+	}
+	if len(approvals) == 0 && exposure == nil && len(shared) == 0 {
 		return undo, nil
 	}
 	forkAnchor, err := serviceApprovalAnchor(fork, true)
@@ -355,6 +366,16 @@ func snapshotForkServiceApprovals(parent, fork, root string) (undo func() error,
 		written = append(written, filepath.Join(root, key+".json"))
 		if err := writeServiceApproval(root, key, approval); err != nil {
 			return undo, fmt.Errorf("snapshot fork service approval: %w", err)
+		}
+	}
+	if len(shared) != 0 {
+		file, err := ignoredShareRecord(forkAnchor)
+		if err != nil {
+			return undo, err
+		}
+		written = append(written, file)
+		if err := writePathList(file, shared); err != nil {
+			return undo, err
 		}
 	}
 	if exposure != nil {

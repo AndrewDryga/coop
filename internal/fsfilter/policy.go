@@ -29,6 +29,17 @@ const Frozen uint32 = 32
 // switch removes it. A missing directory may be created with mkdir.
 const Folder uint32 = 64
 
+// LocalFolder is a Git-ignored folder. The runtime needs its metadata to
+// mount a box.private volume over it. Only its own stat can succeed.
+const LocalFolder uint32 = 128
+
+func (e Entry) kernelFlags() uint32 {
+	if e.Flags&LocalFolder != 0 {
+		return e.Flags &^ Secret
+	}
+	return e.Flags
+}
+
 const (
 	MaxDepth = 128
 	MaxName  = 255
@@ -58,7 +69,8 @@ type Policy struct {
 	Reserved []Entry `json:"reserved,omitempty"`
 	// Grants are reviewed read-only regular files. Only held object identities
 	// grant reads; hashed paths never carry allow authority.
-	Grants []string `json:"grants,omitempty"`
+	Grants  []string     `json:"grants,omitempty"`
+	Ignored []IgnoreStep `json:"ignored,omitempty"`
 }
 
 // PathKey is a denial-set fingerprint, not an authority or an allow capability.
@@ -133,6 +145,9 @@ func (p Policy) Compile(root uint32) (map[PathKey]uint32, error) {
 	compiled := make(map[PathKey]uint32)
 	for i, entry := range slices.Concat(p.Entries, p.Reserved) {
 		allowed := Secret | ReadOnly | Frozen
+		if entry.Flags&Secret != 0 {
+			allowed |= LocalFolder
+		}
 		if i >= len(p.Entries) {
 			allowed = ReadOnly | Frozen
 		}
@@ -154,13 +169,16 @@ func (p Policy) Compile(root uint32) (map[PathKey]uint32, error) {
 			key = appendName(key, NameFingerprint(part, p.Profile))
 			flags := uint32(Custody)
 			if i == len(parts)-1 {
-				flags = entry.Flags
+				flags = entry.kernelFlags()
 			}
 			compiled[key] |= flags
 			if len(compiled) > MaxPaths {
 				return nil, errors.New("filesystem policy and ancestors exceed admission bounds")
 			}
 		}
+	}
+	if err := p.compileIgnore(root, compiled); err != nil {
+		return nil, err
 	}
 	return compiled, nil
 }

@@ -51,9 +51,11 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
 #define GRANTED 16
 #define FROZEN 32
 #define FOLDER 64
+#define LOCAL_FOLDER 128
 #define WRITE 1
 #define MOVE 2
 #define STAT 4
+#define DIRSTAT 64
 /* The operation can neither reveal the object's bytes nor give it another name: a write-only open, a
  * truncate, a metadata change that grants no access, a create or a remove. Only these reach a file
  * named like a secret that the launch did not capture (see access). */
@@ -75,7 +77,8 @@ extern void bpf_task_release(struct task_struct *) __attribute__((section(".ksym
 #define DENIED -13
 #define MAX_DEPTH 128
 /* The Unicode compiler proves every stage expands at most two runes per input
- * byte. Components are at most 255 bytes; keep task storage below 8 KiB. */
+ * byte. Components are at most 255 bytes, paths at most 4096 bytes. */
+#define MAX_TEXT 7680
 #define MAX_RUNES 512
 #define SEED_A 14695981039346656037ULL
 #define SEED_B 7809847782465536322ULL
@@ -87,13 +90,15 @@ struct object_key { u64 ino; u32 dev, reserved; };
 struct key { u64 a, b; u32 root, reserved; };
 struct name_key { u64 a, b; };
 struct rune_mapping { u32 decomposition[4], fold[4], ndecomposition, nfold, ccc; };
-struct settings { u32 normalize, fold; };
+struct settings { u32 normalize, fold, ignored; };
 struct owner { struct task_struct __attribute__((btf_type_tag("kptr"))) *task; u64 token, published; };
 struct scratch {
     struct name_key names[MAX_DEPTH];
     u32 input[MAX_RUNES], output[MAX_RUNES];
     u8 name[256];
+    u32 used, hidden, capture;
 };
+_Static_assert(sizeof(struct scratch) == 6416, "work map size in shared.h");
 
 struct { UINT(type, BPF_MAP_TYPE_HASH); UINT(max_entries, 20000);
     TYPE(key, u32); TYPE(value, struct rune_mapping); } runes SEC(".maps");
@@ -101,6 +106,11 @@ struct { UINT(type, BPF_MAP_TYPE_HASH); UINT(max_entries, 20000);
  * Task-local storage follows the current thread and is freed on its exit. */
 struct { UINT(type, BPF_MAP_TYPE_TASK_STORAGE); UINT(map_flags, BPF_F_NO_PREALLOC);
     TYPE(key, int); TYPE(value, struct scratch); } work SEC(".maps");
+/* Keep each allocation below 8 KiB. Non-sleeping LSM hooks can fail
+ * larger task-storage allocations even when the map loads successfully. */
+struct path_text { u8 bytes[MAX_TEXT]; };
+struct { UINT(type, BPF_MAP_TYPE_TASK_STORAGE); UINT(map_flags, BPF_F_NO_PREALLOC);
+    TYPE(key, int); TYPE(value, struct path_text); } spelling SEC(".maps");
 #ifndef FS_NORMALIZATION
 struct { UINT(type, BPF_MAP_TYPE_CGROUP_ARRAY); UINT(max_entries, 1);
     TYPE(key, u32); TYPE(value, u32); } scope SEC(".maps");
@@ -151,6 +161,10 @@ INLINE int denied(struct dentry *d, int operation, int reason) {
  * .git/hooks on the host, and the box could add a file there that no launch had seen. */
 INLINE int restricted(u32 flags, int operation, int leaf) {
     if (leaf && operation == STAT) return 0;
+    if (flags & LOCAL_FOLDER) {
+        if (!leaf || operation != DIRSTAT) return 1;
+    }
+    if (operation == DIRSTAT) operation = 0;
     if ((flags & FROZEN) && (operation & (WRITE|MOVE))) return 1;
     /* A folder that did not exist at the launch and holds reserved paths, such as .claude. The box
      * may make it with mkdir. A link there, or a prepared folder renamed onto the name, would bring
@@ -318,12 +332,38 @@ static long decode_step(u32 unused, void *data) {
         c->at = i; c->count = count;
         return 0;
 }
-struct hash_context { struct scratch *s; u64 a, b; u32 length, fold; };
+struct hash_context {
+    struct scratch *s; u64 a, b; u32 length, fold;
+    struct path_text *text; u32 used; int error;
+};
 static long hash_step(u32 i, void *data) {
     struct hash_context *c = data;
     if (i >= c->length || i >= MAX_RUNES) return 1;
     u32 rune = c->s->input[i];
     if (c->fold && rune >= 'A' && rune <= 'Z') rune += 32;
+    /* The walk visits leaf first. Append normalized UTF-8 in reverse
+     * so a single forward match sees exactly the bytes Git compares. */
+    if (c->text) {
+        u32 index = c->length - i - 1, at = c->used;
+        if (index >= MAX_RUNES || at > MAX_TEXT - 4) { c->error = 1; return 1; }
+        u32 r = c->s->input[index];
+        if (c->fold && r >= 'A' && r <= 'Z') r += 32;
+        if (!index && r == '.') c->s->hidden = 1;
+        if (r < 128) c->text->bytes[at++] = r;
+        else {
+            c->text->bytes[at++] = 128 | (r & 63);
+            if (r < 2048) c->text->bytes[at++] = 192 | (r >> 6);
+            else {
+                c->text->bytes[at++] = 128 | ((r >> 6) & 63);
+                if (r < 65536) c->text->bytes[at++] = 224 | (r >> 12);
+                else {
+                    c->text->bytes[at++] = 128 | ((r >> 12) & 63);
+                    c->text->bytes[at++] = 240 | (r >> 18);
+                }
+            }
+        }
+        c->used = at;
+    }
     c->a = (c->a ^ rune) * PRIME_A;
     c->b = (c->b ^ rune) * PRIME_B;
     return 0;
@@ -362,7 +402,15 @@ SEC("freplace/name_key") int normalize_name(
     if (c.nonascii && normalize_names) n = normalize(s, n, 0);
     if (n < 0) return -1;
     struct hash_context h = {s, SEED_A, SEED_B, n, !c.nonascii && fold};
-    if (loop(MAX_RUNES, hash_step, &h, 0) < 0) return -1;
+    if (s->capture) {
+        h.text = task_storage(&spelling, current_task(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+        u32 used = s->used;
+        if (!h.text || used >= MAX_TEXT) return -1;
+        if (depth) h.text->bytes[used++] = '/';
+        h.used = used;
+    }
+    if (loop(MAX_RUNES, hash_step, &h, 0) < 0 || h.error) return -1;
+    s->used = h.used;
     int named = 0;
     if (!depth) {
         struct name_context t = {s, n, 0, 0};
@@ -417,6 +465,47 @@ static long walk_step(u32 i, void *data) {
         if (i == MAX_DEPTH-1) { c->result = -1; return 1; }
         return 0;
 }
+/* Process the same normalized names as the path guard, in root-to-leaf order.
+ * State 1 is the start. The reserved key space contains exact byte transitions
+ * and one default (column zero) per state. No fingerprint grants an exception. */
+#define IGNORE_STATE ((1U << 20) - 1)
+#define IGNORE_FILE (1U << 20)
+#define IGNORE_DIR (1U << 21)
+#define IGNORE_EXCEPTION (1U << 22)
+struct ignore_context {
+    void *paths; struct path_text *text; u32 used, root, state, parent, error, hidden, component, ordinary;
+};
+static long ignore_step(u32 i, void *data) {
+    struct ignore_context *c = data;
+    if (i >= c->used) return 1;
+    u32 at = c->used - i - 1;
+    if (at >= MAX_TEXT) { c->error = 1; return 1; }
+    u32 ch = c->text->bytes[at];
+    if (c->component && ch == '.') c->hidden = 1;
+    c->component = ch == '/';
+    if (ch == '/' && (c->state & IGNORE_DIR)) {
+        if (!c->hidden) { c->ordinary = 1; return 1; }
+        c->parent = 1;
+    }
+    struct key k = {c->state & IGNORE_STATE, ch, c->root, 1};
+    u32 *next = lookup(c->paths, &k);
+    if (!next) {
+        k.b = 0;
+        next = lookup(c->paths, &k);
+    }
+    if (!next) { c->error = 1; return 1; }
+    c->state = *next;
+    return 0;
+}
+
+NOINLINE int ignored_path(void *paths, struct scratch *s, u32 root, int directory) {
+    if (!s->hidden) return 0;
+    struct path_text *text = task_storage(&spelling, current_task(), 0, 0);
+    if (!text) return 1;
+    struct ignore_context c = {paths, text, s->used, root, 1, 0, 0, 0, 1, 0};
+    if (loop(MAX_TEXT, ignore_step, &c, 0) < 0 || c.error) return 1;
+    return !c.ordinary && !(c.state & IGNORE_EXCEPTION) && (c.parent || (c.state & (directory ? IGNORE_DIR : IGNORE_FILE)));
+}
 struct path_context { void *paths; struct scratch *s; struct key key; u32 depth; int operation, denied; };
 static long path_step(u32 n, void *data) {
     struct path_context *c = data;
@@ -452,9 +541,15 @@ NOINLINE int access(struct dentry *d, int operation, struct policy *policy) {
     struct scratch *s = task_storage(&work, current_task(), 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
     if (!settings) return denied(d, operation, 20);
     if (!s) return denied(d, operation, 21);
+    s->capture = settings->ignored; s->used = 0; s->hidden = 0;
     struct walk_context c = {policy->objects, d, s, settings, 0, 0, operation, 0, 0};
     if (loop(MAX_DEPTH, walk_step, &c, 0) < 0 || c.result < 0) return denied(d, operation, 3);
     if (c.root != identified.root || c.depth != identified.depth || c.result) return denied(d, operation, 4);
+    if (settings->ignored && operation != STAT && operation != DIRSTAT) {
+        struct inode *leaf = d->d_inode;
+        int directory = leaf ? (leaf->i_mode & 0170000) == 0040000 : !(operation & NOTDIR);
+        if (ignored_path(policy->paths, s, c.root, directory)) return denied(d, operation, 5);
+    }
     struct path_context p = {policy->paths, s, {SEED_A, SEED_B, c.root, 0}, c.depth, operation, 0};
     if (loop(MAX_DEPTH, path_step, &p, 0) < 0 || p.denied) return denied(d, operation, 5);
     /* A file named like a secret that the launch did not capture, such as a key the host saved after
@@ -558,6 +653,7 @@ NOINLINE int secret_target(const char *target) {
     struct target_context c = {s, n - 1, 0, 0};
     if (loop(256, target_step, &c, 0) < 0 || c.refused) return 0;
     if (loop(256, target_shift, &c, 0) < 0) return 0;
+    s->capture = 0;
     return name_key(c.length - c.start, 0, 0, 0) == 1;
 }
 /* The host follows a symlink when it writes a secret by its name: had the box made .env a link to
@@ -573,7 +669,7 @@ HOOK(inode_readlink, 1) { return access((void *)ctx[0], 0, policy); }
  * and times are the price of not breaking them. A directory keeps the read rule. */
 HOOK(inode_getattr, 1) {
     struct path *p = (void *)ctx[0]; struct inode *inode = p->dentry->d_inode;
-    return access(p->dentry, inode && (inode->i_mode & 0170000) != 0040000 ? STAT : 0, policy);
+    return access(p->dentry, inode && (inode->i_mode & 0170000) != 0040000 ? STAT : DIRSTAT, policy);
 }
 /* ls -l asks for the ACL and label xattrs of every name it lists, and a deny on one hidden file
  * fails the whole listing. A hidden non-directory therefore reads as having no xattrs. Nothing is

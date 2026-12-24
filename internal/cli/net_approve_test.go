@@ -17,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -1129,5 +1130,46 @@ func TestApprovalFileFailureDoesNotPublishNetworkOrReportSuccess(t *testing.T) {
 	})
 	if err == nil || network.committed != 0 || errors.Is(err, networkstate.ErrSessionsNotTold) {
 		t.Fatalf("failed file approval: network commits=%d err=%v", network.committed, err)
+	}
+}
+
+func TestApproveIndividualHiddenFile(t *testing.T) {
+	for _, args := range [][]string{{"--share-file"}, {"--share-file", ".config", "--yes"}, {"--share-file", ".config", "--json"}, {"--share-file", ".config", "--unshare-file", ".other"}} {
+		if code, err := (&app{}).cmdApprove(args); code != 2 || err == nil {
+			t.Errorf("accepted %q (%d, %v)", args, code, err)
+		}
+	}
+	repo, git := gitrepo.New(t)
+	t.Setenv(box.ServiceStateRootEnv, t.TempDir())
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte(".local\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".local"), []byte("host"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitignore")
+	for _, tc := range []struct{ accept, share, hidden bool }{{false, true, true}, {true, true, false}, {true, false, true}} {
+		code, err := approveIgnoredFile(t.Context(), repo, ".local", tc.share, func(prompt string) bool {
+			if !strings.Contains(prompt, repo) || !strings.Contains(prompt, ".local") {
+				t.Fatal(prompt)
+			}
+			return tc.accept
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("share %v: %d, %v", tc, code, err)
+		}
+		mounts, err := box.ComputeMounts(repo, "/workspace")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hidden := false
+		for _, m := range mounts {
+			if m.Target == "/workspace/.local" && m.Kind == box.Decoy {
+				hidden = true
+			}
+		}
+		if hidden != tc.hidden {
+			t.Fatalf("share %v, hidden %v", tc, hidden)
+		}
 	}
 }

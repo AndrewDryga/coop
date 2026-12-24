@@ -37,8 +37,9 @@ recognizes `ca-bundle.crt` and `ca-certificates.crt`. A file called `C2PA-TRUST-
 hidden even if it contains only certificates. A hidden folder or a `.coopignore` rule can
 still hide any of these files.
 
-`.gitignore` doesn't hide files from the agent. A Git-ignored file such as `serviceAccount.json`
-stays readable in the box unless the built-in list or `.coopignore` hides it.
+Co:op also hides [Git-ignored dotfiles and local editor settings](box.md#local-editor-settings).
+An ordinary ignored file such as `serviceAccount.json` can still be readable. Add it to
+`.coopignore` to keep it private regardless of Git's index or ignore rules.
 
 ### Your own paths: .coopignore
 
@@ -237,7 +238,7 @@ and replace <reason> with an explanation:
   folder weren't checked, and `--include-ignored` fails.
 - The command also lists changed files that can run commands on your machine, such as commit
   hooks, editor or agent settings, Compose files and the Makefile. With `--include-ignored` it
-  also lists visible Git-ignored files like `.claude/settings.local.json` and checks build and
+  also lists Git-ignored files, including local settings hidden at launch, and checks build and
   install commands in staged and working files. A changed npm script appears even if the working
   copy has since changed back. A dependency version bump alone stays quiet. Read these changes
   before running your tools. This list never changes the exit code.
@@ -553,8 +554,13 @@ development data keeps working.
 ## How hiding works
 
 co:op hides files in one of two ways. **eBPF protection** denies access to a hidden file in the
-kernel. **Mount protection** mounts an empty read-only file or folder over it. co:op uses eBPF
-protection when all of these hold, and mount protection otherwise:
+kernel. **Mount protection** mounts an empty read-only file or folder over it.
+Run `coop doctor` to check which protection you have. Only kernel protection can
+block a new Git-ignored dotfile in a shared folder after the box starts.
+
+A ready [Apple Container](networking.md#apple-container) runtime enforces the rules in the
+box's own kernel. On Docker, co:op uses eBPF protection when all of these hold, and mount
+protection otherwise:
 
 - The box runs on Docker, without rootless mode or user-namespace remapping, and without
   container options that conflict with the protection.

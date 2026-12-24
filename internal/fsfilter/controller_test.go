@@ -106,3 +106,19 @@ func TestReceiptsWithFewerHooksAreRefused(t *testing.T) {
 		t.Fatal("accepted an admission receipt with fewer hooks")
 	}
 }
+
+func TestControllerReceiptSpellingStorage(t *testing.T) {
+	r := controllerReceipt()
+	r.Birth.Version = 2
+	if r.Validate() == nil {
+		t.Fatal("accepted a missing spelling map")
+	}
+	r.Birth.Maps = append(r.Birth.Maps, KernelObject{Name: "spelling", ID: 49})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.Birth.Version = 1
+	if r.Validate() == nil {
+		t.Fatal("accepted an unknown map in a legacy receipt")
+	}
+}

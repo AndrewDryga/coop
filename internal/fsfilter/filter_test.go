@@ -194,7 +194,7 @@ func TestReservedFolderIsMadeOnlyByMkdir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(loader), "flags & ~(SECRET|READONLY|CUSTODY|FROZEN|FOLDER) || !key.root") {
+	if !strings.Contains(string(loader), "!key.reserved && (flags & ~(SECRET|READONLY|CUSTODY|FROZEN|FOLDER|LOCAL_FOLDER))") {
 		t.Error("the loader refuses a path row with the folder rule")
 	}
 }

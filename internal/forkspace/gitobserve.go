@@ -429,3 +429,64 @@ func reviewOperation(dir string) ([]byte, error) {
 	}
 	return sum.Sum(nil), nil
 }
+
+// IgnoreInputs uses a fresh, inert view for the index. Only names with a
+// hidden component can be exceptions to the checkout's hidden-file policy.
+// A trailing slash distinguishes a gitlink from a tracked file.
+func IgnoreInputs(ctx context.Context, repo string, linkedConfig []byte) (tracked []string, exclude []byte, err error) {
+	gitDir, commonDir, err := gitDirsOf(repo)
+	if err != nil {
+		// An unusable .git pointer supplies no authority. Still apply the
+		// worktree's own rules, with no tracked exceptions.
+		if info, e := os.Lstat(filepath.Join(repo, ".git")); e == nil && info.Mode().IsRegular() {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	// Git may keep info as a link into the checkout. Never follow it
+	// outside that checkout or outside a linked worktree's common dir.
+	base, file := commonDir, "info/exclude"
+	if sameFile(commonDir, filepath.Join(repo, ".git")) {
+		base, file = repo, ".git/info/exclude"
+	}
+	common, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer common.Close()
+	exclude, err = safefile.ReadRegularIn(common, file, 1<<20)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, err
+	}
+	if !gitCanUse(gitDir, commonDir) {
+		return nil, exclude, nil
+	}
+	view, err := snapshotGitView(ctx, repo, linkedConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(view.dir)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return nil, nil, err
+	}
+	cmd := TrustedGitCommand(ctx, repo, view.observationEnv(IndependentGitEnv()), "ls-files", "--stage", "-z")
+	budget := 16 << 20
+	err = VisitGitRecords(cmd, func(record string) error {
+		entry, name, ok := strings.Cut(record, "\t")
+		if !ok || name == "" {
+			return errors.New("malformed tracked name in Git index")
+		}
+		if strings.HasPrefix(entry, "160000 ") {
+			name += "/"
+		}
+		if strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
+			budget -= len(name) + 1
+			if budget < 0 {
+				return errors.New("tracked hidden names exceed the filesystem policy budget")
+			}
+			tracked = append(tracked, name)
+		}
+		return nil
+	})
+	return tracked, exclude, errors.Join(err, ctx.Err())
+}

@@ -19,6 +19,7 @@ type filesystemInventory struct {
 	paths   []string
 	// hostRules is claudeHostFiles' answer for this census, once asked.
 	hostRules *claudeRules
+	ignored   ignoreMachine
 }
 
 func filesystemObjects(root string) (*filesystemInventory, error) {

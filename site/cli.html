@@ -1879,6 +1879,7 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
            [--trust-host-keys] [--trust-changed-key &lt;host:port&gt;]...]
        coop approve --host-files-digest &lt;digest&gt; --yes
        coop approve --host-files-digest &lt;digest&gt; --no
+       coop approve --share-file &lt;path&gt; | --unshare-file &lt;path&gt;
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -1912,6 +1913,9 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   as it is now, is listed with the reason and left out.
 
 OPTIONS
+  --share-file &lt;path&gt; let new boxes read and change one Git-ignored hidden file
+  --unshare-file &lt;path&gt;
+                      remove that exception for new boxes
   --case-exposure     additionally review file exposure with mount protection
   --json              print the review and its digest as JSON; saves nothing
   --digest &lt;digest&gt;   with --yes, save the review only if it has this digest

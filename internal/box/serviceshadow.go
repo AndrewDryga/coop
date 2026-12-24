@@ -27,6 +27,7 @@ type serviceDecoy struct {
 	dir        bool
 	source     string
 	bindSource string // non-empty for a readable, read-only policy bind
+	private    bool   // An ignored local file is not a request for service secret access.
 	writable   bool   // the original bind or its ancestor lets the service modify this source
 }
 
@@ -123,6 +124,20 @@ func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[st
 	}
 	composeDir := filepath.Dir(composeFile)
 	shadowed := NewShadowDecider(realRepo)
+	profile := ignoredProfile(realRepo)
+	var ignored ignoreMachine
+	loaded := false
+	classify := func(rel string, dir bool) (secret, private bool, err error) {
+		if !loaded {
+			ignored, err = ignoredHidden(realRepo, nil, profile, sharedIgnoredFiles(realRepo))
+			if err != nil {
+				return false, false, err
+			}
+			loaded = true
+		}
+		secret, err = shadowed(rel)
+		return secret, !secret && ignored.private(rel, dir, profile), err
+	}
 	decoys = map[string][]serviceDecoy{}
 	hidden := map[string]bool{}
 	missed := map[string]bool{}
@@ -175,13 +190,15 @@ func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[st
 			}
 			_, writable := serviceVolumeTargetAccess(entry)
 			if rel != "." {
-				secret, err := shadowed(filepath.ToSlash(rel))
+				secret, private, err := classify(filepath.ToSlash(rel), info.IsDir())
 				if err != nil {
 					return nil, nil, nil, err
 				}
-				if secret {
-					decoys[name] = append(decoys[name], serviceDecoy{target: target, dir: info.IsDir(), source: filepath.ToSlash(rel), writable: writable})
-					hidden[filepath.ToSlash(rel)] = true
+				if secret || private {
+					decoys[name] = append(decoys[name], serviceDecoy{target: target, dir: info.IsDir(), source: filepath.ToSlash(rel), writable: writable, private: private})
+					if secret {
+						hidden[filepath.ToSlash(rel)] = true
+					}
 					continue
 				}
 			}
@@ -213,11 +230,14 @@ func walkServiceShadowPlan(repo, composeFile string, data []byte) (decoys map[st
 					spelled(serviceDecoy{target: target + "/" + filepath.ToSlash(under), source: filepath.ToSlash(relRepo), bindSource: p}, p)
 					return nil
 				}
-				if secret, err := shadowed(filepath.ToSlash(relRepo)); err != nil || !secret {
+				secret, private, err := classify(filepath.ToSlash(relRepo), d.IsDir())
+				if err != nil || (!secret && !private) {
 					return err
 				}
-				hidden[filepath.ToSlash(relRepo)] = true
-				decoy := serviceDecoy{target: target + "/" + filepath.ToSlash(under), dir: d.IsDir(), source: filepath.ToSlash(relRepo), writable: writable}
+				if secret {
+					hidden[filepath.ToSlash(relRepo)] = true
+				}
+				decoy := serviceDecoy{target: target + "/" + filepath.ToSlash(under), dir: d.IsDir(), source: filepath.ToSlash(relRepo), writable: writable, private: private}
 				if d.IsDir() {
 					decoys[name] = append(decoys[name], decoy)
 					return fs.SkipDir
@@ -253,7 +273,7 @@ func keepDecoysOutside(decoys map[string][]serviceDecoy, approved []string) (map
 	unsafe := make(map[string]bool)
 	for _, list := range decoys {
 		for _, d := range list {
-			if d.dir || d.writable {
+			if d.dir || d.writable || d.private {
 				unsafe[d.source] = true
 			}
 		}
@@ -266,7 +286,7 @@ func keepDecoysOutside(decoys map[string][]serviceDecoy, approved []string) (map
 				continue
 			}
 			kept[name] = append(kept[name], d)
-			if d.bindSource == "" {
+			if d.bindSource == "" && !d.private {
 				hidden[d.source] = true
 			}
 		}

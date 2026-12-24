@@ -2063,6 +2063,7 @@ Usage: coop approve [--case-exposure] [--json]
            [--trust-host-keys] [--trust-changed-key <host:port>]...]
        coop approve --host-files-digest <digest> --yes
        coop approve --host-files-digest <digest> --no
+       coop approve --share-file <path> | --unshare-file <path>
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.
@@ -2096,6 +2097,9 @@ Usage: coop approve [--case-exposure] [--json]
   as it is now, is listed with the reason and left out.
 
 OPTIONS
+  --share-file <path> let new boxes read and change one Git-ignored hidden file
+  --unshare-file <path>
+                      remove that exception for new boxes
   --case-exposure     additionally review file exposure with mount protection
   --json              print the review and its digest as JSON; saves nothing
   --digest <digest>   with --yes, save the review only if it has this digest

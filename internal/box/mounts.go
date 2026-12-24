@@ -98,6 +98,18 @@ type visibleEntry struct {
 // (refuseExposedLinks): the host saves through the link into a file the box reads.
 func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Mount) (rememberedHidden, error)) ([]Mount, error) {
 	onMountWalk()
+	root, err := os.Lstat(repo)
+	if err != nil {
+		return nil, err
+	}
+	if !root.IsDir() {
+		return nil, invalidMountRoot(repo)
+	}
+	profile := ignoredProfile(repo)
+	ignored, ignoreErr := ignoredHidden(repo, nil, profile, sharedIgnoredFiles(repo))
+	if ignoreErr != nil {
+		return nil, ignoreErr
+	}
 	shadowed := NewShadowDecider(repo)
 	var visible []visibleEntry
 	mounts := []Mount{{Kind: Bind, Source: repo, Target: workdir}}
@@ -118,7 +130,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		m.Spellings = spellings
 		return m
 	}
-	err := filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(repo, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -127,8 +139,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			// secret in it hidden. ResolveRepo follows a linked override; one still a link here
 			// is one it could not follow.
 			if !d.IsDir() {
-				return fmt.Errorf("the repository %s is a link or a file, not a folder, so co:op cannot hide the secrets in it: "+
-					"run coop in the project folder itself", repo)
+				return invalidMountRoot(repo)
 			}
 			return nil // never shadow the repo root itself
 		}
@@ -149,7 +160,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		if err != nil {
 			return err
 		}
-		if !hidden {
+		if !hidden && !ignored.private(relSlash, d.IsDir(), profile) {
 			if remember != nil {
 				// An entry gone or unreadable here is no alias, as the decider's own check reads it.
 				if info, err := d.Info(); err == nil {
@@ -191,13 +202,15 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			}
 			return spelled(Mount{Kind: Decoy, Target: workdir + "/" + v.rel, RO: true}, v.path, v.rel)
 		})
+		decoys := mountHiddenPaths(mounts, workdir)
 		hiddenAt := func(rel string) (bool, error) {
-			if slices.ContainsFunc(aliases, func(v visibleEntry) bool { return v.rel == rel }) {
+			if covers(decoys, rel) || slices.ContainsFunc(aliases, func(v visibleEntry) bool { return v.rel == rel }) {
 				return true, nil
 			}
 			return shadowed(rel)
 		}
-		if err := refuseExposedLinks(repo, append(links, linksInside(repo, hiddenDirs)...), mountedLinkObject(repo, hiddenAt)); err != nil {
+		links = append(links, linksInside(repo, hiddenDirs)...)
+		if err := refuseExposedLinks(repo, ignored.linksToCheck(repo, links, profile), mountedLinkObject(repo, hiddenAt)); err != nil {
 			return nil, err
 		}
 	}
@@ -205,6 +218,11 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 		return mounts, &UncoveredSpellings{Paths: uncovered}
 	}
 	return mounts, nil
+}
+
+func invalidMountRoot(repo string) error {
+	return fmt.Errorf("the repository %s is a link or a file, not a folder, so co:op cannot hide the secrets in it: "+
+		"run coop in the project folder itself", repo)
 }
 
 // linksInside lists the links in the hidden folders dirs, which the box sees empty but the host

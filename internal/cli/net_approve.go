@@ -23,13 +23,13 @@ import (
 
 const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes [--share-folders] [--use-accounts] " +
 	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...] | " +
-	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no]"
+	"--host-files-digest <digest> --yes | --host-files-digest <digest> --no | --share-file <path> | --unshare-file <path>]"
 
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (
 	approveOptions = []string{"--case-exposure", "--json", "--digest", "--yes", "--host-keys", "--host-keys-digest",
-		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag}
-	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag}
+		"--trust-host-keys", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--no", shareFoldersFlag, useAccountsFlag, "--share-file", "--unshare-file"}
+	approveValueOptions = []string{"--digest", "--host-keys-digest", "--trust-changed-key", "--use-agent-key", hostFilesDigestFlag, "--share-file", "--unshare-file"}
 )
 
 // cmdApprove is the ONE verb that turns a repository's request into host
@@ -51,6 +51,20 @@ func (a *app) cmdApprove(args []string) (int, error) {
 				return 2, ui.MissingOptionValue(name, "coop approve", approveUsage)
 			}
 			switch name {
+			case "--share-file", "--unshare-file":
+				if len(args) != n {
+					return 2, errors.New("use " + name + " on its own with one checkout-relative path")
+				}
+				if !ui.IsTerminal(os.Stdin) || !ui.IsTerminal(os.Stderr) {
+					return 2, netTerminalOnly("coop approve " + name)
+				}
+				repo, err := netApprovalProject(a.cfg.RepoOverride)
+				if err != nil {
+					return 1, err
+				}
+				ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+				defer stop()
+				return approveIgnoredFile(ctx, repo, value, name == "--share-file", func(s string) bool { return confirmTerminalPrompt(ctx, s) })
 			case "--digest", "--host-keys-digest", hostFilesDigestFlag:
 				target := &digest
 				switch name {
@@ -172,6 +186,31 @@ func (a *app) cmdApprove(args []string) (int, error) {
 	return a.approveProject(ctx, repo, caseExposure, func(prompt string) bool {
 		return confirmTerminalPrompt(ctx, prompt)
 	})
+}
+
+func approveIgnoredFile(ctx context.Context, repo, value string, share bool, confirm func(string) bool) (int, error) {
+	action := "Stop sharing"
+	done := "Removed the sharing exception for new boxes."
+	if share {
+		action = "Allow new boxes to read and change"
+		done = "Saved the sharing exception for new boxes."
+	}
+	accepted := false
+	err := box.ReviewIgnoredFileShare(ctx, repo, value, share, func() bool {
+		prompt := fmt.Sprintf("%s %q in %q?", action, value, repo)
+		if share {
+			prompt += " This includes future versions and new forks. Host tools may run edits before review."
+		}
+		accepted = confirm(prompt)
+		return accepted
+	})
+	if err != nil {
+		return 1, err
+	}
+	if accepted {
+		ui.OK("%s", done)
+	}
+	return 0, nil
 }
 
 // approveValueFlag reads one of coop approve's options that take a value.
@@ -330,6 +369,9 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 // showApprovedAccess follows "nothing to approve" with what the standing approval allows, so the
 // person sees what they approved without a second command.
 func showApprovedAccess(ctx context.Context, a *app, repo string) error {
+	for _, name := range box.SharedHiddenFiles(repo) {
+		ui.Note("Boxes can read and change %q. To remove this exception, use coop approve --unshare-file.", name)
+	}
 	access, err := box.ProjectNetworkAccess(ctx, a.cfg, repo)
 	if err != nil {
 		return err

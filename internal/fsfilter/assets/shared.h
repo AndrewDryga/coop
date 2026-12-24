@@ -110,7 +110,7 @@ static int sync_output(FILE *out, const char *temporary, const char *destination
 static int controller_birth(FILE *out, const char *root, const char *boot) {
     struct stat cg, pin;
     if (fstat(group,&cg) || lstat(pin_directory,&pin)) return -1;
-    fprintf(out,"{\"version\":1,\"root\":\"%s\",\"boot_id\":\"%s\",\"cgroup_inode\":%llu,\"cgroup_device\":%llu,\"pin_directory_inode\":%llu,\"pin_directory_device\":%llu,\"maps\":[",root,boot,(unsigned long long)cg.st_ino,(unsigned long long)cg.st_dev,(unsigned long long)pin.st_ino,(unsigned long long)pin.st_dev);
+    fprintf(out,"{\"version\":2,\"root\":\"%s\",\"boot_id\":\"%s\",\"cgroup_inode\":%llu,\"cgroup_device\":%llu,\"pin_directory_inode\":%llu,\"pin_directory_device\":%llu,\"maps\":[",root,boot,(unsigned long long)cg.st_ino,(unsigned long long)cg.st_dev,(unsigned long long)pin.st_ino,(unsigned long long)pin.st_dev);
     struct bpf_map *map; int count=0;
     bpf_object__for_each_map(map,object) {
         uint32_t id=object_id(bpf_map__fd(map),'m');if(!id)return -1;
@@ -200,7 +200,7 @@ static int install_controller(const char *root,const char *boot) {
 
 static int known_ref(char kind,const char *name) {
     if(kind=='m') {
-        const char *names[]={"scope","dispatch","owners","runes","work","objects","paths","devices","config","objects_template","paths_template","devices_template","config_template"};
+        const char *names[]={"scope","dispatch","owners","runes","work","spelling","objects","paths","devices","config","objects_template","paths_template","devices_template","config_template"};
         for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);i++)if(!strcmp(name,names[i]))return 1;
     } else if(kind=='p'||kind=='l') {
         if(kind=='p'&&(!strcmp(name,"admit_owner")||!strcmp(name,"release_owner")||!strcmp(name,"hierarchy_root")))return 1;
@@ -210,7 +210,7 @@ static int known_ref(char kind,const char *name) {
 }
 #define GUARDS ((int)(sizeof(hooks)/sizeof(hooks[0])))
 static int parse_shared(int argc,char **argv) {
-    if((argc!=5+13+3+GUARDS&&argc!=5+13+3+2*GUARDS)||!owned_name(argv[0],"coop-fs-controller-")||kernel_filesystems()){errno=EINVAL;return -1;}
+    if((argc!=5+14+3+GUARDS&&argc!=5+14+3+2*GUARDS)||!owned_name(argv[0],"coop-fs-controller-")||kernel_filesystems()){errno=EINVAL;return -1;}
     strcpy(shared.root,argv[0]);
     if(decimal(argv[1],&shared.inode)||decimal(argv[2],&shared.device)||decimal(argv[3],&shared.pin_inode)||decimal(argv[4],&shared.pin_device)||!shared.inode||!shared.device||!shared.pin_inode||!shared.pin_device)return -1;
     if(path_at(pin_directory,"/host-bpf",shared.root))return -1;
@@ -222,7 +222,7 @@ static int parse_shared(int argc,char **argv) {
     }
     int maps=0,programs=0,links=0;
     for(int i=0;i<shared.count;i++){maps+=shared.refs[i].kind=='m';programs+=shared.refs[i].kind=='p';links+=shared.refs[i].kind=='l';}
-    if(maps!=13||programs!=3+GUARDS||(links&&links!=GUARDS)){errno=EINVAL;return -1;}
+    if(maps!=14||programs!=3+GUARDS||(links&&links!=GUARDS)){errno=EINVAL;return -1;}
     return 0;
 }
 static int verified_directory(const char *path,uint64_t inode,uint64_t device) {
@@ -244,7 +244,8 @@ static int object_schema(struct kernel_ref *r) {
     else if(!strcmp(r->name,"dispatch")){type=BPF_MAP_TYPE_ARRAY;max=1;}
     else if(!strcmp(r->name,"owners")){key=8;value=24;max=1025;flags=BPF_F_NO_PREALLOC;}
     else if(!strcmp(r->name,"runes")){value=sizeof(struct rune_mapping);max=20000;}
-    else if(!strcmp(r->name,"work")){type=BPF_MAP_TYPE_TASK_STORAGE;value=6400;max=0;flags=BPF_F_NO_PREALLOC;}
+    else if(!strcmp(r->name,"work")){type=BPF_MAP_TYPE_TASK_STORAGE;value=6416;max=0;flags=BPF_F_NO_PREALLOC;}
+    else if(!strcmp(r->name,"spelling")){type=BPF_MAP_TYPE_TASK_STORAGE;value=7680;max=0;flags=BPF_F_NO_PREALLOC;}
     else if(!strstr(r->name,"_template")){type=BPF_MAP_TYPE_HASH_OF_MAPS;key=8;max=1024;}
     else if(!strcmp(r->name,"objects_template")){key=sizeof(struct object_key);value=sizeof(struct label);max=LIMIT;flags=BPF_F_NO_PREALLOC;}
     else if(!strcmp(r->name,"paths_template")){key=sizeof(struct path_key);max=LIMIT;flags=BPF_F_NO_PREALLOC;}
