@@ -170,7 +170,7 @@ func TestFilesystemPartialAttachmentRecoveryRuntime(t *testing.T) {
 					}
 				}
 			}
-			args := []string{"--host", docker.Endpoint(), "run", "--rm", "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_ADMIN", "--security-opt", "seccomp=unconfined", "--mount", networkMount("bind", "/sys/fs/bpf/"+c.record.Name, "/pins", false), "--entrypoint", "python3", os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE"), "-c", "import os;os.unlink('/pins/" + pin + "')"}
+			args := []string{"--host", docker.Endpoint(), "run", "--rm", "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "SYS_ADMIN", "--security-opt", "seccomp=unconfined", "--mount", networkMount("bind", "/sys/fs/bpf/"+c.record.Name, "/pins", false), "-e", fixtureSystemPython, "--entrypoint", "python3", os.Getenv("COOP_FILESYSTEM_CLIENT_IMAGE"), "-c", "import os;os.unlink('/pins/" + pin + "')"}
 			if out, err := exec.CommandContext(t.Context(), docker.Binary(), args...).CombinedOutput(); err != nil {
 				t.Fatalf("remove fixture pin: %v %s", err, out)
 			}

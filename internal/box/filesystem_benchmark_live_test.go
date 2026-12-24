@@ -119,7 +119,7 @@ func TestFilesystemPerformanceRuntime(t *testing.T) {
 					rows[i].Error = err.Error()
 				}
 				rows[i].RevalidateMS = time.Since(begin).Milliseconds()
-				args := []string{"--host", a.docker.Endpoint(), "run", "--rm", "--network", "none", "--read-only", "--user", "0", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--pid=container:" + a.record.Helper.ID, "--cgroupns", "host", "--mount", "type=bind,src=/sys/fs/cgroup,dst=/cg,readonly", "--entrypoint", "python3", image, "-c", filesystemBenchmarkMemory}
+				args := []string{"--host", a.docker.Endpoint(), "run", "--rm", "--network", "none", "--read-only", "--user", "0", "--cap-drop", "ALL", "--cap-add", "SYS_PTRACE", "--pid=container:" + a.record.Helper.ID, "--cgroupns", "host", "--mount", "type=bind,src=/sys/fs/cgroup,dst=/cg,readonly", "-e", fixtureSystemPython, "--entrypoint", "python3", image, "-c", filesystemBenchmarkMemory}
 				data, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
 				rows[i].KernelMemory = string(data)
 				if err != nil {

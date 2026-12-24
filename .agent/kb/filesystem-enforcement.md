@@ -1245,6 +1245,10 @@ Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
 
+- 2026-12-24 — Raw Docker fixture commands running as root select system Python.
+  A project image can put asdf first without a Python selection for root. The socket
+  server then exits before writing its ready file. The workload still uses its own Python.
+
 - 2026-12-24 — Added an explicit mount-only sharing check and expanded Apple qualification.
 
 - 2026-12-24 — Follow worktree settings includes through shared and missing files, with

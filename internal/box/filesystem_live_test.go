@@ -755,6 +755,10 @@ print('hidden links at launch passed')`)
 	}
 }
 
+// Raw Docker fixtures run as root outside the normal box entrypoint. The
+// project image may put asdf shims first without a selected Python for root.
+const fixtureSystemPython = "ASDF_PYTHON_VERSION=system"
+
 // connect(2) and sendto(2) find a Unix socket by its path without opening it. A socket under a
 // hidden folder, served by a container outside the box, must refuse both, while a socket in an
 // ordinary folder still answers.
@@ -803,7 +807,7 @@ open('served', 'w').close()
 		before = strings.NewReplacer("control.sock", "control.pem", "dgram.sock", "dgram.pem", "; os.chmod(path, 0o777)", "").Replace(serve)
 	} else {
 		server := "coop-fs-socket-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-		out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", server, "--network", "none", "-u", "0", "-v", repo+":/workspace", "-w", "/workspace", "--entrypoint", "python3", image, "-c", serve+"threading.Event().wait()").CombinedOutput()
+		out, err := exec.CommandContext(ctx, "docker", "run", "-d", "--rm", "--name", server, "--network", "none", "-u", "0", "-v", repo+":/workspace", "-w", "/workspace", "-e", fixtureSystemPython, "--entrypoint", "python3", image, "-c", serve+"threading.Event().wait()").CombinedOutput()
 		if err != nil {
 			t.Fatalf("socket server: %v\n%s", err, out)
 		}
