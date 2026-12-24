@@ -3,6 +3,8 @@ pub mod all_projects;
 pub mod activity;
 pub mod boxes;
 pub mod checkout;
+pub mod diagram;
+pub mod document;
 mod draft;
 pub mod lightbox;
 pub mod loadout;

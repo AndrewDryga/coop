@@ -2615,7 +2615,7 @@ fn recorded_conflict(f: &Fork, head: &str) -> bool {
 /// it has no output to name.
 /// The files a fork's commits conflict in, in the output box of the conflict step: coop's paths as
 /// plain text, one a line.
-fn conflict_files_list(into: &str, files: &[String]) -> gpui::Stateful<Div> {
+fn conflict_files_list(shell: &Shell, into: &str, files: &[String]) -> gpui::Stateful<Div> {
     let title = if files.len() == 1 { format!("1 file conflicts with {into}") } else { format!("{} files conflict with {into}", files.len()) };
     crate::controls::probe(div().id("conflict-files"), || "conflict files")
         .flex_1()
@@ -2627,6 +2627,7 @@ fn conflict_files_list(into: &str, files: &[String]) -> gpui::Stateful<Div> {
         .gap(px(theme::SPACE_4))
         .child(div().type_sm().text_color(theme::muted()).child(title))
         .children(files.iter().map(|path| div().font_family(MONO).type_sm().text_color(theme::text()).clipped_path(path.clone())))
+        .scrolled(&shell.scroll("conflict-files"))
 }
 
 fn output_not_kept(ran: bool, last: Option<&LastChecks>) -> bool {
@@ -3157,7 +3158,7 @@ fn checks_tab(
         div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child("This run’s output was not kept. Run checks to see it again.")
     } else if !ran && !conflict_files.is_empty() {
         // The recorded run stopped at a conflict: its files are what there is to show.
-        well().mt(px(theme::SPACE_12)).child(conflict_files_list(into, &conflict_files))
+        well().mt(px(theme::SPACE_12)).child(conflict_files_list(shell, into, &conflict_files))
     } else if !ran {
         div()
     } else {
@@ -3206,7 +3207,7 @@ fn checks_tab(
                     }),
             )
             .child(if shown.is_empty() && check.is_none() && conflicted && !conflict_files.is_empty() {
-                conflict_files_list(into, &conflict_files).into_any_element()
+                conflict_files_list(shell, into, &conflict_files).into_any_element()
             } else if shown.is_empty() && check.is_none() && conflicted {
                 // A coop from before it listed the files.
                 blank(&format!("The fork’s commits do not apply on {into}"), "co:op does not report which files conflict.").into_any_element()
@@ -4796,7 +4797,8 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
                 .max_h(px(110.))
                 .id("fork-commit-body")
                 .overflow_y_scroll()
-                .child(body.clone()),
+                .child(body.clone())
+                .scrolled(&shell.scroll("fork-commit-body")),
         )
     });
     if diff.rows.is_empty() {

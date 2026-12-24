@@ -4,7 +4,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use gpui::{Context, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Focusable, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use serde_json::{Value, json};
 
 use super::network::review_frame;
@@ -35,6 +35,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The colour of its uses on a chart.
+    pub fn color(self) -> gpui::Hsla {
+        match self {
+            Kind::Mcp => theme::ansi_blue(),
+            Kind::Ssh => theme::ansi_magenta(),
+            _ => theme::success(),
+        }
+    }
+
     const ALL: [Kind; 4] = [Kind::Mcp, Kind::Skills, Kind::Secrets, Kind::Ssh];
 
     fn title(self) -> &'static str {
@@ -103,6 +112,16 @@ impl State {
     }
 }
 
+/// A server co:op does not ask for its tools.
+enum ToolsWait {
+    /// There is nothing to ask: a program in the box, or no address yet.
+    Never,
+    For(&'static str),
+}
+
+/// How long the token field rests before its value is tried.
+const TOKEN_RESTS: f64 = 0.8;
+
 #[derive(Clone, PartialEq)]
 enum Tested {
     No,
@@ -133,6 +152,8 @@ pub struct McpForm {
     tested_for: String,
     /// Which test runs: a token typed since makes its answer old.
     test: u64,
+    /// When the token was last typed in.
+    typed_at: f64,
     opened: u64,
     /// The conversation whose agent asked for it, and the project it asked for.
     asked: Option<(OfferKey, String)>,
@@ -470,7 +491,7 @@ pub fn header_tools(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         }))
     };
     let ranges = [range("loadout-day", "24 hours", !week, false), range("loadout-week", "7 days", week, true)];
-    div().flex().items_center().gap(px(theme::SPACE_12)).child(segmented(ranges)).child(div().w(px(220.)).child(search_field("loadout-search-clear", &shell.secret_search, cx)))
+    div().flex().items_center().gap(px(theme::SPACE_12)).child(segmented(ranges))
 }
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -615,10 +636,8 @@ pub(super) fn project_tags(names: &[String], wide: bool) -> Div {
 
 fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
-    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
-    let has = |parts: &[&str]| query.is_empty() || parts.iter().any(|t| t.to_lowercase().contains(&query));
-    let waiting: Vec<Wait> = waits(w, only).into_iter().filter(|n| has(&[&n.name, &n.place, &n.project])).collect();
-    let refused: Vec<Refused> = refusals(w, only, shell.loadout.week).into_iter().filter(|r| has(&[&r.name, &r.says])).collect();
+    let waiting = waits(w, only);
+    let refused = refusals(w, only, shell.loadout.week);
     let head = |title: &'static str, count: usize, color: gpui::Hsla| {
         div()
             .h(px(theme::PANEL_HEAD))
@@ -675,7 +694,6 @@ fn overview(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> 
         })
         .collect();
     let quiet = match () {
-        _ if !query.is_empty() => empty("Nothing matches", "Clear the filter to see everything."),
         _ if !w.loadout.loaded && !w.demo => empty("Reading your servers", ""),
         _ => empty("Nothing waits for you", "Open a tile to see or add what agents can use."),
     };
@@ -714,6 +732,34 @@ pub(super) fn table_frame(kind: Kind, count: usize, add: impl IntoElement, colum
         .when(blank, |d| d.child(div().pb(px(theme::SPACE_28)).child(none)))
 }
 
+/// The title of a table with nothing in it, for all projects or the selected one.
+pub(super) fn none_yet(shell: &Shell, what: &str) -> String {
+    match &shell.scope.project {
+        Some(project) => format!("{project} has no {what} yet"),
+        None => format!("No {what} yet"),
+    }
+}
+
+pub(super) fn blank_button(id: &'static str, text: &'static str, main: bool) -> Stateful<Div> {
+    ButtonSize::REGULAR.button(id, text, main)
+}
+
+/// A page with nothing in it yet: what the thing is for, and the way to add the first one.
+pub(super) fn blank_page(title: String, says: &'static str, actions: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+    div()
+        .flex_none()
+        .w_full()
+        .pt(px(96.))
+        .pb(px(theme::SPACE_32))
+        .flex()
+        .flex_col()
+        .items_center()
+        .text_align(gpui::TextAlign::Center)
+        .child(div().type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(div().mt(px(theme::SPACE_12)).max_w(px(460.)).type_md().text_color(theme::muted()).child(says))
+        .child(div().mt(px(theme::SPACE_24)).flex().gap(px(theme::SPACE_8)).children(actions))
+}
+
 pub(super) fn column(text: &'static str, width: Option<f32>) -> Div {
     let label = section_label(text, None);
     match width {
@@ -750,18 +796,16 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let l = &w.loadout;
     let project = scoped(shell, w);
     let one = shell.scope.project.is_some();
-    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
     let week = shell.loadout.week;
     let users = |s: &McpServer| -> Vec<String> {
         if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() }
     };
-    let has = |parts: &[&str], names: &[String]| query.is_empty() || parts.iter().copied().chain(names.iter().map(String::as_str)).any(|t| t.to_lowercase().contains(&query));
-    let mut servers: Vec<&McpServer> = l.servers.iter().filter(|s| has(&[&s.name, &s.url, &s.program], &users(s))).collect();
+    let mut servers: Vec<&McpServer> = l.servers.iter().collect();
     servers.sort_by_key(|s| (s.token != Token::Missing, project.is_some_and(|p| !on_for(s, p)), s.name.clone()));
     let mut rows: Vec<gpui::AnyElement> = Vec::new();
     // The servers a project's own file asks for: only that file changes them.
     let own = l.projects.iter().filter(|p| if one { project.is_some_and(|q| q.folder == p.folder) } else { true }).flat_map(|p| p.mcp.iter().map(move |s| (p, s)));
-    let mut own: Vec<_> = own.filter(|(p, (name, program))| has(&[name, program], &[project_label(w, &p.folder)])).collect();
+    let mut own: Vec<_> = own.collect();
     own.sort_by_key(|(p, _)| !p.mcp_waits);
     let total = servers.len() + own.len();
     let own_row = |i: usize, p: &ProjectLoadout, name: &str, program: &str| {
@@ -774,7 +818,7 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         table_row(("mcp-own", i))
             .child(name_cell(name.to_string(), p.mcp_waits.then_some("Waits for approval"), Some("Set in the project’s .agent/project.yaml".into())))
             .when(!beside, |d| d.child(cell(ADDRESS).child(program.to_string())))
-            .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(if one { div().child("Only here") } else { project_tags(&[label], !beside) }))
+            .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(if one { div() } else { project_tags(&[label], !beside) }))
             .when(!beside, |d| d.child(use_cell(words, refused)))
             .child(div().flex_none().w(px(LAST)).flex().justify_end().when(p.mcp_waits, |d| {
                 d.child(ButtonSize::SMALL.button(("mcp-own-review", i), "Review", true).tipped(format!("Opens {open}’s access request")).on_click(cx.listener(move |this, _, _, cx| this.open_approval_here(&open, cx))))
@@ -799,8 +843,9 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
             _ => names.clone(),
         };
         let used_by = match (one, others.is_empty()) {
-            (true, true) if on => div().child("Only here"),
-            (true, true) | (false, true) => div().child("No project"),
+            // Only this project has it, which its switch says already.
+            (true, true) => div(),
+            (false, true) => div().child("No project"),
             (true, false) => div().truncate().child(others.join(", ")),
             (false, false) => project_tags(&others, !beside),
         };
@@ -849,11 +894,15 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     if one || !beside {
         columns.push(column(if one { "On" } else { "" }, Some(LAST)).justify_end());
     }
-    let none = match () {
-        _ if !query.is_empty() => empty("No server matches", "Clear the filter to see all of them."),
-        _ if !l.loaded => empty("Reading your servers", ""),
-        _ => empty("No MCP servers yet", "Add one and choose the projects whose agents get its tools."),
-    };
+    if rows.is_empty() && l.loaded {
+        let add = blank_button("mcp-add-first", "Add an MCP server", true).on_click(cx.listener(|this, _, _, cx| this.open_mcp(None, cx)));
+        return blank_page(
+            none_yet(shell, "MCP servers"),
+            "An MCP server gives agents more tools, such as reading your issues or your error tracker. You choose the projects that get it, and co:op keeps its token out of the sandbox wherever it can.",
+            [add],
+        );
+    }
+    let none = empty("Reading your servers", "");
     let add = add_button("mcp-add", "Adds a server and chooses the projects that get it").on_click(cx.listener(|this, _, _, cx| this.open_mcp(None, cx)));
     table_frame(Kind::Mcp, total, add, columns, rows, none)
 }
@@ -861,11 +910,9 @@ fn mcp_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
 fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) -> Div {
     let l = &w.loadout;
     let project = scoped(shell, w);
-    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
     let week = shell.loadout.week;
     let mut found = ssh_rows(l, project);
     let labels = |r: &SshRow| r.projects.iter().map(|p| project_label(w, &p.folder)).collect::<Vec<_>>();
-    found.retain(|r| query.is_empty() || signs_in(r.host).to_lowercase().contains(&query) || labels(r).iter().any(|n| n.to_lowercase().contains(&query)));
     found.sort_by_key(|r| r.waits.is_none());
     let total = found.len();
     let rows = found.iter().enumerate().map(|(i, r)| {
@@ -889,7 +936,7 @@ fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
             .child(name_cell(r.host.shown(), r.waits.map(|_| "Waits for approval"), None))
             .when(!beside, |d| d.child(cell(ADDRESS).child(if r.host.user.is_empty() { "Any user".to_string() } else { r.host.user.clone() })))
             .child(cell(if beside { PROJECTS_BESIDE } else { PROJECTS }).child(match (project.is_some(), others.is_empty()) {
-                (true, true) => div().child("Only here"),
+                (true, true) => div(),
                 (true, false) => div().truncate().child(others.join(", ")),
                 _ => project_tags(&names, !beside),
             }))
@@ -907,11 +954,15 @@ fn ssh_table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         columns.push(column("Use", Some(USED)));
     }
     columns.push(column("", Some(LAST)));
-    let none = match () {
-        _ if !query.is_empty() => empty("No server matches", "Clear the filter to see all of them."),
-        _ if !l.loaded => empty("Reading your servers", ""),
-        _ => empty("No SSH servers yet", "Add one and agents can sign in to it with your key. The key never enters the box."),
-    };
+    if rows.is_empty() && l.loaded {
+        let add = blank_button("ssh-add-first", "Add an SSH server", true).on_click(cx.listener(|this, _, _, cx| this.open_ssh(None, cx)));
+        return blank_page(
+            none_yet(shell, "SSH servers"),
+            "Agents sign in to the servers you add with your key, and the key never enters the sandbox. Each project asks for your approval before its agents can sign in.",
+            [add],
+        );
+    }
+    let none = empty("Reading your servers", "");
     let add = add_button("ssh-add", "Adds a server to the projects you choose. You approve each one after.").on_click(cx.listener(|this, _, _, cx| this.open_ssh(None, cx)));
     table_frame(Kind::Ssh, total, add, columns, rows, none)
 }
@@ -922,8 +973,14 @@ pub(super) fn part(title: &'static str, body: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(theme::SPACE_6)).child(label(title)).child(body)
 }
 
+/// A line that explains a field: smaller and quieter than the field's title.
 pub(super) fn hint(text: impl Into<SharedString>) -> Div {
-    div().type_sm().text_color(theme::muted()).child(text.into())
+    div().type_xs().text_color(theme::faint()).child(text.into())
+}
+
+/// A part whose title has a control at the right end of its line.
+pub(super) fn beside_title(title: impl Into<SharedString>, control: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(theme::SPACE_6)).child(div().min_h(px(theme::HEIGHT_SMALL)).flex().items_center().gap(px(theme::SPACE_8)).child(label(title)).child(div().flex_1()).child(control))
 }
 
 pub(super) fn field(input: &Entity<TextInput>, bad: bool) -> Div {
@@ -977,7 +1034,7 @@ pub(super) fn foot(delete: Option<(bool, String)>, save: (String, &'static str),
 }
 
 /// The chosen projects as chips, and the menu that adds one. `chosen` and `offers` are (key, label).
-fn project_chips(shell: &Shell, chosen: Vec<(String, String)>, offers: Vec<(String, String)>, open: bool, cx: &mut Context<Shell>) -> Div {
+pub(super) fn project_chips(shell: &Shell, chosen: Vec<(String, String)>, offers: Vec<(String, String)>, open: bool, cx: &mut Context<Shell>) -> Div {
     let picking = shell.run_menu == Some(PROJECT_MENU);
     let found = super::tasks::matching(offers.iter().map(|(_, label)| label.as_str()), &shell.menu_filter.read(cx).text());
     let chips: Vec<Div> = chosen
@@ -1027,7 +1084,7 @@ pub(super) fn sharing_part(shell: &Shell, w: &World, (all, projects): (bool, &[S
             }))
         })
     };
-    let shares = segmented([share("loadout-chosen", "Chosen projects", false), share("loadout-all", "All projects", true)]);
+    let shares = segmented_small([share("loadout-chosen", "Chosen", false), share("loadout-all", "All projects", true)]);
     let chosen: Vec<(String, String)> = projects.iter().map(|p| (p.clone(), named_label(w, p))).collect();
     let mut offers: Vec<(String, String)> = Vec::new();
     for p in w.loadout.projects.iter().filter(|p| !p.name.is_empty() && p.name != but && !projects.contains(&p.name)) {
@@ -1036,7 +1093,7 @@ pub(super) fn sharing_part(shell: &Shell, w: &World, (all, projects): (bool, &[S
         }
     }
     let chips = (!all).then(|| project_chips(shell, chosen, offers, open, cx));
-    part("Projects", div().flex().child(shares)).children(chips.map(|c| div().mt(px(theme::SPACE_4)).child(c)))
+    beside_title("Projects", shares).children(chips)
 }
 
 fn host_of(url: &str) -> String {
@@ -1083,6 +1140,7 @@ impl McpForm {
             tested: Tested::No,
             tested_for: String::new(),
             test: 0,
+            typed_at: 0.,
             opened: opening(),
             asked: None,
             inline: false,
@@ -1099,9 +1157,26 @@ impl McpForm {
         self.token.is_empty()
     }
 
+    /// What co:op knows of the tools at the address as typed.
+    fn seen(&self, cx: &gpui::App) -> &Tested {
+        if self.tested_for == self.address.read(cx).text() { &self.tested } else { &Tested::No }
+    }
+
+    /// Why co:op does not ask the server for its tools yet, if it does not.
+    fn tools_wait(&self, cx: &gpui::App) -> Option<ToolsWait> {
+        let address = self.address.read(cx).text();
+        let was = self.was.as_ref();
+        match () {
+            _ if self.program || host_of(&address).is_empty() || address_fault(&address).is_some() => Some(ToolsWait::Never),
+            _ if was.is_some_and(|was| was.token == Token::Own && !was.testable) => Some(ToolsWait::For("co:op cannot sign in to this server the way its headers ask.")),
+            _ if self.token.is_empty() && (self.moved(cx) || was.is_some_and(|was| was.token == Token::Missing)) => Some(ToolsWait::For("Add the token to see them.")),
+            _ => None,
+        }
+    }
+
     /// The token field, for a key in it. A test's answer was for the token before it.
     pub fn token_typed(&mut self) -> (&mut SecretValue, &mut Option<String>) {
-        (self.tested, self.test) = (Tested::No, self.test + 1);
+        (self.tested, self.test, self.typed_at) = (Tested::No, self.test + 1, now());
         (&mut self.token, &mut self.error)
     }
 
@@ -1285,6 +1360,20 @@ pub fn mcp_card(shell: &Shell, key: OfferKey, dir: &str, about: &str, (taken, wh
     Some(frame.child(body.children(token).children(shared).children(other).children(error)).child(foot))
 }
 
+/// The frame of a server's tools, one row each.
+fn tool_rows(rows: impl Iterator<Item = [Div; 2]>) -> Div {
+    div()
+        .p(px(theme::SPACE_12))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_8))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::rule())
+        .children(rows.map(|row| div().flex().gap(px(theme::SPACE_12)).children(row)))
+}
+
 pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let form = shell.loadout.mcp.as_ref().filter(|f| !f.inline)?;
     let l = &w.loadout;
@@ -1319,35 +1408,33 @@ pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
             Some(part("Token", div().child(value_field(of, cx))).child(hint("Sent to this server only. co:op adds it outside the box wherever it can.")))
         }
     };
-    let testing = form.tested == Tested::Running;
-    let test = match () {
-        _ if form.program => ButtonSize::SMALL.idle("mcp-test", "Test", "It runs in the box, so co:op cannot test it from here"),
-        _ if own && !form.was.as_ref().is_some_and(|was| was.testable) => ButtonSize::SMALL.idle("mcp-test", "Test", "co:op cannot sign in to this server the way its headers ask"),
-        _ if testing => ButtonSize::SMALL.busy("mcp-test", "Testing…"),
-        _ if host_of(&form.address.read(cx).text()).is_empty() || address_says.is_some() => ButtonSize::SMALL.idle("mcp-test", "Test", "Add the server’s address first"),
-        _ => ButtonSize::SMALL.button("mcp-test", "Test", false).tipped("Connects from this Mac and lists the server’s tools. Nothing is saved.").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx))),
-    };
-    let seen = if form.tested_for == form.address.read(cx).text() { &form.tested } else { &Tested::No };
-    let tools = match seen {
-        Tested::Tools(tools, _) if !tools.is_empty() => Some(
-            div().p(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).rounded(px(theme::RADIUS_8)).bg(theme::inset()).border_1().border_color(theme::rule()).children(tools.iter().take(40).map(|(name, says)| {
-                div()
-                    .flex()
-                    .gap(px(theme::SPACE_12))
-                    .child(div().flex_none().w(px(170.)).truncate().child(mono(name.clone()).type_sm().text_color(theme::text())))
-                    .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).truncate().child(says.lines().next().unwrap_or("").to_string()))
-            }))
-            .when(tools.len() > 40, |d| d.child(hint(format!("{} more", tools.len() - 40)))),
-        ),
-        _ => None,
-    };
-    let answered = match seen {
-        Tested::Tools(tools, seconds) => Some(good(format!("{} in {seconds:.1} s", plural(tools.len() as u64, "tool")))),
-        _ => None,
-    };
-    let failed = match seen {
-        Tested::Failed(why) => Some(notice(Tone::Warn, "The server did not answer as an MCP server", why.clone())),
-        _ => None,
+    let tools = match form.tools_wait(cx) {
+        Some(ToolsWait::Never) => None,
+        Some(ToolsWait::For(why)) => Some(part("Tools it offers", hint(why))),
+        None => Some(match form.seen(cx) {
+            Tested::Tools(tools, _) => div()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_6))
+                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(label("Tools it offers")).child(count_num(tools.len().to_string())))
+                .children((!tools.is_empty()).then(|| {
+                    tool_rows(tools.iter().take(40).map(|(name, says)| {
+                        [
+                            div().flex_none().w(px(170.)).truncate().child(mono(name.clone()).type_sm().text_color(theme::text())),
+                            div().flex_1().min_w_0().type_sm().text_color(theme::muted()).truncate().child(says.lines().next().unwrap_or("").to_string()),
+                        ]
+                    }))
+                    .when(tools.len() > 40, |d| d.child(hint(format!("{} more", tools.len() - 40))))
+                })),
+            Tested::Failed(why) => {
+                let again = ButtonSize::SMALL.button("mcp-tools-again", "Try again", false).tipped("Connects from this Mac and asks once more").on_click(cx.listener(|this, _, _, cx| this.test_loadout(cx)));
+                beside_title("Tools it offers", again).child(notice(Tone::Warn, "The server did not answer as an MCP server", why.clone()))
+            }
+            _ => part(
+                "Tools it offers",
+                tool_rows((0..5).map(|i| [div().flex_none().w(px(170.)).child(scramble(9 + (i * 5) % 8, 90 + i).type_sm()), div().flex_1().min_w_0().overflow_hidden().child(scramble(24 + (i * 7) % 11, 190 + i).type_sm())])),
+            ),
+        }),
     };
     let body = body_frame(shell, "mcp-body")
         .when(form.was.is_none(), |d| d.child(part("Name", field(&form.name, name_says.is_some())).children(name_says.map(fault_line))))
@@ -1358,15 +1445,7 @@ pub fn mcp_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         })
         .children(token)
         .child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(theme::SPACE_8))
-                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(label("Tools it offers")).child(div().flex_1()).children(answered).child(test))
-                .children(tools)
-                .children(failed),
-        )
+        .children(tools)
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let delete = form.was.as_ref().map(|_| (form.armed, "Takes this server and its token off this Mac. Agents stop getting it at their next start.".to_string()));
     let state = match form.was.as_ref() {
@@ -1724,6 +1803,8 @@ impl Shell {
             &mut form.projects
         } else if let Some((_, projects)) = self.loadout.sharing() {
             projects
+        } else if let Some(add) = self.secret_add.as_mut() {
+            &mut add.projects
         } else {
             return;
         };
@@ -2107,8 +2188,37 @@ impl Shell {
         cx.notify();
     }
 
+    /// Asks the open server for its tools once its address and its token are written. A token goes
+    /// only to an address whose field the person has left, never to one still being typed.
+    pub fn mcp_tools_follow(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(form) = self.loadout.mcp.as_ref().filter(|f| !f.inline && !f.busy) else { return };
+        if *form.seen(cx) != Tested::No || form.tools_wait(cx).is_some() {
+            return;
+        }
+        let as_saved = form.token.is_empty() && form.was.as_ref().is_some_and(|was| was.url == form.address.read(cx).text());
+        if !as_saved && form.address.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let left = TOKEN_RESTS - (now() - form.typed_at);
+        if left > 0. {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs_f64(left)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+            return;
+        }
+        self.test_loadout(cx);
+    }
+
     fn test_loadout(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
+            if let Some(form) = self.loadout.mcp.as_mut() {
+                let tool = |name: &str, says: &str| (name.to_string(), says.to_string());
+                form.tested_for = form.address.read(cx).text();
+                form.tested = Tested::Tools(vec![tool("search_issues", "Find errors by text or tag"), tool("get_issue", "Read one error and its trace"), tool("list_projects", "List Sentry projects")], 0.4);
+                return cx.notify();
+            }
             return self.say("The demo connects to nothing", cx);
         }
         let Some(opened) = self.loadout_opened() else { return };
@@ -2175,12 +2285,12 @@ impl Shell {
                 self.open_import(cx);
                 self.demo_import(cx);
             }
-            "mcp-form" => {
+            "mcp-form" => self.open_mcp(Some("sentry"), cx),
+            // The state before a server has answered.
+            "mcp-asking" => {
                 self.open_mcp(Some("sentry"), cx);
                 if let Some(form) = self.loadout.mcp.as_mut() {
-                    let tool = |name: &str, says: &str| (name.to_string(), says.to_string());
-                    form.tested_for = "https://mcp.sentry.dev/mcp".into();
-                    form.tested = Tested::Tools(vec![tool("search_issues", "Find errors by text or tag"), tool("get_issue", "Read one error and its trace"), tool("list_projects", "List Sentry projects")], 0.4);
+                    (form.tested_for, form.tested) = (form.address.read(cx).text(), Tested::Running);
                 }
             }
             "mcp-new" => self.open_mcp(None, cx),

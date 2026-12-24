@@ -989,7 +989,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["loadout", "box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["document", "loadout", "box-settings", "edit-checks", "fork-checks", "secrets", "secrets-none", "secret-form", "secret-add", "rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1391,7 +1391,7 @@ fn main() {
                         url.update(cx, |i, cx| i.set_text("https://api.github.com/repos/acme/app/**", cx));
                         let more = cx.new(|cx| crate::input::TextInput::new("https://api.github.com/repos/acme/app/**", cx));
                         let mut add = views::secrets::SecretAdd::default();
-                        (add.project, add.rows, add.focus) = (project.to_string(), vec![("GET", url), ("POST", more)], Some(cx.focus_handle()));
+                        (add.projects, add.rows, add.focus) = (vec![project.to_string()], vec![("GET", url), ("POST", more)], Some(cx.focus_handle()));
                         shell.secret_add = Some(add);
                         shell.secret_name.update(cx, |i, cx| i.set_text("GH_TOKEN", cx));
                     }
@@ -1476,6 +1476,7 @@ fn main() {
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The Settings sheet; "settings:configuration" or "settings:reader" with that runtime
                     // problem, "settings:changed" with another runtime chosen than the one running.
+                    ("document", path) if mode == Mode::Demo => shell.read_document(path, cx),
                     ("settings", how) => shell.stage_settings(how, window, cx),
                     // The sample project as the welcome page opens it, with its way back.
                     ("visit", _) => {

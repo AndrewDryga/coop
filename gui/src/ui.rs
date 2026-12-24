@@ -1122,7 +1122,6 @@ pub struct Shell {
     /// What narrows the Review page's list of forks, branches, worktrees and commits.
     pub review_search: gpui::Entity<crate::input::TextInput>,
     /// The Loadout page's filter: a name, a site or a project.
-    pub secret_search: gpui::Entity<crate::input::TextInput>,
     /// What narrows the list of a diff's files that the viewed count opens.
     pub file_filter: gpui::Entity<crate::input::TextInput>,
     pub task_labels: HashSet<String>,
@@ -1438,6 +1437,8 @@ pub struct Shell {
     pub talk_link: Option<(gpui::EntityId, usize, String)>,
     /// The Quick Look window this app opened last, closed when the next one opens.
     quick_look: Option<std::process::Child>,
+    /// The Markdown file the reader shows, or showed last.
+    pub document: Option<views::document::Reading>,
     pub diff: Option<Arc<Diff>>,
     /// The open commit's message body, read with its diff, and whether a long one is unfolded.
     pub commit_body: String,
@@ -2132,12 +2133,10 @@ impl Shell {
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
         let review_search = cx.new(|cx| crate::input::TextInput::new("Search forks and commits", cx).bare());
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
-        let secret_search = cx.new(|cx| crate::input::TextInput::new("Find", cx).bare());
-        cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
         let settings_search = cx.new(|cx| crate::input::TextInput::new("Find a setting", cx).bare());
         cx.observe(&settings_search, |_, _, cx| cx.notify()).detach();
         // Down or Return in a search field goes to the list it filters.
-        for search in [&task_search, &review_search, &secret_search] {
+        for search in [&task_search, &review_search] {
             cx.subscribe(search, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
                 if *nudge == crate::input::Nudge::Down {
                     this.focus_after = Some((Enter::List, 1));
@@ -2445,7 +2444,6 @@ impl Shell {
             timeline_anchor: Cell::new(None),
             task_search,
             review_search,
-            secret_search,
             file_filter,
             menu_filter,
             task_labels: HashSet::new(),
@@ -2651,6 +2649,7 @@ impl Shell {
             link_hover: None,
             talk_link: None,
             quick_look: None,
+            document: None,
             diff: None,
             commit_body: String::new(),
             body_open: false,
@@ -9180,7 +9179,7 @@ impl Shell {
         for (ix, ask) in asks.into_iter().enumerate() {
             col = col.child(self.ask_row(("agent-side-ask", ix), ask, cx).mx(px(theme::SPACE_8)));
         }
-        div().flex_none().h_full().child(col)
+        div().flex_none().h_full().child(col.scrolled(&self.scroll("agent-side")))
     }
 
     pub fn output<'a>(
@@ -12123,7 +12122,6 @@ impl Shell {
         let search = match self.page {
             Page::Tasks => &self.task_search,
             Page::Review => &self.review_search,
-            Page::Loadout => &self.secret_search,
             _ => return false,
         };
         if search.read(cx).text().is_empty() {
@@ -13542,6 +13540,7 @@ impl Render for Shell {
             window.focus(&field, cx);
         }
         self.secret_rows_follow(window, cx);
+        self.mcp_tools_follow(window, cx);
         self.project_rows_follow(cx);
         self.note_secret_uses();
         self.note_loadout_uses();

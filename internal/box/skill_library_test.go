@@ -273,3 +273,145 @@ func TestShareProjectSkill(t *testing.T) {
 		t.Fatalf("shared %+v", library)
 	}
 }
+
+func TestEditProjectSkill(t *testing.T) {
+	cfg, repo := mcpEditConfig(t), secretStoreRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	folder := filepath.Join(repo, ".agent", "skills", "style")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(folder, "SKILL.md")
+	before := "---\ndescription: House style\nlicense: MIT\n---\nText\n"
+	if err := os.WriteFile(main, []byte(before), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	shown := func() string {
+		files, err := ReadProjectSkill(cfg, repo, "style")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return files.Digest()
+	}
+	text := func() string {
+		data, err := os.ReadFile(main)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	if err := EditProjectSkill(cfg, repo, "style", "other", "House style", "New"); !errors.Is(err, ErrSkillsChanged) || text() != before {
+		t.Fatalf("changed a skill nobody read: %v", err)
+	}
+	if err := EditProjectSkill(cfg, repo, "style", shown(), "", "New"); err == nil || text() != before {
+		t.Fatalf("saved a skill that does not say when to use it: %v", err)
+	}
+	if err := EditProjectSkill(cfg, repo, "style", shown(), "Writing code", "New\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(); !strings.Contains(got, "description: Writing code") || !strings.Contains(got, "license: MIT") || !strings.HasSuffix(got, "---\nNew\n") && !strings.HasSuffix(got, "---\n\nNew\n") {
+		t.Fatalf("saved %q", got)
+	}
+	if info, err := os.Stat(main); err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("the file's mode changed: %v, %v", info.Mode(), err)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the save left a folder behind: %v", err)
+	}
+	// A link in place of the file is never written through.
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outside, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	digest := shown()
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, main); err != nil {
+		t.Fatal(err)
+	}
+	if err := EditProjectSkill(cfg, repo, "style", digest, "Writing code", "Other"); err == nil {
+		t.Fatal("wrote through a link")
+	}
+	if data, _ := os.ReadFile(outside); string(data) != before {
+		t.Fatalf("a file outside the project changed: %q", data)
+	}
+}
+
+// A box can change the skill while the person's edit is being saved: the save then writes nothing, or
+// puts the old text back.
+func TestEditProjectSkillWhileItChanges(t *testing.T) {
+	const before = "---\ndescription: House style\n---\nText\n"
+	start := func(t *testing.T, at string, change func(folder string) error) (string, error) {
+		cfg, repo := mcpEditConfig(t), secretStoreRepo(t)
+		t.Setenv("XDG_STATE_HOME", t.TempDir())
+		folder := filepath.Join(repo, ".agent", "skills", "style")
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte(before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		files, err := ReadProjectSkill(cfg, repo, "style")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := false
+		hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+			if step != at || done {
+				return nil
+			}
+			done = true
+			return change(folder)
+		}
+		t.Cleanup(func() { hostFilePublishStep = nil })
+		err = EditProjectSkill(cfg, repo, "style", files.Digest(), "House style", "New")
+		if !done {
+			t.Fatalf("the save never reached %q: %v", at, err)
+		}
+		return folder, err
+	}
+	read := func(t *testing.T, path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	t.Run("the text changes", func(t *testing.T) {
+		folder, err := start(t, "staged", func(folder string) error {
+			return os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("theirs"), 0o644)
+		})
+		if !errors.Is(err, ErrSkillsChanged) || read(t, filepath.Join(folder, "SKILL.md")) != "theirs" {
+			t.Fatalf("wrote over a changed skill: %v", err)
+		}
+	})
+	t.Run("another folder takes its place", func(t *testing.T) {
+		folder, err := start(t, "staged", func(folder string) error {
+			if err := os.Rename(folder, folder+"-old"); err != nil {
+				return err
+			}
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("theirs"), 0o644)
+		})
+		if !errors.Is(err, ErrSkillsChanged) {
+			t.Fatalf("saved into a moved folder: %v", err)
+		}
+		if got := read(t, filepath.Join(folder+"-old", "SKILL.md")); got != before {
+			t.Fatalf("changed the folder that moved away: %q", got)
+		}
+		if got := read(t, filepath.Join(folder, "SKILL.md")); got != "theirs" {
+			t.Fatalf("wrote into a folder nobody read: %q", got)
+		}
+	})
+	t.Run("the new file gets a second name", func(t *testing.T) {
+		folder, err := start(t, "renamed", func(folder string) error {
+			return os.Link(filepath.Join(folder, "SKILL.md"), filepath.Join(folder, "second"))
+		})
+		if err == nil || read(t, filepath.Join(folder, "SKILL.md")) != before {
+			t.Fatalf("the old text did not go back: %v", err)
+		}
+	})
+}

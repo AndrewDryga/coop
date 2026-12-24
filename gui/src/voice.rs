@@ -255,7 +255,7 @@ impl Shell {
             11 => self.creating.then(|| (self.create_inputs[0].clone(), "create-title".to_string())),
             12 => self.creating.then(|| (self.subtask_input.clone(), "create-subtask".to_string())),
             // The open skill's line and its instructions.
-            15 | 16 => (self.sheet.is_some()).then(|| self.presets.dictates(slot == 16)).flatten(),
+            16 => (self.sheet.is_some()).then(|| self.presets.dictates()).flatten(),
             13 | 14 => self.loadout.skill.as_ref().and_then(|f| f.dictates(slot == 14)),
             _ => None,
         }

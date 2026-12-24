@@ -1503,6 +1503,99 @@ fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Co
     div().flex_none().px(px(theme::SPACE_4)).pb(px(theme::SPACE_4)).child(row)
 }
 
+/// What a press on a model does with it. None is the agent's own choice.
+pub(crate) type PickModel = std::rc::Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
+
+/// A press on a row or on a version's button in it, which picks another model than its row does.
+fn model_press(row: gpui::Stateful<Div>, pick: &PickModel, model: Option<String>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let pick = pick.clone();
+    row.on_click(cx.listener(move |this, _, _, cx| {
+        cx.stop_propagation();
+        pick(this, model.clone(), cx)
+    }))
+}
+
+/// The menu of an agent's models, with one button for each version of a family. A server's long
+/// list has a search field instead.
+pub(crate) fn model_menu(
+    target: &str,
+    models: &ModelList,
+    server: Option<&crate::model::ModelServer>,
+    now: Option<&str>,
+    search: &gpui::Entity<crate::input::TextInput>,
+    pick: PickModel,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<Div> {
+    if let Some(server) = server {
+        let query = search.read(cx).text().trim().to_lowercase();
+        let long = server.models.len() > MODEL_SEARCH_FROM;
+        let found: Vec<&(String, String)> =
+            server.models.iter().filter(|(alias, id)| !long || query.split_whitespace().all(|q| alias.to_lowercase().contains(q) || id.to_lowercase().contains(q))).collect();
+        let none = found.is_empty();
+        return menu("menu-model", 340., cx)
+            .max_h(px(420.))
+            .child(menu_head("Model"))
+            .when(long, |d| d.child(div().px(px(theme::SPACE_8)).pb(px(theme::SPACE_6)).child(crate::controls::text_field(search).type_base())))
+            .child(menu_rows("server-model-rows").children(found.into_iter().take(MODEL_ROWS_MOST).enumerate().map(|(i, (alias, id))| {
+                menu_row(("server-model", i), None, alias.clone(), None, now == Some(alias.as_str()))
+                    .tipped(id.clone())
+                    .map(|d| model_press(d, &pick, Some(alias.clone()), cx))
+            })))
+            .when(none, |d| d.child(div().px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("No model matches")));
+    }
+    menu("menu-model", theme::MENU_PICKER, cx)
+        .child(menu_head("Model"))
+        .children(models.rows().into_iter().enumerate().map(|(i, row)| {
+            let m = match row {
+                ModelRow::Plain(m) => m,
+                // A family: its name, then one button per version. The row itself picks the first listed.
+                ModelRow::Family(family, ids) => {
+                    let on = now.map(str::to_owned).or_else(|| models.configured.clone()).or_else(|| models.first_explicit());
+                    let first = ids.first().map(|id| id.to_string());
+                    let parts = ids
+                        .iter()
+                        .enumerate()
+                        .map(|(n, id)| {
+                            let number = family_of(id).map(|(_, number)| number.to_string()).unwrap_or_else(|| id.to_string());
+                            let to = Some(id.to_string());
+                            segment(("model-family", i * 16 + n), number, on.as_deref() == Some(*id)).tipped(id.to_string()).map(|d| model_press(d, &pick, to.clone(), cx))
+                        })
+                        .collect::<Vec<_>>();
+                    return menu_row(("model", i), None, family.to_string(), None, false)
+                        .child(segmented_small(parts))
+                        .map(|d| model_press(d, &pick, first.clone(), cx));
+                }
+            };
+            // An alias with several versions offers them in its row: the alias
+            // follows the newest, and a version stays on that one.
+            let versions = m.map(|alias| models.versions(alias)).filter(|v| v.len() > 1).unwrap_or(&[]);
+            let pinned = now.filter(|id| versions.iter().any(|v| v == id));
+            let selected = models.selected(now, m) || pinned.is_some();
+            let value = m.map(str::to_owned);
+            let row = model_row(("model", i), None, target, models, m, selected && versions.is_empty());
+            let row = if versions.is_empty() {
+                row
+            } else {
+                let latest = value.clone();
+                let parts = std::iter::once(
+                    segment(("model-latest", i), "Latest", selected && pinned.is_none())
+                        .tipped("Follows the newest model of this family.")
+                        .map(|d| model_press(d, &pick, latest.clone(), cx)),
+                )
+                .chain(versions.iter().enumerate().map(|(n, id)| {
+                    let number = models.version_of(id).map(|(_, number)| number).unwrap_or_else(|| id.clone());
+                    let to = Some(id.clone());
+                    segment(("model-version", i * 16 + n), number, pinned == Some(id.as_str()))
+                        .tipped(format!("Stays on {id}."))
+                        .map(|d| model_press(d, &pick, to.clone(), cx))
+                }))
+                .collect::<Vec<_>>();
+                row.child(segmented_small(parts))
+            };
+            row.map(|d| model_press(d, &pick, value.clone(), cx))
+        }))
+}
+
 /// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
 /// for the account, speed and effort. Each opens a menu above it.
 /// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
@@ -1695,95 +1788,9 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                     })
                 }),
         )
-        .when_some(server.filter(|_| on("model")), |d, server| {
-            let query = shell.model_query.read(cx).text().trim().to_lowercase();
-            let long = server.models.len() > MODEL_SEARCH_FROM;
-            let found: Vec<&(String, String)> =
-                server.models.iter().filter(|(alias, id)| !long || query.split_whitespace().all(|q| alias.to_lowercase().contains(q) || id.to_lowercase().contains(q))).collect();
-            let none = found.is_empty();
-            d.child(
-                gpui::deferred(
-                    menu("menu-model", 340., cx)
-                        .max_h(px(420.))
-                        .child(menu_head("Model"))
-                        .when(long, |d| d.child(div().px(px(theme::SPACE_8)).pb(px(theme::SPACE_6)).child(crate::controls::text_field(&shell.model_query).type_base())))
-                        .child(menu_rows("server-model-rows").children(found.into_iter().take(MODEL_ROWS_MOST).enumerate().map(|(i, (alias, id))| {
-                            let value = Some(alias.clone());
-                            menu_row(("server-model", i), None, alias.clone(), None, run_model.as_deref() == Some(alias.as_str()))
-                                .tipped(id.clone())
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
-                        })))
-                        .when(none, |d| d.child(div().px(px(theme::SPACE_12)).py(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("No model matches"))),
-                )
-                .with_priority(2),
-            )
-        })
-        .when(on("model") && server.is_none(), |d| {
-            d.child(
-                gpui::deferred(
-                    menu("menu-model", theme::MENU_PICKER, cx)
-                        .child(menu_head("Model"))
-                        .children(models.rows().into_iter().enumerate().map(|(i, row)| {
-                            let m = match row {
-                                ModelRow::Plain(m) => m,
-                                // A family: its name, then one button per version. The row itself picks the first listed.
-                                ModelRow::Family(family, ids) => {
-                                    let on = run_model.clone().or_else(|| models.configured.clone()).or_else(|| models.first_explicit());
-                                    let first = ids.first().map(|id| id.to_string());
-                                    let parts = ids
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(n, id)| {
-                                            let number = family_of(id).map(|(_, number)| number.to_string()).unwrap_or_else(|| id.to_string());
-                                            let pick = Some(id.to_string());
-                                            segment(("model-family", i * 16 + n), number, on.as_deref() == Some(*id)).tipped(id.to_string()).on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.pick_run("model", pick.clone(), cx)
-                                            }))
-                                        })
-                                        .collect::<Vec<_>>();
-                                    return menu_row(("model", i), None, family.to_string(), None, false)
-                                        .child(segmented_small(parts))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", first.clone(), cx)));
-                                }
-                            };
-                            // An alias with several versions offers them in its row: the alias
-                            // follows the newest, and a version stays on that one.
-                            let versions = m.map(|alias| models.versions(alias)).filter(|v| v.len() > 1).unwrap_or(&[]);
-                            let pinned = run_model.as_deref().filter(|id| versions.iter().any(|v| v == id));
-                            let selected = models.selected(run_model.as_deref(), m) || pinned.is_some();
-                            let value = m.map(str::to_owned);
-                            let row = model_row(("model", i), None, &target, models, m, selected && versions.is_empty());
-                            let row = if versions.is_empty() {
-                                row
-                            } else {
-                                let latest = value.clone();
-                                let parts = std::iter::once(
-                                    segment(("model-latest", i), "Latest", selected && pinned.is_none())
-                                        .tipped("Follows the newest model of this family.")
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.pick_run("model", latest.clone(), cx)
-                                        })),
-                                )
-                                .chain(versions.iter().enumerate().map(|(n, id)| {
-                                    let number = models.version_of(id).map(|(_, number)| number).unwrap_or_else(|| id.clone());
-                                    let pick = Some(id.clone());
-                                    segment(("model-version", i * 16 + n), number, pinned == Some(id.as_str()))
-                                        .tipped(format!("Stays on {id}."))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.pick_run("model", pick.clone(), cx)
-                                        }))
-                                }))
-                                .collect::<Vec<_>>();
-                                row.child(segmented_small(parts))
-                            };
-                            row.on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
-                        })),
-                )
-                .with_priority(2),
-            )
+        .when(on("model"), |d| {
+            let pick = std::rc::Rc::new(|this: &mut Shell, model: Option<String>, cx: &mut Context<Shell>| this.pick_run("model", model, cx));
+            d.child(gpui::deferred(model_menu(&target, models, server, run_model.as_deref(), &shell.model_query, pick, cx)).with_priority(2))
         });
     let options = div()
         .relative()

@@ -19,9 +19,9 @@ use crate::ui::*;
 const OVER: usize = 11;
 
 const AGENT: f32 = 122.;
-const MODEL: f32 = 130.;
-const EFFORT: f32 = 104.;
-const CAN: f32 = 128.;
+const MODEL: f32 = 124.;
+const EFFORT: f32 = 122.;
+const CAN: f32 = 122.;
 const ENDS: f32 = 60.;
 
 const AGENT_MENU: &str = "preset-agent";
@@ -38,28 +38,35 @@ type Key = (String, String);
 
 struct RoleDraft {
     role: Role,
+    /// The reason being typed. The others are in the role.
     when: Entity<TextInput>,
     prompt: Entity<TextInput>,
 }
 
 impl RoleDraft {
     fn new(role: &Role, cx: &mut Context<Shell>) -> Self {
-        let area = |says: &'static str, text: &str, cx: &mut Context<Shell>| {
-            let field = cx.new(|cx| TextInput::new(says, cx).long());
-            field.update(cx, |i, cx| i.set_text(text, cx));
-            field
-        };
-        RoleDraft { role: role.clone(), when: area("- Hard bugs", &presets::hints(&role.when), cx), prompt: area("Markdown", &role.prompt, cx) }
+        let when = cx.new(|cx| TextInput::new("Add a reason", cx).bare().fit().tab_adds());
+        cx.subscribe(&when, |this, field, _: &crate::input::Submitted, cx| this.add_reason(&field, cx)).detach();
+        cx.subscribe(&when, |this, field, key: &crate::input::Nudge, cx| match key {
+            crate::input::Nudge::BackspaceEmpty => this.reasons(&field, cx, |when| drop(when.pop())),
+            crate::input::Nudge::Escape => field.update(cx, |i, cx| i.set_text("", cx)),
+            _ => {}
+        })
+        .detach();
+        cx.observe(&when, |_, _, cx| cx.notify()).detach();
+        let prompt = cx.new(|cx| TextInput::new("What it does and how, in Markdown", cx).long().dictated());
+        prompt.update(cx, |i, cx| i.set_text(&role.prompt, cx));
+        RoleDraft { role: role.clone(), when, prompt }
     }
 
     /// The role with its two texts as they are typed now.
     fn now(&self, cx: &gpui::App) -> Role {
         let mut role = self.role.clone();
         let prompt = self.prompt.read(cx).text();
-        // Untouched hints stay as coop read them: one of several lines would read as several.
-        let when = self.when.read(cx).text();
-        if when != presets::hints(&role.when) {
-            role.when = presets::read_hints(&when);
+        // A reason typed and not added yet counts too.
+        let typed = self.when.read(cx).text().trim().to_string();
+        if !typed.is_empty() && !role.when.contains(&typed) {
+            role.when.push(typed);
         }
         // An untouched text goes back as coop read it, its last line break too.
         if prompt.trim() != role.prompt.trim() {
@@ -184,12 +191,16 @@ impl State {
         self.list.iter().any(|p| p.folder == folder && p.name == name)
     }
 
-    /// The field a dictation slot writes to: the open row's hints, or its instructions.
-    pub fn dictates(&self, prompt: bool) -> Option<(Entity<TextInput>, String)> {
+    /// The field dictation writes to: the open row's instructions.
+    pub fn dictates(&self) -> Option<(Entity<TextInput>, String)> {
         let (key, at) = (self.picked.as_ref()?, self.open?);
-        let role = self.draft().filter(|d| !d.busy)?.roles.get(at).filter(|_| prompt || at > 0)?;
-        let field = if prompt { &role.prompt } else { &role.when };
-        Some((field.clone(), format!("preset-{}-{}-{}-{prompt}", key.0, key.1, role.role.name)))
+        let role = self.draft().filter(|d| !d.busy)?.roles.get(at)?;
+        Some((role.prompt.clone(), format!("preset-{}-{}-{}", key.0, key.1, role.role.name)))
+    }
+
+    /// For the self-test: the open row's field for one more reason to call it.
+    pub fn reason_field(&self) -> Option<Entity<TextInput>> {
+        Some(self.draft()?.roles.get(self.open?)?.when.clone())
     }
 
     /// Whether the preset in view has changes to save, and the row that shows its texts.
@@ -215,18 +226,15 @@ pub fn owner(w: &World, folder: &str) -> String {
     if folder.is_empty() { "All projects".into() } else { project_label(w, folder) }
 }
 
-/// A menu's button in a row: its choice cut to the column, and the arrow at the end.
+/// A menu's button in a row, as the pickers beside a message box draw it.
 fn select(id: impl Into<gpui::ElementId>, lead: Option<Svg>, says: String, open: bool, width: f32) -> Stateful<Div> {
     ButtonSize::REGULAR
         .ghost_frame(id, open)
-        .w(px(width))
+        .max_w(px(width))
         .justify_start()
         .px(px(theme::SPACE_8))
-        .bg(theme::inset())
-        .border_1()
-        .border_color(theme::ring())
         .children(lead)
-        .child(div().flex_1().min_w_0().truncate().text_color(theme::text()).child(says))
+        .child(div().min_w_0().clipped(says))
         .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
 }
 
@@ -259,9 +267,8 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
     let models = own.as_ref().or_else(|| shell.models.get(&rung.agent)).unwrap_or(&empty);
     let who = server_now.map_or_else(|| crate::setup::agent_name(&rung.agent), |s| s.label());
     let who_icon = |agent: &str| agent_icon(agent, RunKind::Run, theme::ICON_SM, theme::text());
-    let agent = div()
-        .relative()
-        .flex_none()
+    let place = |width: f32| div().relative().flex_none().w(px(width)).flex();
+    let agent = place(AGENT)
         .child(
             select(("preset-agent", id), Some(if server_now.is_some() { icon(Glyph::Network, theme::ICON_SM, theme::text()) } else { who_icon(&rung.agent) }), who, on(AGENT_MENU), AGENT)
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(AGENT_MENU, at, window, cx))),
@@ -293,54 +300,21 @@ fn rung_controls(shell: &Shell, w: &World, at: (usize, usize), rung: &Rung, cx: 
             d.child(gpui::deferred(below("menu-preset-agent", 210., cx).children(rows)).with_priority(OVER))
         });
     let shown = if rung.model.is_empty() { "Default".to_string() } else { models.shown(Some(&rung.model)) };
-    let model = div()
-        .relative()
-        .flex_none()
+    let model = place(MODEL)
         .child(
             select(("preset-model", id), None, shown, on(MODEL_MENU), MODEL)
                 .when(!rung.model.is_empty() && !on(MODEL_MENU), |d| d.tipped(rung.model.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(MODEL_MENU, at, window, cx))),
         )
         .when(on(MODEL_MENU), |d| {
-            let query = shell.menu_filter.read(cx).text().trim().to_lowercase();
-            let mut names: Vec<(String, String)> = vec![(String::new(), "Default".into())];
-            let mut add = |id: &str| {
-                if !names.iter().any(|(have, _)| have == id) {
-                    names.push((id.to_string(), models.shown(Some(id))));
-                }
-            };
-            for row in models.rows() {
-                match row {
-                    ModelRow::Plain(None) => {}
-                    ModelRow::Plain(Some(alias)) => {
-                        add(alias);
-                        models.versions(alias).iter().for_each(|v| add(v));
-                    }
-                    ModelRow::Family(_, ids) => ids.iter().for_each(|id| add(id)),
-                }
-            }
-            add(if rung.model.is_empty() { "" } else { &rung.model });
-            names.retain(|(id, name)| query.split_whitespace().all(|q| id.to_lowercase().contains(q) || name.to_lowercase().contains(q)));
-            let none = names.is_empty();
-            let rows: Vec<_> = (names.into_iter().take(200).enumerate())
-                .map(|(i, (id, name))| {
-                    menu_row(("preset-model-choice", i), None, name, None, id == rung.model).on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.set_rung(at, cx, move |rung| rung.model = id)
-                    }))
-                })
-                .collect();
-            let card = below("menu-preset-model", 260., cx)
-                .child(crate::controls::search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
-                .when(none, |d| d.child(menu_head("No model matches")))
-                .child(menu_rows("preset-model-rows").children(rows));
+            let pick = std::rc::Rc::new(move |this: &mut Shell, model: Option<String>, cx: &mut Context<Shell>| this.set_rung(at, cx, |rung| rung.model = model.unwrap_or_default()));
+            let now = Some(rung.model.as_str()).filter(|m| !m.is_empty());
+            let card = with_menus_below(|| model_menu(&rung.agent, models, server_now, now, &shell.menu_filter, pick, cx));
             d.child(gpui::deferred(card).with_priority(OVER))
         });
-    let effort = div()
-        .relative()
-        .flex_none()
+    let effort = place(EFFORT)
         .child(
-            select(("preset-effort", id), None, if rung.effort.is_empty() { "Default".into() } else { capital(&effort_name(&rung.effort)) }, on(EFFORT_MENU), EFFORT)
+            select(("preset-effort", id), Some(icon(Glyph::Options, theme::ICON_SM, theme::body())), if rung.effort.is_empty() { "Default".into() } else { capital(&effort_name(&rung.effort)) }, on(EFFORT_MENU), EFFORT)
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(EFFORT_MENU, at, window, cx))),
         )
         .when(on(EFFORT_MENU), |d| {
@@ -368,6 +342,8 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Cont
     div()
         .relative()
         .flex_none()
+        .w(px(CAN))
+        .flex()
         .child(
             select(("preset-can", row), None, can_label(&role.mode).into(), open, CAN)
                 .on_click(cx.listener(move |this, _, window, cx| this.preset_menu(CAN_MENU, (row, 0), window, cx))),
@@ -403,7 +379,7 @@ fn can_control(shell: &Shell, row: usize, role: &Role, lead: &str, cx: &mut Cont
 }
 
 fn heads() -> Div {
-    let head = |text: &'static str, width: f32| label(text).flex_none().w(px(width));
+    let head = |text: &'static str, width: f32| label(text).flex_none().w(px(width)).pl(px(theme::SPACE_8));
     div()
         .px(px(theme::SPACE_16))
         .py(px(theme::SPACE_8))
@@ -518,11 +494,8 @@ fn texts(shell: &Shell, w: &World, role: &RoleDraft, now: &Role, at: usize, cx: 
         }
     };
     let falls = part("When its agent hits a limit", div().flex().flex_col().gap(px(theme::SPACE_8)).children(more).child(div().flex().child(add(now.mode != INSIDE))));
-    let text = |title: &'static str, field: &Entity<TextInput>, slot: u8, says: String, cx: &mut Context<Shell>| {
-        part(title, crate::voice::inside(field.clone(), crate::voice::tools(shell, slot, cx))).flex_1().min_w_0().child(hint(says))
-    };
-    let instructions = text("Instructions", &role.prompt, 16, format!("{} reads this with every request.", if at == 0 { "The lead" } else { &now.name }), cx);
-    let when = (at > 0).then(|| text("When to call it", &role.when, 15, "One reason to a line. The lead reads this to choose a helper.".into(), cx));
+    let instructions = part("Instructions", crate::voice::inside(role.prompt.clone(), crate::voice::tools(shell, 16, cx)));
+    let when = (at > 0).then(|| part("When to call it", reasons_field(role, at, cx)));
     div()
         .px(px(theme::SPACE_16))
         .pb(px(theme::SPACE_16))
@@ -530,9 +503,27 @@ fn texts(shell: &Shell, w: &World, role: &RoleDraft, now: &Role, at: usize, cx: 
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
-        .child(div().flex().gap(px(theme::SPACE_16)).children(when).child(instructions))
+        .children(when)
+        .child(instructions)
         .child(falls)
         .when(!now.subagent.is_empty(), |d| d.child(hint(format!("Runs the subagent {} the project already has.", now.subagent))))
+}
+
+/// The reasons to call a helper as chips, and after them the place to type one more.
+fn reasons_field(role: &RoleDraft, at: usize, cx: &mut Context<Shell>) -> Div {
+    let chips = role.role.when.iter().enumerate().map(|(i, reason)| {
+        tag_sized(PillSize::Regular).max_w_full().pr(px(theme::SPACE_2)).gap(px(theme::SPACE_2)).child(div().min_w_0().clipped(reason.clone())).child(
+            crate::controls::remove_x(("preset-reason-drop", at * 100 + i)).tipped("Removes this reason").on_click(cx.listener(move |this, _, _, cx| {
+                this.set_role(at, cx, |role| {
+                    if i < role.when.len() {
+                        role.when.remove(i);
+                    }
+                })
+            })),
+        )
+    });
+    let chips: Vec<_> = chips.collect();
+    super::tasks::chip_box().children(chips).child(super::tasks::add_field("preset-reason-add", &role.when, cx))
 }
 
 fn name_form(shell: &Shell, w: &World, form: &NameForm, cx: &mut Context<Shell>) -> Div {
@@ -583,12 +574,9 @@ fn name_form(shell: &Shell, w: &World, form: &NameForm, cx: &mut Context<Shell>)
     let go = match (form.busy, why) {
         (true, _) => ButtonSize::LARGE.busy("preset-name-go", doing),
         (_, Some(why)) => ButtonSize::LARGE.idle("preset-name-go", does, why),
-        _ => ButtonSize::LARGE.button("preset-name-go", does, true).on_click(cx.listener(|this, _, _, cx| this.name_preset(cx))),
-    };
-    let place_says = match (form.what, form.folder.is_empty()) {
-        (Naming::Rename, _) => "A loop or a command that names the preset keeps the old name.",
-        (_, true) => "Every project on this Mac can use it.",
-        _ => "It goes in the project’s repository, in .agent/presets.",
+        _ => ButtonSize::LARGE.button("preset-name-go", does, true).on_click(cx.listener(|this, _, _, cx| this.name_preset(cx))).when(form.what == Naming::Rename, |d| {
+            d.tipped("A loop or a command that names the preset keeps the old name")
+        }),
     };
     div()
         .p(px(theme::SPACE_16))
@@ -616,7 +604,7 @@ fn name_form(shell: &Shell, w: &World, form: &NameForm, cx: &mut Context<Shell>)
         .map(|d| match (&form.error, fault) {
             (Some(error), _) => d.child(div().type_sm().text_color(theme::danger()).child(error.clone())),
             (_, Some(fault)) => d.child(fault_line(fault)),
-            _ => d.child(hint(place_says)),
+            _ => d,
         })
 }
 
@@ -902,6 +890,11 @@ impl Shell {
         cx.notify();
     }
 
+    /// Whether this agent's models come from a server, whose list has a search field.
+    fn preset_server(&self, (row, n): (usize, usize)) -> bool {
+        self.presets.draft().and_then(|d| d.roles.get(row)?.role.targets.get(n)).is_some_and(|rung| server(self, rung).is_some())
+    }
+
     fn preset_menu(&mut self, menu: &'static str, at: (usize, usize), window: &mut gpui::Window, cx: &mut Context<Self>) {
         let moved = std::mem::replace(&mut self.presets.at, at) != at;
         if moved && self.run_menu == Some(menu) {
@@ -911,7 +904,7 @@ impl Shell {
             // The press that closed another row's menu is no press on this one.
             self.run_menu_shut.1 = f64::MIN;
         }
-        if menu == MODEL_MENU { self.toggle_filter_menu(menu, window, cx) } else { self.toggle_run_menu(menu, "", cx) }
+        if menu == MODEL_MENU && self.preset_server(at) { self.toggle_filter_menu(menu, window, cx) } else { self.toggle_run_menu(menu, "", cx) }
     }
 
     fn set_role(&mut self, at: usize, cx: &mut Context<Self>, change: impl FnOnce(&mut Role)) {
@@ -929,6 +922,27 @@ impl Shell {
         self.set_role(row, cx, |role| {
             if let Some(rung) = role.targets.get_mut(n) {
                 change(rung);
+            }
+        });
+    }
+
+    /// Changes the reasons of the helper whose field for one more this is.
+    fn reasons(&mut self, field: &Entity<TextInput>, cx: &mut Context<Self>, change: impl FnOnce(&mut Vec<String>)) {
+        let at = self.presets.draft().and_then(|d| d.roles.iter().position(|r| r.when == *field));
+        if let Some(at) = at {
+            self.set_role(at, cx, |role| change(&mut role.when));
+        }
+    }
+
+    fn add_reason(&mut self, field: &Entity<TextInput>, cx: &mut Context<Self>) {
+        let typed = field.read(cx).text().trim().to_string();
+        if typed.is_empty() || self.presets.draft().is_none_or(|d| d.busy) {
+            return;
+        }
+        field.update(cx, |i, cx| i.set_text("", cx));
+        self.reasons(field, cx, |when| {
+            if !when.contains(&typed) {
+                when.push(typed);
             }
         });
     }

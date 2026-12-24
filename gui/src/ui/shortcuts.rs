@@ -268,7 +268,6 @@ impl Shell {
                     None => return,
                 }
             }
-            Page::Loadout => self.secret_search.clone(),
             Page::Review => {
                 // The search is at the top of the list: a hidden list shows again.
                 self.wide_diff = false;

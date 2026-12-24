@@ -116,7 +116,7 @@ fn says_something(state: &str) -> bool {
 }
 
 /// The "---" header block a task file starts with, as key and value, and the text after it.
-fn front_matter(text: &str) -> (Vec<(String, String)>, &str) {
+pub(super) fn front_matter(text: &str) -> (Vec<(String, String)>, &str) {
     let trimmed = text.trim_start();
     let Some(after) = trimmed.strip_prefix("---\n") else { return (Vec::new(), text) };
     let Some(end) = after.find("\n---") else { return (Vec::new(), text) };
@@ -3554,14 +3554,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 })),
         )
     });
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(theme::SPACE_6))
-        .when(boxed, |d| {
-            d.min_h(px(36.)).px(px(theme::SPACE_8)).py(px(theme::SPACE_6)).rounded(px(theme::RADIUS_8)).bg(theme::inset()).border_1().border_color(theme::border_field())
-        })
+    if boxed { chip_box() } else { div().flex().flex_wrap().items_center().gap(px(theme::SPACE_6)) }
         .children(labels.iter().enumerate().map(|(i, l)| {
             let label = l.clone();
             tag_removable(
@@ -3585,6 +3578,37 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .child(shell.label_input.clone())
                 .children(list),
         )
+}
+
+/// The frame of a field whose value is a row of chips.
+pub(super) fn chip_box() -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(theme::SPACE_6))
+        .min_h(px(36.))
+        .px(px(theme::SPACE_8))
+        .py(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::border_field())
+}
+
+/// The place after a row of chips where one more is typed.
+pub(super) fn add_field(id: &'static str, field: &gpui::Entity<crate::input::TextInput>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let focus = field.read(cx).focus_handle(cx);
+    let used = !field.read(cx).text().is_empty();
+    add_frame(id, used)
+        .cursor_text()
+        // keys: Tab reaches the field
+        .on_click(cx.listener(move |_, _, window, cx| {
+            window.focus(&focus, cx);
+            cx.notify();
+        }))
+        .child(icon(Glyph::Add, theme::ICON_XS, theme::muted()))
+        .child(field.clone())
 }
 
 /// The frame of the place after a row of chips that adds one more: no border while it rests, so
@@ -4457,7 +4481,7 @@ pub fn artifacts(shell: &Shell, checkout: &str, files: &[Artifact], cx: &mut Con
                                             None => this.warn(CHANGED, cx),
                                         }
                                     } else if let Some(path) = crate::links::artifact(&at_open, &open) {
-                                        this.quick_look(&path, cx);
+                                        if super::document::is_markdown(&path) { this.read_document(&path, cx) } else { this.quick_look(&path, cx) }
                                     } else {
                                         this.warn(CHANGED, cx);
                                     }
@@ -5967,7 +5991,7 @@ fn guard_offer(
 
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
-fn rich_view(
+pub(super) fn rich_view(
     shell: &Shell,
     (key, version): ((usize, usize), u64),
     blocks: &[crate::markdown::Block],
@@ -6043,6 +6067,10 @@ fn rich_view(
                 let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
                 let copy = code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx);
                 let named = !lang.is_empty() && lang != "text";
+                let drawing = (lang == "mermaid").then(|| super::diagram::draw(body)).flatten().map(|drawing| {
+                    let scroll = shell.scroll(&format!("diagram-{}-{uid}", key.0));
+                    div().id(("diagram", uid)).overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&scroll.handle).p(px(theme::SPACE_16)).flex().child(drawing).child(scroll.sideways_bar())
+                });
                 div()
                     .relative()
                     .rounded(px(theme::RADIUS_8))
@@ -6068,7 +6096,10 @@ fn rich_view(
                                 .child(copy),
                         )
                     })
-                    .child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx)))
+                    .map(|d| match drawing {
+                        Some(drawing) => d.child(drawing),
+                        None => d.child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader_with(part, &rich, Replies::Whole, cx))),
+                    })
                     .when(!named, |d| {
                         d.child(
                             code_copy(shell, ("code-copy-bare", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx)

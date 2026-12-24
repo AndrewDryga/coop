@@ -7,7 +7,7 @@ use gpui::{Context, Div, Entity, FontWeight, SharedString, Stateful, div, prelud
 use serde_json::{Value, json};
 
 use super::loadout::{
-    Kind, LAST, PROJECTS, PROJECTS_BESIDE, add_button, body_frame, cell, column, field, foot, good, hint, input, named_label, opening, part, plural, project_tags, row_frame, sharing_part, table_frame,
+    Kind, LAST, PROJECTS, PROJECTS_BESIDE, add_button, beside_title, blank_button, blank_page, body_frame, cell, column, field, foot, good, hint, input, named_label, none_yet, opening, part, plural, project_tags, row_frame, sharing_part, table_frame,
 };
 use super::network::review_frame;
 use super::secrets::{fault_line, label};
@@ -58,6 +58,10 @@ pub struct SkillForm {
     error: Option<String>,
     pub armed: bool,
     newer: Newer,
+    /// The instructions show as they are typed, not as they read.
+    raw: bool,
+    /// The projects for a copy of a project's own skill are being chosen.
+    sharing: bool,
     opened: u64,
 }
 
@@ -130,11 +134,9 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
     let l = &w.loadout;
     let project = super::loadout::scoped(shell, w);
     let one = shell.scope.project.is_some();
-    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
     let users = |s: &Skill| -> Vec<String> { if s.all { vec!["All projects".to_string()] } else { s.projects.iter().map(|p| named_label(w, p)).collect() } };
-    let has = |s: &Skill| query.is_empty() || [&s.name, &s.when, &s.from].into_iter().chain(&users(s)).any(|t| t.to_lowercase().contains(&query));
     // Another project's own skills are no business of the selected one.
-    let mut skills: Vec<&Skill> = l.skills.iter().filter(|s| has(s) && (!one || !s.own || project.is_some_and(|p| on_for(s, p)))).collect();
+    let mut skills: Vec<&Skill> = l.skills.iter().filter(|s| !one || !s.own || project.is_some_and(|p| on_for(s, p))).collect();
     skills.sort_by_key(|s| (project.is_some_and(|p| !on_for(s, p)), s.name.to_lowercase()));
     let total = skills.len();
     let open_now = shell.loadout.skill.as_ref().and_then(|f| f.was.as_ref());
@@ -149,7 +151,7 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
                 _ => names.clone(),
             };
             let used_by = match (one, others.is_empty()) {
-                (true, true) if on => div().child("Only here"),
+                (true, true) if on => div(),
                 (true, true) | (false, true) => div().child("No project"),
                 (true, false) => div().truncate().child(others.join(", ")),
                 (false, false) => project_tags(&others, !beside),
@@ -209,9 +211,8 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         columns.push(column("On", Some(LAST)).justify_end());
     }
     let none = match () {
-        _ if !query.is_empty() => empty("No skill matches", "Clear the filter to see all of them."),
         _ if !l.loaded => empty("Reading your skills", ""),
-        _ => empty("No skills yet", "A skill is a page of instructions an agent opens when a task needs it."),
+        _ => empty("No skills yet", ""),
     };
     let import = ButtonSize::SMALL
         .icon(icon(Glyph::Fetch, theme::ICON_SM, theme::text()))
@@ -219,6 +220,12 @@ pub fn table(shell: &Shell, w: &World, beside: bool, cx: &mut Context<Shell>) ->
         .tipped("Finds the skills at a GitHub address and lets you read them first")
         .on_click(cx.listener(|this, _, _, cx| this.open_import(cx)));
     let add = add_button("skill-add", "Writes a new skill and chooses the projects that get it").on_click(cx.listener(|this, _, _, cx| this.open_skill(None, cx)));
+    if total == 0 && l.loaded && l.skills_error.is_empty() {
+        let says = "A skill is a page of instructions an agent opens when a task needs it, such as how you cut a release. Write one here, or import it from GitHub.";
+        let add = blank_button("skill-add", "Add a skill", true).on_click(cx.listener(|this, _, _, cx| this.open_skill(None, cx)));
+        let import = blank_button("skill-import", "Import from URL", false).on_click(cx.listener(|this, _, _, cx| this.open_import(cx)));
+        return blank_page(none_yet(shell, "skills"), says, [add, import]);
+    }
     table_frame(Kind::Skills, total, div().flex().gap(px(theme::SPACE_8)).child(import).child(add), columns, rows, none)
 }
 
@@ -266,9 +273,9 @@ fn hidden_note() -> Div {
 }
 
 /// The chips of a skill's files to read: SKILL.md first, then the others. A script is yellow.
-fn read_chips(id: &'static str, skill: &SkillText, shown: &Shown, cx: &mut Context<Shell>, pick: fn(&mut Shell, Option<String>, &mut Context<Shell>)) -> Div {
-    let main = SkillFile { path: "SKILL.md".into(), text: Some(String::new()), ..Default::default() };
-    let all: Vec<(Option<String>, SkillFile)> = std::iter::once((None, main)).chain(skill.files.iter().map(|f| (Some(f.path.clone()), f.clone()))).collect();
+fn read_chips(id: &'static str, skill: &SkillText, shown: &Shown, main: bool, cx: &mut Context<Shell>, pick: fn(&mut Shell, Option<String>, &mut Context<Shell>)) -> Div {
+    let first = SkillFile { path: "SKILL.md".into(), text: Some(String::new()), ..Default::default() };
+    let all: Vec<(Option<String>, SkillFile)> = main.then_some((None, first)).into_iter().chain(skill.files.iter().map(|f| (Some(f.path.clone()), f.clone()))).collect();
     let chips = all.into_iter().enumerate().map(|(i, (file, f))| {
         let on = shown.file == file;
         let tint = if f.script { theme::attention() } else { theme::body() };
@@ -311,7 +318,7 @@ impl SkillForm {
 
     /// The field a dictation slot writes to: when to use it, or the instructions.
     pub fn dictates(&self, body: bool) -> Option<(Entity<TextInput>, String)> {
-        let ready = !self.own() && !self.reading && self.lost.is_none();
+        let ready = !self.reading && self.lost.is_none();
         ready.then(|| if body { (self.body.clone(), "skill-body".to_string()) } else { (self.when.clone(), "skill-when".to_string()) })
     }
 
@@ -321,18 +328,27 @@ impl SkillForm {
 
     fn why_not(&self, l: &Loadout, cx: &gpui::App) -> Option<&'static str> {
         let name = self.name.read(cx).text();
-        let same = self.was.as_ref().is_some_and(|was| was.all == self.all && was.projects == self.projects && self.add.is_empty() && self.remove.is_empty() && !self.texts_changed(cx));
+        let same = self.was.as_ref().is_some_and(|was| (was.own || was.all == self.all && was.projects == self.projects) && self.add.is_empty() && self.remove.is_empty() && !self.texts_changed(cx));
         match () {
             _ if self.reading => Some("Reading the skill"),
             _ if self.lost.is_some() => Some("The skill could not be read"),
-            _ if self.own() && taken(l, &name) => Some("You already share a skill by this name"),
-            _ if self.own() && !self.all && self.projects.is_empty() => Some("Choose who else gets it"),
-            _ if self.own() => None,
             _ if name.trim().is_empty() => Some("Give the skill a name"),
             _ if self.was.is_none() && name_fault(&name, taken(l, &name)).is_some() => Some("Fix the name first"),
             _ if self.when.read(cx).text().trim().is_empty() => Some("Say when to use it"),
             _ if self.body.read(cx).text().trim().is_empty() => Some("Write the instructions"),
             _ if same => Some("Nothing has changed"),
+            _ => None,
+        }
+    }
+
+    /// Why a copy of a project's own skill cannot be shared now.
+    fn share_why_not(&self, l: &Loadout, cx: &gpui::App) -> Option<&'static str> {
+        match () {
+            _ if self.reading => Some("Reading the skill"),
+            _ if self.text.as_ref().is_none_or(|t| !t.error.is_empty()) => Some("The skill could not be read"),
+            _ if self.texts_changed(cx) => Some("Save your changes first"),
+            _ if taken(l, &self.name.read(cx).text()) => Some("You already share a skill by this name"),
+            _ if self.sharing && !self.all && self.projects.is_empty() => Some("Choose who else gets it"),
             _ => None,
         }
     }
@@ -452,7 +468,7 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
                     .border_color(theme::rule())
                     .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(label("A newer version")).child(commit_tag(commit)).child(div().flex_1()).child(update))
                     .child(reading(shell, "skill-newer", shown))
-                    .child(read_chips("skill-newer-file", skill, shown, cx, Shell::show_newer))
+                    .child(read_chips("skill-newer-file", skill, shown, true, cx, Shell::show_newer))
                     .when(hides(skill), |d| d.child(hidden_note()))
                     .when(!skill.error.is_empty(), |d| d.child(notice(Tone::Warn, "This version cannot be used", skill.error.clone())))
                     .child(hint(if edited { "Read it first. It replaces the text you changed here." } else { "Read it first: agents follow this text." })),
@@ -460,39 +476,94 @@ pub fn panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
         }
         Newer::No | Newer::Asking => None,
     };
-    let edits = || {
-        vec![
-            part("When to use it", crate::voice::inside(form.when.clone(), crate::voice::tools(shell, 13, cx))).child(hint("Agents read this line to decide when to open the skill.")),
-            part("Instructions", crate::voice::inside(form.body.clone(), crate::voice::tools(shell, 14, cx))),
-            part("Files", file_chips(form, open, cx)),
-        ]
-    };
     let body = body_frame(shell, "skill-body")
         .children(origin)
         .children(newer)
         .when(form.was.is_none(), |d| d.child(part("Name", field(&form.name, name_says.is_some())).children(name_says.map(fault_line))));
-    let mut edits = edits;
-    let body = match (&form.lost, &form.text, own) {
-        (Some(why), ..) => body.child(notice(Tone::Warn, "This skill could not be read", why.clone())),
+    let body = match &form.lost {
+        // A project's own file that co:op cannot make sense of still shows as it is.
+        Some(why) => body.child(notice(Tone::Warn, "This skill could not be read", why.clone())).when_some(form.shown.as_ref().filter(|_| own), |d, shown| {
+            d.child(part("SKILL.md", reading(shell, "skill-own-text", shown)))
+        }),
         _ if form.reading && form.text.is_none() => body.child(hint("Reading…")),
-        (_, Some(text), true) => {
-            let shown = form.shown.as_ref();
-            body.children(shown.map(|shown| part("Skill", reading(shell, "skill-own-text", shown)).child(read_chips("skill-own-file", text, shown, cx, Shell::show_own)))).child(hint(
-                "It stays in the repository. Share a copy to use it in other projects too.",
-            ))
+        _ => {
+            let view = segmented_small([
+                segment("skill-view-page", "Preview", !form.raw).on_click(cx.listener(|this, _, _, cx| this.show_skill_raw(false, cx))),
+                segment("skill-view-raw", "Edit", form.raw).on_click(cx.listener(|this, _, _, cx| this.show_skill_raw(true, cx))),
+            ]);
+            let instructions = match form.raw {
+                true => crate::voice::inside(form.body.clone(), crate::voice::tools(shell, 14, cx)),
+                false => {
+                    let text = form.body.read(cx).text();
+                    let page = match text.trim().is_empty() {
+                        true => hint("Nothing written yet"),
+                        false => super::document::page(shell, super::document::SKILL, &text, "", cx),
+                    };
+                    div().child(
+                        div()
+                            .id("skill-page")
+                            .max_h(px(520.))
+                            .overflow_y_scroll()
+                            .p(px(theme::SPACE_16))
+                            .rounded(px(theme::RADIUS_8))
+                            .bg(theme::inset())
+                            .border_1()
+                            .border_color(theme::rule())
+                            .child(page)
+                            .scrolled(&shell.scroll("skill-page")),
+                    )
+                }
+            };
+            let files = match own {
+                false => Some(part("Files", file_chips(form, open, cx))),
+                true => form.text.as_ref().filter(|t| !t.files.is_empty()).map(|text| {
+                    let none = Shown { file: None, field: form.body.clone() };
+                    let shown = form.shown.as_ref().filter(|s| s.file.is_some());
+                    part("Files", read_chips("skill-own-file", text, shown.unwrap_or(&none), false, cx, Shell::show_own)).children(shown.map(|shown| reading(shell, "skill-own-text", shown)))
+                }),
+            };
+            body.child(part("When to use it", crate::voice::inside(form.when.clone(), crate::voice::tools(shell, 13, cx))))
+                .child(beside_title("Instructions", view).child(instructions))
+                .children(files)
         }
-        _ => body.children(edits()),
     };
-    let but = if own { form.was.as_ref().and_then(|was| was.projects.first()).cloned().unwrap_or_default() } else { String::new() };
     let body = body
-        .child(sharing_part(shell, w, (form.all, &form.projects), &but, open, cx))
+        .map(|d| match own {
+            true => d.child(share_copy(shell, w, form, open, cx)),
+            false => d.child(sharing_part(shell, w, (form.all, &form.projects), "", open, cx)),
+        })
         .when_some(form.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not saved", error)));
     let delete = form.was.as_ref().filter(|_| !own).map(|_| (form.armed, "Takes this skill off this Mac. Agents stop getting it at their next start.".to_string()));
     let state = if form.was.is_none() { ("New", theme::muted()) } else { ("Ready", theme::success()) };
     let title = form.was.as_ref().map_or("Add a skill".to_string(), |was| was.name.clone());
-    let save = if own { ("Share a copy".to_string(), "Sharing…") } else { ("Save".to_string(), "Saving…") };
-    let foot = foot(delete, save, form.busy, form.why_not(l, cx).map(Into::into), cx);
+    let foot = foot(delete, ("Save".to_string(), "Saving…"), form.busy, form.why_not(l, cx).map(Into::into), cx);
     Some(review_frame(state, "Skill".to_string(), None, close, title, body, Some(foot)))
+}
+
+/// A project's own skill given to other projects: one button, then who gets the copy.
+fn share_copy(shell: &Shell, w: &World, form: &SkillForm, open: bool, cx: &mut Context<Shell>) -> Div {
+    let why = form.share_why_not(&w.loadout, cx);
+    if !form.sharing {
+        let button = match why {
+            Some(why) => ButtonSize::REGULAR.idle("skill-share", "Share with other projects", why),
+            None => ButtonSize::REGULAR
+                .button("skill-share", "Share with other projects", false)
+                .tipped("Copies this skill to this Mac and lets you choose who gets the copy")
+                .on_click(cx.listener(|this, _, _, cx| this.set_sharing(true, cx))),
+        };
+        return div().flex().child(button);
+    }
+    let but = form.was.as_ref().and_then(|was| was.projects.first()).cloned().unwrap_or_default();
+    let share = match (form.busy, why) {
+        (true, _) => ButtonSize::REGULAR.busy("skill-share-go", "Sharing…"),
+        (_, Some(why)) => ButtonSize::REGULAR.idle("skill-share-go", "Share", why),
+        _ => ButtonSize::REGULAR.button("skill-share-go", "Share", false).on_click(cx.listener(|this, _, _, cx| this.share_skill(cx))),
+    };
+    sharing_part(shell, w, (form.all, &form.projects), &but, open, cx).child(
+        div().pt(px(theme::SPACE_4)).flex().gap(px(theme::SPACE_8)).child(share).child(
+            ButtonSize::REGULAR.ghost("skill-share-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.set_sharing(false, cx))),
+        ),
+    )
 }
 
 /// Why a found skill cannot be ticked.
@@ -573,7 +644,7 @@ pub fn import_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         .flex_col()
                         .gap(px(theme::SPACE_8))
                         .child(reading(shell, "skill-found-text", shown))
-                        .child(read_chips("skill-found-file", s, shown, cx, Shell::show_found))
+                        .child(read_chips("skill-found-file", s, shown, true, cx, Shell::show_found))
                         .when(hides(s), |d| d.child(hidden_note()))
                 }))
         });
@@ -660,6 +731,8 @@ impl Shell {
             error: None,
             armed: false,
             newer: Newer::No,
+            raw: was.is_none(),
+            sharing: false,
             opened: opening(),
             was,
         });
@@ -701,7 +774,7 @@ impl Shell {
                 }
                 form.remove.retain(|path| text.files.iter().any(|f| f.path == *path));
                 // A file coop cannot make sense of can still be written anew, never saved over blindly.
-                form.lost = (!text.error.is_empty() && !form.own()).then(|| text.error.clone());
+                form.lost = (!text.error.is_empty()).then(|| text.error.clone());
                 form.text = Some(text);
             }
             Ok(None) => form.lost = Some("co:op could not read this.".into()),
@@ -710,8 +783,25 @@ impl Shell {
         cx.notify();
     }
 
+    fn show_skill_raw(&mut self, raw: bool, cx: &mut Context<Self>) {
+        if let Some(form) = self.loadout.skill.as_mut() {
+            form.raw = raw;
+        }
+        cx.notify();
+    }
+
+    fn set_sharing(&mut self, sharing: bool, cx: &mut Context<Self>) {
+        if let Some(form) = self.loadout.skill.as_mut() {
+            (form.sharing, form.all, form.projects) = (sharing, false, Vec::new());
+        }
+        self.run_menu = None;
+        cx.notify();
+    }
+
+    /// Shows one of the skill's other files, or hides the one that shows.
     fn show_own(&mut self, file: Option<String>, cx: &mut Context<Self>) {
         if let Some((form, text)) = self.loadout.skill.as_mut().and_then(|f| f.text.clone().map(|t| (f, t))) {
+            let file = file.filter(|f| form.shown.as_ref().is_none_or(|s| s.file.as_ref() != Some(f)));
             form.shown = Some(Shown { field: reader(&text_of(&text, file.as_deref()), cx), file });
         }
         cx.notify();
@@ -823,11 +913,20 @@ impl Shell {
         let name = form.name.read(cx).text().trim().to_string();
         if form.own() {
             let shown = form.text.as_ref().map(|t| t.digest.clone());
-            let body = json!({"digest": form.digest, "folder": form.folder, "name": name, "shown": shown, "all": form.all, "projects": if form.all { Vec::new() } else { form.projects.clone() }});
-            return self.send_skill("share", body, format!("Shared {name}. Agents get it at their next start"), cx);
+            let body = json!({"folder": form.folder, "name": name, "shown": shown, "when": form.when.read(cx).text(), "body": form.body.read(cx).text()});
+            return self.send_skill("edit", body, format!("Saved {name} in the project’s repository"), cx);
         }
         let body = form.json(cx);
         self.send_skill("save", body, format!("Saved {name}. Agents get it at their next start"), cx);
+    }
+
+    fn share_skill(&mut self, cx: &mut Context<Self>) {
+        let l = self.loadout_now();
+        let Some(form) = self.loadout.skill.as_ref().filter(|f| f.own() && f.sharing && !f.busy && f.share_why_not(&l, cx).is_none()) else { return };
+        let name = form.name.read(cx).text().trim().to_string();
+        let shown = form.text.as_ref().map(|t| t.digest.clone());
+        let body = json!({"digest": form.digest, "folder": form.folder, "name": name, "shown": shown, "all": form.all, "projects": if form.all { Vec::new() } else { form.projects.clone() }});
+        self.send_skill("share", body, format!("Shared {name}. Agents get it at their next start"), cx);
     }
 
     pub fn delete_skill(&mut self, cx: &mut Context<Self>) {

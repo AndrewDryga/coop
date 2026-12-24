@@ -2,6 +2,7 @@
 //! settings, in Boxes. The app never writes `.agent/project.yaml`: it sends the form on the standard
 //! input of `coop __desktop-project`, which changes only the setting's own lines.
 
+use super::loadout::hint;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -296,10 +297,6 @@ fn field_label(text: &'static str) -> Div {
     div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text)
 }
 
-fn hint(text: impl Into<gpui::SharedString>) -> Div {
-    div().type_sm().text_color(theme::muted()).child(text.into())
-}
-
 pub(super) fn frame(field: &Entity<TextInput>, bad: bool) -> Div {
     let rest = if bad { theme::danger() } else { theme::ring() };
     crate::input::framed(div().h(px(30.)).px(px(theme::SPACE_8)).flex().items_center().rounded(px(theme::RADIUS_8)).bg(theme::bg()).border_1(), field, rest)
@@ -358,7 +355,7 @@ fn save_button(form: &ProjectForm, size: ButtonSize, cx: &Context<Shell>) -> Sta
         return size.busy("project-form-save", "Saving…");
     }
     match form.why_not(cx) {
-        Some(why) => crate::controls::disabled(size.button("project-form-save", "Save", true), why),
+        Some(why) => size.idle("project-form-save", "Save", why),
         None => size.button("project-form-save", "Save", true).on_click(cx.listener(|this, _, _, cx| this.save_project_form(cx))),
     }
 }

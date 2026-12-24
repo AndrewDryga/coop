@@ -15,6 +15,7 @@ use crate::controls::{ClippedLabel, button, checkbox, idle_button};
 use crate::model::*;
 use crate::glyph::Glyph;
 use crate::pieces::{Tone, icon, notice};
+use crate::scroll::Scrolled;
 use crate::theme::{self, Typeset, tnum};
 use crate::ui::{Mode, Shell, Tipped};
 
@@ -413,7 +414,7 @@ impl Shell {
                     }),
             );
         }
-        frame.child(col)
+        frame.child(col.scrolled(&self.scroll("all-side")))
     }
 }
 
@@ -460,7 +461,8 @@ pub fn handoff_card(shell: &Shell, cx: &mut Context<Shell>) -> Option<Stateful<D
                             .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(h.excerpt.clone()))
                     }))
                     .child(div().type_read().text_color(theme::text()).child(h.message.clone()))
-                    .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why))),
+                    .children(h.error.clone().map(|why| notice(Tone::Fail, "The handoff was not sent", why)))
+                    .scrolled(&shell.scroll("handoff-body")),
             )
             .child(
                 div()

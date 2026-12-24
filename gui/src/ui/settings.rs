@@ -88,6 +88,8 @@ pub enum Sheet {
     Settings,
     /// The keyboard shortcuts, read from the keymap (`shortcuts.rs`).
     Shortcuts,
+    /// A Markdown file an agent left with a task (`views/document.rs`).
+    Document,
 }
 
 pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
@@ -390,14 +392,15 @@ impl Shell {
 
     pub(super) fn settings_sheet(&self, sheet: Sheet, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {
         let card = match sheet {
-            Sheet::Shortcuts => return sheet_frame(self.shortcuts_card(cx), cx),
+            Sheet::Shortcuts => return sheet_frame(self.shortcuts_card(cx), &self.scroll("shortcuts-scroll"), cx),
+            Sheet::Document => self.document_card(cx),
             Sheet::About => self.about_card(cx),
             Sheet::Settings => self.settings_card(w, cx),
         };
         sheet_backdrop(card, cx)
     }
 
-    fn close_sheet_button(cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn close_sheet_button(cx: &mut Context<Self>) -> Stateful<Div> {
         icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| {
             this.sheet = None;
             cx.notify();
@@ -680,7 +683,7 @@ impl Shell {
                 body = body.child(div().type_base().text_color(theme::muted()).child("No setting matches"));
             }
         }
-        let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(body);
+        let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(body).scrolled(&self.scroll("settings-scroll"));
         let main = div().flex_1().min_w_0().flex().flex_col().child(head).child(body);
         let card = super::sheet(1080.).p_0().h_full().flex().overflow_hidden().child(rail).child(main);
         div().id("settings-card").occlude().max_w(relative(0.94)).h(relative(0.86)).child(card)
@@ -776,8 +779,8 @@ fn group(name: &'static str, titled: bool, rows: Vec<Div>) -> Div {
 }
 
 /// The dimmed backdrop a sheet's card sits on. A click beside the card closes the sheet.
-fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
-    sheet_backdrop(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card), cx)
+fn sheet_frame(card: Div, scroll: &Scroll, cx: &mut Context<Shell>) -> Stateful<Div> {
+    sheet_backdrop(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card).scrolled(scroll), cx)
 }
 
 fn sheet_backdrop(card: Stateful<Div>, cx: &mut Context<Shell>) -> Stateful<Div> {

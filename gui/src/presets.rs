@@ -86,19 +86,6 @@ pub fn parse(answer: Option<Value>) -> Option<Vec<Preset>> {
     serde_json::from_value(answer?.get_mut("presets")?.take()).ok()
 }
 
-/// The hints as a person edits them, one to a line.
-pub fn hints(when: &[String]) -> String {
-    when.iter().map(|w| format!("- {w}")).collect::<Vec<_>>().join("\n")
-}
-
-pub fn read_hints(text: &str) -> Vec<String> {
-    let bare = |line: &str| {
-        let line = line.trim();
-        line.strip_prefix("- ").or(line.strip_prefix("* ")).unwrap_or(if line == "-" { "" } else { line }).trim().to_string()
-    };
-    text.lines().map(bare).filter(|l| !l.is_empty()).collect()
-}
-
 /// What is wrong with a preset's name as typed. coop decides; this only says the usual reasons early.
 pub fn name_fault(name: &str, taken: bool) -> Option<&'static str> {
     let starts = name.chars().next().is_none_or(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
@@ -138,13 +125,6 @@ mod tests {
         let role = serde_json::to_value(&p.roles[0]).unwrap();
         assert_eq!((role["subagent"].as_str(), role["targets"][0]["effort"].as_str()), (Some("mine"), Some("max")));
         assert!(parse(Some(json!({}))).is_none() && parse(None).is_none());
-    }
-
-    #[test]
-    fn hints_read_back_however_they_are_typed() {
-        let when = vec!["Hard bugs".to_string(), "- odd".to_string()];
-        assert_eq!(read_hints(&hints(&when)), when);
-        assert_eq!(read_hints("plans\n\n  * tests \n-\n"), ["plans", "tests"]);
     }
 
     #[test]

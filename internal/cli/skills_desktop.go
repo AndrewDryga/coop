@@ -193,6 +193,11 @@ func (a *app) cmdDesktopSkills(args []string, stdin io.Reader) (int, error) {
 		return saved(box.ImportSkills(ctx, a.cfg, form.Digest, form.Address, form.Commit, form.Picks, form.All, form.Projects))
 	case "update":
 		return saved(box.UpdateSkill(ctx, a.cfg, form.Digest, form.Name, form.Commit, form.Shown))
+	case "edit":
+		if form.When == nil {
+			return saved(errors.New("say when agents should use the skill"))
+		}
+		return saved(box.EditProjectSkill(a.cfg, form.Folder, form.Name, form.Shown, *form.When, form.Body))
 	case "share":
 		return saved(box.ShareProjectSkill(a.cfg, form.Digest, form.Folder, form.Name, form.Shown, form.All, form.Projects))
 	}

@@ -313,8 +313,10 @@ impl SecretForm {
 /// The open form that lists a new secret in a project.
 #[derive(Default)]
 pub struct SecretAdd {
-    /// The project whose file gets the entry. Empty until the person chose one.
-    pub project: String,
+    /// The projects whose files get the entry.
+    pub projects: Vec<String>,
+    /// Those a save that failed part of the way has listed it in already.
+    wrote: Vec<String>,
     pub busy: bool,
     /// Add was pressed: an empty name or list now says so.
     pub tried: bool,
@@ -329,6 +331,13 @@ pub struct SecretAdd {
     sent: usize,
     /// The value field's focus, made when the form opens.
     pub focus: Option<FocusHandle>,
+}
+
+impl SecretAdd {
+    /// Whether a chosen project lists another secret by this name.
+    fn taken(&self, w: &World, name: &str) -> bool {
+        self.projects.iter().any(|p| !self.wrote.contains(p) && listed_in(w, p, name))
+    }
 }
 
 /// The field one request's URL is typed in.
@@ -374,7 +383,6 @@ pub const METHODS: [&str; 8] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE",
 const METHOD_MENU: &str = "secret-method";
 /// The menu of projects a secret can be added to, in its edit panel.
 const JOIN_MENU: &str = "secret-join";
-const PROJECT_MENU: &str = "secret-project";
 
 /// Runs `coop __desktop-secrets list` in the project's folder: Ok when the project file now lists
 /// the secret, or coop's own sentence for why it does not. No value is involved.
@@ -812,7 +820,7 @@ pub(super) fn fault_line(text: &'static str) -> Div {
 }
 
 pub(super) fn label(text: impl Into<gpui::SharedString>) -> Div {
-    div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text.into())
+    div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(text.into())
 }
 
 fn code(text: impl Into<gpui::SharedString>) -> Div {
@@ -838,24 +846,13 @@ fn need(entry: &SecretEntry) -> u8 {
     }
 }
 
-/// Whether a row matches the filter: its name, a site or a project, in any letter case.
-fn matches(n: &Named, query: &str) -> bool {
-    let has = |text: &str| text.to_lowercase().contains(query);
-    query.is_empty()
-        || has(n.name)
-        || n.listed.iter().any(|(p, e)| has(&p.name) || e.hosts.iter().chain(e.saved_hosts.iter()).any(|h| has(h)))
-        || n.shares.iter().any(|path| has(path))
-}
-
 /// The secrets of the Loadout page: one table with a row per saved value, the rows that need the person first.
-/// A selected project keeps the rows it is in, and the filter the rows it matches.
+/// A selected project keeps the rows it is in.
 pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> Div {
     let only = shell.scope.project.as_deref();
-    let query = shell.secret_search.read(cx).content.trim().to_lowercase();
     let mut all = named(w, only);
     // A deleted row goes at the press, not when coop's next reading arrives.
     all.retain(|n| !shell.secret_deleting.iter().any(|(name, project, at)| at.elapsed() < DELETE_HIDES && *name == n.name && n.has(project)));
-    all.retain(|n| matches(n, &query));
     // Stable: within a group the rows stay by name.
     all.sort_by_key(|n| std::cmp::Reverse(n.ask.is_some() as u8 + need(n.worst())));
     let waiting = all.iter().filter(|n| n.ask.is_some() || need(n.worst()) > 0).count();
@@ -911,101 +908,16 @@ pub fn table(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<S
         }
         rows.push(row(shell, n, i, beside, cx).into_any_element());
     }
-    // With no secret and no filter the page is its introduction alone, without the table's frame.
-    let blank = all.is_empty() && query.is_empty();
-    let none = all.is_empty().then(|| {
-        if !query.is_empty() {
-            return div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child("No secret matches the filter.");
-        }
-        let title = match only {
-            Some(project) => format!("{project} has no secrets yet"),
-            None => "No secrets yet".to_string(),
-        };
+    if all.is_empty() {
         let at = only.unwrap_or("").to_string();
-        div()
-            .w_full()
-            .pt(px(96.))
-            .pb(px(theme::SPACE_32))
-            .flex()
-            .flex_col()
-            .items_center()
-            .text_align(gpui::TextAlign::Center)
-            .child(div().type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
-            .child(
-                div()
-                    .mt(px(theme::SPACE_12))
-                    .max_w(px(460.))
-                    .type_md()
-                    .text_color(theme::muted())
-                    .child("Agents need API keys, and with co:op they never hold one. The sandbox sends a placeholder, and co:op swaps in the real value on the requests you approved."),
-            )
-            .child(how_it_works().mt(px(theme::SPACE_32)))
-            .when(shell.secret_add.is_none(), |d| {
-                d.child(div().mt(px(theme::SPACE_32)).child(ButtonSize::REGULAR.button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)))))
-            })
-    });
-    if blank {
-        return div().flex_none().children(none);
+        let add = super::loadout::blank_button("secret-add-first", "Add a secret", true).on_click(cx.listener(move |this, _, window, cx| this.open_secret_add(&at, window, cx)));
+        return super::loadout::blank_page(
+            super::loadout::none_yet(shell, "secrets"),
+            "Agents need API keys, and with co:op they never hold one. The sandbox sends a placeholder, and co:op swaps in the real value on the requests you approved.",
+            shell.secret_add.is_none().then_some(add),
+        );
     }
-    panel().flex_none().flex().flex_col().overflow_hidden().child(head).when(!all.is_empty(), |d| d.child(columns)).children(rows).children(none)
-}
-
-/// The path of a secret in three steps, for the page with none yet: what the sandbox holds, what
-/// co:op does on the way out, and what the site receives.
-fn how_it_works() -> Div {
-    // One line of three stops: the label over what the request holds there, and a caption under it.
-    let stop = |label: &'static str, holds: gpui::AnyElement, says: &'static str| {
-        div()
-            .flex_none()
-            .w(px(188.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(div().type_xs().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).whitespace_nowrap().child(label.to_uppercase()))
-            .child(div().mt(px(theme::SPACE_12)).h(px(32.)).flex().items_center().child(holds))
-            .child(div().mt(px(theme::SPACE_12)).type_sm().text_color(theme::muted()).whitespace_nowrap().child(says))
-    };
-    let held = |text: &'static str, color: gpui::Hsla| {
-        div().h(px(30.)).px(px(theme::SPACE_12)).flex().items_center().rounded(px(theme::RADIUS_6)).bg(theme::fill_control()).border_1().border_color(theme::rule()).child(mono(text).text_color(color)).into_any_element()
-    };
-    let swap = div().size(px(30.)).flex().items_center().justify_center().rounded_full().border_1().border_color(theme::ring()).child(icon(Glyph::SignIn, theme::ICON_SM, theme::amber())).into_any_element();
-    // The lines join the three middles: the label above and the caption below are the same height on each stop.
-    // One request and its answer, every seven seconds: a grey dot (the placeholder) to co:op, an
-    // amber one (the real value) on to the site, and the answer back in green. Held still under
-    // Reduce Motion and in a picture.
-    const LINE: f32 = 72.;
-    const DOT: f32 = 5.;
-    let at = if crate::charts::still() { None } else { Some((crate::model::now() % 7.) as f32) };
-    // The frame loop has no later wake, so the rest between two requests keeps the frames coming too.
-    if at.is_some() {
-        crate::charts::mark_moved();
-    }
-    // Each leg takes one second: out over the first line, out over the second, back over each.
-    let dot = |second: bool| -> Option<(f32, gpui::Hsla)> {
-        let t = at?;
-        let ease = |x: f32| x * x * (3. - 2. * x);
-        match (second, t) {
-            (false, t) if t < 1. => Some((ease(t), theme::muted())),
-            (true, t) if (1.1..2.1).contains(&t) => Some((ease(t - 1.1), theme::amber())),
-            (true, t) if (2.2..3.2).contains(&t) => Some((1. - ease(t - 2.2), theme::success())),
-            (false, t) if (3.2..4.2).contains(&t) => Some((1. - ease(t - 3.2), theme::success())),
-            _ => None,
-        }
-    };
-    let line = |second: bool| {
-        div().flex_none().relative().w(px(LINE)).h(px(1.)).bg(theme::rule()).when_some(dot(second), |d, (x, color)| {
-            d.child(div().absolute().top(px(-DOT / 2. + 0.5)).left(px(x * (LINE - DOT))).size(px(DOT)).rounded_full().bg(color))
-        })
-    };
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(stop("Sandbox", held("Bearer placeholder", theme::muted()), "all the agent ever holds"))
-        .child(line(false))
-        .child(stop("co:op", swap, "swaps the value in"))
-        .child(line(true))
-        .child(stop("Site", held("Bearer ghp_••••••", theme::text()), "only the sites you chose"))
+    panel().flex_none().flex().flex_col().overflow_hidden().child(head).child(columns).children(rows)
 }
 
 /// What a secret still needs from the person, for the overview of the Loadout page.
@@ -1182,39 +1094,12 @@ fn row(shell: &Shell, n: &Named, i: usize, beside: bool, cx: &mut Context<Shell>
 /// per request it may be sent with.
 pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let add = shell.secret_add.as_ref()?;
-    let choosing = shell.run_menu == Some(PROJECT_MENU);
-    let project = div()
-        .relative()
-        .flex()
-        .child(
-            ButtonSize::REGULAR
-                .chevron()
-                .button("secret-project", if add.project.is_empty() { "Choose a project".to_string() } else { add.project.clone() }, false)
-                .when(choosing, |d| d.bg(theme::wash_control_hover()))
-                .tipped("The project whose .agent/project.yaml gets the entry. Add it to another project later the same way.")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_menu = if this.run_menu == Some(PROJECT_MENU) { None } else { Some(PROJECT_MENU) };
-                    cx.notify();
-                })),
-        )
-        .when(choosing, |d| {
-            let mut card = menu_card("menu-secret-project", 260., cx).top(gpui::relative(1.)).left_0().below_gap(4.);
-            // One more project for a known secret: only the projects that do not list it yet.
-            let known = shell.secret_name.read(cx).text();
-            let lists = |p: &Project| p.secrets.as_ref().is_some_and(|s| s.entries.iter().any(|e| e.name == known));
-            for (n, project) in w.projects.iter().enumerate().filter(|(_, p)| !lists(p)) {
-                let name = project.name.clone();
-                card = card.child(menu_row(("secret-project-choice", n), None, project.name.clone(), None, project.name == add.project).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(add) = this.secret_add.as_mut() {
-                        add.project = name.clone();
-                    }
-                    this.run_menu = None;
-                    cx.notify();
-                })));
-            }
-            d.child(gpui::deferred(card))
-        });
-    let no_project = add.tried && add.project.is_empty();
+    let chosen = add.projects.iter().map(|p| (p.clone(), p.clone())).collect();
+    // A project that lists a secret by this name already is not offered.
+    let known = shell.secret_name.read(cx).text();
+    let offers = w.projects.iter().filter(|p| !add.projects.contains(&p.name) && !listed_in(w, &p.name, &known)).map(|p| (p.name.clone(), p.name.clone())).collect();
+    let projects = super::loadout::project_chips(shell, chosen, offers, !add.busy, cx);
+    let no_project = add.tried && add.projects.is_empty();
     let close = icon_button("close-secret-add", Glyph::Close, "Closes the form. Nothing is added.").on_click(cx.listener(|this, _, _, cx| this.close_secret_add(cx)));
     let part = |title: &'static str, body: Div| div().flex().flex_col().gap(px(theme::SPACE_6)).child(label(title)).child(body);
     let menu_open = shell.run_menu == Some(METHOD_MENU);
@@ -1273,7 +1158,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
             .children(fault.map(fault_line))
     }));
     let name = shell.secret_name.read(cx).text();
-    let name_says = name_fault(&name).or(listed_in(w, &add.project, &name).then_some(NAME_TAKEN)).or((add.tried && name.trim().is_empty()).then_some("Give the secret a name."));
+    let name_says = name_fault(&name).or(add.taken(w, &name).then_some(NAME_TAKEN)).or((add.tried && name.trim().is_empty()).then_some("Give the secret a name."));
     let none_typed = add.tried && add.rows.iter().all(|(_, url)| url.read(cx).text().trim().is_empty());
     let body = div()
         .id("secret-add-body")
@@ -1285,7 +1170,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
-        .child(part("Project", project).children(no_project.then(|| fault_line("Choose the project that uses it."))))
+        .child(part("Projects", projects).children(no_project.then(|| fault_line("Choose a project that uses it."))))
         .child(part("Name", div().child(shell.secret_name.clone())).children(name_says.map(fault_line)))
         .children(add.focus.as_ref().map(|focus| {
             let field = value_field(ValueOf { of: ValueIn::Add, bad: short(&add.value).is_some(), value: &add.value, sent: add.sent, focus, empty: "Paste it now, or add it later" }, cx);
@@ -1294,7 +1179,7 @@ pub fn add_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Di
         .child(
             part("Requests that may carry it", rows)
                 .children(none_typed.then(|| fault_line("Add at least one request URL.")))
-                .child(div().type_sm().text_color(theme::muted()).child("co:op puts the value on these requests only. * stands for one path segment, ** for every path below.")),
+                .child(super::loadout::hint("* stands for one path segment, ** for every path below.")),
         )
         .when_some(add.error.clone(), |d, error| d.child(notice(Tone::Warn, "Not added", error)))
         .scrolled(&shell.scroll("secret-add-body"));
@@ -1454,7 +1339,8 @@ pub fn chat_card(shell: &Shell, key: (usize, usize, usize), dir: &str, name: &st
                         .gap(px(theme::SPACE_2))
                         .max_h(px(theme::LINE_LG * (MOST as f32 + 0.5)))
                         .overflow_y_scroll()
-                        .children(sends.iter().map(line)),
+                        .children(sends.iter().map(line))
+                        .scrolled(&shell.scroll(&format!("secret-sends-{uid}"))),
                 )
             })
     };
@@ -1772,7 +1658,7 @@ pub fn form_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<D
         .child(
             part("Requests that may carry it", requests)
                 .children(allow)
-                .child(div().type_sm().text_color(theme::muted()).child("co:op puts the value on these requests only. * stands for one path segment, ** for every path below.")),
+                .child(super::loadout::hint("* stands for one path segment, ** for every path below.")),
         )
         .child(
             part(
@@ -2139,7 +2025,7 @@ impl Shell {
         self.clear_network_panel();
         self.secret_remove = None;
         self.secret_name.update(cx, |i, cx| i.set_text("", cx));
-        self.secret_add = Some(SecretAdd { project: project.to_string(), rows: vec![("GET", request_field(cx))], focus: Some(cx.focus_handle()), ..Default::default() });
+        self.secret_add = Some(SecretAdd { projects: Some(project).filter(|p| !p.is_empty()).map(str::to_string).into_iter().collect(), rows: vec![("GET", request_field(cx))], focus: Some(cx.focus_handle()), ..Default::default() });
         let focus = gpui::Focusable::focus_handle(self.secret_name.read(cx), cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -2174,7 +2060,7 @@ impl Shell {
         let taken = {
             let shared = self.shared();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            listed_in(&world, &add.project, &name)
+            add.taken(&world, &name)
         };
         marks.push((self.secret_name.clone(), taken || name_fault(&name).is_some() || tried && name.trim().is_empty()));
         for (field, bad) in marks {
@@ -2213,7 +2099,7 @@ impl Shell {
 
     pub fn close_secret_add(&mut self, cx: &mut Context<Self>) {
         self.secret_add = None;
-        if self.run_menu == Some(METHOD_MENU) || self.run_menu == Some(PROJECT_MENU) {
+        if self.run_menu == Some(METHOD_MENU) || self.run_menu == Some(super::loadout::PROJECT_MENU) {
             self.run_menu = None;
         }
         cx.notify();
@@ -2226,16 +2112,16 @@ impl Shell {
         let name = self.secret_name.read(cx).text().trim().to_string();
         let requests: Vec<String> = self.secret_add.iter().flat_map(|a| a.rows.iter()).map(|(method, url)| (method, url.read(cx).text().trim().to_string())).filter(|(_, url)| !url.is_empty()).map(|(method, url)| format!("{method} {url}")).collect();
         let demo = self.mode == Mode::Demo;
-        let dir = self.secret_add.as_ref().and_then(|a| self.project_path(&a.project)).filter(|_| !demo);
+        let dirs: Option<Vec<String>> = self.secret_add.as_ref().and_then(|a| a.projects.iter().map(|p| self.project_path(p)).collect());
         let taken = {
             let shared = self.shared();
             let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            self.secret_add.as_ref().is_some_and(|a| listed_in(&world, &a.project, &name))
+            self.secret_add.as_ref().is_some_and(|a| a.taken(&world, &name))
         };
         let Some(add) = self.secret_add.as_mut().filter(|a| !a.busy) else { return };
         add.tried = true;
         let faulty = taken || name_fault(&name).is_some() || short(&add.value).is_some() || requests.iter().any(|r| r.split_once(' ').is_some_and(|(_, url)| url_fault(url).is_some()));
-        if name.is_empty() || requests.is_empty() || faulty || add.project.is_empty() {
+        if name.is_empty() || requests.is_empty() || faulty || add.projects.is_empty() {
             // Each field says its own fault under itself.
             add.error = None;
             return cx.notify();
@@ -2244,13 +2130,15 @@ impl Shell {
             self.secret_add = None;
             return self.say("The demo adds nothing", cx);
         }
-        let Some(dir) = dir else {
-            add.error = Some("The project’s folder is not on this Mac.".into());
+        let Some(dirs) = dirs else {
+            add.error = Some("A project’s folder is not on this Mac.".into());
             return cx.notify();
         };
         add.busy = true;
         add.error = None;
-        let project = add.project.clone();
+        let projects = add.projects.clone();
+        let (again, new): (Vec<_>, Vec<_>) = projects.iter().zip(&dirs).map(|(p, dir)| (add.wrote.contains(p), (dir.clone(), requests.clone()))).partition(|(wrote, _)| *wrote);
+        let lines = |of: Vec<(bool, (String, Vec<String>))>| of.into_iter().map(|(_, to)| to).collect::<Vec<_>>();
         let typed = !add.value.is_empty();
         add.sent = add.value.chars();
         let value = typed.then(|| std::mem::take(&mut add.value));
@@ -2260,7 +2148,7 @@ impl Shell {
                 hosts.push(host);
             }
         }
-        let job = Job { name: name.clone(), seen: Vec::new(), joins: vec![(dir.clone(), requests.clone())], edits: Vec::new(), targets: vec![dir.clone()], leave: Vec::new(), hosts, store: typed };
+        let job = Job { name: name.clone(), seen: Vec::new(), joins: lines(new), edits: lines(again), targets: dirs.clone(), leave: Vec::new(), hosts, store: typed };
         cx.spawn(async move |this, cx| {
             // The new status is applied in the step that changes the form, not a frame before it.
             let (hold, (saved, back)) = cx.background_executor().spawn(async move { (live::hold(), run(&job, value)) }).await;
@@ -2270,11 +2158,12 @@ impl Shell {
                     Saved::Done { .. } => {
                         let cover = this.secret_add.take();
                         // The sites of an entry typed here are the person's own from now on.
-                        this.secret_typed.retain(|(d, n, _)| !(*d == dir && *n == name));
-                        this.secret_typed.push((dir.clone(), name.clone(), requests.clone()));
-                        crate::diagnostics::note(&dir, "Save secret", 0., if typed { "Saved" } else { "Listed" });
+                        this.secret_typed.retain(|(d, n, _)| !(dirs.contains(d) && *n == name));
+                        this.secret_typed.extend(dirs.iter().map(|dir| (dir.clone(), name.clone(), requests.clone())));
+                        crate::diagnostics::note(&dirs[0], "Save secret", 0., if typed { "Saved" } else { "Listed" });
                         this.say(if typed { format!("Added {name}. It works after you approve the access request") } else { format!("Listed {name}. It still needs its value") }, cx);
-                        this.open_approval_here(&project, cx);
+                        this.approval_next = projects.clone();
+                        this.open_approval_here(&projects[0], cx);
                         this.cover_approval(None, cover, hold, cx);
                         return;
                     }
@@ -2283,7 +2172,13 @@ impl Shell {
                             Saved::Refused(why) => why,
                             _ => "The project file changed while you typed. Nothing was saved. Try again.".to_string(),
                         };
+                        let listed: Vec<String> = {
+                            let shared = this.shared();
+                            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                            projects.iter().filter(|p| listed_in(&world, p, &name)).cloned().collect()
+                        };
                         if let Some(add) = this.secret_add.as_mut() {
+                            add.wrote = listed;
                             add.busy = false;
                             add.sent = 0;
                             add.error = Some(why);

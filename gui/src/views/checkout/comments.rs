@@ -16,6 +16,8 @@ pub(crate) struct Comments {
     active: Option<Quote>,
     editing: Option<usize>,
     saved: Vec<Note>,
+    /// The place of the quoted code of an earlier comment.
+    quoted: Scroll,
 }
 
 struct Note {
@@ -141,7 +143,7 @@ impl Comments {
             }
         })
         .detach();
-        Self { input, summary, drag: None, active: None, editing: None, saved: Vec::new() }
+        Self { input, summary, drag: None, active: None, editing: None, saved: Vec::new(), quoted: Default::default() }
     }
 
     pub(super) fn is_empty(&self, cx: &gpui::App) -> bool {
@@ -389,7 +391,8 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                     .type_sm()
                     .font_family(MONO)
                     // Drawn with each hidden or reordering character by its code; the quote keeps the real text.
-                    .child(q.code.trim_end().lines().map(crate::model::shown_line).collect::<Vec<_>>().join("\n")),
+                    .child(q.code.trim_end().lines().map(crate::model::shown_line).collect::<Vec<_>>().join("\n"))
+                    .scrolled(&c.quoted),
             )
         });
     let mut buttons = Vec::new();

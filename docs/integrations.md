@@ -475,8 +475,8 @@ read, co:op refuses to start a box that loads your servers. A project can't take
 your servers for its own, even when it doesn't get that server.
 
 In the desktop app, **Loadout** does the same: select a project and use the switch on a server's row,
-or open the server to change its address, token and projects. **Test** connects from your computer
-and lists the server's tools.
+or open the server to change its address, token and projects. An open server lists its tools, read
+from your computer.
 
 An agent in the app can also ask for a web server its work needs. Its message shows a card with the
 server's name, address and the agent's reason, and a field for a token. Only you can add it, and it

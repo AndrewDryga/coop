@@ -1064,7 +1064,8 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         compose(body, shell, w, form, draft, stale.is_none() && branch.is_none(), cx)
     } else {
         body
-    };
+    }
+    .scrolled(&shell.scroll("pr-preview"));
     let view_only =
         unavailable.is_some() || (!push && !draft.edit_body) || form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Merged);
     let footer = div()

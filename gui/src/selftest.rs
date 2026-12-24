@@ -436,13 +436,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, _| s.preferences = before);
     key(cx, "escape");
     check("Escape dismisses Settings", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    // A Markdown file opens over the window, a diagram in it is drawn, and Escape closes it.
+    let page = std::env::temp_dir().join(format!("coop-gui-selftest-page-{}.md", std::process::id()));
+    let _ = std::fs::write(&page, "# Page\n\n```mermaid\ngraph LR\nA[Start] --> B{Ok?}\nB -->|yes| C\n```\n\n```actions\nstop now\n```\n");
+    let _ = window.update(cx, |s, _, cx| s.read_document(&page.to_string_lossy(), cx));
+    snap(cx, "document");
+    check("a Markdown file opens in the reader", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Document)).unwrap_or(false));
+    key(cx, "escape");
+    check("Escape closes the reader", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    let _ = std::fs::remove_file(&page);
     // The Presets page: a row opens its texts, a change stays unsaved, and Escape closes one layer.
     key(cx, "cmd-,");
     press_placed(cx, "settings page Presets");
     press_placed(cx, "preset role thinker");
     check("a preset's row opens its texts", window.update(cx, |s, _, cx| s.presets.editing(cx) == (false, Some(1))).unwrap_or(false));
-    let field = window.update(cx, |s, _, _| s.presets.dictates(false).map(|(field, _)| field)).ok().flatten();
-    let _ = cx.update(|cx| field.map(|field| field.update(cx, |i, cx| i.set_text("- Flaky tests", cx))));
+    let field = window.update(cx, |s, _, _| s.presets.reason_field()).ok().flatten();
+    let _ = cx.update(|cx| field.map(|field| field.update(cx, |i, cx| i.set_text("Flaky tests", cx))));
     check("a typed reason is a change to save", window.update(cx, |s, _, cx| s.presets.editing(cx).0).unwrap_or(false));
     snap(cx, "mac-presets");
     let _ = window.update(cx, |s, window, cx| s.stage_presets("model", window, cx));

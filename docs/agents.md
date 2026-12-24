@@ -987,7 +987,8 @@ press **Skills**:
 - **Import from URL** finds the skills in a public GitHub repository or folder, or at an `https://`
   link to one `SKILL.md`. Read each one, scripts included, before you import it: agents follow this text.
 - Give a skill to all projects or to chosen ones. With one project selected, each row has a switch.
-- Open a skill from a project's own repository to share a copy of it with other projects.
+- Open a skill from a project's own repository to edit it there, or press **Share with other
+  projects** to give them a copy.
 
 An imported skill stays at the commit you read. **Check for update** shows the newer version, and
 nothing changes until you press **Update**. An update replaces any edits you made to the skill.

@@ -326,9 +326,10 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
     let mut used: Vec<(f64, f32, Vec<&crate::views::secrets::UseMark>)> = Vec::new();
     for m in moments {
         let x = x0 + ((m.t - start) / window_s) as f32 * width;
-        match used.last_mut() {
-            Some(g) if (x - g.1).abs() < 4.0 => g.2.push(m),
-            _ => used.push((m.t, x, vec![m])),
+        // One mark per kind, in its own colour, however close another kind's is.
+        match used.iter_mut().rev().take_while(|g| (x - g.1).abs() < 4.0).find(|g| g.2[0].kind == m.kind) {
+            Some(g) => g.2.push(m),
+            None => used.push((m.t, x, vec![m])),
         }
     }
     // A blocked try under the pointer comes first; a use is shown when none is.
@@ -347,9 +348,10 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         _ => gpui::point(mouse.x + px(14.), mouse.y + px(16.)),
     };
     let mut marks: Vec<charts::Mark> = groups.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot == Some(i), color: theme::danger() }).collect();
-    marks.extend(used.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot_use == Some(i), color: theme::success() }));
+    marks.extend(used.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot_use == Some(i), color: g.2[0].kind.color() }));
     let use_popup = hot_use.map(|i| {
-        let moments = &used[i].2;
+        // Marks of other kinds that nearly touch this one are under the same pointer.
+        let moments: Vec<_> = used.iter().filter(|g| (g.1 - used[i].1).abs() < 4.0).flat_map(|g| &g.2).collect();
         // One line per secret or server under its kind, with how many requests or sign-ins.
         use super::loadout::Kind;
         let kinds = [(Kind::Secrets, "Secret used"), (Kind::Mcp, "MCP request"), (Kind::Ssh, "SSH sign-in")];
@@ -366,7 +368,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .child(status(title, theme::success()))
+                .child(status(title, kind.color()))
                 .child(num(crate::model::clock(first.at)).type_sm().text_color(theme::muted()));
             let rows = names.into_iter().map(|(name, n)| {
                 div()
@@ -526,6 +528,7 @@ fn dash(color: gpui::Hsla) -> AnyElement {
 
 /// The chart's legend, with the marks of a blocked try and of a use.
 pub fn legend(t: &Throughput) -> Div {
+    use super::loadout::Kind;
     let (rx, tx) = t.now();
     // On a narrow card each part gives way: its words end in an ellipsis inside the card, and
     // hovering shows them whole.
@@ -542,7 +545,7 @@ pub fn legend(t: &Throughput) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(item(dash(theme::danger()), "Blocked".into()))
-        .child(item(dash(theme::success()), "Secret, MCP or SSH used".into()))
+        .children([(Kind::Secrets, "Secret"), (Kind::Mcp, "MCP"), (Kind::Ssh, "SSH")].map(|(kind, name)| item(dash(kind.color()), name.into())))
         .child(item(icon(Glyph::Fetch, theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
         .child(item(icon(Glyph::Push, theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }

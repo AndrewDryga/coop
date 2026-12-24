@@ -2161,7 +2161,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         } else {
                             notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
                         }
-                    }),
+                    })
+                    .scrolled(&shell.scroll(&format!("approval-refused-{name}-{headline}"))),
             )
             .child(
                 div()

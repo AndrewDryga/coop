@@ -1,6 +1,7 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -454,6 +455,95 @@ func readSkillFolder(dir string) (skills.Files, error) {
 		return nil, err
 	}
 	return files, files.Check()
+}
+
+// EditProjectSkill changes the two texts of one of repo's own skills in its SKILL.md, when the skill is
+// still what the person was shown. The new file is written where no box can reach it and renamed into
+// place, as an approved host file is.
+func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) error {
+	files, err := ReadProjectSkill(cfg, repo, name)
+	if err != nil {
+		return err
+	}
+	if files.Digest() != shown {
+		return ErrSkillsChanged
+	}
+	was := files[skills.Main].Data
+	if err := files.SetText(name, when, body); err != nil {
+		return err
+	}
+	if err := files.Check(); err != nil {
+		return err
+	}
+	data := files[skills.Main].Data
+	if bytes.Equal(data, was) {
+		return nil
+	}
+	sources, err := openRepositorySources(repo)
+	if err != nil {
+		return err
+	}
+	defer sources.Close()
+	folder, err := sources.resolveSource(filepath.Join(projectSkillsSource(sources), name))
+	if err != nil {
+		return err
+	}
+	home, err := hostFilesHome(sources.path)
+	if err != nil {
+		return err
+	}
+	// Held open: a box that moves another folder into its place changes neither the check nor the write.
+	dir, err := safefile.OpenDir(sources.dir, folder)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return withHostFilesLock(context.Background(), home, func() error {
+		// The folders on the way are recorded first, so the file is written only while they are the same ones.
+		parents := make(hostFileParents)
+		for _, at := range []string{filepath.ToSlash(folder), publishDir} {
+			found, err := parents.walk(sources.dir, at, recordParent)
+			if err != nil {
+				return err
+			}
+			if found != nil {
+				_ = found.Close()
+			}
+		}
+		if err := parents.verifyDir(sources.dir, filepath.ToSlash(folder), dir); err != nil {
+			return ErrSkillsChanged
+		}
+		staging := &hostFileStaging{parents: parents, root: sources.dir}
+		defer staging.close()
+		stage, err := staging.open()
+		if err != nil {
+			return err
+		}
+		now := readHostFile(dir, skills.Main)
+		same := func() bool {
+			again := readHostFile(dir, skills.Main)
+			return again.exists && again.problem == "" && again.mode == now.mode && bytes.Equal(again.data, was)
+		}
+		renamed := false
+		err = replaceFileAt(sources.dir, stage, staging, path.Join(filepath.ToSlash(folder), skills.Main), data, now.mode, nil, func(step string, at *os.File, file string) error {
+			renamed = renamed || step == "renamed"
+			if err := publishStep(step, at, file); err != nil {
+				return err
+			}
+			if step == "staged" && !same() {
+				return ErrSkillsChanged
+			}
+			return nil
+		})
+		// A second name for the new file takes it off again: the person's file goes back.
+		if err != nil && renamed && !readHostFile(dir, skills.Main).exists {
+			err = errors.Join(err, replaceFileAt(dir, stage, nil, skills.Main, was, now.mode, nil, nil))
+		}
+		if errors.Is(err, ErrHostFilesChanged) {
+			return ErrSkillsChanged
+		}
+		return err
+	})
 }
 
 // ShareProjectSkill copies one of repo's own skills into the library, when it is still what the person
