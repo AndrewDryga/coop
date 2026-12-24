@@ -332,6 +332,7 @@ func (antigravityAgent) CredentialBroker() CredentialBrokerSpec {
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (antigravityAgent) NativeMCPFile() string { return filepath.Join("config", "mcp_config.json") }
 
+func (a antigravityAgent) SettingsFile() string        { return a.NativeMCPFile() }
 func (antigravityAgent) DefaultSettings(string) string { return "" }
 
 // A server definition can contain commands and inline bearer headers.

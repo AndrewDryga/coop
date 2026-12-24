@@ -127,7 +127,7 @@ type NativeMCPFiler interface {
 // ReviewedSettings selects the primary settings before resolving MCP names.
 // Only reviewed bytes feed the renderer or a launch's editable copy.
 type ReviewedSettings interface {
-	NativeMCPFiler
+	SettingsFile() string
 	DefaultSettings(workdir string) string
 	SettingsChanges(before, after []byte) ([]string, error)
 }
@@ -144,6 +144,15 @@ type RootSettings interface {
 type EditableSettings interface {
 	RootSettings
 	SettingsHistoryDir() string
+}
+
+// HistorySidecars lists data directories used for prompt recall and undo.
+// They follow the same owner and generation as the conversation store.
+type HistorySidecars interface {
+	HistorySidecars() []string
+	HistoryFiles() (prompts, preferences string)
+	RestoreMarketplace(dir string) error
+	Preferences([]byte) (map[string]json.RawMessage, error)
 }
 
 // PersonalInputs declares additional folders of user-authored definitions

@@ -761,6 +761,7 @@ func (a grokAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []strin
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (grokAgent) NativeMCPFile() string { return "config.toml" }
 
+func (a grokAgent) SettingsFile() string        { return a.NativeMCPFile() }
 func (grokAgent) DefaultSettings(string) string { return "" }
 func (grokAgent) SettingsHistoryDir() string    { return "sessions" }
 func (grokAgent) ValidateSettings(path string, shared bool) error {

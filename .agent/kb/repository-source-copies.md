@@ -91,6 +91,7 @@ an immediate child of a run folder or its filtered `files` folder.
 
 ## Changelog
 
+- 2026-12-23 — Claude settings and plugin manifests bind to separate approval records. Recheck the complete plugin tree before each launch. See claude-first-run-answers.
 - 2026-12-23 — Keep Claude personal hooks together for review. An existing project hooks mount takes precedence and stays outside the personal draft.
 - 2026-12-23 — Review the Antigravity config directory as one group. Omit the nested agents mount and generated MCP file before scanning for edits. Changed private files stay outside mounted folders.
 - 2026-12-23 — give Grok a writable private root with a nested sessions bind. Save only native settings and keep unexpected sign-ins for private recovery.

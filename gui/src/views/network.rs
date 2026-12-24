@@ -1583,9 +1583,10 @@ fn review_part(part: &crate::approve::Part) -> Div {
 
 /// One file a box proposes to change on this computer: its path, what happens to it, then what
 /// runs it, who proposes it and every changed line.
-fn host_file_change(change: &crate::approve::FileChange) -> Div {
+fn host_file_change(change: &crate::approve::FileChange, folder: bool) -> Div {
     let (plus, minus) = (change.rows.iter().filter(|r| r.mark == '+').count(), change.rows.iter().filter(|r| r.mark == '-').count());
     let what = match change.operation.as_str() {
+        "create" if folder => "new folder",
         "create" => "new file",
         "modify" => "changed",
         "delete" => "removed",
@@ -1638,6 +1639,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             "Personal rules for future sessions",
             "These rules can change which instructions an agent follows or which commands it can run without asking.",
         )
+    } else if files.personal_kind == "plugins" {
+        (
+            "Personal plugins for future sessions",
+            "Claude can load commands, tools and hooks from plugins. Check the whole folder before applying.",
+        )
     } else if files.personal_kind == "hooks" {
         (
             "Personal hooks for future sessions",
@@ -1653,7 +1659,9 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
     } else {
         (crate::approve::HOST_FILES_TITLE, "A box proposes these changes. Nothing changes in the project until you apply them.")
     };
+    let folder = files.personal_kind == "plugins";
     let apply = match files.applicable {
+        1 if folder => "Apply folder".to_string(),
         1 => "Apply 1 file".to_string(),
         n => format!("Apply {n} files"),
     };
@@ -1730,7 +1738,7 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             )
         })
         .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
-        .children(files.changes.iter().map(host_file_change))
+        .children(files.changes.iter().map(|change| host_file_change(change, folder)))
         .children(result)
         .children(buttons)
 }

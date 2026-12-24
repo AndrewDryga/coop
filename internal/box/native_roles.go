@@ -115,7 +115,7 @@ func (h personalFolder) folders() []personalFolder {
 // configuration folder when an adapter has one. Never import broker state.
 func (h personalFolder) settings() personalFolder {
 	a, _ := agents.Get(h.owner.Provider)
-	h.kind, h.sub = "settings", filepath.Join("home", filepath.Dir(a.(agents.ReviewedSettings).NativeMCPFile()))
+	h.kind, h.sub = "settings", filepath.Join("home", filepath.Dir(a.(agents.ReviewedSettings).SettingsFile()))
 	return h
 }
 
@@ -215,7 +215,7 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 	out := map[string]personalFile{}
 	if h.kind == "settings" && h.sub == "home" {
 		provider, _ := agents.Get(h.owner.Provider)
-		path := provider.(agents.ReviewedSettings).NativeMCPFile()
+		path := provider.(agents.ReviewedSettings).SettingsFile()
 		data, err := readPersonalFile(root, path, 4<<20)
 		if errors.Is(err, os.ErrNotExist) {
 			return out, nil
@@ -233,7 +233,7 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 		// the provider's agent definitions. Never import its mountpoint.
 		provider, _ := agents.Get(h.owner.Provider)
 		bundled = filepath.Base(provider.NativeSubagents().HomeDir)
-		settings = filepath.Base(provider.(agents.ReviewedSettings).NativeMCPFile())
+		settings = filepath.Base(provider.(agents.ReviewedSettings).SettingsFile())
 		limit = 4 << 20
 	}
 	if h.kind == "skills" {
@@ -242,6 +242,11 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 			bundled = b.BundledSkillsDir()
 		}
 	}
+	maximum, budget := maxOwnAgentFiles, 8<<20
+	if h.kind == "plugins" {
+		// Marketplace archives contain many small files and bundled executables.
+		maximum, budget, limit = 16384, 128<<20, 32<<20
+	}
 	count, total := 0, 0
 	var visit func(*os.File, string, int) error
 	visit = func(dir *os.File, prefix string, depth int) error {
@@ -249,7 +254,7 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 			return errors.New("personal provider folders are too deeply nested")
 		}
 		// Read one overflow entry as well as the possible bundled folder.
-		entries, err := dir.ReadDir(maxOwnAgentFiles + 2)
+		entries, err := dir.ReadDir(maximum + 2)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -271,8 +276,8 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 				}
 			}
 			count++
-			if count > maxOwnAgentFiles {
-				return fmt.Errorf("more than %d personal files", maxOwnAgentFiles)
+			if count > maximum {
+				return fmt.Errorf("more than %d personal files", maximum)
 			}
 			if !utf8.ValidString(name) {
 				return errors.New("a personal file name is not UTF-8")
@@ -295,8 +300,8 @@ func (h personalFolder) readInputs(root *os.File, generated string) (map[string]
 				return fmt.Errorf("read personal file %q: %w", path, err)
 			}
 			total += len(data.Data)
-			if total > 8<<20 {
-				return errors.New("personal files exceed 8 MiB")
+			if total > budget {
+				return fmt.Errorf("personal files exceed %d MiB", budget>>20)
 			}
 			out[path] = data
 		}
@@ -311,10 +316,14 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 		return nil, err
 	}
 	defer root.Close()
+	if h.kind == "plugins" {
+		files, err := h.pluginFiles(root)
+		return pluginManifest(files), err
+	}
 	if h.kind == "settings" && h.sub == "home" {
 		provider, _ := agents.Get(h.owner.Provider)
 		a := provider.(agents.ReviewedSettings)
-		path := a.NativeMCPFile()
+		path := a.SettingsFile()
 		data, err := readPersonalFile(root, path, 4<<20)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -347,7 +356,7 @@ func (h personalFolder) loose() (map[string]personalFile, error) {
 	if err == nil && h.nestedSettings() {
 		// Older generated file mounts may leave an empty placeholder.
 		provider, _ := agents.Get(h.owner.Provider)
-		file := filepath.Base(provider.(agents.ReviewedSettings).NativeMCPFile())
+		file := filepath.Base(provider.(agents.ReviewedSettings).SettingsFile())
 		if len(files[file].Data) == 0 {
 			delete(files, file)
 		}
@@ -413,6 +422,10 @@ func (h personalFolder) saveInputs(ctx context.Context, before personalSnapshot,
 			after[generated] = old
 		}
 	}
+	return h.saveChanges(ctx, before, after)
+}
+
+func (h personalFolder) saveChanges(ctx context.Context, before personalSnapshot, after map[string]personalFile) error {
 	draft := personalDraft{h.owner, map[string]string{}, map[string]personalFile{}}
 	versions := h.versions(before.Files)
 	for path, data := range after {
@@ -435,6 +448,25 @@ func (h personalFolder) saveInputs(ctx context.Context, before personalSnapshot,
 	}
 	return h.update(ctx, func(root *accountAuthorityRoot, _ personalSnapshot) error {
 		id := h.draftPrefix() + randid.Hex(8) + ".json"
+		if h.kind == "plugins" {
+			// The client can install the same catalog in concurrent fresh homes.
+			// Fold identical proposals without merging edits from different bases.
+			entries, err := os.ReadDir(h.dir)
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), h.draftPrefix()) && strings.HasSuffix(e.Name(), ".json") {
+					data, err := os.ReadFile(filepath.Join(h.dir, e.Name()))
+					if err != nil {
+						return err
+					}
+					if bytes.Equal(data, body) {
+						return nil
+					}
+				}
+			}
+		}
 		if h.kind == "settings" {
 			// The exact file a person reads stays outside every mounted home.
 			if h.sub != "home" {
@@ -551,7 +583,24 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 		if source.draft.Base[path] != versions[h.group(path)] {
 			change.Conflict = "another version was accepted after this box started"
 		}
-		if h.kind != "settings" {
+		if h.kind == "plugins" {
+			change.Trigger = "Claude can load commands, tools and hooks from these plugins."
+			if present {
+				loose := source.id == ""
+				location := h.pluginPath(data)
+				if loose {
+					location = filepath.Join(h.dir, "home", "plugins")
+				}
+				files, err := h.checkedPlugins(data, loose)
+				if err != nil {
+					change.Refused = "The plugin folder changed. Save it again and review the new version."
+				} else {
+					for _, note := range []string{fmt.Sprintf("Review all %d files in this folder on this computer.", len(files)), location, "Manifest SHA-256 " + change.CandidateSHA256} {
+						change.Diff = append(change.Diff, HostFileDiffRow{Kind: "note", Text: note})
+					}
+				}
+			}
+		} else if h.kind != "settings" {
 			change.Diff, change.Refused = hostFileDiff(old.Data, data.Data, &change)
 		} else {
 			// Settings may include bearer tokens, inline credentials or command
@@ -568,7 +617,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 							return r, ErrHostFilesChanged
 						}
 						rel = filepath.Join(rel, path)
-					} else if path != a.NativeMCPFile() {
+					} else if path != a.SettingsFile() {
 						return r, ErrHostFilesChanged
 					}
 					location = filepath.Join(h.dir, rel)
@@ -586,7 +635,7 @@ func (h personalFolder) review(repo string, snapshot personalSnapshot) (HostFile
 				}
 				notes := []string{"Personal configuration file"}
 				var err error
-				if path == filepath.Base(a.NativeMCPFile()) {
+				if path == filepath.Base(a.SettingsFile()) {
 					notes, err = a.SettingsChanges(old.Data, data.Data)
 				}
 				if err != nil {
@@ -683,6 +732,9 @@ func reviewPersonalFiles(cfg *config.Config, repo string) (HostFilesReview, erro
 			a, _ := agents.Get(provider)
 			if _, ok := a.(agents.ReviewedSettings); ok {
 				folders = append(folders, h.settings())
+				if _, ok := a.(agents.HistorySidecars); ok {
+					folders = append(folders, h.plugins())
+				}
 			}
 			for _, folder := range folders {
 				files, err := folder.read()
@@ -744,6 +796,15 @@ func (r HostFilesReview) answerPersonalFiles(ctx context.Context, yes bool) (Hos
 				continue
 			}
 			if present {
+				if h.kind == "plugins" && proposal.id == "" {
+					files, err := h.checkedPlugins(data, true)
+					if err != nil {
+						return err
+					}
+					if err := h.storePlugins(files, data); err != nil {
+						return err
+					}
+				}
 				snapshot.Files[path] = data
 			} else {
 				delete(snapshot.Files, path)
@@ -760,7 +821,7 @@ func (r HostFilesReview) answerPersonalFiles(ctx context.Context, yes bool) (Hos
 				return err
 			}
 		}
-		if yes && (h.kind != "settings" || h.nestedSettings()) {
+		if yes && h.kind != "plugins" && (h.kind != "settings" || h.nestedSettings()) {
 			if err := h.validatePersonalFiles(root.path, snapshot.Files); err != nil {
 				return err
 			}
@@ -842,7 +903,7 @@ func selectNativeSettings(cfg *config.Config, spec RunSpec, name string, provide
 	if err != nil {
 		return nil, personalSnapshot{}, err
 	}
-	path := provider.NativeMCPFile()
+	path := provider.SettingsFile()
 	parent := filepath.Dir(path)
 	if parent != "." {
 		if !accountNameValid(parent) || !accountNameValid(filepath.Base(path)) || filepath.Dir(h.sub) != parent {

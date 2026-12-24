@@ -876,7 +876,7 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		return err
 	}
 	repoMounts := 0
-	var codexHomes, snapshots, grokHomes, grokSessions int
+	var codexHomes, snapshots, grokHomes, grokSessions, claudeHomes, claudeProjects int
 	names, expired := modelCacheFixture()
 	targets := map[string]bool{}
 	sources := map[string]bool{}
@@ -908,6 +908,24 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 				return fmt.Errorf("repo mount source %q is not a directory", m.Source)
 			}
 			continue
+		}
+		if !m.ReadOnly && slices.Contains(providerHomes, "claude") {
+			leaf := filepath.Base(m.Target)
+			if slices.Contains([]string{"file-history", "plans", "todos", "paste-cache", "image-cache"}, leaf) && m.Target == "/home/node/.claude/"+leaf && filepath.Base(m.Source) == leaf && credentialSourceMatches(root, "claude", filepath.Dir(m.Source), run) {
+				continue
+			}
+			switch m.Target {
+			case "/home/node/.claude":
+				if name, err := generatedFixtureArtifactName(root, m.Source); err == nil && strings.HasPrefix(name, "coop-settings-claude-draft-") {
+					claudeHomes++
+					continue
+				}
+			case "/home/node/.claude/projects":
+				if filepath.Base(m.Source) == "projects" && credentialSourceMatches(root, "claude", filepath.Dir(m.Source), run) {
+					claudeProjects++
+					continue
+				}
+			}
 		}
 		if !m.ReadOnly && slices.Contains(providerHomes, "grok") {
 			switch m.Target {
@@ -1035,6 +1053,9 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 		if err := validateGeneratedReadOnlyMount(root, run, m, providerHomes); err != nil {
 			return err
 		}
+	}
+	if claudeHomes != claudeProjects || claudeHomes > 1 {
+		return fmt.Errorf("run has %d Claude homes and %d conversation folders", claudeHomes, claudeProjects)
 	}
 	if grokHomes != grokSessions || grokHomes > 1 {
 		return fmt.Errorf("run has %d Grok homes and %d conversation folders", grokHomes, grokSessions)

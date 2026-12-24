@@ -784,7 +784,7 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
             }
             if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
                 let removed = match files["personal_kind"].as_str() {
-                    Some("roles" | "skills" | "commands" | "rules" | "hooks" | "settings") => "Future sessions stop using this file.",
+                    Some("roles" | "skills" | "commands" | "rules" | "hooks" | "plugins" | "settings") => "Future sessions stop using this file.",
                     _ => "The file is removed from the project.",
                 };
                 rows.push(row(' ', 0, removed.into()));
@@ -2325,7 +2325,7 @@ esac
 
     #[test]
     fn a_personal_rule_or_command_deletion_only_affects_future_sessions() {
-        for kind in ["rules", "commands", "hooks", "settings"] {
+        for kind in ["rules", "commands", "hooks", "plugins", "settings"] {
             let doc = json!({"host_files":{"personal_kind":kind, "changes":[{"operation":"delete","path_display":"sample.md"}]}});
             let files = host_files_changes(&doc);
             assert!(files[0].rows.iter().any(|row| row.text == "Future sessions stop using this file."));

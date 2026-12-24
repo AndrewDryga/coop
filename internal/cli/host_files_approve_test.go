@@ -544,7 +544,7 @@ func TestApprovePersonalInputs(t *testing.T) {
 		provider, kind string
 		editor         bool
 	}{
-		{"codex", "rules", true}, {"claude", "rules", false}, {"claude", "commands", true}, {"claude", "hooks", false},
+		{"codex", "rules", true}, {"claude", "rules", false}, {"claude", "commands", true}, {"claude", "hooks", false}, {"claude", "plugins", false},
 	} {
 		t.Run(tc.provider+"/"+tc.kind, func(t *testing.T) {
 			a, repo := servicesProject(t, "", "")
@@ -562,7 +562,11 @@ func TestApprovePersonalInputs(t *testing.T) {
 				t.Helper()
 				doc, _ := approveJSONRun(t, a)
 				group := doc.HostFiles
-				if group == nil || group.PersonalKind != tc.kind || len(group.Changes) != 1 || group.Changes[0].Path != name {
+				visible := name
+				if tc.kind == "plugins" {
+					visible = "home/plugins"
+				}
+				if group == nil || group.PersonalKind != tc.kind || len(group.Changes) != 1 || group.Changes[0].Path != visible {
 					t.Fatalf("unexpected review: %+v", group)
 				}
 				return group.Digest

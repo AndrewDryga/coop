@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,9 @@ import (
 type claudeAgent struct{}
 
 func checkClaudeBroker(files map[string][]byte, seed NativeBrokerSeed) error {
+	if _, ok := files["api-key"]; ok {
+		return errNativeBrokerDiverged
+	}
 	if data, exists := files[".credentials.json"]; exists {
 		doc, err := nativePublicObject(data)
 		if err != nil {
@@ -566,7 +570,42 @@ func (claudeAgent) ReviewFooterLine(string) bool                                
 
 func init() { register(claudeAgent{}) }
 
-func (claudeAgent) Name() string                { return "claude" }
+func (claudeAgent) Name() string { return "claude" }
+
+// Claude receives MCP through the CLI or ACP. Its personal settings are
+// independent of the generated server list.
+func (claudeAgent) SettingsFile() string { return "settings.json" }
+func (claudeAgent) HistorySidecars() []string {
+	return []string{"file-history", "plans", "todos", "paste-cache", "image-cache"}
+}
+func (claudeAgent) SettingsHistoryDir() string    { return "projects" }
+func (claudeAgent) DefaultSettings(string) string { return string(fillClaudeSettings([]byte("{}"))) }
+func (claudeAgent) ValidateSettings(path string, _ bool) error {
+	_, _, err := readJSONDefaults(path)
+	return err
+}
+func (claudeAgent) SettingsChanges(before, after []byte) ([]string, error) {
+	next, _, err := parseJSONDefaults(after)
+	if err != nil {
+		return nil, err
+	}
+	old, _, _ := parseJSONDefaults(before)
+	var notes []string
+	for _, field := range []struct{ key, label string }{
+		{"hooks", "Automatic hooks"}, {"permissions", "Tool permissions"}, {"env", "Environment variables"}, {"enabledPlugins", "Enabled plugins"}, {"extraKnownMarketplaces", "Plugin sources"}, {"statusLine", "Status command"}, {"apiKeyHelper", "API key command"}, {"model", "Model"}, {"theme", "Theme"},
+	} {
+		prev, was := old[field.key]
+		current, now := next[field.key]
+		if was != now || !reflect.DeepEqual(prev, current) {
+			notes = append(notes, field.label+" changed")
+		}
+	}
+	if len(notes) == 0 {
+		notes = []string{"Claude settings changed"}
+	}
+	return notes, nil
+}
+
 func (claudeAgent) PersonalInputDirs() []string { return []string{"commands", "rules", "hooks"} }
 func (claudeAgent) SkillsCapable() bool         { return true }
 func (claudeAgent) DisplayName() string         { return "Claude Code" }

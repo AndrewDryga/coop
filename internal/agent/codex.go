@@ -1272,6 +1272,7 @@ func (a codexAgent) ActiveCredentialEnvKeys(_ string, markerPresent bool) []stri
 // NativeMCPFile is the file in the settings dir that holds the person's own MCP servers.
 func (codexAgent) NativeMCPFile() string { return "config.toml" }
 
+func (a codexAgent) SettingsFile() string { return a.NativeMCPFile() }
 func (codexAgent) DefaultSettings(workdir string) string {
 	defaults, _ := ensureCodexTrust("", workdir)
 	return defaults

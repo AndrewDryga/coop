@@ -73,6 +73,18 @@ settings once. Declining keeps the original on disk. Changing the file during re
 requires a new answer. Native accounts have separate settings. Editor sessions keep
 their settings when you switch accounts.
 
+Claude can save personal `settings.json` changes in its own session. Run `coop approve`
+afterward to use them again. A project that supplies `.agent/claude/settings.json`
+without `.claude/settings.json` uses the project copy instead. Shared MCP servers
+do not replace your personal settings.
+
+Claude keeps conversation history, prompt recall and undo data across sessions.
+co:op restores display preferences such as theme and editor mode and sets up the
+current account and working folder each time. Review plugins separately. Check the
+whole folder at the path shown, including any marketplace and installed commands.
+Approving the folder lets later sessions reuse those files, including offline.
+Changes to the plugin folder need a new review.
+
 Grok can also save its settings in a box when there are no shared or project MCP
 servers or task tools. The box uses its own copy. Once it stops, run `coop approve`
 to keep the changes for future sessions. You can resume the conversation immediately.

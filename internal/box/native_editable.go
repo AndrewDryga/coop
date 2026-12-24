@@ -1,24 +1,37 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
 
-type editableHome struct{ dir, history string }
+type editableHome struct {
+	dir     string
+	history []string
+	initial map[string]personalFile
+	files   *historyFiles
+	plugins personalSnapshot
+}
 
 // A client may replace its settings atomically. Give it a fresh parent
 // directory and keep only its conversations across launches.
 func (h personalFolder) prepareEditable(spec *RunSpec, adapter agents.EditableSettings, dir string, before personalSnapshot) error {
 	name := h.owner.Provider
-	history, file := adapter.SettingsHistoryDir(), adapter.NativeMCPFile()
-	if before.Owner != h.owner || !accountNameValid(history) || !accountNameValid(file) || history == file {
+	file := adapter.SettingsFile()
+	histories := []string{adapter.SettingsHistoryDir()}
+	if a, ok := adapter.(agents.HistorySidecars); ok {
+		histories = append(histories, a.HistorySidecars()...)
+	}
+	if before.Owner != h.owner || !accountNameValid(file) {
 		return errors.New("invalid editable provider home")
 	}
 	home, err := safefile.OpenRoot(filepath.Join(h.dir, "home"))
@@ -26,16 +39,21 @@ func (h personalFolder) prepareEditable(spec *RunSpec, adapter agents.EditableSe
 		return err
 	}
 	defer home.Close()
-	if err := unix.Mkdirat(int(home.Fd()), history, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	sessions, err := safefile.OpenDir(home, history)
-	if err != nil {
-		return err
-	}
-	sessions.Close()
-	if err := os.Mkdir(filepath.Join(dir, history), 0700); err != nil {
-		return err
+	for _, history := range histories {
+		if !accountNameValid(history) || history == file {
+			return errors.New("invalid provider history folder")
+		}
+		if err := unix.Mkdirat(int(home.Fd()), history, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		sessions, err := safefile.OpenDir(home, history)
+		if err != nil {
+			return err
+		}
+		sessions.Close()
+		if err := os.Mkdir(filepath.Join(dir, history), 0700); err != nil {
+			return err
+		}
 	}
 	if _, ok := before.Files[file]; len(before.Files) > 1 || len(before.Files) == 1 && !ok {
 		return errors.New("unexpected file in personal settings")
@@ -50,7 +68,7 @@ func (h personalFolder) prepareEditable(spec *RunSpec, adapter agents.EditableSe
 			continue
 		}
 		for path, body := range account.seed.Files {
-			if !accountNameValid(path) || path == file || path == history {
+			if !accountNameValid(path) || path == file || slices.Contains(histories, path) {
 				return errors.New("invalid provider sign-in marker")
 			}
 			if err := os.WriteFile(filepath.Join(dir, path), body, 0600); err != nil {
@@ -58,20 +76,67 @@ func (h personalFolder) prepareEditable(spec *RunSpec, adapter agents.EditableSe
 			}
 		}
 	}
+	// Regenerate first-run answers and current-workspace trust beside the
+	// selected public identity. Never copy the previous native account file.
+	var files *historyFiles
+	var plugins personalSnapshot
+	if a, ok := adapter.(agents.HistorySidecars); ok {
+		plugins, err = h.plugins().launchPlugins(dir)
+		if err != nil {
+			return err
+		}
+		files = &historyFiles{adapter: a}
+		if err := files.seed(h.dir, dir); err != nil {
+			return err
+		}
+	}
+	provider, _ := agents.Get(name)
+	launch := h.cfg.WithNativeHomes(map[string]string{name: dir})
+	if err := provider.EnsureDefaults(launch, resolveWorkdir(*spec, h.cfg)); err != nil {
+		return err
+	}
+	if files != nil && len(plugins.Files) > 0 {
+		if err := files.adapter.RestoreMarketplace(dir); err != nil {
+			return err
+		}
+	}
 	if spec.editableHomes == nil {
 		spec.editableHomes = make(map[string]editableHome)
 	}
-	spec.editableHomes[name] = editableHome{dir, history}
+	initial, err := h.editableSettings(dir)
+	if err != nil {
+		return err
+	}
+	spec.editableHomes[name] = editableHome{dir: dir, history: histories, initial: initial, files: files, plugins: plugins}
 	return nil
 }
 
-func (h personalFolder) finishEditable(run *nativeRun, before personalSnapshot, dir string, generated bool, retain *bool) error {
-	err := h.checkEditableAuth(run, dir)
-	if !generated {
-		// Never queue a generated MCP overlay for personal review.
-		err = errors.Join(err, h.save(context.Background(), before, dir))
+func (h personalFolder) editableSettings(dir string) (map[string]personalFile, error) {
+	root, err := safefile.OpenRoot(dir)
+	if err != nil {
+		return nil, err
 	}
-	return h.cleanupPersonal(dir, retain, err)
+	defer root.Close()
+	return h.readPersonalFiles(root)
+}
+
+func (h personalFolder) finishEditable(run *nativeRun, before personalSnapshot, launch editableHome, generated bool, retain *bool) error {
+	err := h.checkEditableAuth(run, launch.dir)
+	if err == nil && launch.files != nil {
+		err = errors.Join(launch.files.save(h, launch.dir), h.plugins().savePlugins(launch.dir, launch.plugins))
+	}
+	if !generated {
+		// First-run answers belong to the launch. A real change is compared
+		// with the last reviewed bytes for conflict detection.
+		after, readErr := h.editableSettings(launch.dir)
+		if readErr == nil && !maps.EqualFunc(launch.initial, after, func(a, b personalFile) bool {
+			return a.Executable == b.Executable && bytes.Equal(a.Data, b.Data)
+		}) {
+			readErr = h.saveChanges(context.Background(), before, after)
+		}
+		err = errors.Join(err, readErr)
+	}
+	return h.cleanupPersonal(launch.dir, retain, err)
 }
 
 // Preserve a sign-in made inside the client for private recovery. Never
@@ -98,10 +163,24 @@ func (h personalFolder) checkEditableAuth(run *nativeRun, dir string) error {
 	if len(files) == 0 {
 		return nil
 	}
+	var seed agents.NativeBrokerSeed
 	for _, account := range run.accountsOrNone() {
-		if account.agent.Name() == h.owner.Provider && native.Broker.Check(files, account.seed) == nil {
-			return nil
+		if account.agent.Name() != h.owner.Provider {
+			continue
 		}
+		seed = account.seed
+		break
+	}
+	if seed.Marker == "" {
+		// An offline client may have saved its first-run answers without signing in.
+		for name := range files {
+			if !slices.Contains(native.Broker.MergeJSON, name) {
+				return errors.New("unexpected offline sign-in retained privately. Use coop login to change accounts")
+			}
+		}
+	}
+	if native.Broker.Check(files, seed) == nil {
+		return nil
 	}
 	return errors.New("unexpected local sign-in retained privately. Use coop login to change accounts")
 }

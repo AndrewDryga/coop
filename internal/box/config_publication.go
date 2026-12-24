@@ -21,7 +21,11 @@ func prepareConfigPublication(cfg *config.Config, spec RunSpec) (string, error) 
 		if !ok {
 			continue
 		}
-		files, err := ag.DefaultsPublication(cfg)
+		launch := cfg
+		if draft, ok := spec.editableHomes[name]; ok {
+			launch = cfg.WithNativeHomes(map[string]string{name: draft.dir})
+		}
+		files, err := ag.DefaultsPublication(launch)
 		if err != nil {
 			return "", fmt.Errorf("prepare %s config publication: %w", name, err)
 		}

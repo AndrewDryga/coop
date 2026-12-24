@@ -152,7 +152,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		heading = "Personal " + kind + " for future sessions"
 	}
 	fmt.Fprintln(w, pal.Bold(heading))
-	if review.PersonalKind() == "hooks" {
+	if review.PersonalKind() == "plugins" {
+		rows("  ", "Claude can load commands, tools and hooks from plugins. Check the whole folder before applying.", plain)
+	} else if review.PersonalKind() == "hooks" {
 		rows("  ", "Claude can run these files automatically in future sessions. Check the whole folder before applying.", plain)
 	} else if review.PersonalKind() == "rules" {
 		rows("  ", "These rules can change which instructions an agent follows or which commands it can run without asking.", plain)
@@ -252,8 +254,7 @@ func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, co
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(1, result, err)
 	}
-	result, err := review.Publish(ctx)
-	return hostFilesAnswered(0, result, err)
+	return publishHostFiles(ctx, review)
 }
 
 // answerHostFiles is coop approve --host-files-digest <digest> with --yes or --no: it applies or
@@ -275,7 +276,15 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(0, result, err)
 	}
+	return publishHostFiles(ctx, review)
+}
+
+func publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
 	result, err := review.Publish(ctx)
+	if review.PersonalKind() == "plugins" && len(result.Published) > 0 {
+		ui.OK("Plugin folder applied")
+		result.Published = nil
+	}
 	return hostFilesAnswered(0, result, err)
 }
 

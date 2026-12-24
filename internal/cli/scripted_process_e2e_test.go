@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	hostruntime "runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -440,6 +441,14 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
+		if a, _ := agents.Get(provider); !mount.ReadOnly {
+			if sidecars, ok := a.(agents.HistorySidecars); ok {
+				leaf := filepath.Base(mount.Target)
+				if slices.Contains(sidecars.HistorySidecars(), leaf) && mount.Target == filepath.Join(filepath.Dir(profileTarget), leaf) && mount.Source == filepath.Join(filepath.Dir(profileSource), leaf) {
+					continue
+				}
+			}
+		}
 		if recordedWorkerMount(mount, repoTarget) || recordedClientInputs(mount, provider) {
 			continue
 		}
@@ -495,7 +504,7 @@ func recordedClientInputs(m processMount, provider string) bool {
 	}
 	base := filepath.Base(m.Source)
 	prefix := "<container>/home/node/" + agents.HomeDir(provider) + "/"
-	if a, ok := adapter.(agents.ReviewedSettings); ok && filepath.Dir(a.NativeMCPFile()) != "." && m.Target == prefix+filepath.Dir(a.NativeMCPFile()) {
+	if a, ok := adapter.(agents.ReviewedSettings); ok && filepath.Dir(a.SettingsFile()) != "." && m.Target == prefix+filepath.Dir(a.SettingsFile()) {
 		return strings.HasPrefix(base, "coop-settings-"+provider+"-draft-")
 	}
 	if _, ok := adapter.(agents.EditableSettings); ok && m.Target+"/" == prefix {

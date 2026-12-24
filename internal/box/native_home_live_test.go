@@ -199,16 +199,30 @@ func TestFilesystemClaudePersonalInputsRuntime(t *testing.T) {
 			t.Fatalf("launch exit %d: %v\n%s", code, err, out.String())
 		}
 	}
-	run(`echo saved > session-marker
+	run(`echo saved > projects/session-marker
+echo recalled > history.jsonl
+mkdir -p plugins/marketplaces/claude-plugins-official/.claude-plugin
+echo '{"name":"claude-plugins-official","plugins":[]}' > plugins/marketplaces/claude-plugins-official/.claude-plugin/marketplace.json
+echo 1234567890123456789012345678901234567890 > plugins/marketplaces/claude-plugins-official/.gcs-sha
+echo '{"claude-plugins-official":{"source":{"source":"github","repo":"anthropics/claude-plugins-official"}}}' > plugins/known_marketplaces.json
+echo undo > file-history/example
+echo '{"theme":"light","numStartups":4,"mcpServers":{"sample":{}},"projects":{"/elsewhere":{}}}' > .claude.json
+echo '{"theme":"light"}' > draft && mv draft settings.json
 for name in commands rules hooks; do
   echo "$name" > "$name/new"
   mv "$name/new" "$name/example.md"
 done`)
-	run(`test "$(cat session-marker)" = saved
+	run(`test "$(cat projects/session-marker)" = saved
+test "$(cat history.jsonl)" = recalled
+test ! -e plugins/known_marketplaces.json
+test "$(cat file-history/example)" = undo
+grep -q 'light' .claude.json
+! grep -q -E 'mcpServers|elsewhere' .claude.json
+grep -q 'dark' settings.json
 test ! -e commands/example.md
 test ! -e hooks/example.md
 test ! -e rules/example.md`)
-	for _, kind := range []string{"commands", "rules", "hooks"} {
+	for _, kind := range []string{"commands", "rules", "hooks", "settings", "plugins"} {
 		review, err := ReviewApprovalFiles(cfg, repo)
 		if err != nil || review.PersonalKind() != kind || len(review.Applicable()) != 1 {
 			t.Fatalf("missing %s: %+v %v", kind, review, err)
@@ -223,9 +237,13 @@ test ! -e rules/example.md`)
 		}
 	}
 	run(`test "$(cat commands/example.md)" = commands
+grep -q 'light' settings.json
+grep -q 'skipDangerousModePermissionPrompt' settings.json
+test "$(cat plugins/marketplaces/claude-plugins-official/.gcs-sha)" = 1234567890123456789012345678901234567890
+grep -q 'officialMarketplaceAutoInstalled' .claude.json
 test "$(cat hooks/example.md)" = hooks
 test ! -e rules/example.md
-test "$(cat session-marker)" = saved`)
+test "$(cat projects/session-marker)" = saved`)
 	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("settled group offered again: %+v %v", review, err)
 	}
@@ -238,14 +256,18 @@ test "$(cat session-marker)" = saved`)
 		t.Fatal(err)
 	}
 	writeCopyFixture(t, legacy, "not a directory")
+	writeCopyFixture(t, filepath.Join(repo, ".agent/claude/settings.json"), `{"theme":"project"}`)
 	writeCopyFixture(t, filepath.Join(repo, ".agent/claude/hooks/fixture.sh"), "project")
 	run(`test "$(cat hooks/fixture.sh)" = project
+grep -q 'project' settings.json
 test ! -e hooks/example.md`)
 	if err := os.Remove(legacy); err != nil {
 		t.Fatal(err)
 	}
+	writeCopyFixture(t, filepath.Join(repo, ".claude/settings.json"), "{}")
 	writeCopyFixture(t, filepath.Join(repo, ".claude/hooks/local.sh"), "local")
 	run(`test "$(cat hooks/example.md)" = hooks
+grep -q 'light' settings.json
 test ! -e hooks/fixture.sh`)
 	if review, err := ReviewApprovalFiles(cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("project fallback became a personal draft: %+v %v", review, err)

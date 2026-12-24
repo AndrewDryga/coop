@@ -2122,7 +2122,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				return -1, err
 			}
 			client, _ := agents.Get(name)
-			if adapter, ok := client.(agents.ReviewedSettings); ok && path.Dir(adapter.NativeMCPFile()) != "." {
+			if adapter, ok := client.(agents.ReviewedSettings); ok && path.Dir(adapter.SettingsFile()) != "." {
 				// The provider keeps settings in their own folder with the
 				// independently reviewed agents directory mounted below it.
 				settings := selected.settings()
@@ -2135,12 +2135,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				if err := seedPersonalFiles(dir, before.Files); err != nil {
 					return -1, err
 				}
-				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), path.Dir(adapter.NativeMCPFile()))
+				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), path.Dir(adapter.SettingsFile()))
 				synthMounts = append(synthMounts, extraMount{dir, target})
 				pendingPersonal[dir] = true
 				var generated string
 				if mcpPresent {
-					generated = path.Base(adapter.NativeMCPFile())
+					generated = path.Base(adapter.SettingsFile())
 				}
 				personalSaves = append(personalSaves, func() error {
 					err := settings.saveInputs(context.Background(), before, dir, generated)
@@ -2161,7 +2161,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					filtered.authoritySpec.editableHomes = spec.editableHomes
 				}
 				pendingPersonal[dir] = true
-				personalSaves = append(personalSaves, func() error { return settings.finishEditable(spec.native, before, dir, mcpPresent, &retainArtifacts) })
+				_, nativeMCP := client.(agents.NativeMCPFiler)
+				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), adapter.SettingsFile())
+				generated := nativeMCP && mcpPresent || slices.ContainsFunc(synthMounts, func(m extraMount) bool { return m.box == target })
+				personalSaves = append(personalSaves, func() error {
+					return settings.finishEditable(spec.native, before, spec.editableHomes[name], generated, &retainArtifacts)
+				})
 			}
 			for _, folder := range selected.folders() {
 				target := path.Join(cfg.HomeInBox, agents.HomeDir(name), folder.sub)
