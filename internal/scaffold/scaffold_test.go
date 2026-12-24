@@ -793,7 +793,7 @@ func TestInitGitHooks(t *testing.T) {
 	if _, err := Init(repo, "", nil, []string{"claude", "codex", "antigravity"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := gitConfigGet(repo, "core.hooksPath"); got != ".githooks" {
+	if got := HooksPath(repo); got != ".githooks" {
 		t.Errorf("core.hooksPath = %q, want .githooks", got)
 	}
 	if fi, err := os.Stat(filepath.Join(repo, ".githooks/pre-commit")); err != nil {
@@ -921,7 +921,7 @@ func TestInitGitHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gitConfigGet(repo2, "core.hooksPath"); got != ".githooks" {
+	if got := HooksPath(repo2); got != ".githooks" {
 		t.Errorf("core.hooksPath = %q, want .githooks", got)
 	}
 	if got, err := os.ReadFile(customPrepare); err != nil || string(got) != customHook {
@@ -948,7 +948,7 @@ func TestInitGitHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gitConfigGet(repo3, "core.hooksPath"); got != ".my-hooks" {
+	if got := HooksPath(repo3); got != ".my-hooks" {
 		t.Errorf("custom core.hooksPath was clobbered: got %q, want .my-hooks", got)
 	}
 	if got, err := os.ReadFile(customPrepare); err != nil || string(got) != customHook {

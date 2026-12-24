@@ -38,11 +38,12 @@ import (
 
 // initChoices is everything a person chose, or Coop detected for them, before setup writes.
 type initChoices struct {
-	stack     string
-	langs     []string
-	agentDirs []string
-	services  []string
-	gitInit   bool
+	deferHooks bool // verify a reviewed apply before activating its Git hooks
+	stack      string
+	langs      []string
+	agentDirs  []string
+	services   []string
+	gitInit    bool
 	// pinTools asks setup to pin the toolchains the box lacks; pins are the lines it adds to
 	// .tool-versions, worked out from the project and never from the mirror.
 	pinTools bool
@@ -77,7 +78,11 @@ func (a *app) scaffoldProject(repo string, c initChoices) (initDone, error) {
 	if scaffold.Initialized(repo) {
 		services, added = nil, c.services
 	}
-	notices, err := scaffold.Init(repo, c.stack, c.langs, c.agentDirs, services...)
+	write := scaffold.Init
+	if c.deferHooks {
+		write = scaffold.InitFiles
+	}
+	notices, err := write(repo, c.stack, c.langs, c.agentDirs, services...)
 	done.notices = notices
 	if err != nil {
 		return done, err
@@ -216,6 +221,7 @@ func (p initPreview) check(servicesChooser, choices bool) error {
 
 // initPlanJSON is coop init --plan --json.
 type initPlanJSON struct {
+	heldHooks  *initNoticeJSON
 	SetupBuild string `json:"setup_build,omitempty"`
 	BuildTools string `json:"build_tools,omitempty"`
 	// pins are the .tool-versions lines applying adds, set when --pin-tools said yes.
@@ -368,7 +374,8 @@ type initChangeJSON struct {
 }
 
 type initEffectJSON struct {
-	// Kind is git_init, git_config or settings_file.
+	Hooks *initHookActivation `json:"hooks,omitempty"`
+	// Kind is git_init, git_config, git_hook or settings_file.
 	Kind   string `json:"kind"`
 	Detail string `json:"detail"`
 }
@@ -547,7 +554,9 @@ func (a *app) initCheck(repo string) (int, error) {
 // person's yes, or a preview's private copy. The shared Git boundary refuses a folder without
 // a repository on purpose, so this one command is built here.
 func gitInitFolder(dir string, extra ...string) *exec.Cmd {
-	return exec.Command("git", append([]string{"-C", dir, "init", "-q"}, extra...)...)
+	cmd := exec.Command("git", append([]string{"-C", dir, "init", "-q"}, extra...)...)
+	cmd.Env = forkspace.SetupGitEnv()
+	return cmd
 }
 
 func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error) {
@@ -608,7 +617,9 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		base = currentSetupBase(repo)
 	}
 	c.langs, c.pins, c.instructions = plan.Detected.Stacks, plan.pins, plan.instructions
-	done, err := a.scaffoldProject(repo, c)
+	apply := c
+	apply.deferHooks = true
+	done, err := a.scaffoldProject(repo, apply)
 	if errors.Is(err, scaffold.ErrInstructionsChanged) {
 		// AGENTS.md changed between the plan worked out above and the write: nothing was written
 		// to it, and the plan of the file as it is now is the one to show.
@@ -629,6 +640,9 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	}
 	out.Applied = true
 	out.Notices = noticesJSON(done.notices)
+	if plan.heldHooks != nil {
+		out.Notices = append(out.Notices, *plan.heldHooks)
+	}
 	out.Differences, err = initDifferences(repo, plan.Changes)
 	if err != nil {
 		return 1, err
@@ -638,6 +652,12 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 		return 1, setupFailure(repo, err)
 	}
 	out.Differences = append(out.Differences, unplanned(before, after, plan.Changes, out.Differences)...)
+	if len(out.Differences) == 0 {
+		if err := plan.activateHooks(repo); err != nil {
+			out.Differences = append(out.Differences, ".githooks")
+			out.Notices = append(out.Notices, initNoticeJSON{Headline: "Git hooks were not enabled", Reason: ui.SafeInline(firstLine(err)), Action: "Review setup again before enabling hooks."})
+		}
+	}
 	// A commit failure cannot turn a successful write into an invitation to apply it again.
 	if base != nil && len(out.Differences) == 0 {
 		p.notices = out.Notices
@@ -909,14 +929,24 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	}
 	// The hooks path decides whether setup points Git at .githooks. An empty template keeps
 	// Git's sample hooks, and anything a person put in their own template, out of the mirror.
-	hooksBefore := ""
+	var hooksBefore string
+	var hooksSet bool
 	if plan.Git.Repository {
-		hooksBefore = scaffold.HooksPath(repo)
+		hooksBefore, hooksSet, err = scaffold.ReadHooksPath(repo)
+		if err != nil {
+			return setupFailure(repo, err)
+		}
 	}
 	if err := gitInitFolder(mirror, "--template=").Run(); err != nil {
 		return initFailed("Could not preview the changes", "Git could not create a scratch repository.", "Check that Git is installed, then try again.")
 	}
-	if hooksBefore != "" {
+	if !plan.Git.Repository {
+		hooksBefore, hooksSet, err = scaffold.ReadHooksPath(mirror)
+		if err != nil {
+			return setupFailure(repo, err)
+		}
+	}
+	if hooksSet {
 		if err := scaffold.SetHooksPath(mirror, hooksBefore); err != nil {
 			return initFailed("Could not preview the changes", "Git refused this repository's core.hooksPath value.", "Fix or unset core.hooksPath, then try again.")
 		}
@@ -992,8 +1022,12 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 	if plan.Git.Init {
 		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_init", Detail: "Create a Git repository in this folder"})
 	}
-	if hooksAfter := scaffold.HooksPath(mirror); hooksAfter != hooksBefore {
-		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "git_config", Detail: "Set this repository's core.hooksPath to " + hooksAfter + ", so Git runs the checks in .githooks before each commit"})
+	hooksAfter, _, err := scaffold.ReadHooksPath(mirror)
+	if err != nil {
+		return setupFailure(repo, err)
+	}
+	if !hooksSet && hooksAfter == ".githooks" {
+		plan.reviewHooks(repo)
 	}
 	if path := a.cfg.MCPFile; path != "" && !fileExists(path) {
 		plan.Effects = append(plan.Effects, initEffectJSON{Kind: "settings_file", Detail: "Create an empty list of MCP servers at " + path})

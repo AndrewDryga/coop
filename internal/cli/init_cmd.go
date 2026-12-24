@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -948,7 +947,7 @@ func askGitInit(ask *bufio.Scanner, repo string) error {
 	if !ok || !ui.ConfirmationResponse(answer, true) {
 		return notAGitRepository()
 	}
-	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+	if out, err := gitInitFolder(repo).CombinedOutput(); err != nil {
 		return initFailed("Could not initialize Git in "+repo, sentence(gitInitCause(string(out), err)+" while creating .git"),
 			"Fix the folder permissions, then run coop init again.")
 	}

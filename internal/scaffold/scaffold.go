@@ -21,6 +21,7 @@ import (
 	"syscall"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/taskstate"
 )
@@ -42,6 +43,16 @@ var ErrNotRegular = errors.New("an existing entry is not a regular file")
 // the actions it left. Only an exception a person must act on (a hooks path or prepare hook
 // coop refused to take over) speaks. Existing files are never clobbered.
 func Init(repo, stack string, gateLangs, agentDirs []string, services ...string) ([]Notice, error) {
+	return initProject(repo, stack, gateLangs, agentDirs, true, services...)
+}
+
+// InitFiles leaves Git configuration alone while a reviewed setup verifies
+// the files it has just written. Preserve all normal hook composition notices.
+func InitFiles(repo, stack string, gateLangs, agentDirs []string, services ...string) ([]Notice, error) {
+	return initProject(repo, stack, gateLangs, agentDirs, false, services...)
+}
+
+func initProject(repo, stack string, gateLangs, agentDirs []string, configure bool, services ...string) ([]Notice, error) {
 	dockerfile, err := initDockerfile(repo, stack)
 	if err != nil {
 		return nil, err
@@ -193,7 +204,7 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 	}
 	// The shared Claude fallback needs the same stack-aware commit gate even when the repo keeps no
 	// project .claude/ adapter. A selected Claude adapter also receives its project copy.
-	if err := s.installGitHooks(gateLangs, agentDirs); err != nil {
+	if err := s.installGitHooks(gateLangs, agentDirs, configure); err != nil {
 		return s.notices, err
 	}
 
@@ -540,7 +551,7 @@ func (s *scaffolder) copySkills() error {
 // installGitHooks generates the tracked git hooks and Claude's commit gate — the project-scoped
 // copy when the repo keeps a .claude/ adapter, the .agent/claude/ fallback otherwise. A repo with
 // no detected stack gets a neutral gate. A user's custom hooksPath or existing hook is never clobbered.
-func (s *scaffolder) installGitHooks(langs, agentDirs []string) error {
+func (s *scaffolder) installGitHooks(langs, agentDirs []string, configure bool) error {
 	if err := s.writeContentIfAbsent(filepath.Join(s.repo, ".githooks", "pre-commit"), preCommitHook(langs), 0o755); err != nil {
 		return err
 	}
@@ -576,15 +587,21 @@ func (s *scaffolder) installGitHooks(langs, agentDirs []string) error {
 			return err
 		}
 	}
-	if !gitRepo(s.repo) {
+	if GitRoot(s.repo) == "" {
 		// Nothing to point core.hooksPath at. coop init stops in a folder outside Git before it
 		// writes anything, so only a repository git itself cannot open gets here.
 		return nil
 	}
-	switch current := gitConfigGet(s.repo, "core.hooksPath"); current {
-	case "", ".githooks":
-		if err := gitConfigSet(s.repo, "core.hooksPath", ".githooks"); err != nil {
-			return err
+	current, set, err := ReadHooksPath(s.repo)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !set, current == ".githooks":
+		if configure && !set {
+			if err := SetHooksPath(s.repo, ".githooks"); err != nil {
+				return err
+			}
 		}
 		// The two hook exceptions still speak: coop declined to take something over, so only the
 		// user can finish the composition. Everything else it did is routine and stays silent.
@@ -625,30 +642,45 @@ func isStockPrepareHook(repo string) bool {
 	return err == nil && string(data) == prepareCommitMsgChainHook && info.Mode()&0o100 != 0
 }
 
-// gitRepo reports whether repo is inside a git work tree.
-func gitRepo(repo string) bool {
-	return exec.Command("git", "-C", repo, "rev-parse", "--git-dir").Run() == nil
-}
-
-// gitConfigGet returns the effective (local or global) value of a git config key, or "".
-func gitConfigGet(repo, key string) string {
-	out, err := exec.Command("git", "-C", repo, "config", "--get", key).Output()
+// GitRoot reports the effective worktree, which core.worktree can redirect.
+func GitRoot(repo string) string {
+	cmd := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel")
+	cmd.Env = forkspace.SetupGitEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSuffix(string(out), "\n")
+}
+
+// ReadHooksPath distinguishes an absent setting from a Git read failure.
+// Preserve spaces in custom paths, including values that consist of spaces.
+func ReadHooksPath(repo string) (string, bool, error) {
+	cmd := exec.Command("git", "-C", repo, "config", "--null", "--get", "core.hooksPath")
+	cmd.Env = forkspace.SetupGitEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(out) == 0 {
+			return "", false, nil
+		}
+		return "", false, fmt.Errorf("read core.hooksPath: %w", err)
+	}
+	return strings.TrimSuffix(string(out), "\x00"), true, nil
 }
 
 // HooksPath is repo's core.hooksPath as Git reports it, or "" when it is not set. A setup
 // preview copies it into its scratch repository, because it decides what setup does.
-func HooksPath(repo string) string { return gitConfigGet(repo, "core.hooksPath") }
+func HooksPath(repo string) string { v, _, _ := ReadHooksPath(repo); return v }
 
 // SetHooksPath sets core.hooksPath in repo's own config.
 func SetHooksPath(repo, value string) error { return gitConfigSet(repo, "core.hooksPath", value) }
 
 // gitConfigSet sets a git config key in repo's local config.
 func gitConfigSet(repo, key, value string) error {
-	return exec.Command("git", "-C", repo, "config", "--local", key, value).Run()
+	cmd := exec.Command("git", "-C", repo, "config", "--local", key, value)
+	cmd.Env = forkspace.SetupGitEnv()
+	return cmd.Run()
 }
 
 // The stanzas coop maintains in .gitignore, each in load-bearing order — git resolves a path by
