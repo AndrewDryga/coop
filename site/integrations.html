@@ -364,8 +364,10 @@ rm ~/.config/coop/acp-debug      # new processes start without it
 </code></pre></div>
 <p>Each <code>coop acp</code> process then appends the traffic between the editor and the box to
 <code>~/.local/state/coop/acp-trace-&lt;pid&gt;.log</code>. Creating the file also turns tracing on for <code>coop acp</code>
-processes that are already running, so you can use it after a problem appears. The trace contains
-prompts and file contents, so treat it as sensitive. See
+processes that are already running, so you can use it after a problem appears. The trace shows
+the size of each streamed message, thought and terminal fragment. One fragment can contain a
+private value without the field name that identifies it. The editor still receives the full text.
+Treat traces as sensitive because they can include prompts and file contents. See
 <a href="https://coop.dryga.com/docs.html#troubleshooting">Troubleshooting</a>.</p>
 <h3 id="filtered-networking">Filtered networking</h3>
 <p>With <a href="networking.html">filtered networking</a>, the toolbar offers only the providers whose accounts

@@ -213,3 +213,31 @@ func TestTraceMCPRedactsInlineToolResult(t *testing.T) {
 		want:            `{"params":{"update":{"title":"Plan {\"input_values\":\"[REDACTED]\",\"id\":\"deploy\"} finished"}}}`,
 	}})
 }
+
+func TestTraceNeverLogsRunbookValuesSplitAcrossUpdates(t *testing.T) {
+	// Tracing can start in the middle of any of these streams. Even a
+	// fragment that contains no opening brace or field name is private.
+	var frames []traceMCPFrame
+	for _, kind := range []string{"agent_message_chunk", "assistant_thought_chunk", "agent_thought_chunk", "assistant_message_chunk", "user_message_chunk", "tool_call_update"} {
+		template := `{"params":{"sessionId":"one","update":{"sessionUpdate":"` + kind + `","content":{"type":"text","text":%s}}}}`
+		if kind == "tool_call_update" {
+			template = `{"params":{"sessionId":"one","update":{"sessionUpdate":"tool_call_update","toolCallId":"two","_meta":{"terminal_output_delta":{"terminal_id":"three","data":%s}}}}}`
+		}
+		for _, part := range []string{`{"inpu`, `t_values":{"db":"`, `orchard`, `"}}`} {
+			raw := fmt.Sprintf("%q", part)
+			frames = append(frames, traceMCPFrame{tag: "box→editor", input: []byte(fmt.Sprintf(template, raw)), want: fmt.Sprintf(template, fmt.Sprintf(`"[stream fragment, %d bytes]"`, len(part)))})
+		}
+	}
+	frames = append(frames, traceMCPFrame{
+		tag:   "box→editor",
+		input: []byte(`[{"params":{"update":{"sessionUpdate":"agent_message_ch\u0075nk","content":{"text":"orchard","t\u0065xt":"x"}}}},{"id":1,"result":true}]`),
+		want:  `[{"params":{"update":{"sessionUpdate":"agent_message_ch\u0075nk","content":{"text":"[stream fragment, 7 bytes]","t\u0065xt":"[stream fragment, 1 bytes]"}}}},{"id":1,"result":true}]`,
+	})
+	frames = append(frames,
+		traceMCPFrame{tag: "box→editor", input: []byte(`{"params":{"update":{"_meta":{"TERMINAL_output_delta":{"data":"orchard"}}}}}`), want: `{"params":{"update":{"_meta":{"TERMINAL_output_delta":{"data":"[stream fragment, 7 bytes]"}}}}}`},
+		traceMCPFrame{tag: "editor→box", input: []byte(`{"params":{"McpSERVERS":[{"Headers":[{"Value":"orchard"}]}]}}`), sensitiveValues: []string{"orchard"}},
+	)
+	if got := traceMCPFrames(t, frames); bytes.Contains(got, []byte("orchard")) {
+		t.Error("trace includes a streamed input value")
+	}
+}

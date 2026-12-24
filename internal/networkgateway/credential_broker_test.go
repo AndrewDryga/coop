@@ -756,3 +756,57 @@ func TestMCPRequestsAreCountedForTheHost(t *testing.T) {
 		t.Fatal("a run with no MCP route has nothing to write")
 	}
 }
+
+// The authorized MCP server needs the exact reviewed arguments. No substitute
+// for another route may deliver them and event records must never carry them.
+func TestCredentialBrokerRunbookInputsStayWithSelectedServer(t *testing.T) {
+	const body = `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute_runbook","arguments":{"runbook_ref":"service@1","input_values":{"service":"sample-sensitive-input"}}}}`
+	var calls int
+	var reply string
+	status := http.StatusOK
+	b, _ := testCredentialBroker(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		raw, err := io.ReadAll(req.Body)
+		if err != nil || string(raw) != body || req.URL.Hostname() != "mcp.example.com" || req.URL.Path != "/mcp" || req.Header.Get("Authorization") != "Bearer real-secret-key" {
+			t.Fatal("changed destination, credential or request")
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(reply))}, nil
+	}))
+	b.route = CredentialBrokerRoute{Name: "mcp-1", Kind: CredentialBrokerMCP, Upstream: "mcp.example.com", Path: "/mcp", Port: 443, Header: "authorization", HeaderPrefix: "Bearer ", Methods: []string{"POST"}}
+	b.setProxy(b.proxy.Transport)
+	send := func(path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Host = b.address
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		out := httptest.NewRecorder()
+		b.handler().ServeHTTP(out, req)
+		return out
+	}
+	for _, result := range []string{`{"error":{"code":-32602,"message":"denied"}}`, `{"result":{"state":"approval_pending"}}`, `{"result":{"state":"started"}}`} {
+		reply = `{"jsonrpc":"2.0","id":3,` + result[1:]
+		if out := send("/mcp", b.secret.Substitute); out.Code != http.StatusOK || out.Body.String() != reply {
+			t.Fatal("server decision changed")
+		}
+	}
+	for _, out := range []*httptest.ResponseRecorder{send("/other", b.secret.Substitute), send("/mcp", strings.Repeat("a", 64))} {
+		if out.Code < 400 || strings.Contains(out.Body.String(), "sample-sensitive-input") {
+			t.Fatal("unsafe refusal")
+		}
+	}
+	status, reply = http.StatusTemporaryRedirect, body
+	if out := send("/mcp", b.secret.Substitute); out.Code != http.StatusBadGateway || strings.Contains(out.Body.String(), "sample-sensitive-input") {
+		t.Fatal("redirect was followed or echoed the payload")
+	}
+	if calls != 4 {
+		t.Fatalf("sent %d requests", calls)
+	}
+	events, _ := b.events.Drain(32)
+	if len(events) != 1 || events[0].Reason != "credential_broker_redirect_refused" {
+		t.Fatal("missing sanitized redirect refusal")
+	}
+	data, err := json.Marshal(events)
+	if err != nil || bytes.Contains(data, []byte("sample-sensitive-input")) || bytes.Contains(data, []byte(b.secret.Credential)) {
+		t.Fatal("sensitive event record")
+	}
+}

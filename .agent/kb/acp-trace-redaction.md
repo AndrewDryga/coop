@@ -20,12 +20,17 @@ layers and 8 MiB. Beyond that, omit the candidate string. Only changed strings a
 re-encoded. Duplicate fields, number spelling and surrounding whitespace survive.
 The forwarded input is never modified. Decoded keys match escaped spellings as well.
 
-The cheap path skips frames without `mcpServers`, `input_values` or a Unicode escape. Malformed candidate
+A trace can start mid-turn. Record the sizes of streamed text and terminal data
+instead of their payloads. One frame can hold the key and a later frame just
+the secret. Keep metadata, including the terminal ID, visible. The fast path
+recognizes the same case variants as the field decoder and defers to it on
+Unicode escapes. Malformed candidate
 JSON is logged as a fixed omission marker rather than falling back to raw secrets. This is not a
 general secret scrubber: prompts, tool results, URLs and command arguments still need care when
 sharing traces. Existing trace files are not rewritten by this change.
 
 ## Changelog
+- 2026-12-24 — Keep message, thought and terminal fragments out of traces even across a split field.
 - 2026-12-24 — Preserve public text around inline JSON and scrub title copies on replay.
 - 2026-12-24 — Cover quoted structured inputs in MCP text results and clipped arguments.
 - 2026-12-23 — Shared the structured input filter with session activity. The filter runs before trace truncation.

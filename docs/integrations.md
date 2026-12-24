@@ -239,8 +239,10 @@ Or set `COOP_ACP_TRACE=1` in the custom agent's `env`:
 
 Each `coop acp` process then appends the traffic between the editor and the box to
 `~/.local/state/coop/acp-trace-<pid>.log`. Creating the file also turns tracing on for `coop acp`
-processes that are already running, so you can use it after a problem appears. The trace contains
-prompts and file contents, so treat it as sensitive. See
+processes that are already running, so you can use it after a problem appears. The trace shows
+the size of each streamed message, thought and terminal fragment. One fragment can contain a
+private value without the field name that identifies it. The editor still receives the full text.
+Treat traces as sensitive because they can include prompts and file contents. See
 [Troubleshooting](https://coop.dryga.com/docs.html#troubleshooting).
 
 ### Filtered networking
