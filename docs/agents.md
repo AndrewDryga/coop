@@ -781,6 +781,8 @@ roles:
     concurrent: never         # delegates run one at a time
 ```
 
+In the desktop app, edit presets in **Settings → Presets**.
+
 ### Run a preset
 
 `coop presets init` creates the starter preset, `frontier`, and its prompt files:

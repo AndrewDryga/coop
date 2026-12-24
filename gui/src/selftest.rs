@@ -436,6 +436,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, _| s.preferences = before);
     key(cx, "escape");
     check("Escape dismisses Settings", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    // The Presets page: a row opens its texts, a change stays unsaved, and Escape closes one layer.
+    key(cx, "cmd-,");
+    press_placed(cx, "settings page Presets");
+    press_placed(cx, "preset role thinker");
+    check("a preset's row opens its texts", window.update(cx, |s, _, cx| s.presets.editing(cx) == (false, Some(1))).unwrap_or(false));
+    let field = window.update(cx, |s, _, _| s.presets.dictates(false).map(|(field, _)| field)).ok().flatten();
+    let _ = cx.update(|cx| field.map(|field| field.update(cx, |i, cx| i.set_text("- Flaky tests", cx))));
+    check("a typed reason is a change to save", window.update(cx, |s, _, cx| s.presets.editing(cx).0).unwrap_or(false));
+    snap(cx, "mac-presets");
+    let _ = window.update(cx, |s, window, cx| s.stage_presets("model", window, cx));
+    key(cx, "escape");
+    check("Escape closes the menu and keeps Settings", window.update(cx, |s, _, _| s.run_menu.is_none() && s.sheet.is_some()).unwrap_or(false));
+    let _ = window.update(cx, |s, window, cx| s.stage_presets("new", window, cx));
+    key(cx, "escape");
+    check("Escape takes back a new preset's name first", window.update(cx, |s, _, _| s.sheet.is_some()).unwrap_or(false));
+    key(cx, "escape");
+    key(cx, "cmd-,");
+    check("closing Settings keeps the change", window.update(cx, |s, _, cx| s.presets.editing(cx).0).unwrap_or(false));
+    let kept = window.update(cx, |s, _, cx| {
+        let text = s.drafts_text(cx);
+        s.presets = Default::default();
+        s.read_drafts(&text);
+        let waits = s.drafts_text(cx) == text;
+        s.read_presets(cx);
+        waits && s.presets.editing(cx).0
+    });
+    check("a restart keeps a preset's unsaved change", kept.unwrap_or(false));
+    let gone = window.update(cx, |s, _, cx| s.presets.lose_picked(cx));
+    check("an edited preset whose files are gone stays in view", gone.unwrap_or(false));
+    let _ = window.update(cx, |s, _, cx| s.settings_to(Default::default(), cx));
+    key(cx, "escape");
     // A sheet opened over a staged offer reads no updater on simulated data, so the offer stays.
     key(cx, "cmd-,");
     key(cx, "escape");
@@ -9301,7 +9332,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let prefs = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.preferences).ok();
     let was = prefs(cx);
     stroke(cx, "cmd-,");
-    for _ in 0..5 {
+    for _ in 0..7 {
         stroke(cx, "tab");
     }
     stroke(cx, "space");
@@ -9310,7 +9341,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     stroke(cx, "space");
     stroke(cx, "escape");
     check(
-        "flow: a setting is changed in 7 keys and no pointer, and Settings stays open until Escape",
+        "flow: a setting is changed in 9 keys and no pointer, and Settings stays open until Escape",
         changed && still_open && prefs(cx) == was && window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false) && mouse_sent.get() == mouse,
     );
     // The flows used up needs and forks: the checks after this one start from the seed again.

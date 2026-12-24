@@ -350,7 +350,16 @@ update the app.
 The app needs macOS 13 or later on Apple silicon. Its version is the release's, and its build
 number is the commit count, so it grows with every release.
 
-**Settings** (⌘,) sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
+**Settings** (⌘,) has four pages: General, Presets, Keyboard and Dictation. The search finds a
+setting on any page and a preset by its name.
+
+**Presets** lists your own presets and each project's. Each one is a lead agent and the helpers it
+can call. Choose the agent, model, effort and rights of each. Open a row for its texts, **When to
+call it** and **Instructions**, and for its fallbacks. **Save** writes `preset.yaml` and the prompt
+files, and keeps your comments. Edit an account in the file. If the files changed since you opened
+the preset, Save writes nothing and says so.
+
+**General** sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
 The countdown in Boxes follows that choice. Selecting Docker or Apple Container
 checks the installation before saving it. If the check fails, co:op keeps the
 previous choice. A restart stops services the app started. After restarting,
@@ -1500,6 +1509,8 @@ A step name that `COOP_GUI_TASKS` or `COOP_GUI_DO` does not know stops the run b
 and self-test mode alike: one line names the variable and the step (never its value), and the app exits with status 2.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
+`settings:presets`, `settings:keyboard` and `settings:dictation` open that page, `settings:find:<words>`
+searches, and `settings:presets:<state>` shows the presets as `row`, `lead`, `new`, `model`, `can` or `empty`.
 `COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel
 while its preview is prepared. `COOP_GUI_DO=pr:<state>` on simulated data builds that fork's pull
 request in memory, with no git, gh or network: the panel as `draft` (title and summary filled),

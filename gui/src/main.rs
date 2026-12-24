@@ -31,6 +31,7 @@ mod onboard;
 mod panels;
 mod picture;
 mod pieces;
+mod presets;
 mod probes;
 mod queue;
 mod scroll;

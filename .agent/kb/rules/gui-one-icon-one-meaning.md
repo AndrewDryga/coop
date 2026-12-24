@@ -234,3 +234,5 @@ variant for its meaning.
   SSH server. The key stays one secret.
 - 2026-12-23 — `book-open` for a skill, on the Loadout page's Skills tile
   (task 2026-12-23-share-skills-between-projects-and-import-them-fr).
+- 2026-12-23 — `settings` (two switches) for the General page of Settings, because sliders already mean
+  Options, and `keyboard` for its Keyboard page (task 2026-12-23-desktop-settings-window-with-presets).

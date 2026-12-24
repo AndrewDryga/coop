@@ -192,9 +192,16 @@ func Origin(repo, globalDir, name string) (global bool) {
 // doesn't validate them — the lister must show a broken preset so it can be fixed, not
 // hide it.
 func List(repo, globalDir string) []string {
+	return listIn(roots(repo, globalDir))
+}
+
+// ListGlobal returns the names of the presets in the person's own folder alone.
+func ListGlobal(globalDir string) []string { return listIn([]string{globalDir}) }
+
+func listIn(searched []string) []string {
 	seen := map[string]bool{}
 	var names []string
-	for _, root := range roots(repo, globalDir) {
+	for _, root := range searched {
 		dir, err := os.Open(root)
 		if err != nil {
 			continue
@@ -293,17 +300,20 @@ func loadFrom(repo, globalDir, name string, globalOnly bool) (*Preset, error) {
 		return nil, err
 	}
 	defer source.dir.Close()
-	return loadPreset(name, source.path, source.data, func(rel string) ([]byte, error) {
-		if source.policy != nil {
-			data, err := source.policy.ReadRegular(source.dir, source.repoRelative, filepath.FromSlash(rel), presetFileLimit)
-			if errors.Is(err, shadowpath.ErrProtected) {
-				return nil, fmt.Errorf("%w: %s", errProtectedPresetPath,
-					filepath.ToSlash(filepath.Join(source.repoRelative, filepath.FromSlash(rel))))
-			}
-			return data, err
-		}
-		return safefile.ReadRegular(source.dir, filepath.FromSlash(rel), presetFileLimit)
-	})
+	return loadPreset(name, source.path, source.data, source.read)
+}
+
+// read returns one file of the preset's folder, as the repository's secret policy allows.
+func (s *presetSource) read(rel string) ([]byte, error) {
+	if s.policy == nil {
+		return safefile.ReadRegular(s.dir, filepath.FromSlash(rel), presetFileLimit)
+	}
+	data, err := s.policy.ReadRegular(s.dir, s.repoRelative, filepath.FromSlash(rel), presetFileLimit)
+	if errors.Is(err, shadowpath.ErrProtected) {
+		return nil, fmt.Errorf("%w: %s", errProtectedPresetPath,
+			filepath.ToSlash(filepath.Join(s.repoRelative, filepath.FromSlash(rel))))
+	}
+	return data, err
 }
 
 var errProtectedPresetPath = errors.New("preset path is protected by the repository secret policy")

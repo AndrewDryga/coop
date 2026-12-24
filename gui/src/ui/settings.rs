@@ -1,5 +1,6 @@
 //! The main window owns these settings. Sparkle owns its two native preferences.
 use super::*;
+use gpui::AnyElement;
 use crate::updater::{Updater, app_version};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -134,7 +135,7 @@ fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
 }
 
 /// What a setting that waits for a restart says, in one wording everywhere.
-const ON_RESTART: &str = "Applies after co:op restarts.";
+const ON_RESTART: &str = "A change applies after co:op restarts.";
 
 fn inventory_idle(w: &World) -> bool {
     w.listed
@@ -215,6 +216,7 @@ impl Shell {
             && self.subtask_editing.is_none()
             && self.adding_account.is_none()
             && !self.op_running()
+            && !self.presets.saving()
             && self.pulling.is_empty()
             && self.check_runs.values().all(|op| op.state.try_lock().is_ok_and(|s| s.exit.is_some()))
             && self.consoles.iter().all(|c| c.text.try_lock().is_ok_and(|t| t.exit.is_some()))
@@ -291,10 +293,17 @@ impl Shell {
     /// problem, "changed" another runtime chosen than the one running.
     pub fn stage_settings(&mut self, how: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_sheet(Sheet::Settings, window, cx);
-        match how {
-            "configuration" => self.runtime_warning = Some(RuntimeIssue::Configuration),
-            "reader" => self.runtime_warning = Some(RuntimeIssue::Reader),
-            "changed" => self.preferences.runtime = Runtime::Docker,
+        match how.split_once(':').unwrap_or((how, "")) {
+            ("presets", what) => {
+                self.settings_to(SettingsPage::Presets, cx);
+                self.stage_presets(what, window, cx);
+            }
+            ("keyboard", _) => self.settings_to(SettingsPage::Keyboard, cx),
+            ("dictation", _) => self.settings_to(SettingsPage::Dictation, cx),
+            ("find", what) => self.settings_search.update(cx, |i, cx| i.set_text(what, cx)),
+            ("configuration", _) => self.runtime_warning = Some(RuntimeIssue::Configuration),
+            ("reader", _) => self.runtime_warning = Some(RuntimeIssue::Reader),
+            ("changed", _) => self.preferences.runtime = Runtime::Docker,
             _ => {}
         }
     }
@@ -313,6 +322,11 @@ impl Shell {
             self.update_status = cx.try_global::<Updater>().map(Updater::status);
         }
         self.sheet = Some(sheet);
+        if sheet == Sheet::Settings {
+            // The search finds presets by name from any page.
+            self.settings_search.update(cx, |i, cx| i.set_text("", cx));
+            self.read_presets(cx);
+        }
         if let Some(focus) = trap_focus(Trap::Card) {
             window.focus(&focus, cx);
         }
@@ -375,218 +389,390 @@ impl Shell {
     }
 
     pub(super) fn settings_sheet(&self, sheet: Sheet, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {
-        if sheet == Sheet::Shortcuts {
-            return sheet_frame(self.shortcuts_card(cx), cx);
-        }
-        let prefs = self.preferences;
-        let about = sheet == Sheet::About;
-        let heading = |s: &str| div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
-        let hint = |s: &str| div().type_base().text_color(theme::muted()).child(s.to_string());
-        let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
-        let group = || div().flex().flex_col().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule()).pt(px(theme::SPACE_16));
-        // The title and the close button stay put: only what is under them scrolls.
-        let head = row()
-            .flex_none()
-            .child(if about {
-                img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
-            } else {
-                title_xl().child("Settings").into_any_element()
-            })
-            .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))));
-        let mut card = div().flex().flex_col().gap(px(theme::SPACE_16));
-        if about {
-            card = card.child(
-                row().child(heading(app_version())).child(
-                    button("release-notes", "Release notes", false)
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
-                ),
-            );
-        }
-        let mut updates = group();
-        if let Some(s) = self.update_status {
-            let label = if s.ready {
-                "Install and restart"
-            } else if s.offered {
-                "Show the update"
-            } else {
-                "Check for updates"
-            };
-            updates = updates.child(
-                row()
-                    .child(
-                        div()
-                            .child(heading(if s.ready {
-                                "Update downloaded"
-                            } else if s.offered {
-                                "Update available"
-                            } else {
-                                "Software updates"
-                            }))
-                            .child(match s.last_check {
-                                Some(at) => {
-                                    ago_after("update-checked", "Last checked", at).type_base().text_color(theme::muted())
-                                }
-                                None => hint(crate::updater::NO_CHECKS).id("update-checked"),
-                            }),
-                    )
-                    .child(
-                        button("check-now", label, s.ready || s.offered)
-                            .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
-                    ),
-            );
-            if !about {
-                let allowed = s.checks && s.downloads;
-                updates = updates
-                    .child(checkbox("auto-check", "Check at launch and every four hours", s.checks).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.global::<Updater>().set_checks(!s.checks);
-                            this.sync_updates(cx);
-                        },
-                    )))
-                    // Each option needs the ones above it: set in under them, and saying so while it is off.
-                    .child(
-                        checkbox_if(
-                            "auto-download",
-                            "Download updates and install on quit",
-                            s.downloads,
-                            s.checks,
-                            "Turn on Check at launch and every four hours first.",
-                        )
-                        .ml(px(theme::SPACE_24))
-                        .when(s.checks, |d| {
-                            d.on_click(cx.listener(move |this, _, _, cx| {
-                                cx.global::<Updater>().set_downloads(!s.downloads);
-                                this.sync_updates(cx);
-                            }))
-                        }),
-                    )
-                    .child(
-                        checkbox_if(
-                            "install-idle",
-                            "Install and restart when idle",
-                            prefs.install_idle,
-                            allowed,
-                            if s.checks { "Turn on Download updates and install on quit first." } else { "Turn on Check at launch and every four hours first." },
-                        )
-                        .ml(px(theme::SPACE_24))
-                        .when(allowed, |d| {
-                            d.on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
-                            }))
-                        }),
-                    )
-                    .child(hint(
-                        "These apply at once. Installing when idle waits for a minute in the background with no agents, services or queued work in any project.",
-                    ));
-            }
-        } else {
-            updates = updates
-                .child(heading("Software updates"))
-                .child(hint("This build has no updater. Get the latest Mac app from Releases."))
-                .when(!about, |d| {
-                    d.child(
-                        row().child(
-                            button("open-releases", "Open Releases", false)
-                                .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
-                        ),
-                    )
-                });
-        }
-        card = card.child(updates);
-        if !about {
-            let choices = [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")];
-            let runtime = segmented(choices.into_iter().enumerate().map(|(i, (value, name))| {
-                segment(("runtime", i), name, prefs.runtime == value)
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose_runtime(value, cx)))
-            }));
-            let minutes = segmented(TIMEOUTS.into_iter().enumerate().map(|(i, value)| {
-                let segment = segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)));
-                crate::controls::probe(segment, || format!("settings idle {value}"))
-            }));
-            let changed = prefs.runtime != Preferences::startup().runtime;
-            let mut engines = group().child(heading("Preferred container runtime")).child(row().child(runtime));
-            if self.runtime_check.is_some() {
-                engines = engines.child(hint("Checking the selected runtime…"));
-            } else {
-                let issue = self.runtime_warning.or(w.runtime_issue.filter(|_| !changed));
-                if let Some(issue) = issue.filter(|i| !changed || *i != RuntimeIssue::Stopped) {
-                    engines = engines.child(runtime_notice(issue, cx));
-                }
-                // macOS reopens through 'open', which inherits this process's
-                // COOP_RUNTIME. Default needs a fresh launch from Finder.
-                if changed && prefs.runtime != Runtime::Default && self.mode == Mode::Live && live::bundle_dir().is_some() {
-                    let detail = if issue == Some(RuntimeIssue::Stopped) {
-                        format!("{ON_RESTART} Restarting stops services this app started. Then start Apple Container in Boxes.")
-                    } else {
-                        format!("{ON_RESTART} Restarting stops services this app started.")
-                    };
-                    engines = engines.child(row().child(hint(&detail)).child(button("apply-runtime", "Restart to apply", false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            if this.keep_drafts(cx) {
-                                cx.restart();
-                            } else {
-                                this.sheet = None;
-                                this.warn("Could not save drafts. Restart postponed.", cx);
-                            }
-                        }),
-                    )));
-                } else if changed && self.mode == Mode::Live {
-                    // A restart from here would keep this launch's runtime: Default takes a new launch.
-                    engines = engines.child(row().child(hint(&format!("{ON_RESTART} Open it again after it quits."))).child(
-                        button("quit-for-runtime", "Quit co:op", false).on_click(cx.listener(|this, _, _, cx| {
-                            if this.keep_drafts(cx) {
-                                cx.quit();
-                            } else {
-                                this.sheet = None;
-                                this.warn("Could not save drafts. Quit postponed.", cx);
-                            }
-                        })),
-                    ));
-                } else if changed {
-                    engines = engines.child(hint(ON_RESTART));
-                } else if issue.is_none() {
-                    engines = engines.child(hint(ON_RESTART));
-                }
-            }
-            card = card.child(engines).child(
-                group()
-                    .child(heading("Stop idle Super Agent boxes after"))
-                    .child(row().child(minutes))
-                    .child(hint("Working agents are never stopped.")),
-            )
-            .child(
-                group()
-                    .child(heading("Box builds"))
-                    .child(checkbox("build-idle", "Build boxes while co:op is in the background", prefs.build_idle).on_click(cx.listener(
-                        move |this, _, _, cx| this.set_preferences(Preferences { build_idle: !prefs.build_idle, ..prefs }, cx),
-                    )))
-                    .child(hint("Only boxes whose files you approved.")),
-            )
-            .child(
-                group()
-                    .child(heading("Keyboard"))
-                    .child(checkbox("show-keys", "Show keys in the bottom bar while you use the keyboard", prefs.show_keys).on_click(cx.listener(
-                        move |this, _, _, cx| this.set_preferences(Preferences { show_keys: !prefs.show_keys, ..prefs }, cx),
-                    )))
-                    .child(checkbox("show-guide", "Show every panel’s keys while Control is held", prefs.show_guide).on_click(cx.listener(
-                        move |this, _, _, cx| this.set_preferences(Preferences { show_guide: !prefs.show_guide, ..prefs }, cx),
-                    ))),
-            );
-            // The microphone dictation listens to: the Mac's default, or one chosen here.
-            if !crate::voice::mics().is_empty() {
-                card = card.child(
-                    group()
-                        .child(heading("Dictation microphone"))
-                        .child(div().flex().child(crate::voice::mic_select(self, cx)))
-                        .child(hint("The default follows System Settings.")),
-                );
-            }
-        }
-        let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(card);
-        let card = super::sheet(if about { 400. } else { 500. }).min_h_0().flex().flex_col().gap(px(theme::SPACE_16)).child(head).child(body);
-        sheet_backdrop(div().id("settings-card").occlude().max_h(relative(0.92)).flex().flex_col().child(card), cx)
+        let card = match sheet {
+            Sheet::Shortcuts => return sheet_frame(self.shortcuts_card(cx), cx),
+            Sheet::About => self.about_card(cx),
+            Sheet::Settings => self.settings_card(w, cx),
+        };
+        sheet_backdrop(card, cx)
     }
+
+    fn close_sheet_button(cx: &mut Context<Self>) -> Stateful<Div> {
+        icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| {
+            this.sheet = None;
+            cx.notify();
+        }))
+    }
+
+    fn about_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
+        let heading = |s: String| div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s);
+        let (title, says, act) = self.update_line(cx);
+        let updates = row()
+            .border_t_1()
+            .border_color(theme::rule())
+            .pt(px(theme::SPACE_16))
+            .child(div().min_w_0().child(heading(title)).child(says.type_base().text_color(theme::muted())))
+            .children(self.update_status.is_some().then_some(act));
+        let card = super::sheet(400.)
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_16))
+            .child(row().child(img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR))).child(Self::close_sheet_button(cx)))
+            .child(
+                row().child(heading(app_version().to_string())).child(
+                    button("release-notes", "Release notes", false).on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
+                ),
+            )
+            .child(updates);
+        div().id("settings-card").occlude().child(card)
+    }
+
+    /// Where the app's own update stands: its title, a line under it and the next step.
+    fn update_line(&self, cx: &mut Context<Self>) -> (String, Stateful<Div>, Stateful<Div>) {
+        let Some(s) = self.update_status else {
+            return (
+                "Software updates".into(),
+                div().id("update-checked").child("This build has no updater. Get the latest Mac app from Releases."),
+                button("open-releases", "Open Releases", false).on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/AndrewDryga/coop/releases"))),
+            );
+        };
+        let (title, act) = match (s.ready, s.offered) {
+            (true, _) => ("Update downloaded", "Install and restart"),
+            (_, true) => ("Update available", "Show the update"),
+            _ => ("Software updates", "Check now"),
+        };
+        let says = match s.last_check {
+            Some(at) => ago_after("update-checked", "Last checked", at),
+            None => div().id("update-checked").child(crate::updater::NO_CHECKS),
+        };
+        let act = button("check-now", act, s.ready || s.offered).on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx)));
+        (title.into(), says, act)
+    }
+
+    /// Every setting, in the order the pages show them.
+    fn settings_rows(&self, w: &World, cx: &mut Context<Self>) -> Vec<Setting> {
+        use SettingsPage::*;
+        let prefs = self.preferences;
+        let mut rows = Vec::new();
+        let (title, says, act) = self.update_line(cx);
+        rows.push(Setting { says: Some(says.into_any_element()), ..Setting::new(General, "Updates", title, "", act).words("version release software update check") });
+        if let Some(s) = self.update_status {
+            const CHECKS: &str = "Turn on Check for updates first";
+            const DOWNLOADS: &str = "Turn on Download updates first";
+            rows.push(Setting::new(
+                General,
+                "Updates",
+                "Check for updates",
+                "At launch and every four hours.",
+                switch("auto-check", s.checks, None).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.global::<Updater>().set_checks(!s.checks);
+                    this.sync_updates(cx);
+                })),
+            ));
+            rows.push(Setting::new(
+                General,
+                "Updates",
+                "Download updates",
+                "Installs them when you quit co:op.",
+                switch("auto-download", s.downloads, (!s.checks).then(|| CHECKS.into())).when(s.checks, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        cx.global::<Updater>().set_downloads(!s.downloads);
+                        this.sync_updates(cx);
+                    }))
+                }),
+            ));
+            let why = if !s.checks { Some(CHECKS) } else if !s.downloads { Some(DOWNLOADS) } else { None };
+            rows.push(Setting::new(
+                General,
+                "Updates",
+                "Install when idle",
+                "Restarts co:op after a minute in the background with no agents, services or queued work in any project.",
+                switch("install-idle", prefs.install_idle, why.map(Into::into)).when(why.is_none(), |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx)))
+                }),
+            ));
+        }
+        let minutes = segmented(TIMEOUTS.into_iter().enumerate().map(|(i, value)| {
+            let segment = segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)));
+            crate::controls::probe(segment, || format!("settings idle {value}"))
+        }));
+        rows.push(Setting::new(General, "Super Agent", "Stop an idle box after", "A working agent is never stopped.", minutes).words("super agent timeout minutes"));
+        let choices = [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")];
+        let runtime = segmented(choices.into_iter().enumerate().map(|(i, (value, name))| {
+            segment(("runtime", i), name, prefs.runtime == value).on_click(cx.listener(move |this, _, _, cx| this.choose_runtime(value, cx)))
+        }));
+        rows.push(Setting { below: self.runtime_state(w, cx), ..Setting::new(General, "Boxes", "Container runtime", ON_RESTART, runtime).words("docker orbstack apple container engine") });
+        rows.push(Setting::new(
+            General,
+            "Boxes",
+            "Build boxes in the background",
+            "Only boxes whose files you approved.",
+            switch("build-idle", prefs.build_idle, None).on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { build_idle: !prefs.build_idle, ..prefs }, cx))),
+        ));
+        rows.push(Setting::new(
+            Keyboard,
+            "Keyboard",
+            "Show keys in the bottom bar",
+            "While you use the keyboard.",
+            switch("show-keys", prefs.show_keys, None).on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { show_keys: !prefs.show_keys, ..prefs }, cx))),
+        ));
+        rows.push(Setting::new(
+            Keyboard,
+            "Keyboard",
+            "Show every panel’s keys",
+            "While you hold Control.",
+            switch("show-guide", prefs.show_guide, None).on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { show_guide: !prefs.show_guide, ..prefs }, cx))),
+        ));
+        rows.push(
+            Setting::new(
+                Keyboard,
+                "Keyboard",
+                "Keyboard shortcuts",
+                "Every key co:op answers to.",
+                button("settings-shortcuts", "Show the list", false).on_click(cx.listener(|this, _, window, cx| this.open_sheet(Sheet::Shortcuts, window, cx))),
+            )
+            .words("hotkeys keys"),
+        );
+        // The microphone dictation listens to: the Mac's default, or one chosen here.
+        let mic = if crate::voice::mics().is_empty() {
+            Setting::new(Dictation, "Dictation", "Microphone", "This Mac has none connected.", div())
+        } else {
+            Setting::new(Dictation, "Dictation", "Microphone", "The default follows System Settings.", crate::voice::mic_select(self, cx))
+        };
+        rows.push(mic.words("voice input speech dictate"));
+        rows
+    }
+
+    /// What the container runtime needs, under its row.
+    fn runtime_state(&self, w: &World, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hint = |s: String| div().flex_1().min_w_0().type_base().text_color(theme::muted()).child(s);
+        let prefs = self.preferences;
+        if self.runtime_check.is_some() {
+            return Some(hint("Checking the selected runtime…".into()).into_any_element());
+        }
+        let changed = prefs.runtime != Preferences::startup().runtime;
+        let issue = self.runtime_warning.or(w.runtime_issue.filter(|_| !changed));
+        let notice = issue.filter(|i| !changed || *i != RuntimeIssue::Stopped).map(|issue| runtime_notice(issue, cx));
+        let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
+        // macOS reopens through 'open', which inherits this process's
+        // COOP_RUNTIME. Default needs a fresh launch from Finder.
+        let restart = (changed && self.mode == Mode::Live).then(|| {
+            if prefs.runtime != Runtime::Default && live::bundle_dir().is_some() {
+                let detail = if issue == Some(RuntimeIssue::Stopped) {
+                    "Restarting stops services this app started. Then start Apple Container in Boxes."
+                } else {
+                    "Restarting stops services this app started."
+                };
+                row().child(hint(detail.into())).child(button("apply-runtime", "Restart to apply", false).on_click(cx.listener(|this, _, _, cx| {
+                    if this.keep_drafts(cx) {
+                        cx.restart();
+                    } else {
+                        this.sheet = None;
+                        this.warn("Could not save drafts. Restart postponed.", cx);
+                    }
+                })))
+            } else {
+                // A restart from here would keep this launch's runtime: Default takes a new launch.
+                row().child(hint("Open co:op again after it quits.".into())).child(button("quit-for-runtime", "Quit co:op", false).on_click(cx.listener(|this, _, _, cx| {
+                    if this.keep_drafts(cx) {
+                        cx.quit();
+                    } else {
+                        this.sheet = None;
+                        this.warn("Could not save drafts. Quit postponed.", cx);
+                    }
+                })))
+            }
+        });
+        (notice.is_some() || restart.is_some()).then(|| div().flex().flex_col().gap(px(theme::SPACE_8)).children(notice).children(restart).into_any_element())
+    }
+
+    pub(crate) fn settings_to(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        self.settings_page = page;
+        self.run_menu = None;
+        self.settings_search.update(cx, |i, cx| i.set_text("", cx));
+        if page == SettingsPage::Presets {
+            self.read_presets(cx);
+        }
+        cx.notify();
+    }
+
+    fn settings_card(&self, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {
+        let query = self.settings_search.read(cx).text().trim().to_lowercase();
+        let page = self.settings_page;
+        let pages = SettingsPage::ALL.into_iter().enumerate().map(|(i, p)| {
+            let on = query.is_empty() && p == page;
+            let id = gpui::ElementId::from(("settings-page", i));
+            let row = crate::controls::strip_join(action(id.clone()), crate::controls::Strip::Options, &id, on)
+                .h(px(theme::HEIGHT_LARGE))
+                .px(px(theme::SPACE_12))
+                .rounded(px(theme::RADIUS_8))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .type_md()
+                .text_color(if on { theme::text() } else { theme::muted() })
+                .when(on, |d| d.bg(theme::wash_selected()))
+                .when(!on, |d| d.hover(|d| d.bg(theme::wash_hover()).text_color(theme::body())))
+                .child(icon(p.glyph(), theme::ICON_MD, if on { theme::text() } else { theme::muted() }))
+                .child(p.title())
+                .on_click(cx.listener(move |this, _, _, cx| this.settings_to(p, cx)));
+            crate::controls::probe(row, || format!("settings page {}", p.title()))
+        });
+        // One Tab stop: the arrows move between the pages.
+        let pages: Vec<_> = crate::controls::strip(crate::controls::Strip::Options, || pages.collect());
+        let rail = div()
+            .w(px(210.))
+            .flex_none()
+            .p(px(theme::SPACE_12))
+            .border_r_1()
+            .border_color(theme::rule())
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_2))
+            .child(crate::controls::search_field("settings-search-clear", &self.settings_search, cx).mb(px(theme::SPACE_8)))
+            .children(pages);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let rows: Vec<Setting> = self.settings_rows(w, cx).into_iter().filter(|r| if words.is_empty() { r.page == page } else { r.fits(&words) }).collect();
+        let found: Vec<(String, String, String)> = match words.is_empty() {
+            true => Vec::new(),
+            false => self.presets.found(&query).map(|p| (p.folder.clone(), p.name.clone(), format!("{} · {}", crate::views::presets::owner(w, &p.folder), p.team()))).collect(),
+        };
+        let none = rows.is_empty() && found.is_empty();
+        let title = if words.is_empty() { page.title() } else { "Found" };
+        let head = div()
+            .flex_none()
+            .px(px(theme::SPACE_24))
+            .pt(px(theme::SPACE_16))
+            .pb(px(theme::SPACE_12))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(title_xl().child(title))
+            .child(Self::close_sheet_button(cx));
+        let mut body = div().px(px(theme::SPACE_24)).pb(px(theme::SPACE_24)).flex().flex_col().gap(px(theme::SPACE_24));
+        if words.is_empty() && page == SettingsPage::Presets {
+            body = body.child(crate::views::presets::page(self, w, cx));
+        } else {
+            // A page of one group needs no heading over it.
+            let one = words.is_empty() && rows.iter().all(|r| r.group == rows[0].group);
+            let mut groups: Vec<(&'static str, Vec<Setting>)> = Vec::new();
+            for row in rows {
+                match groups.last_mut().filter(|(g, _)| *g == row.group) {
+                    Some((_, list)) => list.push(row),
+                    None => groups.push((row.group, vec![row])),
+                }
+            }
+            body = body.children(groups.into_iter().map(|(name, list)| group(name, !one, list.into_iter().map(Setting::draw).collect())));
+            if !found.is_empty() {
+                let rows = found.into_iter().enumerate().map(|(i, (folder, name, says))| {
+                    let key = (folder, name.clone());
+                    let open = button(("settings-preset", i), "Open", false).on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings_to(SettingsPage::Presets, cx);
+                        this.pick_preset(key.clone(), cx);
+                    }));
+                    Setting::new(SettingsPage::Presets, "Presets", name, says, open).draw()
+                });
+                body = body.child(group("Presets", true, rows.collect()));
+            }
+            if none {
+                body = body.child(div().type_base().text_color(theme::muted()).child("No setting matches"));
+            }
+        }
+        let body = div().id("settings-scroll").flex_1().min_h_0().overflow_y_scroll().child(body);
+        let main = div().flex_1().min_w_0().flex().flex_col().child(head).child(body);
+        let card = super::sheet(1080.).p_0().h_full().flex().overflow_hidden().child(rail).child(main);
+        div().id("settings-card").occlude().max_w(relative(0.94)).h(relative(0.86)).child(card)
+    }
+}
+
+/// The pages of Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsPage {
+    #[default]
+    General,
+    Presets,
+    Keyboard,
+    Dictation,
+}
+
+impl SettingsPage {
+    const ALL: [Self; 4] = [Self::General, Self::Presets, Self::Keyboard, Self::Dictation];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Presets => "Presets",
+            Self::Keyboard => "Keyboard",
+            Self::Dictation => "Dictation",
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::General => Glyph::Settings,
+            Self::Presets => Glyph::Preset,
+            Self::Keyboard => Glyph::Keyboard,
+            Self::Dictation => Glyph::Mic,
+        }
+    }
+}
+
+/// One setting: what it is on the left, its control on the right.
+struct Setting {
+    page: SettingsPage,
+    group: &'static str,
+    title: String,
+    detail: String,
+    /// Other words a search finds it by.
+    words: &'static str,
+    /// The line under the title, when it is more than `detail`.
+    says: Option<AnyElement>,
+    control: AnyElement,
+    below: Option<AnyElement>,
+}
+
+impl Setting {
+    fn new(page: SettingsPage, group: &'static str, title: impl Into<String>, detail: impl Into<String>, control: impl IntoElement) -> Self {
+        Setting { page, group, title: title.into(), detail: detail.into(), words: "", says: None, control: control.into_any_element(), below: None }
+    }
+
+    fn words(self, words: &'static str) -> Self {
+        Setting { words, ..self }
+    }
+
+    fn fits(&self, query: &[&str]) -> bool {
+        let text = format!("{} {} {} {} {}", self.page.title(), self.group, self.title, self.detail, self.words).to_lowercase();
+        query.iter().all(|q| text.contains(q))
+    }
+
+    fn draw(self) -> Div {
+        let says = self.says.unwrap_or_else(|| div().child(self.detail).into_any_element());
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_16))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(self.title))
+                    .child(div().type_base().text_color(theme::muted()).child(says)),
+            )
+            .child(div().flex_none().child(self.control));
+        div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_12)).child(line).children(self.below)
+    }
+}
+
+fn group(name: &'static str, titled: bool, rows: Vec<Div>) -> Div {
+    let rows = rows.into_iter().enumerate().map(|(i, row)| row.when(i > 0, |d| d.border_t_1().border_color(theme::rule())));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_8))
+        .when(titled, |d| d.child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(name)))
+        .child(div().rounded(px(theme::RADIUS_12)).border_1().border_color(theme::ring()).bg(theme::surface()).children(rows))
 }
 
 /// The dimmed backdrop a sheet's card sits on. A click beside the card closes the sheet.

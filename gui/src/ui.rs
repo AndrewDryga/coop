@@ -986,6 +986,9 @@ pub struct Shell {
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
     pub secret_add: Option<views::secrets::SecretAdd>,
     pub loadout: views::loadout::State,
+    pub presets: views::presets::State,
+    pub settings_page: settings::SettingsPage,
+    pub settings_search: gpui::Entity<crate::input::TextInput>,
     pub secret_name: gpui::Entity<crate::input::TextInput>,
     /// The blocked host open beside the Network page, as (project, host), and what coop said.
     pub blocked: Option<(String, String)>,
@@ -2127,6 +2130,8 @@ impl Shell {
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
         let secret_search = cx.new(|cx| crate::input::TextInput::new("Find", cx).bare());
         cx.observe(&secret_search, |_, _, cx| cx.notify()).detach();
+        let settings_search = cx.new(|cx| crate::input::TextInput::new("Find a setting", cx).bare());
+        cx.observe(&settings_search, |_, _, cx| cx.notify()).detach();
         // Down or Return in a search field goes to the list it filters.
         for search in [&task_search, &review_search, &secret_search] {
             cx.subscribe(search, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
@@ -2543,6 +2548,9 @@ impl Shell {
             secret_marks: Default::default(),
             secret_add: None,
             loadout: Default::default(),
+            presets: Default::default(),
+            settings_page: Default::default(),
+            settings_search,
             secret_name,
             blocked: None,
             blocked_fork: None,
@@ -4104,7 +4112,7 @@ impl Shell {
             .map(|((project, fork), at)| serde_json::json!({"project": project, "fork": fork, "at": at}))
             .collect();
         serde_json::to_string_pretty(&serde_json::json!({
-            "drafts": drafts, "queued": queued, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": rounds,
+            "drafts": drafts, "queued": queued, "tasks": tasks, "comments": comments, "investigations": investigations, "rounds": rounds, "presets": self.presets.unsaved(cx),
         }))
         .unwrap_or_default()
     }
@@ -4170,6 +4178,7 @@ impl Shell {
     /// Takes in what `drafts_text` wrote.
     pub fn read_drafts(&mut self, text: &str) {
         let Ok(kept) = serde_json::from_str::<serde_json::Value>(text) else { return };
+        self.presets.restore(&kept["presets"]);
         for d in kept["drafts"].as_array().into_iter().flatten() {
             let (Some(at), Some(said)) = (d["at"].as_str(), d["text"].as_str()) else { continue };
             let files = d["files"]
@@ -12151,7 +12160,11 @@ impl Shell {
 
     /// Closes the one thing on top: a sheet, a menu, a panel or an open item. False when nothing was open.
     pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.sheet.take().is_some() {
+        if self.sheet.is_some() && self.run_menu.is_some() {
+            self.shut_run_menu(cx)
+        } else if self.sheet == Some(Sheet::Settings) && self.leave_preset_name() {
+            cx.notify();
+        } else if self.sheet.take().is_some() {
             cx.notify();
         } else if self.loadout.panel() && self.run_menu.is_none() {
             self.close_loadout(cx)

@@ -3846,3 +3846,48 @@ fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
     assert!(other.iter().any(|t| t == "Network rules" || t == crate::approve::MODE_TITLE), "{other:?}");
     assert!(!other.iter().any(|t| t == "Secrets" || t == "SSH"), "{other:?}");
 }
+
+/// The presets of the demo's Settings: the person's own, and one a project keeps in its repository.
+pub fn presets() -> Vec<crate::presets::Preset> {
+    use crate::presets::*;
+    let rung = |agent: &str, model: &str, effort: &str| Rung { agent: agent.into(), model: model.into(), effort: effort.into(), ..Default::default() };
+    let role = |name: &str, mode: &str, targets: Vec<Rung>, when: &[&str], prompt: &str| Role {
+        name: name.into(),
+        mode: mode.into(),
+        targets,
+        when: when.iter().map(|w| w.to_string()).collect(),
+        prompt: prompt.into(),
+        ..Default::default()
+    };
+    let preset = |name: &str, folder: &str, lead: Role, roles: Vec<Role>| Preset {
+        name: name.into(),
+        folder: folder.into(),
+        path: format!("/demo/presets/{name}/preset.yaml"),
+        digest: name.into(),
+        lead,
+        roles,
+        ..Default::default()
+    };
+    vec![
+        preset(
+            "frontier",
+            "",
+            role("", "", vec![rung("claude", "opus", "high")], &[], "Plan the work, make the final calls and review every change before you commit it."),
+            vec![
+                role("thinker", ADVISES, vec![rung("codex", "", "xhigh"), rung("claude", "opus", "max")], &["Hard or intermittent bugs", "Architecture and security", "A check before a commit"], "Think it through and answer with one conclusion.\n\n- Say how sure you are.\n- Name the file and line.\n- Do not edit files."),
+                role("critic", ADVISES, vec![rung("grok", "", "high")], &["Plans and tradeoffs", "Choices that are hard to undo"], "Argue the other side. Say what would change your mind."),
+                role("fast", EDITS, vec![rung("claude", "sonnet", "low")], &["Boilerplate", "Bulk edits", "Test scaffolding"], "Do exactly what is asked. Never commit."),
+            ],
+        ),
+        preset(
+            "two-reviewers",
+            "",
+            role("", "", vec![rung("codex", "", "high")], &[], ""),
+            vec![
+                role("security", ADVISES, vec![rung("claude", "opus", "high")], &["Anything that reads input or secrets"], "Look for ways to misuse the change."),
+                role("tests", ADVISES, vec![rung("claude", "sonnet", "")], &["Before a commit"], "Name the failure each missing test would catch."),
+            ],
+        ),
+        preset("solo", "", role("", "", vec![rung("claude", "opus", "max")], &[], ""), vec![]),
+    ]
+}

@@ -255,6 +255,7 @@ impl Shell {
             11 => self.creating.then(|| (self.create_inputs[0].clone(), "create-title".to_string())),
             12 => self.creating.then(|| (self.subtask_input.clone(), "create-subtask".to_string())),
             // The open skill's line and its instructions.
+            15 | 16 => (self.sheet.is_some()).then(|| self.presets.dictates(slot == 16)).flatten(),
             13 | 14 => self.loadout.skill.as_ref().and_then(|f| f.dictates(slot == 14)),
             _ => None,
         }
@@ -302,7 +303,7 @@ impl Shell {
         let focused = |this: &Self, slot: u8, window: &gpui::Window, cx: &gpui::App| {
             this.voice_target(slot).is_some_and(|(field, _)| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
         };
-        if let Some(slot) = (0..=14u8).find(|slot| focused(self, *slot, window, cx)) {
+        if let Some(slot) = (0..=16u8).find(|slot| focused(self, *slot, window, cx)) {
             return Some(slot);
         }
         // Typing somewhere dictation does not go, such as a secret's value: nothing starts.
@@ -842,7 +843,7 @@ pub fn mic_select(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                     cx.notify();
                 })),
         )
-        .when(open, |d| d.child(gpui::deferred(mic_choices(simulated, true, cx))))
+        .when(open, |d| d.child(gpui::deferred(mic_choices(simulated, true, cx)).with_priority(11)))
 }
 
 /// The Mac's recognizer: AVAudioEngine's input into an on-device SFSpeechRecognizer.

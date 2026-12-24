@@ -112,6 +112,8 @@ glyphs! {
     FoldAll => "fold-all", "Folds every file, or unfolds them all.";
     Back => "arrow-left", "An arrow to the left, the pair of `GoTo`: what lies off the left edge, a branch that merges into the one on its left.";
     More => "more", "More actions.";
+    Settings => "settings", "The app’s general settings.";
+    Keyboard => "keyboard", "The keyboard and its shortcuts.";
     Options => "sliders", "How a list is shown: what it holds and in what order.";
     Wrap => "wrap", "Wraps long lines.";
     Sidebar => "sidebar", "Shows or hides a side list.";
