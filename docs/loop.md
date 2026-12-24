@@ -66,8 +66,8 @@ the agent can save files in the task’s `tmp/`, `screenshots/` and `artifacts/`
 Each claim gets its own private copy, even when an editor works on several tasks.
 
 Finish writing before completing, releasing, blocking or handing work back to the host.
-Coop saves changes when the task moves or the box stops. If you edited the same file,
-Coop keeps your version and reports where to recover the agent’s copy. Use `tasks_get`
+co:op saves changes when the task moves or the box stops. If you edited the same file,
+co:op keeps your version and reports where to recover the agent’s copy. Use `tasks_get`
 to read the latest notes.
 
 Tasks run in folder order. To move a task ahead or back, add `priority: high` or `priority: low`
