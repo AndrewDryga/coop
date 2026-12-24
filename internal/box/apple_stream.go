@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"time"
@@ -97,5 +98,11 @@ func (b *appleBridge) mcpListeners(routes map[string]any, open *openBroker, mete
 	for i := range listeners {
 		listeners[i] = b.listener(routes, byte(128+i), networkgateway.CredentialBrokerPort+i)
 	}
-	return networkgateway.StartAppleMCP(b.ctx, plan, credentials, listeners, meter)
+	usageDir, err := os.MkdirTemp("", "coop-mcp-usage-") // this process is the broker, so it stays owner-only
+	if err != nil {
+		return err
+	}
+	open.dir = usageDir
+	open.usage.start(usageDir)
+	return networkgateway.StartAppleMCP(b.ctx, plan, credentials, listeners, meter, usageDir, &b.workers)
 }

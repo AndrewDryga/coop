@@ -624,7 +624,7 @@ func SecretReviewFiles(cfg *config.Config) []string {
 	if path, err := secretRequestsPath(); err == nil {
 		files = append(files, path)
 	}
-	if path, err := secretUsagePath(); err == nil {
+	if path, err := usagePath(secretUsageFile); err == nil {
 		files = append(files, path)
 	}
 	return files

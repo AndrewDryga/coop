@@ -114,6 +114,30 @@ type credentialBrokerRun struct {
 	substitutes []string // route i's capability, bound to route i's listener
 	configPath  string
 	configInfo  os.FileInfo
+	usage       *mcpRunUsage
+	usageMount  []string // lets the guard write its MCP counts; none without an MCP route
+}
+
+// startUsage follows the MCP requests the run's guard counts, from a folder in parent.
+func (r *credentialBrokerRun) startUsage(spec RunSpec, runID, parent string) error {
+	if r == nil {
+		return nil
+	}
+	if r.usage = planMCPUsage(spec, r.plan, runID); r.usage == nil {
+		return nil
+	}
+	dir, err := brokerUsageFolder(parent, "mcp-usage")
+	if err != nil {
+		return fmt.Errorf("prepare the MCP request count: %w", err)
+	}
+	r.usageMount = r.usage.start(dir)
+	return nil
+}
+
+func (r *credentialBrokerRun) closeUsage() {
+	if r != nil {
+		r.usage.close()
+	}
 }
 
 // selectCredentialPlan recognizes reusable credentials before a box is assembled. Every provider

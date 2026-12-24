@@ -140,6 +140,11 @@ func RunOpenBroker(ctx context.Context, in io.Reader, out io.Writer) error {
 			cancel()
 		}()
 	}
+	if write := countMCP(config.RunID, MCPUsageDirectory, brokers); write != nil {
+		var writer sync.WaitGroup
+		writer.Go(func() { write(ctx) })
+		defer func() { cancel(); writer.Wait() }()
+	}
 	return serveOpenBrokers(ctx, brokers, func() { _, _ = fmt.Fprintln(out, host) })
 }
 

@@ -70,14 +70,11 @@ type nativeRun struct {
 	// A filtered box can never reach what a Dropped query asks for, so only it drops the query.
 	filtered bool
 	// secrets are the project's approved box.secrets (attachProjectSecrets), and pins the exact hosts
-	// among them the box's /etc/hosts sends to the broker. usageDir is where their broker writes its
-	// counts, and merged what this run already added to the machine's usage.
+	// among them the box's /etc/hosts sends to the broker. usage is their broker's counts.
 	secrets    []nativeRunSecret
 	pins       []string
 	countUsage bool // local secrets only: a controller job's use is its controller's
-	usageDir   string
-	usageMu    sync.Mutex
-	merged     map[string]networkgateway.SecretUsage
+	usage      *brokerUsage
 	// services are the project's Compose service names, which bypass the proxy: the box reaches
 	// them directly by name, and the proxy only brokers credentials, so it refuses them.
 	services []string
@@ -886,8 +883,8 @@ func (r *nativeRun) prepare(ctx context.Context, parent string) error {
 	}
 	lifetime, cancel := context.WithCancel(ctx)
 	r.cancel = cancel
-	if r.usageDir != "" {
-		r.workers.Go(func() { r.followUsage(lifetime) })
+	if r.usage != nil {
+		r.workers.Go(func() { r.usage.follow(lifetime) })
 	}
 	for _, account := range r.accounts {
 		r.workers.Go(func() {
@@ -1030,12 +1027,10 @@ func (r *nativeRun) close() error {
 			}
 		}
 	}
-	if r.usageDir != "" {
-		// The broker writes its counts within a tenth of a second of each use. An open run's helper has
-		// stopped by now, so its last write is in; a filtered guard stops after this, so a use in its
-		// final tenth of a second can go uncounted.
-		r.mergeUsage()
-	}
+	// The broker writes its counts within a tenth of a second of each use. An open run's helper has
+	// stopped by now, so its last write is in; a filtered guard stops after this, so a use in its
+	// final tenth of a second can go uncounted.
+	r.usage.merge()
 	return errors.Join(result, r.removeSecrets())
 }
 

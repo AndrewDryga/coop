@@ -1210,6 +1210,10 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if err := filtered.prepareCredentialBroker(artifacts); err != nil {
 			return -1, err
 		}
+		if err := filtered.broker.startUsage(spec, filtered.record.ID, filtered.runfiles); err != nil {
+			return -1, err
+		}
+		defer filtered.broker.closeUsage() // a run whose cleanup did not reach the guard's last counts
 	}
 	if spec.Ctx != nil {
 		nativeCtx = spec.Ctx

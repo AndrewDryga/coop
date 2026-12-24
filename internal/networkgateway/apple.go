@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -193,7 +194,7 @@ type AppleChannels struct {
 	Local func(context.Context) (net.Conn, error)
 }
 
-func StartAppleMCP(ctx context.Context, plan OpenBrokerConfig, creds CredentialBrokerSecrets, listeners []net.Listener, meter *AppleMeter) error {
+func StartAppleMCP(ctx context.Context, plan OpenBrokerConfig, creds CredentialBrokerSecrets, listeners []net.Listener, meter *AppleMeter, usageDir string, workers *sync.WaitGroup) error {
 	if err := plan.Validate(); err != nil {
 		return err
 	}
@@ -215,6 +216,9 @@ func StartAppleMCP(ctx context.Context, plan OpenBrokerConfig, creds CredentialB
 		broker.address = CredentialBrokerAddress(i)
 		broker.setTransport(meter.brokerDial(route.Upstream))
 		brokers[i] = broker
+	}
+	if write := countMCP(plan.RunID, usageDir, brokers); write != nil {
+		workers.Go(func() { write(ctx) }) // the caller waits, so the last counts are written
 	}
 	for i, b := range brokers {
 		go func() { _ = b.serveListener(ctx, nil, listeners[i]) }()

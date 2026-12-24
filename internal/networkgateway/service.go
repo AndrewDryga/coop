@@ -707,6 +707,9 @@ func (g *GuardRuntime) Run(ctx context.Context) (result error) {
 		ordinary := g.attachNative(ctx)
 		workers.Go(func() { defer ordinary.close(); failures <- g.native.serve(ctx, partReady) })
 	}
+	if write := countMCP(g.Identity.RunID, MCPUsageDirectory, g.brokers); write != nil {
+		workers.Go(func() { write(ctx) })
+	}
 	for _, broker := range g.brokers {
 		workers.Go(func() { failures <- broker.Serve(ctx, partReady) })
 	}

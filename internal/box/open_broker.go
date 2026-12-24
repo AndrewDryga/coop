@@ -55,6 +55,7 @@ type openBroker struct {
 	epoch       string
 	dir         string // its private configuration directory
 	address     netip.Addr
+	usage       *mcpRunUsage // the requests its helper counts, nil for a controller job
 	helper      *runtime.Helper
 	stderr      *tailBuffer
 }
@@ -78,6 +79,7 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 			return nil, nil, err
 		}
 		broker = &openBroker{plan: plan, runID: randid.Hex(16), epoch: randid.Hex(16), scrub: scrub}
+		broker.usage = planMCPUsage(spec, plan, broker.runID)
 		for _, route := range plan.mcp {
 			if extraEnvAssigns(cfg.ExtraRunArgs, route.variable) || extraEnvAssigns(spec.ExtraArgs, route.variable) {
 				return nil, nil, fmt.Errorf("%s holds an MCP token and cannot enter the box through -e", route.variable)
@@ -127,6 +129,7 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 		return nil, kept, nil
 	}
 	b := &openBroker{plan: plan, runID: randid.Hex(16), epoch: randid.Hex(16)}
+	b.usage = planMCPUsage(spec, plan, b.runID)
 	for _, route := range plan.mcp {
 		if !stay[route.variable] && !slices.Contains(b.scrub, route.variable) {
 			b.scrub = append(b.scrub, route.variable)
@@ -327,7 +330,13 @@ func (b *openBroker) start(ctx context.Context, cfg *config.Config, rt runtime.R
 		"--security-opt", "no-new-privileges", "--read-only", "--memory", "256m", "--pids-limit", "64", "--network", network}
 	args = append(args, b.labels(owner)...)
 	args = append(args, "--mount", "type=bind,source="+configPath+",target="+networkgateway.OpenBrokerConfigPath+",readonly",
-		"--mount", "type=bind,source="+secretsPath+",target="+networkgateway.CredentialBrokerPath+",readonly", image, "broker")
+		"--mount", "type=bind,source="+secretsPath+",target="+networkgateway.CredentialBrokerPath+",readonly")
+	usageDir, err := brokerUsageFolder(b.dir, "usage")
+	if err != nil {
+		return fmt.Errorf("prepare the MCP credential broker: %w", err)
+	}
+	args = append(args, b.usage.start(usageDir)...)
+	args = append(args, image, "broker")
 	b.stderr = &tailBuffer{max: 8 << 10}
 	if b.helper, err = rt.StartHelper(b.stderr, args...); err != nil {
 		return fmt.Errorf("start the MCP credential broker: %w", err)
@@ -442,10 +451,19 @@ func (b *openBroker) stop(rt runtime.Runtime) error {
 		}
 		_ = b.helper.Stdout.Close() // also covers a helper that never reached readiness
 	}
-	if b.dir != "" {
-		err = errors.Join(err, os.RemoveAll(b.dir))
+	return errors.Join(err, b.closeUsage())
+}
+
+// closeUsage counts the helper's last requests, once it has stopped, and removes its folder.
+func (b *openBroker) closeUsage() error {
+	if b == nil {
+		return nil
 	}
-	return err
+	b.usage.close()
+	if b.dir == "" {
+		return nil
+	}
+	return os.RemoveAll(b.dir)
 }
 
 // ensureOpenBrokerImage is the gateway image an open run's helpers run (the MCP credential broker and

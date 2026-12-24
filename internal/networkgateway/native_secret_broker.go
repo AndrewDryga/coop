@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/egress"
@@ -168,13 +169,12 @@ type secretBroker struct {
 	input  *nativeBrokerListener
 	conns  chan struct{}
 
-	mu           sync.Mutex
-	transports   map[string]*http.Transport
-	active       map[*nativeBrokerConn]struct{}
-	usage        map[string]*SecretUsage // per secret, under mu (native_secret_usage.go)
-	direct       net.Listener            // NativeSecretAddress, when the run pins hosts
-	usageChanged chan struct{}
-	workers      sync.WaitGroup
+	usage      atomic.Pointer[usageCounter] // per secret (native_secret_usage.go)
+	mu         sync.Mutex
+	transports map[string]*http.Transport
+	active     map[*nativeBrokerConn]struct{}
+	direct     net.Listener // NativeSecretAddress, when the run pins hosts
+	workers    sync.WaitGroup
 }
 
 func newSecretBroker(parent context.Context, config NativeRunConfig, values map[string]string,

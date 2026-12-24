@@ -306,6 +306,7 @@ func (f *filteredExecution) helperOptions(role string) []string {
 		"--tmpfs", "/private:rw,nosuid,nodev,noexec,uid=65532,gid=65532,mode=0700,size=16m")
 	if f.broker != nil {
 		options = append(options, "--mount", networkMount("bind", f.broker.configPath, networkgateway.CredentialBrokerPath, true))
+		options = append(options, f.broker.usageMount...)
 	}
 	if f.native != nil {
 		options = append(options, "--mount", networkMount("bind", f.native.dir, networkgateway.NativePrivateDirectory, true))

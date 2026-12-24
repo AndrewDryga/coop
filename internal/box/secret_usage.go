@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -22,6 +24,7 @@ const (
 	secretUsageVersion = 1
 )
 
+// secretUsageStore is a usage record: of secrets, or of MCP servers in the same shape (mcpUsageFile).
 type secretUsageStore struct {
 	Version int                  `json:"version"`
 	Secrets map[string]SecretUse `json:"secrets"`
@@ -66,18 +69,20 @@ func addHour(hours []SecretUseHour, now time.Time, uses, refused int64) []Secret
 	return hours
 }
 
-func secretUsagePath() (string, error) {
+func usagePath(file string) (string, error) {
 	root, err := NetworkStatePath()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(filepath.Dir(root), secretUsageFile), nil
+	return filepath.Join(filepath.Dir(root), file), nil
 }
 
 // SecretUsage returns this machine's usage per secret name; a missing or unreadable record reads as
 // no use, since usage is a hint and never an authority.
-func SecretUsage() map[string]SecretUse {
-	path, err := secretUsagePath()
+func SecretUsage() map[string]SecretUse { return readUsage(secretUsageFile) }
+
+func readUsage(file string) map[string]SecretUse {
+	path, err := usagePath(file)
 	if err != nil {
 		return nil
 	}
@@ -88,12 +93,12 @@ func SecretUsage() map[string]SecretUse {
 	return store.Secrets
 }
 
-// addSecretUsage folds one run's new counts into the machine's usage.
-func addSecretUsage(delta map[string]SecretUse) error {
+// addUsage folds one run's new counts into the machine's record in file.
+func addUsage(file string, delta map[string]SecretUse) error {
 	if len(delta) == 0 {
 		return nil
 	}
-	path, err := secretUsagePath()
+	path, err := usagePath(file)
 	if err != nil {
 		return err
 	}
@@ -127,7 +132,7 @@ func addSecretUsage(delta map[string]SecretUse) error {
 
 // forgetSecretUsage drops a removed secret's usage, so one saved again later starts at zero.
 func forgetSecretUsage(name string) error {
-	path, err := secretUsagePath()
+	path, err := usagePath(secretUsageFile)
 	if err != nil {
 		return err
 	}
@@ -158,9 +163,43 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// followUsage folds the broker's counts in every few seconds while the run lasts, so a watcher sees
-// a use soon after it happens; close folds the last ones. A tick with no new use writes nothing.
-func (r *nativeRun) followUsage(ctx context.Context) {
+// notAfter keeps a broker's time from claiming a use in the future, which no later one would replace.
+func notAfter(t, now time.Time) time.Time {
+	if t.After(now) {
+		return now
+	}
+	return t
+}
+
+// maxRunUses is more requests than one run can make, so a broker's false count cannot overflow the record.
+const maxRunUses = 1 << 32
+
+// brokerUsage folds what one broker counts in a run into this machine's record. The broker writes its
+// counts to dir from another user, so nothing there is trusted beyond a growing number per name the
+// run gave it. A nil one counts nothing.
+type brokerUsage struct {
+	file   string            // the record: secretUsageFile or mcpUsageFile
+	runID  string            // the broker's, which its counts must carry
+	dir    string            // where the broker writes them
+	names  map[string]string // each name the broker counts, and what the record calls it
+	mu     sync.Mutex
+	merged map[string]networkgateway.SecretUsage // what this run already added
+}
+
+// brokerUsageFolder makes a folder only the broker's mount reaches: the broker runs as another user,
+// so it is open to every user, inside parent, which only this user can enter. Nothing limits what a
+// broker writes there; that is accepted, since a broker is co:op's own code and holds more than disk space.
+func brokerUsageFolder(parent, name string) (string, error) {
+	dir := filepath.Join(parent, name)
+	if err := os.Mkdir(dir, 0o777); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o777) // whatever the umask
+}
+
+// follow folds the counts in every few seconds until ctx ends, so a watcher sees a use soon after it
+// happens. The caller merges once more after the broker's last write.
+func (u *brokerUsage) follow(ctx context.Context) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -168,17 +207,20 @@ func (r *nativeRun) followUsage(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			r.mergeUsage()
+			u.merge()
 		}
 	}
 }
 
-// mergeUsage adds what the broker counted since the last merge. The broker's file only grows within
-// a run, so the difference from the counts already merged is this run's new use.
-func (r *nativeRun) mergeUsage() {
-	r.usageMu.Lock()
-	defer r.usageMu.Unlock()
-	root, err := safefile.OpenRoot(r.usageDir)
+// merge adds what the broker counted since the last merge. Its file only grows within a run, so the
+// difference from the counts already merged is new use. With no new use it writes nothing.
+func (u *brokerUsage) merge() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	root, err := safefile.OpenRoot(u.dir)
 	if err != nil {
 		return
 	}
@@ -188,27 +230,27 @@ func (r *nativeRun) mergeUsage() {
 		return
 	}
 	var usage networkgateway.NativeSecretUsage
-	if json.Unmarshal(data, &usage) != nil || usage.Version != 1 || usage.RunID != r.runID {
+	if json.Unmarshal(data, &usage) != nil || usage.Version != 1 || usage.RunID != u.runID {
 		return
 	}
-	if r.merged == nil {
-		r.merged = map[string]networkgateway.SecretUsage{}
+	if u.merged == nil {
+		u.merged = map[string]networkgateway.SecretUsage{}
 	}
+	now := time.Now()
 	delta := map[string]SecretUse{}
-	for _, secret := range r.secrets {
-		now, before := usage.Secrets[secret.name], r.merged[secret.name]
-		if now.Uses < before.Uses || now.Refused < before.Refused {
+	counted := map[string]networkgateway.SecretUsage{}
+	for name, recorded := range u.names {
+		total, before := usage.Secrets[name], u.merged[name]
+		if total.Uses < before.Uses || total.Refused < before.Refused || total.Uses > maxRunUses || total.Refused > maxRunUses {
 			continue // not this run's growing count
 		}
-		if add := (SecretUse{Uses: now.Uses - before.Uses, Refused: now.Refused - before.Refused,
-			LastUse: now.LastUse, LastRefused: now.LastRefused}); add.Uses != 0 || add.Refused != 0 {
-			delta[secret.name] = add
+		if add := (SecretUse{Uses: total.Uses - before.Uses, Refused: total.Refused - before.Refused,
+			LastUse: notAfter(total.LastUse, now), LastRefused: notAfter(total.LastRefused, now)}); add.Uses != 0 || add.Refused != 0 {
+			delta[recorded], counted[name] = add, total
 		}
 	}
-	if addSecretUsage(delta) != nil {
+	if addUsage(u.file, delta) != nil {
 		return
 	}
-	for name := range delta {
-		r.merged[name] = usage.Secrets[name]
-	}
+	maps.Copy(u.merged, counted)
 }

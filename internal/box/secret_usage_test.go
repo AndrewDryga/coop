@@ -31,14 +31,14 @@ func TestRunUsageFoldsIntoTheMachinesCounts(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	for _, runID := range []string{strings.Repeat("a", 32), strings.Repeat("b", 32)} {
-		run := &nativeRun{runID: runID, usageDir: dir, secrets: []nativeRunSecret{{name: "GH_TOKEN"}}}
+		run := &brokerUsage{file: secretUsageFile, runID: runID, dir: dir, names: map[string]string{"GH_TOKEN": "GH_TOKEN"}}
 		writeBrokerUsage(t, dir, runID, 2, 0, at)
-		run.mergeUsage()
-		run.mergeUsage() // nothing new
+		run.merge()
+		run.merge() // nothing new
 		writeBrokerUsage(t, dir, runID, 5, 1, at.Add(time.Minute))
-		run.mergeUsage()
+		run.merge()
 		writeBrokerUsage(t, dir, strings.Repeat("c", 32), 99, 99, at) // another run's file
-		run.mergeUsage()
+		run.merge()
 	}
 	got := SecretUsage()["GH_TOKEN"]
 	if got.Uses != 10 || got.Refused != 2 || !got.LastUse.Equal(at.Add(time.Minute)) {

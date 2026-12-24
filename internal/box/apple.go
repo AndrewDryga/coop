@@ -314,12 +314,17 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 			_ = os.Remove(spec.ssh.appleSocketDir)
 		}
 		cancel()
+		b.workers.Wait()
+		_ = open.closeUsage()
 		_ = os.RemoveAll(dir)
 		return "", nil, err
 	}
 	routeJSON, _ := json.Marshal(routes)
 	if spec.native != nil {
-		private, usage = spec.native.dir, spec.native.usageDir
+		private = spec.native.dir
+		if spec.native.usage != nil {
+			usage = spec.native.usage.dir
+		}
 	}
 	if spec.native != nil || policy != nil {
 		b.proxy = true
@@ -349,6 +354,7 @@ func startAppleBridge(ctx context.Context, spec *RunSpec, policy *egress.Snapsho
 		cancel()
 		<-done
 		b.workers.Wait()
+		_ = open.closeUsage()
 		if spec.ssh.active() {
 			_ = os.Remove(spec.ssh.appleSocketDir)
 		}

@@ -108,6 +108,7 @@ type credentialBroker struct {
 	slots      chan struct{}
 	peerCursor atomic.Uint64
 	lifecycle  context.Context
+	usage      *usageCounter // the run's MCP requests; nil counts nothing
 }
 
 func newCredentialBroker(config LaunchConfig, index int, secret CredentialBrokerSecret, clock *BootClock, doh *DoH, events *GuardEvents, controller ControllerClient) (*credentialBroker, error) {
@@ -237,11 +238,13 @@ func (b *credentialBroker) handler() http.Handler {
 			request.Header.Get("X-Api-Key") != "" && b.route.Header != "x-api-key" ||
 			request.Header.Get("X-Goog-Api-Key") != "" && b.route.Header != "x-goog-api-key" ||
 			request.Header.Get("Proxy-Authorization") != "" || request.Header.Get("Cookie") != "" || request.Header.Get("Upgrade") != "" {
+			b.usage.count(true, b.route.Name)
 			http.Error(w, "credential broker request refused", http.StatusForbidden)
 			return
 		}
 		values := request.Header.Values(b.route.Header)
 		if len(values) != 1 || subtle.ConstantTimeCompare([]byte(values[0]), []byte(b.route.HeaderPrefix+b.secret.Substitute)) != 1 {
+			b.usage.count(true, b.route.Name)
 			http.Error(w, "credential broker authentication refused", http.StatusUnauthorized)
 			return
 		}
@@ -249,6 +252,7 @@ func (b *credentialBroker) handler() http.Handler {
 		case b.slots <- struct{}{}:
 			defer func() { <-b.slots }()
 		default:
+			b.usage.count(true, b.route.Name)
 			http.Error(w, "credential broker busy", http.StatusServiceUnavailable)
 			return
 		}
@@ -256,6 +260,7 @@ func (b *credentialBroker) handler() http.Handler {
 		defer cancel()
 		request = request.WithContext(requestCtx)
 		request.Body = http.MaxBytesReader(w, request.Body, maxCredentialBrokerBody)
+		b.usage.count(false, b.route.Name)
 		b.proxy.ServeHTTP(w, request)
 	})
 }

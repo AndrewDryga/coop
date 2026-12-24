@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -710,5 +712,47 @@ func TestControllerKeepsBrokerLeaseOutOfAgentPolicy(t *testing.T) {
 	lease.Name = "other.example.com"
 	if _, err := c.AdmitBroker(context.Background(), lease); err != Failure("gateway_lease_refused") {
 		t.Fatalf("broker lease widened upstream: %v", err)
+	}
+}
+
+// An MCP route's requests are counted for the host: what the broker passed on and what it refused. A
+// provider's route is not an MCP server, so it counts nothing.
+func TestMCPRequestsAreCountedForTheHost(t *testing.T) {
+	answer := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	})
+	provider, _ := testCredentialBroker(t, answer)
+	mcp, _ := testCredentialBroker(t, answer)
+	mcp.route = openMCPRoute()
+	mcp.setProxy(answer)
+	dir, runID := t.TempDir(), strings.Repeat("a", 32)
+	write := countMCP(runID, dir, []*credentialBroker{provider, mcp})
+	send := func(path, token string) {
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+		request.Host = CredentialBrokerAddress(0)
+		request.Header.Set("Authorization", "Bearer "+token)
+		mcp.handler().ServeHTTP(httptest.NewRecorder(), request)
+	}
+	send("/mcp", strings.Repeat("s", 64))
+	send("/mcp", strings.Repeat("s", 64))
+	send("/mcp", "guess")
+	send("/admin", strings.Repeat("s", 64))
+	provider.handler().ServeHTTP(httptest.NewRecorder(), brokerRequest("{}"))
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	write(stopped)
+	data, err := os.ReadFile(filepath.Join(dir, NativeUsageFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage NativeSecretUsage
+	if err := json.Unmarshal(data, &usage); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage.Secrets["mcp-0"]; usage.RunID != runID || len(usage.Secrets) != 1 || got.Uses != 2 || got.Refused != 2 {
+		t.Fatalf("usage = %s", data)
+	}
+	if countMCP(runID, dir, []*credentialBroker{provider}) != nil {
+		t.Fatal("a run with no MCP route has nothing to write")
 	}
 }

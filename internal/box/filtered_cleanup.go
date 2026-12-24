@@ -181,6 +181,7 @@ func (f *filteredExecution) cleanupWithFilesystem(workload string, retire func()
 		}
 		consumersGone := agentGone && f.resource("guard").State == "gone" && f.resource("controller").State == "gone"
 		if consumersGone {
+			f.broker.closeUsage() // the guard wrote its last MCP counts; their folder goes below
 			if f.finishPersonal != nil {
 				networkErr = errors.Join(networkErr, f.finishPersonal())
 				f.finishPersonal = nil
