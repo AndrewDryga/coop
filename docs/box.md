@@ -541,6 +541,11 @@ panel under "Files that run on this computer", with their own two buttons. This 
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.
 
+If you switch branches, change sparse checkout or stage a different version of a reviewed
+file or a program it names, check the updated review before applying it. Unrelated edits,
+staging and commits on the same branch can continue. If Git is updating the index, let
+that operation finish and reopen the review.
+
 A task that must change one of these files, such as a hook script, goes the same way: the agent
 writes the new version under `/coop/host-files/` and says so in its report. A commit made in the
 box cannot include the file, so in `coop loop` the task's commit comes without that change. Apply

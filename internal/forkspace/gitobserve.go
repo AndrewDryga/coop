@@ -1,14 +1,21 @@
 package forkspace
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -163,4 +170,100 @@ func CheckoutIsolatedTree(ctx context.Context, repository, before, publication s
 		return errors.Join(fmt.Errorf("checkout isolated tree: %w: %s", runErr, strings.TrimSpace(string(output))), ctx.Err())
 	}
 	return ctx.Err()
+}
+
+// ObserveReviewBase fingerprints the checkout a host file approval will
+// affect. Read HEAD and the requested index entries from the same private
+// snapshot. Never refresh the actual index or run a worktree filter.
+func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold bool) (string, error) {
+	view, err := snapshotGitView(ctx, repo, linkedConfig)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(view.dir)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	enc := json.NewEncoder(sum)
+	for _, dir := range []string{view.gitDir, view.commonDir} {
+		var st unix.Stat_t
+		if err := unix.Lstat(dir, &st); err != nil {
+			return "", err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return "", os.ErrInvalid
+		}
+		_ = enc.Encode([]any{dir, st.Dev, st.Ino})
+	}
+	head, err := os.ReadFile(filepath.Join(view.dir, "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	_ = enc.Encode(head)
+	// Worktree-specific sparse settings can change without touching HEAD.
+	rel, err := filepath.Rel(repo, view.gitDir)
+	if err != nil {
+		return "", err
+	}
+	// Linked worktrees have a separate, reciprocally validated Git directory.
+	base := repo
+	if !filepath.IsLocal(rel) {
+		base, rel = view.gitDir, "."
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	for _, name := range []string{"config.worktree", "info/sparse-checkout"} {
+		data, err := safefile.ReadRegularIn(root, filepath.Join(rel, name), gitConfigLimit)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		_ = enc.Encode([]any{err == nil, data})
+	}
+	env := append(view.envFrom(IndependentGitEnv()), "GIT_INDEX_FILE="+filepath.Join(view.dir, "index"))
+	tip, err := TrustedGitCommand(ctx, repo, env, "rev-parse", "--verify", "--quiet", "HEAD").Output()
+	if err != nil {
+		// A symbolic HEAD in a new repository can still have staged files.
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !bytes.HasPrefix(head, []byte("ref: ")) {
+			return "", err
+		}
+	}
+	// A commit on this branch need only invalidate the review when it
+	// changes a reviewed path. HEAD itself still binds the branch name.
+	_ = enc.Encode(len(tip) > 0)
+	prefix := ":(literal)"
+	if fold {
+		prefix = ":(literal,icase)"
+	}
+	// Bound argument size even when reviewing a large tree of new skill files.
+	for batch := range slices.Chunk(paths, 64) {
+		var names []string
+		for _, path := range batch {
+			if !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path {
+				return "", os.ErrInvalid
+			}
+			names = append(names, prefix+path)
+		}
+		queries := [][]string{{"ls-files", "-v", "--stage", "-z", "--"}}
+		if len(tip) > 0 {
+			queries = append(queries, []string{"diff-index", "--cached", "--no-ext-diff", "--no-renames", "--raw", "--no-abbrev", "-z", "HEAD", "--"})
+		}
+		for _, args := range queries {
+			cmd := TrustedGitCommand(ctx, repo, env, append(args, names...)...)
+			hash := sha256.New()
+			cmd.Stdout = hash
+			if err := cmd.Run(); err != nil {
+				return "", err
+			}
+			_ = enc.Encode(hash.Sum(nil))
+		}
+	}
+	if _, err := root.Lstat(filepath.Join(rel, "index.lock")); !errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("the Git index is busy")
+	}
+	return hex.EncodeToString(sum.Sum(nil)), ctx.Err()
 }

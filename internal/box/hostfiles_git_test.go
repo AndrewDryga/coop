@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 )
@@ -629,5 +630,171 @@ func TestHostFilesRefuseAGitProposalUnderAnotherSpelling(t *testing.T) {
 	putHostFile(t, box.Source(), "conf/shared.cfg", "[core]\n", 0644)
 	if got := hostFileOperations(hostFileReview(t, repo)); !slices.Contains(got, "create conf/shared.cfg") {
 		t.Errorf("review = %q", got)
+	}
+}
+
+func TestHostFilesPinCheckout(t *testing.T) {
+	for _, change := range []string{"branch", "staged", "flag", "sparse", "during publish", "editor", "busy", "related commit", "unrelated", "dismiss"} {
+		t.Run(change, func(t *testing.T) {
+			pinHome(t)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			repo, git := gitSettingsProject(t)
+			const helper = "tools/review.js"
+			putHostFile(t, repo, helper, "// base\n", 0644)
+			git("add", "--", helper)
+			git("commit", "-qm", "helper")
+			box := gitProposals(t, repo)
+			putHostFile(t, box.Source(), ".mcp.json", reviewedServer, 0644)
+			box.close()
+			r := hostFileReview(t, repo)
+			if len(r.Applicable()) != 1 || r.checkout == "" {
+				t.Fatalf("missing checkout: %+v", r)
+			}
+			switch change {
+			case "branch":
+				git("switch", "-qc", "same-content")
+			case "staged":
+				putHostFile(t, repo, helper, "// staged\n", 0644)
+				git("add", "--", helper)
+				putHostFile(t, repo, helper, "// base\n", 0644)
+			case "flag":
+				git("update-index", "--skip-worktree", helper)
+			case "sparse":
+				putHostFile(t, repo, ".git/info/sparse-checkout", "/*\n", 0644)
+			case "related commit":
+				putHostFile(t, repo, helper, "// update\n", 0644)
+				git("commit", "-qam", "same branch")
+				putHostFile(t, repo, helper, "// base\n", 0644)
+				git("add", "--", helper)
+			case "busy":
+				putHostFile(t, repo, ".git/index.lock", "updating", 0600)
+				if _, err := r.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+					t.Fatalf("busy checkout: %v", err)
+				}
+				if got := hostFileBody(t, filepath.Join(repo, ".git/index.lock")); got != "updating" {
+					t.Fatal("lock changed")
+				}
+				return
+			case "editor":
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "prepared" {
+						putHostFile(t, repo, ".mcp.json", "{}\n", 0644)
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+				if _, err := r.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+					t.Fatal(err)
+				}
+				if hostFileBody(t, filepath.Join(repo, ".mcp.json")) != "{}\n" {
+					t.Fatal("lost simultaneous save")
+				}
+				return
+			case "during publish":
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "staged" {
+						git("switch", "-qc", "later")
+					}
+					return nil
+				}
+				t.Cleanup(func() { hostFilePublishStep = nil })
+			case "unrelated":
+				putHostFile(t, repo, "outside", "new commit\n", 0644)
+				git("add", "--", "outside")
+				git("commit", "-qm", "outside")
+				putHostFile(t, repo, "source", "staged\n", 0644)
+				git("add", "--", "source")
+				putHostFile(t, repo, "source", "editor save\n", 0644)
+				if _, err := r.Publish(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if got := hostFileBody(t, filepath.Join(repo, "source")); got != "editor save\n" {
+					t.Fatal("outside edit changed")
+				}
+				if staged, err := forkspace.ObserveGit(t.Context(), repo, "show", ":source"); err != nil || string(staged) != "staged\n" {
+					t.Fatal("outside staging changed", err)
+				}
+				return
+			case "dismiss":
+				if _, err := r.Dismiss(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				git("switch", "-qc", "later")
+				if hostFileReview(t, repo).Pending() {
+					t.Fatal("dismissed proposal returned")
+				}
+				return
+			}
+			if _, err := r.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("stale approval: %v", err)
+			}
+			hostFilePublishStep = nil
+			if _, err := os.Stat(filepath.Join(repo, ".mcp.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("stale version reached the project")
+			}
+			fresh := hostFileReview(t, repo)
+			if len(fresh.Applicable()) != 1 || r.Digest() == fresh.Digest() {
+				t.Fatal("missing replacement review")
+			}
+			if _, err := fresh.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestHostFilesKeepOutsideReplacementAfterRename(t *testing.T) {
+	repo, start := hostFilesFixture(t)
+	box := start()
+	putHostFile(t, box.Source(), ".claude/settings.json", "{}\n", 0644)
+	box.close()
+	file := filepath.Join(repo, ".claude/settings.json")
+	const editor = "{\"editor\":true}\n"
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step == "renamed" && name == "settings.json" {
+			putHostFile(t, repo, "editor.tmp", editor, 0644)
+			return os.Rename(filepath.Join(repo, "editor.tmp"), file)
+		}
+		return nil
+	}
+	t.Cleanup(func() { hostFilePublishStep = nil })
+	result, err := hostFileReview(t, repo).Publish(t.Context())
+	if !errors.Is(err, ErrHostFilesConflict) || len(result.NotRestored) != 1 || hostFileBody(t, file) != editor || hostFileBody(t, result.NotRestored[0].Previous) != proposalSettings {
+		t.Fatalf("outside save or original lost: %+v, %v", result, err)
+	}
+}
+
+func TestHostFilesPinStagedHelperLinks(t *testing.T) {
+	pinHome(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo, git := gitSettingsProject(t)
+	putHostFile(t, repo, "programs/review.js", "// reviewed\n", 0644)
+	point := func(to string) {
+		t.Helper()
+		if err := os.Symlink(to, filepath.Join(repo, "tools")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point("programs")
+	git("add", "--", "tools")
+	git("commit", "-qm", "linked helper")
+	box := gitProposals(t, repo)
+	putHostFile(t, box.Source(), ".mcp.json", reviewedServer, 0644)
+	box.close()
+	r := hostFileReview(t, repo)
+	if len(r.Applicable()) != 1 {
+		t.Fatalf("missing review: %+v", r)
+	}
+	for _, name := range []string{"other", "programs"} {
+		if err := os.Remove(filepath.Join(repo, "tools")); err != nil {
+			t.Fatal(err)
+		}
+		point(name)
+		if name == "other" {
+			git("add", "--", "tools")
+		}
+	}
+	if _, err := r.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("staged link change: %v", err)
 	}
 }

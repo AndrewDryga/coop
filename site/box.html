@@ -836,6 +836,10 @@ Apply these file changes to this project? [y/N]
 panel under &#34;Files that run on this computer&#34;, with their own two buttons. This question is separate
 from the one about network access. A yes writes exactly the files shown. A no leaves the checkout as it is and is not asked again until
 the proposal changes.</p>
+<p>If you switch branches, change sparse checkout or stage a different version of a reviewed
+file or a program it names, check the updated review before applying it. Unrelated edits,
+staging and commits on the same branch can continue. If Git is updating the index, let
+that operation finish and reopen the review.</p>
 <p>A task that must change one of these files, such as a hook script, goes the same way: the agent
 writes the new version under <code>/coop/host-files/</code> and says so in its report. A commit made in the
 box cannot include the file, so in <code>coop loop</code> the task&#39;s commit comes without that change. Apply

@@ -28,7 +28,7 @@ func fsckGitView(ctx context.Context, workTree string) (*gitView, error) {
 	return snapshotGitView(ctx, workTree, nil)
 }
 
-// Only the read-only hook history check can supply a bounded, rooted copy
+// Hook history and host-file review can supply a bounded, rooted copy
 // of a linked config. The same allowlist applies before Git reads the view.
 func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) (_ *gitView, err error) {
 	if err := validateIsolatedGitAccess(workTree); err != nil {

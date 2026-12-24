@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/randid"
@@ -415,6 +416,13 @@ type hostFileState struct {
 	link    string // the first part of its path that is a link, when that is the problem
 }
 
+func (host hostFileState) matches(sum string, mode fs.FileMode) bool {
+	if sum == "" {
+		return !host.exists
+	}
+	return host.exists && host.problem == "" && host.sha256 == sum && host.mode == mode
+}
+
 // hostLinkConflict says why a change below a link is not applied: a link can lead out of the
 // project, so co:op writes a file only where none is in the way.
 func hostLinkConflict(link string) string {
@@ -534,6 +542,7 @@ const (
 // HostFilesReview is the host file changes the boxes of a project propose and a person has not
 // answered.
 type HostFilesReview struct {
+	checkout string
 	personal *personalReview
 	Repo     string
 	Changes  []HostFileChange
@@ -624,6 +633,18 @@ func reviewHostFiles(repo, home string, detail hostFilesDetail) (HostFilesReview
 	slices.SortStableFunc(review.Changes, func(a, b HostFileChange) int {
 		return strings.Compare(a.Path, b.Path)
 	})
+	if detail >= hostFilesJudged {
+		checkout, err := review.checkoutBase()
+		if err != nil {
+			for i, c := range review.Changes {
+				if c.Applicable() {
+					review.Changes[i].hold("could not verify the current Git checkout. Check the repository and review again")
+				}
+			}
+		} else {
+			review.checkout = checkout
+		}
+	}
 	return review, nil
 }
 
@@ -926,12 +947,7 @@ func currentHookTargets(repo string, root *os.File) []string {
 // proposes. Above hostFilesNamed it also decides whether the change can be shown whole, and with
 // hostFilesShown it fills in the change as a person reads it.
 func judgeHostFile(change *HostFileChange, host, candidate hostFileState, detail hostFilesDetail) {
-	matches := func(sum string, mode fs.FileMode) bool {
-		if sum == "" {
-			return !host.exists
-		}
-		return host.exists && host.problem == "" && host.sha256 == sum && host.mode == mode
-	}
+	matches := host.matches
 	switch {
 	case host.link != "":
 		// co:op writes a file only where no link leads: a link can point out of the project.
@@ -1092,6 +1108,9 @@ func (r HostFilesReview) Digest() string {
 		return personalHash(body, true)
 	}
 	keys := []string{}
+	if r.checkout != "" {
+		keys = append(keys, "checkout:"+r.checkout)
+	}
 	for _, change := range r.Applicable() {
 		keys = append(keys, change.approvalKey())
 	}
@@ -1287,7 +1306,8 @@ func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
 	return result, err
 }
 
-// hostFilePublishStep is a test-only point in a publication: "staged" before a file is renamed
+// hostFilePublishStep is a test-only point in a publication: "prepared" before rechecking
+// the checkout, "staged" before a file is renamed
 // into place, "renamed" after, "restoring" before a file is put back, "recorded" after its record
 // is written; dir is the open folder that holds name, and nil for the last two. Production leaves
 // it nil.
@@ -1386,6 +1406,24 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				}
 			}
 		}
+		if err := publishStep("prepared", nil, ""); err != nil {
+			return err
+		}
+		verify := func(change HostFileChange) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if base, err := current.checkoutBase(); err != nil || base != current.checkout {
+				return ErrHostFilesChanged
+			}
+			if err := change.checkHelpers(root, changes); err != nil {
+				return err
+			}
+			if !readHostFile(root, change.Path).matches(change.BaseSHA256, change.BaseMode) {
+				return ErrHostFilesChanged
+			}
+			return ctx.Err()
+		}
 		staging := &hostFileStaging{root: root}
 		defer staging.close()
 		// All of the files or none: a file that fails to go in as reviewed takes the ones written
@@ -1397,10 +1435,9 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 			if done[i] || slices.ContainsFunc(written, func(k int) bool { return sameHostFile(changes[k].Path, change.Path) }) {
 				continue
 			}
-			if err := writeHostFile(root, staging, change, staged[i], changes); err != nil {
-				// The failed write may have changed its own file: one that got a second name
-				// after the rename was removed.
-				if now := readHostFile(root, change.Path); now.exists != previous[i].exists || now.sha256 != previous[i].sha256 || now.mode != previous[i].mode {
+			if renamed, err := writeHostFile(root, staging, change, staged[i], verify); err != nil {
+				// Before rename a different version belongs to an outside editor.
+				if renamed {
 					written = append(written, i)
 				}
 				for k, other := range changes {
@@ -1413,7 +1450,12 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 					rel := changes[k].Path
 					restore := publishStep("restoring", nil, rel)
 					if restore == nil {
-						restore = restoreHostFile(root, staging, rel, previous[k])
+						now := readHostFile(root, rel)
+						if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && renamed && !now.exists {
+							restore = restoreHostFile(root, staging, rel, previous[k])
+						} else {
+							restore = ErrHostFilesChanged
+						}
 					}
 					if restore != nil {
 						left := HostFileNotRestored{Path: rel, Reason: restore.Error()}
@@ -1528,39 +1570,37 @@ func (s *hostFileStaging) close() {
 }
 
 // writeHostFile applies one change below root without following a link in any part of the path.
-func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte, group []HostFileChange) error {
-	switch change.Operation {
-	case "delete":
+func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChange, data []byte, verify func(HostFileChange) error) (bool, error) {
+	if change.Operation == "delete" {
 		dir, name, err := openParentAt(root, change.Path, false)
 		if err != nil {
-			return err
+			return false, err
 		}
 		defer dir.Close()
-		return unix.Unlinkat(int(dir.Fd()), name, 0)
-	case "mode":
-		if err := change.checkHelpers(root, group); err != nil {
-			return err
+		if err := verify(change); err != nil {
+			return false, err
 		}
-		file, err := safefile.OpenRegular(root, filepath.FromSlash(change.Path))
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		return file.Chmod(change.Mode)
+		err = unix.Unlinkat(int(dir.Fd()), name, 0)
+		return err == nil, err
 	}
+	// Replace mode-only edits too. Chmod would also change any other
+	// name for the same inode, outside this approval.
 	stage, err := staging.open()
 	if err != nil {
-		return err
+		return false, err
 	}
-	return replaceFileAt(root, stage, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
+	renamed := false
+	err = replaceFileAt(root, stage, change.Path, data, change.Mode, nil, func(step string, dir *os.File, name string) error {
+		renamed = step == "renamed"
 		if err := publishStep(step, dir, name); err != nil {
 			return err
 		}
 		if step == "staged" {
-			return change.checkHelpers(root, group)
+			return verify(change)
 		}
 		return nil
 	})
+	return renamed, err
 }
 
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
@@ -1633,8 +1673,8 @@ func replaceFileAt(root, stage *os.File, rel string, data []byte, mode fs.FileMo
 	if err == nil && (written.Dev != named.Dev || written.Ino != named.Ino) {
 		err = errHostFileAliased
 	}
-	if err != nil {
-		// A file with another name, or another file under this one, is not what was reviewed.
+	if err != nil && unix.Fstat(fd, &written) == nil && unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW) == nil && written.Dev == named.Dev && written.Ino == named.Ino {
+		// Remove only the file we wrote. Another editor may already have replaced it.
 		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
 	}
 	return err
@@ -1687,4 +1727,57 @@ func hostFilesNoteFor(git []hostGitPath) string {
 Claude Code on the owner's computer runs what .claude/settings.json, .claude/settings.local.json, .claude/hooks/, .mcp.json and the scripts those settings name contain, Codex there runs what .codex/config.toml, .codex/hooks.json, .codex/hooks/, .codex/rules/ and the scripts those settings name contain` + gitRuns + `, so these files are read-only in this box: a write is refused with "Permission denied".
 To change one, write the changed version under ` + HostFilesPath + `/ at the same path (` + HostFilesPath + `/.claude/settings.json; a current copy of each file is already there), and say in your report which files you proposed: the owner reviews the change in co:op and applies it. Put a new hook script in ` + HostFilesPath + `/.claude/hooks/. A commit made in this box cannot include these files.
 `
+}
+
+// Personal settings and the inexpensive list of pending paths need no Git
+// read. A dismissal keeps its original proposal key across checkouts.
+func (r HostFilesReview) checkoutBase() (string, error) {
+	var paths []string
+	for _, change := range r.Applicable() {
+		paths = append(paths, change.Path)
+		for _, helper := range change.helpers {
+			paths = append(paths, helper.Name)
+			links := strings.Split(helper.Links, "\x00")
+			for i := 0; i+1 < len(links); i += 2 {
+				paths = append(paths, links[i])
+			}
+			if helper.Resolved != "" {
+				paths = append(paths, helper.Resolved)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	marker := filepath.Join(r.Repo, ".git")
+	info, err := os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		// A directory with only settings is not yet a Git repository.
+		initialized := false
+		for _, entry := range []string{"HEAD", "refs", "objects", "index"} {
+			if _, err := os.Lstat(filepath.Join(marker, entry)); !errors.Is(err, os.ErrNotExist) {
+				initialized = true
+				break
+			}
+		}
+		if !initialized {
+			return "", nil
+		}
+	} else if !info.Mode().IsRegular() {
+		return "", os.ErrInvalid
+	}
+	slices.Sort(paths)
+	var linked []byte
+	if cfg, err := os.Lstat(filepath.Join(marker, "config")); info.IsDir() && err == nil && cfg.Mode()&os.ModeSymlink != 0 {
+		linked = readGitTargets(&hostFileTree{root: r.Repo}).linkedConfig
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return forkspace.ObserveReviewBase(ctx, r.Repo, slices.Compact(paths), linked, foldsCase(marker))
 }
