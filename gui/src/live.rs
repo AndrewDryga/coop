@@ -6031,13 +6031,13 @@ fn read_loadout(live: &Live) {
         // What was read before stays, with the reason it may be old.
         None => {
             let kept = Arc::make_mut(&mut parts.loadout);
-            (kept.loaded, kept.error) = (true, "co:op tries again in a minute.".into());
+            (kept.loaded, kept.error) = (true, "co:op tries again soon.".into());
         }
     });
 }
 
-/// The servers change when the person edits a file or a form, and their counts once a run writes
-/// them: a minute is soon enough, and a new project is read at once.
+/// The servers change when the person edits a file or a form, and their counts every half minute of
+/// a run, which the traffic chart marks while its two minutes last. A new project is read at once.
 fn loadout_loop(live: Arc<Live>) {
     let mut seen = (0, None::<Instant>);
     loop {
@@ -6046,7 +6046,7 @@ fn loadout_loop(live: Arc<Live>) {
             continue;
         }
         let projects = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.len();
-        let every = if crate::charts::window_active() { 60 } else { 300 };
+        let every = if crate::charts::window_active() { 15 } else { 300 };
         if projects == seen.0 && seen.1.is_some_and(|at| at.elapsed() < Duration::from_secs(every)) {
             continue;
         }

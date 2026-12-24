@@ -430,6 +430,17 @@ fn mcp_uses<'a>(w: &'a World, only: Option<&str>) -> Vec<(&'a str, &'a Hours)> {
     l.mcp.iter().filter(|(name, _)| fits(name)).map(|(name, u)| (name.as_str(), u.hours.as_slice())).collect()
 }
 
+/// Whether a chart of `only` shows this use.
+pub(super) fn mark_shown(w: &World, only: Option<&str>, m: &secrets::UseMark) -> bool {
+    let Some(name) = only else { return true };
+    let project = w.project(name);
+    match m.kind {
+        Kind::Mcp => mcp_uses(w, only).iter().any(|(of, _)| *of == m.of),
+        Kind::Ssh => project.is_some_and(|p| is_project(&w.loadout, &p.path, &m.of)),
+        _ => project.and_then(|p| p.secrets.as_ref()).is_some_and(|s| s.entries.iter().any(|e| e.name == m.name)),
+    }
+}
+
 fn ssh_uses<'a>(w: &'a World, only: Option<&str>) -> Vec<&'a Use> {
     let folder = only.and_then(|name| w.project(name)).map(|p| p.path.as_str());
     w.loadout.ssh.iter().filter(|(project, _, _)| folder.is_none_or(|f| is_project(&w.loadout, f, project))).map(|(_, _, u)| u).collect()
@@ -1910,6 +1921,36 @@ impl Shell {
         // text: written for an agent
         let text = format!("co:op: the person added the MCP server {name} for this project, and this session’s box has it now. Look for its tools and go on with what needed them. If they are missing or refuse to sign in, say so.");
         self.box_tells.push(BoxTell { thread, text, shown: format!("Told the agent that {name} is added"), new_box: true, closed: false });
+    }
+
+    /// Marks on the traffic chart what coop counted since the last reading. The first reading only
+    /// says where the counts stand.
+    pub fn note_loadout_uses(&mut self) {
+        let now = self.loadout_now();
+        if !now.loaded || self.loadout_seen.as_ref().is_some_and(|seen| std::sync::Arc::ptr_eq(seen, &now)) {
+            return;
+        }
+        let Some(old) = self.loadout_seen.replace(now.clone()) else {
+            // The demo's chart shows one of each, so the marks can be seen there.
+            if self.mode == Mode::Demo {
+                let ago = |s: u64| SystemTime::now() - std::time::Duration::from_secs(s);
+                now.mcp.first().into_iter().for_each(|(name, _)| self.mark_use(Kind::Mcp, name, name, ago(70), 6));
+                now.ssh.first().into_iter().for_each(|(project, server, _)| self.mark_use(Kind::Ssh, project, server, ago(40), 1));
+            }
+            return;
+        };
+        for (of, used) in &now.mcp {
+            let new = used.since(old.mcp_use(of));
+            if let (true, Some(at)) = (new > 0, used.last) {
+                self.mark_use(Kind::Mcp, of, of.split_once('#').map_or(of.as_str(), |(_, name)| name), at, new);
+            }
+        }
+        for (project, server, used) in &now.ssh {
+            let new = used.since(old.ssh.iter().find(|(p, s, _)| p == project && s == server).map(|(_, _, u)| u));
+            if let (true, Some(at)) = (new > 0, used.last) {
+                self.mark_use(Kind::Ssh, project, server.strip_suffix(":22").unwrap_or(server), at, new);
+            }
+        }
     }
 
     /// Sends each held sentence once its agent is idle and its old box has ended.

@@ -323,7 +323,7 @@ pub struct Mark {
     pub t: f64,
     /// The pointer is on it.
     pub hot: bool,
-    /// What kind of moment it is: red for a blocked try, green for a secret that was used.
+    /// What kind of moment it is: red for a blocked try, green for a secret or a server that was used.
     pub color: Hsla,
 }
 

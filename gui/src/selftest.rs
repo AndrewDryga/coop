@@ -4856,6 +4856,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let by_key = window.update(cx, |shell, _, _| shell.chart_key.get().is_some() && shell.hovered_blocks.get() > 0).unwrap_or(false);
     snap(cx, "chart-key");
     check("Left on the throughput chart goes to a mark and shows what was blocked", by_key);
+    // A moment something was used is a mark too, with a card that names each server and secret.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.set_scope(None, None, cx);
+        shell.chart_key.set(None);
+        shell.mark_uses_now();
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let on_use = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| shell.chart_key.get().is_some_and(|t| shell.use_marks.iter().any(|m| m.t == t)) && shell.hovered_blocks.get() == 0)
+            .unwrap_or(false)
+    };
+    let _ = window.update(cx, |shell, window, cx| window.focus(&shell.chart_focus.clone(), cx));
+    for _ in 0..12 {
+        if on_use(cx) {
+            break;
+        }
+        key(cx, "left");
+        send(cx, vec![]);
+    }
+    let used = on_use(cx);
+    snap(cx, "chart-use");
+    check("Left on the throughput chart goes to an SSH sign-in and an MCP request too", used);
     // The drawer's top edge is a Tab stop: Down makes the drawer shorter, Return resets it.
     let _ = window.update(cx, |shell, window, cx| {
         shell.chart_key.set(None);

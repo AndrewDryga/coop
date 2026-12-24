@@ -275,8 +275,8 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
 }
 
 /// The throughput chart for a scope, with its axis. Each blocked attempt in
-/// view is a dotted red line at the moment it happened, and each use of a secret a green one.
-/// Pointing at one shows what was blocked, or which secret was used.
+/// view is a dotted red line at the moment it happened, and each use of a secret,
+/// an MCP server or an SSH server a green one. Pointing at one shows what was blocked or used.
 pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
     let end = charts::time_edge(t.newest(), t.lag);
     // A history younger than the window fills the plot: the window is as long as what was
@@ -319,13 +319,12 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         None
     };
     shell.hovered_blocks.set(hot.map(|i| groups[i].2.len()).unwrap_or(0));
-    // The moments a secret's value went out, for the secrets this scope lists.
-    let lists = |name: &str| match shell.scope.project.as_deref() {
-        Some(project) => w.project(project).and_then(|p| p.secrets.as_ref()).is_some_and(|s| s.entries.iter().any(|e| e.name == name)),
-        None => true,
-    };
+    // The moments something of this scope's loadout was used, oldest first.
+    let only = shell.scope.project.as_deref();
+    let mut moments: Vec<&crate::views::secrets::UseMark> = shell.use_marks.iter().filter(|m| m.t >= start && m.t <= end && super::loadout::mark_shown(w, only, m)).collect();
+    moments.sort_by(|a, b| a.t.total_cmp(&b.t));
     let mut used: Vec<(f64, f32, Vec<&crate::views::secrets::UseMark>)> = Vec::new();
-    for m in shell.secret_marks.iter().filter(|m| m.t >= start && m.t <= end && lists(&m.name)) {
+    for m in moments {
         let x = x0 + ((m.t - start) / window_s) as f32 * width;
         match used.last_mut() {
             Some(g) if (x - g.1).abs() < 4.0 => g.2.push(m),
@@ -351,37 +350,35 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
     marks.extend(used.iter().enumerate().map(|(i, g)| charts::Mark { t: g.0, hot: hot_use == Some(i), color: theme::success() }));
     let use_popup = hot_use.map(|i| {
         let moments = &used[i].2;
-        // One line per secret, with how many requests carried it.
-        let mut names: Vec<(&str, u64)> = Vec::new();
-        for m in moments {
-            match names.iter_mut().find(|n| n.0 == m.name) {
-                Some(n) => n.1 += m.uses,
-                None => names.push((&m.name, m.uses)),
+        // One line per secret or server under its kind, with how many requests or sign-ins.
+        use super::loadout::Kind;
+        let kinds = [(Kind::Secrets, "Secret used"), (Kind::Mcp, "MCP request"), (Kind::Ssh, "SSH sign-in")];
+        let parts = kinds.into_iter().filter_map(|(kind, title)| {
+            let mut names: Vec<(&str, u64)> = Vec::new();
+            for m in moments.iter().filter(|m| m.kind == kind) {
+                match names.iter_mut().find(|n| n.0 == m.name) {
+                    Some(n) => n.1 += m.uses,
+                    None => names.push((&m.name, m.uses)),
+                }
             }
-        }
-        float_card()
-            .occlude()
-            .w(px(300.))
-            .p(px(theme::SPACE_12))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_8))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_8))
-                    .child(status("Secret used", theme::success()))
-                    .child(num(crate::model::clock(moments[0].at)).type_sm().text_color(theme::muted())),
-            )
-            .children(names.into_iter().map(|(name, n)| {
+            let first = moments.iter().find(|m| m.kind == kind)?;
+            let head = div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(status(title, theme::success()))
+                .child(num(crate::model::clock(first.at)).type_sm().text_color(theme::muted()));
+            let rows = names.into_iter().map(|(name, n)| {
                 div()
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_1().min_w_0().font_family(MONO).type_base().text_color(theme::text()).clipped(name.to_string()))
                     .when(n > 1, |d| d.child(num(format!("{n}×")).flex_none().type_sm().text_color(theme::muted())))
-            }))
+            });
+            Some(div().flex().flex_col().gap(px(theme::SPACE_4)).child(head).children(rows))
+        });
+        float_card().occlude().w(px(300.)).p(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_12)).children(parts)
     });
 
     let popup = hot.map(|i| {
@@ -527,8 +524,8 @@ fn dash(color: gpui::Hsla) -> AnyElement {
     div().flex_none().w(px(12.)).h(px(0.)).border_t_2().border_dashed().border_color(color).into_any_element()
 }
 
-/// The chart's legend, with the marks of a blocked try and of a used secret.
-pub fn legend(t: &Throughput, _secrets: bool) -> Div {
+/// The chart's legend, with the marks of a blocked try and of a use.
+pub fn legend(t: &Throughput) -> Div {
     let (rx, tx) = t.now();
     // On a narrow card each part gives way: its words end in an ellipsis inside the card, and
     // hovering shows them whole.
@@ -545,7 +542,7 @@ pub fn legend(t: &Throughput, _secrets: bool) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(item(dash(theme::danger()), "Blocked".into()))
-        .child(item(dash(theme::success()), "Secret used".into()))
+        .child(item(dash(theme::success()), "Secret, MCP or SSH used".into()))
         .child(item(icon(Glyph::Fetch, theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
         .child(item(icon(Glyph::Push, theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
@@ -804,7 +801,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             cx,
         )))
         .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
-        .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().items_center().justify_end().min_w_0().child(legend(&traffic, !shell.secret_marks.is_empty())));
+        .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().items_center().justify_end().min_w_0().child(legend(&traffic)));
 
     // Accounts are this Mac's, not a project's, so the scope does not narrow
     // them. The ones that stop work come first: a lost sign-in, then the

@@ -174,10 +174,13 @@ fn group_lines(group: &RequestGroup, cx: &gpui::App) -> Vec<String> {
     group.rows.iter().map(|(method, url)| (method, url.read(cx).text().trim().to_string())).filter(|(_, url)| !url.is_empty()).map(|(method, url)| format!("{method} {url}")).collect()
 }
 
-/// A moment a secret's value went out on a request: when coop last counted a use of it, and how
-/// many uses it counted since the app last read. Runs report their counts every 30 seconds, so
+/// A moment a secret, an MCP server or an SSH server was used: when coop last counted a use of it,
+/// and how many it counted since the app last read. Runs report their counts every 30 seconds, so
 /// uses within one report are one mark, at the time of the last.
 pub struct UseMark {
+    pub kind: super::loadout::Kind,
+    /// What `name` is counted under: an MCP server's own name, or the project that signed in.
+    pub of: String,
     pub t: f64,
     pub at: std::time::SystemTime,
     pub name: String,
@@ -1983,22 +1986,34 @@ impl Shell {
                 // Projects are read at different times: an older reading never lowers the count.
                 Some(before) if uses > before => {
                     let at = last.unwrap_or_else(std::time::SystemTime::now);
-                    self.secret_marks.push_back(UseMark { t: app_time(at), at, name: name.clone(), uses: uses - before });
+                    self.mark_use(super::loadout::Kind::Secrets, "", &name, at, uses - before);
                     self.secret_seen.insert(name, uses);
                 }
                 Some(_) => {}
                 None => {
                     // The demo's chart shows one use, so the mark can be seen there.
-                    if demo && uses > 0 && self.secret_marks.is_empty() {
+                    if demo && uses > 0 && !self.use_marks.iter().any(|m| m.kind == super::loadout::Kind::Secrets) {
                         let at = std::time::SystemTime::now() - std::time::Duration::from_secs(40);
-                        self.secret_marks.push_back(UseMark { t: app_time(at), at, name: name.clone(), uses: 1 });
+                        self.mark_use(super::loadout::Kind::Secrets, "", &name, at, 1);
                     }
                     self.secret_seen.insert(name, uses);
                 }
             }
         }
-        while self.secret_marks.len() > USE_MARKS {
-            self.secret_marks.pop_front();
+    }
+
+    /// Marks an MCP request and an SSH sign-in of a few seconds ago, for the self-test.
+    pub fn mark_uses_now(&mut self) {
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
+        self.use_marks.clear();
+        self.mark_use(super::loadout::Kind::Mcp, "", "linear", at, 3);
+        self.mark_use(super::loadout::Kind::Ssh, "", "deploy@staging.example.com", at, 1);
+    }
+
+    pub(super) fn mark_use(&mut self, kind: super::loadout::Kind, of: &str, name: &str, at: std::time::SystemTime, uses: u64) {
+        self.use_marks.push_back(UseMark { kind, of: of.into(), t: app_time(at), at, name: name.into(), uses });
+        while self.use_marks.len() > USE_MARKS {
+            self.use_marks.pop_front();
         }
     }
 

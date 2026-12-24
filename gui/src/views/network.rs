@@ -1250,7 +1250,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(panel_head("Throughput", super::overview::legend(&traffic, !shell.secret_marks.is_empty())))
+                        .child(panel_head("Throughput", super::overview::legend(&traffic)))
                         .child(div().px(px(theme::SPACE_16)).child(super::overview::throughput(shell, w, window, &traffic, 168., 120.0)))
                         .child(
                             div()

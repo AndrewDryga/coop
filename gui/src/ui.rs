@@ -983,7 +983,9 @@ pub struct Shell {
     /// when approved, its length then, whether coop moves its box): each waits for coop's notice
     /// that the session moved to a box with the approved access.
     pub approval_tell: Vec<(usize, std::time::Instant, usize, bool)>,
-    pub secret_marks: std::collections::VecDeque<views::secrets::UseMark>,
+    pub use_marks: std::collections::VecDeque<views::secrets::UseMark>,
+    /// The counts of MCP and SSH use the marks were last made from.
+    pub loadout_seen: Option<std::sync::Arc<crate::loadout::Loadout>>,
     /// The open form that lists a new secret in a project: its project, whether coop is writing
     /// it, and coop's own sentence for a refusal. The name and the requests are its two fields.
     pub secret_add: Option<views::secrets::SecretAdd>,
@@ -2548,7 +2550,8 @@ impl Shell {
             approval_watch: Default::default(),
             approved_here: Default::default(),
             approval_tell: Vec::new(),
-            secret_marks: Default::default(),
+            use_marks: Default::default(),
+            loadout_seen: None,
             secret_add: None,
             loadout: Default::default(),
             presets: Default::default(),
@@ -13541,6 +13544,7 @@ impl Render for Shell {
         self.secret_rows_follow(window, cx);
         self.project_rows_follow(cx);
         self.note_secret_uses();
+        self.note_loadout_uses();
         self.note_approvals();
         self.note_box_tells();
         let _time = RenderTime(std::time::Instant::now());

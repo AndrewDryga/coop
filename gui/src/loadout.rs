@@ -21,6 +21,14 @@ pub struct Use {
     pub last_refused: Option<SystemTime>,
 }
 
+impl Use {
+    /// How many uses were counted since an older reading. Hours that left the record take nothing away.
+    pub fn since(&self, old: Option<&Use>) -> u64 {
+        let had = |at| old.and_then(|o| o.hours.iter().find(|h| h.0 == at)).map_or(0, |h| h.1);
+        self.hours.iter().map(|h| h.1.saturating_sub(had(h.0))).sum()
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub enum Token {
     #[default]
@@ -408,6 +416,15 @@ mod tests {
         assert_eq!((p.ssh[0].shown().as_str(), p.mcp[0].1.as_str(), p.mcp_waits), ("h:2222", "npx db", true));
         assert_eq!(l.refused[0].count, 2);
         assert!(parse("{}").is_none() && parse("no").is_none());
+    }
+
+    #[test]
+    fn new_uses_are_counted_by_the_hour() {
+        let at = |h: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(h * 3600);
+        let used = |hours: &[(u64, u64)]| Use { hours: hours.iter().map(|h| (at(h.0), h.1, 0)).collect(), ..Default::default() };
+        let old = used(&[(1, 90), (5, 2)]);
+        assert_eq!(used(&[(5, 4), (6, 1)]).since(Some(&old)), 3);
+        assert_eq!((old.since(Some(&old)), old.since(None)), (0, 92));
     }
 
     #[test]
