@@ -304,6 +304,13 @@ func (c *Control) advanceTaskLand(repo, ws, name string, plan gatePlan, intent l
 		if err := checkParentOperation(repo, intent.ParentRef, true); err != nil {
 			return intent, false, err
 		}
+		// The merge gate mounts the real fork. Separate legacy objects
+		// before changing its branch, including on a resumed land.
+		if plan.image != "" {
+			if err := forkspace.EnsurePrivateObjectsLocked(repo, intent.Candidate.Fork); err != nil {
+				return intent, false, err
+			}
+		}
 	}
 	if intent.Phase == landPreparing {
 		parentHead := forkspace.GitOut(repo, "rev-parse", "HEAD")

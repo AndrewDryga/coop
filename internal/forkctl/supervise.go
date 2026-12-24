@@ -182,6 +182,9 @@ func (c *Control) DetachForkLoop(repo, name, agent string, tasks []string, crede
 	if err := requireNoWorkerLocked(repo, name); err != nil {
 		return 1, err
 	}
+	if err := forkspace.EnsurePrivateObjectsLocked(repo, identity); err != nil {
+		return 1, err
+	}
 	logf, err := forkspace.OpenLog(repo, name)
 	if err != nil {
 		return -1, forkLogError(repo, name, err)

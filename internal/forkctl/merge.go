@@ -940,6 +940,11 @@ func (c *Control) mergeOneMode(repo string, plan gatePlan, name string, force, s
 	c.noteRebasing(target)
 	// Rebase the fork onto the parent's HEAD inside the fork's OWN clone — an isolated candidate.
 	// The parent tree is NOT touched here, so a red gate below has nothing to roll back.
+	if plan.image != "" && hasGeneration {
+		if err := forkspace.EnsurePrivateObjectsLocked(repo, identity); err != nil {
+			return mergeOutcome{}, err
+		}
+	}
 	if err := c.rebaseForkOntoParent(repo, ws, name, parentHead, nil); err != nil {
 		return mergeOutcome{}, err
 	}

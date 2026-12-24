@@ -1295,6 +1295,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		nativeCtx, interrupt, stopFilesystemInterrupt = listenForInterrupt(context.Background())
 		defer stopFilesystemInterrupt()
 	}
+	// Resolve legacy shared objects before filesystem admission pins inodes.
+	if !spec.Login && !spec.RepoReadOnly && !spec.GradeSnapshot {
+		if err := forkspace.PrepareForkObjects(spec.Repo); err != nil {
+			return -1, err
+		}
+	}
 	var admission *filesystemAdmission
 	// If retirement is uncertain, leave the Git folder for the next
 	// launch to reconcile after checking the runtime's mounts.

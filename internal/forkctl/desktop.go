@@ -47,6 +47,11 @@ func HoldDesktopFork(repo, name, path, operation string, done io.Reader, ready i
 			return err
 		}
 	}
+	if !isolated {
+		if err := forkspace.EnsurePrivateObjectsLocked(repo, id); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintln(ready, "ready", isolated); err != nil {
 		return err
 	}

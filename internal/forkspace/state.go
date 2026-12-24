@@ -834,6 +834,10 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 	var failures []error
 	for _, entry := range entries {
 		leftover := slices.ContainsFunc(leftoverRecordSuffixes, func(suffix string) bool { return entry.Name() == name+suffix })
+		if ValidGeneration(identity.Generation) {
+			key := privateObjectsKey(identity)
+			leftover = leftover || entry.Name() == key || entry.Name() == key+".copy"
+		}
 		for _, prefix := range prefixes {
 			leftover = leftover || strings.HasPrefix(entry.Name(), prefix)
 		}

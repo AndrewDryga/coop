@@ -80,6 +80,11 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if err := refuseRunningServiceWriters(ctx, rt, workspace); err != nil {
 		return startedServices{}, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
+	if !repoReadOnly {
+		if err := forkspace.PrepareForkObjects(workspace); err != nil {
+			return startedServices{}, err
+		}
+	}
 	// coop runs this file on the HOST daemon, so validate it first: an in-box agent may author it
 	// (the compose path is not shadowed), but the host refuses anything that reaches outside a
 	// repo-scoped, loopback-only container. The specific violation rides out to `coop up` / the

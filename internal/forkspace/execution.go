@@ -545,6 +545,9 @@ func BeginExecution(repo string, spec ExecutionSpec) (ExecutionRecord, error) {
 		// controller's completed projection and execute the same task twice.
 		if spec.Kind == ExecutionForkLoop &&
 			(spec.Role == ExecutionRoleController || spec.Role == ExecutionRoleDetachedWorker) {
+			if err := EnsurePrivateObjectsLocked(repo, *spec.Fork); err != nil {
+				return ExecutionRecord{}, err
+			}
 			observations, problems := Executions(repo)
 			if len(problems) > 0 {
 				return ExecutionRecord{}, errors.Join(append([]error{errors.New("sandbox activity registry is unreadable")}, problems...)...)
