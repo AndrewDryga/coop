@@ -88,8 +88,11 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 				t.Errorf("invalid role for %s: %v", marker, err)
 			}
 			if marker == "nextlaunch" {
+				if _, err := os.Stat(filepath.Join(path, "pending.md")); !os.IsNotExist(err) {
+					t.Errorf("pending helper became active: %v", err)
+				}
 				if own, err := os.ReadFile(filepath.Join(path, "helper.md")); err != nil || string(own) != "personal helper" {
-					t.Errorf("personal helper missing: %v", err)
+					t.Errorf("reviewed personal helper missing: %v", err)
 				}
 			}
 			return path, nil
@@ -156,7 +159,17 @@ func checkHomeLaunches(t *testing.T, name string, acp bool) {
 		}
 		if marker == "firstlaunch" {
 			write(filepath.Join(roles, "helper.md"), "personal helper")
+			write(filepath.Join(roles, "team", "nested.md"), "nested")
 			write(filepath.Join(roles, generated), "firstlaunch")
+			review, err := ReviewApprovalFiles(cfg, repo)
+			if err != nil || !review.PersonalRoles() || len(review.Applicable()) != 3 {
+				t.Fatalf("review personal helpers: %+v, %v", review, err)
+			}
+			if _, err := review.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			write(filepath.Join(roles, "helper.md"), "unreviewed edit")
+			write(filepath.Join(roles, "pending.md"), "new draft")
 			write(filepath.Join(home, "session-fixture"), "keep history")
 		}
 	}

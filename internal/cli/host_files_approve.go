@@ -25,6 +25,7 @@ const (
 
 // approveHostFilesJSON is the host files review in coop approve --json.
 type approveHostFilesJSON struct {
+	PersonalRoles bool `json:"personal_roles,omitempty"`
 	// Digest names the changes a yes applies: the ones with no refused and no conflict.
 	// coop approve --host-files-digest <digest> --yes applies them, and --no declines them.
 	Digest  string                `json:"digest"`
@@ -79,7 +80,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{PersonalRoles: review.PersonalRoles(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
@@ -146,7 +147,11 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 		}
 	}
 	plain := func(s string) string { return s }
-	fmt.Fprintln(w, pal.Bold("Files that run on this computer"))
+	heading := "Files that run on this computer"
+	if review.PersonalRoles() {
+		heading = "Personal roles for future sessions"
+	}
+	fmt.Fprintln(w, pal.Bold(heading))
 	for _, c := range review.Changes {
 		rows("  "+c.Operation+"  ", ui.SafeInline(c.Path), pal.Bold)
 		// row is a fact in co:op's own words; chosen is one that holds text a box chose, such as
@@ -212,8 +217,8 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 // approveHostFiles is the terminal review of proposed host files, with its own question. Changes
 // that cannot be applied are shown beside the others and never asked about; shown once, they are
 // not shown again as they are.
-func approveHostFiles(ctx context.Context, w io.Writer, repo string, confirm func(string) bool) (int, error) {
-	review, err := box.ReviewHostFiles(repo)
+func (a *app) approveHostFiles(ctx context.Context, w io.Writer, repo string, confirm func(string) bool) (int, error) {
+	review, err := box.ReviewApprovalFiles(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}
@@ -226,7 +231,11 @@ func approveHostFiles(ctx context.Context, w io.Writer, repo string, confirm fun
 		result, err := review.Dismiss(ctx)
 		return hostFilesAnswered(0, result, err)
 	}
-	confirmed := confirm(hostFilesPrompt)
+	prompt := hostFilesPrompt
+	if review.PersonalRoles() {
+		prompt = "Use these personal roles in future sessions for this project?"
+	}
+	confirmed := confirm(prompt)
 	if err := ctx.Err(); err != nil {
 		return 1, err
 	}
@@ -241,8 +250,8 @@ func approveHostFiles(ctx context.Context, w io.Writer, repo string, confirm fun
 
 // answerHostFiles is coop approve --host-files-digest <digest> with --yes or --no: it applies or
 // declines the review a program showed, only while that review still has the digest.
-func answerHostFiles(ctx context.Context, repo, digest string, yes bool) (int, error) {
-	review, err := box.ReviewHostFiles(repo)
+func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool) (int, error) {
+	review, err := box.ReviewApprovalFiles(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}

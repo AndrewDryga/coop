@@ -2,8 +2,8 @@
 name: repository-source-copies
 description: skills and fallback copies retain rooted content authority and validate links only after relocation; a lead's own agents are copied without following any link
 subsystem: box
-sources: [internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
-updated: 2026-10-17
+sources: [internal/box/native_roles.go, internal/box/sourcecopies.go, internal/box/run.go, internal/box/services.go, internal/shadowpath/shadowpath.go, internal/safefile/safefile.go, internal/box/mounts_test.go]
+updated: 2026-12-23
 ---
 
 Skills and adapter fallback settings/hooks become writable provider-home copies. The source is
@@ -43,11 +43,17 @@ the repository (`TestRepositoryCopiesRequirePrivateDestinations`), an exposed ro
 (`TestPrivateCopiesAndComposeRejectExposedRoots`) or a folder checked for leftovers
 (`TestRepositoryCopiesCleanEarlierFallbackOnLaterFailure`).
 
-A preset box's generated native roles are mounted over the lead home's agents directory, so the
-definitions the user keeps there are copied in beside them (`ownAgentFiles`). That source is the
-box's own writable home, which the box sees only through its mounts — the auth file a credential
-broker covers with `{}`, ACP's shared session directories — so a link that stays inside the home can
-still reach a file the box is not shown: `agents -> .` would copy the real credential in. Each
+Personal roles live beside a provider's mounted home. The owner record, generation and
+account or editor scope select one approved snapshot. A writable launch copy produces a
+separate draft on exit. Presets include the approved files in a read-only directory with
+generated names winning. The `host_files` panel answers one group at a time. A role digest
+binds even refused entries because an answer also retires them. Under home custody the host
+recomputes the review and atomically saves the answer before retiring the draft. The last
+draft marker covers an interrupted rename. An ordinary project-file answer never publishes
+a role. The originals stay in the old home and remain untrusted until review.
+
+Loose definitions may come from a writable home that sees only a subset of its own files.
+Each
 directory below the home is opened with `openat(O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK)`, each listed
 regular file with `openat(O_NOFOLLOW|O_NONBLOCK)`, and fstat must say regular and at most 1 MiB
 before a byte is read. `os.Root` offers no no-follow open: `Root.OpenFile` follows a final link that
@@ -70,6 +76,8 @@ each temporary source after Run. Making those copies read-only changes native CL
 it is not an assertion repair. Instruction and MCP mounts have separate read-only contracts.
 
 ## Changelog
+
+- 2026-12-23 — isolate personal role copies, legacy review, acceptance and interrupted retirement.
 - 2026-10-17 — the TMPDIR fallback is gone: `composedCopyDir` refuses an empty parent, every test
   caller passes one, and `pinTemp` is deleted. Mutation-checked through `go test -overlay`:
   pinTemp's leftover check alone caught a refused skills copy left behind and an unreported copy,

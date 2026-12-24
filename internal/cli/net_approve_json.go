@@ -558,7 +558,7 @@ func (a *app) approveJSON(repo string, caseExposure bool) (int, error) {
 			doc.ServicesMissingFiles = netMissingServiceFiles(box.ServiceFilesMissingUnder(a.cfg, repo, access))
 		}
 	}
-	hostFiles, err := box.ReviewHostFiles(repo)
+	hostFiles, err := box.ReviewApprovalFiles(a.cfg, repo)
 	if err != nil {
 		return 1, err
 	}

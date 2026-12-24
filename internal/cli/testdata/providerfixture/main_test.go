@@ -127,6 +127,22 @@ func TestParseRuntimeTakesOnlyTheGatesTmpfs(t *testing.T) {
 	}
 }
 
+func TestPersonalRoleMountMatchesTheSelectedHome(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "xdg", "state", "coop", "runfiles", "coop-run-test", "coop-roles-codex-test")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := mount{Source: dir, Target: "/home/node/.codex/agents"}
+	if !personalRoleMount(root, m, []string{"codex"}) || personalRoleMount(root, m, []string{"claude"}) {
+		t.Fatal("provider mismatch")
+	}
+	m.Target = "/home/node/.claude/agents"
+	if personalRoleMount(root, m, []string{"claude"}) {
+		t.Fatal("accepted another provider's role folder")
+	}
+}
+
 func TestNativeHomeMountKeepsRepositoryIdentityBehindReviewDecoy(t *testing.T) {
 	root := canonicalTemp(t)
 	repo, other := filepath.Join(root, "repo"), filepath.Join(root, "other")

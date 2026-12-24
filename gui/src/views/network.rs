@@ -1623,6 +1623,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             }
         })
     }
+    let (heading, detail) = if files.personal_roles {
+        ("Personal roles for future sessions", "Apply these changes to use the roles in the sessions shown below. Your project files stay as they are.")
+    } else {
+        (crate::approve::HOST_FILES_TITLE, "A box proposes these changes. Nothing changes in the project until you apply them.")
+    };
     let apply = match files.applicable {
         1 => "Apply 1 file".to_string(),
         n => format!("Apply {n} files"),
@@ -1650,7 +1655,11 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
             Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
             None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", "Apply files", "co:op cannot apply any of these changes. Each one says why"),
             None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
-                .tipped("Writes exactly the changes shown into the project. Network access is answered apart.")
+                .tipped(if files.personal_roles {
+                    "Saves the roles shown here for future sessions. Network access stays as it is."
+                } else {
+                    "Writes exactly the changes shown into the project. Network access is answered apart."
+                })
                 .on_click(press(true, cx)),
         };
         div()
@@ -1685,14 +1694,14 @@ fn host_files_section(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         .pt(px(theme::SPACE_16))
         .border_t_1()
         .border_color(theme::rule())
-        .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(crate::approve::HOST_FILES_TITLE))
+        .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(heading))
         .when(!files.changes.is_empty(), |d| {
             d.child(
                 div()
                     .mt(px(theme::SPACE_4))
                     .type_md()
                     .text_color(theme::muted())
-                    .child("A box proposes these changes. Nothing changes in the project until you apply them."),
+                    .child(detail),
             )
         })
         .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))

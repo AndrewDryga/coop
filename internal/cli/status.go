@@ -810,7 +810,7 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 	} else {
 		doc.Unapproved = reviews.pending()
 		// The paths only: coop approve reads and shows the changes.
-		if paths, err := box.PendingHostFilePaths(repo); err != nil {
+		if paths, err := box.PendingApprovalFilePaths(a.cfg, repo); err != nil {
 			problem("host files", err)
 		} else {
 			doc.HostFiles = paths

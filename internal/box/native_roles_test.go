@@ -1,0 +1,144 @@
+package box
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
+)
+
+func TestPersonalRoleDraftsStayBoundToTheirBase(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
+	repo := t.TempDir()
+	if _, err := PrepareNativeHome(t.Context(), cfg, "codex", "work", repo, false); err != nil {
+		t.Fatal(err)
+	}
+	d, err := resolveHistory(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := personalRoleHome(cfg, d, "codex", "work", false)
+	start, err := h.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := func(value string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := seedRoleFiles(dir, map[string][]byte{"helper.toml": []byte(value)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.save(t.Context(), start, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func() HostFilesReview {
+		t.Helper()
+		r, err := ReviewApprovalFiles(cfg, repo)
+		if err != nil || !r.PersonalRoles() || len(r.Changes) != 1 {
+			t.Fatalf("role review: %+v, %v", r, err)
+		}
+		return r
+	}
+	edit("one")
+	edit("two")
+	first := pending()
+	if _, err := first.Publish(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Publish(t.Context()); !errors.Is(err, ErrHostFilesChanged) {
+		t.Fatalf("stale approval: %v", err)
+	}
+	// Simulate interruption after approval but before archival of the draft.
+	id := first.roles.id
+	if err := os.Rename(filepath.Join(h.dir, "kept-"+id), filepath.Join(h.dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	second := pending()
+	if len(second.Applicable()) != 0 || second.Changes[0].Conflict == "" {
+		t.Fatal("stale draft offered for publication")
+	}
+	if _, err := second.Dismiss(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := ReviewApprovalFiles(cfg, repo); err != nil || r.Pending() {
+		t.Fatalf("interrupted approval reappeared: %+v, %v", r, err)
+	}
+	roles, err := h.read()
+	if err != nil || string(roles.Files["helper.toml"]) != string(first.roles.draft.Files["helper.toml"]) {
+		t.Fatalf("lost accepted role: %v", err)
+	}
+	for _, other := range []roleHome{personalRoleHome(cfg, d, "codex", "other", false), personalRoleHome(cfg, d, "codex", "work", true)} {
+		if r, err := other.read(); err != nil || len(r.Files) != 0 {
+			t.Fatal("personal roles crossed accounts or editor mode")
+		}
+	}
+}
+
+func TestPersonalRoleDraftRecovery(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	h := roleHome{dir: root}
+	if err := os.WriteFile(filepath.Join(dir, "helper"), []byte("draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("helper", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.save(t.Context(), nativeRoles{}, dir); err == nil {
+		t.Fatal("incomplete scan saved as an edit")
+	}
+	kept, err := h.recover(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(kept, "helper")); err != nil || string(b) != "draft" {
+		t.Fatal("edited copy missing")
+	}
+	if err := validatePersonalRoles(root, map[string][]byte{"team": nil, "team/helper": nil}); err == nil {
+		t.Fatal("accepted a file and directory with the same name")
+	}
+}
+
+func TestPersonalRolesIncompleteLegacyListing(t *testing.T) {
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node"}
+	repo := t.TempDir()
+	home, err := PrepareNativeHome(t.Context(), cfg, "claude", "work", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, "agents")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(dir, "old")); err != nil {
+		t.Fatal(err)
+	}
+	group, err := ReviewApprovalFiles(cfg, repo)
+	if err != nil || len(group.Changes) != 1 || len(group.Applicable()) != 0 {
+		t.Fatalf("unreadable role folder: %+v %v", group, err)
+	}
+	if _, err := group.Dismiss(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if group, err = ReviewApprovalFiles(cfg, repo); err != nil || group.Pending() {
+		t.Fatalf("repeated refusal: %+v %v", group, err)
+	}
+}
+
+func TestPersonalRoleRecoveryKeepsTheOriginalOnMoveFailure(t *testing.T) {
+	dir := t.TempDir()
+	h := roleHome{dir: filepath.Join(t.TempDir(), "missing")}
+	t.Setenv("XDG_STATE_HOME", "relative")
+	if err := os.Symlink("missing", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{"other", dir}
+	retain := false
+	err := h.finish(nativeRoles{}, dir, &dirs, &retain)
+	if err == nil || !strings.Contains(err.Error(), dir) || !retain || len(dirs) != 1 || dirs[0] != "other" {
+		t.Fatalf("lost failed copy: %v, retained %t, cleanup %q", err, retain, dirs)
+	}
+}

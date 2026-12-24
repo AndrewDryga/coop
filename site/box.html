@@ -759,6 +759,8 @@ on the host. Under the same protection, the box reads these files and cannot cha
 </table></div></div>
 <p>The other project files stay writable, including <code>.codex/agents</code> and <code>.codex/skills</code> (even when
 it links to <code>.agent/skills</code>).</p>
+<p>A provider&#39;s <a href="agents.html#personal-roles">personal roles</a> start from the versions you accepted
+for this project. Changes made inside the box wait for review after the box exits.</p>
 <p>In the box&#39;s home, Codex gets a fresh, writable <code>~/.codex/shell_snapshots</code> folder each time
 a box starts. It can save and reuse shell state while that box runs. Reopening a conversation
 in a new box keeps the conversation and starts with fresh shell state. co:op leaves snapshots

@@ -261,7 +261,7 @@ func TestApproveAsksAboutHostFilesOnTheirOwn(t *testing.T) {
 	var out bytes.Buffer
 	var code int
 	var err error
-	captureStderr(t, func() { code, err = approveHostFiles(t.Context(), &out, repo, confirm) })
+	captureStderr(t, func() { code, err = a.approveHostFiles(t.Context(), &out, repo, confirm) })
 	if code != 1 || err != nil || !slices.Equal(prompts, []string{hostFilesPrompt}) {
 		t.Fatalf("declined = %d, %v, asked %q", code, err, prompts)
 	}
@@ -274,7 +274,7 @@ func TestApproveAsksAboutHostFilesOnTheirOwn(t *testing.T) {
 		t.Fatal("a no changed a file")
 	}
 	// Not asked again, and not shown to a program.
-	captureStderr(t, func() { code, err = approveHostFiles(t.Context(), &out, repo, confirm) })
+	captureStderr(t, func() { code, err = a.approveHostFiles(t.Context(), &out, repo, confirm) })
 	if code != 0 || err != nil || len(prompts) != 1 {
 		t.Fatalf("a declined review was asked again: %d, %v, %q", code, err, prompts)
 	}
@@ -299,7 +299,7 @@ func TestApproveAsksAboutHostFilesOnTheirOwn(t *testing.T) {
 	writeHostFileFixture(t, filepath.Join(proposals, ".claude/hooks/binary.sh"), "\x00")
 	prompts, answer = nil, true
 	out.Reset()
-	stderr := captureStderr(t, func() { code, err = approveHostFiles(t.Context(), &out, repo, confirm) })
+	stderr := captureStderr(t, func() { code, err = a.approveHostFiles(t.Context(), &out, repo, confirm) })
 	if code != 0 || err != nil || len(prompts) != 1 || readHostFileFixture(t, filepath.Join(repo, ".claude/settings.json")) != "{\"b\": 2}\n" ||
 		readHostFileFixture(t, filepath.Join(repo, ".claude/hooks/binary.sh")) != "absent" {
 		t.Fatalf("approved = %d, %v, asked %q", code, err, prompts)
@@ -310,11 +310,11 @@ func TestApproveAsksAboutHostFilesOnTheirOwn(t *testing.T) {
 	// Only changes that cannot be applied: shown once, with no question.
 	writeHostFileFixture(t, filepath.Join(proposals, ".claude/hooks/binary.sh"), "\x00\x00")
 	prompts = nil
-	captureStderr(t, func() { code, err = approveHostFiles(t.Context(), &out, repo, confirm) })
+	captureStderr(t, func() { code, err = a.approveHostFiles(t.Context(), &out, repo, confirm) })
 	if code != 0 || err != nil || len(prompts) != 0 {
 		t.Fatalf("only a refused change: %d, %v, asked %q", code, err, prompts)
 	}
-	if review, err := box.ReviewHostFiles(repo); err != nil || review.Pending() {
+	if review, err := box.ReviewApprovalFiles(a.cfg, repo); err != nil || review.Pending() {
 		t.Fatalf("a refused change is shown twice: %+v, %v", review, err)
 	}
 }
@@ -334,7 +334,7 @@ func TestApproveWithoutTerminalRefusesPendingHostFiles(t *testing.T) {
 		t.Fatal("a refusal applied a file")
 	}
 	var review box.HostFilesReview
-	if review, err = box.ReviewHostFiles(repo); err != nil || !review.Pending() {
+	if review, err = box.ReviewApprovalFiles(a.cfg, repo); err != nil || !review.Pending() {
 		t.Fatalf("the proposal is gone: %+v, %v", review, err)
 	}
 }
@@ -481,5 +481,60 @@ func TestApproveJSONEscapesWhatAProgramDraws(t *testing.T) {
 	}
 	if code, _, err := answerHostFilesRun(t, a, review.HostFiles.Digest, "--yes"); code != 0 || err != nil || readHostFileFixture(t, filepath.Join(repo, ".claude/hooks/gate.sh")) != "true\n" {
 		t.Fatalf("a yes with only a refused change: code=%d err=%v file=%q", code, err, readHostFileFixture(t, filepath.Join(repo, ".claude/hooks/gate.sh")))
+	}
+}
+
+func TestApprovePersonalRoles(t *testing.T) {
+	a, repo := servicesProject(t, "", "")
+	home, err := box.PrepareNativeHome(t.Context(), a.cfg, "claude", "work", repo, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(home, "agents", "review", "helper.md")
+	writeHostFileFixture(t, helper, "first\n")
+	first, _ := approveJSONRun(t, a)
+	if first.HostFiles == nil || !first.HostFiles.PersonalRoles || len(first.HostFiles.Changes) != 1 ||
+		first.HostFiles.Changes[0].Path != "agents/review/helper.md" || !strings.Contains(first.HostFiles.Changes[0].Origin, "work") {
+		t.Fatalf("unexpected personal role review: %+v", first.HostFiles)
+	}
+	if paths, err := box.PendingApprovalFilePaths(a.cfg, repo); err != nil || !slices.Equal(paths, []string{"agents/review/helper.md"}) {
+		t.Fatalf("pending personal roles: %v %v", paths, err)
+	}
+	// A declined role remains available at its old location. A changed
+	// proposal needs a fresh digest even if only a refused file changed.
+	writeHostFileFixture(t, filepath.Join(home, "agents", "other.md"), "invalid\x00")
+	if code, _, err := answerHostFilesRun(t, a, first.HostFiles.Digest, "--yes"); code == 0 || err == nil {
+		t.Fatalf("accepted stale role group: %d %v", code, err)
+	}
+	second, _ := approveJSONRun(t, a)
+	if code, _, err := answerHostFilesRun(t, a, second.HostFiles.Digest, "--no"); code != 0 || err != nil {
+		t.Fatalf("decline roles: %d %v", code, err)
+	}
+	if doc, _ := approveJSONRun(t, a); doc.HostFiles != nil || readHostFileFixture(t, helper) != "first\n" {
+		t.Fatal("declined role lost or proposed again")
+	}
+	writeHostFileFixture(t, helper, "second\n")
+	var out bytes.Buffer
+	code, err := a.approveHostFiles(t.Context(), &out, repo, func(prompt string) bool {
+		return strings.Contains(prompt, "personal roles")
+	})
+	if err != nil || code != 0 || !strings.Contains(out.String(), "second") {
+		t.Fatalf("approve roles: %d %v %s", code, err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, "agents")); !os.IsNotExist(err) {
+		t.Fatal("role approval wrote to the checkout")
+	}
+	if err := os.Remove(helper); err != nil {
+		t.Fatal(err)
+	}
+	removed, _ := approveJSONRun(t, a)
+	if removed.HostFiles == nil || len(removed.HostFiles.Changes) != 1 || removed.HostFiles.Changes[0].Operation != "delete" {
+		t.Fatal("removal missing from role review")
+	}
+	if code, _, err := answerHostFilesRun(t, a, removed.HostFiles.Digest, "--yes"); code != 0 || err != nil {
+		t.Fatalf("remove role: %d %v", code, err)
+	}
+	if doc, _ := approveJSONRun(t, a); doc.HostFiles != nil {
+		t.Fatal("removal proposed again")
 	}
 }

@@ -164,7 +164,7 @@ func (a *app) cmdApprove(args []string) (int, error) {
 		return a.approveHostKeys(ctx, repo, caseExposure, *digest)
 	}
 	if hostFilesDigest != nil {
-		return answerHostFiles(ctx, repo, *hostFilesDigest, yes)
+		return a.answerHostFiles(ctx, repo, *hostFilesDigest, yes)
 	}
 	if yes {
 		return a.approveWithDigest(ctx, repo, caseExposure, *digest, ssh, shareFolders, useAccounts)
@@ -202,7 +202,7 @@ func (a *app) approveProject(ctx context.Context, repo string, caseExposure bool
 	mcpCode, mcpErr := approveProjectMCP(os.Stderr, repo, a.cfg, confirm)
 	accountCode, accountErr := approveAccountRequests(ctx, os.Stderr, a.cfg, repo, confirm)
 	folderCode, folderErr := approvePrivateFolders(ctx, os.Stderr, repo, confirm)
-	filesCode, filesErr := approveHostFiles(ctx, os.Stderr, repo, confirm)
+	filesCode, filesErr := a.approveHostFiles(ctx, os.Stderr, repo, confirm)
 	code, err := a.approveProjectAccess(ctx, repo, caseExposure, confirm)
 	if err != nil || code != 0 {
 		return code, errors.Join(err, usesErr, mcpErr, accountErr, folderErr, filesErr)
@@ -300,7 +300,7 @@ func (a *app) approveWithoutTerminal(caseExposure bool) (int, error) {
 		return 1, refused
 	}
 	// A proposed host file a yes could apply is a question too.
-	if hostFiles, err := box.ReviewHostFiles(repo); err != nil {
+	if hostFiles, err := box.ReviewApprovalFiles(a.cfg, repo); err != nil {
 		return 1, err
 	} else if len(hostFiles.Applicable()) != 0 {
 		return 1, refused

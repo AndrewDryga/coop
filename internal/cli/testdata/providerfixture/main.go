@@ -850,6 +850,9 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
+		if !m.ReadOnly && personalRoleMount(root, m, providerHomes) {
+			continue
+		}
 		if m.Target == "/home/node/.codex/shell_snapshots" {
 			snapshots++
 			name, err := generatedFixtureArtifactName(root, m.Source)
@@ -1909,6 +1912,21 @@ func exitFixtureAlias(label string, err error) {
 		os.Exit(status.Code)
 	}
 	fatalf("%s: %v", label, err)
+}
+
+// A provider can edit a private copy of its own roles. A preset's
+// generated roles remain in the ordinary read-only mount checks.
+func personalRoleMount(root string, m mount, providers []string) bool {
+	for _, name := range providers {
+		provider, ok := agents.Get(name)
+		if !ok || m.Target != "/home/node/"+provider.NativeSubagents().HomeDir {
+			continue
+		}
+		base, err := generatedFixtureArtifactName(root, m.Source)
+		info, statErr := os.Lstat(m.Source)
+		return err == nil && strings.HasPrefix(base, "coop-roles-"+name+"-") && statErr == nil && info.IsDir()
+	}
+	return false
 }
 
 // skillsMountProvider recognizes a shared-skills mount: <provider home>/skills.

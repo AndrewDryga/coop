@@ -1989,7 +1989,7 @@ func assertLoopReviewMounts(t *testing.T, layout procharness.Layout, provider, a
 			if mount.ReadOnly || (mount.Source != processCacheVolume("coop-cache-<project>")) {
 				t.Errorf("invalid review named mount %#v", mount)
 			}
-		case recordedShellSnapshots(mount):
+		case recordedShellSnapshots(mount), recordedPersonalRoles(mount, provider):
 			continue
 		case !mount.ReadOnly:
 			t.Errorf("unexpected writable review mount %#v", mount)

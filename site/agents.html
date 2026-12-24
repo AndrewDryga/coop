@@ -110,6 +110,7 @@
         <summary>On this page</summary><script>if(!matchMedia("(min-width:1280px)").matches)document.currentScript.parentElement.open=false</script>
         <nav aria-label="On this page"><ul role="list"><li><a href="#overview">Overview</a></li>
 <li><a href="#where-agent-settings-live">Where agent settings live</a></li>
+<li class="reference-subsection"><a href="#personal-roles">Personal roles</a></li>
 <li class="reference-subsection"><a href="#resume-a-session">Resume a session</a></li>
 <li><a href="#what-each-run-can-see">What each run can see</a></li>
 <li class="reference-subsection"><a href="#blast-radius">Blast radius</a></li>
@@ -257,8 +258,9 @@ it in the box at the same path. This page calls the copy a provider folder.</p>
 </tbody>
 </table></div></div>
 <p>co:op writes its defaults into a new provider folder once and doesn&#39;t overwrite your later
-changes. A fork shares its parent repository&#39;s provider folders. Unrelated repositories never
-share one.</p>
+changes. An ordinary fork shares its parent repository&#39;s provider folders. New isolated forks
+get separate folders. Existing isolated forks keep their original folders so you can resume
+older conversations. Unrelated repositories never share a folder.</p>
 <p>When a repository&#39;s folder is deleted, co:op removes its provider folders, with their conversation
 history, once the folder has been missing and the provider folders unused for 30 days. The
 editor-session links for that repository go with the last of them. A repository on a disk that
@@ -269,6 +271,20 @@ the sync, as <a href="configuration.html">Configuration</a> describes.</p>
 a finished turn can be reopened after the box stops or the editor restarts. A session that was
 closed during its first turn may have nothing saved. co:op then starts a new session, and the
 desktop app sends the conversation so far with your next message.</p>
+<h3 id="personal-roles">Personal roles</h3>
+<p>Use <code>coop approve</code> in the project to review changes to the personal roles that an agent
+loads from its home. The desktop approval panel shows the same files. A native session uses
+the roles you accepted for that project, provider and account. Editor sessions keep their own
+roles across account switches.</p>
+<p>Each box can edit a private copy. When it exits, co:op saves the changes for review. A new
+session starts with the last version you accepted. If two boxes change the same definition,
+accepting one leaves the other for review as a conflict. Generated roles from a preset take
+precedence and their folder remains read-only. Project roles in the checkout stay live.</p>
+<p>On upgrade, co:op leaves existing personal role files in place and shows them for review.
+Declining a version keeps the file and leaves the last accepted definition in use. If the
+project also has pending changes to host files, co:op shows those first. Reopen the review
+to see the next group. Review each group separately. Approving network access never approves
+personal roles.</p>
 <h3 id="resume-a-session">Resume a session</h3>
 <p>When an interactive agent exits, co:op prints the command that continues its session:</p>
 <div class="reference-code-frame"><pre class="code" role="region" aria-label="Resume a session code example" tabindex="0"><code class="language-text">Resume this session with co:op:

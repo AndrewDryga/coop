@@ -150,6 +150,8 @@ impl State {
 /// The proposed changes to files that run on this computer, answered apart from the access.
 #[derive(Clone, Default)]
 pub struct HostFiles {
+    /// Accepted definitions go to the provider's private settings for this project.
+    pub personal_roles: bool,
     pub changes: Vec<FileChange>,
     /// How many of them a yes writes.
     pub applicable: usize,
@@ -600,6 +602,7 @@ impl Session {
         let changes = state.doc.as_ref().map(host_files_changes).unwrap_or_default();
         if !changes.is_empty() || !state.files_after.is_empty() || state.files_answer.is_some() {
             review.host_files = Some(HostFiles {
+                personal_roles: state.doc.as_ref().is_some_and(|doc| doc["host_files"]["personal_roles"] == true),
                 applicable: changes.iter().filter(|c| !c.left_out).count(),
                 changes,
                 busy: state.files_answer,
@@ -777,7 +780,8 @@ fn host_files_changes(doc: &Value) -> Vec<FileChange> {
                 rows.push(row('!', 0, format!("co:op could not read this command to its end: {command}")));
             }
             if text(c, "operation") == "delete" && refused.is_empty() && conflict.is_empty() {
-                rows.push(row(' ', 0, "The file is removed from the project.".into()));
+                let removed = if files["personal_roles"] == true { "Future sessions stop using this role." } else { "The file is removed from the project." };
+                rows.push(row(' ', 0, removed.into()));
             }
             for line in list(c, "diff") {
                 let said = text(&line, "text");
@@ -2304,9 +2308,20 @@ esac
     /// Each proposed change is drawn with what runs it, who proposes it and every changed line; a
     /// change coop refuses says why and is no part of the count a yes applies.
     #[test]
+    fn personal_roles_require_their_own_file_answer() {
+        let mut doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
+        doc["host_files"]["personal_roles"] = json!(true);
+        let answer = host_files_args(&doc, true).unwrap();
+        let files = Session::simulated("p", Some(doc)).review().host_files.expect("personal roles");
+        assert!(files.personal_roles);
+        assert_eq!(answer[1], "--host-files-digest");
+    }
+
+    #[test]
     fn proposed_host_files_are_shown_change_by_change() {
         let doc = json!({"version": 2, "project": "/p", "pending": false, "host_files": crate::demo::host_files_json()});
         let files = Session::simulated("p", Some(doc)).review().host_files.expect("the section");
+        assert!(!files.personal_roles);
         assert_eq!((files.changes.len(), files.applicable, files.busy, files.ok), (3, 2, None, None));
         let shown = |c: &FileChange| c.rows.iter().map(|r| (r.mark, r.depth, r.text.clone())).collect::<Vec<_>>();
         let (hook, refused, settings) = (&files.changes[0], &files.changes[1], &files.changes[2]);

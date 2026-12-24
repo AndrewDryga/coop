@@ -1996,6 +1996,37 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		tmpDirs = append(tmpDirs, homeDirs...)
 	}
 
+	if !spec.Login {
+		for _, name := range configAgents {
+			role, err := selectedRoleHome(cfg, spec, name)
+			if err != nil {
+				return -1, err
+			}
+			target := path.Join(cfg.HomeInBox, agents.HomeDir(name), role.sub)
+			if slices.ContainsFunc(proleMounts, func(m extraMount) bool { return m.box == target }) {
+				continue
+			}
+			roles, err := role.read()
+			if err != nil {
+				return -1, err
+			}
+			dir, err := composedCopyDir(spec.Repo, artifacts.parent, "coop-roles-"+name+"-", privateRoots...)
+			if err != nil {
+				return -1, err
+			}
+			tmpDirs = append(tmpDirs, dir)
+			if err := seedRoleFiles(dir, roles.Files); err != nil {
+				return -1, err
+			}
+			synthMounts = append(synthMounts, extraMount{dir, target})
+			defer func() {
+				if saveErr := role.finish(roles, dir, &tmpDirs, &retainArtifacts); saveErr != nil {
+					result = errors.Join(result, saveErr)
+				}
+			}()
+		}
+	}
+
 	// Shell snapshots are generated code. Keep the same history and credentials, but
 	// start every client (including peers and format correction) with a clean folder.
 	if !spec.Login {
@@ -3531,13 +3562,38 @@ func presetRoleMounts(cfg *config.Config, spec RunSpec, artifacts compositionArt
 				err = homeErr
 				return
 			}
-			own := ownAgentFiles(home, lead, support.HomeDir)
+			var own []genFile
+			nested := map[string][]byte{}
+			if selected, e := cfg.NativeHome(lead); e == nil && selected == home {
+				h, roleErr := selectedRoleHome(cfg, spec, lead)
+				if roleErr != nil {
+					err = roleErr
+					return
+				}
+				roles, roleErr := h.read()
+				if roleErr != nil {
+					err = roleErr
+					return
+				}
+				for _, name := range roleNames(roles.Files) {
+					if filepath.Base(name) == name {
+						own = append(own, genFile{name, string(roles.Files[name])})
+					} else {
+						nested[name] = roles.Files[name]
+					}
+				}
+			} else {
+				own = ownAgentFiles(home, lead, support.HomeDir)
+			}
 			dir, assembleErr := artifacts.assembleAgentsDir(artifacts.parent, append(own, gen...))
 			if assembleErr != nil {
 				err = fmt.Errorf("assemble native roles for %s: %w", lead, assembleErr)
 				return
 			}
 			tmpDirs = append(tmpDirs, dir)
+			if err = seedRoleFiles(dir, nested); err != nil {
+				return
+			}
 			dst := strings.TrimRight(cfg.HomeInBox, "/") + "/" + strings.Trim(support.HomeDir, "/")
 			mounts = append(mounts, extraMount{dir, dst})
 		}
