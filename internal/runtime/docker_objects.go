@@ -23,7 +23,11 @@ type DockerRef struct {
 }
 
 func (r DockerRef) valid(volume bool) bool {
-	if !dockerName(r.Name) || len(r.Labels) == 0 || len(r.Labels) > 32 || r.ID != "" && (volume && r.ID != r.Name || !volume && !dockerHexID(r.ID)) {
+	validName := dockerName(r.Name)
+	if volume {
+		validName = volumeName(r.Name)
+	}
+	if !validName || len(r.Labels) == 0 || len(r.Labels) > 32 || r.ID != "" && (volume && r.ID != r.Name || !volume && !dockerHexID(r.ID)) {
 		return false
 	}
 	for key, value := range r.Labels {
@@ -172,6 +176,20 @@ func dockerLabelArgs(labels map[string]string) []string {
 // CreateVolume never treats an existing volume as a successful fresh create.
 // Reconciliation of an ambiguous prior call must use InspectVolume explicitly.
 func (d *Docker) CreateVolume(ctx context.Context, ref DockerRef) (DockerVolume, error) {
+	return d.CreateVolumeWithLabels(ctx, ref, nil)
+}
+
+// CreateVolumeWithLabels keeps path labels separate from the exact ownership
+// tokens. Checkout paths can contain spaces and non-ASCII characters.
+func (d *Docker) CreateVolumeWithLabels(ctx context.Context, ref DockerRef, metadata map[string]string) (DockerVolume, error) {
+	if len(metadata) > 32 {
+		return DockerVolume{}, ErrDockerCreateNotAttempted
+	}
+	for key, value := range metadata {
+		if !dockerToken(key, 128) || strings.Contains(key, "=") || ref.Labels[key] != "" || len(value) > 4096 || strings.ContainsRune(value, 0) {
+			return DockerVolume{}, errors.Join(ErrDockerCreateNotAttempted, errors.New("invalid Docker volume metadata label"))
+		}
+	}
 	if err := d.VerifyLaunch(ctx); err != nil {
 		return DockerVolume{}, errors.Join(ErrDockerCreateNotAttempted, err)
 	}
@@ -180,6 +198,7 @@ func (d *Docker) CreateVolume(ctx context.Context, ref DockerRef) (DockerVolume,
 		return DockerVolume{}, errors.Join(ErrDockerCreateNotAttempted, errors.New("Docker volume creation requires a fresh intention"), err)
 	}
 	args := append([]string{"volume", "create", "--driver", "local"}, dockerLabelArgs(ref.Labels)...)
+	args = append(args, dockerLabelArgs(metadata)...)
 	settled, release, err := settleCreate(ctx)
 	if err != nil {
 		return DockerVolume{}, err
@@ -198,6 +217,11 @@ func (d *Docker) CreateVolume(ctx context.Context, ref DockerRef) (DockerVolume,
 	value, present, err := d.InspectVolume(settled, ref)
 	if err != nil || !present {
 		return DockerVolume{}, errors.Join(errors.New("Docker volume create outcome is unavailable"), err)
+	}
+	for k, expected := range metadata {
+		if got, ok := value.Labels[k]; !ok || got != expected {
+			return DockerVolume{}, errors.New("Docker volume metadata changed during setup")
+		}
 	}
 	return value, nil
 }

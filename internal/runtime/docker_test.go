@@ -452,6 +452,21 @@ func TestDockerFixtureProcess(t *testing.T) {
 			os.Exit(99)
 		}
 	case "volume":
+		if fixture.Mode == "private-setup" {
+			if !bound {
+				os.Exit(104)
+			}
+			switch args[1] {
+			case "create":
+				if !slices.Contains(args, "coop.private.checkout=/private/project café") || !slices.Contains(args, "coop.private.setup=one") {
+					os.Exit(109)
+				}
+				fixture.Volume = &DockerVolume{Name: args[len(args)-1], Driver: "local", Scope: "local", CreatedAt: "fixture-time", Labels: map[string]string{"coop": "private-folder", "coop.private.setup": "one", "coop.private.checkout": "/private/project café"}}
+				store()
+				fmt.Println(fixture.Volume.Name)
+				os.Exit(0)
+			}
+		}
 		if fixture.Mode == "shared-volume" {
 			if !bound {
 				os.Exit(104)
@@ -1680,5 +1695,33 @@ func TestCapacityUsesOnlyTheSelectedDaemon(t *testing.T) {
 	rt.composeDaemon = "changed"
 	if got := rt.Capacity(t.Context()); got != (Machine{}) {
 		t.Fatalf("used a replacement: %+v", got)
+	}
+}
+
+func TestDockerPrivateVolumeBinding(t *testing.T) {
+	const name = "coop-private-project-.next"
+	const project = "/private/project café"
+	ref := DockerRef{Name: name, Labels: map[string]string{"coop": "private-folder", "coop.private.setup": "one"}}
+	rt, file := fixtureDocker(t, dockerFixture{Mode: "volume-error"})
+	d, err := BindDocker(t.Context(), rt, fixtureSock(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	t.Setenv("DOCKER_CONTEXT", "different")
+	labels := map[string]string{"coop.private.checkout": project}
+	if _, err := d.CreateVolumeWithLabels(t.Context(), ref, labels); !errors.Is(err, ErrDockerCreateNotAttempted) {
+		t.Fatalf("failed observation treated as absence: %v", err)
+	}
+	writeDockerFixture(t, file, dockerFixture{Mode: "private-setup"})
+	got, err := d.CreateVolumeWithLabels(t.Context(), ref, labels)
+	if err != nil || got.Labels["coop.private.checkout"] != project {
+		t.Fatalf("created %+v, %v", got, err)
+	}
+	if err := d.RemoveVolume(t.Context(), DockerRef{Name: name, Labels: map[string]string{"coop.private.setup": "two"}}); !errors.Is(err, ErrDockerOwnership) {
+		t.Fatalf("removed another launch's volume: %v", err)
+	}
+	if err := d.RemoveVolume(t.Context(), ref); err != nil {
+		t.Fatal(err)
 	}
 }

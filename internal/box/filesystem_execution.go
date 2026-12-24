@@ -139,6 +139,18 @@ func (r FilesystemReport) fallbackError(err error) error {
 	return &FilesystemFallbackError{Reason: r.Reason, Err: err}
 }
 
+// A filtered relay uses its qualified client. Other helpers need the
+// same image the workload will run, even if the tag moves during setup.
+func (spec RunSpec) helperImage(client string) string {
+	if client != "" {
+		return client
+	}
+	if spec.filesystem != nil {
+		return spec.filesystem.workloadImage
+	}
+	return spec.Image
+}
+
 // Recheck a missing tag once on this daemon before selecting mount protection
 // for a pull. Filtered and preflighted launches already have an immutable ID.
 // Never turn loss of that ID into permission to pull a replacement.

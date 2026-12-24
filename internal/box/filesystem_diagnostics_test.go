@@ -386,3 +386,20 @@ func TestFilesystemOrdinaryImageRechecksMissingTag(t *testing.T) {
 		t.Fatalf("pinned workload treated as a pullable tag: %+v, %v, ids=%d", execution, err, ids.Load())
 	}
 }
+
+func TestFilesystemLaunchKeepsHelperImages(t *testing.T) {
+	const tag = "checkout:local"
+	const client = "filtered-client"
+	spec := RunSpec{Image: tag}
+	if got := spec.helperImage(""); got != tag {
+		t.Fatalf("mount-only setup lost image: %s", got)
+	}
+	spec.filesystem = &filesystemAdmission{workloadImage: fixtureBuiltImage}
+	spec.Image = "checkout:changed"
+	if got := spec.helperImage(""); got != fixtureBuiltImage {
+		t.Fatalf("helper switched to %s", got)
+	}
+	if got := spec.helperImage(client); got != client {
+		t.Fatalf("filtered relay switched to %s", got)
+	}
+}

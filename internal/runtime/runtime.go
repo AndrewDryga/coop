@@ -38,7 +38,7 @@ type Runtime struct {
 	composeEndpoint, composeDaemon string  // frozen local Docker target for one service operation
 	composeVersion                 string  // that daemon's engine version, as it reported it
 	approvedBuild                  bool    // ForApprovedBuild: a project build no person started
-	helperDocker                   *Docker // only for a filtered helper and its private volume
+	helperDocker                   *Docker // a helper and its volume on the admitted daemon
 }
 
 type runtimeKind int
@@ -640,7 +640,7 @@ func (r Runtime) SilentContext(ctx context.Context, args ...string) bool {
 	if d := r.helperDocker; d != nil {
 		// The channel's private volume outlives the filtered workload binding.
 		// Only its removal is allowed after teardown.
-		if len(args) < 3 || args[0] != "volume" || !(args[1] == "rm" || args[1] == "create" && !d.closed.Load()) {
+		if len(args) < 3 || args[0] != "volume" || !(args[1] == "rm" || (args[1] == "create" || args[1] == "inspect") && !d.closed.Load() && d.launchAllowed) {
 			return false
 		}
 		ctx, cancel := context.WithTimeout(ctx, dockerControlTimeout)

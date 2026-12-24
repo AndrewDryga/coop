@@ -3,7 +3,7 @@ name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
 sources: [internal/box/private_folders.go, internal/box/private_folder_review.go, internal/cli/private_folders_approve.go, internal/box/fork_approvals.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 `box.private` (normalized by `NormalizePrivate` in project.go) names checkout folders that each box
@@ -36,7 +36,9 @@ Traps behind the shape:
   would leave a volume behind. `COOP_CACHE=0` therefore also turns private folders off.
 - **Ownership.** A fresh volume mounted at a path the image lacks is root 0755. `ensurePrivateVolumes`
   creates missing volumes, then runs one `--user root --cap-add CHOWN --network none` helper from
-  the box image to chown them to the box user; a failed chown removes what it created. A coop killed
+  the box image to chown them to the box user. Serialize setup by checkout through chown.
+  Use the bound engine and admitted image ID when available. A failed setup can only remove
+  volumes carrying that attempt's random `coop.private.setup` label. A coop killed
   between the two leaves a root-owned volume: removing it is the fix the docs give.
 - **Mount order.** Docker sorts mounts by target depth, so the volume lands over the repo bind. Any
   co:op mount at or under a private target (decoys, hidden-file covers, policy files, read-only task
@@ -65,6 +67,8 @@ when the policy directory differs. A checked candidate keeps its explicit tree s
 Cleanup by checkout label still finds prior generations after an interrupted removal.
 
 ## Changelog
+- 2026-12-24 — Pin helper setup to the admitted Docker engine and image. Fence first use
+  and rollback so a second launch cannot inherit an in-flight volume or remove a reused one.
 - 2026-12-23 — Bound private folders to the fork generation and aligned alias handling with provider history.
 - 2026-12-23 — keep previous covers until a person approves sharing them. Test removal,
   restart and re-adding a folder under both Docker backends.

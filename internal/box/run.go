@@ -1478,11 +1478,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		tmpFiles = append(tmpFiles, script)
 		owner := supervisorLabelValue(supervisorScope(spec), os.Getpid())
-		image := spec.Image
-		if filtered != nil && filtered.record.ClientImage != "" {
-			image = filtered.record.ClientImage
+		client := ""
+		if filtered != nil {
+			client = filtered.record.ClientImage
 		}
-		channel, err = startTaskChannel(ctx, runner, image, spec.taskVolume, spec.RunID, spec.activityID, owner, server, script, dockerGate)
+		channel, err = startTaskChannel(ctx, runner, spec.helperImage(client), spec.taskVolume, spec.RunID, spec.activityID, owner, server, script, dockerGate)
 		return err
 	}
 	var earlyTasks *preparingTasks
@@ -2608,21 +2608,34 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if stepCtx == nil {
 		stepCtx = context.Background()
 	}
+	// The filtered binding also covers a mount-only workload. Otherwise
+	// use the daemon that admitted the kernel-protected box.
+	helperDocker := filesystemBinding
+	if helperDocker == nil && admission != nil {
+		helperDocker = admission.docker
+	}
+	helperRT := rt
+	if helperDocker != nil && (spec.Cache || earlyTasks == nil && spec.TaskTools != nil) {
+		helperRT, err = helperDocker.HelperRuntime(stepCtx)
+		if err != nil {
+			return finish(-1, err)
+		}
+	}
 	if !rt.AppleReady() {
-		if err := ensurePrivateVolumes(stepCtx, rt, spec.Image, spec.Repo, workdir, privateMounts); err != nil {
+		if err := ensurePrivateVolumes(stepCtx, rt, helperDocker, spec.helperImage(""), spec.Repo, workdir, privateMounts); err != nil {
 			return finish(-1, err)
 		}
 	}
 	prepareCache := func() error {
 		if spec.Cache && !rt.IsApple() {
-			ensureCacheVolume(stepCtx, rt, spec.cacheVolume, spec.cacheOwner, spec.isolatedPool != "")
+			ensureCacheVolume(stepCtx, helperRT, spec.cacheVolume, spec.cacheOwner, spec.isolatedPool != "")
 		}
 		return nil
 	}
 	if dockerGate != nil && spec.TaskTools == nil {
 		// Overlap the relay with cache setup. A raw shell should still be
 		// usable if the optional relay is unavailable. Explicit checks require it.
-		if relayErr := together(stepCtx, prepareCache, func() error { return startTasks(stepCtx, rt, nil) }); relayErr != nil {
+		if relayErr := together(stepCtx, prepareCache, func() error { return startTasks(stepCtx, helperRT, nil) }); relayErr != nil {
 			if stepCtx.Err() != nil || requiresGateRelay(spec) {
 				return finish(-1, relayErr)
 			}
@@ -2645,7 +2658,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			return finish(-1, err)
 		}
 	} else if spec.TaskTools != nil && !rt.IsApple() {
-		if err := startTasks(stepCtx, rt, spec.TaskTools); err != nil {
+		if err := startTasks(stepCtx, helperRT, spec.TaskTools); err != nil {
 			return finish(-1, err)
 		}
 	}

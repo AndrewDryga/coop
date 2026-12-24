@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,7 +36,7 @@ const (
 // exist yet. Docker makes a volume a box mounts with no labels at all, and nothing could ever tell
 // whose it was. Best effort: a volume it could not make is made by the box's mount, as before.
 func ensureCacheVolume(ctx context.Context, rt runtime.Runtime, name, checkout string, isolated bool) {
-	if name == "" || checkout == "" || rt.Silent("volume", "inspect", name) {
+	if name == "" || checkout == "" || rt.SilentContext(ctx, "volume", "inspect", name) {
 		return
 	}
 	args := []string{"volume", "create", "--label", LabelKey + "=" + LabelCache, "--label", LabelCacheCheckout + "=" + canonicalWorkspace(checkout)}
@@ -46,7 +45,7 @@ func ensureCacheVolume(ctx context.Context, rt runtime.Runtime, name, checkout s
 		// user removes the fork, after checking that no container uses them.
 		args = append(args, "--label", LabelPrivateCheckout+"="+canonicalWorkspace(checkout))
 	}
-	_, _ = rt.RunContext(ctx, nil, io.Discard, io.Discard, append(args, name)...)
+	_ = rt.SilentContext(ctx, append(args, name)...)
 }
 
 // goneCheckout is the daily pass's record of when it first saw a checkout missing.

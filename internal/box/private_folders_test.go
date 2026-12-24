@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,13 +157,20 @@ const privateRuntimeScript = `#!/bin/sh
 echo "$*" >> "$COOP_TEST_EVENTS"
 case "$1 $2" in
 "volume inspect")
+	[ -n "$COOP_TEST_INSPECT_FAIL" ] && exit 1
 	shift 2
 	for name in "$@"; do [ -e "$COOP_TEST_VOLUMES/$name" ] || exit 1; done
 	;;
 "volume create")
 	for last in "$@"; do :; done
 	[ "$last" = "${COOP_TEST_CREATE_FAIL:-}" ] && exit 1
-	touch "$COOP_TEST_VOLUMES/$last"
+	[ -e "$COOP_TEST_VOLUMES/$last" ] || echo "${10}" > "$COOP_TEST_VOLUMES/$last"
+	;;
+"volume ls")
+	for f in "$COOP_TEST_VOLUMES"/*; do
+		[ -f "$f" ] && [ "label=$(cat "$f")" = "$4" ] && printf '["%s"]\n' "$(basename "$f")"
+	done
+	exit 0
 	;;
 "volume rm")
 	rm -f "$COOP_TEST_VOLUMES/$3"
@@ -175,6 +183,7 @@ esac
 
 func privateRuntime(t *testing.T) (runtime.Runtime, string, string) {
 	t.Helper()
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
 	dir := t.TempDir()
 	volumes := filepath.Join(dir, "volumes")
 	if err := os.MkdirAll(volumes, 0o755); err != nil {
@@ -201,16 +210,22 @@ func TestEnsurePrivateVolumesMakesMissingOnesTheBoxUsersOwn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(volumes, "vol-nm"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ensurePrivateVolumes(context.Background(), rt, "coop-box:test", repo, "/work", mounts); err != nil {
+	if err := ensurePrivateVolumes(context.Background(), rt, nil, "coop-box:test", repo, "/work", mounts); err != nil {
 		t.Fatal(err)
 	}
 	log, _ := os.ReadFile(events)
 	calls := strings.Split(strings.TrimSpace(string(log)), "\n")
+	label, err := os.ReadFile(filepath.Join(volumes, "vol-next"))
+	if err != nil || !strings.HasPrefix(string(label), privateSetupLabel+"=") {
+		t.Fatalf("setup label = %q: %v", label, err)
+	}
+	setup := strings.TrimSpace(string(label))
 	want := []string{
 		"volume inspect vol-nm vol-next",
 		"volume inspect vol-nm",
 		"volume inspect vol-next",
-		"volume create --label coop=private-folder --label coop.private.checkout=" + repo + " --label coop.private.folder=apps/web/.next vol-next",
+		"volume create --label coop=private-folder --label coop.private.checkout=" + repo + " --label coop.private.folder=apps/web/.next --label " + setup + " vol-next",
+		`volume ls --filter label=` + setup + ` --format [{{json .Name}}]`,
 		"run --rm --network none --user root --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges -v vol-next:/coop-private/0 --entrypoint chown coop-box:test " + boxAgentIdentity().user() + " /coop-private/0",
 	}
 	if !slices.Equal(calls, want) {
@@ -219,11 +234,39 @@ func TestEnsurePrivateVolumesMakesMissingOnesTheBoxUsersOwn(t *testing.T) {
 
 	// Once every volume exists, a launch asks one question and makes nothing.
 	_ = os.Remove(events)
-	if err := ensurePrivateVolumes(context.Background(), rt, "coop-box:test", repo, "/work", mounts); err != nil {
+	if err := ensurePrivateVolumes(context.Background(), rt, nil, "coop-box:test", repo, "/work", mounts); err != nil {
 		t.Fatal(err)
 	}
 	if log, _ := os.ReadFile(events); strings.TrimSpace(string(log)) != "volume inspect vol-nm vol-next" {
 		t.Fatalf("a launch with every volume in place ran:\n%s", log)
+	}
+}
+
+func TestEnsurePrivateVolumesPreservesExistingDataOnUncertainInspection(t *testing.T) {
+	rt, volumes, events := privateRuntime(t)
+	repo := realTempDir(t)
+	mounts := []Mount{{Kind: Private, Source: "vol-nm", Target: "/work/node_modules"}}
+	original := filepath.Join(volumes, "vol-nm")
+	if err := os.WriteFile(original, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ensurePrivateVolumes(ctx, rt, nil, "coop-box:test", repo, "/work", mounts); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel: %v", err)
+	}
+	if log, _ := os.ReadFile(events); len(log) != 0 {
+		t.Fatalf("canceled setup ran: %s", log)
+	}
+	t.Setenv("COOP_TEST_INSPECT_FAIL", "1")
+	if err := ensurePrivateVolumes(t.Context(), rt, nil, "coop-box:test", repo, "/work", mounts); err == nil || !strings.Contains(err.Error(), "fresh volume") {
+		t.Fatalf("ambiguous create: %v", err)
+	}
+	if log, _ := os.ReadFile(events); strings.Contains(string(log), "volume rm") || strings.Contains(string(log), "run --rm") {
+		t.Fatalf("changed an existing volume: %s", log)
+	}
+	if data, err := os.ReadFile(original); err != nil || string(data) != "existing" {
+		t.Fatalf("existing volume: %q, %v", data, err)
 	}
 }
 
@@ -232,7 +275,7 @@ func TestEnsurePrivateVolumesRemovesWhatItMadeWhenTheOwnerCannotBeSet(t *testing
 	t.Setenv("COOP_TEST_RUN_EXIT", "1")
 	repo := realTempDir(t)
 	mounts := []Mount{{Kind: Private, Source: "vol-nm", Target: "/work/node_modules"}}
-	err := ensurePrivateVolumes(context.Background(), rt, "coop-box:test", repo, "/work", mounts)
+	err := ensurePrivateVolumes(context.Background(), rt, nil, "coop-box:test", repo, "/work", mounts)
 	if err == nil || !strings.Contains(err.Error(), "give the box.private volumes to the box's user") {
 		t.Fatalf("err = %v", err)
 	}
@@ -250,7 +293,7 @@ func TestEnsurePrivateVolumesRemovesWhatItMadeWhenALaterOneCannotBeMade(t *testi
 		{Kind: Private, Source: "vol-nm", Target: "/work/node_modules"},
 		{Kind: Private, Source: "vol-next", Target: "/work/.next"},
 	}
-	err := ensurePrivateVolumes(context.Background(), rt, "coop-box:test", repo, "/work", mounts)
+	err := ensurePrivateVolumes(context.Background(), rt, nil, "coop-box:test", repo, "/work", mounts)
 	if err == nil || !strings.Contains(err.Error(), "create the box.private volume vol-next") {
 		t.Fatalf("err = %v", err)
 	}

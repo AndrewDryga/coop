@@ -3,6 +3,7 @@ package box
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,6 +26,7 @@ const (
 	LabelPrivateFolder   = "private-folder" // the LabelKey value of a box.private volume
 	LabelPrivateCheckout = "coop.private.checkout"
 	LabelPrivateFolderOf = "coop.private.folder"
+	privateSetupLabel    = "coop.private.setup"
 )
 
 // privateFolderMounts is box.private for spec's box: a volume of the checkout's own over each listed
@@ -185,7 +187,7 @@ func underPrivateFolder(target string, private []Mount) bool {
 // owned by root when the image lacks the folder, as it always lacks a checkout's, and the box's
 // user could not write in it. A coop stopped between the two steps leaves a volume only root can
 // write: removing it lets the next box make it again.
-func ensurePrivateVolumes(ctx context.Context, rt runtime.Runtime, image, checkout, workdir string, mounts []Mount) error {
+func ensurePrivateVolumes(ctx context.Context, rt runtime.Runtime, docker *runtime.Docker, image, checkout, workdir string, mounts []Mount) error {
 	var names []string
 	folders := map[string]string{}
 	for _, m := range mounts {
@@ -194,42 +196,113 @@ func ensurePrivateVolumes(ctx context.Context, rt runtime.Runtime, image, checko
 			folders[m.Source] = strings.TrimPrefix(m.Target, workdir+"/")
 		}
 	}
-	if len(names) == 0 || rt.Silent(append([]string{"volume", "inspect"}, names...)...) {
-		return nil // every one exists: the usual launch
+	if len(names) == 0 {
+		return nil
+	}
+	// A volume exists before chown finishes. A concurrent first launch
+	// must wait until all of this checkout's volumes are ready.
+	canon := canonicalWorkspace(checkout)
+	record, err := privateFolderRecord(canon)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(record), 0700); err != nil {
+		return err
+	}
+	lock, err := lockHiddenFiles(ctx, canon, record+".setup.lock")
+	if err != nil {
+		return fmt.Errorf("prepare box.private volumes: %w", err)
+	}
+	defer lock.Close()
+	if docker == nil && rt.SilentContext(ctx, append([]string{"volume", "inspect"}, names...)...) {
+		return nil
 	}
 	var missing []string
 	for _, name := range names {
-		if !rt.Silent("volume", "inspect", name) {
-			missing = append(missing, name)
+		if docker != nil {
+			ref := runtime.DockerRef{Name: name, Labels: map[string]string{LabelKey: LabelPrivateFolder}}
+			volume, present, err := docker.InspectVolume(ctx, ref)
+			if err != nil {
+				return fmt.Errorf("inspect box.private volume %s: %w", name, err)
+			}
+			if present {
+				if volume.Labels[LabelPrivateCheckout] != canon || volume.Labels[LabelPrivateFolderOf] != folders[name] {
+					return fmt.Errorf("box.private volume %s belongs to a different checkout or folder", name)
+				}
+				continue
+			}
+		} else if rt.SilentContext(ctx, "volume", "inspect", name) {
+			continue
 		}
+		missing = append(missing, name)
+	}
+	if len(missing) == 0 {
+		return nil
 	}
 	run := func(args ...string) error {
 		var stderr bytes.Buffer
-		code, err := rt.RunContext(ctx, nil, io.Discard, &stderr, args...)
+		start := rt.RunContext
+		if docker != nil {
+			start = docker.RunWorkloadInterruptible
+		}
+		code, err := start(ctx, nil, io.Discard, &stderr, args...)
 		if err == nil && code != 0 {
 			err = fmt.Errorf("%s exited with status %d: %s", args[0], code, strings.TrimSpace(stderr.String()))
 		}
 		return err
 	}
-	canon := canonicalWorkspace(checkout)
 	chown := []string{"run", "--rm", "--network", "none", "--user", "root"}
+	if docker != nil {
+		chown = append(chown, "--pull=never", "--no-healthcheck")
+	}
 	if rt.SupportsRunLimits() {
 		chown = append(chown, "--cap-drop", "ALL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges")
 	}
-	var created, targets []string
+	// Docker may return an existing volume from create. An uncertain
+	// inspection must never turn into a chown or removal by name alone.
+	owns := func(ctx context.Context, ref runtime.DockerRef) bool {
+		rows, err := rt.VolumeLabels(ctx, privateSetupLabel, ref.Labels[privateSetupLabel])
+		return err == nil && len(rows) == 1 && rows[0].Name == ref.Name
+	}
+	var created []runtime.DockerRef
+	var targets []string
 	// Fresh, empty volumes the box's user could not write in: the next launch makes them again.
 	removeCreated := func() {
-		for _, name := range created {
-			_ = rt.RemoveVolume(context.Background(), name)
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for _, ref := range created {
+			if docker != nil {
+				_ = docker.RemoveVolume(cleanup, ref)
+			} else if owns(cleanup, ref) {
+				_ = rt.RemoveVolume(cleanup, ref.Name)
+			}
 		}
 	}
 	for i, name := range missing {
-		if err := run("volume", "create", "--label", LabelKey+"="+LabelPrivateFolder,
-			"--label", LabelPrivateCheckout+"="+canon, "--label", LabelPrivateFolderOf+"="+folders[name], name); err != nil {
+		if err := ctx.Err(); err != nil {
+			removeCreated()
+			return err
+		}
+		ref := runtime.DockerRef{Name: name, Labels: map[string]string{LabelKey: LabelPrivateFolder, privateSetupLabel: rand.Text()}}
+		if docker != nil {
+			_, err = docker.CreateVolumeWithLabels(ctx, ref, map[string]string{
+				LabelPrivateCheckout: canon, LabelPrivateFolderOf: folders[name],
+			})
+		} else {
+			err = run("volume", "create", "--label", LabelKey+"="+LabelPrivateFolder,
+				"--label", LabelPrivateCheckout+"="+canon, "--label", LabelPrivateFolderOf+"="+folders[name],
+				"--label", privateSetupLabel+"="+ref.Labels[privateSetupLabel], name)
+			if err == nil && !owns(ctx, ref) {
+				err = errors.New("could not verify a fresh volume")
+			}
+		}
+		if !errors.Is(err, runtime.ErrDockerCreateNotAttempted) {
+			created = append(created, ref)
+		}
+		if err != nil {
 			removeCreated()
 			return fmt.Errorf("create the box.private volume %s: %w", name, err)
 		}
-		created = append(created, name)
 		target := fmt.Sprintf("/coop-private/%d", i)
 		chown, targets = append(chown, "-v", name+":"+target), append(targets, target)
 	}

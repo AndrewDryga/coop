@@ -4,7 +4,9 @@ package box
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,12 +110,41 @@ review:
 		}
 	})
 
+	// Only the test owns this tag. Remove it after image admission on
+	// the first run, before private volumes have been initialized.
+	firstRun := true
 	run := func(s RunSpec, script string) string {
 		t.Helper()
 		var out, errOut strings.Builder
 		s.Cmd, s.Stdout, s.Stderr = []string{"sh", "-c", script}, &out, &errOut
 		backend := ""
-		s.OnFilesystemReport = func(r FilesystemReport) { backend = r.Backend }
+		var alias string
+		if firstRun && rt.IsDocker() && kernel {
+			alias = "coop-private-test:" + rand.Text()
+			if out, err := exec.CommandContext(t.Context(), rt.Name, "image", "tag", s.Image, alias).CombinedOutput(); err != nil {
+				t.Fatalf("tag fixture: %v: %s", err, out)
+			}
+			s.Image = alias
+			defer func() {
+				if alias != "" {
+					if err := rt.RemoveImage(t.Context(), alias); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+		}
+		firstRun = false
+		s.OnFilesystemReport = func(r FilesystemReport) {
+			backend = r.Backend
+			if backend == "bpf" && alias != "" {
+				if err := rt.RemoveImage(t.Context(), alias); err != nil {
+					t.Error(err)
+					return
+				}
+				alias = ""
+				t.Log("removed the temporary workload tag before volume setup")
+			}
+		}
 		code, err := Run(cfg, rt, s)
 		t.Logf("%s protection; exit=%d err=%v\nstdout:\n%s\nstderr:\n%s", backend, code, err, out.String(), errOut.String())
 		if code != 0 || err != nil {

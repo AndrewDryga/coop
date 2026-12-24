@@ -158,7 +158,7 @@ func (d *Docker) Endpoint() string { return d.endpoint }
 func (d *Docker) Binary() string   { return d.binary }
 
 // HelperRuntime pins a channel helper and its volume to the same Docker endpoint
-// and private CLI configuration as the filtered box.
+// and private CLI configuration as the admitted box.
 func (d *Docker) HelperRuntime(ctx context.Context) (Runtime, error) {
 	if err := d.VerifyLaunch(ctx); err != nil {
 		return Runtime{}, err
