@@ -579,10 +579,15 @@ it:
 The other files of the review are still applied. A refused or conflicting change is shown once, with
 the folder that holds the proposal. Files in the folder that are not protected are ignored.
 
-A yes applies all of its files or none. co:op first saves the current version of each file in its
-own state. When a write fails part-way, it puts back each file it had written and prints the state
-of every path: `restored` for a file put back and `unchanged` for one it had not written. If putting
-a file back fails too, the `not restored` row names the file and the saved previous version.
+Before applying a group of files, co:op saves their current versions. It checks the whole group
+again before reporting success. If a write or check fails, it tries to put back the files it
+changed. A later edit or deletion stays in place. The result lists each file as `restored`,
+`unchanged` or `not restored` and gives the path to any previous version it had to keep.
+
+If co:op quits partway through, some files may already be in place. Open the review again
+in the app or run `coop approve`. Approving again skips files that already match. The
+interrupted review keeps its copies under `~/.local/state/coop/host-files/` in a
+`review-*` folder. Its `manifest.json` lists the project paths and their saved copies.
 
 A copy the box has not changed follows the file in the checkout: when you edit
 `.claude/settings.json` on the host while a box runs, the box's copy is replaced the next time

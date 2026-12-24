@@ -42,6 +42,7 @@ import (
 //	boxes/<id>/files/       the folder mounted in the box
 //	boxes/<id>/manifest.json  the version of each file the box started from; no box reaches it
 //	boxes/<id>/live         locked while the box runs
+//	review-*/manifest.json  host-only map of saved files for interrupted publications
 //	kept/<id>-<time>/       a box that ended with a proposal nobody applied; removed after 30 days
 
 // HostFilesPath is where a box finds its proposal folder.
@@ -1428,6 +1429,9 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				}
 			}
 		}
+		if err := current.saveBackups(stage, changes, done); err != nil {
+			return err
+		}
 		if err := publishStep("prepared", nil, ""); err != nil {
 			return err
 		}
@@ -1463,6 +1467,40 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 		// All of the files or none: a file that fails to go in as reviewed takes the ones written
 		// before it back to the version they had.
 		var written []int
+		abort := func(i int, err error) error {
+			for k, other := range changes {
+				touched := slices.ContainsFunc(written, func(w int) bool { return sameHostFile(changes[w].Path, other.Path) })
+				if !done[k] && !touched && !slices.Contains(result.Unchanged, other.Path) {
+					result.Unchanged = append(result.Unchanged, other.Path)
+				}
+			}
+			for _, k := range slices.Backward(written) {
+				rel := changes[k].Path
+				restore := publishStep("restoring", nil, rel)
+				if restore == nil {
+					restore = current.parents.visit(root, HostFileChange{Path: rel}, checkParent)
+				}
+				if restore == nil {
+					now := readHostFile(root, rel)
+					if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && errors.Is(err, errHostFileRemoved) && !now.exists {
+						restore = restoreHostFile(root, staging, rel, previous[k])
+					} else {
+						restore = ErrHostFilesChanged
+					}
+				}
+				if restore != nil {
+					left := HostFileNotRestored{Path: rel, Reason: restore.Error()}
+					if previous[k].exists {
+						left.Previous = previousHostFile(stage, k)
+					}
+					result.NotRestored = append(result.NotRestored, left)
+					continue
+				}
+				result.Restored = append(result.Restored, rel)
+			}
+			slices.Sort(result.Restored)
+			return fmt.Errorf("%w: %s: %w", ErrHostFilesConflict, changes[i].Path, err)
+		}
 		for _, i := range orderHostHelpers(changes) {
 			change := changes[i]
 			// Two boxes that proposed the same version of a file are one write.
@@ -1474,40 +1512,37 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				if renamed {
 					written = append(written, i)
 				}
-				for k, other := range changes {
-					touched := slices.ContainsFunc(written, func(w int) bool { return sameHostFile(changes[w].Path, other.Path) })
-					if !done[k] && !touched && !slices.Contains(result.Unchanged, other.Path) {
-						result.Unchanged = append(result.Unchanged, other.Path)
-					}
-				}
-				for _, k := range slices.Backward(written) {
-					rel := changes[k].Path
-					restore := publishStep("restoring", nil, rel)
-					if restore == nil {
-						restore = current.parents.visit(root, HostFileChange{Path: rel}, checkParent)
-					}
-					if restore == nil {
-						now := readHostFile(root, rel)
-						if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && renamed && !now.exists {
-							restore = restoreHostFile(root, staging, rel, previous[k])
-						} else {
-							restore = ErrHostFilesChanged
-						}
-					}
-					if restore != nil {
-						left := HostFileNotRestored{Path: rel, Reason: restore.Error()}
-						if previous[k].exists {
-							left.Previous = previousHostFile(stage, k)
-						}
-						result.NotRestored = append(result.NotRestored, left)
-						continue
-					}
-					result.Restored = append(result.Restored, rel)
-				}
-				slices.Sort(result.Restored)
-				return fmt.Errorf("%w: %s: %w", ErrHostFilesConflict, change.Path, err)
+				return abort(i, err)
 			}
 			written = append(written, i)
+		}
+		// A later write can race an outside save of an earlier member.
+		// Check the whole group, including deletions and completed retries,
+		// before recording even one file as the new baseline.
+		var uses []hostGitPath
+		if len(changes) > 0 {
+			uses = currentGitPaths(r.Repo)
+		}
+		for i, change := range changes {
+			if !maps.Equal(change.gitUses, gitUses(uses, change.gitProfile, change.Path)) {
+				return abort(i, ErrHostFilesChanged)
+			}
+			if err := verify(change, false); err != nil {
+				return abort(i, err)
+			}
+			now := readHostFile(root, change.Path)
+			if now.matches(change.CandidateSHA256, change.Mode) {
+				continue
+			}
+			// Equal proposals under two spellings result in one write. On
+			// case-sensitive disks the other name must still be unchanged.
+			if !done[i] && !slices.Contains(written, i) && now.matches(change.BaseSHA256, change.BaseMode) {
+				continue
+			}
+			return abort(i, ErrHostFilesChanged)
+		}
+		if base, err := current.checkoutBase(); len(changes) > 0 && (err != nil || base != current.checkout) {
+			return abort(0, ErrHostFilesChanged)
 		}
 		for _, k := range written {
 			result.Published = append(result.Published, changes[k].Path)
@@ -1637,6 +1672,9 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
 			return false, err
 		}
+		if err := publishStep("deleted", dir, name); err != nil {
+			return true, err
+		}
 		return true, staging.verify(dir, change.Path)
 	}
 	// Replace mode-only edits too. Chmod would also change any other
@@ -1655,6 +1693,10 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 	})
 	return renamed, err
 }
+
+// Only a successful unlink of our own staged write permits restoring into
+// an empty slot. A deletion by an editor must survive a failed publication.
+var errHostFileRemoved = errors.New("removed the failed write")
 
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
@@ -1741,7 +1783,9 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 	}
 	if err != nil {
 		// Remove only the file we wrote. Another editor may already have replaced it.
-		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
+		if unlinkErr := unix.Unlinkat(int(dir.Fd()), name, 0); unlinkErr == nil {
+			return errors.Join(err, errHostFileRemoved)
+		}
 	}
 	return err
 }
