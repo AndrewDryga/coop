@@ -5932,6 +5932,17 @@ fn box_offer_matches(scope: Option<&str>, prefix: &str, project: &str, id: &str)
 }
 
 impl OfferLook {
+    // Use the same host selection as the second press. Two boxes can have
+    // identical agent labels, and a short id in the reply can be ambiguous.
+    fn stop_tip(&self, kind: &str) -> String {
+        let text = match (kind, &self.stop_box) {
+            ("stop-box", Some((project, id))) => format!("Press again to stop {} in {project} (box {id}).", self.shown),
+            ("stop-queue", _) => format!("Press again to stop {}’s loop after the current task.", self.shown),
+            _ => format!("Press again to stop the fork {}. Its work is kept.", self.shown),
+        };
+        crate::model::marked_line(&text).map_or(text, |(marked, _)| marked)
+    }
+
     fn stop_key(&self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str) -> String {
         format!("offer:{key:?}:{kind}:{dir:?}:{about:?}:{:?}:{:?}:{:?}", self.other, self.shown, self.stop_box)
     }
@@ -6508,7 +6519,7 @@ fn rich_view(
                                     .bg(alpha(theme::danger(), 0.10))
                                     .text_color(theme::text())
                                     .child(icon(glyph, theme::ICON_SM, theme::danger()))
-                                    .tipped("Press again to stop it")
+                                    .tipped(look.stop_tip(&kind))
                             })
                             .when(!armed && opens, |d| {
                                 d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
@@ -10808,10 +10819,14 @@ mod offer_guard_tests {
             question: None,
         };
         let stop = |o: &OfferLook| o.stop_key((9, 1, 0), "dir", "stop-box", "1234");
+        assert_eq!(offer.stop_tip("stop-box"), "Press again to stop the agent in alpha (box 1234aa).");
+        assert!(offer.stop_tip("stop-queue").contains("after the current task"));
+        assert!(offer.stop_tip("stop").contains("Its work is kept"));
         let armed = stop(&offer);
         assert_eq!(armed, stop(&offer));
         assert_ne!(armed, offer.stop_key((9, 1, 0), "dir", "stop", "1234"));
-        offer.stop_box = Some(("beta".into(), "1234aa".into()));
+        offer.stop_box = Some(("be\nta".into(), "1234aa".into()));
+        assert!(!offer.stop_tip("stop-box").contains('\n'));
         assert_ne!(armed, stop(&offer));
         offer.stop_box = Some(("alpha".into(), "1234bb".into()));
         assert_ne!(armed, stop(&offer));

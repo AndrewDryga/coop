@@ -52,9 +52,13 @@ A page link or a button that opens a separate confirmation keeps ordinary keyboa
 `OfferLook::stop_key` binds a confirmation to the same offer, wording and destination.
 A box label keeps its resolved project and run ID separately from the displayed text. The
 second press checks the current runs before sending the resolved ID. A project-qualified
-name can only match a run of that project.
+name can only match a run of that project. The focused confirmation names
+the resolved project and box, or states when the loop will stop. Escape clears
+the pending press and restarts the keyboard guard on the focused button.
+A Return or Space just after Escape cannot arm it again.
 
 ## Changelog
+- 2026-12-23 — Reproduced immediate rearming after Escape. Covered reverse focus, Space, Return, cancellation and the exact simulated Stop destination.
 - 2026-12-23 — Checked chat starts, stops, navigation, changed targets and long conversations
   against the common keyboard guard and the project and run selection in the task view.
 - 2026-12-22: created with the key table, the keys line and the traps met while building tasks 1 to 12.

@@ -328,7 +328,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     .update(cx, |s, _, _| (s.delete_armed.is_some(), s.offers_taken.iter().filter(|k| k.0 == thread.key()).count()))
                     .unwrap_or((true, usize::MAX))
             };
-            let reached = stop.is_some_and(|stop| {
+            let reached = stop.as_ref().is_some_and(|stop| {
                 (0..32).any(|_| {
                     let _ = window.update(cx, |s, _, _| s.rest());
                     key(cx, "tab");
@@ -337,32 +337,65 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             });
             check("Tab reaches Stop in an agent reply", reached);
             if reached {
-                key(cx, "enter");
-                let immediate = state(cx);
-                let _ = window.update(cx, |s, _, _| s.rest());
-                if let Ok(enter) = Keystroke::parse("enter") {
+                let repeat = |cx: &mut gpui::AsyncApp, stroke: &'static str| {
+                    let _ = window.update(cx, |s, _, _| s.rest());
+                    let key = Keystroke::parse(stroke).unwrap();
                     send(
                         cx,
                         vec![
-                            PlatformInput::KeyDown(KeyDownEvent {
-                                keystroke: enter.clone(),
-                                is_held: false,
-                                prefer_character_input: false,
-                            }),
-                            PlatformInput::KeyDown(KeyDownEvent { keystroke: enter.clone(), is_held: true, prefer_character_input: false }),
-                            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+                            PlatformInput::KeyDown(KeyDownEvent { keystroke: key.clone(), is_held: false, prefer_character_input: false }),
+                            PlatformInput::KeyDown(KeyDownEvent { keystroke: key.clone(), is_held: true, prefer_character_input: false }),
+                            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }),
                         ],
                     );
-                }
+                };
+                key(cx, "enter");
+                let immediate = state(cx);
+                repeat(cx, "enter");
                 check("immediate and held Return leave the chat Stop button unarmed", immediate == (false, 0) && state(cx) == (false, 0));
+                key(cx, "tab");
+                key(cx, "shift-tab");
+                check(
+                    "Shift-Tab returns to the same Stop button",
+                    window.update(cx, |_, window, _| stop.as_ref().is_some_and(|h| h.is_focused(window))).unwrap_or(false),
+                );
+                key(cx, "space");
+                let immediate = state(cx);
+                repeat(cx, "space");
+                check("immediate and held Space leave the chat Stop button unarmed", immediate == (false, 0) && state(cx) == (false, 0));
+                let _ = window.update(cx, |s, _, _| s.rest());
+                key(cx, "space");
+                let armed = state(cx);
+                let _ = window.update(cx, |s, _, cx| {
+                    s.rest();
+                    cx.notify();
+                });
+                send(cx, vec![]);
+                let tip = window.update(cx, |s, window, _| s.focus_tip(window).map(|(text, _)| text.to_string())).ok().flatten();
+                check(
+                    "the focused Stop confirmation names the selected project and box",
+                    tip.is_some_and(|text| text.ends_with(&format!("in {project} (box {id})."))),
+                );
+                snap(cx, "chat-stop");
+                key(cx, "escape");
+                let cancelled = state(cx);
+                key(cx, "enter");
+                check(
+                    "Escape cancels chat Stop even when Return follows",
+                    armed == (true, 0) && cancelled == (false, 0) && state(cx) == (false, 0),
+                );
                 let _ = window.update(cx, |s, _, _| s.rest());
                 key(cx, "enter");
                 let armed = state(cx);
                 let _ = window.update(cx, |s, _, _| s.rest());
-                key(cx, "enter");
+                key(cx, "space");
                 check(
                     "two deliberate presses of chat Stop arm and then stop the named box once",
-                    armed == (true, 0) && state(cx) == (false, 1),
+                    armed == (true, 0)
+                        && state(cx) == (false, 1)
+                        && window
+                            .update(cx, |s, _, _| s.toast.as_ref().is_some_and(|t| t.text == format!("Simulated: stopped box {id}")))
+                            .unwrap_or(false),
                 );
             }
             let _ = window.update(cx, |s, window, cx| {

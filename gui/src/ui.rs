@@ -12185,6 +12185,11 @@ impl Shell {
             self.new_project_close(cx)
         } else if self.armed_action().is_some() {
             self.delete_armed = None;
+            // Keep focus, but a trailing Return or Space must not immediately
+            // arm the action the person just cancelled.
+            if let Some(guard) = &mut self.guard {
+                guard.since = now();
+            }
             cx.notify();
         } else if !self.confirm_delete.is_empty() {
             self.confirm_delete.clear();
