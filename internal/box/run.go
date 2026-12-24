@@ -1443,6 +1443,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			pool = spec.isolatedPool
 		}
 		dockerGate = newProjectGate(filepath.Join(base, pool))
+		dockerGate.directGate = requiresGateRelay(spec)
 		if filesystemBinding != nil {
 			// The filtered helper may start alongside admission.
 			dockerGate.planScratch(nativeCtx, cfg.Memory, filesystemBinding.Capacity)

@@ -925,7 +925,8 @@ and sync small files. A gate keeps any `TMPDIR` and `GOTMPDIR` you set.
 - Managed gates on the same Docker daemon share a memory allowance across projects.
   co:op counts each gate's maximum temporary storage against three quarters of the
   daemon's memory. If the allowance is busy or unknown, the gate can start on disk
-  as soon as it gets its normal project slot.
+  as soon as it gets its normal project slot. A direct fork check with less than
+  4 GiB of temporary memory uses disk and leaves the allowance for other boxes.
 - Without a `TMPDIR`, the helper creates a private folder in `/tmp/coop-gate` if at least
   4 GiB is free there. It checks available memory in the Linux VM and the box
   (cgroup v1 or v2) when reported. If either has less than 4 GiB available,

@@ -27,6 +27,7 @@ import (
 type projectGate struct {
 	base, launch string
 	waiting      atomic.Bool
+	directGate   bool
 	scratchBytes int64
 	machine      func() runtime.Machine
 }
@@ -91,9 +92,10 @@ func (g *projectGate) grant(ctx context.Context, slot *gateTicket) byte {
 	if g.machine == nil {
 		return 'G' // Apple has no memory mount.
 	}
-	// Even the smaller local gate needs 2 GiB. Keep the project slot
-	// without charging other boxes for a mount the gate cannot use.
-	if g.scratchBytes < 2<<30 {
+	// A direct coop-gate-slot invocation chooses a folder before running
+	// the command. Only an interactive box can delegate that choice to
+	// the smaller local check. Both paths still keep the project slot.
+	if g.scratchBytes < 2<<30 || g.directGate && g.scratchBytes < 4<<30 {
 		return 'D'
 	}
 	m := g.machine()

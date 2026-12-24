@@ -119,9 +119,10 @@ func TestProjectGateScratchBudget(t *testing.T) {
 
 func TestProjectGateScratchBelowLocalMinimum(t *testing.T) {
 	root := t.TempDir()
-	grant := func(pool, memory string, want byte) {
+	grant := func(pool, memory string, direct bool, want byte) {
 		t.Helper()
 		g := newProjectGate(filepath.Join(root, pool))
+		g.directGate = direct
 		g.planScratch(t.Context(), memory, func(context.Context) coopruntime.Machine {
 			return coopruntime.Machine{ID: "one", Memory: 8 << 30}
 		})
@@ -129,9 +130,12 @@ func TestProjectGateScratchBelowLocalMinimum(t *testing.T) {
 	}
 	// The two usable mounts fit in the six GiB allowance together.
 	// A 1 GiB mount cannot hold even the smaller local check.
-	grant("local", "8g", 'G')
-	grant("small", "4g", 'D')
-	grant("full", "16g", 'G')
+	grant("local", "8g", false, 'G')
+	grant("small", "4g", false, 'D')
+	// A direct fork gate needs 4 GiB before it will use the mount.
+	// Reserving its 3 GiB here would displace the next full check.
+	grant("fork", "12g", true, 'D')
+	grant("full", "16g", true, 'G')
 }
 
 func TestProjectGateConcurrentScratch(t *testing.T) {
