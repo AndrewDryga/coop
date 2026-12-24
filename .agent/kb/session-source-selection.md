@@ -2,8 +2,8 @@
 name: session-source-selection
 description: controller jobs freeze exact source bindings; the worker verifies private staging and refreshes the default separately without changing the admitted checkout
 subsystem: sessions
-sources: [internal/workerproto/job.go, internal/box/image.go, internal/box/network_session.go, internal/workerconnector/job_sources.go, internal/forkspace/lfs.go, internal/forkctl/merge.go, internal/sessionsvc/job.go, internal/sessionsvc/job_resources.go, internal/sessionsvc/acp.go, internal/sessionsvc/job_tree.go, internal/sessionsvc/empty_source.go, internal/sessionsvc/source.go, internal/sessionsvc/service.go, internal/sessionsvc/review.go, internal/sessionsvc/workspace.go, internal/box/authority_mounts.go, internal/session/records.go]
-updated: 2026-12-18
+sources: [internal/workerproto/job.go, internal/box/image.go, internal/box/network_session.go, internal/workerconnector/job_sources.go, internal/forkspace/lfs.go, internal/forkctl/merge.go, internal/sessionsvc/job.go, internal/sessionsvc/job_resources.go, internal/sessionsvc/acp.go, internal/sessionsvc/job_tree.go, internal/sessionsvc/companion.go, internal/sessionsvc/empty_source.go, internal/sessionsvc/source.go, internal/sessionsvc/service.go, internal/sessionsvc/review.go, internal/sessionsvc/workspace.go, internal/box/authority_mounts.go, internal/session/records.go]
+updated: 2026-12-24
 ---
 
 A create carries one canonical controller job and its digest, not a local policy name or a
@@ -64,6 +64,12 @@ qualification rather than capturing fresh rules. Only the disposable checkout fo
 operation is mounted from private session state; the source mirror, other candidates, and parent
 state remain fenced. Ordinary local fork gates retain their separate project policy.
 
+At each review boundary, check the real index against the pinned commit, including staged
+submodule pointers. Compare tracked content with a fresh private index so local optimization
+flags cannot hide a change. Reject unfinished Git operations in the root and every module.
+Use the root's managed excludes for new files so the generation marker and ignored build
+output remain valid. A private index alone misses staged changes with restored content.
+
 Candidate preparation writes `refs/coop/session-parent` to the verified captured `intent.ParentHead`
 before checkout/rebase. The worker-owned gate reads that ref for `COOP_REVIEW_BASE`; the candidate's
 rebased HEAD is not its trusted base. Hand-built gate fixtures that set the ref cannot prove the
@@ -81,6 +87,7 @@ fetch the selected commit. Neither a branch advance nor an idempotent create ret
 code. The API exposes source metadata through explicit DTO projection, never JobDocument.
 
 ## Changelog
+- 2026-12-24 — documented independent index and content checks during recursive review.
 - 2026-10-17 — bare mode is gone; a source:null job is always a normal empty-workspace session.
 - 2026-10-14 — background success skipped receipt collection through the existing-copy fast path.
   A real completed-download regression and a deterministic publication-window test cover the

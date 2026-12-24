@@ -168,9 +168,36 @@ func verifyPinnedSubmodule(ctx context.Context, repository, commit string) error
 	if err != nil || head != commit {
 		return errors.New("submodule HEAD no longer matches its pinned gitlink")
 	}
-	status, truncated, err := sessionPinnedStatusContext(ctx, session.CompanionRepository{Workspace: repository, BaseCommit: commit})
-	if err != nil || truncated || len(status) != 0 {
-		return errors.New("submodule contains uncommitted work")
+	if err := checkSessionReviewTree(ctx, repository, commit, true); err != nil {
+		return fmt.Errorf("submodule contains uncommitted work: %w", err)
 	}
 	return nil
+}
+
+// A clean working tree can still have staged changes. A clean index can
+// hide edits behind skip-worktree or assume-unchanged. Check both views
+// without changing the agent's index, including at each nested gitlink.
+func checkSessionReviewTree(ctx context.Context, repository, head string, nested bool) error {
+	if err := forkspace.CheckGitPublication(repository); err != nil {
+		return errors.Join(errSessionReviewSourceDirty, err)
+	}
+	// Status ignores submodules. Compare staged gitlinks even if the
+	// checked-out children still match the original commit.
+	if _, err := forkspace.ObserveGit(ctx, repository, "diff-index", "--cached", "--quiet",
+		"--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", head, "--"); err != nil {
+		return errors.Join(errSessionReviewSourceDirty, err)
+	}
+	// The session root already checked untracked files with its managed
+	// excludes, including the generation marker. Children have no such marker.
+	status, truncated, err := sessionPinnedStatus(ctx, session.CompanionRepository{Workspace: repository, BaseCommit: head}, nested)
+	switch {
+	case err != nil:
+		return err
+	case truncated:
+		return errSessionReviewSourceStatusLarge
+	case len(status) != 0:
+		return errSessionReviewSourceDirty
+	default:
+		return nil
+	}
 }

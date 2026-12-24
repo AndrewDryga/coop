@@ -517,6 +517,9 @@ func captureSessionReviewSource(workspace, branch string) (sessionReviewSourceId
 	if len(status) != 0 {
 		return sessionReviewSourceIdentity{}, errSessionReviewSourceDirty
 	}
+	if err := checkSessionReviewTree(context.Background(), workspace, head, false); err != nil {
+		return sessionReviewSourceIdentity{}, err
+	}
 	if branch != "" && gotBranch != branch {
 		return sessionReviewSourceIdentity{}, fmt.Errorf("%w: got %q, want %q", errSessionReviewSourceBranch, gotBranch, branch)
 	}

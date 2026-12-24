@@ -415,6 +415,36 @@ func TestSessionServiceRunReviewAllowsBuildOutputButRejectsSourceMutation(t *tes
 			wantPublish: true,
 		},
 		{
+			name: "tracked mutation hidden by index",
+			gateWrite: func(t *testing.T, candidate string) {
+				sessionWorkspaceGit(t, candidate, "update-index", "--assume-unchanged", "change.txt")
+				if err := os.WriteFile(filepath.Join(candidate, "change.txt"), []byte("not the reviewed file\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "unfinished operation with clean files",
+			gateWrite: func(t *testing.T, candidate string) {
+				if err := os.WriteFile(filepath.Join(candidate, ".git", "MERGE_HEAD"), []byte("pending\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "staged change with restored files",
+			gateWrite: func(t *testing.T, candidate string) {
+				file := filepath.Join(candidate, "change.txt")
+				if err := os.WriteFile(file, []byte("only in index\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				sessionWorkspaceGit(t, candidate, "add", "change.txt")
+				if err := os.WriteFile(file, []byte("reviewed\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name: "tracked source mutation",
 			gateWrite: func(t *testing.T, candidate string) {
 				t.Helper()

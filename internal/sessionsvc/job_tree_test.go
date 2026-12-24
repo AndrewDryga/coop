@@ -221,6 +221,7 @@ func TestSessionWorkspacesContainIndependentRecursiveSources(t *testing.T) {
 func TestReviewGateReceivesTheFullRecursiveTreeAndCannotSilentlyChangeIt(t *testing.T) {
 	repository := nestedSessionSource(t)
 	modifyChild := false
+	stageChild, stageLink := false, false
 	calls := 0
 	fixture := newReviewTestService(t, repository, 1<<20, ReviewGateFunc(func(_ context.Context, request ReviewGateRequest) (ReviewGateResult, error) {
 		calls++
@@ -228,9 +229,19 @@ func TestReviewGateReceivesTheFullRecursiveTreeAndCannotSilentlyChangeIt(t *test
 		if data, err := os.ReadFile(leaf); err != nil || string(data) != "complete nested code\n" {
 			t.Fatalf("review gate received incomplete nested source: %q, %v", data, err)
 		}
-		if modifyChild {
+		if stageLink {
+			parent := filepath.Join(request.Candidate, "vendor/child")
+			other := forkspace.GitOut(parent, "rev-parse", "HEAD")
+			sessionWorkspaceGit(t, parent, "update-index", "--cacheinfo", "160000,"+other+",nested space")
+		} else if modifyChild {
 			if err := os.WriteFile(leaf, []byte("gate changed child\n"), 0600); err != nil {
 				t.Fatal(err)
+			}
+			if stageChild {
+				sessionWorkspaceGit(t, filepath.Dir(leaf), "add", "code")
+				if err := os.WriteFile(leaf, []byte("complete nested code\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		return ReviewGateResult{Configured: true, Passed: true}, nil
@@ -251,6 +262,16 @@ func TestReviewGateReceivesTheFullRecursiveTreeAndCannotSilentlyChangeIt(t *test
 	dossier, err = fixture.RunReview(context.Background(), "nested-review-modified", request)
 	if err != nil || dossier.Publishable || !containsReviewReason(dossier.NotPublishableReasons, "gate_modified_candidate") {
 		t.Fatalf("gate's nested edits were omitted: %+v, %v", dossier, err)
+	}
+	stageChild = true
+	dossier, err = fixture.RunReview(context.Background(), "nested-review-staged", request)
+	if err != nil || dossier.Publishable || !containsReviewReason(dossier.NotPublishableReasons, "gate_modified_candidate") {
+		t.Fatalf("review missed staged child work after content restore: %v, %v", dossier.NotPublishableReasons, err)
+	}
+	stageLink = true
+	dossier, err = fixture.RunReview(context.Background(), "nested-review-link", request)
+	if err != nil || dossier.Publishable || !containsReviewReason(dossier.NotPublishableReasons, "gate_modified_candidate") {
+		t.Fatalf("review missed a staged gitlink with unchanged child: %v, %v", dossier.NotPublishableReasons, err)
 	}
 }
 

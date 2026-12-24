@@ -480,12 +480,20 @@ func sessionCompanionStatusContext(
 
 // Compare content with a fresh pinned index: an agent's assume-unchanged and
 // skip-worktree bits must not conceal valuable work from review or discard.
-func sessionPinnedStatusContext(
-	ctx context.Context, binding session.CompanionRepository,
+func sessionPinnedStatusContext(ctx context.Context, binding session.CompanionRepository) ([]byte, bool, error) {
+	return sessionPinnedStatus(ctx, binding, true)
+}
+
+func sessionPinnedStatus(
+	ctx context.Context, binding session.CompanionRepository, includeUntracked bool,
 ) (status []byte, truncated bool, returnErr error) {
+	untracked := "--untracked-files=all"
+	if !includeUntracked {
+		untracked = "--untracked-files=no"
+	}
 	returnErr = withSessionPrivateIndex(ctx, binding, func(env []string) error {
 		command := forkspace.TrustedGitCommand(ctx, binding.Workspace, env, []string{
-			"status", "--porcelain=v2", "--untracked-files=all", "--no-renames",
+			"status", "--porcelain=v2", untracked, "--no-renames",
 			"--ignore-submodules=all", "-z",
 		}...)
 		command.Env = env
