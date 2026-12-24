@@ -1624,6 +1624,29 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	tmpFiles = append(tmpFiles, policySnapshots...)
+	worker, err := prepareWorkerTaskFiles(spec, workdir, artifacts.parent, mounts, privateMounts)
+	if err != nil {
+		return -1, fmt.Errorf("prepare assigned task files: %w", err)
+	}
+	if worker != nil {
+		mounts = append(mounts, worker.mounts...)
+		tmpDirs = append(tmpDirs, worker.snapshots...)
+		tmpDirs = append(tmpDirs, worker.draft)
+		pendingPersonal[worker.draft] = true
+		for _, m := range worker.mounts {
+			if !m.RO {
+				tmpDirs = append(tmpDirs, m.Source)
+				pendingPersonal[m.Source] = true
+			}
+		}
+		personalSaves = append(personalSaves, func() error {
+			if err := worker.finish(); err != nil {
+				retainArtifacts = true
+				return fmt.Errorf("task outputs retained in %s: %w", worker.draft, err)
+			}
+			return os.RemoveAll(worker.draft)
+		})
+	}
 	if !spec.Login && !spec.RepoReadOnly && len(spec.RepoReadOnlyPaths) > 0 {
 		protected, snapshots, err := repoReadOnlyPathMounts(spec.Repo, workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
 		if err != nil {
@@ -3505,6 +3528,14 @@ func ValidCompanionName(name string) bool {
 // It also returns every directory it made, each snapshot's temporary parent and the tree inside it:
 // Run removes them afterwards and admits them as generated directories in a filtered launch.
 func repoReadOnlyPathMounts(repo, workdir string, paths []string, artifactParent string, subjectIDs []string) ([]Mount, []string, error) {
+	subjects := make(map[string]bool, len(subjectIDs))
+	for _, id := range subjectIDs {
+		subjects[id] = true
+	}
+	return snapshotRepositoryPaths(repo, workdir, paths, artifactParent, func(_, rel string) bool { return skipReviewTaskBulk(rel, subjects) })
+}
+
+func snapshotRepositoryPaths(repo, workdir string, paths []string, artifactParent string, skip func(string, string) bool) ([]Mount, []string, error) {
 	if artifactParent == "" {
 		return nil, nil, errors.New("read-only repository paths require a private artifact directory")
 	}
@@ -3521,10 +3552,6 @@ func repoReadOnlyPathMounts(repo, workdir string, paths []string, artifactParent
 		return nil, nil, fmt.Errorf("open repository for read-only paths: %w", err)
 	}
 	defer sources.Close()
-	subjects := make(map[string]bool, len(subjectIDs))
-	for _, id := range subjectIDs {
-		subjects[id] = true
-	}
 	seen := map[string]bool{}
 	var mounts []Mount
 	var snapshots []string
@@ -3586,7 +3613,7 @@ func repoReadOnlyPathMounts(repo, workdir string, paths []string, artifactParent
 		snapshots = append(snapshots, snapshotParent)
 		snapshot := filepath.Join(snapshotParent, "tree")
 		copyErr := copySourceTree(snapshot, source, policy, func(rel string) bool {
-			return skipReviewTaskBulk(rel, subjects)
+			return skip(path, rel)
 		})
 		copyErr = errors.Join(copyErr, source.Close())
 		if errors.Is(copyErr, errSourceCopyEntries) {

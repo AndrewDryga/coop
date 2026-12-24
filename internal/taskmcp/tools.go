@@ -991,7 +991,10 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 			return refusal(fmt.Sprintf("complete %s: %v; the task has not moved — repair the problem and retry tasks_complete in this turn", loc.item.ID, err))
 		}
 	}
-	// Binding validation may take time. Re-read the checklist immediately
+	if r := s.saveOutputs(true); r != nil {
+		return r
+	}
+	// Binding validation and output publication may take time. Re-read the checklist immediately
 	// before moving; the host finalizer checks it again after provider exit.
 	loc, r = s.locate(in.ID)
 	if r != nil {
@@ -1005,10 +1008,12 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 		if err := tasks.CompleteTaskWithClosure(loc.root, loc.item, tasks.TaskClosure(claim)); err != nil {
 			return refusal(fmt.Sprintf("complete %s: %v", loc.item.ID, err))
 		}
+		s.movedOutputs(tasks.StateDone)
 	} else {
 		if err := tasks.MoveTaskDir(loc.root, loc.item, tasks.StateDone); err != nil {
 			return refusal(fmt.Sprintf("complete %s: %v", loc.item.ID, err))
 		}
+		s.movedOutputs(tasks.StateDone)
 		if err := tasks.NormalizeTaskState(loc.item.ID, dir, "complete", "none", "—", "—"); err != nil {
 			return refusal(fmt.Sprintf("%s moved to %s/ but its state.md could not be normalized: %v", loc.item.ID, tasks.StateDone, err))
 		}
@@ -1082,9 +1087,13 @@ func (s *Server) block(_ context.Context, args json.RawMessage) *toolResult {
 				head = read
 			}
 		}
+		if r := s.saveOutputs(false); r != nil {
+			return r
+		}
 		if err := tasks.MoveTaskDir(loc.root, loc.item, tasks.StateBlocked); err != nil {
 			return refusal(fmt.Sprintf("block %s: %v", loc.item.ID, err))
 		}
+		s.movedOutputs(tasks.StateBlocked)
 		s.blockHead = head
 	}
 	dir := filepath.Join(loc.root, tasks.StateBlocked, loc.item.ID)
@@ -1177,9 +1186,13 @@ func (s *Server) wait(_ context.Context, args json.RawMessage) *toolResult {
 	} else if len(shas) > 0 {
 		return refusal(fmt.Sprintf("%s already has a commit with its Coop-Task trailer (%s), and a task completes with one commit, so it cannot wait now: finish it, or park it with tasks_block if it must not land yet", loc.item.ID, strings.Join(shas, ", ")))
 	}
+	if r := s.saveOutputs(false); r != nil {
+		return r
+	}
 	if err := tasks.WaitForTask(s.authority.QueueRoots, tasks.QueuedTask{Root: loc.root, Item: loc.item}, in.On, in.Reason); err != nil {
 		return refusal(fmt.Sprintf("wait %s: %v", loc.item.ID, err))
 	}
+	s.movedOutputs(tasks.StateTodo)
 	if s.waitBase == "" {
 		s.waitBase = base
 	}

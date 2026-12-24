@@ -2,7 +2,7 @@
 name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
-sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
+sources: [internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
 updated: 2026-12-23
 ---
 
@@ -10,14 +10,13 @@ A loop work box is told to change task state through the `coop-tasks` MCP server
 `tasks_list/get/update_state/append_log/set_subtasks/complete/block/wait/set_waits_on/propose` and
 `secrets_request`, which only notes for the person that the work needs a listed secret; see
 `project-secrets.md`), not by moving folders
-or writing outbox JSON — its prompt says so (internal/loop/prompts.go). Nothing physically stops a
-move: a work box mounts the repository writable, `.agent/tasks` included, and only review stages
-remount the task queues read-only (`RepoReadOnlyPaths`, from `reviewReadOnlyPaths` in
-internal/loop/review.go). The host catches a hand move after the run instead: a task the iteration
-moved to done without holding its lease goes back to `10_in_progress/`
-(`rejectUnownedCompletions` in internal/tasks/audit.go). The coop binary is still absent from the
-box (doctor still asserts it) — the server is the ONLY host control surface a box gets, and it
-exposes ten verbs (twelve in an interactive session, below), nothing shell/exec/file.
+or writing outbox JSON — its prompt says so (internal/loop/prompts.go).
+Built-in loop workers get a filtered, read-only copy of each queue. The host
+refreshes live notes after channel calls. `tasks_get` remains authoritative.
+The three writable mounts are private to one launch and one leased folder.
+Control files stay in the host queue. Interactive sessions, custom commands
+and outside writers still require the host's post-exit checks. An unowned move
+to done goes back to `10_in_progress/` (`rejectUnownedCompletions`).
 
 The loop keeps open handles to its queue and task until it releases its lease.
 The task tools check the live name and the pin for the current call against
@@ -25,11 +24,15 @@ those handles, including the second lookup after checking a commit. Moving
 the same folder to another state works. Replacing it requires a new assignment.
 The host checks again after the box exits and when recording completion.
 
-`TestTaskChannelPrivateHandoff` in `make task-channel-e2e` exercises a proposed
-read-only queue with private scratch, screenshots and artifacts in two real
-boxes. It checks a retired channel and an open file left in the old box.
-The trial uses two tiny fixture snapshots. A real queue needs live refresh,
-output transfer, conflict handling and recovery. Keep the post-exit checks.
+The worker closes writers before the channel publishes its output changes
+on complete, block or wait. On ordinary exit the host saves after teardown.
+A moved assignment seals import. Changed files are checked against their
+launch versions and the lease, including after staging. Conflicts keep the
+private draft. A crash leaves recovery to `runfiles.RescueDrafts`.
+Scratch that exceeds projection limits can be discarded on completion.
+`TestTaskChannelPrivateHandoff` uses production mounts and two successive
+owners on a disposable queue, including a retired channel and an open file.
+Keep completion audits and departure tracking for other writers.
 
 **Interactive sessions get the same server, with nothing assigned.** An editor's `coop acp` inner
 child and a `coop <agent>` box in a plain checkout whose project has a task queue set `TaskTools`
@@ -332,6 +335,7 @@ The host checks the exact run volume and its read-only mount. Compose refuses th
 reserved names. The filtered helper uses the qualified client image.
 
 ## Changelog
+- 2026-12-23 — Mount filtered task notes and per-launch outputs for assigned loop workers.
 - 2026-12-23 — Bound loop tool calls to the assigned directories. Added a two-box handoff test to the live task target.
 
 - 2026-12-23 — multiplex gate leases independently of MCP and reserve channel volumes.

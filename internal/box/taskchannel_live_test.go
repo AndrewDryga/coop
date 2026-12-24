@@ -78,7 +78,14 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("read %s: %v", id, err)
 		}
-		lease, _, err := tasks.TryTaskLease(queue, item, tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"})
+		owner := tasks.TaskLeaseOwner{RunID: id, PID: os.Getpid(), Provider: "codex", Target: "codex"}
+		var lease *tasks.TaskLease
+		if id == "mine" {
+			assignment, assignErr := tasks.AssignLoopTaskOnly([]string{queue}, owner, id)
+			lease, err = assignment.Lease, assignErr
+		} else {
+			lease, _, err = tasks.TryTaskLease(queue, item, owner)
+		}
 		if err != nil || lease == nil {
 			t.Fatalf("lease %s: %v", id, err)
 		}
@@ -93,7 +100,7 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
+	server, err := taskmcp.New(taskmcp.Authority{OutputLease: assigned, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +110,9 @@ func TestTaskChannelLiveInARealBox(t *testing.T) {
 [ -S /coop/tasks/mcp.sock ] || { echo "NOSOCKET"; ls -la /coop/tasks; exit 1; }
 task=/workspace/.agent/tasks/10_in_progress/mine
 test -r "$task/task.md"
+test ! -w "$task/task.md"
+test ! -w "$task/state.md"
+test ! -w /workspace/.agent/tasks/10_in_progress/theirs/log.md
 for output in tmp artifacts screenshots; do echo kept > "$task/$output/fixture"; done
 command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
 {
@@ -130,7 +140,7 @@ echo archive-visible`
 	server.Retire()
 	assigned.Quiesce()
 	if code != 0 || runErr != nil {
-		t.Fatalf("supervised task exit=%d: %v\n%s", code, runErr, errOut.String())
+		t.Fatalf("supervised task exit=%d: %v\n%s\n%s", code, runErr, errOut.String(), out.String())
 	}
 	got := out.String()
 	if strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
@@ -173,18 +183,15 @@ echo archive-visible`
 	}
 }
 
-// TestTaskChannelPrivateHandoff qualifies the mount layout separately from the
-// ordinary live channel. These are tiny fixture copies. Never copy a real
-// project archive, or give two assignments the same writable directory.
+// TestTaskChannelPrivateHandoff exercises the production mounts and recovery
+// path with two successive owners and an open file in the retired box.
 func TestTaskChannelPrivateHandoff(t *testing.T) {
 	cfg, rt, repo, queue := taskChannelFixture(t)
 	image := cfg.BaseImage
 	type run struct {
-		cfg     config.Config
-		lease   *tasks.TaskLease
-		server  *taskmcp.Server
-		outputs string
-		mounts  []string
+		cfg    config.Config
+		lease  *tasks.TaskLease
+		server *taskmcp.Server
 	}
 	item := func() tasks.Item {
 		got, ok, err := tasks.CurrentTask(queue, "mine")
@@ -204,24 +211,8 @@ func TestTaskChannelPrivateHandoff(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		view := filepath.Join(t.TempDir(), "queue")
-		if err := os.CopyFS(view, os.DirFS(queue)); err != nil {
-			t.Fatal(err)
-		}
-		r := &run{cfg: *cfg, lease: lease, outputs: t.TempDir()}
-		r.mounts = []string{"-v", view + ":/workspace/.agent/tasks:ro"}
-		for _, name := range []string{"artifacts", "screenshots", "tmp"} {
-			out := filepath.Join(r.outputs, name)
-			rel := filepath.Join(tasks.StateInProgress, "mine", name)
-			if err := os.Mkdir(out, 0755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(filepath.Join(view, rel), 0755); err != nil {
-				t.Fatal(err)
-			}
-			r.mounts = append(r.mounts, "-v", out+":/workspace/.agent/tasks/"+rel+":rw")
-		}
-		r.server, err = taskmcp.New(taskmcp.Authority{CheckAssignment: lease.CheckAssignment, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
+		r := &run{cfg: *cfg, lease: lease}
+		r.server, err = taskmcp.New(taskmcp.Authority{OutputLease: lease, CheckAssignment: lease.CheckAssignment, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +233,7 @@ wait_for(){
 }
 `
 		code, err := box.Run(&r.cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
-			SuperviseDescendants: true, ExtraArgs: r.mounts, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: r.server})
+			SuperviseDescendants: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: r.server})
 		if err != nil || code != 0 {
 			return fmt.Errorf("box run %d %v %s %s", code, err, stderr.String(), out.String())
 		}
@@ -313,15 +304,24 @@ echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_
 	}
 	err := <-oldResult
 	joined = true
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "task session ended before its outputs were saved") {
+		t.Fatalf("expected private recovery on retirement, got %v", err)
+	}
+	_, recovery, ok := strings.Cut(err.Error(), "task outputs retained in ")
+	draft, _, _ := strings.Cut(recovery, ": ")
+	if !ok || !strings.HasPrefix(filepath.Base(draft), "coop-task-outputs-draft-") {
+		t.Fatalf("missing recovery folder: %v", err)
 	}
 	next.server.Retire()
 	next.lease.Quiesce()
+	saved := filepath.Join(queue, tasks.StateInProgress, "mine")
+	if _, err := os.Stat(filepath.Join(saved, "tmp", "after")); !os.IsNotExist(err) {
+		t.Fatalf("retired worker tmp reached current task: %v", err)
+	}
 	for path, want := range map[string]string{
-		filepath.Join(old.outputs, "artifacts", "evidence"):  "earlier\nlate\n",
-		filepath.Join(next.outputs, "artifacts", "evidence"): "current\n",
-		filepath.Join(old.outputs, "tmp", "after"):           "old\n",
+		filepath.Join(draft, "artifacts", "evidence"): "earlier\nlate\n",
+		filepath.Join(saved, "artifacts", "evidence"): "current\n",
+		filepath.Join(draft, "tmp", "after"):          "old\n",
 	} {
 		b, err := os.ReadFile(path)
 		if err != nil || string(b) != want {

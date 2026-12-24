@@ -59,6 +59,13 @@ The task's state is the directory that holds it:
 | `99_done/` | completed and archived |
 
 The numeric prefix sorts `ls` in lifecycle order, and `coop tasks` shows the states without it.
+
+In a built-in loop worker, the queue is read-only. The agent updates notes and the checklist
+through the task tools. Its own `tmp/`, `screenshots/` and `artifacts/` are writable private
+copies. Finish writing those files before completing, blocking or waiting. Coop saves changes
+when the task moves or the box stops. If you changed the same file, Coop keeps your version
+and reports where to recover the worker’s copy. Use `tasks_get` to read the latest notes.
+
 Tasks run in folder order. To move a task ahead or back, add `priority: high` or `priority: low`
 to its frontmatter, or run `coop tasks edit <id> --priority high`.
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,6 +201,9 @@ func walkOpenedProjectionRoot(root *os.Root, visit func(string, *os.Root, string
 				rel = filepath.Join(prefix, name)
 			}
 			if err := visit(rel, current, name, info); err != nil {
+				if info.IsDir() && err == fs.SkipDir {
+					continue
+				}
 				return err
 			}
 			if !info.IsDir() {

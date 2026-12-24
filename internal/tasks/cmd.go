@@ -3114,6 +3114,10 @@ func validateTaskMetadataFile(name string, info os.FileInfo) error {
 }
 
 func AtomicWriteTaskFile(root *os.Root, name string, body []byte) error {
+	return stageTaskFile(root, name, body, 0644, func(tmp string) error { return root.Rename(tmp, name) })
+}
+
+func stageTaskFile(root *os.Root, name string, body []byte, mode os.FileMode, publish func(string) error) error {
 	var f *os.File
 	var tmp string
 	var err error
@@ -3128,7 +3132,7 @@ func AtomicWriteTaskFile(root *os.Root, name string, body []byte) error {
 		return err
 	}
 	defer root.Remove(tmp)
-	if err := f.Chmod(0o644); err != nil {
+	if err := f.Chmod(mode); err != nil {
 		_ = f.Close()
 		return err
 	}
@@ -3143,7 +3147,7 @@ func AtomicWriteTaskFile(root *os.Root, name string, body []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return root.Rename(tmp, name)
+	return publish(tmp)
 }
 
 // finalizeCompletedTask is the single post-move completion boundary. Check the current checklist

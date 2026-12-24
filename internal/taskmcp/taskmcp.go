@@ -65,6 +65,9 @@ type Authority struct {
 	// CheckAssignment compares the current folders with the loop's open handles.
 	// A standalone channel probe has no loop lease.
 	CheckAssignment func(root, id, state string) error
+	// OutputLease is set only for built-in loop workers. It owns the open
+	// directories a private launch can publish evidence to.
+	OutputLease *tasks.TaskLease
 	// ValidateAssignedCompletion checks the launching iteration's immutable commit boundary
 	// before the assigned folder moves. It gives the live agent a chance to repair a missing
 	// commit; the host's complete post-exit audit still decides whether completion is accepted.
@@ -112,6 +115,8 @@ func (c CompletionClaim) NoChange() bool { return c.Outcome != "implemented" }
 // Server serves task tools for one Authority to any number of sessions.
 type Server struct {
 	authority Authority
+	outputs   *tasks.TaskOutputs
+	refresh   func(string) error
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
 	// every mutation is a read-check-write on the filesystem.
 	mu              sync.Mutex
@@ -188,7 +193,81 @@ func New(authority Authority) (*Server, error) {
 			return nil, fmt.Errorf("task tools reach only folders inside the workspace %s, not %q", authority.Workspace, path)
 		}
 	}
+	if authority.OutputLease != nil {
+		authority.CheckAssignment = authority.OutputLease.CheckAssignment
+		if err := authority.CheckAssignment(authority.AssignedRoot, authority.Assigned, tasks.StateInProgress); err != nil {
+			return nil, err
+		}
+		if err := authority.OutputLease.PrepareQueueMounts(authority.Workspace, authority.QueueRoots); err != nil {
+			return nil, err
+		}
+	}
 	return &Server{authority: authority}, nil
+}
+
+// WorkerQueues is a host-only description of the assignment. Nothing supplied
+// in a tool call can choose a mount or activate the private output channel.
+func (s *Server) WorkerQueues() (roots []string, root, id string) {
+	a := s.authority
+	if a.OutputLease == nil {
+		return nil, "", ""
+	}
+	return slices.Clone(a.QueueRoots), a.AssignedRoot, a.Assigned
+}
+
+// StartOutputs attaches one launch at a time. A terminal correction can use
+// the same server only after the previous box and all its writers have exited.
+func (s *Server) StartOutputs(dir string, check, refresh func(string) error) (func() error, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lease := s.authority.OutputLease
+	if s.retired || lease == nil || s.outputs != nil {
+		return nil, errors.New("task output session is unavailable")
+	}
+	out, err := lease.PrepareOutputs(dir, check)
+	if err != nil {
+		return nil, err
+	}
+	s.outputs, s.refresh = out, refresh
+	return func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.outputs != out {
+			return errors.New("task output session changed")
+		}
+		s.outputs, s.refresh = nil, nil
+		defer out.Seal()
+		if s.retired {
+			return errors.New("task session ended before its outputs were saved")
+		}
+		return out.Flush()
+	}, nil
+}
+
+// Only this server's own successful move can seal a saved draft. A change
+// observed on another call may be an external move with unsaved work.
+func (s *Server) movedOutputs(state string) {
+	a := s.authority
+	if s.outputs != nil && a.CheckAssignment(a.AssignedRoot, a.Assigned, state) == nil {
+		s.outputs.Seal()
+	}
+}
+
+func (s *Server) saveOutputs(completing bool) *toolResult {
+	if s.outputs != nil {
+		flush := s.outputs.Flush
+		if completing {
+			flush = s.outputs.FlushCompletion
+		}
+		if err := flush(); err != nil {
+			return refusal(fmt.Sprintf("save assigned task files: %v", err))
+		}
+		a := s.authority
+		if err := a.CheckAssignment(a.AssignedRoot, a.Assigned, tasks.StateInProgress); err != nil {
+			return refusal(fmt.Sprintf("assignment changed while saving task files: %v", err))
+		}
+	}
+	return nil
 }
 
 // Retire waits for the last tool call and closes this iteration to new calls.
@@ -465,6 +544,14 @@ func (s *Server) call(ctx context.Context, params json.RawMessage) (*toolResult,
 	}
 	defer release()
 	result := t.run(s, ctx, call.Arguments)
+	if s.outputs != nil {
+		item, ok, readErr := tasks.CurrentTask(s.authority.AssignedRoot, s.authority.Assigned)
+		if s.refresh != nil && readErr == nil && ok && s.authority.CheckAssignment(s.authority.AssignedRoot, s.authority.Assigned, item.State) == nil {
+			if err := s.refresh(item.State); err != nil {
+				result.Content = append(result.Content, textResult("Task files could not be refreshed. Read the current task with tasks_get.").Content...)
+			}
+		}
+	}
 	s.rememberTerminalRefusal(call.Name, call.Arguments, result)
 	return result, nil
 }

@@ -51,7 +51,7 @@ func RescueDrafts(root *os.Root, dir string) error {
 			continue
 		}
 		switch kind {
-		case "roles", "skills", "rules", "commands":
+		case "roles", "skills", "rules", "commands", "task":
 		default:
 			continue
 		}
@@ -61,6 +61,9 @@ func RescueDrafts(root *os.Root, dir string) error {
 		// The directory is created exclusively and stays private even if the
 		// workload changed the permissions of its copy.
 		kept := "personal-recovery-" + name
+		if kind == "task" {
+			kept = "task-recovery-" + name
+		}
 		if err := root.Mkdir(kept, 0700); errors.Is(err, os.ErrExist) {
 			// A crash can leave the first directory empty. Never reuse it.
 			kept += "-" + rand.Text()

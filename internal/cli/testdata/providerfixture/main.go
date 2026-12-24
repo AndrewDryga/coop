@@ -821,7 +821,60 @@ func modelCacheFixture() ([]string, string) {
 	return client.(agents.ModelCacheProvider).ModelCacheFiles()
 }
 
+// A loop's three private outputs belong to one active assignment and sit
+// under its generated read-only queue, even when no trailer hook is stamped.
+func fixtureTaskOutputs(root string, run runCommand) (map[string]string, error) {
+	out := map[string]string{}
+	parent, assigned := "", ""
+	for _, m := range run.Mounts {
+		dir := filepath.Dir(m.Source)
+		if !strings.HasPrefix(filepath.Base(dir), "coop-task-outputs-draft-") {
+			continue
+		}
+		name, err := generatedFixtureArtifactName(root, dir)
+		id := filepath.Base(filepath.Dir(m.Target))
+		leaf := filepath.Base(m.Target)
+		task := filepath.Dir(m.Target)
+		queue := filepath.Dir(filepath.Dir(task))
+		if err != nil || name != filepath.Base(dir) || m.ReadOnly || m.Named ||
+			!slices.Contains([]string{"tmp", "artifacts", "screenshots"}, leaf) ||
+			leaf != filepath.Base(m.Source) || !safeLoopTaskID(id) || filepath.Base(filepath.Dir(task)) != "10_in_progress" ||
+			out[m.Target] != "" || parent != "" && (dir != parent || task != assigned) {
+			return nil, errors.New("invalid assigned task output")
+		}
+		valid := slices.ContainsFunc(run.Mounts, func(view mount) bool {
+			if !view.ReadOnly || view.Target != queue || filepath.Dir(filepath.Dir(view.Source)) != filepath.Dir(dir) {
+				return false
+			}
+			base, err := generatedFixtureArtifactName(root, view.Source)
+			if err != nil || !strings.HasPrefix(base, "coop-readonly-") {
+				return false
+			}
+			info, err := os.Lstat(filepath.Join(view.Source, "10_in_progress", id, "task.md"))
+			return err == nil && info.Mode().IsRegular()
+		})
+		if !valid {
+			return nil, errors.New("missing read-only assigned task view")
+		}
+		parent, assigned = dir, task
+		out[m.Target] = m.Source
+	}
+	for _, m := range run.Mounts {
+		if src := out[m.Target]; src != "" && src != m.Source {
+			return nil, errors.New("overlapping assigned task output mounts")
+		}
+	}
+	if len(out) != 0 && len(out) != 3 {
+		return nil, errors.New("incomplete assigned task output mounts")
+	}
+	return out, nil
+}
+
 func validateMountPolicy(root string, run runCommand, providerHomes []string) error {
+	outputs, err := fixtureTaskOutputs(root, run)
+	if err != nil {
+		return err
+	}
 	repoMounts := 0
 	var codexHomes, snapshots int
 	names, expired := modelCacheFixture()
@@ -868,7 +921,7 @@ func validateMountPolicy(root string, run runCommand, providerHomes []string) er
 			}
 			continue
 		}
-		if !m.ReadOnly && personalInputMount(root, m, providerHomes) {
+		if !m.ReadOnly && (outputs[m.Target] != "" && outputs[m.Target] == m.Source || personalInputMount(root, m, providerHomes)) {
 			continue
 		}
 		if leaf, ok := strings.CutPrefix(m.Target, "/home/node/.codex/"); ok && slices.Contains(names, leaf) {

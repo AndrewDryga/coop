@@ -1202,8 +1202,13 @@ reviewAgain:
 			readHead := func() (string, error) {
 				return forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
 			}
+			var outputLease *tasks.TaskLease
+			if len(custom) == 0 {
+				outputLease = lease
+			}
 			taskTools, toolsErr := taskmcp.New(taskmcp.Authority{
-				Workspace: repo, QueueRoots: hosts, Assigned: assigned.Item.ID, AssignedRoot: assigned.Root, ProposalOutbox: c.proposalOutboxPath(repo),
+				OutputLease: outputLease,
+				Workspace:   repo, QueueRoots: hosts, Assigned: assigned.Item.ID, AssignedRoot: assigned.Root, ProposalOutbox: c.proposalOutboxPath(repo),
 				CheckAssignment: lease.CheckAssignment,
 				RequestSecret: func(name, reason string) (string, error) {
 					state, err := box.RequestSecret(c.cfg, repo, assigned.Item.ID, name, reason)

@@ -1256,3 +1256,29 @@ func TestCacheVolumeIsolatedSlots(t *testing.T) {
 		t.Fatal("accepted nonempty lock")
 	}
 }
+
+func TestFixtureTaskOutputs(t *testing.T) {
+	root := canonicalTemp(t)
+	run := filepath.Join(root, "xdg", "state", "coop", "runfiles", "coop-run-123")
+	queue := "/workspace/.agent/tasks"
+	view := filepath.Join(run, "coop-readonly-42", "tree")
+	task := "10_in_progress/mine"
+	if err := os.MkdirAll(filepath.Join(view, task), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(view, task, "task.md"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	command := runCommand{Mounts: []mount{{Target: queue, Source: view, ReadOnly: true}}}
+	for _, folder := range []string{"tmp", "screenshots", "artifacts"} {
+		command.Mounts = append(command.Mounts, mount{Target: filepath.Join(queue, task, folder), Source: filepath.Join(run, "coop-task-outputs-draft-123", folder)})
+	}
+	if out, err := fixtureTaskOutputs(root, command); err != nil || len(out) != 3 {
+		t.Fatalf("outputs %v %v", out, err)
+	}
+	for _, bad := range [][]mount{command.Mounts[1:], command.Mounts[:3], append(command.Mounts, mount{Source: root, Target: command.Mounts[1].Target})} {
+		if _, err := fixtureTaskOutputs(root, runCommand{Mounts: bad}); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+}

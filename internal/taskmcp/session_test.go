@@ -644,3 +644,100 @@ func TestAssignmentFollowsMovesButRefusesAReplacementDuringCompletion(t *testing
 		})
 	}
 }
+
+func TestAssignedTaskOutputHandoff(t *testing.T) {
+	for _, op := range []string{"complete", "block", "wait", "external", "replacement", "retry"} {
+		t.Run(op, func(t *testing.T) {
+			root, _ := committedQueue(t, map[string]string{"mine": tasks.StateTodo, "other": tasks.StateTodo})
+			a, err := tasks.AssignLoopTaskOnly([]string{root}, tasks.TaskLeaseOwner{RunID: "work", PID: os.Getpid(), Provider: "codex", Target: "codex"}, "mine")
+			if err != nil || a.Lease == nil {
+				t.Fatalf("assign: %v", err)
+			}
+			defer a.Lease.Release()
+			finishChecklist(t, root, "mine")
+			workspace := filepath.Dir(filepath.Dir(root))
+			optional := filepath.Join(workspace, "member/.agent/tasks")
+			server, err := New(Authority{Workspace: workspace, QueueRoots: []string{root, optional}, Assigned: "mine", AssignedRoot: root, OutputLease: a.Lease})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Retire()
+			session := newSession(t, server)
+			draft := t.TempDir()
+			host := a.Task.Item.Dir
+			swap := op == "replacement"
+			finish, err := server.StartOutputs(draft, func(name string) error {
+				if !swap {
+					return nil
+				}
+				swap = false
+				if err := os.Rename(host, host+".saved"); err != nil {
+					return err
+				}
+				return os.CopyFS(host, os.DirFS(host+".saved"))
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence := filepath.Join(draft, "artifacts", "proof")
+			if err := os.WriteFile(evidence, []byte("saved"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			state := tasks.StateDone
+			args := map[string]any{"id": "mine", "unrun_checks": []string{}}
+			switch op {
+			case "external":
+				if err := tasks.MoveTaskDir(root, a.Task.Item, tasks.StateBlocked); err != nil {
+					t.Fatal(err)
+				}
+				session.mustCall("tasks_list", map[string]any{})
+				if err := finish(); err == nil {
+					t.Fatal("discarded unsaved work after external move")
+				}
+				return
+			case "replacement":
+				session.mustRefuse("tasks_complete", args)
+				if err := finish(); err == nil {
+					t.Fatal("accepted replacement")
+				}
+				if _, err := os.Stat(filepath.Join(host, "artifacts", "proof")); !os.IsNotExist(err) {
+					t.Fatalf("replacement changed: %v", err)
+				}
+				return
+			case "block":
+				state = tasks.StateBlocked
+				session.mustCall("tasks_block", map[string]any{"id": "mine", "question": "Which?", "why": "Needed", "options": []string{"A — first", "B — second"}, "recommendation": "A — first"})
+			case "wait":
+				state = tasks.StateTodo
+				session.mustCall("tasks_wait", map[string]any{"id": "mine", "on": "other", "reason": "order"})
+			default:
+				if op == "retry" {
+					if err := os.Symlink("proof", evidence+".link"); err != nil {
+						t.Fatal(err)
+					}
+					session.mustRefuse("tasks_complete", args)
+					if err := os.Remove(evidence + ".link"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				scratch := filepath.Join(draft, "tmp", "build")
+				if err := os.WriteFile(scratch, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Truncate(scratch, 65<<20); err != nil {
+					t.Fatal(err)
+				}
+				session.mustCall("tasks_complete", args)
+			}
+			if err := os.WriteFile(evidence, []byte("late"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			if body, err := os.ReadFile(filepath.Join(root, state, "mine", "artifacts", "proof")); err != nil || string(body) != "saved" {
+				t.Fatalf("saved evidence %q %v", body, err)
+			}
+		})
+	}
+}
