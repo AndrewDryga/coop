@@ -440,7 +440,7 @@ func assertProcessMountsAtTarget(t *testing.T, layout procharness.Layout, repo, 
 			t.Errorf("unexpected account mounted for %s: %#v", provider, mount)
 			continue
 		}
-		if recordedClientInputs(mount, provider) {
+		if recordedWorkerMount(mount, repoTarget) || recordedClientInputs(mount, provider) {
 			continue
 		}
 		// The checkout's private Git settings folder (box/gitsettings.go), in co:op's own state.
@@ -466,6 +466,26 @@ func processCacheVolume(name string) string {
 		return name
 	}
 	return fmt.Sprintf("%s-%d-%d", name, os.Getuid(), os.Getgid())
+}
+
+// The runtime fixture checks all three outputs against one task and the
+// same run's read-only view. Also constrain each recorded destination.
+func recordedWorkerMount(m processMount, repo string) bool {
+	rel, err := filepath.Rel(repo, m.Target)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." || m.Named {
+		return false
+	}
+	dir := filepath.Dir(m.Source)
+	if !recordedGeneratedMountPath(dir) {
+		return false
+	}
+	leaf := filepath.Base(rel)
+	if m.ReadOnly {
+		return (leaf == "tasks" || leaf == "proposals") && filepath.Base(m.Source) == "tree" && strings.HasPrefix(filepath.Base(dir), "coop-readonly-")
+	}
+	parent := filepath.Dir(filepath.Dir(rel))
+	return filepath.Base(parent) == tasks.StateInProgress && filepath.Base(filepath.Dir(parent)) == "tasks" &&
+		(leaf == "tmp" || leaf == "artifacts" || leaf == "screenshots") && leaf == filepath.Base(m.Source) && strings.HasPrefix(filepath.Base(dir), "coop-task-outputs-draft-")
 }
 
 func recordedClientInputs(m processMount, provider string) bool {

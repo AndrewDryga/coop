@@ -17,7 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
-func taskChannelFixture(t *testing.T) (*config.Config, runtime.Runtime, string, string) {
+func taskChannelFixture(t *testing.T, parent string) (*config.Config, runtime.Runtime, string, string) {
 	t.Helper()
 	t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 	// The Docker binding makes its client folder in Coop's runfiles; a config root of the test's own
@@ -35,7 +35,7 @@ func taskChannelFixture(t *testing.T) (*config.Config, runtime.Runtime, string, 
 	}
 
 	repo := t.TempDir()
-	queue := filepath.Join(repo, ".agent", "tasks")
+	queue := filepath.Join(repo, parent, "tasks")
 	if err := tasks.ScaffoldStateDirs(queue); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func taskChannelFixture(t *testing.T) (*config.Config, runtime.Runtime, string, 
 // A missing runtime or image fails the target. A skip
 // would let the target pass having run nothing.
 func TestTaskChannelLiveInARealBox(t *testing.T) {
-	cfg, rt, repo, queue := taskChannelFixture(t)
+	cfg, rt, repo, queue := taskChannelFixture(t, ".agent")
 	image := cfg.BaseImage
 	// The loop holds the assignment until it has retired the channel and
 	// finalized the archive. A different live worker owns the second task.
@@ -186,7 +186,12 @@ echo archive-visible`
 // TestTaskChannelPrivateHandoff exercises the production mounts and recovery
 // path with two successive owners and an open file in the retired box.
 func TestTaskChannelPrivateHandoff(t *testing.T) {
-	cfg, rt, repo, queue := taskChannelFixture(t)
+	const assignment = ".coop/task-executions/11111111111111111111111111111111/22222222222222222222222222222222"
+	cfg, rt, repo, queue := taskChannelFixture(t, assignment)
+	outbox := filepath.Join(repo, assignment, "proposals")
+	if err := os.Mkdir(outbox, 0755); err != nil {
+		t.Fatal(err)
+	}
 	image := cfg.BaseImage
 	type run struct {
 		cfg    config.Config
@@ -212,7 +217,7 @@ func TestTaskChannelPrivateHandoff(t *testing.T) {
 			}
 		})
 		r := &run{cfg: *cfg, lease: lease}
-		r.server, err = taskmcp.New(taskmcp.Authority{OutputLease: lease, CheckAssignment: lease.CheckAssignment, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
+		r.server, err = taskmcp.New(taskmcp.Authority{OutputLease: lease, ProposalOutbox: outbox, CheckAssignment: lease.CheckAssignment, Workspace: repo, QueueRoots: []string{queue}, Assigned: "mine", AssignedRoot: queue})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,11 +227,12 @@ func TestTaskChannelPrivateHandoff(t *testing.T) {
 	launch := func(r *run, script string) error {
 		var out, stderr strings.Builder
 		const pre = `set -eu
-task=/workspace/.agent/tasks/10_in_progress/mine
+assignment=/workspace/` + assignment + `
+task=$assignment/tasks/10_in_progress/mine
 test -r "$task/task.md"
 test ! -w "$task/task.md"
 test ! -w "$task/log.md"
-test ! -w /workspace/.agent/tasks/10_in_progress/theirs/log.md
+test ! -w $assignment/tasks/10_in_progress/theirs/log.md
 wait_for(){
    for i in $(seq 1 1200); do if test -f "/workspace/$1"; then return; fi; sleep .05; done
    echo "timeout $1" >&2; exit 1
@@ -243,6 +249,10 @@ wait_for(){
 	oldResult := make(chan error, 1)
 	go func() {
 		oldResult <- launch(old, `
+test ! -w $assignment/proposals
+echo '{"jsonrpc":"2.0","id":"proposal","method":"tools/call","params":{"name":"tasks_propose","arguments":{"kind":"task","title":"Fork proposal","context":"c","acceptance":"a","approach":"p","subtasks":["s"]}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | grep -q 'proposal filed'
+grep -q 'Fork proposal' $assignment/proposals/*.json
+test ! -w $assignment/proposals/*.json
 echo '{"jsonrpc":"2.0","id":"old","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Earlier work."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
 echo earlier > "$task/artifacts/evidence"
 exec 3>>"$task/artifacts/evidence"
@@ -291,6 +301,8 @@ touch /workspace/late
 	}
 	next := begin("after")
 	if err := launch(next, `
+grep -q 'Fork proposal' $assignment/proposals/*.json
+test ! -w $assignment/proposals/*.json
 grep -q 'Earlier work.' "$task/log.md"
 test ! -e "$task/artifacts/evidence"
 echo current > "$task/artifacts/evidence"

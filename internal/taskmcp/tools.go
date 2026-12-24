@@ -1433,7 +1433,13 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 		if err != nil {
 			return refusal("propose: " + err.Error())
 		}
-		return textResult(fmt.Sprintf("proposal filed as %s — the host imports it into the canonical queue when this fork lands", filepath.Base(path)))
+		name := filepath.Base(path)
+		message := fmt.Sprintf("proposal filed as %s — the host imports it into the canonical queue when this fork lands", name)
+		if s.showProposal != nil && s.showProposal(name) != nil {
+			// A display failure must not invite a duplicate submission.
+			message += ". The proposal was saved but this box could not refresh its copy."
+		}
+		return textResult(message)
 	}
 	root, r := s.proposalRoot(string(in.Queue))
 	if r != nil {

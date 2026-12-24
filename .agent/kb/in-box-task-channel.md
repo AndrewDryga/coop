@@ -206,7 +206,9 @@ again is a no-op); a decision the human answered in full goes into log.md first 
 question replaces it, and the result tells the agent it had been answered. Every reader parses
 decision.md through `parseDecisions` (internal/tasks/decisions.go). In a fork, `tasks_propose` writes the
 validated proposal into `Authority.ProposalOutbox` (the same file `tasks.ImportForkProposals` reads at
-merge); in a plain loop it creates the `00_todo/`/`xx_backlog/` folder directly. An optional
+merge). The assigned worker sees a separate read-only view of this sibling folder.
+After a successful write the server refreshes only that JSON file. A failed refresh reports
+the saved proposal so the worker does not submit it twice. In a plain loop it creates the `00_todo/`/`xx_backlog/` folder directly. An optional
 `not_before` (kind task only, a time still ahead) becomes the task.md line `coop tasks add
 --not-before` writes, on both paths; the import takes a time that passed meanwhile. Forks reach this same
 `box.Run` plumbing — `internal/loop/iteration.go` builds one RunSpec for plain and fork iterations.
@@ -335,6 +337,7 @@ The host checks the exact run volume and its read-only mount. Compose refuses th
 reserved names. The filtered helper uses the qualified client image.
 
 ## Changelog
+- 2026-12-23 — Give assigned fork workers a read-only outbox with live host proposal updates.
 - 2026-12-23 — Mount filtered task notes and per-launch outputs for assigned loop workers.
 - 2026-12-23 — Bound loop tool calls to the assigned directories. Added a two-box handoff test to the live task target.
 

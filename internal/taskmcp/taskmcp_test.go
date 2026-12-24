@@ -1499,3 +1499,18 @@ func TestTaskFileTextCannotChangeAnAssignment(t *testing.T) {
 		t.Fatalf("another task's log changed: %q, %v", data, err)
 	}
 }
+
+func TestForkProposalRefreshFailureKeepsTheSubmission(t *testing.T) {
+	root := queue(t, map[string]string{"t1": tasks.StateInProgress})
+	outbox := outboxIn(t, root)
+	s, err := New(Authority{Workspace: filepath.Dir(filepath.Dir(root)), QueueRoots: []string{root}, Assigned: "t1", ProposalOutbox: outbox})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.showProposal = func(string) error { return errors.New("display unavailable") }
+	result := newSession(t, s).mustCall("tasks_propose", map[string]any{"kind": "task", "title": "Fork finding", "context": "c", "acceptance": "a", "approach": "p", "subtasks": []string{"s"}})
+	entries, err := os.ReadDir(outbox)
+	if err != nil || len(entries) != 1 || !strings.Contains(result, entries[0].Name()) || !strings.Contains(result, "was saved") {
+		t.Fatalf("failed refresh lost the receipt: %s %v", result, err)
+	}
+}

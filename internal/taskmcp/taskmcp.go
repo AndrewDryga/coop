@@ -114,9 +114,9 @@ func (c CompletionClaim) NoChange() bool { return c.Outcome != "implemented" }
 
 // Server serves task tools for one Authority to any number of sessions.
 type Server struct {
-	authority Authority
-	outputs   *tasks.TaskOutputs
-	refresh   func(string) error
+	authority             Authority
+	outputs               *tasks.TaskOutputs
+	refresh, showProposal func(string) error
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
 	// every mutation is a read-check-write on the filesystem.
 	mu              sync.Mutex
@@ -194,6 +194,9 @@ func New(authority Authority) (*Server, error) {
 		}
 	}
 	if authority.OutputLease != nil {
+		if authority.ProposalOutbox != "" && authority.ProposalOutbox != filepath.Join(filepath.Dir(authority.AssignedRoot), "proposals") {
+			return nil, errors.New("a fork worker needs the proposal outbox beside its leased queue")
+		}
 		authority.CheckAssignment = authority.OutputLease.CheckAssignment
 		if err := authority.CheckAssignment(authority.AssignedRoot, authority.Assigned, tasks.StateInProgress); err != nil {
 			return nil, err
@@ -207,17 +210,17 @@ func New(authority Authority) (*Server, error) {
 
 // WorkerQueues is a host-only description of the assignment. Nothing supplied
 // in a tool call can choose a mount or activate the private output channel.
-func (s *Server) WorkerQueues() (roots []string, root, id string) {
+func (s *Server) WorkerQueues() (roots []string, root, id, outbox string) {
 	a := s.authority
 	if a.OutputLease == nil {
-		return nil, "", ""
+		return nil, "", "", ""
 	}
-	return slices.Clone(a.QueueRoots), a.AssignedRoot, a.Assigned
+	return slices.Clone(a.QueueRoots), a.AssignedRoot, a.Assigned, a.ProposalOutbox
 }
 
 // StartOutputs attaches one launch at a time. A terminal correction can use
 // the same server only after the previous box and all its writers have exited.
-func (s *Server) StartOutputs(dir string, check, refresh func(string) error) (func() error, error) {
+func (s *Server) StartOutputs(dir string, check, refresh, showProposal func(string) error) (func() error, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lease := s.authority.OutputLease
@@ -228,14 +231,14 @@ func (s *Server) StartOutputs(dir string, check, refresh func(string) error) (fu
 	if err != nil {
 		return nil, err
 	}
-	s.outputs, s.refresh = out, refresh
+	s.outputs, s.refresh, s.showProposal = out, refresh, showProposal
 	return func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.outputs != out {
 			return errors.New("task output session changed")
 		}
-		s.outputs, s.refresh = nil, nil
+		s.outputs, s.refresh, s.showProposal = nil, nil, nil
 		defer out.Seal()
 		if s.retired {
 			return errors.New("task session ended before its outputs were saved")

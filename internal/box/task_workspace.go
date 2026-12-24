@@ -1,6 +1,7 @@
 package box
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -8,15 +9,17 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runfiles"
+	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/shadowpath"
 )
 
 // Only the host loop can supply an assigned task server. Interactive tools
 // may claim different tasks over their lifetime and have no fixed assignment.
 type workerTaskServer interface {
-	WorkerQueues() (roots []string, root, id string)
-	StartOutputs(dir string, check, refresh func(string) error) (finish func() error, err error)
+	WorkerQueues() (roots []string, root, id, outbox string)
+	StartOutputs(dir string, check, refresh, showProposal func(string) error) (finish func() error, err error)
 }
 
 const activeTaskState = "10_in_progress"
@@ -33,7 +36,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 	if !ok || spec.Login || spec.RepoReadOnly || spec.FormatCorrection {
 		return nil, nil
 	}
-	roots, root, id := server.WorkerQueues()
+	roots, root, id, outbox := server.WorkerQueues()
 	if len(roots) == 0 {
 		return nil, nil
 	}
@@ -44,8 +47,19 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 	roots = slices.Clone(roots)
 	slices.Sort(roots)
 	roots = slices.Compact(roots)
-	queues := make(map[string]string, len(roots))
-	for _, queue := range roots {
+	// A fork's proposal outbox sits beside the queue. Only tasks_propose
+	// writes the originals that will be imported when the fork lands.
+	sources := roots
+	if outbox != "" {
+		for _, queue := range roots {
+			if overlap, err := authorityPathsOverlap(queue, outbox); err != nil || overlap {
+				return nil, errors.New("proposal outbox overlaps a task queue")
+			}
+		}
+		sources = append(slices.Clip(roots), outbox)
+	}
+	queues := make(map[string]string, len(sources))
+	for _, queue := range sources {
 		rel, err := filepath.Rel(spec.Repo, queue)
 		if err != nil || !filepath.IsLocal(rel) || rel == "." {
 			return nil, errors.New("invalid task queue")
@@ -61,6 +75,9 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		if hidden(queue, rel) {
 			return true
 		}
+		if queue == outbox {
+			return !proposalFile(rel)
+		}
 		// Other tasks' build output must not consume the worker's copy budget.
 		if queue == root && strings.HasPrefix(rel, active+"/") {
 			return false
@@ -71,7 +88,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		}
 		return skipReviewTaskBulk(rel, nil)
 	}
-	views, paths, err := snapshotRepositoryPaths(spec.Repo, workdir, roots, parent, skip)
+	views, paths, err := snapshotRepositoryPaths(spec.Repo, workdir, sources, parent, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +146,15 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		}
 		files.mounts = append(files.mounts, Mount{Kind: Bind, Source: out, Target: filepath.Join(target, active, name)})
 	}
-	files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(spec.Repo, rel, view, id, views, roots, hidden))
+	var showProposal func(string) error
+	if outbox != "" {
+		if len(views) != len(sources) || views[len(roots)].Target != queues[outbox] {
+			return nil, errors.New("missing proposal outbox view")
+		}
+		showProposal = proposalRefresh(spec.Repo, outbox, views[len(roots)].Source, hidden)
+		views = views[:len(roots)]
+	}
+	files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(spec.Repo, rel, view, id, views, roots, hidden), showProposal)
 	if err != nil {
 		return nil, err
 	}
@@ -335,4 +360,45 @@ func refreshQueueNotes(sources *repositorySources, repo, queue, view, assigned s
 		}
 	}
 	return nil
+}
+
+func proposalFile(name string) bool {
+	id, ok := strings.CutSuffix(name, ".json")
+	if !ok || len(id) != 32 || strings.ToLower(id) != id {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+// New proposals are immutable. Refresh just the one the host wrote, under
+// the same visibility policy used when building the initial outbox view.
+func proposalRefresh(repo, outbox, view string, hidden func(string, string) bool) func(string) error {
+	return func(name string) error {
+		if !proposalFile(name) || hidden(outbox, name) {
+			return errors.New("invalid proposal path")
+		}
+		rel, err := filepath.Rel(repo, outbox)
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return errors.New("invalid proposal outbox")
+		}
+		sources, err := openRepositorySources(repo)
+		if err != nil {
+			return err
+		}
+		defer sources.Close()
+		dir, policy, err := sources.openTree(rel)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		if policy.realRel != filepath.ToSlash(rel) || policy.Shadowed(filepath.ToSlash(filepath.Join(rel, name))) {
+			return errors.New("proposal hidden")
+		}
+		body, err := safefile.ReadRegular(dir, name, maxFallbackFileBytes)
+		if err != nil {
+			return err
+		}
+		return config.WriteFileAtomicMode(filepath.Join(view, name), body, 0644)
+	}
 }

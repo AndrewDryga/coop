@@ -675,7 +675,7 @@ func TestAssignedTaskOutputHandoff(t *testing.T) {
 					return err
 				}
 				return os.CopyFS(host, os.DirFS(host+".saved"))
-			}, nil)
+			}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

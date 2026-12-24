@@ -553,7 +553,21 @@ func TestProviderScriptedForkLoopMergeProcess(t *testing.T) {
 	if !forkLoopStreaming {
 		t.Fatalf("provider %s has no streaming loop command", provider)
 	}
-	assertForkProcessContract(t, suite, firstForkRunTrace(trace), ws, provider, account, taskToolsArgv(provider, forkLoopArgv), model, effort)
+	work := firstForkRunTrace(trace)
+	assertForkProcessContract(t, suite, work, ws, provider, account, taskToolsArgv(provider, forkLoopArgv), model, effort)
+	run := oneProcessEvent(t, work, "runtime", "run").Run
+	for _, folder := range []string{owner.Projection, tasks.ForkProposalOutbox(owner)} {
+		target := processTracePath(suite.layout.Root, folder)
+		found := 0
+		for _, m := range run.Mounts {
+			if m.Target == target && m.ReadOnly && recordedWorkerMount(m, run.Workdir) {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Fatalf("expected one read-only view of %s, got %d", target, found)
+		}
+	}
 
 	result, trace = suite.run(t, []string{"fork", "merge", name}, processScenario(provider, nil, 0, ""))
 	if result.Err != nil || result.ExitCode != 2 || len(trace) != 0 || !pathExists(ws) || !pathExists(canonicalTask) {
