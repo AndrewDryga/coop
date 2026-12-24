@@ -695,7 +695,9 @@ the keys of the applicable changes and the local programs their commands name. T
 binds each program's name, link chain, target, absence or content hash and permissions.
 `orderHostHelpers` propagates holds in both directions before ordering publication. A
 helper must reach its reviewed version before settings that invoke it. A held group stays
-pending when unrelated changes land. A personal review can still proceed.
+pending when unrelated changes land. A conflict or an unreadable program stops further
+hashing for those settings. Continue resolving all their target paths for grouping.
+A personal review can still proceed.
 
 `registerWriter` records a Docker admission under the same project lock before reading
 the settings. `filesystemWriters` reads captured policies including retained services.
@@ -1207,6 +1209,8 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-24. Keep proposed helpers with conflicted settings, including aliases after an unreadable program.
 
 - 2026-12-24. `TestHostFilesRetainTheNextEdit` covers saves during approval, timestamp-preserving saves and changed or removed host files.
 - 2026-12-24 — Follow worktree settings links and individual hooks in initialized Git stores, including linked worktree modules.

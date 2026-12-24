@@ -40,14 +40,19 @@ func hostLinkChain(root *os.File, links []string) (string, error) {
 	return chain, nil
 }
 
-func readHostHelper(root *os.File, name string, hidden []string) (hostHelper, error) {
-	h := hostHelper{Name: name}
+func readHostHelper(root *os.File, name string, hidden []string, verify bool) (hostHelper, error) {
+	h := hostHelper{Name: name, Resolved: name}
 	tree := hostFileTree{root: root.Name()}
 	at := tree.resolve(name)
 	if !at.ok || at.blocked != "" {
 		return h, ErrHostFilesChanged
 	}
 	h.Resolved = path.Join(append([]string{at.final}, at.missing...)...)
+	// Even a held setting must keep every proposed program in its group.
+	// Resolve aliases for grouping, but only read programs we could publish.
+	if !verify {
+		return h, nil
+	}
 	if slices.Contains(hidden, name) || slices.Contains(hidden, h.Resolved) {
 		return h, ErrHostFilesChanged
 	}
@@ -96,10 +101,9 @@ func (c *HostFileChange) readHelpers(root *os.File, commands hostsurface.ClaudeC
 	}
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		h, err := readHostHelper(root, name, manifest.Hidden)
-		if err != nil {
+		h, err := readHostHelper(root, name, manifest.Hidden, c.Applicable())
+		if err != nil && c.Applicable() {
 			c.hold("a program named by these settings cannot be verified in this project: " + name)
-			return
 		}
 		c.helpers = append(c.helpers, h)
 	}
@@ -188,7 +192,7 @@ func (c HostFileChange) checkHelpers(root *os.File, changes []HostFileChange) er
 				break
 			}
 		}
-		got, err := readHostHelper(root, want.Name, nil)
+		got, err := readHostHelper(root, want.Name, nil, true)
 		if err != nil || got != want {
 			return ErrHostFilesChanged
 		}

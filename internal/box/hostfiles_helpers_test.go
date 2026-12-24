@@ -340,3 +340,61 @@ func TestHostFilesHeldSettingMayStillBeDeclined(t *testing.T) {
 		t.Fatal("declined proposal returned on close")
 	}
 }
+
+func TestHostFilesHoldEveryProgramOfPendingSettings(t *testing.T) {
+	const helper = "tools/check.sh"
+	const unrelated = ".claude/hooks/other.sh"
+	for _, why := range []string{"host changed settings", "first program unavailable"} {
+		t.Run(why, func(t *testing.T) {
+			repo, start := hostFilesFixture(t)
+			b := start()
+			commands := `{"docs":{"command":"bash","args":["tools/check.sh"]}}`
+			if why == "host changed settings" {
+				putHostFile(t, repo, ".mcp.json", "{}\n", 0644)
+			} else {
+				// The first program in sorted order cannot be read as a regular file.
+				if err := os.Mkdir(filepath.Join(repo, "tools/aaa"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("check.sh", filepath.Join(repo, "tools/run.sh")); err != nil {
+					t.Fatal(err)
+				}
+				commands = `{"extra":{"command":"bash","args":["tools/aaa"]},"docs":{"command":"bash","args":["tools/run.sh"]}}`
+			}
+			putHostFile(t, b.Source(), ".mcp.json", `{"mcpServers":`+commands+"}\n", 0644)
+			putHostFile(t, b.Source(), helper, "true # proposed\n", 0755)
+			putHostFile(t, b.Source(), unrelated, "true\n", 0755)
+			b.close()
+			review := hostFileReview(t, repo)
+			if got := review.Applicable(); len(got) != 1 || got[0].Path != unrelated {
+				t.Fatalf("only unrelated hook should be ready: %v", hostFileOperations(review))
+			}
+			if _, err := review.Publish(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := hostFileBody(t, filepath.Join(repo, helper)); got != "true\n" {
+				t.Fatal("published a program without its settings")
+			}
+			if got := hostFileReview(t, repo); len(got.Changes) != 2 || len(got.Applicable()) != 0 {
+				t.Fatalf("lost the pending group: %v", hostFileOperations(got))
+			}
+			if why == "host changed settings" {
+				if err := os.Remove(filepath.Join(repo, ".mcp.json")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.Remove(filepath.Join(repo, "tools/aaa")); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, repo, "tools/aaa", "true\n", 0755)
+			}
+			fixed := hostFileReview(t, repo)
+			if len(fixed.Applicable()) != 2 {
+				t.Fatalf("repaired group: %v", hostFileOperations(fixed))
+			}
+			if got, err := fixed.Publish(t.Context()); err != nil || len(got.Published) != 2 {
+				t.Fatalf("repaired publication: %v %v", got, err)
+			}
+		})
+	}
+}

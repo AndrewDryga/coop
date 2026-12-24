@@ -936,9 +936,9 @@ func scanHostFileBox(root *os.File, home, id string, detail hostFilesDetail) (ho
 			default:
 				judgeHostFile(&c, readHostFile(root, name), candidate, detail)
 				checkGit(&c)
-				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail >= hostFilesJudged && c.Applicable() {
+				if commands, holds := hostsurface.FileCommands(name, candidate.data); holds && detail >= hostFilesJudged {
 					c.readHelpers(root, commands, manifest)
-					if detail == hostFilesShown {
+					if detail == hostFilesShown && c.Applicable() {
 						c.Unread, c.Names = commands.Notes(func(rel string) bool {
 							var info unix.Stat_t
 							return unix.Fstatat(int(root.Fd()), filepath.FromSlash(rel), &info, unix.AT_SYMLINK_NOFOLLOW) == nil && info.Mode&unix.S_IFMT != unix.S_IFDIR
