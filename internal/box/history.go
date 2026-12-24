@@ -64,6 +64,17 @@ func (d historyDomain) key() string {
 	return "isolated-" + hex.EncodeToString(sum[:16])
 }
 
+// Check a named binding before following any alias, so a replaced workspace
+// still fails validation. History and writable caches must agree about the
+// workspace even when launch policy comes from another directory.
+func storageBinding(repo, canonical string) (string, *forkspace.Identity, error) {
+	project, identity, err := forkspace.ResolveProjectBinding(repo)
+	if err == nil && identity == nil && canonical != repo {
+		return forkspace.ResolveProjectBinding(canonical)
+	}
+	return project, identity, err
+}
+
 func resolveHistory(repo string) (historyDomain, error) {
 	if repo == "" || !filepath.IsAbs(repo) {
 		return historyDomain{}, fmt.Errorf("session history needs an absolute repository path, got %q", repo)
@@ -72,12 +83,7 @@ func resolveHistory(repo string) (historyDomain, error) {
 	if err != nil {
 		return historyDomain{}, fmt.Errorf("resolve the repository for its session history: %w", err)
 	}
-	// Check a named binding before following any alias, so a replaced workspace still
-	// fails validation. Resolve aliases of a fork to its own domain as well.
-	project, identity, err := forkspace.ResolveProjectBinding(repo)
-	if err == nil && identity == nil && canonical != repo {
-		project, identity, err = forkspace.ResolveProjectBinding(canonical)
-	}
+	project, identity, err := storageBinding(repo, canonical)
 	if err != nil {
 		return historyDomain{}, err
 	}

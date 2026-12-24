@@ -33,7 +33,7 @@ const (
 // mount point itself, as root on native Linux, and secret protection reads the checkout before then.
 // Only a lasting checkout gets them (lastingCheckout).
 func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Mount, error) {
-	lasting, err := lastingCheckout(spec)
+	generation, lasting, err := lastingCheckout(spec)
 	if err != nil || !lasting {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Moun
 		if err := preparePrivateFolder(spec.Repo, folder, hidden); err != nil {
 			return nil, err
 		}
-		mounts = append(mounts, Mount{Kind: Private, Source: privateVolume(spec.Repo, folder), Target: workdir + "/" + folder, RO: spec.RepoReadOnly})
+		mounts = append(mounts, Mount{Kind: Private, Source: privateVolume(spec.Repo, folder, generation), Target: workdir + "/" + folder, RO: spec.RepoReadOnly})
 	}
 	ctx := spec.Ctx
 	if ctx == nil {
@@ -68,19 +68,20 @@ func privateFolderMounts(spec RunSpec, folders []string, workdir string) ([]Moun
 // nothing between runs, and a volume named after its folder would outlast it with nothing to remove
 // it. A run without the cache volume gets none either: the volumes persist between runs as the
 // cache does, which an eval trial must not share.
-func lastingCheckout(spec RunSpec) (bool, error) {
+func lastingCheckout(spec RunSpec) (forkspace.Generation, bool, error) {
 	if !spec.Cache || spec.Repo == "" || spec.Login || spec.FormatCorrection || spec.GradeSnapshot || spec.ControllerJob || spec.HandshakeOnly {
-		return false, nil
+		return "", false, nil
 	}
 	policy := projectPolicyRepo(spec)
-	if SameFolder(spec.Repo, policy) {
-		return true, nil
-	}
-	parent, identity, err := forkspace.ResolveProjectBinding(spec.Repo)
+	parent, identity, err := storageBinding(spec.Repo, canonicalWorkspace(spec.Repo))
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	return identity != nil && SameFolder(parent, policy), nil
+	same := SameFolder(spec.Repo, policy)
+	if identity == nil {
+		return "", same, nil
+	}
+	return identity.Generation, same || SameFolder(parent, policy), nil
 }
 
 // preparePrivateFolder checks each part of folder's path in repo on the disk, never following a
@@ -123,14 +124,20 @@ func preparePrivateFolder(repo, folder string, hidden func(string) (bool, error)
 // its real path, as the cache volume names its project, then the folder. A folder name Docker cannot
 // carry as it is, or a long one, is shortened and gets a digest of its own, so two folders never
 // share a name. A box user other than the default gets its own, as the cache volume does.
-func privateVolume(checkout, folder string) string {
+func privateVolume(checkout, folder string, generation forkspace.Generation) string {
 	canon := canonicalWorkspace(checkout)
-	sum := sha256.Sum256([]byte(canon))
+	scope, size := canon, 4
+	if generation != "" {
+		// A path can be reused after interrupted cleanup. Only the exact
+		// fork that populated these dependencies may reopen them.
+		scope, size = canon+"\x00"+string(generation), 16
+	}
+	sum := sha256.Sum256([]byte(scope))
 	name := strings.TrimPrefix(ServicesProject(canon), "coop-")
 	if len(name) > 32 {
 		name = name[:32]
 	}
-	return boxAgentIdentity().volume("coop-private-" + name + "-" + hex.EncodeToString(sum[:])[:8] + "-" + privateVolumeFolder(folder))
+	return boxAgentIdentity().volume("coop-private-" + name + "-" + hex.EncodeToString(sum[:size]) + "-" + privateVolumeFolder(folder))
 }
 
 func privateVolumeFolder(folder string) string {

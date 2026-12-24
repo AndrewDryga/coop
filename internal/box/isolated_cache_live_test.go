@@ -103,11 +103,23 @@ func TestIsolatedCacheLiveInARealBox(t *testing.T) {
 	run(box(ordinary), "warm")
 	run(box(first), "seed")
 	run(box(first), "warm")
+	policy := box(first)
+	policy.PolicyRepo = parent
+	run(policy, "warm")
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Dir(first), alias); err != nil {
+		t.Fatal(err)
+	}
+	run(box(filepath.Join(alias, filepath.Base(first))), "warm")
 	run(box(second), "seed")
 	run(check("a"), "seed")
 	run(check("a"), "warm")
 	run(check("b"), "cold")
-	if n, err := RemovePrivateVolumes(t.Context(), rt, first); err != nil || (!rt.IsApple() && n != 3) {
+	run(box(first), "corrupt")
+	run(box(first), "seed")
+	replaceCacheFixture(t, parent, first, id)
+	run(box(first), "seed")
+	if n, err := RemovePrivateVolumes(t.Context(), rt, first); err != nil || (!rt.IsApple() && n != 4) {
 		t.Fatalf("removed %d volumes for first checkout: %v", n, err)
 	}
 	run(box(first), "cold")
@@ -128,6 +140,18 @@ tar --mtime=@0 --owner=0 --group=0 --mode=0644 -czf pkg.tgz package/package.json
 integrity=$(node -p '"sha512-"+require("crypto").createHash("sha512").update(require("fs").readFileSync("pkg.tgz")).digest("base64")')
 echo '{"dependencies":{"local-only":"1.0.0"}}' > package.json
 echo '{"lockfileVersion":3,"packages":{"":{"dependencies":{"local-only":"1.0.0"}},"node_modules/local-only":{"version":"1.0.0","resolved":"https://registry.npmjs.org/local-only/-/local-only-1.0.0.tgz","integrity":"'$integrity'"}}}' > package-lock.json
+if [ "$1" = corrupt ]; then
+    hex=$(node -p 'Buffer.from(process.argv[1].slice(7),"base64").toString("hex")' "$integrity")
+    content="$npm_config_cache/_cacache/content-v2/sha512/$(echo "$hex" | cut -c1-2)/$(echo "$hex" | cut -c3-4)/$(echo "$hex" | cut -c5-)"
+    test -s "$content"
+    chmod u+w "$content"
+    echo changed > "$content"
+    rm -r package pkg.tgz
+    if npm ci >log 2>&1 || ! grep -Eq 'EINTEGRITY|ENOTCACHED' log; then cat log; exit 1; fi
+    test ! -e node_modules/local-only/proof
+    echo "cache $1 ok"
+    exit 0
+fi
 if [ "$1" != warm ]; then
     if npm ci >log 2>&1 || ! grep -q ENOTCACHED log; then cat log; exit 1; fi
     if [ "$1" = seed ]; then npm cache add ./pkg.tgz; fi

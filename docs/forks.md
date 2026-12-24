@@ -257,6 +257,10 @@ use private storage or read-only sources.
   a path exists only on the Docker daemon's machine, or co:op can't read it on your computer, co:op
   refuses the mount. Use a separate bind mount whose contents co:op can inspect. co:op's own private
   volumes are exempt only when co:op can identify them exactly.
+- An ordinary fork reuses the project's download cache. Each isolated fork keeps its own
+  cache across sessions, including through a linked parent directory or with the parent's policy.
+  Recreating a fork starts a new cache. Publication checks reuse downloads only for the
+  same fork and candidate tree.
 - Dependency and toolchain caches you enable are shared storage you choose to trust. co:op checks
   their exact local volume-driver configuration, but can't promise that daemon contents it can't
   read are safe or independent. co:op refuses custom cache drivers and caches backed by bind mounts.

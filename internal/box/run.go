@@ -5074,8 +5074,8 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 			return isolated(spec.IsolatedParent, forkspace.Workspace(spec.IsolatedParent, id.Name), id.Generation, spec.IsolatedTree)
 		}
 		return isolated(spec.IsolatedParent, spec.Repo, "", "")
-	case spec.PolicyRepo == "" && spec.Repo != "":
-		parent, identity, err := forkspace.ResolveProjectBinding(spec.Repo)
+	case spec.Repo != "":
+		parent, identity, err := storageBinding(spec.Repo, canonicalWorkspace(spec.Repo))
 		if err != nil {
 			return "", "", "", err
 		}
@@ -5087,7 +5087,9 @@ func projectCachePlan(spec RunSpec) (name, checkout, pool string, err error) {
 			if isIsolated {
 				return isolated(parent, spec.Repo, identity.Generation, "")
 			}
-			root = parent
+			if spec.PolicyRepo == "" || SameFolder(spec.PolicyRepo, spec.Repo) {
+				root = parent
+			}
 		}
 	}
 	if root == "" {

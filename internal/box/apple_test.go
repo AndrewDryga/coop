@@ -113,7 +113,7 @@ func TestAppleCachesAreSharedOnlyWithinTheirScope(t *testing.T) {
 	}
 	checkout, fork := t.TempDir(), t.TempDir()
 	folder := func(repo string) string {
-		mounts := []Mount{{Source: privateVolume(repo, "node_modules"), Kind: Private}}
+		mounts := []Mount{{Source: privateVolume(repo, "node_modules", ""), Kind: Private}}
 		if err := applePrivateFolders(cfg.LocalDir, repo, mounts); err != nil {
 			t.Fatal(err)
 		}

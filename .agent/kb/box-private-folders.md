@@ -58,7 +58,14 @@ Traps behind the shape:
 
 The live check is `make private-folders-e2e` (kernel and mount protection, two runs each).
 
+Resolve the named workspace binding before any canonical alias. The fork generation is
+part of each private volume name, including the directory used on Apple. For downloads
+an ordinary fork still reuses its parent, but an isolated fork keeps its generation even
+when the policy directory differs. A checked candidate keeps its explicit tree scope.
+Cleanup by checkout label still finds prior generations after an interrupted removal.
+
 ## Changelog
+- 2026-12-23 — Bound private folders to the fork generation and aligned alias handling with provider history.
 - 2026-12-23 — keep previous covers until a person approves sharing them. Test removal,
   restart and re-adding a folder under both Docker backends.
 - 2026-12-14 — a gone checkout's cache and private volumes go in the daily pass after 30 days

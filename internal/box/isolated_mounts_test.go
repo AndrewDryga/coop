@@ -644,3 +644,83 @@ func TestIsolatedMountDeniesExternalParentGitMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestForkStorageFollowsGenerationThroughAliasesAndPolicy(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "global"))
+	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "system"))
+	repo, _ := gitrepo.NewCommitted(t)
+	first, id := isolatedMountFixture(t, repo)
+	alias := filepath.Join(t.TempDir(), "current")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Fatal(err)
+	}
+	local := t.TempDir()
+	type storage struct{ cache, pool, folder, apple string }
+	read := func(path, policy string, id forkspace.Identity) storage {
+		t.Helper()
+		spec := RunSpec{Repo: path, PolicyRepo: policy, Cache: true}
+		name, owner, pool, err := projectCachePlan(spec)
+		if err != nil || owner != canonicalWorkspace(first) || pool == "" {
+			t.Fatalf("cache %q, %q, %q: %v", name, owner, pool, err)
+		}
+		mounts, err := privateFolderMounts(spec, []string{"node_modules"}, "/work")
+		if err != nil || len(mounts) != 1 {
+			t.Fatalf("private folder: %v %v", mounts, err)
+		}
+		folder := mounts[0].Source
+		if folder != privateVolume(first, "node_modules", id.Generation) || folder == privateVolume(first, "node_modules", "") {
+			t.Fatalf("wrong private folder %q", folder)
+		}
+		if err := applePrivateFolders(local, path, mounts); err != nil {
+			t.Fatal(err)
+		}
+		return storage{name, pool, folder, mounts[0].Source}
+	}
+	before := read(first, "", id)
+	for _, path := range []string{first, alias} {
+		for _, policy := range []string{"", repo, first} {
+			if got := read(path, policy, id); got != before {
+				t.Fatalf("storage changed via %s policy %s: %+v, want %+v", path, policy, got, before)
+			}
+		}
+	}
+	putHostFile(t, before.apple, "old", "before", 0600)
+	replacement := replaceCacheFixture(t, repo, first, id)
+	after := read(alias, repo, replacement)
+	if before.cache == after.cache || before.folder == after.folder || before.pool != after.pool {
+		t.Fatalf("reused storage or lost shared slots: %+v %+v", before, after)
+	}
+	if _, err := os.Stat(filepath.Join(after.apple, "old")); !os.IsNotExist(err) {
+		t.Fatalf("reused old Apple directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(before.apple, "old")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := removeApplePrivateFolders(local, first); err != nil || n != 2 {
+		t.Fatalf("cleanup %d: %v", n, err)
+	}
+}
+
+// Simulate teardown stopping after the binding is retired but before volumes
+// are reclaimed. Reuse the workspace name, leaving all cache data in place.
+func replaceCacheFixture(t *testing.T, repo, dir string, id forkspace.Identity) forkspace.Identity {
+	t.Helper()
+	unlock, err := forkspace.LockState(repo, id.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(dir); err == nil {
+		err = forkspace.RemoveGenerationIfMatchesLocked(repo, id)
+	}
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, nextID := namedIsolatedMountFixture(t, repo, id.Name)
+	if next != dir || nextID.Generation == id.Generation {
+		t.Fatal("fork recreation")
+	}
+	return nextID
+}

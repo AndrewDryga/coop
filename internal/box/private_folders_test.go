@@ -22,8 +22,8 @@ func TestPrivateFolderMountsCoverEachFolderOfALastingCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Mount{
-		{Kind: Private, Source: privateVolume(repo, "node_modules"), Target: "/work/node_modules"},
-		{Kind: Private, Source: privateVolume(repo, "apps/web/.next"), Target: "/work/apps/web/.next"},
+		{Kind: Private, Source: privateVolume(repo, "node_modules", ""), Target: "/work/node_modules"},
+		{Kind: Private, Source: privateVolume(repo, "apps/web/.next", ""), Target: "/work/apps/web/.next"},
 	}
 	if !slices.EqualFunc(mounts, want, mountsEqual) {
 		t.Fatalf("mounts = %+v, want %+v", mounts, want)
@@ -41,7 +41,7 @@ func TestPrivateFolderMountsCoverEachFolderOfALastingCheckout(t *testing.T) {
 	if err != nil || len(mounts) != 2 || !mounts[0].RO || !mounts[1].RO {
 		t.Fatalf("a read-only box must mount its private folder read-only: %+v, %v", mounts, err)
 	}
-	if got := RenderMounts(mounts[:1], "", ""); !slices.Equal(got, []string{"-v", privateVolume(repo, "node_modules") + ":/work/node_modules:ro"}) {
+	if got := RenderMounts(mounts[:1], "", ""); !slices.Equal(got, []string{"-v", privateVolume(repo, "node_modules", "") + ":/work/node_modules:ro"}) {
 		t.Fatalf("rendered %q", got)
 	}
 }
@@ -109,8 +109,8 @@ func TestPrivateVolumeNamesAreStableDistinctAndValid(t *testing.T) {
 	names := map[string]string{}
 	for _, folder := range []string{"node_modules", ".next", "apps/web/node_modules", "apps-web/node_modules", "Build", "build",
 		strings.Repeat("deep/", 60) + "x"} {
-		name := privateVolume(repo, folder)
-		if name != privateVolume(repo, folder) {
+		name := privateVolume(repo, folder, "")
+		if name != privateVolume(repo, folder, "") {
 			t.Fatalf("%s: the name changed between calls", folder)
 		}
 		if earlier, taken := names[name]; taken {
@@ -121,10 +121,10 @@ func TestPrivateVolumeNamesAreStableDistinctAndValid(t *testing.T) {
 			t.Fatalf("%s: %q is not a volume name co:op can inspect", folder, name)
 		}
 	}
-	if privateVolume(repo, "node_modules") == privateVolume(other, "node_modules") {
+	if privateVolume(repo, "node_modules", "") == privateVolume(other, "node_modules", "") {
 		t.Fatal("two checkouts share a private volume")
 	}
-	if got := privateVolume(repo, "node_modules"); !strings.HasSuffix(got, "-node_modules") && boxAgentIdentity() == (agentIdentity{1000, 1000}) {
+	if got := privateVolume(repo, "node_modules", ""); !strings.HasSuffix(got, "-node_modules") && boxAgentIdentity() == (agentIdentity{1000, 1000}) {
 		t.Fatalf("a plain folder name must read as itself: %s", got)
 	}
 }
