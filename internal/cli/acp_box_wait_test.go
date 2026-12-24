@@ -1781,7 +1781,7 @@ func TestAnUnfilteredSessionWaitsOnlyForTheLock(t *testing.T) {
 }
 
 func TestACPChildEnvNeverInheritsAParentsWord(t *testing.T) {
-	if got := cleanACPChildEnv([]string{acpHandshakeEnv + "=1", acpLaunchedEnv + "=/elsewhere", acpLaunchWaitEnv + "=3", acpSweptEnv + "=other", desktopRecoveryFD + "=4", "PATH=/usr/bin"}); !slices.Equal(got, []string{"PATH=/usr/bin"}) {
+	if got := cleanACPChildEnv([]string{acpHandshakeEnv + "=1", acpLaunchedEnv + "=/elsewhere", acpLaunchWaitEnv + "=3", acpMountCheckEnv + "=4", acpSweptEnv + "=other", desktopRecoveryFD + "=4", "PATH=/usr/bin"}); !slices.Equal(got, []string{"PATH=/usr/bin"}) {
 		t.Fatalf("cleaned = %v", got)
 	}
 }

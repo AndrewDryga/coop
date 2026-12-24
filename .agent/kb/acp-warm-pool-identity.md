@@ -2,7 +2,7 @@
 name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
-sources: [internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
+sources: [internal/cli/acp_mount_check.go, internal/box/mounts.go, internal/box/run.go, internal/box/session_shares_test.go, internal/box/session_shares.go, internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
 updated: 2026-12-24
 ---
 Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
@@ -20,8 +20,16 @@ folders. Only children eligible for private volumes include the folders. The
 inner process checks the actual guard's share list and mounted folders before
 launch. Both kinds of parked children go through the same comparison before
 replay. A stale child stops and the ordinary spawn path takes over. A switch can
-still take a child preparing its files. The binding excludes source contents,
-mtimes and general ignore rules. Active sessions keep their admission.
+still take a child preparing its files. The digest excludes source contents,
+mtimes and general ignore rules.
+
+The supervisor also asks the inner host process once, before checking that digest.
+The dedicated socket carries one byte each way. A mount-backed child compares the
+current covers, spellings, ignore rules, approved sharing and policy snapshots with
+its admission. An ordinary tracked edit leaves the spare usable. Before registration
+the mandatory final launch check is still ahead. Kernel-backed children need no
+extra walk. A closed or slow channel costs a cold launch. An active writable bind
+still cannot cover an absent name first created after handoff.
 
 Desktop conversations (`COOP_DESKTOP_ACP=1`) start the pool asynchronously on the first
 `Hooks.PromptWritten`. A held prompt, failed write, initialization or grace timer cannot
@@ -135,6 +143,8 @@ editor session's (`COOP_ACP_INNER`, no session run ID): a session daemon's child
 and still reports the stop.
 
 ## Changelog
+
+- 2026-12-24. Recheck fallback covers before a parked child serves a switch.
 
 - 2026-12-24. Check file approvals on parked editor children at both launch and reuse.
 - 2026-12-16 — Raised the desktop launch limit to five. Only one spare can start at a time.

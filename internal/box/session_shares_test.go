@@ -1,6 +1,7 @@
 package box
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -128,6 +129,59 @@ func TestSessionSharesFromParkedGuard(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(false)
+		})
+	}
+}
+
+func TestParkedMountsBeforeUse(t *testing.T) {
+	pinHome(t)
+	t.Setenv(ServiceStateRootEnv, t.TempDir())
+	for _, change := range []string{"new ignored file", "rule", "policy", "source", "tracked settings"} {
+		t.Run(change, func(t *testing.T) {
+			repo, git := gitSettingsProject(t)
+			repo = realPath(t, repo)
+			write := func(path, data string) { writeRepoFile(t, filepath.Join(repo, path), data) }
+			write(".gitignore", ".vscode/*.json\n")
+			write(".coopignore", "private-data\n")
+			write(".vscode/settings.json", "{}")
+			git("add", "-f", ".vscode/settings.json")
+			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", AllowCaseExposedSecrets: true}
+			expected := SessionSharing(repo, false)
+			var check func(context.Context) error
+			var launched bool
+			code, err := Run(cfg, recorderRuntime(t, filepath.Join(t.TempDir(), "record")), RunSpec{
+				Image: "i", Repo: repo, Workdir: "/workspace", Cmd: []string{"true"}, Batch: true, Quiet: true,
+				ExpectedShares: expected,
+				OnParkedMounts: func(f func(context.Context) error) { check = f },
+				OnRuntimeLaunch: func() {
+					launched = true
+					if check == nil || check(t.Context()) != nil {
+						t.Fatal("missing or stale at launch")
+					}
+					switch change {
+					case "new ignored file":
+						write(".vscode/tasks.json", "local")
+					case "rule":
+						write(".gitignore", ".vscode/*.json\n.zed/*.json\n")
+					case "policy":
+						write(".coopignore", "other-data\n")
+					case "source":
+						write("main.go", "package main\n")
+					case "tracked settings":
+						write(".vscode/settings.json", "{\"enabled\":true}")
+					}
+					if SessionSharing(repo, false) != expected {
+						t.Fatal("fixture must not change the approval digest")
+					}
+					want := change == "source" || change == "tracked settings"
+					if err := check(t.Context()); (err == nil) != want {
+						t.Errorf("recheck = %v, want reuse %t", err, want)
+					}
+				},
+			})
+			if err != nil || !launched || code != 0 {
+				t.Fatalf("launched=%v, exit=%d, err=%v", launched, code, err)
+			}
 		})
 	}
 }

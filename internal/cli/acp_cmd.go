@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -157,6 +158,14 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 	// supervises; the INNER (COOP_ACP_INNER=1) runs the box.
 	inner := args // the args the supervisor re-execs as `coop acp <inner>`; the inner re-parses them
 	innerProcess := os.Getenv("COOP_ACP_INNER") != ""
+	var parked parkedMounts
+	if innerProcess && forkspace.ExecutionRole(os.Getenv("COOP_ACP_ACTIVITY_ROLE")) == forkspace.ExecutionRoleWarm && !acpHoldingChild() {
+		closeCheck, err := parked.listen()
+		if err != nil {
+			return 1, err
+		}
+		defer closeCheck()
+	}
 	// The label comes off before every other option, in both processes, so no other parser reads
 	// its text. The outer refuses a bad one before anything starts; the inner records it on its box.
 	label, args, err := extractACPLabel("coop acp", args)
@@ -481,6 +490,7 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 	}
 	spec.HandshakeOnly = os.Getenv(acpHandshakeEnv) == "1"
 	if innerProcess && spec.ActivityRole == forkspace.ExecutionRoleWarm && !spec.HandshakeOnly {
+		spec.OnParkedMounts = parked.register
 		spec.ExpectedShares = os.Getenv(acpSharingEnv)
 		if spec.ExpectedShares == "" {
 			return 1, errors.New("missing file approval identity for the parked editor box")
@@ -1398,7 +1408,7 @@ func cleanACPChildEnv(env []string) []string {
 		switch key {
 		// The network capture is minted per child by this supervisor. An inherited
 		// one names a snapshot this session never admitted, so it never rides in.
-		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpSharingEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
+		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpSharingEnv, acpMountCheckEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
 			box.SessionNetworkCaptureEnv, acpSweptEnv, desktopRecoveryFD, desktopSlotEnv:
 			continue
 		}
@@ -1646,6 +1656,20 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		cmd.ExtraFiles = []*os.File{waitW}
 		env = append(env, acpLaunchWaitEnv+"=3")
 	}
+	var mountCheck net.Conn
+	if sharing != "" {
+		var childEnd *os.File
+		mountCheck, childEnd, err = acpMountPair(cmd, &env)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			_ = childEnd.Close()
+			if preparing {
+				_ = mountCheck.Close()
+			}
+		}()
+	}
 	// A real box that cannot start says why here, for the thread that waits on it.
 	refusedPath := ""
 	if !holdPrompts {
@@ -1672,6 +1696,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	var refused atomic.Pointer[string]
 	go func() {
 		_ = cmd.Wait()
+		if mountCheck != nil {
+			_ = mountCheck.Close()
+		}
 		if why := readACPRefusal(refusedPath); why != "" {
 			refused.Store(&why)
 		}
@@ -1772,7 +1799,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}
 	}
 	if sharing != "" {
-		child.SharesCurrent = func() bool { return a.acpSharing() == sharing }
+		child.SharesCurrent = func() bool { return currentParkedMounts(mountCheck) && a.acpSharing() == sharing }
 	}
 	if mcpPath != "" {
 		child.MCPServers = sync.OnceValues(func() (mcp.SessionServers, error) {

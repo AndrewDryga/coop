@@ -292,6 +292,9 @@ type RunSpec struct {
 	MCPHandoffID string
 	// ExpectedShares binds a parked editor child to its supervisor's file approvals.
 	ExpectedShares string `json:"-"`
+	// OnParkedMounts supplies the host with the same check used at
+	// mount admission, for the one handoff from idle to active.
+	OnParkedMounts func(func(context.Context) error) `json:"-"`
 	// networkSmoke is the host preflight permit. Unexported on purpose: only the
 	// in-package setup workflow can drive a smoke through this same engine, so
 	// what it proves is exactly what a workload later gets.
@@ -1739,6 +1742,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	if err := shares.checkMounts(spec.ExpectedShares, privateMounts, workdir); err != nil {
 		return -1, err
+	}
+	if fallback != nil && spec.OnParkedMounts != nil {
+		// Capture the mount policy now. A later Docker binding can replace cfg.
+		admitted := cfg
+		spec.OnParkedMounts(func(ctx context.Context) error {
+			return fallback.revalidate(ctx, admitted)
+		})
 	}
 	mounts = withPrivateFolders(mounts, privateMounts)
 	if mountProtected && spec.DesktopBrief {

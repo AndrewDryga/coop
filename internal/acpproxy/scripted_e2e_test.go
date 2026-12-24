@@ -273,11 +273,12 @@ func TestScriptedACPCarryAcrossProviderSwitches(t *testing.T) {
 // bench. The parked codex box is the fixture's first codex generation, or, when that one exits as it
 // starts, the second, which the pool starts in its place.
 func TestScriptedACPProviderSwitchIsServedWarm(t *testing.T) {
-	t.Run("by the box parked first", func(t *testing.T) { scriptedWarmSwitch(t, false) })
-	t.Run("by the box that replaced a parked box that exited", func(t *testing.T) { scriptedWarmSwitch(t, true) })
+	t.Run("by the box parked first", func(t *testing.T) { scriptedWarmSwitch(t, false, false) })
+	t.Run("by the box that replaced a parked box that exited", func(t *testing.T) { scriptedWarmSwitch(t, true, false) })
+	t.Run("cold after file policy changed", func(t *testing.T) { scriptedWarmSwitch(t, false, true) })
 }
 
-func scriptedWarmSwitch(t *testing.T, firstExits bool) {
+func scriptedWarmSwitch(t *testing.T, firstExits, changePolicy bool) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +295,9 @@ func scriptedWarmSwitch(t *testing.T, firstExits bool) {
 	exits, parks := "", 1
 	if firstExits {
 		exits, parks = `[{"exit":true}], `, 2
+	} else if changePolicy {
+		// The stale generation must never receive the editor's first frame.
+		exits = `[{"method":"initialize","result":{"protocolVersion":1}}], `
 	}
 	planPath := filepath.Join(tmp, "plan.json")
 	plan := `{
@@ -337,11 +341,29 @@ func scriptedWarmSwitch(t *testing.T, firstExits bool) {
 	if replaced := strings.Contains(readFileString(trace), "warm pool: codex@default exited while parked; starting another"); replaced != firstExits {
 		t.Fatalf("the trace names a replaced parked box: %v, want %v; trace:\n%s", replaced, firstExits, readFileString(trace))
 	}
+	parked := filepath.Join(tmp, "fixture-state", "codex-0", "wire.jsonl")
+	if changePolicy {
+		// The supervisor may park a child before it has planned its mounts.
+		wait.For(t, "parked provider process running", func() bool {
+			_, err := os.Stat(parked)
+			return err == nil
+		})
+		if err := os.WriteFile(filepath.Join(repo, ".coopignore"), []byte("private-data\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	switchScriptedProvider(t, ctx, proc, sid, "codex")
 	promptScripted(t, ctx, proc, sid, "a question", "codex answer")
 	text := readFileString(trace)
-	if !strings.Contains(text, "spawn: warm box for codex@default") || strings.Contains(text, "spawn: cold box for codex@") {
-		t.Fatalf("the switch to codex was not served by the parked box; trace:\n%s", text)
+	warm := strings.Contains(text, "spawn: warm box for codex@default")
+	cold := strings.Contains(text, "spawn: cold box for codex@")
+	if warm == changePolicy || cold != changePolicy {
+		t.Fatalf("wrong provider reuse after policy change=%t; trace:\n%s", changePolicy, text)
+	}
+	if changePolicy {
+		if data, err := os.ReadFile(parked); err != nil || len(data) != 0 {
+			t.Fatalf("stale provider received %d bytes: %v", len(data), err)
+		}
 	}
 	if !strings.Contains(text, "replay: codex@default is live on codex-acp fixture") {
 		t.Fatalf("the trace does not name the adapter the switch now runs on:\n%s", text)

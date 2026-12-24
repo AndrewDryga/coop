@@ -110,6 +110,13 @@ func TestACPChildrenRequestTheirOwnMCPHandoff(t *testing.T) {
 				"if [ -n \"${COOP_SESSION_MCP_HANDOFF-}\" ]; then\n" +
 				"  printf '{\"run_id\":\"%s\",\"mcpServers\":[{\"name\":\"shared\",\"command\":\"node\"}]}\\n' \"${COOP_ACP_MCP_ID-}\" > \"$COOP_SESSION_MCP_HANDOFF\"\nfi\n" +
 				"printf '%s\\n%s\\n%s\\n' \"${COOP_ACP_MCP_ID-}\" \"${COOP_SESSION_MCP_HANDOFF-}\" \"${COOP_ACP_EXPECTED_SHARING-}\" > " + strconv.Quote(recorded) + "\n"
+			if shape.role == forkspace.ExecutionRoleWarm {
+				body += `fd=$COOP_ACP_MOUNT_CHECK_FD
+test "$(dd bs=1 count=1 <&"$fd" 2>/dev/null)" = '?' || exit 2
+printf Y >&"$fd"
+read -r line
+`
+			}
 			if err := os.WriteFile(shim, []byte(body), 0o700); err != nil {
 				t.Fatal(err)
 			}
