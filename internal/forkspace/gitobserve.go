@@ -62,11 +62,17 @@ func copyObservationIndex(ctx context.Context, view *gitView) error {
 		// Index version 4 compresses the paths, which git documents as 30-50% smaller on large repositories.
 		err = fmt.Errorf("%w; if it should, `git update-index --index-version 4` in the repository writes a smaller one", err)
 	}
-	err = errors.Join(err, root.Close())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if errors.Is(err, os.ErrNotExist) {
+		return root.Close() // a new repository has no index yet
 	}
-	return nil
+	if err == nil {
+		err = view.splitIndex(ctx, root, true)
+	}
+	return errors.Join(err, root.Close())
+}
+
+func (v *gitView) observationEnv(base []string) []string {
+	return append(v.envFrom(base), "GIT_INDEX_FILE="+filepath.Join(v.dir, "index"))
 }
 
 func observationGitCommand(ctx context.Context, repository string, args ...string) (*exec.Cmd, func(), error) {
@@ -109,8 +115,7 @@ func observationGitCommandWithCheckout(ctx context.Context, repository string, c
 			return nil, nil, err
 		}
 	}
-	cmd := TrustedGitCommand(ctx, repository, view.envFrom(IndependentGitEnv()), args...)
-	cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(view.dir, "index"))
+	cmd := TrustedGitCommand(ctx, repository, view.observationEnv(IndependentGitEnv()), args...)
 	return cmd, cleanup, nil
 }
 
@@ -151,6 +156,9 @@ func CheckoutIsolatedTree(ctx context.Context, repository, before, publication s
 		return err
 	}
 	if err := checkGitPublicationDir(view.gitDir); err != nil {
+		return err
+	}
+	if err := view.checkLiveIndex(ctx); err != nil {
 		return err
 	}
 	// read-tree expects refreshed stat data. The caller already verifies all bytes
@@ -275,7 +283,7 @@ func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedC
 		}
 		_ = enc.Encode([]any{err == nil, data})
 	}
-	env := append(view.envFrom(IndependentGitEnv()), "GIT_INDEX_FILE="+filepath.Join(view.dir, "index"))
+	env := view.observationEnv(IndependentGitEnv())
 	tip, err := TrustedGitCommand(ctx, repo, env, "rev-parse", "--verify", "--quiet", "HEAD").Output()
 	if err != nil {
 		// A symbolic HEAD in a new repository can still have staged files.

@@ -2,7 +2,7 @@
 name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
-sources: [gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
+sources: [internal/forkspace/git_split_index.go, gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/forkspace/reviewed_index.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
 updated: 2026-12-23
 ---
 
@@ -75,6 +75,17 @@ it only decides which paths are ignored and nothing co:op runs prints it. Limits
 (`gitFileTooLargeError` names the file and both sizes; an oversize index also gets
 `git update-index --index-version 4`, which git documents as 30-50% smaller). A plain
 `os.ReadFile` there waits forever on a FIFO with no writer and reads `/dev/zero` without end.
+For a [split index](https://git-scm.com/docs/gitformat-index#_split_index),
+a review or fsck copies the active shared base from this worktree alongside the
+index. The two copies share the size limit. Git can update the base timestamp on
+read, so even a read-only inspection needs its own base. A stale base never joins
+a review. Operational Git checks the active base before opening the live
+index. Commands under the trusted view set `core.splitIndex=false` for that
+invocation. Otherwise Git can write a new base inside the private view and leave
+the real index referring to a file the next host command cannot find. A Coop
+write may consolidate the physical index. Staged changes and user settings
+survive, and native Git can [split it again](https://git-scm.com/docs/git-update-index#_split_index).
+
 In-process, `gitViewsMu` guards only the view map and root; each view refreshes under its own `mu`,
 so a stalled refresh holds up only that repository (`TestGitViewStalledRefreshNeverHoldsUpAnotherView`
 stalls one view with a PATH shim). The environment (`GIT_WORK_TREE`) is built under that `mu`, and a
@@ -469,6 +480,8 @@ Setup checks again after signing and before applying its staged delta.
 This read takes no lock and cannot reserve the checkout against a later edit.
 
 ## Changelog
+
+- 2026-12-23 — Include the active split base in private observations and keep writes independent of the Git view.
 - 2026-12-23 — Share the worktree operation check between setup and isolated publication.
 
 - 2026-12-23 — Verified setup commit checks against concurrent staging, branch changes and index lock recovery.

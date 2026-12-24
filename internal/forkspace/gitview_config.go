@@ -45,12 +45,13 @@ func readGitConfigSource(localConfig string) ([]byte, error) {
 
 // projectGitConfig is the allowlisted projection of config bytes already read: git's own parse
 // of exactly those bytes, so the same bytes always give the same projection.
-func projectGitConfig(ctx context.Context, data []byte, scratchDir string) ([]byte, error) {
+func projectGitConfig(ctx context.Context, data []byte, scratchDir string) ([]byte, int, error) {
 	records, err := gitConfigRecords(ctx, data, scratchDir)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return projectGitRecords(records)
+	config, err := projectGitRecords(records)
+	return config, indexHashBytes(records), err
 }
 
 func projectGitRecords(records [][]byte) ([]byte, error) {

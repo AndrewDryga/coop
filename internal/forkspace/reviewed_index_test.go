@@ -8,7 +8,7 @@ import (
 )
 
 func TestReviewedIndexUpdate(t *testing.T) {
-	for _, mode := range []string{"replay", "concurrent", "locked", "invalid", "skip-worktree"} {
+	for _, mode := range []string{"replay", "concurrent", "locked", "invalid", "skip-worktree", "split", "global"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, git := viewTestRepo(t)
 			out := func(args ...string) string { return strings.TrimSpace(string(readOut(t, repo, args...))) }
@@ -31,6 +31,14 @@ func TestReviewedIndexUpdate(t *testing.T) {
 				write("tracked.txt", "partial")
 				git("add", "tracked.txt")
 			}
+			if mode == "global" {
+				if err := os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), []byte("[core]\n splitIndex = true\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "split" {
+				git("update-index", "--split-index")
+			}
 			write("tracked.txt", "later")
 			write("two", "new save")
 			if err := u.Check(t.Context(), repo); err != nil {
@@ -45,10 +53,18 @@ func TestReviewedIndexUpdate(t *testing.T) {
 				u.After = "HEAD"
 			}
 			staged := out("ls-files", "-sv")
-			if mode == "replay" || mode == "skip-worktree" {
+			if mode == "replay" || mode == "skip-worktree" || mode == "split" || mode == "global" {
 				for range 2 {
 					if err := u.Apply(repo); err != nil {
 						t.Fatal(err)
+					}
+					if mode == "split" || mode == "global" {
+						if _, err := ObserveGit(t.Context(), repo, "ls-files", "--stage"); err != nil {
+							t.Fatal(err)
+						}
+						if mode == "global" && out("config", "--global", "--get", "core.splitIndex") != "true" {
+							t.Fatal("user preference changed")
+						}
 					}
 					if out("show", ":one") != "first" || out("show", ":two") != "second" || out("ls-files", "-sv", "tracked.txt") != staged {
 						t.Fatalf("wrong index after apply: %s", out("ls-files", "-sv"))

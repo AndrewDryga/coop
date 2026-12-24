@@ -21,7 +21,10 @@ func RunGitFsck(ctx context.Context, dir string, env []string, stdout, stderr io
 		return err
 	}
 	defer os.RemoveAll(view.dir)
-	cmd := TrustedGitCommand(ctx, dir, view.envFrom(env), append([]string{"fsck", "--no-reflogs"}, args...)...)
+	if err := copyObservationIndex(ctx, view); err != nil {
+		return err
+	}
+	cmd := TrustedGitCommand(ctx, dir, view.observationEnv(env), append([]string{"fsck", "--no-reflogs"}, args...)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()
 }
@@ -105,7 +108,7 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err := os.Symlink(filepath.Join(commonDir, "objects"), filepath.Join(dir, "objects")); err != nil {
 		return nil, err
 	}
-	view := &gitView{workTree: workTree, gitDir: gitDir, commonDir: commonDir, dir: dir}
+	view := &gitView{workTree: workTree, gitDir: gitDir, commonDir: commonDir, dir: dir, hashBytes: indexHashBytes(records)}
 	// Bind checkout reviews to sparse settings in this exact snapshot.
 	// Keep them out of the commands that operate on the private index.
 	for _, record := range records {

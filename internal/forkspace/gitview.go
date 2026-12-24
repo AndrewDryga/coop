@@ -53,6 +53,10 @@ import (
 var gitViewHardening = []string{
 	"-c", "gc.auto=0",
 	"-c", "maintenance.auto=false",
+	// The index lives outside this GIT_DIR. A split base created here
+	// would disappear with the view. Keep our writes self-contained,
+	// without changing the user's choice for subsequent native Git writes.
+	"-c", "core.splitIndex=false",
 	"-c", "fetch.writeCommitGraph=false",
 	// The box can write objects/info/commit-graph, which git reads for parents and generation
 	// numbers instead of the commit objects: ancestry answers must come from the objects alone.
@@ -77,6 +81,7 @@ type gitView struct {
 	configSource, config []byte
 	projected            bool
 	sparseConfig         [][]byte // snapshot only, never passed to Git
+	hashBytes            int      // object ID width in Git index records
 }
 
 var (
@@ -303,6 +308,9 @@ func openGitView(ctx context.Context, workTree string, base []string) (*gitView,
 			forgetGitView(view)
 		}
 		return nil, nil, fmt.Errorf("trusted git view of %s: %w", workTree, err)
+	}
+	if err := view.checkLiveIndex(ctx); err != nil {
+		return nil, nil, err
 	}
 	return view, view.envFrom(base), nil
 }
@@ -823,11 +831,11 @@ func (v *gitView) refresh(ctx context.Context) error {
 		return err
 	}
 	if !v.projected || !bytes.Equal(source, v.configSource) {
-		config, err := projectGitConfig(ctx, source, v.dir)
+		config, width, err := projectGitConfig(ctx, source, v.dir)
 		if err != nil {
 			return err
 		}
-		v.configSource, v.config, v.projected = source, config, true
+		v.configSource, v.config, v.projected, v.hashBytes = source, config, true, width
 	}
 	// Written only when the view's file differs: another process sharing the view may have left
 	// its own projection, and an unchanged write would cost an fsync before every command.

@@ -136,8 +136,7 @@ func HookFolderTracked(ctx context.Context, repo, rel string, linkedConfig []byt
 		{"rev-list", "--all", "--full-history", "-1", "--", spec},
 	} {
 		var found hookHistoryOutput
-		cmd := TrustedGitCommand(ctx, repo, view.envFrom(IndependentGitEnv()), args...)
-		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(view.dir, "index"))
+		cmd := TrustedGitCommand(ctx, repo, view.observationEnv(IndependentGitEnv()), args...)
 		cmd.Stdout = &found
 		if err := cmd.Run(); err != nil {
 			return true, err

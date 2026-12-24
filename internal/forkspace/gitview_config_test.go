@@ -14,7 +14,8 @@ func trustedGitConfig(ctx context.Context, localConfig, scratchDir string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	return projectGitConfig(ctx, data, scratchDir)
+	config, _, err := projectGitConfig(ctx, data, scratchDir)
+	return config, err
 }
 
 // The projected config keeps what git needs to operate on the repository and nothing it would
