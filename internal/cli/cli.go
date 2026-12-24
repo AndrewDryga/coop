@@ -682,6 +682,8 @@ func (a *app) dispatch(argv []string) (int, error) {
 		return a.cmdNet(rest)
 	case "secrets": // host-wide saved secrets (no project needed); find scans this project
 		return a.cmdSecrets(rest)
+	case "mcp": // host-wide: which projects get each shared MCP server (no project needed)
+		return a.cmdMCP(rest)
 	case "setup": // host-wide: optional machine setup (no project needed)
 		return a.cmdSetup(rest)
 	case "eval": // compare a preset/loop/build change before and after (no project needed)
@@ -749,7 +751,7 @@ func (a *app) cmdBacklog(args []string) (int, error) {
 // completion menu, and the manual's coverage list. Keep in sync with the dispatch switch above.
 var topLevelCommands = []string{
 	"run", "shell", "login", "credentials", "presets", "models", "usage", "acp", "fork", "tasks", "context", "backlog",
-	"loop", "stop", "up", "down", "uses", "init", "doctor", "approve", "net", "secrets", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
+	"loop", "stop", "up", "down", "uses", "init", "doctor", "approve", "net", "secrets", "mcp", "eval", "sign", "build", "update", "setup", "completion", "prompt", "status", "sessions", "help", "version",
 }
 
 // helpForPath prints the page for one command PATH, so `coop help tasks add` and
@@ -894,6 +896,8 @@ func familyVerbs(cmd string) ([]string, bool) {
 		return setupCommands, true
 	case "secrets":
 		return secretsCommands, true
+	case "mcp":
+		return mcpCommands, true
 	case "eval":
 		return evalCommands, true
 	case "sessions":

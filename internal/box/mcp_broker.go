@@ -205,18 +205,15 @@ func mcpScrubNames(cfg *config.Config, spec RunSpec) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		names, loaded = active, cfg.MCPFile
+		names, loaded = slices.Concat(active, spec.hiddenMCPTokens), cfg.MCPFile
 	}
 	if !spec.Homes {
 		return names, nil
 	}
-	var files []string
-	for _, file := range []string{cfg.DefaultMCPFile(), cfg.ChosenMCPFile(), cfg.MCPFile} {
-		if file != "" && file != loaded && !slices.Contains(files, file) {
-			files = append(files, file)
+	for _, file := range mcpTokenFiles(cfg) {
+		if file == loaded {
+			continue
 		}
-	}
-	for _, file := range files {
 		source, err := resolveMCPSource(file, mcpSourceRoots(cfg, spec), true)
 		if err != nil {
 			return nil, err
@@ -229,6 +226,17 @@ func mcpScrubNames(cfg *config.Config, spec RunSpec) ([]string, error) {
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil
+}
+
+// mcpTokenFiles are the MCP files whose tokens the env file may hold, whichever is active, or none.
+func mcpTokenFiles(cfg *config.Config) []string {
+	var files []string
+	for _, file := range []string{cfg.DefaultMCPFile(), cfg.ChosenMCPFile(), cfg.MCPFile} {
+		if file != "" && !slices.Contains(files, file) {
+			files = append(files, file)
+		}
+	}
+	return files
 }
 
 // writeMCPSnapshots writes the two files every projection reads — the snapshot the generators,

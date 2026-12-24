@@ -127,6 +127,7 @@
 <li class="reference-subsection"><a href="#files-and-terminals-on-your-computer">Files and terminals on your computer</a></li>
 <li><a href="#mcp-servers">MCP servers</a></li>
 <li class="reference-subsection"><a href="#where-the-file-lives">Where the file lives</a></li>
+<li class="reference-subsection"><a href="#choose-the-projects">Choose the projects</a></li>
 <li class="reference-subsection"><a href="#how-each-agent-gets-them">How each agent gets them</a></li>
 <li class="reference-subsection"><a href="#tokens-and-headers">Tokens and headers</a></li>
 <li class="reference-subsection"><a href="#sse-servers">SSE servers</a></li>
@@ -523,7 +524,8 @@ data still shows. Inside a code block, a Markdown image and a line that starts l
 definition, such as <code>[key: string]: number;</code>, show a backslash.</p>
 <p><code>coop claude</code> and <code>coop loop</code> have no editor connection, so none of this applies to them.</p>
 </section><section class="doc-section reference-section" id="mcp-servers"><h2>MCP servers</h2>
-<p>Define your MCP servers once, in one shared file, and co:op gives them to every agent. <code>coop init</code>
+<p>Define your MCP servers once, in one shared file, and co:op gives them to every agent, in every
+project or only in the <a href="#choose-the-projects">projects you choose</a>. <code>coop init</code>
 creates an empty <code>~/.config/coop/agents/mcp.json</code> in the standard <code>{ &#34;mcpServers&#34;: { ... } }</code>
 format. Add your servers to it:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">JSON</p><pre class="code" role="region" aria-label="MCP servers code example" tabindex="0" data-copy-source=""><code class="language-json">{
@@ -591,6 +593,20 @@ read, co:op stops that launch:</p>
 </tr>
 </tbody>
 </table></div></div>
+<h3 id="choose-the-projects">Choose the projects</h3>
+<p>A server goes to every project until you choose its projects:</p>
+<div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Choose the projects code example" tabindex="0"><code class="language-bash">coop mcp                                      # your servers and who gets them
+coop mcp projects sentry ~/src/web ~/src/api  # only these two projects
+coop mcp projects sentry --all                # every project again
+</code></pre></div>
+<p>The folders replace the server&#39;s earlier list, and <code>--none</code> gives it to no project. A fork gets the
+servers of the project it was made from. Boxes of other projects don&#39;t get the server, or any token
+variable from your env file that only that server reads, even with MCP turned off. The list goes by
+server name, so choose the projects again after you rename a server. Running boxes keep their servers until they
+restart.</p>
+<p>co:op keeps the list in <code>~/.config/coop/mcp-projects.json</code>, outside every box. If the file can&#39;t be
+read, co:op refuses to start a box that loads your servers. A project can&#39;t take the name of one of
+your servers for its own, even when it doesn&#39;t get that server.</p>
 <h3 id="how-each-agent-gets-them">How each agent gets them</h3>
 <p>At launch, co:op passes the shared servers to each agent in the agent&#39;s own format:</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="How each agent gets them table"><table class="ref">

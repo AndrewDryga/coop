@@ -251,6 +251,9 @@ type RunSpec struct {
 	// claudeMCPFile is claude's own view of it, mounted for --mcp-config.
 	mcpSnapshot   []byte
 	claudeMCPFile string
+	// hiddenMCPTokens are the variables read only by shared servers this project does not get
+	// (hiddenMCPTokens). No box of the project gets them, whatever its network.
+	hiddenMCPTokens []string
 	// projectMCPNames are the snapshot's servers that came from the project's mcp:, for an editor
 	// session to let its own server of the same name win.
 	projectMCPNames []string
@@ -961,6 +964,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.ControllerRuntime != nil && composeFile != "" && (cfg.Egress != "open" || !rt.SupportsCompose()) {
 		return -1, errors.New("required project services need an open Compose-capable runtime")
 	}
+	if spec.hiddenMCPTokens, err = hiddenMCPTokens(cfg, spec, policyRepo); err != nil {
+		return -1, fmt.Errorf("keep other projects' MCP tokens out: %w", err)
+	}
 	var mcpSnapshot []byte
 	if spec.Homes && !spec.Login && !spec.FormatCorrection {
 		mcpSource := cfg.MCPFile
@@ -975,6 +981,9 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		mcpSnapshot, _, err = mcp.ReadValidatedSnapshot(mcpSource)
 		if err != nil {
 			return -1, fmt.Errorf("mcp.json: %w", err)
+		}
+		if mcpSnapshot, err = mcpForProject(cfg, spec, policyRepo, mcpSnapshot); err != nil {
+			return -1, fmt.Errorf("choose the project's MCP servers: %w", err)
 		}
 		// Merged before every projection, so each agent gets them.
 		if mcpSnapshot, spec.projectMCPNames, err = projectMCPForRun(cfg, spec, policyRepo, p, mcpSnapshot); err != nil {
@@ -3143,6 +3152,9 @@ func prepareBoxEnvFileWithMarkers(cfg *config.Config, spec RunSpec, artifacts co
 				drop[key] = true
 			}
 		}
+	}
+	for _, name := range spec.hiddenMCPTokens {
+		drop[name] = true
 	}
 	if spec.Homes && fileExists(cfg.EnvFile()) {
 		userEnvFile = cfg.EnvFile()

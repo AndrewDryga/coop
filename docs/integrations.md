@@ -387,7 +387,8 @@ definition, such as `[key: string]: number;`, show a backslash.
 
 ## MCP servers
 
-Define your MCP servers once, in one shared file, and co:op gives them to every agent. `coop init`
+Define your MCP servers once, in one shared file, and co:op gives them to every agent, in every
+project or only in the [projects you choose](#choose-the-projects). `coop init`
 creates an empty `~/.config/coop/agents/mcp.json` in the standard `{ "mcpServers": { ... } }`
 format. Add your servers to it:
 
@@ -452,6 +453,26 @@ read, co:op stops that launch:
 | --- | --- |
 | Codex's `config.toml` | on every Codex launch |
 | Grok's `config.toml` | on a Grok launch when the shared file is active |
+
+### Choose the projects
+
+A server goes to every project until you choose its projects:
+
+```bash
+coop mcp                                      # your servers and who gets them
+coop mcp projects sentry ~/src/web ~/src/api  # only these two projects
+coop mcp projects sentry --all                # every project again
+```
+
+The folders replace the server's earlier list, and `--none` gives it to no project. A fork gets the
+servers of the project it was made from. Boxes of other projects don't get the server, or any token
+variable from your env file that only that server reads, even with MCP turned off. The list goes by
+server name, so choose the projects again after you rename a server. Running boxes keep their servers until they
+restart.
+
+co:op keeps the list in `~/.config/coop/mcp-projects.json`, outside every box. If the file can't be
+read, co:op refuses to start a box that loads your servers. A project can't take the name of one of
+your servers for its own, even when it doesn't get that server.
 
 ### How each agent gets them
 

@@ -136,25 +136,35 @@ var bearerReferenceText = regexp.MustCompile(`"bearer_token_env_var"\s*:\s*"([^"
 // file names nothing, but one that is there and cannot be read is an error: the names it holds
 // would otherwise get through.
 func ReferencedCredentialNames(path string) ([]string, error) {
+	names, others, err := SplitCredentialNames(path, func(string) bool { return true })
+	names = append(names, others...)
+	sort.Strings(names)
+	return slices.Compact(names), err
+}
+
+// SplitCredentialNames is ReferencedCredentialNames in two lists: what the servers match picks read,
+// and what the others read. A name both read is in both. The names of a file that is not JSON belong
+// to no server, so they all count as picked.
+func SplitCredentialNames(path string, match func(server string) bool) (picked, others []string, err error) {
 	data, present, err := readConfigFile(path, "shared MCP config")
 	if err != nil || !present {
-		return nil, err
+		return nil, nil, err
 	}
-	var names []string
 	var root struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
 	if json.Unmarshal(data, &root) != nil {
-		for _, match := range bearerReferenceText.FindAllSubmatch(data, -1) {
-			names = append(names, string(match[1]))
+		for _, found := range bearerReferenceText.FindAllSubmatch(data, -1) {
+			picked = append(picked, string(found[1]))
 		}
-		names = append(names, headerReferences(string(data))...)
+		return append(picked, headerReferences(string(data))...), nil, nil
 	}
-	for _, raw := range root.MCPServers {
+	for server, raw := range root.MCPServers {
 		var definition map[string]any
 		if json.Unmarshal(raw, &definition) != nil {
 			continue
 		}
+		var names []string
 		if reference, ok := definition["bearer_token_env_var"].(string); ok && reference != "" {
 			names = append(names, reference)
 		}
@@ -164,9 +174,13 @@ func ReferencedCredentialNames(path string) ([]string, error) {
 				names = append(names, headerReferences(text)...)
 			}
 		}
+		if match(server) {
+			picked = append(picked, names...)
+		} else {
+			others = append(others, names...)
+		}
 	}
-	sort.Strings(names)
-	return slices.Compact(names), nil
+	return picked, others, nil
 }
 
 // headerReferences returns the ${NAME} references inside one header value.
@@ -232,6 +246,16 @@ func RouteThroughBroker(snapshot []byte, routes map[string]BrokeredServer) ([]by
 // without internet, so it is left out, and a local (command) server stays. It returns the names it
 // left out, sorted — the snapshot unchanged when there were none.
 func WithoutRemoteServers(snapshot []byte) ([]byte, []string, error) {
+	return withoutServers(snapshot, func(_ string, s server) bool { return s.URL != "" })
+}
+
+// WithoutServers is the snapshot without the servers hidden names, unchanged when there are none.
+func WithoutServers(snapshot []byte, hidden func(name string) bool) ([]byte, error) {
+	kept, _, err := withoutServers(snapshot, func(name string, _ server) bool { return hidden(name) })
+	return kept, err
+}
+
+func withoutServers(snapshot []byte, drop func(string, server) bool) ([]byte, []string, error) {
 	if len(bytes.TrimSpace(snapshot)) == 0 {
 		return snapshot, nil, nil
 	}
@@ -239,16 +263,15 @@ func WithoutRemoteServers(snapshot []byte) ([]byte, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var remote []string
-	for name, s := range servers {
-		if s.URL != "" {
-			remote = append(remote, name)
+	var dropped []string
+	for _, name := range sortedKeys(servers) {
+		if drop(name, servers[name]) {
+			dropped = append(dropped, name)
 		}
 	}
-	if len(remote) == 0 {
+	if len(dropped) == 0 {
 		return snapshot, nil, nil
 	}
-	sort.Strings(remote)
 	root := map[string]json.RawMessage{}
 	if err := json.Unmarshal(snapshot, &root); err != nil {
 		return nil, nil, fmt.Errorf("parsing MCP snapshot: %w", err)
@@ -257,14 +280,14 @@ func WithoutRemoteServers(snapshot []byte) ([]byte, []string, error) {
 	if err := json.Unmarshal(root["mcpServers"], &definitions); err != nil {
 		return nil, nil, fmt.Errorf("parsing MCP snapshot mcpServers: %w", err)
 	}
-	for _, name := range remote {
+	for _, name := range dropped {
 		delete(definitions, name)
 	}
 	encoded, err := encodeSnapshot(root, definitions)
 	if err != nil {
 		return nil, nil, err
 	}
-	return encoded, remote, nil
+	return encoded, dropped, nil
 }
 
 // ClaudeView is the snapshot as the claude CLI reads it through --mcp-config. The pinned claude

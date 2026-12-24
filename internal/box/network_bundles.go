@@ -322,7 +322,10 @@ func networkMCPSnapshot(cfg *config.Config, spec RunSpec) ([]byte, error) {
 		return nil, err
 	}
 	snapshot, _, err := mcp.ReadValidatedSnapshot(source)
-	return snapshot, err
+	if err != nil {
+		return nil, err
+	}
+	return mcpForProject(cfg, spec, projectPolicyRepo(spec), snapshot)
 }
 
 // BrokeredMCPServers names the MCP servers a filtered run of spec reaches through the credential

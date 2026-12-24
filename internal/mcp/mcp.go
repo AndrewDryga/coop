@@ -1100,7 +1100,7 @@ func loadServerViewsData(path string, data []byte) (map[string]any, map[string]s
 	if !utf8.Valid(data) {
 		return nil, nil, fmt.Errorf("parsing %s: invalid UTF-8", path)
 	}
-	if err := rejectDuplicateJSONKeys(data); err != nil {
+	if err := RejectDuplicateJSONKeys(data); err != nil {
 		return nil, nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 	var root map[string]json.RawMessage
@@ -1164,10 +1164,10 @@ func validateCanonicalServerFields(name string, definition json.RawMessage) erro
 	return nil
 }
 
-// rejectDuplicateJSONKeys refuses an ambiguity encoding/json would otherwise resolve by silently
+// RejectDuplicateJSONKeys refuses an ambiguity encoding/json would otherwise resolve by silently
 // keeping the last value. Direct and translated consumers must see one authority, including inside
 // nested header and environment objects.
-func rejectDuplicateJSONKeys(data []byte) error {
+func RejectDuplicateJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := walkUniqueJSONValue(decoder, "root"); err != nil {

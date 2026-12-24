@@ -11,6 +11,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/eval"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/mcp"
 	"github.com/AndrewDryga/coop/internal/preset"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -350,6 +351,19 @@ func (a *app) completionCandidatesFor(prev []string, cur string) []string {
 		}
 		if len(prev) == 2 && prev[1] == "ls" {
 			return []string{"--json"}
+		}
+		return nil
+	case "mcp":
+		switch {
+		case len(prev) == 1:
+			return mcpCommands
+		case prev[1] == "ls" && len(prev) == 2:
+			return []string{"--json"}
+		case prev[1] == "projects" && len(prev) == 2:
+			names, _ := mcp.ServerNames(a.cfg.MCPFile)
+			return names
+		case prev[1] == "projects" && len(prev) == 3:
+			return []string{"--all", "--none"}
 		}
 		return nil
 	case "net":

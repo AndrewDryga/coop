@@ -189,6 +189,9 @@
 <li><a href="#coop-secrets-add-save-this-projects-value-of-a-secret">coop secrets add</a></li>
 <li><a href="#coop-secrets-use-use-a-value-another-project-already-has">coop secrets use</a></li>
 <li><a href="#coop-secrets-rm-stop-using-a-secret-here-or-delete-it">coop secrets rm</a></li>
+<li><a href="#coop-mcp-choose-which-projects-get-your-mcp-servers">coop mcp</a></li>
+<li><a href="#coop-mcp-ls-list-your-mcp-servers-and-the-projects-that-get-them">coop mcp ls</a></li>
+<li><a href="#coop-mcp-projects-give-an-mcp-server-to-chosen-projects">coop mcp projects</a></li>
 <li><a href="#coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key">coop sign</a></li>
 <li><a href="#coop-init-set-up-coop-in-this-project">coop init</a></li>
 <li><a href="#coop-build-build-the-coop-box-image">coop build</a></li>
@@ -278,6 +281,7 @@ SECURITY &amp; ISOLATION: control access, check isolation, and protect secrets
   coop net                          manage this project&#39;s network access
   coop secrets                      let boxes use API secrets they never see
   coop secrets find                 check project files for exposed secrets
+  coop mcp                          choose which projects get your MCP servers
   coop sign                         sign unpushed commits with your host key
 
 SETUP &amp; MAINTENANCE: set up projects and manage co:op on this machine
@@ -2239,7 +2243,48 @@ OPTIONS
 
 EXAMPLES
   coop secrets rm GH_TOKEN
-  coop secrets rm GH_TOKEN --all</code></pre></div></section><section class="doc-section reference-section" id="coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key"><h2>coop sign: sign this branch&#39;s unpushed commits with your host key</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sign: sign this branch&#39;s unpushed commits with your host key code example" tabindex="0"><code>Usage:
+  coop secrets rm GH_TOKEN --all</code></pre></div></section><section class="doc-section reference-section" id="coop-mcp-choose-which-projects-get-your-mcp-servers"><h2>coop mcp: choose which projects get your MCP servers</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop mcp: choose which projects get your MCP servers code example" tabindex="0"><code>Usage: coop mcp [&lt;command&gt;]
+
+COMMANDS
+  ls                          list your servers and who gets them (also the
+                              default)
+  projects &lt;server&gt; &lt;folder&gt;...
+                              give a server only to these projects
+
+  The servers are the ones in your shared MCP file. A server goes to every
+  project until you choose its projects here. A project that does not get a
+  server does not get its token either.
+
+EXAMPLES
+  coop mcp
+  coop mcp projects sentry ~/src/web ~/src/api
+
+Command options: coop help mcp &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-mcp-ls-list-your-mcp-servers-and-the-projects-that-get-them"><h2>coop mcp ls: list your MCP servers and the projects that get them</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop mcp ls: list your MCP servers and the projects that get them code example" tabindex="0"><code>Usage: coop mcp ls [--json]
+
+OPTIONS
+  --json  print every server with all of its projects for scripts
+
+  Lists the servers of your shared MCP file. A project&#39;s own servers, in mcp:
+  of .agent/project.yaml, are not in this list.
+
+EXAMPLES
+  coop mcp ls
+  coop mcp ls --json</code></pre></div></section><section class="doc-section reference-section" id="coop-mcp-projects-give-an-mcp-server-to-chosen-projects"><h2>coop mcp projects: give an MCP server to chosen projects</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop mcp projects: give an MCP server to chosen projects code example" tabindex="0"><code>Usage: coop mcp projects &lt;server&gt; (--all | --none | &lt;folder&gt;...)
+
+OPTIONS
+  --all   give the server to every project, also future ones
+  --none  give the server to no project
+
+  The folders replace the server&#39;s list of projects. Forks get the servers of
+  the project they were made from. The boxes of other projects do not get the
+  server or the token variables that only it reads.
+
+  Running boxes keep their servers until they restart.
+
+EXAMPLES
+  coop mcp projects sentry .
+  coop mcp projects sentry ~/src/web ~/src/api
+  coop mcp projects sentry --all</code></pre></div></section><section class="doc-section reference-section" id="coop-sign-sign-this-branchs-unpushed-commits-with-your-host-key"><h2>coop sign: sign this branch&#39;s unpushed commits with your host key</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop sign: sign this branch&#39;s unpushed commits with your host key code example" tabindex="0"><code>Usage:
   coop sign [--from &lt;ref&gt;]
 
 OPTIONS

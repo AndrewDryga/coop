@@ -193,6 +193,7 @@ func renderMenu(p ui.Palette, cfg *config.Config, ref bool) string {
 	row("coop net", "manage this project's network access")
 	row("coop secrets", "let boxes use API secrets they never see")
 	row("coop secrets find", "check project files for exposed secrets")
+	row("coop mcp", "choose which projects get your MCP servers")
 	row("coop sign", "sign unpushed commits with your host key")
 
 	group("SETUP & MAINTENANCE", "set up projects and manage co:op on this machine")
@@ -271,7 +272,7 @@ var manualOrder = append(append([]string{"run", "shell"}, agents.Names()...),
 	"up", "down", "uses",
 	"doctor", "approve", "net", "net settings", "net runs", "net inspect", "net check", "net blocked",
 	"net watch", "net export", "net forget", "net setup", "net recover",
-	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "sign",
+	"secrets", "secrets find", "secrets ls", "secrets add", "secrets use", "secrets rm", "mcp", "mcp ls", "mcp projects", "sign",
 	"init", "build", "update", "setup", "setup apparmor", "version",
 	"acp", "sessions", "sessions doctor", "sessions check", "sessions quiescence", "sessions compact", "sessions connect", "sessions fleet",
 	"prompt", "status", "completion")
@@ -1903,6 +1904,59 @@ EXAMPLES
   coop secrets rm GH_TOKEN
 
 Command options: coop help secrets <command>`,
+
+	"mcp": `coop mcp: choose which projects get your MCP servers
+
+Usage: coop mcp [<command>]
+
+COMMANDS
+  ls                          list your servers and who gets them (also the
+                              default)
+  projects <server> <folder>...
+                              give a server only to these projects
+
+  The servers are the ones in your shared MCP file. A server goes to every
+  project until you choose its projects here. A project that does not get a
+  server does not get its token either.
+
+EXAMPLES
+  coop mcp
+  coop mcp projects sentry ~/src/web ~/src/api
+
+Command options: coop help mcp <command>`,
+
+	"mcp ls": `coop mcp ls: list your MCP servers and the projects that get them
+
+Usage: coop mcp ls [--json]
+
+OPTIONS
+  --json  print every server with all of its projects for scripts
+
+  Lists the servers of your shared MCP file. A project's own servers, in mcp:
+  of .agent/project.yaml, are not in this list.
+
+EXAMPLES
+  coop mcp ls
+  coop mcp ls --json`,
+
+	"mcp projects": `coop mcp projects: give an MCP server to chosen projects
+
+Usage: coop mcp projects <server> (--all | --none | <folder>...)
+
+OPTIONS
+  --all   give the server to every project, also future ones
+  --none  give the server to no project
+
+  The folders replace the server's list of projects. Forks get the servers of
+  the project they were made from. The boxes of other projects do not get the
+  server or the token variables that only it reads.
+
+  Running boxes keep their servers until they restart.
+
+EXAMPLES
+  coop mcp projects sentry .
+  coop mcp projects sentry ~/src/web ~/src/api
+  coop mcp projects sentry --all`,
 
 	"secrets ls": `coop secrets ls: list saved secrets
 

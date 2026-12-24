@@ -114,7 +114,8 @@ func projectMCPForRun(cfg *config.Config, spec RunSpec, repo string, p *project.
 	for name, server := range p.MCP {
 		servers[name] = server
 	}
-	merged, skipped, err := mcp.AddProjectServers(snapshot, servers, native)
+	// The snapshot may lack a shared server this project does not get; its name still stays the person's.
+	merged, skipped, err := mcp.AddProjectServers(snapshot, servers, slices.Concat(shared, native))
 	if err != nil {
 		return nil, nil, err
 	}
