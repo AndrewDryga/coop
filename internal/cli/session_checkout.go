@@ -166,10 +166,20 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 			}
 			launch.kept = checkpoint.Key
 			ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", checkpoint.Key)
+		} else if code == 0 && runErr == nil {
+			runErr = g.CloseIdleCommand(spec.Ctx)
+			if runErr != nil {
+				code = 1
+			}
 		}
 		if spec.ForkName == "" {
 			a.signSession(spec.Repo, commits)
 		}
+		return code, runErr
+	}
+	if errors.Is(err, box.ErrDeclinedSession) {
+		launch.kept = checkpoint.Key
+		ui.Note("Declined changes remain private. Reopen with coop shell --resume-checkout %s", checkpoint.Key)
 		return code, runErr
 	}
 	launch.pending = true

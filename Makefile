@@ -528,7 +528,7 @@ filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a suppor
 	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 task-channel-e2e: ## In-box task claims, completion, handoff and concurrent gate access (needs the coop-box image)
-	@go test -tags boxruntimee2e -run '^Test(TaskChannel(LiveInARealBox|PrivateHandoff|InteractiveClaims)|DockerGateSiblingProgress)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@go test -tags boxruntimee2e -run '^Test(TaskChannel(LiveInARealBox|PrivateHandoff|PrivateSession|InteractiveClaims)|DockerGateSiblingProgress)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 private-folders-e2e: ## Check private folders, offline caches and concurrent disk scratch (needs Docker Compose and the coop-box image)
 	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache|DiskScratch)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/

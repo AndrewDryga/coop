@@ -210,6 +210,10 @@ prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run `coop run --resume-checkout <key> -- git rebase --continue`.
 If co:op stopped before printing the key, use `coop shell --list-checkouts`
 in the same project or fork. The list shows available keys, newest first.
+After a successful fresh shell or command, co:op can remove its private
+copy if it verifies that nothing changed, including ignored files and Git
+data. If that check exceeds 512 MiB, 100,000 entries or 128 directory
+levels, co:op keeps the checkout. Interrupted commands keep theirs too.
 To inspect the files or recover a stash, use `coop shell --resume-checkout <key>`.
 If sharing rules have changed, start a new session. For a stopped checkout,
 you can recover individual files from the listed folder. Treat them as

@@ -20,6 +20,7 @@ import (
 // The parent holds both the lease and the assignment record. Only its
 // randomly named checkout is mounted. Never locate a draft from its files.
 type workerDraft struct {
+	initial  commandTree
 	edits    *sourceEdits
 	covers   []string
 	state    *os.Root
@@ -30,6 +31,7 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
+	DeclinedProposal          string            `json:",omitempty"`
 	Declined                  string            `json:",omitempty"`
 	Session                   *sessionBinding   `json:",omitempty"`
 	EditsID                   string            `json:",omitempty"`

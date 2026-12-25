@@ -162,11 +162,14 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	if spec.Workdir != "" {
 		run.Workdir = spec.Workdir
 	}
+	if checkpoint.Name == "" && rawRecovery(spec) && spec.ForkName == "" && !g.draft.resumed && !g.draft.borrowed {
+		g.draft.initial = inventoryCommand(spec.Ctx, g.root)
+	}
 	checkpoint.Name = g.draft.record.Name
 	return g, run, checkpoint, nil
 }
 
-var ErrDeclinedSession = errors.New("the declined changes remain in the private editor checkout")
+var ErrDeclinedSession = errors.New("the declined changes remain in the private checkout")
 
 var ErrPrivateOperation = errors.New("unfinished Git operation in the private session")
 
@@ -264,7 +267,13 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 				}
 			}
 		}
-		p, err = e.prepareSession(ctx, d.record.InitialIndex)
+		if !d.initial.objectTimes(g.git, false) {
+			d.initial = nil
+		}
+		p, err = e.prepareSession(ctx, d.record.InitialIndex, d.record.DeclinedProposal)
+		if !d.initial.objectTimes(g.git, true) {
+			d.initial = nil
+		}
 		if err != nil {
 			return err
 		}

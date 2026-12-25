@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -135,7 +136,7 @@ func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update 
 // prepareSession runs after the last writer retires, under host ref
 // authority. The initial index tree was recorded before lending the
 // checkout. Keep the stopped checkout intact on any conflict.
-func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (localPublication, error) {
+func (e *sourceEdits) prepareSession(ctx context.Context, initial, declined string) (localPublication, error) {
 	host, draft := e.roots[0].Name(), e.roots[1].Name()
 	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Phase: "prepared"}
 	for _, root := range e.roots {
@@ -264,8 +265,19 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 		p.Request = randid.Hex(16)
 		p.Policy = e.Policy
 		p.Inputs = p.inputDigest(e.authority)
+		if declined != "" && len(p.TaskRequests) == 0 && p.sessionProposal() == declined {
+			return p, ErrDeclinedSession
+		}
 	}
 	return p, p.save(e)
+}
+
+// Bind a decline to the proposed update, independent of the random request
+// key. This only suppresses a duplicate invitation. It never grants approval.
+func (p localPublication) sessionProposal() string {
+	data, _ := json.Marshal([]any{p.Base, p.Tip, p.Staging, p.Paths, p.Policy, p.Inputs})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // A file too large for the live relay is harmless if both copies

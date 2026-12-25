@@ -741,8 +741,8 @@ fi`}
 
 func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 	image := filesystemClientImage()
-	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
-		t.Skip("requires explicit Docker runtime qualification")
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
 	}
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	liveServiceState(t)

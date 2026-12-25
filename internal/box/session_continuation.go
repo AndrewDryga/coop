@@ -106,11 +106,12 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		if p.Authorized || p.Attempted != 0 {
 			return ErrHostFilesChanged
 		}
+		d.record.DeclinedProposal = p.sessionProposal()
 		if editorKind(d.record.Session.Kind) {
 			d.record.Declined, _ = e.editorVersion(ctx)
-			if err := d.write(); err != nil {
-				return err
-			}
+		}
+		if err := d.write(); err != nil {
+			return err
 		}
 		if err := os.Remove(filepath.Join(e.stage.Name(), sessionTasksFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -143,7 +144,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		}
 	}
 	next := d.record
-	next.Declined = ""
+	next.Declined, next.DeclinedProposal = "", ""
 	next.Base, next.InitialIndex, next.EditsID = p.Tip, index, randid.Hex(8)
 	if err := d.state.Mkdir(next.editsName(), 0700); err != nil {
 		return err

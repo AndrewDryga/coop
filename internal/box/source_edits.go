@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
@@ -368,11 +369,17 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		}
 		e.Outside = map[string]bool{}
 	} else {
+		// Independent snapshots, each in its own disposable Git view.
+		var capture sync.WaitGroup
+		var failures [2]error
 		for i, root := range e.roots {
-			e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
-			if err != nil {
-				return nil, err
-			}
+			capture.Go(func() {
+				e.Git[i], e.Index[i], failures[i] = forkspace.ObserveSourceIndex(ctx, root.Name())
+			})
+		}
+		capture.Wait()
+		if err := errors.Join(failures[:]...); err != nil {
+			return nil, err
 		}
 		e.Host, err = observeLocalBase(ctx, host)
 		if err != nil {

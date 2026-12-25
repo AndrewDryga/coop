@@ -79,7 +79,7 @@ func TestSessionPublication(t *testing.T) {
 			putHostFile(t, host, "different", "staged outside", 0644)
 			git("add", "different")
 			putHostFile(t, host, "different", "different outside", 0644)
-			p, err := e.prepareSession(ctx, initial)
+			p, err := e.prepareSession(ctx, initial, "")
 			if strings.HasPrefix(scenario, "dirty") || scenario == "lfs missing" || scenario == "outside" || scenario == "staging" || scenario == "new branch" || scenario == "protected history" {
 				if err == nil || forkspace.GitOut(host, "rev-parse", "HEAD") != base {
 					t.Fatal("unexpected publication")

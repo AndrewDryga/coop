@@ -214,6 +214,20 @@ func TestSessionContinuation(t *testing.T) {
 				}
 			} else {
 				assertSource(t, dir, ".claude/settings.json", "{}")
+				if err := next.PublishSession(ctx); !errors.Is(err, ErrDeclinedSession) {
+					t.Fatalf("reopened unchanged decline: %v", err)
+				}
+				if groups, err := ReviewApprovalGroups(cfg, host); err != nil || len(groups) != 0 {
+					t.Fatalf("repeated invitation: %v %v", groups, err)
+				}
+				if err := next.Close(); err != nil {
+					t.Fatal(err)
+				}
+				next, dir, _ = open(record)
+				if err := next.ContinueSession(ctx); err != nil {
+					t.Fatal(err)
+				}
+				putHostFile(t, dir, ".claude/settings.json", "{\n}\n", 0644)
 				if err := next.PublishSession(ctx); !errors.Is(err, ErrSessionApproval) {
 					t.Fatal(err)
 				}

@@ -352,10 +352,14 @@ func (g *GateCheckout) Close() error {
 	if g.worker != nil && g.worker.session != nil {
 		return g.parkLocked()
 	}
+	return g.closeLocked(nil)
+}
+
+func (g *GateCheckout) closeLocked(idleParent *os.Root) error {
 	err := g.retireServices()
 	if g.retain {
 		err = errors.Join(err, g.checkRoots())
-	} else if gateDirectoryMatches(g.dir, g.root) && (g.draft == nil || gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git)) {
+	} else if gateDirectoryMatches(g.dir, g.root) && (g.draft == nil || g.FolderSession() || gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git)) {
 		if g.draft != nil {
 			if e := g.draft.edits; e != nil {
 				if p, err := e.readPublication(); err == nil && p.Request != "" && !p.Authorized {
@@ -377,6 +381,10 @@ func (g *GateCheckout) Close() error {
 		}
 	} else {
 		err = errors.New("disposable check folder changed before cleanup")
+	}
+	if err == nil && idleParent != nil {
+		// Non-recursive, while still holding the exclusive checkout lease.
+		_ = idleParent.Remove(g.draft.record.Session.Key)
 	}
 	if g.git != nil {
 		err = errors.Join(err, g.git.Close())

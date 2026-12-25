@@ -1,0 +1,128 @@
+package box
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
+)
+
+func TestSessionIdleCommand(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "plain folder", "replace refs", "ignored", "unreachable", "same size", "displaced", "late write", "unconfirmed", "agent", "resume"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, _, _, _ := sourcePair(t)
+			if scenario == "replace refs" {
+				localFixtureGit(t, host, "commit", "-qam", "baseline")
+			}
+			if scenario == "plain folder" {
+				host = hostFilesProject(t.TempDir())
+				putHostFile(t, host, "readme", "plain folder", 0644)
+			}
+			ctx := t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: ctx}
+			spec.AgentCommand = scenario == "agent"
+			g, run, checkpoint, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			switch scenario {
+			case "replace refs":
+				localFixtureGit(t, run.Repo, "replace", "HEAD", "HEAD^")
+			case "ignored":
+				putHostFile(t, run.Repo, ".private/keep", "kept", 0600)
+			case "unreachable":
+				localFixtureGit(t, run.Repo, "hash-object", "-w", ".git/config")
+			case "same size":
+				p := filepath.Join(run.Repo, ".git/config")
+				fi, err := os.Stat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, append([]byte("#"), body[1:]...), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			case "displaced":
+				putHostFile(t, g.draft.edits.stage.Name(), "displaced", "editor save", 0600)
+			case "resume":
+				if err := g.Close(); err != nil {
+					t.Fatal(err)
+				}
+				g, run, _, err = OpenSessionCheckout(cfg, runtime.Runtime{}, spec, checkpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer g.Close()
+			}
+			if err := g.PublishSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "late write" {
+				putHostFile(t, run.Repo, ".git/info/late", "late private save", 0600)
+			}
+			if scenario != "unconfirmed" {
+				if err := g.CloseIdleCommand(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, err = os.Lstat(run.Repo)
+			rows, listErr := SavedCheckouts(host)
+			if scenario == "replace refs" {
+				if localFixtureGit(t, host, "replace", "-l") != "" || localFixtureGit(t, run.Repo, "replace", "-l") != checkpoint.Base {
+					t.Fatal("lost private replacement or copied it to the host")
+				}
+			}
+			if scenario == "unchanged" || scenario == "plain folder" {
+				if _, keyErr := os.Lstat(filepath.Dir(run.Repo)); !os.IsNotExist(keyErr) {
+					t.Fatalf("expected empty key directory to be removed, got %v", keyErr)
+				}
+				if !os.IsNotExist(err) || len(rows) != 0 || listErr != nil {
+					t.Fatalf("unused command retained: %v %v %v", err, rows, listErr)
+				}
+			} else if err != nil || len(rows) != 1 || listErr != nil {
+				t.Fatalf("lost work: %v %v %v", err, rows, listErr)
+			}
+		})
+	}
+}
+
+func TestSessionIdleObjectRefresh(t *testing.T) {
+	work := t.TempDir()
+	name := ".git/objects/pack/pack-0123456789012345678901234567890123456789.pack"
+	putHostFile(t, work, name, "before", 0600)
+	root, err := os.Open(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	git, err := os.Open(filepath.Join(work, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer git.Close()
+	before := inventoryCommand(t.Context(), root)
+	if before == nil || !before.objectTimes(git, false) {
+		t.Fatal("missing pack")
+	}
+	if err := os.WriteFile(filepath.Join(work, name), []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if before.objectTimes(git, true) && maps.Equal(before, inventoryCommand(t.Context(), root)) {
+		t.Fatal("treated different bytes as a timestamp refresh")
+	}
+}
