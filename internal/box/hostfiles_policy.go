@@ -322,6 +322,13 @@ func (rules *claudeRules) protectParents(at resolved) {
 
 // readHostFileRules reads the rules claudeHostFiles returns.
 func readHostFileRules(t *hostFileTree) claudeRules {
+	// A session runs against its own pinned store. The host's activation
+	// rules still govern every write back through the relay and review.
+	if t.inventory != nil {
+		if g := t.inventory.gateCheckout; g != nil && g.worker != nil && g.worker.session != nil && g.dir == t.root {
+			return claudeRules{}
+		}
+	}
 	root := t.root
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}

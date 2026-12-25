@@ -153,13 +153,20 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 		return p, err
 	}
 	private, index := e.Host, ""
+	skipped := map[string]bool{}
 	var err error
 	if !e.Host.Folder {
 		private, err = observeLocalBase(ctx, draft)
 		if err != nil || private.Branch != e.Host.Branch || private.Unborn && !e.Host.Unborn {
 			return p, errors.Join(err, errors.New("the session changed branches"))
 		}
-		index, err = forkspace.PrivateIndexTree(ctx, draft)
+		index, err = forkspace.CapturePrivateIndex(ctx, draft, func(name string) error {
+			if !fs.ValidPath(name) || !utf8.ValidString(name) {
+				return ErrHostFilesChanged
+			}
+			skipped[hostsurface.Key(name)] = true
+			return nil
+		})
 		if err != nil {
 			return p, err
 		}
@@ -173,6 +180,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 	names, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
 	if err != nil {
 		return p, err
+	}
+	for key := range skipped {
+		if name := names[key]; name != "" {
+			return p, fmt.Errorf("kept the change to sparse path %q in the session", name)
+		}
 	}
 	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
 	if err != nil {
@@ -202,6 +214,9 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 				if !e.sameLargeSource(name) {
 					return p, fmt.Errorf("preserving unverified session file %q", name)
 				}
+				continue
+			}
+			if !src.exists && skipped[key] {
 				continue
 			}
 			if !src.matches(base.Sum, base.Mode) {

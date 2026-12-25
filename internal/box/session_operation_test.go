@@ -224,3 +224,70 @@ func TestSessionContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionSparseExit(t *testing.T) {
+	host, git := gitrepo.New(t)
+	host = hostFilesProject(host)
+	for _, name := range []string{"docs/guide", "src/code", "src/old"} {
+		putHostFile(t, host, name, "original", 0644)
+	}
+	git("add", ".")
+	git("commit", "-qm", "base")
+	ctx := t.Context()
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: ctx}
+	g, run, record, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if status := localFixtureGit(t, run.Repo, "status", "--porcelain"); status != "" {
+		t.Fatal(status)
+	}
+	localFixtureGit(t, run.Repo, "sparse-checkout", "set", "--cone", "src")
+	if got := localFixtureGit(t, run.Repo, "ls-files", "-v", "docs/guide"); got != "S docs/guide" {
+		t.Fatalf("fixture did not omit docs/guide (%q): %s", got, localFixtureGit(t, run.Repo, "sparse-checkout", "list"))
+	}
+	localFixtureGit(t, run.Repo, "rm", "src/old")
+	putHostFile(t, run.Repo, "src/code", "edited", 0644)
+	putHostFile(t, host, "src/host", "live", 0644)
+	first := g.draft.edits
+	active := sourceWatch{first, nil, map[string]bool{}}
+	if err := active.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "docs/guide", "original")
+	assertSource(t, host, "src/code", "edited")
+	assertSource(t, run.Repo, "src/host", "live")
+	if err := g.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "docs/guide", "original")
+	assertSource(t, host, "src/code", "edited")
+	if got := localFixtureGit(t, host, "diff", "--cached", "--name-status"); got != "D\tsrc/old" {
+		t.Fatalf("unexpected staged changes %q", got)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, work, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := next.ContinueSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e := next.draft.edits
+	watch := sourceWatch{e, nil, map[string]bool{}}
+	if err := watch.scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "docs/guide", "original")
+	localFixtureGit(t, work.Repo, "sparse-checkout", "disable")
+	assertSource(t, work.Repo, "docs/guide", "original")
+	if err := next.PublishSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "docs/guide", "original")
+}

@@ -56,6 +56,17 @@ func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
 	return projectCheckout(spec.Repo, base, resume)
 }
 
+func sessionRevision(repo string) string {
+	if _, err := os.Lstat(filepath.Join(repo, ".git")); err != nil {
+		return ""
+	}
+	head, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(head))
+}
+
 func projectCheckout(repo, base, resume string) (bool, error) {
 	if resume != "" {
 		return true, nil
@@ -73,7 +84,8 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 		_, _, err = forkspace.UnbornBranch(context.Background(), repo)
 		return err == nil, err
 	}
-	branch, err := forkspace.GitOutErr(repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	observed, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	branch := strings.TrimSpace(string(observed))
 	if err != nil {
 		return false, err
 	}

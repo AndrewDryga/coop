@@ -187,6 +187,11 @@ func writableServiceSources(repo, file string, data []byte, selected []string) (
 	return sources, nil
 }
 
+func privateServicePath(rel string) bool {
+	key := "/" + hostsurface.Key(rel)
+	return strings.HasSuffix(key, "/.coop") || strings.HasSuffix(key, "/.agent/tasks") || strings.HasSuffix(key, "/.agent/runs") || strings.HasSuffix(key, "/.agent/tmp")
+}
+
 // Keep task state, local sockets and control files outside the service
 // copy. An explicit socket mount is transported separately. The initial
 // list only decides what to copy. Fresh saves also pass sourceRules.
@@ -205,8 +210,7 @@ func serviceExclusions(repo string) ([]string, error) {
 		return nil, err
 	}
 	for _, rel := range inventory.paths {
-		key := "/" + hostsurface.Key(rel)
-		if strings.HasSuffix(key, "/.coop") || strings.HasSuffix(key, "/.agent/tasks") || strings.HasSuffix(key, "/.agent/runs") || strings.HasSuffix(key, "/.agent/tmp") || inventory.objects[rel].mode&os.ModeSocket != 0 {
+		if privateServicePath(rel) || inventory.objects[rel].mode&os.ModeSocket != 0 {
 			excluded = append(excluded, rel)
 		}
 	}

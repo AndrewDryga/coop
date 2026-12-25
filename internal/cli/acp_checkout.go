@@ -56,7 +56,7 @@ func (a *app) prepareEditorSession(repo, supervisor string) error {
 	if a.acpResume != nil {
 		key = a.acpResume.Checkout
 	}
-	use, err := projectCheckout(repo, forkspace.GitOut(repo, "rev-parse", "HEAD"), key)
+	use, err := projectCheckout(repo, sessionRevision(repo), key)
 	if err != nil || !use {
 		return err
 	}

@@ -1,10 +1,12 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -14,7 +16,7 @@ import (
 // The standalone Git store is a real repository. Share only the same
 // per-key settings that survive ordinary box exits. Never replace its
 // config with the host's raw file or run a host-provided Git program.
-func (d *workerDraft) seedSessionSettings(repo, dir string) error {
+func (d *workerDraft) seedSessionSettings(ctx context.Context, repo, dir string) error {
 	view := gitConfigView{}
 	host, source, err := view.read(repo, nil, nil)
 	if err != nil {
@@ -28,7 +30,28 @@ func (d *workerDraft) seedSessionSettings(repo, dir string) error {
 		return err
 	}
 	s := gitSettings{repo: repo, root: root, start: gitSettingsStart{Source: source}}
-	if err := s.applySavedGitSettings(filepath.Join(dir, ".git", "config"), host); err != nil {
+	path := filepath.Join(dir, ".git", "config")
+	initial, ok := readBoxGitConfig(dir)
+	if !ok {
+		return ErrHostFilesChanged
+	}
+	tree := hostFileTree{root: dir}
+	seed, err := forkspace.SessionConfig(ctx, host, initial, func(value string) bool {
+		if value == "" || filepath.IsAbs(value) || strings.HasPrefix(value, "~") || strings.HasPrefix(value, "%(prefix)") {
+			return false
+		}
+		at := tree.resolve(".git/" + value)
+		return at.ok && len(at.missing) == 0 && tree.mode(at.final).IsRegular()
+	})
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(seed, initial) {
+		if err := os.WriteFile(path, seed, 0600); err != nil {
+			return err
+		}
+	}
+	if err := s.applySavedGitSettings(path, host); err != nil {
 		return err
 	}
 	data, ok := readBoxGitConfig(dir)

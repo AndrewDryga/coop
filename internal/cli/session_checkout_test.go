@@ -277,3 +277,22 @@ func TestSessionResumeAfterSigning(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionCheckoutLaunchLinked(t *testing.T) {
+	repo, git := gitRepo(t)
+	git("commit", "-qm", "base", "--allow-empty")
+	original := filepath.Join(repo, ".git/config")
+	if err := os.Rename(original, filepath.Join(repo, "project.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../project.conf", original); err != nil {
+		t.Fatal(err)
+	}
+	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive}
+	if ok, err := sessionLaunch(spec, sessionRevision(repo), ""); err != nil || !ok {
+		t.Fatalf("linked session: %t %v", ok, err)
+	}
+	if _, err := forkspace.GitOutErr(repo, "rev-parse", "HEAD"); err == nil {
+		t.Fatal("operational path accepted linked config")
+	}
+}

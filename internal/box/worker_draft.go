@@ -289,7 +289,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	if !d.resumed {
 		if worker.session != nil && !g.FolderSession() {
-			if err := d.seedSessionSettings(parent, dir); err != nil {
+			if err := d.seedSessionSettings(ctx, parent, dir); err != nil {
 				return nil, err
 			}
 			d.record.InitialIndex, err = forkspace.PrivateIndexTree(ctx, dir)

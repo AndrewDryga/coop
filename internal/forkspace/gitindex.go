@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 )
 
@@ -162,6 +163,12 @@ func (v *gitView) revealLocalChanges(ctx context.Context) error {
 // the tree from the logical stages, never an agent-supplied cache-tree.
 // A partial add must not accidentally stage the rest of the working file.
 func PrivateIndexTree(ctx context.Context, repo string) (string, error) {
+	return CapturePrivateIndex(ctx, repo, nil)
+}
+
+// CapturePrivateIndex visits skip-worktree entries within the same
+// generation check as the staged tree. The tree itself loses these flags.
+func CapturePrivateIndex(ctx context.Context, repo string, skipped func(string) error) (string, error) {
 	if err := ValidateIndependentGit(repo); err != nil {
 		return "", err
 	}
@@ -198,8 +205,32 @@ func PrivateIndexTree(ctx context.Context, repo string) (string, error) {
 	if _, err := ObserveGit(ctx, repo, "diff", "--cached", "--quiet", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", id, "--"); err != nil {
 		return "", errors.Join(errors.New("keep incomplete staging in the private checkout"), err)
 	}
+	if skipped != nil {
+		if err := VisitSkipped(ctx, repo, skipped); err != nil {
+			return "", err
+		}
+	}
 	if after, err := IndexGeneration(ctx, repo); err != nil || after != before {
 		return "", errors.Join(errors.New("staging changed while preparing the update"), err)
 	}
 	return id, ctx.Err()
+}
+
+// VisitSkipped streams the sparse exceptions without retaining the full index.
+func VisitSkipped(ctx context.Context, repo string, skipped func(string) error) error {
+	list, cleanup, err := stagedEntries(ctx, repo, true, nil)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return VisitGitRecords(list, func(row string) error {
+		if !strings.HasPrefix(row, "S ") && !strings.HasPrefix(row, "s ") {
+			return nil
+		}
+		_, name, ok := strings.Cut(row, "\t")
+		if !ok {
+			return errors.New("invalid sparse index entry")
+		}
+		return skipped(name)
+	})
 }

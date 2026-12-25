@@ -106,6 +106,9 @@ func SessionGitFacts(work string) *forkspace.GitFacts {
 
 func (g *GateCheckout) HasSessionGitWork(before *forkspace.GitFacts) bool {
 	work := g.dir
+	if _, err := os.Lstat(filepath.Join(work, ".git/info/sparse-checkout")); !errors.Is(err, os.ErrNotExist) {
+		return true
+	}
 	if g.draft.edits.nested.Load() {
 		return true
 	}

@@ -101,6 +101,10 @@ git -C vendor/child commit -qam changed`)
 				launch(`test "$(cat vendor/child/source)" = changed
 git -c protocol.file.allow=always submodule update --init vendor/child
 test "$(cat vendor/child/source)" = original
+git submodule deinit -f -- vendor/child
+test ! -e vendor/child/source
+git -c protocol.file.allow=always submodule update --init vendor/child
+test "$(cat vendor/child/source)" = original
 git sparse-checkout set --cone src
 test "$(cat src/file)" = src
 test ! -e docs/file

@@ -152,7 +152,41 @@ func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
 // Never adopt the transient index as a publication or recovery baseline.
 func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]string, [2]string) {
 	observed := e.Git
-	if len(names) == 0 || e.matchesGit(ctx, observed) {
+	if len(names) == 0 {
+		return names, observed
+	}
+	if e.matchesGit(ctx, observed) {
+		// A resumed session can already have a sparse index. Do not
+		// mirror absences across an unchanged sparse boundary either.
+		var skipped map[string]bool
+		hold := func(name string) error {
+			if skipped == nil {
+				skipped = map[string]bool{}
+			}
+			skipped[hostsurface.Key(name)] = true
+			return nil
+		}
+		for i, index := range e.Index {
+			if !e.Host.Folder && index.Checkout == "" {
+				// The staged shortcut has a size limit. Keep ordinary
+				// transfers available even beyond it.
+				if err := forkspace.VisitSkipped(ctx, e.roots[i].Name(), hold); err != nil {
+					return nil, observed
+				}
+			}
+			for _, name := range index.Skipped {
+				_ = hold(name)
+			}
+		}
+		if skipped != nil {
+			ready := names[:0]
+			for _, name := range names {
+				if !skipped[hostsurface.Key(name)] {
+					ready = append(ready, name)
+				}
+			}
+			names = ready
+		}
 		return names, observed
 	}
 	held, parents := map[string]bool{}, map[string]bool{}

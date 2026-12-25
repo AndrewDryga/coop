@@ -28,7 +28,7 @@ func TestCopyCheckGit(t *testing.T) {
 			if err := CopyCheckGit(t.Context(), repo, t.TempDir(), base, nil); err == nil {
 				t.Fatal("accepted changed head")
 			}
-			if err := SeedWorkingGit(t.Context(), repo, dst, false); err != nil {
+			if err := SeedWorkingGit(t.Context(), repo, dst, nil); err != nil {
 				t.Fatal(err)
 			}
 			gitIn(t, dst, "rev-parse", "--verify", "HEAD@{0}^{commit}")

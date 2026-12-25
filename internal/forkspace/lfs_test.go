@@ -335,7 +335,7 @@ func TestSeedWorkingGitOffline(t *testing.T) {
 		if err := CopyCheckGit(t.Context(), source, dst, head, nil); err != nil {
 			t.Fatal(err)
 		}
-		return dst, SeedWorkingGit(t.Context(), source, dst, false)
+		return dst, SeedWorkingGit(t.Context(), source, dst, nil)
 	}
 	dst, err := seed()
 	if err != nil {

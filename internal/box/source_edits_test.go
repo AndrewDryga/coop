@@ -244,6 +244,12 @@ func TestSourceEditsIndependentStaging(t *testing.T) {
 	putHostFile(t, host, "owner", "original", 0644)
 	git("add", "owner")
 	e := seedSourcePair(t, host, work, stage)
+	captured := e.Index
+	e.Index = [2]forkspace.SourceIndex{}
+	if ready, _ := e.independentSaves(ctx, []string{"source"}); !slices.Equal(ready, []string{"source"}) {
+		t.Fatal("an oversized staging list froze ordinary saves")
+	}
+	e.Index = captured
 	git("restore", "--staged", "--", "owner")
 	putHostFile(t, host, "owner", "saved", 0644)
 	git("rm", "--", "src/gone")

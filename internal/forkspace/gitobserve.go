@@ -184,7 +184,7 @@ func snapshotCommandWithEnv(ctx context.Context, repository string, mode observa
 	}
 	// Tracked entries are independent of the repository's ignore rules.
 	if mode != observeIndex {
-		exclude, err := readCheckoutExclude(repository, view.commonDir)
+		exclude, err := readCheckoutExclude(repository, view.commonDir, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -427,6 +427,7 @@ func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
 type SourceIndex struct {
 	Checkout string
 	Staged   []string
+	Skipped  []string `json:",omitempty"`
 }
 
 func ObserveSourceIndex(ctx context.Context, repo string) (string, SourceIndex, error) {
@@ -454,6 +455,9 @@ func (index *SourceIndex) capture(ctx context.Context, repo string, env []string
 				}
 				if len(row) < 3 || row[1] != ' ' {
 					return errors.New("invalid index flags")
+				}
+				if index.Checkout != "" && (row[0] == 'S' || row[0] == 's') {
+					index.Skipped = append(index.Skipped, row[2:])
 				}
 				row = row[2:]
 			}
@@ -506,6 +510,10 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		return "", err
 	}
 	_ = enc.Encode(head)
+	// Sparse settings belong in the full transfer and review fingerprint.
+	// Changing them need not stall live saves inside the cone. The separate
+	// identity for those saves still binds both stores, HEAD and replacements.
+	stores := sum.Sum(nil)
 	if len(view.sparseConfig) > 0 {
 		_ = enc.Encode(view.sparseConfig)
 	}
@@ -525,7 +533,7 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	}
 	defer root.Close()
 	for _, name := range []string{"config.worktree", "info/sparse-checkout"} {
-		data, err := safefile.ReadRegularIn(root, filepath.Join(rel, name), gitConfigLimit)
+		data, err := readCheckoutInput(base, filepath.Join(rel, name), gitConfigLimit, nil)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
@@ -565,7 +573,9 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 		_ = enc.Encode([]any{"replacements", digest[:]})
 	}
 	if index != nil {
-		index.Checkout = hex.EncodeToString(sum.Sum(nil))
+		identity := sha256.New()
+		_ = json.NewEncoder(identity).Encode([]any{stores, tip, digest})
+		index.Checkout = hex.EncodeToString(identity.Sum(nil))
 		// diff-index includes intent-to-add paths, which git diff --cached
 		// can silently omit. Keep that behavior on an unborn branch too.
 		base := "HEAD"
@@ -711,7 +721,7 @@ func IgnoreInputs(ctx context.Context, repo string, linkedConfig []byte) (tracke
 		}
 		return nil, nil, err
 	}
-	exclude, err = readCheckoutExclude(repo, commonDir)
+	exclude, err = readCheckoutExclude(repo, commonDir, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -748,19 +758,17 @@ func IgnoreInputs(ctx context.Context, repo string, linkedConfig []byte) (tracke
 	return tracked, exclude, errors.Join(err, ctx.Err())
 }
 
-func readCheckoutExclude(repo, commonDir string) ([]byte, error) {
+func readCheckoutExclude(repo, commonDir string, visible func(string) bool) ([]byte, error) {
 	// Git may keep info as a link into the checkout. Never follow it
 	// outside that checkout or outside a linked worktree's common dir.
 	base, file := commonDir, "info/exclude"
 	if sameFile(commonDir, filepath.Join(repo, ".git")) {
 		base, file = repo, ".git/info/exclude"
+	} else if visible != nil {
+		check := visible
+		visible = func(rel string) bool { return check(".git/" + rel) }
 	}
-	common, err := os.OpenRoot(base)
-	if err != nil {
-		return nil, err
-	}
-	defer common.Close()
-	exclude, err := safefile.ReadRegularIn(common, file, 1<<20)
+	exclude, err := readCheckoutInput(base, file, 1<<20, visible)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

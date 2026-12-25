@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -73,16 +75,29 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	if err := copyGitRefs(ctx, refs, filepath.Join(dir, "refs")); err != nil {
 		return nil, err
 	}
+	// No user identity or remote can be imported through a link unless
+	// the caller separately verified visibility in the checkout.
+	structural := false
+	if linkedConfig == nil && gitDir == commonDir && sameFile(commonDir, filepath.Join(workTree, ".git")) {
+		mode, err := safefile.LstatMode(common, "config")
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if mode&os.ModeSymlink != 0 {
+			linkedConfig, err = readCheckoutInput(workTree, ".git/config", gitConfigLimit, nil)
+			if err != nil {
+				return nil, err
+			}
+			structural = true
+		}
+	}
 	for _, file := range []struct {
 		name  string
 		limit int64
 	}{{"packed-refs", gitStoreFileLimit}, {"shallow", gitStoreFileLimit}, {"config", gitConfigLimit}} {
 		if file.name == "config" && linkedConfig != nil {
 			if len(linkedConfig) > gitConfigLimit || gitDir != commonDir || !sameFile(commonDir, filepath.Join(workTree, ".git")) {
-				return nil, errors.New("invalid hook history configuration")
-			}
-			if err := os.WriteFile(filepath.Join(dir, file.name), linkedConfig, 0600); err != nil {
-				return nil, err
+				return nil, errors.New("invalid linked repository configuration")
 			}
 			continue
 		}
@@ -90,13 +105,26 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 			return nil, err
 		}
 	}
-	source, err := readGitConfigSource(filepath.Join(dir, "config"))
-	if err != nil {
-		return nil, err
+	source := linkedConfig
+	if source == nil {
+		source, err = readGitConfigSource(filepath.Join(dir, "config"))
+		if err != nil {
+			return nil, err
+		}
 	}
 	records, err := gitConfigRecords(ctx, source)
 	if err != nil {
 		return nil, err
+	}
+	if structural {
+		records = slices.DeleteFunc(records, func(record []byte) bool {
+			key, _, _ := bytes.Cut(record, []byte{'\n'})
+			switch strings.ToLower(string(key)) {
+			case "core.repositoryformatversion", "extensions.objectformat", "extensions.refstorage", "extensions.worktreeconfig", "core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse":
+				return false
+			}
+			return true
+		})
 	}
 	config, err := projectGitRecords(records)
 	if err != nil {
@@ -119,6 +147,105 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 		}
 	}
 	return view, nil
+}
+
+// A config or info link may use another absolute link followed by "..".
+// Re-anchor each absolute target at the pinned root, then interpret the
+// remaining components in disk order. Never ask the kernel to follow a
+// link, including if a parent changes while we are walking.
+func readCheckoutInput(base, name string, limit int64, visible func(string) bool) ([]byte, error) {
+	root, err := safefile.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir := root
+	defer func() {
+		if dir != root {
+			dir.Close()
+		}
+	}()
+	invalid := errors.New("invalid linked Git input inside checkout")
+	prefix := ""
+	pending := strings.Split(name, "/")
+	for hops := 0; len(pending) != 0; {
+		part := pending[0]
+		pending = pending[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if prefix == "" {
+				return nil, invalid
+			}
+			prefix, _ = filepath.Split(prefix)
+			prefix = strings.TrimSuffix(prefix, "/")
+		} else {
+			if visible != nil && !visible(filepath.Join(prefix, part)) {
+				return nil, nil
+			}
+			mode, err := safefile.LstatMode(dir, part)
+			if err != nil {
+				return nil, err
+			}
+			switch {
+			case mode&os.ModeSymlink != 0:
+				if hops++; hops > 40 {
+					return nil, invalid
+				}
+				target, err := safefile.ReadLink(dir, part)
+				if err != nil {
+					return nil, err
+				}
+				if filepath.IsAbs(target) {
+					canonical, err := filepath.EvalSymlinks(base)
+					if err != nil {
+						return nil, err
+					}
+					if target == canonical {
+						target = "."
+					} else if tail, ok := strings.CutPrefix(target, canonical+"/"); ok {
+						target = tail
+					} else {
+						return nil, invalid
+					}
+					prefix = ""
+				}
+				pending = append(strings.Split(target, "/"), pending...)
+			case mode.IsDir():
+				prefix = filepath.Join(prefix, part)
+			case mode.IsRegular() && len(pending) == 0:
+				file, err := safefile.OpenRegular(dir, part)
+				if err != nil {
+					return nil, err
+				}
+				defer file.Close()
+				info, err := file.Stat()
+				if err != nil || hops > 0 && info.Sys().(*syscall.Stat_t).Nlink != 1 || info.Size() > limit {
+					return nil, invalid
+				}
+				data, err := io.ReadAll(io.LimitReader(file, limit+1))
+				if err != nil || int64(len(data)) != info.Size() {
+					return nil, invalid
+				}
+				return data, nil
+			default:
+				return nil, invalid
+			}
+		}
+		if dir != root {
+			dir.Close()
+		}
+		dir = root
+		if prefix != "" {
+			child, err := safefile.OpenDir(root, prefix)
+			if err != nil {
+				return nil, err
+			}
+			dir = child
+		}
+	}
+	return nil, invalid
 }
 
 func copyGitRefs(ctx context.Context, source *os.File, dest string) error {

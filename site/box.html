@@ -113,6 +113,7 @@
 <li><a href="#hiding-secrets">Hiding secrets</a></li>
 <li><a href="#local-editor-settings">Local editor settings</a></li>
 <li><a href="#your-checkout-and-git">Your checkout and Git</a></li>
+<li class="reference-subsection"><a href="#git-metadata-in-shared-mounts">Git metadata in shared mounts</a></li>
 <li class="reference-subsection"><a href="#what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</a></li>
 <li class="reference-subsection"><a href="#settings-files-in-the-checkout">Settings files in the checkout</a></li>
 <li class="reference-subsection"><a href="#git-hooks-in-the-checkout">Git hooks in the checkout</a></li>
@@ -311,15 +312,21 @@ protections still apply.</p>
 <p>The box uses the index and ignore rules from launch, including nested <code>.gitignore</code>
 files and exceptions. <a href="secrets.html#how-hiding-works">Kernel protection</a> also refuses
 new matching paths, even when absent at startup. It can report a permission error
-when saving one. Mount-only protection covers paths present at launch. It cannot
-stop creation of a missing name in a shared folder. Run <code>coop doctor</code> to see
-which protection you have. Use a new box after changing ignore rules or
+when saving one. In a private checkout, mount-only protection lets a tool
+create a matching name in its own working folder. The file stays there, even
+if the name did not exist at launch. An additional shared bind mount can only
+cover existing paths. Run <code>coop doctor</code> to see which protection you have.
+Use a new box after changing ignore rules or
 switching to a branch that starts tracking a previously private file.</p>
 <p>Ordinary ignored build folders, including <code>node_modules/.bin</code>, stay usable. The
 task queue, app context and attachments retain their dedicated access rules.</p>
 </section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
-<p>In a local project on a branch, agent and preset commands, <code>coop shell</code> and
-<code>coop run</code> use a private Git checkout. Ordinary source saves travel between the two working folders.
+<p>Agents, presets, editor sessions, <code>coop shell</code> and <code>coop run</code> use a private
+working folder for your project or fork. Ordinary source saves travel between
+the two working folders. In a Git repository you can add a remote, set an
+upstream or use sparse checkout. Files outside the sparse selection stay on
+your computer. A new nested repository or linked worktree stays in the private
+checkout. A folder without Git also supports ordinary saves.
 When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in <code>coop approve</code>. The host keeps its own Git configuration.</p>
@@ -345,11 +352,17 @@ lists changes since launch, including individually ignored files. It skips whole
 folders. These lists help you review changes. They cannot stop an editor from loading a file.
 For example, the <a href="forks.html#what-stops-a-merge">fork review</a> can stop a merge that changes
 Copilot hooks or an Antigravity plugin. In a shared checkout, those files change immediately.</p>
-<p>Git&#39;s own settings do not show in a diff, and Git runs the commands they name: <code>core.fsmonitor</code>,
-<code>core.pager</code>, an alias, a filter or a merge driver in <code>.git/config</code>, and every file in <code>.git/hooks</code>.
-Under <a href="secrets.html#how-hiding-works">eBPF protection</a> the box reads these paths and cannot change
-them:</p>
-<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Your checkout and Git table"><table class="ref">
+<p>Git can run programs named by local settings and hooks. A private checkout
+has its own Git store. Local settings, the index, worktree registrations and
+in-progress operations there are separate from their host counterparts.
+An in-project link to visible settings can supply repository data. Relative
+includes stay in the private copy when their targets are available there.
+If you add a module or change which files are shared, start a fresh session
+to pick up the new layout.</p>
+<h3 id="git-metadata-in-shared-mounts">Git metadata in shared mounts</h3>
+<p>For a shared repository under <a href="secrets.html#how-hiding-works">eBPF protection</a>,
+the following limits apply.</p>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Git metadata in shared mounts table"><table class="ref">
 <thead>
 <tr>
 <th scope="col">Path</th>

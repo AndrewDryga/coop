@@ -18,6 +18,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -1640,6 +1641,16 @@ func TestGitSettingsAbsoluteConfigFollowsTheDisk(t *testing.T) {
 	if !slices.Equal(boxConfigList(t, box)["remote.origin.url"], []string{"/host/origin.git"}) {
 		t.Fatal("read a different config from host Git")
 	}
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+	spec := RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context()}
+	g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if got := localFixtureGit(t, run.Repo, "remote", "get-url", "origin"); got != "/host/origin.git" {
+		t.Fatalf("session remote = %q", got)
+	}
 }
 
 func TestGitSettingsRetainUnconfirmedLaunch(t *testing.T) {
@@ -1894,5 +1905,108 @@ func TestRootGitConfigMountRawOnly(t *testing.T) {
 	}
 	if err := a.revalidate(t.Context(), cfg); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionLinkedConfig(t *testing.T) {
+	for _, scenario := range []string{"visible", "absolute", "hidden", "outside", "alias", "private"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, git := gitSettingsProject(t)
+			const remote = "https://example.invalid/test.git"
+			git("remote", "set-url", "origin", remote)
+			git("config", "user.name", "LocalIdentity")
+			link := filepath.Join(host, ".git/config")
+			target := "settings/project"
+			if scenario == "hidden" {
+				target = ".env"
+			}
+			if scenario == "outside" {
+				target = filepath.Join(t.TempDir(), "outside")
+			}
+			if scenario == "private" {
+				target = ".agent/tasks/project"
+			}
+			at := target
+			if !filepath.IsAbs(at) {
+				at = filepath.Join(host, at)
+			}
+			if err := os.MkdirAll(filepath.Dir(at), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(link, at); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "alias" {
+				if err := os.Link(at, filepath.Join(host, "alias")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "absolute" || scenario == "outside" {
+				target = at
+			} else {
+				target = "../" + target
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			ctx := t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: ctx}
+			g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if g != nil {
+				defer g.Close()
+			}
+			if scenario != "visible" && scenario != "absolute" {
+				if err == nil && strings.Contains(readFile(t, filepath.Join(run.Repo, ".git/config")), remote) {
+					t.Fatal("exported hidden or aliased config")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := localFixtureGit(t, run.Repo, "remote", "get-url", "origin"); got != remote {
+				t.Fatalf("lost remote: %q", got)
+			}
+			before := readFile(t, at)
+			putHostFile(t, run.Repo, "ordinary", "work", 0644)
+			localFixtureGit(t, run.Repo, "add", "ordinary")
+			localFixtureGit(t, run.Repo, "commit", "-qm", "work")
+			if err := g.PublishSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, host, "ordinary", "work")
+			if readFile(t, at) != before || localFixtureGit(t, host, "log", "-1", "--format=%s") != "work" {
+				t.Fatal("linked publication changed host settings or lost commit")
+			}
+		})
+	}
+}
+
+func TestSessionLinkedExclude(t *testing.T) {
+	for _, target := range []string{"settings/info", ".agent/tasks/info", ".env"} {
+		t.Run(target, func(t *testing.T) {
+			host, _ := gitSettingsProject(t)
+			exclude := filepath.Join(host, ".git/info/exclude")
+			if err := os.Remove(exclude); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			const marker = "example-local-rule"
+			putHostFile(t, host, target, marker+"\n", 0644)
+			if err := os.Symlink(filepath.Join(host, target), exclude); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context()}
+			g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			body := readFile(t, filepath.Join(run.Repo, ".git/info/exclude"))
+			if strings.Contains(body, marker) != (target == "settings/info") {
+				t.Fatalf("wrong visibility for %s", target)
+			}
+		})
 	}
 }

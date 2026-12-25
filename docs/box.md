@@ -183,9 +183,11 @@ protections still apply.
 The box uses the index and ignore rules from launch, including nested `.gitignore`
 files and exceptions. [Kernel protection](secrets.md#how-hiding-works) also refuses
 new matching paths, even when absent at startup. It can report a permission error
-when saving one. Mount-only protection covers paths present at launch. It cannot
-stop creation of a missing name in a shared folder. Run `coop doctor` to see
-which protection you have. Use a new box after changing ignore rules or
+when saving one. In a private checkout, mount-only protection lets a tool
+create a matching name in its own working folder. The file stays there, even
+if the name did not exist at launch. An additional shared bind mount can only
+cover existing paths. Run `coop doctor` to see which protection you have.
+Use a new box after changing ignore rules or
 switching to a branch that starts tracking a previously private file.
 
 Ordinary ignored build folders, including `node_modules/.bin`, stay usable. The
@@ -193,8 +195,12 @@ task queue, app context and attachments retain their dedicated access rules.
 
 ## Your checkout and Git
 
-In a local project on a branch, agent and preset commands, `coop shell` and
-`coop run` use a private Git checkout. Ordinary source saves travel between the two working folders.
+Agents, presets, editor sessions, `coop shell` and `coop run` use a private
+working folder for your project or fork. Ordinary source saves travel between
+the two working folders. In a Git repository you can add a remote, set an
+upstream or use sparse checkout. Files outside the sparse selection stay on
+your computer. A new nested repository or linked worktree stays in the private
+checkout. A folder without Git also supports ordinary saves.
 When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in `coop approve`. The host keeps its own Git configuration.
@@ -224,10 +230,18 @@ folders. These lists help you review changes. They cannot stop an editor from lo
 For example, the [fork review](forks.md#what-stops-a-merge) can stop a merge that changes
 Copilot hooks or an Antigravity plugin. In a shared checkout, those files change immediately.
 
-Git's own settings do not show in a diff, and Git runs the commands they name: `core.fsmonitor`,
-`core.pager`, an alias, a filter or a merge driver in `.git/config`, and every file in `.git/hooks`.
-Under [eBPF protection](secrets.md#how-hiding-works) the box reads these paths and cannot change
-them:
+Git can run programs named by local settings and hooks. A private checkout
+has its own Git store. Local settings, the index, worktree registrations and
+in-progress operations there are separate from their host counterparts.
+An in-project link to visible settings can supply repository data. Relative
+includes stay in the private copy when their targets are available there.
+If you add a module or change which files are shared, start a fresh session
+to pick up the new layout.
+
+### Git metadata in shared mounts
+
+For a shared repository under [eBPF protection](secrets.md#how-hiding-works),
+the following limits apply.
 
 | Path | In the box |
 |---|---|

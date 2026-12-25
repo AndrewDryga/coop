@@ -1,6 +1,7 @@
 package box
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -287,11 +288,37 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 	}
 	var links map[string]string
 	if modules != folderFiles {
-		if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
+		if snap.objects[".git/config"].mode&os.ModeSymlink != 0 {
+			view := gitConfigView{snapshot: snap, workdir: "/workspace"}
+			for rel, entry := range snap.objects {
+				if entry.mode.IsDir() && privateServicePath(rel) {
+					view.mounts = append(view.mounts, Mount{Target: "/workspace/" + rel})
+				}
+			}
+			for _, rel := range slices.Concat(queues, private) {
+				view.mounts = append(view.mounts, Mount{Target: "/workspace/" + rel})
+			}
+			config, route, err := view.read(source, nil, nil)
+			if err != nil || route == "" {
+				return errors.Join(err, ErrHostFilesChanged)
+			}
+			if err := forkspace.CopyCheckGitWithConfig(ctx, source, dst, head, omitted, append([]byte{}, config...)); err != nil {
+				return err
+			}
+			again, _, err := view.read(source, &route, nil)
+			if err != nil || !bytes.Equal(again, config) {
+				return ErrHostFilesChanged
+			}
+		} else if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
 			return err
 		}
 		if modules == workingModules {
-			if err := forkspace.SeedWorkingGit(ctx, source, dst, !skip[key(".git/info/exclude")] && !skip[key(".git/info")]); err != nil {
+			// The linked file and every directory and link on its route
+			// must be exportable before its raw rules enter the box.
+			visible := func(rel string) bool {
+				return !skip[key(rel)] && !privateServicePath(rel)
+			}
+			if err := forkspace.SeedWorkingGit(ctx, source, dst, visible); err != nil {
 				return err
 			}
 			if err := forkspace.Exclude(dst, ".coop/"); err != nil {
@@ -340,7 +367,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 					if err := forkspace.CopyCheckGit(ctx, child, target, base.Head, func(rel string) bool { return omitted(filepath.Join(name, rel)) }); err != nil {
 						return err
 					}
-					if err := forkspace.SeedWorkingGit(ctx, child, target, false); err != nil {
+					if err := forkspace.SeedWorkingGit(ctx, child, target, nil); err != nil {
 						return err
 					}
 				}
@@ -370,7 +397,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 						return err
 					}
 					if modules == workingModules {
-						if err := forkspace.SeedWorkingGit(ctx, child, target, false); err != nil {
+						if err := forkspace.SeedWorkingGit(ctx, child, target, nil); err != nil {
 							return err
 						}
 					}

@@ -173,3 +173,33 @@ func TestGitSnapshotUsesProtectedViewRoot(t *testing.T) {
 		t.Fatal("accepted snapshot inside working tree")
 	}
 }
+
+func TestGitSnapshotLinkedConfiguration(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	git("config", "user.name", "PrivateName")
+	git("remote", "add", "local", "/private-repo")
+	config := filepath.Join(repo, ".git/config")
+	at := filepath.Join(repo, "project.conf")
+	if err := os.Rename(config, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../project.conf", config); err != nil {
+		t.Fatal(err)
+	}
+	view, err := fsckGitView(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(view.dir)
+	body, err := os.ReadFile(filepath.Join(view.dir, "config"))
+	if err != nil || bytes.Contains(body, []byte("PrivateName")) || bytes.Contains(body, []byte("private-repo")) {
+		t.Fatal("exported values without a visibility check")
+	}
+	if err := os.Link(at, filepath.Join(repo, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := fsckGitView(t.Context(), repo); err == nil {
+		os.RemoveAll(v.dir)
+		t.Fatal("accepted aliased config")
+	}
+}

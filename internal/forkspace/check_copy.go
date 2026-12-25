@@ -23,7 +23,16 @@ func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(s
 	if !ValidObjectID(head) {
 		return errors.New("invalid check commit")
 	}
-	return copyCheckGit(ctx, "", source, dst, head, withheld)
+	return copyCheckGit(ctx, "", source, dst, head, withheld, nil)
+}
+
+// CopyCheckGitWithConfig projects only the linked config bytes the
+// checkout admission already verified. The target is never reopened.
+func CopyCheckGitWithConfig(ctx context.Context, source, dst, head string, withheld func(string) bool, config []byte) error {
+	if !ValidObjectID(head) || config == nil {
+		return errors.New("invalid linked checkout")
+	}
+	return copyCheckGit(ctx, "", source, dst, head, withheld, config)
 }
 
 // CopyCheckModule accepts only a populated checkout belonging to super.
@@ -37,11 +46,11 @@ func CopyCheckModule(ctx context.Context, super, source, dst, head string, withh
 	if err != nil || !info.Mode().IsRegular() && !info.IsDir() {
 		return errors.Join(errors.New("missing or redirected module marker"), err)
 	}
-	return copyCheckGit(ctx, super, source, dst, head, withheld)
+	return copyCheckGit(ctx, super, source, dst, head, withheld, nil)
 }
 
-func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool) error {
-	view, err := pinnedSourceView(ctx, source)
+func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool, linkedConfig []byte) error {
+	view, err := snapshotGitView(ctx, source, linkedConfig)
 	if err != nil {
 		return err
 	}
@@ -184,7 +193,7 @@ func CopyCheckFile(root *os.File, rel, dst string, admitted func(os.FileInfo) bo
 // SeedWorkingGit restores local ignores and available LFS payloads to a
 // fresh working copy. A partial cache is normal. Verify every payload
 // against a pointer in the actual checkout before making it available.
-func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) error {
+func SeedWorkingGit(ctx context.Context, source, dst string, visible func(string) bool) error {
 	_, common, err := gitDirsOf(source)
 	if err != nil {
 		return err
@@ -213,8 +222,8 @@ func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) 
 			return err
 		}
 	}
-	if localIgnores {
-		data, err := readCheckoutExclude(source, common)
+	if visible != nil {
+		data, err := readCheckoutExclude(source, common, visible)
 		if err != nil {
 			return err
 		}
@@ -255,4 +264,37 @@ func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) 
 		}
 		return copyLFSFile(ctx, src, name, to, name, 0600, p, nil)
 	})
+}
+
+// SessionConfig preserves the position of visible include directives among
+// the data settings already admitted to a private checkout. Only the box
+// reads includes. Host observations still use the data-only projection.
+func SessionConfig(ctx context.Context, raw, initial []byte, visible func(string) bool) ([]byte, error) {
+	if !bytes.Contains(bytes.ToLower(raw), []byte("[include")) {
+		return initial, nil
+	}
+	records, err := gitConfigRecords(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	base, err := projectGitRecords(records)
+	if err != nil || !bytes.Equal(base, initial) {
+		return nil, errors.Join(err, errors.New("repository settings changed while opening session"))
+	}
+	var out bytes.Buffer
+	for _, entry := range gitConfigEntries(records) {
+		key, value := entry[0], entry[1]
+		section, name := splitGitConfigKey(key)
+		if section == "" || name == "" || !safeGitConfigValue(value) {
+			continue
+		}
+		if !trustedGitConfigKey(key) {
+			include := key == "include.path" || strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path")
+			if !include || !visible(value) {
+				continue
+			}
+		}
+		fmt.Fprintf(&out, "%s\n\t%s = %s\n", section, name, quoteGitConfigValue(value))
+	}
+	return out.Bytes(), nil
 }
