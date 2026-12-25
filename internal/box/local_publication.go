@@ -30,12 +30,14 @@ func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
 	if err != nil {
 		return base, err
 	}
-	branch, err := forkspace.ObserveGit(ctx, host, "symbolic-ref", "-q", "HEAD")
+	// A detached checkout names HEAD itself. Preserve that distinction
+	// even when a branch points to the very same commit.
+	branch, err := forkspace.ObserveGit(ctx, host, "rev-parse", "--symbolic-full-name", "HEAD")
 	if err != nil {
 		return base, errors.New("cannot publish local work without a checked out branch")
 	}
 	base = localGitBase{id, strings.TrimSuffix(string(branch), "\n"), strings.TrimSuffix(string(head), "\n")}
-	if !strings.HasPrefix(base.Branch, "refs/heads/") || !forkspace.ValidObjectID(base.Head) {
+	if base.Branch != "HEAD" && !strings.HasPrefix(base.Branch, "refs/heads/") || !forkspace.ValidObjectID(base.Head) {
 		return base, errors.New("cannot identify the checked out branch")
 	}
 	return base, nil
@@ -192,7 +194,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, repair bool
 	if err := p.checked(ctx, e); err != nil {
 		return p, err
 	}
-	if !forkspace.ValidObjectID(tip) || e.Host.Head != g.draft.record.Base {
+	if e.Host.Branch == "HEAD" || !forkspace.ValidObjectID(tip) || e.Host.Head != g.draft.record.Base {
 		return p, ErrHostFilesChanged
 	}
 	if err := forkspace.CheckGitPublication(g.dir); err != nil {

@@ -477,3 +477,54 @@ func TestSessionApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDetached(t *testing.T) {
+	for _, reattach := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reattach=%t", reattach), func(t *testing.T) {
+			host, _, _, git := sourcePair(t)
+			git("checkout", "--detach", "-q")
+			ctx := t.Context()
+			original := localFixtureGit(t, host, "rev-parse", "HEAD")
+			spec := RunSpec{Ctx: ctx, Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			g, run, _, err := OpenSessionCheckout(&config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			work := run.Repo
+			if got := localFixtureGit(t, work, "rev-parse", "--symbolic-full-name", "HEAD"); got != "HEAD" {
+				t.Fatal(got)
+			}
+			putHostFile(t, work, "source", "commit", 0644)
+			localFixtureGit(t, work, "commit", "-qm", "detached", "--only", "source")
+			tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+			putHostFile(t, work, "source", "staged", 0644)
+			localFixtureGit(t, work, "add", "source")
+			putHostFile(t, work, "source", "working", 0644)
+			if reattach {
+				git("checkout", "-q", "main")
+			}
+			err = g.PublishSession(ctx)
+			if original != localFixtureGit(t, host, "rev-parse", "refs/heads/main") {
+				t.Fatal("moved a branch")
+			}
+			if reattach {
+				if err == nil {
+					t.Fatal("published after same-tip reattach")
+				}
+				assertSource(t, host, "source", "start")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if localFixtureGit(t, host, "rev-parse", "HEAD") != tip || localFixtureGit(t, host, "show", ":source") != "staged" {
+				t.Fatal("lost detached commit or index")
+			}
+			assertSource(t, host, "source", "working")
+			if err := g.ContinueSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

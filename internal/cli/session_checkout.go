@@ -76,10 +76,7 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if branch == "HEAD" {
-		return false, nil
-	} // detached
-	if !strings.HasPrefix(branch, "refs/heads/") {
+	if branch != "HEAD" && !strings.HasPrefix(branch, "refs/heads/") {
 		return false, errors.New("could not confirm the checked out branch")
 	}
 	return true, nil

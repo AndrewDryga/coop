@@ -62,6 +62,10 @@ func TestSessionCheckoutLaunch(t *testing.T) {
 			t.Fatal("a different kind of launch inherited the session")
 		}
 	}
+	git("checkout", "-q", "--detach")
+	if ok, err := sessionLaunch(spec, head, ""); !ok || err != nil {
+		t.Fatalf("detached checkout bypass: %v", err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("unreadable\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

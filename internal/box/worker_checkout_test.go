@@ -320,3 +320,12 @@ func TestLocalWorkerCheckout(t *testing.T) {
 	assertSource(t, g.dir, ".vscode/launch.json", "personal draft")
 	assertSource(t, host, ".vscode/launch.json", "")
 }
+
+func TestLocalWorkerDetached(t *testing.T) {
+	spec, head, server := localCheckoutFixture(t)
+	localFixtureGit(t, spec.Repo, "checkout", "--detach", "-q")
+	if g, _, err := OpenLocalWorker(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head, server.root); err == nil {
+		g.Close()
+		t.Fatal("started a worker that cannot publish")
+	}
+}
