@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -302,13 +303,36 @@ func TestCandidateReviewDoesNotReconcileTaskLifecycleBeforeLaunch(t *testing.T) 
 // A fork's rebase pass holds no task: with only its candidate's done tasks in the queue it still runs
 // exactly one box, whose prompt names the parent commit to rebase onto, and leaves the tasks where
 // they are. It shares no state with a review, and a spec without an exact commit runs nothing.
+func rebaseFixture(t *testing.T) (string, string, string, string) {
+	t.Helper()
+	host, _ := gitrepo.NewCommitted(t)
+	host, err := filepath.EvalSymlinks(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := forkspace.Setup(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := forkspace.EnsureGenerationLocked(host, "beta")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, ws, string(id.Generation), forkspace.GitOut(ws, "rev-parse", "HEAD")
+}
+
 func TestForkRebasePassRunsOneBoxOverADoneQueue(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	repo, _ := gitrepo.NewCommitted(t)
+	host, repo, generation, onto := rebaseFixture(t)
 	id := "candidate-subject"
 	done := filepath.Join(repo, tasksRoot, tasks.StateDone, id)
 	writeTaskFile(t, filepath.Join(done, "task.md"), "# candidate subject\n")
-	onto := strings.Repeat("ab", 20)
+
 	rebase := &RebaseSpec{Branch: "beta", Onto: onto, ParentBranch: "main"}
 	for _, bad := range []RunSpec{
 		{Rebase: &RebaseSpec{Branch: "beta", Onto: "main", ParentBranch: "main"}},
@@ -327,8 +351,21 @@ func TestForkRebasePassRunsOneBoxOverADoneQueue(t *testing.T) {
 	// does, and that attempt's reported checks reach the host.
 	refused, _ := readCapture(t, "claude-not-logged-in")
 	check := "REBASE CHECK — make check — exit 0"
-	var prompts []string
+	var prompts, attempts []string
+	published := 0
+	rebase.StartHead = onto
+	rebase.Publish = func(ctx context.Context, dir, head string) error {
+		if len(attempts) != 2 || attempts[1] != dir || head != onto || ctx.Err() != nil {
+			t.Fatal("wrong publication")
+		}
+		published++
+		return nil
+	}
 	c.boxRun = func(spec box.RunSpec) (int, error) {
+		if spec.Repo == repo || spec.Repo == host || len(attempts) > 0 && attempts[0] == spec.Repo {
+			t.Fatal("retry reused checkout")
+		}
+		attempts = append(attempts, spec.Repo)
 		prompts = append(prompts, strings.Join(spec.Cmd, " "))
 		if len(prompts) == 1 {
 			_, err := spec.Stdout.Write(refused)
@@ -345,7 +382,7 @@ func TestForkRebasePassRunsOneBoxOverADoneQueue(t *testing.T) {
 	var code int
 	var err error
 	captureStderr(t, func() {
-		code, err = c.Run(RunSpec{Repo: repo, Image: "img", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
+		code, err = c.Run(RunSpec{Repo: repo, ActivityRepo: host, ForkName: "beta", ForkGeneration: generation, ForkOwner: "test", ActivityKind: forkspace.ExecutionForkLoop, Image: "img", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
 			Rotation: ladder.NewRotation([]agents.Target{target("claude", "first"), target("claude", "second")}), Rebase: rebase})
 	})
 	checkCleanup(c.runID)
@@ -359,6 +396,14 @@ func TestForkRebasePassRunsOneBoxOverADoneQueue(t *testing.T) {
 	}
 	if len(reported) != 1 || reported[0] != check {
 		t.Errorf("reported checks = %q, want [%q]", reported, check)
+	}
+	if published != 1 {
+		t.Errorf("published %d attempts", published)
+	}
+	for _, dir := range attempts {
+		if pathExists(dir) {
+			t.Errorf("unretired checkout %s", dir)
+		}
 	}
 	if !pathExists(done) {
 		t.Error("the rebase pass moved its candidate's done task")
@@ -438,7 +483,7 @@ func TestRebaseReportIsQuotedDataInTheReviewPrompt(t *testing.T) {
 // agent can print at will, is not one.
 func TestForkRebasePassReadsChecksFromTheFinalMessageOnly(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	repo, _ := gitrepo.NewCommitted(t)
+	host, repo, generation, onto := rebaseFixture(t)
 	writeTaskFile(t, filepath.Join(repo, tasksRoot, tasks.StateDone, "subject", "task.md"), "# subject\n")
 	rt, checkCleanup := recordLoopServiceCleanup(t, repo)
 	c := New(openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}), rt, "test", Host{})
@@ -456,11 +501,11 @@ func TestForkRebasePassReadsChecksFromTheFinalMessageOnly(t *testing.T) {
 		return 0, err
 	}
 	reported := []string{}
-	rebase := &RebaseSpec{Branch: "beta", Onto: strings.Repeat("ab", 20), ParentBranch: "main", Report: func(checks string) { reported = append(reported, checks) }}
+	rebase := &RebaseSpec{StartHead: onto, Publish: func(context.Context, string, string) error { return nil }, Branch: "beta", Onto: onto, ParentBranch: "main", Report: func(checks string) { reported = append(reported, checks) }}
 	var code int
 	var err error
 	captureStderr(t, func() {
-		code, err = c.Run(RunSpec{Repo: repo, Image: "img", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
+		code, err = c.Run(RunSpec{Repo: repo, ActivityRepo: host, ForkName: "beta", ForkGeneration: generation, ForkOwner: "test", ActivityKind: forkspace.ExecutionForkLoop, Image: "img", Agent: "claude", Queues: []string{tasksRoot}, Sink: io.Discard,
 			Rotation: ladder.NewRotation([]agents.Target{{Provider: "claude"}}), Rebase: rebase})
 	})
 	checkCleanup(c.runID)

@@ -833,12 +833,31 @@ func executionsInRegistry(registry string) ([]ExecutionObservation, []error) {
 // holds LockState(repo, identity.Name), the same lock BeginExecution takes before publication.
 // Corrupt registry evidence blocks every fork mutation because it cannot safely prove placement.
 func RequireNoForkExecutionsLocked(repo string, identity Identity) error {
+	return requireForkExecutionsLocked(repo, identity, nil)
+}
+
+// RequireForkControllerLocked allows only this process's exact live fork
+// loop registration. A service, stale box or second loop still blocks writes.
+func RequireForkControllerLocked(repo string, identity Identity, controller ExecutionRecord) error {
+	if controller.PID != os.Getpid() || controller.Kind != ExecutionForkLoop ||
+		controller.Role != ExecutionRoleController && controller.Role != ExecutionRoleDetachedWorker {
+		return errors.New("invalid fork rebase controller")
+	}
+	return requireForkExecutionsLocked(repo, identity, &controller)
+}
+
+func requireForkExecutionsLocked(repo string, identity Identity, controller *ExecutionRecord) error {
 	observations, problems := Executions(repo)
 	if len(problems) > 0 {
 		return errors.Join(append([]error{errors.New("sandbox activity registry is unreadable")}, problems...)...)
 	}
+	found := false
 	for _, observation := range observations {
 		if observation.Record.Fork == nil || *observation.Record.Fork != identity {
+			continue
+		}
+		if controller != nil && observation.Running && observation.Record.Role == controller.Role && sameExecutionOwner(observation.Record, *controller) {
+			found = true
 			continue
 		}
 		state := ActivityUnverified
@@ -848,6 +867,9 @@ func RequireNoForkExecutionsLocked(repo string, identity Identity) error {
 			state = ActivityCleanupPending
 		}
 		return &ForkActivityError{Fork: identity.Name, State: state, Role: observation.Record.Role, ID: observation.Record.ID}
+	}
+	if controller != nil && !found {
+		return errors.New("fork rebase controller is no longer active")
 	}
 	return nil
 }

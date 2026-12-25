@@ -12,6 +12,7 @@
 package loop
 
 import (
+	"context"
 	"io"
 	"os"
 	"sync"
@@ -198,7 +199,7 @@ func (c *Control) runBox(spec box.RunSpec) (int, error) {
 	return c.runAttemptBox(spec, nil)
 }
 
-func (c *Control) runAttemptBox(spec box.RunSpec, check *RebaseSpec) (int, error) {
+func (c *Control) runAttemptBox(spec box.RunSpec, attempt *rebaseAttempt) (int, error) {
 	spec.CapturedEgress = c.capture
 	if spec.FormatCorrection && c.repairCapture != nil {
 		spec.CapturedEgress = c.repairCapture
@@ -215,8 +216,11 @@ func (c *Control) runAttemptBox(spec box.RunSpec, check *RebaseSpec) (int, error
 			}
 		}
 	}
-	if check != nil {
-		return c.runRebaseCheck(spec, *check)
+	if attempt != nil {
+		if attempt.pass.CheckOnly {
+			return c.runRebaseCheck(spec, attempt.pass)
+		}
+		return c.runRebaseResolver(spec, attempt)
 	}
 	if c.boxRun != nil {
 		return c.boxRun(spec)
@@ -351,6 +355,8 @@ type RebaseSpec struct {
 	Gate         string
 	Changed      bool
 	CheckOnly    bool
-	CheckHead    string // exact commit pinned by the host for a check-only pass
+	CheckHead    string                                      // exact commit pinned by the host for a check-only pass
+	StartHead    string                                      // original branch tip for a private conflict resolution
+	Publish      func(context.Context, string, string) error // private checkout, resolved head
 	Report       func(checks string)
 }

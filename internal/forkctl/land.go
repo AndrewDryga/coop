@@ -67,6 +67,9 @@ func validateLandIntent(intent landIntent) error {
 
 // Stays bounded and no-follow, as every read of a record a box could once write.
 func readLandIntent(repo string, identity forkspace.Identity) (landIntent, bool, error) {
+	if err := forkspace.RequireNoRebaseInstall(repo, identity); err != nil {
+		return landIntent{}, false, err
+	}
 	path := landIntentPath(repo, identity)
 	data, err := forkspace.ReadRecord(path, "fork land intent", landIntentLimit)
 	if errors.Is(err, os.ErrNotExist) {

@@ -318,7 +318,7 @@ func (i *checkoutInspection) capture(repo string, detachedAllowed bool, depth in
 			return isolatedParent{}, fmt.Errorf("isolated parent tracked file %q: %w", entry.path, err)
 		}
 	}
-	if i.preview {
+	if i.preview && i.disposable {
 		if err := forkspace.CheckReviewOutput(context.Background(), canonical); err != nil {
 			return isolatedParent{}, err
 		}

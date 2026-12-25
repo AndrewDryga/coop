@@ -291,3 +291,36 @@ func TestLFSPublicationRestoresOnlyChangedPointers(t *testing.T) {
 		t.Fatalf("a changed LFS file was not put back as its pointer: %q, %v", data, err)
 	}
 }
+
+func TestLFSRebaseTargetKeepsTheOriginalIndex(t *testing.T) {
+	source, target, files := lfsFixture(t)
+	dir, git := gitrepo.NewCommitted(t)
+	if err := GitFetchPinnedContext(t.Context(), source, dir, target); err != nil {
+		t.Fatal(err)
+	}
+	git("config", "core.autocrlf", "false")
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.bin -filter\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".gitattributes")
+	index := filepath.Join(dir, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyLFSObjects(t.Context(), dir, target, source); err == nil {
+		t.Fatal("ordinary publication accepted another tree's index")
+	}
+	if err := CopyRebaseTargetLFS(t.Context(), dir, target, source); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(index); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("changed the resolver index: %v", err)
+	}
+	for name, data := range files {
+		object := filepath.Join(dir, lfsObjectPath(fmt.Sprintf("%x", sha256.Sum256(data))))
+		if got, err := os.ReadFile(object); err != nil || !bytes.Equal(data, got) {
+			t.Fatalf("%s not prepared: %v", name, err)
+		}
+	}
+}

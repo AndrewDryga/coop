@@ -754,6 +754,9 @@ func (s *Service) classifyFork(
 	if err := forkspace.RequireNoForkExecutionsLocked(repo, identity); err != nil {
 		return StorageCategoryProtected, "sandbox activity is registered against this fork"
 	}
+	if err := forkspace.RequireNoRebaseInstall(repo, identity); err != nil {
+		return StorageCategoryProtected, "a fork rebase is unfinished"
+	}
 	if _, err := os.Lstat(forkspace.LandIntentPath(repo, identity)); err == nil {
 		return StorageCategoryProtected, "an interrupted fork land still owns this workspace"
 	}

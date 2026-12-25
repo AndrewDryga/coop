@@ -35,6 +35,27 @@ func VisitLFSPointers(ctx context.Context, repository, commit string, visit func
 	if err != nil {
 		return errors.New("LFS checkout index does not match the pinned tree")
 	}
+	return visitTreeLFSPointers(ctx, repository, commit, visit)
+}
+
+// CopyRebaseTargetLFS populates the private resolver's object cache before
+// switching trees. Its real index must still describe the original fork.
+// Attribute lookup uses a separate index populated from the target commit.
+func CopyRebaseTargetLFS(ctx context.Context, repository, commit string, sources ...string) error {
+	if !ValidObjectID(commit) {
+		return errors.New("invalid LFS rebase target")
+	}
+	root, err := openLFSMetadata(repository)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return visitTreeLFSPointers(ctx, repository, commit, func(pointer LFSPointer) error {
+		return ensureLFSObject(ctx, root, pointer, sources)
+	})
+}
+
+func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit func(LFSPointer) error) error {
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
 		return err

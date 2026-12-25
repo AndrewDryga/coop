@@ -131,6 +131,8 @@ pub struct Part {
 pub struct FileChange {
     /// What kind of an agent's own file it is, such as "settings"; empty for a project's file.
     pub kind: String,
+    /// A fork whose loop applies the entire Git update on resume.
+    pub rebase_fork: String,
     /// The path as coop prints it for a person, and create, modify, delete or mode.
     pub path: String,
     pub operation: String,
@@ -995,7 +997,7 @@ fn group_changes(files: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
+            FileChange { rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }
@@ -2553,6 +2555,16 @@ esac
     }
 
     /// Every group of files is asked about at once, and each is answered by its own digest.
+    #[test]
+    fn fork_rebase_keeps_its_own_digest_and_destination() {
+        let doc = json!({"host_files": {"rebase_fork": "beta", "digest": "update", "changes": [
+            {"operation": "create", "path_display": ".claude/settings.json", "trigger": "Loaded at startup"}]}});
+        let files = host_files_changes(&doc);
+        assert_eq!(files[0].rebase_fork, "beta");
+        assert_eq!(host_files_args(&doc, true)[0][2], "update");
+        assert_eq!(host_files_args(&doc, false)[0][2], "update");
+    }
+
     #[test]
     fn every_group_of_files_is_answered_by_one_press() {
         let group = |kind: &str, digest: &str, refused: &str| json!({"personal_kind": kind, "digest": digest, "changes": [

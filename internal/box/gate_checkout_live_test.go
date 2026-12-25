@@ -162,3 +162,58 @@ test "$(git config check.test)" = isolated`, "check", spec.Repo}
 		})
 	}
 }
+
+func TestFilesystemRebaseAttemptRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head, onto := conflictAttemptFixture(t)
+			g, attempt, err := NewRebaseAttemptCheckout(cfg, spec, head, onto)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			for _, script := range []string{
+				`if git rebase "$1"; then exit 1; fi
+test -n "$(git ls-files -u)"`,
+				`git rebase --abort
+test "$(git rev-parse HEAD)" = "$2"
+if git rebase "$1"; then exit 1; fi
+test -n "$(git ls-files -u)"`,
+				`printf 'resolved\n' >source
+git add source
+GIT_EDITOR=true git -c user.name=Test -c user.email=test@example.org rebase --continue
+test "$(git rev-parse HEAD^)" = "$1"
+git log -1 --format=%B | grep -Fx 'Coop-Task: beta'
+test -z "$(git status --porcelain)"`,
+			} {
+				var output bytes.Buffer
+				var actual string
+				attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
+				attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+				attempt.Cmd = []string{"sh", "-ec", script, "attempt", onto, head}
+				code, err := g.Run(cfg, fixtureRuntime(t, cfg), attempt)
+				if err != nil || code != 0 || actual != backend {
+					t.Fatalf("protection %q, exit %d: %v\n%s", actual, code, err, output.String())
+				}
+				if forkspace.GitOut(spec.Repo, "rev-parse", "HEAD") != head || readFile(t, filepath.Join(spec.Repo, "source")) != "fork\n" ||
+					forkspace.CheckGitPublication(spec.Repo) != nil || forkspace.CheckGitPublication(spec.ActivityRepo) != nil {
+					t.Fatal("operation state or working changes reached a live checkout")
+				}
+			}
+		})
+	}
+}

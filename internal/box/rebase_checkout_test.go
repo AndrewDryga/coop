@@ -2,14 +2,15 @@ package box
 
 import (
 	"context"
-	"github.com/AndrewDryga/coop/internal/runtime"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -167,5 +168,107 @@ func TestRebaseGateModules(t *testing.T) {
 	}
 	if got := forkspace.GitOut(filepath.Join(dst, "populated"), "show", ":file"); got != "module" {
 		t.Fatalf("lost module: %q", got)
+	}
+}
+
+func conflictAttemptFixture(t *testing.T) (RunSpec, string, string) {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	host, git := gitrepo.New(t)
+	host = realPath(t, host)
+	putHostFile(t, host, "source", "base\n", 0644)
+	git("add", "source")
+	git("commit", "-qm", "base")
+	ws, err := forkspace.Setup(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := forkspace.LockState(host, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := forkspace.EnsureGenerationLocked(host, "beta")
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, host, "source", "parent\n", 0644)
+	git("commit", "-qam", "parent")
+	onto := forkspace.GitOut(host, "rev-parse", "HEAD")
+	putHostFile(t, ws, "source", "fork\n", 0644)
+	git("-C", ws, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qam", "fork", "-m", "Coop-Task: beta")
+	head := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	if err := forkspace.GitFetchPinnedContext(t.Context(), host, ws, onto); err != nil {
+		t.Fatal(err)
+	}
+	return RunSpec{Ctx: t.Context(), Repo: ws, ActivityRepo: host, ActivityKind: forkspace.ExecutionForkLoop,
+		ForkName: id.Name, ForkGeneration: string(id.Generation), ForkOwner: "test", Batch: true, Quiet: true}, head, onto
+}
+
+func TestRebaseAttemptCopiesUnreferencedTarget(t *testing.T) {
+	pinHome(t)
+	spec, head, onto := conflictAttemptFixture(t)
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	for _, target := range []string{"", "main", strings.Repeat("1", len(onto))} {
+		if g, _, err := NewRebaseAttemptCheckout(cfg, spec, head, target); err == nil {
+			_ = g.Close()
+			t.Fatalf("accepted unknown target %q", target)
+		}
+	}
+	g, attempt, err := NewRebaseAttemptCheckout(cfg, spec, head, onto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if attempt.Repo != g.Dir() || attempt.Repo == spec.Repo || forkspace.GitOut(attempt.Repo, "rev-parse", "HEAD") != head ||
+		forkspace.GitOut(attempt.Repo, "rev-parse", "--verify", onto+"^{commit}") != onto {
+		t.Fatal("rebase target and original branch must coexist in a separate store")
+	}
+}
+
+func TestRebaseReviewNestedCommands(t *testing.T) {
+	pinHome(t)
+	spec, before := rebaseFixture(t)
+	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+	_, git := gitrepo.New(t)
+	ws := spec.Repo
+	put := func(rel, contents string) {
+		file := filepath.Join(ws, rel)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setting := "sub/.claude/settings.json"
+	put(setting, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"./helper.sh"}]}]}}`)
+	put("sub/helper.sh", "original\n")
+	put("binary", "private binary\x00")
+	git("-C", ws, "add", "--", setting, "binary")
+	git("-C", ws, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "candidate")
+	after := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	git("-C", ws, "checkout", "-q", "--detach", before)
+	read := func(request string) HostFilesReview {
+		review, err := ReviewRebase(t.Context(), spec.ActivityRepo, id, before, after, request)
+		if err != nil || len(review.Changes) != 2 {
+			t.Fatalf("nested review: %v %+v", err, review.Changes)
+		}
+		return review
+	}
+	group := read("first")
+	if !slices.Contains(group.Changes[0].Names, "sub/helper.sh") || len(group.Changes[1].Diff) != 0 {
+		t.Fatalf("wrong helper or disclosed companion: %+v", group.Changes)
+	}
+	if read("first").Digest() != group.Digest() || read("second").Digest() == group.Digest() {
+		t.Fatal("review not bound to one request")
+	}
+	put("sub/helper.sh", "outside edit\n")
+	if read("first").Digest() == group.Digest() {
+		t.Fatal("approval survived a nested helper change")
 	}
 }

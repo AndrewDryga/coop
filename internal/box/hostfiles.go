@@ -562,6 +562,7 @@ type HostFilesReview struct {
 	parents  hostFileParents
 	checkout string
 	personal *personalReview
+	rebase   *rebaseReview
 	Repo     string
 	Changes  []HostFileChange
 }
@@ -1160,6 +1161,9 @@ func hiddenCharacter(text []byte) (line int, found rune, ok bool) {
 // both versions. A candidate that changes, a host file that changes and a new proposal all give
 // another digest; a change that cannot be applied is not part of it.
 func (r HostFilesReview) Digest() string {
+	if r.rebase != nil {
+		return r.rebase.digest(r)
+	}
 	// A personal file answer also retires conflicting and refused definitions. Bind
 	// all entries the owner saw, even when none can be applied.
 	if r.PersonalKind() != "" {
@@ -1354,6 +1358,9 @@ func (r HostFilesReview) shown(current HostFilesReview) []HostFileChange {
 // Dismiss remembers that a person said no to exactly these changes, or was shown the ones that
 // cannot be applied. A running box keeps its proposal; one that has ended has it moved to kept/.
 func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
+	if r.rebase != nil {
+		return r.answerRebase(ctx, false)
+	}
 	if r.personal != nil {
 		return r.answerPersonalFiles(ctx, false)
 	}
@@ -1399,6 +1406,9 @@ func publishStep(step string, dir *os.File, name string) error {
 // box started from (or already the candidate, after an interrupted run); and only then writes. A
 // change that cannot be applied stays out and stops no other.
 func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
+	if r.rebase != nil {
+		return r.answerRebase(ctx, true)
+	}
 	if r.personal != nil {
 		return r.answerPersonalFiles(ctx, true)
 	}

@@ -70,6 +70,19 @@ func LandIntentPath(repo string, identity Identity) string {
 	return filepath.Join(StateDir(repo), identity.Name+"."+string(identity.Generation)+".land.json")
 }
 
+// RebaseInstallPath lives outside both writable trees. Teardown must retain
+// the generation until the loop has confirmed its final branch and files.
+func RebaseInstallPath(repo string, id Identity) string {
+	return filepath.Join(StateDir(repo), id.Name+"."+string(id.Generation)+".rebase-install.json")
+}
+
+func RequireNoRebaseInstall(repo string, id Identity) error {
+	if _, err := os.Lstat(RebaseInstallPath(repo, id)); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(fmt.Errorf("fork %s has an unfinished rebase installation, resume its loop first", id.Name), err)
+	}
+	return nil
+}
+
 // IsolatedRecordPrefix begins the name of each private folder or record an isolated fork's review and
 // publication keep in the fork records folder: kind is "candidate", "preview" or "source". The
 // generation in the name is how deleting the fork finds what is its own and nothing else.

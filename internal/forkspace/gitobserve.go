@@ -33,6 +33,53 @@ func ObserveGit(ctx context.Context, repository string, args ...string) ([]byte,
 	return output, errors.Join(err, ctx.Err())
 }
 
+// VisitTreeDelta streams one raw change at a time without invoking
+// worktree filters, rename detection or an external diff.
+func VisitTreeDelta(ctx context.Context, repo, before, after string, visit func(header, name string) error) error {
+	if !ValidObjectID(before) || !ValidObjectID(after) {
+		return errors.New("invalid comparison commits")
+	}
+	cmd, cleanup, err := observationGitCommand(ctx, repo, "diff-tree", "-r", "-z", "--raw", "--no-abbrev",
+		"--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", before, after, "--")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	var header string
+	if err := VisitGitRecords(cmd, func(row string) error {
+		if header == "" {
+			if !strings.HasPrefix(row, ":") {
+				return errors.New("invalid Git change header")
+			}
+			header = row[1:]
+			return nil
+		}
+		err := visit(header, row)
+		header = ""
+		return err
+	}); err != nil {
+		return err
+	}
+	if header != "" {
+		return errors.New("missing Git change path")
+	}
+	return nil
+}
+
+// ObserveBlob writes an unfiltered committed blob to a bounded review writer.
+func ObserveBlob(ctx context.Context, repo, object string, destination io.Writer) error {
+	if !ValidObjectID(object) {
+		return errors.New("invalid review blob")
+	}
+	cmd, cleanup, err := observationGitCommand(ctx, repo, "cat-file", "blob", object)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	cmd.Stdout = destination
+	return errors.Join(cmd.Run(), ctx.Err())
+}
+
 // ObserveCheckoutBlob streams Git's built-in checkout conversion from a fresh
 // non-executing view. Drivers, includes and external attributes are unavailable;
 // native EOL/ident/encoding conversion still matches the publication checkout.

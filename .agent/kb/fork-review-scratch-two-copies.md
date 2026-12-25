@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go]
+sources: [internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -61,7 +61,25 @@ discarded history through admission.
 Keep the anchoring and replay decisions in each owner. Revisit that split if
 both start accepting the same captured intent. See [[fork-lifecycle-state-file]].
 
+### Rebase passes
+
+Each conflict resolver and check-only retry gets an independent checkout. An
+unreferenced parent commit needs an explicit pinned fetch. Finish the completion
+window and retire service writers before accepting a resolution. Only the
+selected commit closure and verified LFS payloads enter the fork. Keep operation
+files and Git settings in the private copy.
+
+The generation's rebase installation record holds the exact request, branch,
+tree and index preconditions. A waiting record pins its commit across GC.
+Approval records a decision. A new controller rechecks it on resume before
+writing tracked files. A prepared record can resume a two-tree checkout or
+finish publication from its exact endpoint. A moving record only recognizes an
+already finished branch move. Replaying the move could undo a manual rollback.
+A native paused rebase belongs to the person using the checkout.
+
 ## Changelog
+
+- 2026-12-24. Mapped private conflict resolution, approval and installation recovery.
 
 - 2026-12-24 — Keep the frozen session review separate from its checker and services.
 

@@ -60,9 +60,18 @@ type rebasePass struct {
 // runRebasePass runs the fork's rebase agent until one attempt succeeds, with the work iteration's
 // rotation and retries: a usage limit rotates to the next target or waits for its reset, a dead
 // sign-in moves to another account, and an ordinary failure retries a few times. It holds no task,
-// so an attempt that fails leaves nothing to undo: the next one starts by aborting any rebase the
-// last left. The caller checks the rebase itself. A check-only pass runs the same way.
-func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebasePass) (int, error) {
+// and every retry starts from a fresh private checkout. Only an accepted attempt can
+// reach the controller's publication callback. A check-only pass never publishes.
+func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebasePass) (status int, result error) {
+	if !rebase.CheckOnly && (rebase.Publish == nil || !forkspace.ValidObjectID(rebase.StartHead)) || rebase.CheckOnly && rebase.Publish != nil {
+		return 1, errors.New("invalid private rebase publication")
+	}
+	var attempt rebaseAttempt
+	defer func() {
+		if err := attempt.close(); err != nil {
+			status, result = 1, errors.Join(result, err)
+		}
+	}()
 	ui.Note("")
 	what := "Rebase"
 	switch {
@@ -80,10 +89,8 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 		target := p.rot.Active()
 		start, headBefore := time.Now(), forkspace.GitOut(p.repo, "rev-parse", "HEAD")
 		cmd, streaming, agentCommand := p.iterCmd(agent, forkRebasePrompt(rebase))
-		var mode iterationRecovery
-		if rebase.CheckOnly {
-			mode.rebaseCheck = &rebase
-		}
+		attempt = rebaseAttempt{pass: rebase}
+		mode := iterationRecovery{rebase: &attempt}
 		code, _, res, classification, windows, runErr := c.runIterationWithMode(ctx, p.repo, p.img, agent, p.forkName, cmd, streaming, agentCommand, p.hosts, completionWindowReview, nil, nil, false, p.sink, p.peers, "rebase", "", nil, mode)
 		if stopsTheRun(runErr) {
 			return 1, errors.Join(runErr, windows.Close())
@@ -98,10 +105,18 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 		}
 		action, wait, resetAt := decideIteration(classification, time.Now(), &fails, &waits, &retries)
 		if action == actContinue {
+			if rebase.Publish != nil {
+				if err := attempt.publish(ctx); err != nil {
+					return 1, err
+				}
+			}
 			if rebase.Report != nil {
 				rebase.Report(rebaseChecks(c.finalMessage))
 			}
 			return 0, nil
+		}
+		if err := attempt.close(); err != nil {
+			return 1, err
 		}
 		if p.stopped() {
 			ui.Failure(what+" interrupted", "Nothing was reviewed or merged.", [2]string{"Continue:", p.continueCmd})
@@ -145,8 +160,71 @@ func (c *Control) runRebasePass(ctx context.Context, rebase RebaseSpec, p rebase
 	}
 }
 
-// A rebase may write the fork. Its later check-only pass may not. Every
-// retry gets a new checkout, even if a previous provider left changes.
+type rebaseAttempt struct {
+	pass RebaseSpec
+	gate *box.GateCheckout
+}
+
+func (a *rebaseAttempt) close() error {
+	if a.gate == nil {
+		return nil
+	}
+	g := a.gate
+	a.gate = nil
+	return g.Close()
+}
+
+// A clean exit is only a candidate. A rejected reply, lost task ownership
+// or interrupted iteration must never advance the fork.
+func (a *rebaseAttempt) publish(ctx context.Context) error {
+	if a.gate == nil {
+		return errors.New("no private rebase result")
+	}
+	if err := a.gate.Validate(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dir := a.gate.Dir()
+	head := forkspace.GitOut(dir, "rev-parse", "--verify", "HEAD")
+	if err := a.pass.Publish(ctx, dir, head); err != nil {
+		if errors.Is(err, forkctl.ErrRebaseWaiting) {
+			return err
+		}
+		return errors.Join(err, a.gate.KeepRebase())
+	}
+	return nil
+}
+
+func (c *Control) runRebaseResolver(spec box.RunSpec, a *rebaseAttempt) (int, error) {
+	if a.gate != nil || a.pass.Publish == nil || a.pass.Branch != spec.ForkName {
+		return -1, &box.LaunchRefused{Err: errors.New("invalid fork rebase attempt")}
+	}
+	verify := func(dir string) error {
+		return forkctl.VerifyRebasedTree(dir, a.pass.Branch, a.pass.StartHead)
+	}
+	if err := verify(spec.Repo); err != nil {
+		return -1, &box.LaunchRefused{Err: err}
+	}
+	g, attempt, err := box.NewRebaseAttemptCheckout(c.cfg, spec, a.pass.StartHead, a.pass.Onto)
+	if err != nil {
+		return -1, &box.LaunchRefused{Err: err}
+	}
+	a.gate = g
+	if err := verify(g.Dir()); err != nil {
+		return -1, &box.LaunchRefused{Err: err}
+	}
+	if err := verify(spec.Repo); err != nil {
+		return -1, &box.LaunchRefused{Err: err}
+	}
+	if c.boxRun != nil {
+		return c.boxRun(attempt)
+	}
+	return g.Run(c.cfg, c.rt, attempt)
+}
+
+// Every check-only retry gets a new checkout, even if a previous provider left changes.
 func (c *Control) runRebaseCheck(spec box.RunSpec, check RebaseSpec) (code int, err error) {
 	refuse := func(cause error) (int, error) {
 		return -1, &box.LaunchRefused{Err: fmt.Errorf("cannot verify the disposable rebase check: %w", cause)}

@@ -1212,13 +1212,40 @@ func TestForkRebasesAndMergesAfterTheBranchRewroteItsCommits(t *testing.T) {
 }
 
 func TestForkRebaseResumesCleanDetachedOrInterruptedCheckout(t *testing.T) {
-	for _, state := range []string{"detached", "interrupted"} {
+	for _, state := range []string{"detached", "owner aborts", "owner continues"} {
 		t.Run(state, func(t *testing.T) {
 			f := setUpConflictingForks(t)
 			if state == "detached" {
 				git(t, f.ws, "checkout", "-q", "--detach", f.parent)
 			} else if err := gitCommand(f.ws, "rebase", f.parent).Run(); err == nil || !forkctl.RebaseInProgress(f.ws) {
 				t.Fatal("expected a stopped rebase")
+			}
+			if state != "detached" {
+				path := filepath.Join(f.ws, "shared.txt")
+				manual := "manual resolution\nbeta\n"
+				if err := os.WriteFile(path, []byte(manual), 0644); err != nil {
+					t.Fatal(err)
+				}
+				stage := forkspace.GitOut(f.ws, "ls-files", "-s")
+				if code, out, err := f.loop(t); code == 0 || err == nil || !strings.Contains(err.Error(), "--continue") || len(f.passes.rebases) != 0 {
+					t.Fatalf("ran over host operation %d %v %s", code, err, out)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != manual || !forkctl.RebaseInProgress(f.ws) || forkspace.GitOut(f.ws, "ls-files", "-s") != stage || forkspace.GitOut(f.ws, "rev-parse", "HEAD") != f.parent {
+					t.Fatal("host resolution was changed")
+				}
+				if state == "owner continues" {
+					git(t, f.ws, "add", "shared.txt")
+					cmd := gitCommand(f.ws, "rebase", "--continue")
+					cmd.Env = append(cmd.Env, "GIT_EDITOR=true")
+					if data, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("continue: %s %v", data, err)
+					}
+					if code, out, err := f.loop(t); code != 0 || err != nil || len(f.passes.rebases) != 0 || len(f.passes.checks) != 1 {
+						t.Fatalf("manual resume %d %v %s", code, err, out)
+					}
+					return
+				}
+				git(t, f.ws, "rebase", "--abort")
 			}
 			f.passes.attempts = []rebaseAttempt{rebaseAndResolve}
 			if code, out, err := f.loop(t); code != 0 || err != nil || len(f.passes.rebases) != 1 {

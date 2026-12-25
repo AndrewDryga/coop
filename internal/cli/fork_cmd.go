@@ -1659,6 +1659,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 		_ = forkctl.ClearForkLoopError(ws)
 		defer func() { forkctl.NoteForkLoopExit(repo, identity, code, err) }()
 	}
+	if err := a.forkctl().RecoverRebase(repo, identity, controller); err != nil {
+		return 1, fmt.Errorf("fork %s: resume private rebase: %w", name, err)
+	}
 	authorityQueues, err := forkCanonicalQueues(repo, queues)
 	if err != nil {
 		return -1, err
@@ -1764,6 +1767,11 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 				if err := forkctl.VerifyRebaseStart(ws, name, head); err != nil {
 					return 1, err
 				}
+				if restored, err := a.forkctl().RestoreRebaseBranch(repo, controller, candidate, rebase, continueCmd); err != nil {
+					return 1, err
+				} else if restored {
+					continue // Re-read the candidate and policy on the original branch.
+				}
 				// A gated review found this conflict, for the commits the fork and the parent were on
 				// then. The rebase pass moves the fork's branch, so the request is first made a conflict
 				// request, which succeeds only while both are still on those commits.
@@ -1777,7 +1785,7 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 					}
 					rebase.Cause = tasks.RebaseCauseConflict
 				}
-				if code, err := a.rebaseForkCandidate(repo, ws, name, candidate, rebase, passSpec); err != nil || code != 0 {
+				if code, err := a.rebaseForkCandidate(repo, ws, name, candidate, rebase, passSpec, controller); err != nil || code != 0 {
 					return code, err
 				}
 				continue
@@ -2109,7 +2117,7 @@ const loopDecisionExit = 3
 // rebaseForkCandidate runs the pass whose agent rebases a reviewed candidate onto the parent branch
 // its merge conflicted with, then checks the result. The rebased work lands only after the full
 // candidate review the loop gives it next.
-func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCandidate, rebase tasks.ForkCandidateRebase, spec loop.RunSpec) (int, error) {
+func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCandidate, rebase tasks.ForkCandidateRebase, spec loop.RunSpec, controller forkspace.ExecutionRecord) (int, error) {
 	// The branch may have moved since the merge, so the pass rebases onto where the merge's branch is
 	// now: the commit the next merge meets, and the one the review then reviews the work from.
 	ref := "HEAD"
@@ -2155,12 +2163,31 @@ func (a *app) rebaseForkCandidate(repo, ws, name string, candidate tasks.ForkCan
 	if err != nil {
 		return 1, err
 	}
+	start := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
+	if err := forkctl.VerifyRebasedTree(ws, name, start); err != nil {
+		return 1, fmt.Errorf("fork %s: finish or abort the pending Git operation before a new private rebase: %w", name, err)
+	}
+	var installed string
+	spec.Rebase.StartHead = start
+	spec.Rebase.Publish = func(ctx context.Context, dir, resolved string) error {
+		if err := checkForkRebase(repo, dir, name, resolved, candidate, rebase, spec.Continue, true); err != nil {
+			return err
+		}
+		if err := a.forkctl().InstallRebase(ctx, repo, controller, candidate, rebase, start, dir, resolved); err != nil {
+			return err
+		}
+		installed = resolved
+		return nil
+	}
 	reported := ""
 	spec.Rebase.Report = func(checks string) { reported = checks }
 	if code, err := a.forkLoopPass(spec); err != nil || code != 0 {
 		return code, err
 	}
 	head := forkspace.GitOut(ws, "rev-parse", "--verify", "HEAD")
+	if installed != "" && installed != head {
+		return 1, fmt.Errorf("fork %s moved after its rebase, rerun the loop to check its current commit", name)
+	}
 	if err := checkForkRebase(repo, ws, name, head, candidate, rebase, spec.Continue, true); err != nil {
 		return 1, err
 	}

@@ -1342,7 +1342,18 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 `load_policy` reads the policy. `own_admission` publishes the maps after it returns.
 Each function needs its own fault setting or the test loader fails to compile.
 
+## Rebase approval
+
+Ordinary fork attempts can edit their own startup inputs. At installation
+`ReviewRebase` applies the project activation rules even for a fork. Keep
+nested commands and their helper identities in the digest. Companion paths
+show object IDs and modes without reading their contents into the review.
+The host answer belongs to one generation, nonce and resolution. It never
+publishes individual files into the parent checkout.
+
 ## Changelog
+
+- 2026-12-24. Documented startup review of private rebase results.
 
 - 2026-12-24 — Preserve intervening creations and in-place saves on approval failure.
 

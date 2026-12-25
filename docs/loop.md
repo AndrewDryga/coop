@@ -363,8 +363,8 @@ listed.
 ```
 
 An attempt that changed none of these prints nothing, and one that failed or stopped the run
-prints its list too. The loop's other boxes, such as a review or a rebase, print their own list
-when they end.
+prints its list too. Reviews and [fork rebase attempts](forks.md#when-forks-conflict)
+use private checkouts. Their temporary Git operations stay there.
 [What changed in Git while a box ran](box.md#what-changed-in-git-while-a-box-ran) explains each row.
 
 ## Exit codes

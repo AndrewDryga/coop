@@ -20,6 +20,19 @@ import (
 // NewRebaseGateCheckout keeps the fork's execution identity, policy, guest
 // path and queue snapshots. Only the new working tree can reach the check.
 func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
+	return newRebaseCheckout(cfg, spec, head, "")
+}
+
+// NewRebaseAttemptCheckout gives a conflict resolver the requested parent
+// commit as well as the original fork, with no writable mounts of either.
+func NewRebaseAttemptCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*GateCheckout, RunSpec, error) {
+	if !forkspace.ValidObjectID(onto) {
+		return nil, RunSpec{}, errors.New("missing pinned rebase target")
+	}
+	return newRebaseCheckout(cfg, spec, head, onto)
+}
+
+func newRebaseCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*GateCheckout, RunSpec, error) {
 	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
 	parent, ws := spec.ActivityRepo, spec.Repo
 	if parent == "" || !forkspace.ValidExistingName(id.Name) || !forkspace.ValidGeneration(id.Generation) ||
@@ -32,6 +45,9 @@ func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*Gate
 	isolated, err := forkspace.IsolatedGeneration(parent, id)
 	if err != nil {
 		return nil, RunSpec{}, err
+	}
+	if isolated && onto != "" {
+		return nil, RunSpec{}, errors.New("an isolated fork cannot receive the parent's commits")
 	}
 	queues := make([]string, len(spec.LoopQueues))
 	for i, root := range spec.LoopQueues {
@@ -57,7 +73,18 @@ func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*Gate
 	}
 	shares := &checkShares{source: ws}
 	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
-		return copyRebaseCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares)
+		if err := copyRebaseCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares); err != nil || onto == "" {
+			return err
+		}
+		// The controller fetches by object ID without creating FETCH_HEAD.
+		// CopyCheckGit only packs objects reachable from refs and the index.
+		if err := forkspace.GitFetchPinnedContext(spec.Ctx, ws, dir, onto); err != nil {
+			return fmt.Errorf("copy pinned rebase target: %w", err)
+		}
+		if err := forkspace.CopyLFSObjects(spec.Ctx, dir, head, ws); err != nil {
+			return err
+		}
+		return forkspace.CopyRebaseTargetLFS(spec.Ctx, dir, onto, parent, ws)
 	})
 	if err != nil {
 		return nil, RunSpec{}, err

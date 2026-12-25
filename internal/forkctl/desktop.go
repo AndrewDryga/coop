@@ -27,6 +27,9 @@ func HoldDesktopFork(repo, name, path, operation string, done io.Reader, ready i
 	if err := forkspace.ValidateGenerationWorkspace(repo, id); err != nil {
 		return err
 	}
+	if err := forkspace.RequireNoRebaseInstall(repo, id); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(forkspace.LandIntentPath(repo, id)); !os.IsNotExist(err) {
 		return errors.New("fork landing has not finished")
 	}

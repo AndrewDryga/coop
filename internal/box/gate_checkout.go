@@ -199,6 +199,20 @@ func (g *GateCheckout) validateLocked() error {
 	return forkspace.ValidateIndependentGit(g.dir)
 }
 
+// KeepRebase releases the handles but preserves a completed resolution
+// when the fork moved or publication could not finish. Never adopt it for
+// a future run merely because it exists.
+func (g *GateCheckout) KeepRebase() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.fork == "" || g.root == nil || g.stopServices != nil {
+		return errors.New("no retired rebase checkout")
+	}
+	err := errors.Join(g.root.Close(), g.git.Close())
+	g.root, g.git = nil, nil
+	return errors.Join(fmt.Errorf("private rebase kept at %s", g.dir), err)
+}
+
 func (g *GateCheckout) Close() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -500,8 +500,8 @@ listed.</p>
       git update-ref refs/tags/v1.2.0 91ab3c0e5d4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b
 </code></pre></div>
 <p>An attempt that changed none of these prints nothing, and one that failed or stopped the run
-prints its list too. The loop&#39;s other boxes, such as a review or a rebase, print their own list
-when they end.
+prints its list too. Reviews and <a href="forks.html#when-forks-conflict">fork rebase attempts</a>
+use private checkouts. Their temporary Git operations stay there.
 <a href="box.html#what-changed-in-git-while-a-box-ran">What changed in Git while a box ran</a> explains each row.</p>
 </section><section class="doc-section reference-section" id="exit-codes"><h2>Exit codes</h2>
 <p>A cron job or CI can act on the loop&#39;s exit code without parsing its output:</p>

@@ -789,6 +789,9 @@ func ReviewApprovalGroups(cfg *config.Config, repo string) ([]HostFilesReview, e
 	if cfg != nil && cfg.ConfigDir != "" {
 		groups, err = reviewPersonalFiles(cfg, normal.Repo)
 	}
+	rebases, rebaseErr := rebaseGroups(normal.Repo)
+	groups = append(groups, rebases...)
+	err = errors.Join(err, rebaseErr)
 	if normal.Pending() {
 		if normal.Waiting() && len(normal.Applicable()) == 0 {
 			// Nothing in it can be answered yet, so what can be comes first.
@@ -820,7 +823,9 @@ func PendingApprovalFilePaths(cfg *config.Config, repo string) ([]string, error)
 		return paths, err
 	}
 	groups, err := reviewPersonalFiles(cfg, hostFilesProject(repo))
-	for _, group := range groups {
+	rebases, rebaseErr := rebaseGroups(hostFilesProject(repo))
+	err = errors.Join(err, rebaseErr)
+	for _, group := range append(groups, rebases...) {
 		for _, change := range group.Changes {
 			paths = append(paths, change.Path)
 		}

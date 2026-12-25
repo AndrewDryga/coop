@@ -26,6 +26,7 @@ const (
 // approveHostFilesJSON is the host files review in coop approve --json.
 type approveHostFilesJSON struct {
 	PersonalKind string `json:"personal_kind,omitempty"`
+	RebaseFork   string `json:"rebase_fork,omitempty"`
 	// Digest names the changes a yes applies: the ones with no refused and no conflict.
 	// coop approve --host-files-digest <digest> --yes applies them, and --no declines them.
 	Digest  string                `json:"digest"`
@@ -82,7 +83,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
@@ -155,6 +156,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	heading := "Files that run on this computer"
 	if kind := review.PersonalKind(); kind != "" {
 		heading = "Personal " + kind + " for future sessions"
+	}
+	if name := review.RebaseFork(); name != "" {
+		heading = "Rebase of fork " + ui.SafeInline(name)
 	}
 	fmt.Fprintln(w, pal.Bold(heading))
 	if review.PersonalKind() == "plugins" {
@@ -261,6 +265,9 @@ func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFile
 	if kind := review.PersonalKind(); kind != "" {
 		prompt = "Use these personal " + kind + " in future sessions for this project?"
 	}
+	if name := review.RebaseFork(); name != "" {
+		prompt = "Approve this entire Git update for fork " + ui.SafeInline(name) + " when its loop resumes?"
+	}
 	confirmed := confirm(prompt)
 	if err := ctx.Err(); err != nil {
 		return 1, err
@@ -298,6 +305,9 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 
 func publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
 	result, err := review.Publish(ctx)
+	if name := review.RebaseFork(); name != "" && err == nil {
+		ui.OK("Approved the Git update. Resume the loop for fork %s to apply it.", ui.SafeInline(name))
+	}
 	if review.PersonalKind() == "plugins" && len(result.Published) > 0 {
 		ui.OK("Plugin folder applied")
 		result.Published = nil

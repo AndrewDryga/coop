@@ -321,10 +321,17 @@ func (rules *claudeRules) protectParents(at resolved) {
 
 // readHostFileRules reads the rules claudeHostFiles returns.
 func readHostFileRules(t *hostFileTree) claudeRules {
-	root, inventory := t.root, t.inventory
+	root := t.root
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}
 	}
+	return activationRules(t)
+}
+
+// A fork's runtime has no host-file proposal folder. When a controller
+// is about to update the fork, examine its startup files as ordinary files.
+func activationRules(t *hostFileTree) claudeRules {
+	root, inventory := t.root, t.inventory
 	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, privateFlags: map[string]uint32{}}
 	// file protects the file rel names and returns where it is, or "" when it does not exist.
 	file := func(rel string) string {

@@ -1164,6 +1164,9 @@ func validateSessionWorkspaceDiscardLocked(plan WorkspaceDiscardPlan) (*validate
 		return nil, errors.New("discard plan is stale: workspace lifecycle authority disappeared before its workspace")
 	}
 	if hasGeneration {
+		if err := forkspace.RequireNoRebaseInstall(plan.Repo, currentFork); err != nil {
+			return nil, err
+		}
 		if _, err := os.Lstat(forkspace.LandIntentPath(plan.Repo, currentFork)); err == nil {
 			return nil, errors.New("refusing to discard a workspace with an interrupted fork land")
 		} else if !errors.Is(err, os.ErrNotExist) {

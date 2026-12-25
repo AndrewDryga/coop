@@ -902,11 +902,23 @@ coop fork merge <name>   # after the rebased work passes review
 
 Until then, `coop fork ls` shows the fork as `conflicts with your branch`. The loop runs one pass in
 which the agent rebases the fork's branch onto the commit your branch is at when the pass starts.
+Each attempt starts in a private checkout. A retry starts fresh, even when the last attempt
+stopped in a conflict. The fork keeps its own Git settings, staging area and branch while the
+agent works. If someone changes the fork during the pass, co:op keeps the resolution separate
+and prints its location.
+
 The agent keeps every commit message with its `Coop-Task` trailer, resolves the conflict, then runs
 your `gate:` command and `git diff --check` on the result. co:op then checks that every task still
 has exactly the commits it had. No earlier review read the rebased work, so it gets the same full
 review as new work, and the reviewer gets the results of the checks the pass ran. Only that reviewed
 commit can merge.
+
+When the resolution changes a file Git or an agent can run on your computer, the loop pauses.
+Run `coop approve` in the parent project or open the files review in the app. Check the fork name,
+the startup files and the other paths in the update. Approval covers the whole rebase of that
+fork. Run `coop fork <name> --loop` again to apply your answer. Declining keeps the fork as it was.
+co:op prints the saved Git reference so you can still recover a declined resolution.
+An approval cannot apply a different resolution or replace an edit made while it waited.
 
 You can also rebase the fork yourself. No pass has reported checks on your result, so the loop first
 runs one check-only pass. Its agent runs your `gate:` command and `git diff --check` on the rebased
@@ -924,8 +936,9 @@ files and prints the `git rebase` command for you to run and resolve, and the co
 it after you resolve them. Run the loop again after that.
 
 If the loop stops before the review, run `coop fork <name> --loop` again. A finished rebase goes
-straight to review. An unfinished rebase, even one stopped halfway, is redone, so never reset the
-fork yourself. Pressing Ctrl-C once during the rebase pass, the check-only pass or a review lets
+to review after any remaining checks. The loop retries an interrupted private attempt. If Git
+has paused a rebase in your own checkout, finish it or abort it yourself first. Aborting
+discards manual conflict resolutions. Pressing Ctrl-C once during the rebase pass, the check-only pass or a review lets
 that pass finish and keeps its result, and the loop stops before the next pass. Pressing Ctrl-C
 again stops at once.
 

@@ -109,7 +109,7 @@ func (c *Control) runIteration(ctx context.Context, repo, img, agent, forkName s
 }
 
 type iterationRecovery struct {
-	rebaseCheck *RebaseSpec
+	rebase *rebaseAttempt
 	// reviewBase is the commit the assigned task started from. A work attempt's box gets it as
 	// COOP_REVIEW_BASE, so a changed-files check still covers the task once its work is committed.
 	reviewBase         string
@@ -351,7 +351,7 @@ func (c *Control) runIterationWithMode(ctx context.Context, repo, img, agent, fo
 		OnRuntimeLaunch: armWatchdog,
 		// A format-correction box mounts no project, so only the box that does the work counts.
 		OnFilesystemReport: c.workBoxReport(windowMode, recovery),
-	}, recovery.rebaseCheck)
+	}, recovery.rebase)
 	if watchdog != nil {
 		watchdog.stop() // nothing may fire once the box run returned
 	}

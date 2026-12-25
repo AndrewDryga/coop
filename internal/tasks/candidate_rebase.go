@@ -96,6 +96,10 @@ type ForkCandidateRebase struct {
 	createdAt time.Time
 }
 
+// RequestedAt distinguishes successive requests on the same candidate and
+// parent. A saved installation must never carry over into a later request.
+func (r ForkCandidateRebase) RequestedAt() time.Time { return r.createdAt }
+
 func (r forkCandidateRebase) request() ForkCandidateRebase {
 	return ForkCandidateRebase{Onto: r.Onto, Branch: r.Branch, Cause: r.Cause,
 		Verification: r.Verification, VerifiedTree: r.VerifiedTree, createdAt: r.CreatedAt.UTC()}
@@ -478,6 +482,9 @@ func CloseForkCandidateConflictAfterReview(repo string, identity forkspace.Ident
 		return false, err
 	}
 	defer unlock()
+	if err := forkspace.RequireNoRebaseInstall(repo, identity); err != nil {
+		return false, err
+	}
 	state, exists, err := readForkCandidateState(repo, identity)
 	if err != nil || !exists {
 		return false, err
