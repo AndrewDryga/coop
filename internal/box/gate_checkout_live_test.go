@@ -408,6 +408,7 @@ func TestFilesystemWorkerCheckoutRuntime(t *testing.T) {
 		}
 		t.Run(backend, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			CleanupMountedTempDir(t, cfg.LocalDir)
 			spec, head := workerCheckoutFixture(t)
 			rt := fixtureRuntime(t, cfg)
 			g, attempt, err := OpenForkWorker(cfg, rt, spec, head, "")
@@ -544,6 +545,7 @@ func TestFilesystemLocalWorkerRuntime(t *testing.T) {
 		}
 		t.Run(backend, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			CleanupMountedTempDir(t, cfg.LocalDir)
 			spec, head, server := localCheckoutFixture(t)
 			rt := fixtureRuntime(t, cfg)
 			g, attempt, err := OpenLocalWorker(cfg, rt, spec, head, server.root)

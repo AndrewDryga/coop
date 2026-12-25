@@ -30,6 +30,7 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 	for _, acp := range []bool{false, true} {
 		t.Run(fmt.Sprintf("acp=%t", acp), func(t *testing.T) {
 			repo, git := gitrepo.New(t)
+			CleanupMountedTempDir(t, repo)
 			git("commit", "--allow-empty", "-qm", "snapshot fixture")
 			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: !acp || os.Getenv("COOP_RUNTIME") == "container", Memory: "512m", Pids: "128", CPUs: "1"}
 			home, err := PrepareNativeHome(t.Context(), cfg, "codex", cfg.ActiveProfile("codex"), repo, acp)

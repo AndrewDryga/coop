@@ -31,6 +31,7 @@ func TestFilesystemExistingSparseCheckoutRuntime(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			repo, git := gitrepo.New(t)
+			CleanupMountedTempDir(t, repo)
 			repo, err := filepath.EvalSymlinks(repo)
 			if err != nil {
 				t.Fatal(err)
