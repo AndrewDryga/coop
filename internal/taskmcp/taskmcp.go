@@ -118,6 +118,7 @@ type Server struct {
 	outputs               *tasks.TaskOutputs
 	sessionFiles          *sessionFiles
 	privateRepo           string
+	folderSession         bool
 	sessionClose          func(tasks.SessionCompletion) error
 	sessionGuard          func() ([]json.RawMessage, func(), error)
 	pending               map[string]bool

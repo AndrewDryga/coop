@@ -192,13 +192,17 @@ func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
 // This fingerprint can only suppress a request, never authorize one.
 func (edits *sourceEdits) editorVersion(ctx context.Context) (string, bool) {
 	work := edits.roots[1].Name()
-	current, err := observeLocalBase(ctx, work)
-	if err != nil || current.Branch != edits.Host.Branch || forkspace.CheckGitPublication(work) != nil {
-		return "", false
-	}
-	index, _, err := forkspace.ObserveSourceIndex(ctx, work)
-	if err != nil {
-		return "", false
+	current, index := edits.Host, ""
+	var err error
+	if !edits.Host.Folder {
+		current, err = observeLocalBase(ctx, work)
+		if err != nil || current.Branch != edits.Host.Branch || forkspace.CheckGitPublication(work) != nil {
+			return "", false
+		}
+		index, _, err = forkspace.ObserveSourceIndex(ctx, work)
+		if err != nil {
+			return "", false
+		}
 	}
 	changes := map[string]sourceVersion{}
 	files, err := edits.census(ctx)
@@ -251,4 +255,24 @@ func EditorReviewPending(repo, id string) bool {
 	}
 	_, err = os.Lstat(sessionReviewPath(home, id))
 	return !errors.Is(err, os.ErrNotExist)
+}
+
+// A spare has already seen the old files. Recheck the host policy before
+// giving it a new conversation, even if its private mounts haven't changed.
+func (e *EditorCheckout) PolicyChanged(ctx context.Context) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stop == nil {
+		return false, ErrHostFilesChanged
+	}
+	edits := e.g.draft.edits
+	snap, err := captureRememberedFilesystemSnapshot(ctx, e.g.parent, edits.authority.profile, nil, edits.views...)
+	if err != nil {
+		return false, err
+	}
+	policy, err := sourceRules(snap, edits.private)
+	if err != nil {
+		return false, err
+	}
+	return sourceAuthority(snap, policy) != edits.Policy, nil
 }

@@ -38,13 +38,14 @@ func readSavedSession(repo, key string) (SessionCheckpoint, *sessionBinding, err
 	defer state.Close()
 	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "session checkpoint", workerDraftLimit)
 	var r workerDraftRecord
-	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !forkspace.ValidObjectID(r.Base) || r.Name == "" {
+	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !r.Session.validRevision(r.Base) || r.Name == "" {
 		return empty, nil, errors.Join(errors.New("no matching session checkout in this project"), err)
 	}
 	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, nil
 }
 
 type sessionBinding struct {
+	Folder   bool `json:",omitempty"`
 	Key      string
 	Kind     forkspace.ExecutionKind
 	Session  string
@@ -56,7 +57,7 @@ func (s *sessionBinding) matches(other *sessionBinding) bool {
 	if s == nil || other == nil {
 		return s == other
 	}
-	return s.Key == other.Key && s.Kind == other.Kind && s.Session == other.Session && slices.Equal(s.Queues, other.Queues)
+	return s.Folder == other.Folder && s.Key == other.Key && s.Kind == other.Kind && s.Session == other.Session && slices.Equal(s.Queues, other.Queues)
 }
 
 func sessionQueues(spec RunSpec) ([]string, error) {
@@ -117,15 +118,15 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 		return nil, RunSpec{}, checkpoint, err
 	}
 	if checkpoint == (SessionCheckpoint{}) {
-		base, err := observeLocalBase(spec.Ctx, spec.Repo)
+		base, err := sessionBase(spec.Ctx, spec.Repo)
 		if err != nil {
 			return nil, RunSpec{}, checkpoint, err
 		}
 		checkpoint.Key, checkpoint.Base = randid.Hex(16), base.Head
-	} else if len(checkpoint.Key) != 32 || !lowerHex(checkpoint.Key) || checkpoint.Name == "" || !forkspace.ValidObjectID(checkpoint.Base) {
+	} else if len(checkpoint.Key) != 32 || !lowerHex(checkpoint.Key) || checkpoint.Name == "" || checkpoint.Base != "" && !forkspace.ValidObjectID(checkpoint.Base) {
 		return nil, RunSpec{}, checkpoint, invalid
 	}
-	binding := &sessionBinding{Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}
+	binding := &sessionBinding{Folder: checkpoint.Base == "", Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}
 	// A shell can finish an agent's rebase without being issued task tools.
 	// Keep the original queue exclusions. Never infer them from the draft.
 	if checkpoint.Name != "" && rawRecovery(spec) {
@@ -211,14 +212,16 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	d := g.draft
 	e := d.edits
 	p, err := e.readPublication()
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && !e.Host.Folder {
 		d.saveSessionSettings(g.parent, g.dir)
 	}
 	if errors.Is(err, os.ErrNotExist) {
 		// A rebase can detach HEAD. Recognize the operation before trying
 		// to identify a branch or flattening a conflicted index.
-		if err := forkspace.CheckGitPublication(g.dir); err != nil {
-			return errors.Join(ErrPrivateOperation, err)
+		if !e.Host.Folder {
+			if err := forkspace.CheckGitPublication(g.dir); err != nil {
+				return errors.Join(ErrPrivateOperation, err)
+			}
 		}
 		// Restore the pending set after a crash, including files that
 		// disappeared while the last writer was still running.

@@ -108,13 +108,16 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	default:
 		return ErrPendingSession
 	}
-	owner, err := observeLocalBase(ctx, g.dir)
-	if err != nil || owner.Branch != p.Base.Branch || owner.Head != p.Tip {
-		return errors.Join(err, ErrHostFilesChanged)
-	}
-	index, err := forkspace.PrivateIndexTree(ctx, g.dir)
-	if err != nil || index != p.Staging.After {
-		return errors.Join(err, ErrHostFilesChanged)
+	owner, index := e.Host, ""
+	if !e.Host.Folder {
+		owner, err = observeLocalBase(ctx, g.dir)
+		if err != nil || owner.Branch != p.Base.Branch || owner.Head != p.Tip {
+			return errors.Join(err, ErrHostFilesChanged)
+		}
+		index, err = forkspace.PrivateIndexTree(ctx, g.dir)
+		if err != nil || index != p.Staging.After {
+			return errors.Join(err, ErrHostFilesChanged)
+		}
 	}
 	next := d.record
 	next.Declined = ""
@@ -123,7 +126,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(e.stage.Name()), next.editsName())
-	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e)
+	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e, e.Host.Folder)
 	if err != nil {
 		return err
 	}
@@ -131,10 +134,12 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		fresh.close()
 		return ErrHostFilesChanged
 	}
-	if data, ok := readBoxGitConfig(g.dir); ok && next.Settings != nil {
-		start := *next.Settings
-		start.Initial = data
-		next.Settings = &start
+	if next.Settings != nil {
+		if data, ok := readBoxGitConfig(g.dir); ok {
+			start := *next.Settings
+			start.Initial = data
+			next.Settings = &start
+		}
 	}
 	previous := d.record
 	d.record = next

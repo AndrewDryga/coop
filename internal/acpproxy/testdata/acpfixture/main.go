@@ -75,6 +75,18 @@ func serveRuntime(args []string) error {
 		}
 		return nil
 	}
+	// Planted service containers have labels but no project binds.
+	// Editor retirement inspects even unrelated surviving consumers.
+	if len(args) == 4 && args[0] == "inspect" && args[1] == "--format" && strings.Contains(args[2], ".Mounts") {
+		dir := os.Getenv("COOP_ACP_FIXTURE_CONTAINERS")
+		if dir != "" && filepath.Base(args[3]) == args[3] {
+			if _, err := os.Stat(filepath.Join(dir, args[3])); err != nil {
+				return err
+			}
+			fmt.Println(`{"Mounts":[],"Requested":[]}`)
+			return nil
+		}
+	}
 	if len(args) >= 1 && args[0] == "ps" {
 		return listContainers(args[1:])
 	}

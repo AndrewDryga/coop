@@ -102,7 +102,7 @@ func TestEditorLeaseProcess(t *testing.T) {
 			if !a.editor.due(t.Context()) {
 				t.Fatal("missed staging")
 			}
-			if err := a.checkpointEditor(nil, &acpctl.Control{}); err != nil {
+			if err := a.checkpointEditor(nil, &acpctl.Control{}, false); err != nil {
 				t.Fatal(err)
 			}
 			if forkspace.GitOut(repo, "show", ":source") != "staged" {

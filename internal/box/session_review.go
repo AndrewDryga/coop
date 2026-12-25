@@ -47,16 +47,19 @@ func (g *GateCheckout) sessionPreview(ctx context.Context, p localPublication) (
 	if err := p.checked(ctx, e); err != nil {
 		return empty, err
 	}
-	if err := p.update().Check(ctx, host); err != nil {
+	if err := p.checkSessionIndex(ctx, host); err != nil {
 		return empty, err
 	}
-	staged, err := localStaged(ctx, host, p.Base.Head)
+	staged, err := p.Base.staged(ctx, host)
 	if err != nil {
 		return empty, err
 	}
 	s := &sessionReview{Key: g.worker.session.Key, Name: g.draft.record.Name, Request: p.Request}
 	group := HostFilesReview{Repo: host, session: s}
 	origin := "Local session on " + strings.TrimPrefix(p.Base.Branch, "refs/heads/")
+	if p.Base.Folder {
+		origin = "Local session"
+	}
 	if p.Base.Head != p.Tip {
 		origin += fmt.Sprintf(" from %s to %s", p.Base.Head, p.Tip)
 	}

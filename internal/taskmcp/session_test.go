@@ -868,17 +868,25 @@ func TestSessionFilesFollowSubprojectBlockAndUnblock(t *testing.T) {
 }
 
 func TestDeferredSessionCompletion(t *testing.T) {
-	for _, scenario := range []string{"publish", "evidence", "reclaim", "replace", "refused save", "other commit"} {
+	for _, scenario := range []string{"publish", "folder", "folder changed", "evidence", "reclaim", "replace", "refused save", "other commit"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 			repo, git := gitrepo.New(t)
-			git("commit", "-qm", "start", "--allow-empty")
-			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			folder := strings.HasPrefix(scenario, "folder")
+			if folder {
+				repo = t.TempDir()
+			} else {
+				git("commit", "-qm", "start", "--allow-empty")
+			}
+			base := ""
+			if !folder {
+				base = forkspace.GitOut(repo, "rev-parse", "HEAD")
+			}
 			root := queueIn(t, repo, filepath.Join(".agent", "tasks"), map[string]string{"work": tasks.StateTodo})
 			actor := sessionActor(t, "claude", os.Getpid())
 			server := newSessionServer(t, root, actor)
 			var saved tasks.SessionCompletion
-			if err := server.DeferSessionCompletion(repo, func(c tasks.SessionCompletion) error {
+			if err := server.DeferSessionCompletion(repo, folder, func(c tasks.SessionCompletion) error {
 				if scenario == "refused save" {
 					return os.ErrPermission
 				}
@@ -914,8 +922,11 @@ func TestDeferredSessionCompletion(t *testing.T) {
 				t.Fatal(err)
 			}
 			sess.mustCall("tasks_set_subtasks", map[string]any{"id": "work", "subtasks": []map[string]any{{"text": "first", "done": true}, {"text": "second", "done": true}}})
-			git("commit", "-qm", "work\n\nCoop-Task: work", "--allow-empty")
-			tip := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			tip := ""
+			if !folder {
+				git("commit", "-qm", "work\n\nCoop-Task: work", "--allow-empty")
+				tip = forkspace.GitOut(repo, "rev-parse", "HEAD")
+			}
 			request := map[string]any{"id": "work", "unrun_checks": []string{}}
 			if scenario == "refused save" {
 				sess.mustRefuse("tasks_complete", request)
@@ -942,7 +953,7 @@ func TestDeferredSessionCompletion(t *testing.T) {
 			}
 			end = nil
 			resumed := newSessionServer(t, root, actor)
-			if err := resumed.DeferSessionCompletion(repo, func(tasks.SessionCompletion) error { return os.ErrInvalid }, saved); err != nil {
+			if err := resumed.DeferSessionCompletion(repo, folder, func(tasks.SessionCompletion) error { return os.ErrInvalid }, saved); err != nil {
 				t.Fatal(err)
 			}
 			end, err = resumed.StartSessionOutputs(prepare, refresh)
@@ -954,6 +965,10 @@ func TestDeferredSessionCompletion(t *testing.T) {
 				t.Fatalf("late evidence or reopened slot: %s %d %v", data, opened, err)
 			}
 			switch scenario {
+			case "folder changed":
+				if err := os.Mkdir(filepath.Join(repo, ".git"), 0700); err != nil {
+					t.Fatal(err)
+				}
 			case "evidence":
 				if err := os.WriteFile(filepath.Join(item.Dir, "log.md"), []byte("changed"), 0644); err != nil {
 					t.Fatal(err)
@@ -976,7 +991,7 @@ func TestDeferredSessionCompletion(t *testing.T) {
 				tip = base
 			}
 			_, err = tasks.FinishSessionCompletion(repo, saved, tip)
-			if scenario != "publish" {
+			if scenario != "publish" && scenario != "folder" {
 				if err == nil {
 					t.Fatal("accepted changed task")
 				}
@@ -1013,7 +1028,7 @@ func TestSessionSpareSealsCompletion(t *testing.T) {
 	attach := func() *Server {
 		t.Helper()
 		s := newSessionServer(t, root, actor)
-		if err := s.DeferSessionCompletion(repo, func(c tasks.SessionCompletion) error {
+		if err := s.DeferSessionCompletion(repo, false, func(c tasks.SessionCompletion) error {
 			if !locked {
 				return os.ErrInvalid
 			}

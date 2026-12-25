@@ -116,6 +116,7 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 // Ordinary review keeps its regular caches. The parent mount exclusion
 // applies to both the check and its services, independently of cache policy.
 type gateMountScope struct {
+	folder       localGitBase
 	disposable   bool
 	shares       *checkShares
 	parent, fork string
@@ -126,10 +127,14 @@ type gateMountScope struct {
 func (spec RunSpec) gateMounts() gateMountScope {
 	if g := spec.gateCheckout; g != nil {
 		var draft string
+		var folder localGitBase
+		if g.FolderSession() && g.draft != nil {
+			folder = g.draft.edits.Host
+		}
 		if g.draft != nil {
 			draft = g.dir
 		}
-		return gateMountScope{draft: draft, disposable: true, parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
+		return gateMountScope{folder: folder, draft: draft, disposable: true, parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
 	}
 	return gateMountScope{parent: spec.IsolatedParent}
 }
@@ -173,7 +178,7 @@ func (g *GateCheckout) checkRoots() error {
 	if g.draft != nil && g.draft.edits != nil && !gateDirectoryMatches(hostFilesProject(g.parent), g.draft.edits.roots[0]) {
 		return errors.New("local worker project changed")
 	}
-	if !gateDirectoryMatches(g.dir, g.root) || !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
+	if !gateDirectoryMatches(g.dir, g.root) || !g.FolderSession() && !gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git) {
 		return errors.New("disposable check directory or Git store changed")
 	}
 	return nil
@@ -292,7 +297,7 @@ func (g *GateCheckout) validateLocked() error {
 	if err := g.checkRoots(); err != nil {
 		return err
 	}
-	return forkspace.ValidateIndependentGit(g.dir)
+	return validateWorkspaceStore(g, g.dir)
 }
 
 // KeepChanges releases the handles but preserves a completed resolution

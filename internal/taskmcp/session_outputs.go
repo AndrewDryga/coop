@@ -24,12 +24,13 @@ type sessionFiles struct {
 
 // DeferSessionCompletion is set by the host before the task channel
 // starts. The callback persists an intent outside the writable checkout.
-func (s *Server) DeferSessionCompletion(repo string, save func(tasks.SessionCompletion) error, previous ...tasks.SessionCompletion) error {
+func (s *Server) DeferSessionCompletion(repo string, folder bool, save func(tasks.SessionCompletion) error, previous ...tasks.SessionCompletion) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.authority.Session == nil || s.retired || s.sessionFiles != nil || s.sessionClose != nil || repo == "" || save == nil {
 		return errors.New("invalid private task session")
 	}
+	s.folderSession = folder
 	s.privateRepo, s.sessionClose, s.pending = repo, save, map[string]bool{}
 	for _, c := range previous {
 		s.pending[filepath.Join(c.Root, c.Instance.Ref.ID)] = true

@@ -334,11 +334,15 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 		return err
 	}
 	private = append(private, allow.privateRoots...)
-	isolatedParents, err := isolatedMountParents(spec)
-	if err != nil {
-		return err
+	var isolatedParents []string
+	if allow.serviceScope.folder.Folder {
+		isolatedParents, err = allow.serviceScope.folderParents(spec.Repo)
+	} else {
+		isolatedParents, err = isolatedMountParents(spec)
+		if err == nil {
+			isolatedParents, err = allow.serviceScope.excludeFork(isolatedParents)
+		}
 	}
-	isolatedParents, err = allow.serviceScope.excludeFork(isolatedParents)
 	if err != nil {
 		return err
 	}
@@ -571,7 +575,10 @@ func isolatedMountParents(spec RunSpec) ([]string, error) {
 			return nil, err
 		}
 	}
-	if err := forkspace.ValidateIndependentGit(workspace); err != nil {
+	if scope := spec.gateMounts(); scope.folder.Folder {
+		return scope.folderParents(workspace)
+	}
+	if err := validateWorkspaceStore(spec.gateCheckout, workspace); err != nil {
 		return nil, fmt.Errorf("isolated fork metadata admission: %w", err)
 	}
 	parents, err := excludedProjectRoots(repo)

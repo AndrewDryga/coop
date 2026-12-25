@@ -749,7 +749,7 @@ func TestTaskChannelPrivateSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := server.DeferSessionCompletion(run.Repo, func(c tasks.SessionCompletion) error {
+		if err := server.DeferSessionCompletion(run.Repo, false, func(c tasks.SessionCompletion) error {
 			data, err := json.Marshal(c)
 			if err != nil {
 				return err

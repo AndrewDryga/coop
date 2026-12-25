@@ -44,10 +44,23 @@ func (s *editorSession) track(cmd *exec.Cmd, stop func(), done <-chan struct{}) 
 	}()
 }
 
+func (s *editorSession) policyChanged(ctx context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.owner == nil {
+		return false, nil
+	}
+	return s.owner.PolicyChanged(ctx)
+}
+
 func (s *editorSession) due(ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.closed && s.owner != nil && s.owner.CheckpointDue(ctx)
+	if s.closed || s.owner == nil {
+		return false
+	}
+	changed, err := s.owner.PolicyChanged(ctx)
+	return err == nil && (changed || s.owner.CheckpointDue(ctx))
 }
 
 // Only the proxy can atomically decide that no prompt is in flight.
@@ -96,7 +109,7 @@ func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy
 // Called by the replacement factory before it chooses a parked adapter.
 // The workspace and supervisor stay the same, including named volumes.
 // Hold the spawn barrier until publication releases the old stage.
-func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control) (err error) {
+func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control, changed bool) (err error) {
 	s := a.editor
 	s.spawns.Lock()
 	defer s.spawns.Unlock()
@@ -120,7 +133,7 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control) (err
 	}
 	cleanup := a.reapACPBoxes(s.supervisor)
 	if cleanup == nil {
-		cleanup = a.retireACPServices(s.project, s.supervisor, false)
+		cleanup = a.retireACPServices(s.project, s.supervisor, changed)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -132,6 +145,17 @@ func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control) (err
 		return fmt.Errorf("kept private editor checkout %s: %w", key, err)
 	}
 	defer func() { err = errors.Join(err, g.Close()) }()
+	if changed {
+		// Never lend files that the host has stopped sharing. Keep the
+		// old checkout for recovery, without applying its pending work.
+		s.mu.Lock()
+		s.key, s.lastWorkspace, s.initial, s.resumed = "", "", nil, false
+		s.mu.Unlock()
+		message := fmt.Sprintf("File sharing changed. The previous private checkout is saved as %s. New work uses the current file permissions.", key)
+		ctrl.Notify(message)
+		ui.Note("%s", message)
+		return nil
+	}
 	commits, err := a.publishStoppedSession(ctx, s.project, g)
 	if err != nil && !errors.Is(err, box.ErrSessionApproval) && g.SessionNeedsReplay() {
 		// An installation interrupted after writing its journal may

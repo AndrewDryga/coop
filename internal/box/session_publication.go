@@ -146,25 +146,29 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
 		return p, errors.Join(err, errors.New("resume the saved session update first"))
 	}
-	if !forkspace.ValidObjectID(initial) {
+	if !e.Host.Folder && !forkspace.ValidObjectID(initial) {
 		return p, ErrHostFilesChanged
 	}
 	if err := p.checked(ctx, e); err != nil {
 		return p, err
 	}
-	private, err := observeLocalBase(ctx, draft)
-	if err != nil || private.Branch != e.Host.Branch || private.Unborn && !e.Host.Unborn {
-		return p, errors.Join(err, errors.New("the session changed branches"))
+	private, index := e.Host, ""
+	var err error
+	if !e.Host.Folder {
+		private, err = observeLocalBase(ctx, draft)
+		if err != nil || private.Branch != e.Host.Branch || private.Unborn && !e.Host.Unborn {
+			return p, errors.Join(err, errors.New("the session changed branches"))
+		}
+		index, err = forkspace.PrivateIndexTree(ctx, draft)
+		if err != nil {
+			return p, err
+		}
 	}
 	p.TaskRequests, err = e.sessionTasks()
 	if err != nil {
 		return p, err
 	}
 	p.Tip = private.Head
-	index, err := forkspace.PrivateIndexTree(ctx, draft)
-	if err != nil {
-		return p, err
-	}
 	p.Staging = &forkspace.ReviewedIndexUpdate{Before: initial, After: index}
 	names, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
 	if err != nil {
@@ -205,7 +209,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 			}
 		}
 	}
-	staged, err := localStaged(ctx, host, p.Base.Head)
+	staged, err := p.Base.staged(ctx, host)
 	if err != nil {
 		return p, err
 	}
@@ -231,7 +235,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 			imported[oid] = true
 		}
 	}
-	if err := p.update().Check(ctx, host); err != nil {
+	if err := p.checkSessionIndex(ctx, host); err != nil {
 		return p, err
 	}
 	if slices.ContainsFunc(p.Paths, func(f localPath) bool { return f.Review }) {

@@ -34,19 +34,20 @@ func (spec RunSpec) interactive() bool { return !spec.Batch && !spec.Quiet && !s
 // launchSections is the narration of one interactive launch or batch loop attempt. subject is what
 // the last section starts — the agent's product name, or the command a raw run was given.
 type launchSections struct {
-	begun         time.Time // when the launch, or the command that asked for it, started
-	started       time.Time // when the Starting line was printed; zero until then
-	on            bool
-	interactive   bool
-	loop          bool
-	agent         bool
-	subject       string
-	notice        string
-	devServer     bool
-	opened        bool // a section heading has been printed, so a failure nests under it
-	nested        bool // a nested loop setup section has been printed
-	current       string
-	secretsOpened bool
+	begun          time.Time // when the launch, or the command that asked for it, started
+	started        time.Time // when the Starting line was printed; zero until then
+	on             bool
+	interactive    bool
+	loop           bool
+	agent          bool
+	subject        string
+	notice         string
+	devServer      bool
+	opened         bool // a section heading has been printed, so a failure nests under it
+	nested         bool // a nested loop setup section has been printed
+	current        string
+	secretsOpened  bool
+	privateSession bool
 }
 
 // launchNow is the narration's clock; tests replace it to pin the durations it prints.
@@ -63,7 +64,8 @@ func newLaunchSections(spec RunSpec) *launchSections {
 		spec.Subject = "dev server"
 	}
 	return &launchSections{
-		begun: begun, on: interactive || spec.LoopPresentation, interactive: interactive,
+		privateSession: spec.gateCheckout != nil && spec.gateCheckout.worker != nil && spec.gateCheckout.worker.session != nil,
+		begun:          begun, on: interactive || spec.LoopPresentation, interactive: interactive,
 		loop: spec.LoopPresentation, agent: spec.AgentCommand,
 		subject: launchSubject(spec), notice: spec.StartingNotice, devServer: devServer,
 	}
@@ -187,7 +189,9 @@ func (s *launchSections) secrets(hidden, tracked int) {
 
 // Name the limits of mount-only launches once, alongside the protected paths.
 func (s *launchSections) mountProtection() {
-	if s.on {
+	if s.on && s.privateSession {
+		ui.Note("  Ordinary edits sync with your project. Git settings stay in this session. Review protected changes with `coop approve`.")
+	} else if s.on {
 		ui.Note("  Mount protection hides existing files only. In shared folders the box can read new secrets, create ignored dotfiles and change Git, Claude Code or Codex settings and hooks. Run `coop doctor` for details.")
 	}
 }

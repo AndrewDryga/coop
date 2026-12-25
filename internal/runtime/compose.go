@@ -27,6 +27,11 @@ func (r Runtime) FreezeCompose(ctx context.Context) (Runtime, error) {
 		return r, err
 	}
 	if r.kind() != runtimeDocker {
+		// Scripted process suites have no daemon. Bind each fixture to
+		// its own executable. Releases never accept these runtimes.
+		if fakeRuntimes && r.kind() == runtimeUnknown && r.Name != "" {
+			r.composeDaemon = "scripted:" + r.Name
+		}
 		return r, nil
 	}
 	docker, err := InspectDocker(ctx, r)

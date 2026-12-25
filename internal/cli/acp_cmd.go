@@ -912,9 +912,15 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		defer fanOut.arm(acpProjectHasServices(boxRepo), leadAnswerGrace)()
 	}
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {
-		if a.editor != nil && a.editor.requested.Swap(false) {
-			if err := a.checkpointEditor(pool, ctrl); err != nil {
+		if a.editor != nil {
+			changed, err := a.editor.policyChanged(ctx)
+			if err != nil {
 				return nil, err
+			}
+			if a.editor.requested.Swap(false) || changed {
+				if err := a.checkpointEditor(pool, ctrl, changed); err != nil {
+					return nil, err
+				}
 			}
 		}
 		t, psName, ok := ctrl.SpawnTarget()

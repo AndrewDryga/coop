@@ -19,6 +19,7 @@ import (
 )
 
 type localGitBase struct {
+	Folder                 bool `json:",omitempty"`
 	Checkout, Branch, Head string
 	Unborn                 bool `json:",omitempty"`
 }
@@ -148,6 +149,9 @@ func checkoutVersion(ctx context.Context, repo, object, name, mode string, budge
 }
 
 func (p localPublication) installed(ctx context.Context, host string) bool {
+	if p.Base.Folder {
+		return p.Tip == "" && p.Base.sameFolder(host)
+	}
 	base, err := observeLocalBase(ctx, host)
 	expected := p.Base
 	expected.Head = p.Tip
@@ -156,6 +160,12 @@ func (p localPublication) installed(ctx context.Context, host string) bool {
 }
 
 func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
+	if p.Base.Folder {
+		if e.Host != p.Base || p.Tip != "" || !p.Base.sameFolder(e.roots[0].Name()) {
+			return ErrHostFilesChanged
+		}
+		return nil
+	}
 	if err := forkspace.CheckGitPublication(e.roots[0].Name()); err != nil {
 		return err
 	}
@@ -377,7 +387,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if err := p.verifyFiles(e, false); err != nil {
 			return err
 		}
-		if err := update.Check(ctx, host); err != nil {
+		if err := p.checkSessionIndex(ctx, host); err != nil {
 			return err
 		}
 		snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
@@ -392,7 +402,7 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			return ErrHostFilesChanged
 		}
 		budget := 128 << 20
-		staging, err := localStaged(ctx, host, p.Base.Head)
+		staging, err := p.Base.staged(ctx, host)
 		if err != nil {
 			return err
 		}
@@ -455,6 +465,9 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if err := p.verifyFiles(e, true); err != nil {
 			return err
 		}
+		if p.Base.Folder {
+			return p.finishFolder(ctx, e)
+		}
 		generation, err := forkspace.IndexGeneration(ctx, host)
 		if err != nil {
 			return err
@@ -508,6 +521,9 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if err := publishStep("local-index", nil, ""); err != nil {
 			return err
 		}
+	}
+	if p.Base.Folder && p.Phase == "installed" {
+		return p.finishFolder(ctx, e)
 	}
 	if p.Phase != "moving" && p.Phase != "installed" {
 		return errors.New("unknown local publication phase")

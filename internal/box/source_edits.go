@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -190,6 +191,7 @@ type saveRecord struct {
 }
 
 type sourceEdits struct {
+	nested atomic.Bool
 	saveRecord
 	roots          [2]*os.File
 	stage          *os.File
@@ -239,10 +241,10 @@ func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
 // mounts. A crash before recording a successful exchange leaves equal
 // files. Unequal changes on both sides always require reconciliation.
 func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
-	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil)
+	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false)
 }
 
-func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits) (out *sourceEdits, err error) {
+func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool) (out *sourceEdits, err error) {
 	e := &sourceEdits{views: slices.Clone(views), private: slices.Clone(private)}
 	defer func() {
 		if err != nil {
@@ -284,7 +286,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Common == nil {
 			return nil, errors.New("the project or sharing rules changed, keeping both working copies")
 		}
-		if saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
+		if saved.Host.Folder != folder || saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
 			return nil, errors.New("worker draft has no publication baseline")
 		}
 		if saved.Policy != e.Policy {
@@ -318,25 +320,33 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			return nil, fmt.Errorf("source removed while preparing the working copy: %q", name)
 		}
 	}
-	for i, root := range e.roots {
-		e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
+	if folder {
+		e.Host, err = observeFolder(host)
 		if err != nil {
 			return nil, err
 		}
-	}
-	e.Host, err = observeLocalBase(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	if e.Index[0].Checkout != "" {
 		e.Outside = map[string]bool{}
-		for _, name := range e.Index[0].Staged {
-			e.Outside[hostsurface.Key(name)] = true
-		}
 	} else {
-		e.Outside, err = localStaged(ctx, host, e.Host.Head)
+		for i, root := range e.roots {
+			e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
+			if err != nil {
+				return nil, err
+			}
+		}
+		e.Host, err = observeLocalBase(ctx, host)
 		if err != nil {
 			return nil, err
+		}
+		if e.Index[0].Checkout != "" {
+			e.Outside = map[string]bool{}
+			for _, name := range e.Index[0].Staged {
+				e.Outside[hostsurface.Key(name)] = true
+			}
+		} else {
+			e.Outside, err = localStaged(ctx, host, e.Host.Head)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	for name, obj := range s.objects {

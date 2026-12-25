@@ -974,11 +974,17 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 			return r
 		}
 		if s.sessionClose != nil {
-			head, err := forkspace.GitOutErr(s.privateRepo, "rev-parse", "--verify", "HEAD^{commit}")
-			if err != nil {
-				return refusal(fmt.Sprintf("read session commit: %v", err))
+			var close tasks.SessionCompletion
+			var err error
+			if s.folderSession {
+				close, err = tasks.PrepareFolderCompletion(loc.root, loc.item, s.boxActor())
+			} else {
+				head, readErr := forkspace.GitOutErr(s.privateRepo, "rev-parse", "--verify", "HEAD^{commit}")
+				if readErr != nil {
+					return refusal(fmt.Sprintf("read session commit: %v", readErr))
+				}
+				close, err = tasks.PrepareSessionCompletion(loc.root, loc.item, s.boxActor(), head)
 			}
-			close, err := tasks.PrepareSessionCompletion(loc.root, loc.item, s.boxActor(), head)
 			if err == nil {
 				err = s.sessionClose(close)
 			}

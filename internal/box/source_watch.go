@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -38,7 +39,7 @@ func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 			dir.Close()
 			return nil, ErrHostFilesChanged
 		}
-		err = files.walk(ctx, dir, ".", i, 0)
+		err = files.walk(ctx, dir, ".", i, 0, &e.nested)
 		dir.Close()
 		if err != nil {
 			return nil, err
@@ -47,7 +48,7 @@ func (e *sourceEdits) census(ctx context.Context) (sourceCensus, error) {
 	return files, nil
 }
 
-func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int) error {
+func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, side, depth int, nested *atomic.Bool) error {
 	if depth > 256 || len(files) > 1000000 {
 		return errors.New("working copy exceeds live source limits")
 	}
@@ -97,10 +98,13 @@ func (files sourceCensus) walk(ctx context.Context, dir *os.File, base string, s
 				}
 				// A nested store has its own Git baseline.
 				if _, err := safefile.LstatMode(child, ".git"); !errors.Is(err, os.ErrNotExist) {
+					if side == 1 {
+						nested.Store(true)
+					}
 					child.Close()
 					continue
 				}
-				err = files.walk(ctx, child, name, side, depth+1)
+				err = files.walk(ctx, child, name, side, depth+1, nested)
 				child.Close()
 				if err != nil {
 					return err
@@ -129,6 +133,9 @@ func hasNestedStore(root *os.File, name string) bool {
 }
 
 func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
+	if e.Host.Folder {
+		return e.Host.sameFolder(e.roots[0].Name())
+	}
 	for i, root := range e.roots {
 		now, err := forkspace.ObserveSourceBase(ctx, root.Name())
 		if err != nil || now != observed[i] {

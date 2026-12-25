@@ -84,7 +84,7 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 		s.owner, s.key, s.review = owner, owner.Key(), ""
 		s.lastWorkspace, s.lastRuntime = owner.Workspace(), owner.Runtime()
 		if s.initial == nil {
-			s.initial, _ = forkspace.CaptureGitFacts(owner.Workspace())
+			s.initial = box.SessionGitFacts(owner.Workspace())
 		}
 		if ctrl != nil {
 			s.waitServices = a.listEditorServices(ctrl, owner.Workspace(), s.supervisor)
@@ -225,7 +225,7 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	case err != nil:
 		return key, err
 	}
-	if s.resumed || s.initial.HasPrivateRefs() {
+	if s.resumed || g.HasSessionGitWork(s.initial) {
 		ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", s.key)
 	}
 	a.signSession(s.project, commits)

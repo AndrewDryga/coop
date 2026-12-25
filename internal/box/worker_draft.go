@@ -148,10 +148,10 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 		r := d.record
-		if !worker.session.matches(r.Session) || worker.session != nil && (!forkspace.ValidObjectID(r.InitialIndex) || worker.expected == "") {
+		if !worker.session.matches(r.Session) || worker.session != nil && (!worker.session.validRevision(r.InitialIndex) || worker.expected == "") {
 			return nil, errors.New("session binding changed")
 		}
-		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !forkspace.ValidObjectID(r.Base) || !slices.Equal(r.Private, private) ||
+		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !worker.session.validRevision(r.Base) || !slices.Equal(r.Private, private) ||
 			len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
 			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
 		}
@@ -210,13 +210,16 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 	}
-	g.git, err = safefile.OpenDir(g.root, ".git")
-	if err != nil {
-		return nil, err
-	}
-	gitID, err := draftIdentity(g.git)
-	if err != nil || d.resumed && d.record.Git != gitID {
-		return nil, errors.Join(errors.New("worker Git store was replaced"), err)
+	var gitID [2]uint64
+	if !g.FolderSession() {
+		g.git, err = safefile.OpenDir(g.root, ".git")
+		if err != nil {
+			return nil, err
+		}
+		gitID, err = draftIdentity(g.git)
+		if err != nil || d.resumed && d.record.Git != gitID {
+			return nil, errors.Join(errors.New("worker Git store was replaced"), err)
+		}
 	}
 	if err := g.Validate(); err != nil {
 		return nil, err
@@ -231,7 +234,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 				return nil, err
 			}
 		}
-		d.edits, err = openSourceEdits(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed)
+		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed, nil, g.FolderSession())
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +286,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, errors.New("host changed during a parked task update, preserving both checkouts")
 	}
 	if !d.resumed {
-		if worker.session != nil {
+		if worker.session != nil && !g.FolderSession() {
 			if err := d.seedSessionSettings(parent, dir); err != nil {
 				return nil, err
 			}
@@ -315,7 +318,11 @@ func (g *GateCheckout) parkLocked() error {
 		return errors.New("not an active worker draft")
 	}
 	err := g.retireServices()
-	err = errors.Join(err, g.validateLocked(), g.git.Close(), g.root.Close(), g.draft.close())
+	err = errors.Join(err, g.validateLocked())
+	if g.git != nil {
+		err = errors.Join(err, g.git.Close())
+	}
+	err = errors.Join(err, g.root.Close(), g.draft.close())
 	g.root, g.git, g.draft = nil, nil, nil
 	return err
 }

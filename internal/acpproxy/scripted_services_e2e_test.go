@@ -79,7 +79,21 @@ func TestScriptedACPRemovesItsOwnServices(t *testing.T) {
 		t.Fatalf("box runs name supervisors %q, want one per generation", generations)
 	}
 	first, second := generations[0], generations[1]
-	firstDown := servicesTeardown(t, calls, repo, first)
+	workspace := ""
+	for _, id := range generations {
+		index := firstBoxRun(calls, id)
+		current := ""
+		for _, arg := range calls[index] {
+			if source, ok := strings.CutSuffix(arg, ":"+repo); ok {
+				current = source
+			}
+		}
+		if !filepath.IsAbs(current) || current == repo || workspace != "" && current != workspace {
+			t.Fatalf("lost private workspace across reload: %q -> %q", workspace, current)
+		}
+		workspace = current
+	}
+	firstDown := servicesTeardown(t, calls, workspace, first)
 	if next := firstBoxRun(calls, second); firstDown > next {
 		t.Fatalf("the first generation's services were removed at call %d, after the next generation's first box (call %d)", firstDown, next)
 	}
@@ -88,7 +102,7 @@ func TestScriptedACPRemovesItsOwnServices(t *testing.T) {
 	}); warm < 0 || warm > firstDown {
 		t.Fatalf("the first generation ran no parked Claude box before its services went (box at call %d, removal at %d)", warm, firstDown)
 	}
-	if lastDown := servicesTeardown(t, calls, repo, second); lastDown < firstBoxRun(calls, second) {
+	if lastDown := servicesTeardown(t, calls, workspace, second); lastDown < firstBoxRun(calls, second) {
 		t.Fatalf("the last generation's services were removed at call %d, before its first box", lastDown)
 	}
 	assertNeverSelectsProject(t, calls, box.ComposeProject(repo))

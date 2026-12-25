@@ -61,7 +61,7 @@ func projectCheckout(repo, base, resume string) (bool, error) {
 		return true, nil
 	}
 	if _, err := os.Lstat(filepath.Join(repo, ".git")); errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return true, nil
 	} else if err != nil {
 		return false, err
 	}
@@ -127,7 +127,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 	if err := bindSessionTasks(g, run); err != nil {
 		return 1, err
 	}
-	before, _ := forkspace.CaptureGitFacts(run.Repo)
+	before := box.SessionGitFacts(run.Repo)
 	code, runErr := g.Run(a.cfg, a.rt, run)
 	if before != nil && !spec.Quiet {
 		for _, change := range before.Changes() {
@@ -141,7 +141,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 	// useful work. Keep its status and check publication independently.
 	commits, err := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
 	if err == nil {
-		if resume != "" || before.HasPrivateRefs() {
+		if resume != "" || g.HasSessionGitWork(before) {
 			launch.kept = checkpoint.Key
 			ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", checkpoint.Key)
 		}
@@ -195,7 +195,7 @@ func bindSessionTasks(g *box.GateCheckout, run box.RunSpec) error {
 			return err
 		}
 	}
-	if err := server.DeferSessionCompletion(run.Repo, func(request tasks.SessionCompletion) error {
+	if err := server.DeferSessionCompletion(run.Repo, g.FolderSession(), func(request tasks.SessionCompletion) error {
 		data, err := json.Marshal(request)
 		if err != nil {
 			return err

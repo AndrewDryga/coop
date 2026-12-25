@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -18,6 +19,7 @@ var ErrStaleSessionCompletion = errors.New("the saved completion no longer appli
 // output slot. A later approval is not permission to close another task,
 // to supersede a changed claim or to accept newly edited evidence.
 type SessionCompletion struct {
+	Folder            bool `json:",omitempty"`
 	Root, State, Head string
 	Instance          TaskInstance
 	Fingerprint       CompletionFingerprint
@@ -29,8 +31,18 @@ type SessionCompletion struct {
 }
 
 func PrepareSessionCompletion(root string, item Item, actor ClaimActor, head string) (SessionCompletion, error) {
+	return prepareSessionCompletion(root, item, actor, head, false)
+}
+
+// PrepareFolderCompletion binds a request to a file-only publication.
+// A private git init does not grant permission to advance a host ref.
+func PrepareFolderCompletion(root string, item Item, actor ClaimActor) (SessionCompletion, error) {
+	return prepareSessionCompletion(root, item, actor, "", true)
+}
+
+func prepareSessionCompletion(root string, item Item, actor ClaimActor, head string, folder bool) (SessionCompletion, error) {
 	var empty SessionCompletion
-	if !actor.Bound() || !forkspace.ValidObjectID(head) {
+	if !actor.Bound() || !folder && !forkspace.ValidObjectID(head) {
 		return empty, errors.New("missing session completion authority")
 	}
 	lock, unlock, err := lockLeaseThenOwner(root, item.ID)
@@ -61,7 +73,7 @@ func PrepareSessionCompletion(root string, item Item, actor ClaimActor, head str
 	if err != nil {
 		return empty, unlock(err)
 	}
-	return SessionCompletion{Root: root, State: item.State, Head: head, Instance: instance, Fingerprint: fingerprint, Actor: actor, Owned: owned, ClaimedAt: owner.ClaimedAt, OwnerPID: owner.ActorPID, OwnerStart: owner.ActorStart}, unlock(nil)
+	return SessionCompletion{Folder: folder, Root: root, State: item.State, Head: head, Instance: instance, Fingerprint: fingerprint, Actor: actor, Owned: owned, ClaimedAt: owner.ClaimedAt, OwnerPID: owner.ActorPID, OwnerStart: owner.ActorStart}, unlock(nil)
 }
 
 func (c SessionCompletion) check(root string, current Item) error {
@@ -103,7 +115,14 @@ func FinishSessionCompletion(project string, c SessionCompletion, tip string) (n
 			}
 		}
 	}()
-	if !forkspace.ValidObjectID(tip) || !forkspace.ValidObjectID(c.Head) || !c.Actor.Bound() {
+	if !c.Actor.Bound() {
+		return "", ErrSessionClaimChanged
+	}
+	if c.Folder {
+		if _, err := os.Lstat(filepath.Join(project, ".git")); tip != "" || c.Head != "" || !errors.Is(err, os.ErrNotExist) {
+			return "", ErrSessionClaimChanged
+		}
+	} else if !forkspace.ValidObjectID(tip) || !forkspace.ValidObjectID(c.Head) {
 		return "", ErrSessionClaimChanged
 	}
 	if c.Head != tip {

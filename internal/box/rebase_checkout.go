@@ -127,6 +127,9 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 			return nil, RunSpec{}, errors.New("private worker requires an ordinary assignment")
 		}
 		views, modules = worker.views(), workingModules
+		if worker.session != nil && worker.session.Folder {
+			modules = folderFiles
+		}
 	}
 	queues := make([]string, len(views))
 	for i, root := range views {
@@ -167,7 +170,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	}
 	var g *GateCheckout
 	if worker != nil {
-		if !forkspace.ValidObjectID(head) || (!spec.Batch && worker.session == nil) || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || (spec.ActivityKind != forkspace.ExecutionForkLoop && worker.localQueues == nil) ||
+		if !worker.session.validRevision(head) || (!spec.Batch && worker.session == nil) || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || (spec.ActivityKind != forkspace.ExecutionForkLoop && worker.localQueues == nil) ||
 			spec.IsolatedParent != "" || spec.IsolatedFork != (forkspace.Identity{}) || spec.IsolatedTree != "" {
 			return nil, RunSpec{}, errors.New("invalid fork worker role")
 		}
@@ -222,6 +225,7 @@ type moduleSource uint8
 const (
 	pinnedModules moduleSource = iota
 	workingModules
+	folderFiles
 )
 
 func (m moduleSource) links(ctx context.Context, repo, head string) (map[string]string, error) {
@@ -248,7 +252,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 	shares.paths = slices.Clone(snap.shared)
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
 	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
-	if modules == workingModules {
+	if modules != pinnedModules {
 		skip[key(serviceApprovalMarker)] = true
 		skip[key(networkstate.ProjectApprovalMarker)] = true
 	}
@@ -278,20 +282,23 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		*withheld = append(*withheld, rel)
 		return true
 	}
-	if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
-		return err
-	}
-	if modules == workingModules {
-		if err := forkspace.SeedWorkingGit(ctx, source, dst, !skip[key(".git/info/exclude")] && !skip[key(".git/info")]); err != nil {
+	var links map[string]string
+	if modules != folderFiles {
+		if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
 			return err
 		}
-		if err := forkspace.Exclude(dst, ".coop/"); err != nil {
+		if modules == workingModules {
+			if err := forkspace.SeedWorkingGit(ctx, source, dst, !skip[key(".git/info/exclude")] && !skip[key(".git/info")]); err != nil {
+				return err
+			}
+			if err := forkspace.Exclude(dst, ".coop/"); err != nil {
+				return err
+			}
+		}
+		links, err = modules.links(ctx, dst, head)
+		if err != nil {
 			return err
 		}
-	}
-	links, err := modules.links(ctx, dst, head)
-	if err != nil {
-		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(snap.objects)) {
 		if err := ctx.Err(); err != nil {
@@ -314,6 +321,26 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		case entry.mode.IsDir():
 			if err := os.Mkdir(target, 0700); err != nil {
 				return err
+			}
+			// Plain project folders can contain standalone Git repositories.
+			// Preserve independent stores, never an outside metadata pointer.
+			if modules == folderFiles {
+				if marker, ok := snap.objects[name+"/.git"]; ok && marker.mode.IsDir() {
+					child := filepath.Join(source, name)
+					if err := forkspace.ValidateIndependentGit(child); err != nil {
+						return err
+					}
+					base, err := observeLocalBase(ctx, child)
+					if err != nil {
+						return err
+					}
+					if err := forkspace.CopyCheckGit(ctx, child, target, base.Head, func(rel string) bool { return omitted(filepath.Join(name, rel)) }); err != nil {
+						return err
+					}
+					if err := forkspace.SeedWorkingGit(ctx, child, target, false); err != nil {
+						return err
+					}
+				}
 			}
 			// Leave empty gitlinks uninitialized. Each populated module
 			// gets its own store, never a pointer into the original fork.
