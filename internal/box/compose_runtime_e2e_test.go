@@ -588,9 +588,7 @@ func TestRuntimeComposeAppleOptionalFailure(t *testing.T) {
 			if err == nil || !strings.Contains(stderr.String(), "optional dependency dep") {
 				t.Fatalf("missing warning or stack failure: %v %s", err, stderr.String())
 			}
-			if _, statErr := os.Stat(filepath.Join(repo, "out", "started")); statErr != nil {
-				t.Fatalf("optional dependent did not run: %v %v %s", statErr, err, stderr.String())
-			}
+			waitForServiceSave(t, repo, "out/started", "")
 		})
 	}
 }

@@ -63,6 +63,8 @@ echo 'hidden descendants protected; ordinary write succeeded'
 					t.Fatalf("unexpected workload limits: %q", limits)
 				}
 				composeExec(t, rt, repo, file, "", "set -e\n"+probe)
+				// Exec returns before the service relay publishes the guest edit.
+				waitForServiceSave(t, repo, "public/notes.txt", "ordinary write\n")
 			} else if err := runCompose(rt, &out, &out, "run", runArgs); err != nil {
 				t.Fatalf("descendant protection: %v\n%s", err, out.String())
 			}

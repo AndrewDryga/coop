@@ -513,25 +513,41 @@ apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live
 
 apple-filesystem-e2e: export COOP_RUNTIME := container
 apple-filesystem-e2e:
-	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|IgnoredHidden|IgnoredHiddenService|ServiceSources|GateCheckout|LocalReviewer|LocalWorker|EditorCheckout|SessionCheckout|SessionOperationResume|SessionBoundaries|SessionWorkspace|SessionNested|SessionLinkedModule|WorkerCheckout|ForkReview|SessionDevServices|ToolProbe|ExistingSparseCheckout|LinkedModuleSettings|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets|Service|ServiceGrants|ServiceReuse|WarmedPublicAliases)Runtime$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem(BoxRun|GitMetadata|GitSettings|GitHostFiles|LinkedGitSettings|RelativeModuleInputs|RebaseGate|RebaseAttempt|MergeGate|IgnoredHidden|IgnoredHiddenService|ServiceSources|GateCheckout|LocalReviewer|LocalWorker|EditorCheckout|SessionCheckout|SessionOperationResume|SessionBoundaries|SessionWorkspace|SessionNested|SessionLinkedModule|WorkerCheckout|ForkReview|SessionDevServices|ToolProbe|ExistingSparseCheckout|LinkedModuleSettings|LateSecrets|LateSecretModes|LateSecretLinks|HiddenLinksAtLaunch|BoxRunNamesItsStop|BoxRunStopsOnAHostSignal|PolicyOperations|HiddenSockets|Service|ServiceGrants|ServiceReuse|WarmedPublicAliases)Runtime$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 box-runtime-e2e: ## Init/reaping, signal, and entrypoint descendant-supervision contracts (set COOP_RUNTIME=docker or container)
 	@test -n "$$COOP_RUNTIME" || { echo 'COOP_RUNTIME is required (for example: COOP_RUNTIME=docker make box-runtime-e2e)'; exit 2; }
-	@go test -tags boxruntimee2e -run '^TestRuntime(Init|Entrypoint|Compose)' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@# A cold Apple run starts a separate VM for each Compose workload.
+	@go test -tags boxruntimee2e -run '^TestRuntime(Init|Entrypoint|Compose)' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 # Test binaries move HOME into a folder of their own, and the docker CLI finds its plugins (Buildx,
 # Compose) under its config folder. These suites drive a real Docker, so they keep the person's.
 filesystem-runtime-e2e network-runtime-e2e box-runtime-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e ssh-access-e2e ssh-route-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
+docker-gate-sibling-e2e docker-disk-scratch-e2e: export DOCKER_CONFIG ?= $(HOME)/.docker
 
 filesystem-runtime-e2e: ## Filesystem enforcement and crash recovery on a supported APFS Docker runtime (needs a local client image)
 	@test -n "$$COOP_FILESYSTEM_CLIENT_IMAGE" || { echo 'COOP_FILESYSTEM_CLIENT_IMAGE must name a locally built client image'; exit 2; }
 	@COOP_FILESYSTEM_RUNTIME_TEST=1 go test -tags filesystemruntimee2e -run '^TestFilesystem' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
+# Apple runs each command in a VM. Its qualification must not select Docker's
+# shared gate tests or allow their skips to pass on Docker.
+ifneq ($(COOP_RUNTIME),container)
+task-channel-e2e: docker-gate-sibling-e2e
+private-folders-e2e: docker-disk-scratch-e2e
+endif
+
+.PHONY: docker-gate-sibling-e2e docker-disk-scratch-e2e
+docker-gate-sibling-e2e:
+	@go test -tags boxruntimee2e -run '^TestDockerGateSiblingProgress$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
+
+docker-disk-scratch-e2e:
+	@go test -tags boxruntimee2e -run '^TestDiskScratchLiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
+
 task-channel-e2e: ## In-box task claims, completion, handoff and concurrent gate access (needs the coop-box image)
-	@go test -tags boxruntimee2e -run '^Test(TaskChannel(LiveInARealBox|PrivateHandoff|PrivateSession|InteractiveClaims)|DockerGateSiblingProgress)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@go test -tags boxruntimee2e -run '^TestTaskChannel(LiveInARealBox|PrivateHandoff|PrivateSession|InteractiveClaims)$$' -count=1 -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 private-folders-e2e: ## Check private folders, offline caches and concurrent disk scratch (needs Docker Compose and the coop-box image)
-	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache|DiskScratch)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
+	@go test -tags boxruntimee2e -run '^Test(PrivateFolders|IsolatedCache)LiveInARealBox$$' -count=1 -timeout 15m -v $(LIVE_TEST_FLAGS) ./internal/box/
 
 ssh-channel-e2e: ## The SSH agent channel: a container lists only the approved key through a run's socket, and nothing else reaches it (needs Docker; builds the gateway image)
 	@go test -tags boxruntimee2e -run '^TestSSHChannelLiveInARealContainer$$' -count=1 -timeout 20m -v $(LIVE_TEST_FLAGS) ./internal/box/

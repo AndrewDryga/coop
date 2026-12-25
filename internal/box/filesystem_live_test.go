@@ -1818,7 +1818,7 @@ git -C /tmp/hook/repo rev-parse --path-format=absolute --git-common-dir >/tmp/ho
 func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires explicit local Docker qualification")
+		t.Skip("requires explicit local runtime qualification")
 	}
 	liveServiceState(t)
 	repo, git := gitrepo.New(t)
@@ -1890,9 +1890,15 @@ func TestFilesystemGitMetadataRuntime(t *testing.T) {
 	var output bytes.Buffer
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "256m", Pids: "64", CPUs: "1"}
 	// The repository keeps its host path in the box, so the worktree's pointers resolve there too.
-	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, Cmd: []string{"python3", "-c", string(script)}})
+	rt := fixtureRuntime(t, cfg)
+	var report FilesystemReport
+	code, err := Run(cfg, rt, RunSpec{Ctx: t.Context(), Repo: repo, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script)}})
 	if err != nil || code != 0 {
 		t.Fatalf("Git metadata workflows: %d %v\n%s", code, err, output.String())
+	}
+	t.Logf("Git metadata protection %q (%s)", report.Backend, report.Reason)
+	if report.Backend != "bpf" && (rt.AppleReady() || report.Backend != "mounts" || report.Reason == "") {
+		t.Fatal("unexpected Git metadata protection")
 	}
 	t.Log(output.String())
 	if after := metadata(); !maps.Equal(before, after) {
@@ -3989,11 +3995,27 @@ printf marker > /tmp/instance`)
 	putHostFile(t, repo, "incoming", "host", 0644)
 	exec(`for i in $(seq 1 100); do test -e incoming && break; sleep .1; done; test "$(cat incoming)" = host`)
 	up()
-	exec(`test "$(cat /tmp/instance)" = marker
+	t.Log(exec(`test "$(cat /tmp/instance)" = marker
 printf private > .vscode/future.json || :
-git -c safe.directory=/workspace config --local test.name service || :
-printf replay > ordinary`)
+git_local() { git -c safe.directory=/workspace "$@"; }
+test "$(git_local rev-parse --is-inside-work-tree)" = true
+before=$(git_local config --local --list)
+if message=$(LC_ALL=C git_local config --local test.name service 2>&1); then
+  test "$(git_local config --local test.name)" = service
+  echo 'private Git configuration updated'
+else
+  case "$message" in
+    *"Permission denied"*|*"Read-only file system"*) ;;
+    *) echo "$message" >&2; exit 1;;
+  esac
+  test "$(git_local config --local --list)" = "$before"
+  echo 'private Git configuration protected'
+fi
+printf replay > ordinary`))
 	waitForServiceSave(t, repo, "ordinary", "replay")
+	if readFile(t, filepath.Join(repo, ".git/config")) != original {
+		t.Fatal("running service modified host Git configuration")
+	}
 	down()
 	assertSource(t, repo, ".vscode/host.json", "private")
 	if _, err := os.Lstat(filepath.Join(repo, ".vscode/future.json")); !os.IsNotExist(err) {

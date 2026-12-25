@@ -3,7 +3,7 @@ name: release-qualification
 description: "tagged releases reuse exact-commit CI, validate finalized notes and preserve tag identity; a live qualification fails on a skip outside the platform allow-list"
 subsystem: release
 sources: [Makefile, .github/workflows/ci.yml, .github/workflows/release.yml, .goreleaser.yaml, tools/releasenotes/main.go, .github/release-notes.md, release_test.go, internal/cli/help.go, internal/cli/selfupdate.go, tools/livequal/main.go, tools/livequal/allow-darwin.txt, tools/livequal/allow-linux.txt]
-updated: 2026-12-14
+updated: 2026-12-25
 ---
 
 Release `ci` locally calls ci.yml from the event commit; its Make-owned broad checks, Docker
@@ -89,6 +89,14 @@ files as they are; a log is evidence only for the version its summary names.
 With `COOP_RUNTIME=container`, the default is `apple-runtime-e2e`. Its nested Make targets
 pass the same JSON flag to every Go test. Apple uses per-VM policy and a host proxy, so the
 Docker controller and gateway fault tests remain specific to Docker.
+The shared task and private-folder suites select Docker's sibling and disk scratch
+checks as prerequisites only outside Apple Container. Run the Docker targets with
+`COOP_RUNTIME=docker` to include both. Keep their skips out of the Darwin allow-list
+so a missing Docker case still fails qualification. The Compose and init suite
+has a 20-minute package limit. A cold run with Apple Container 1.8 took over
+ten minutes while fetching images and starting one VM per workload. A service
+command can finish before a host edit is visible. For a writable private
+service, wait for the exact saved bytes with `waitForServiceSave`.
 
 A new skip on some runtime fails the qualification until the host is fixed or the test is named in
 that platform's list with the reason. The lists hold only skips that are by design: the child
@@ -98,6 +106,8 @@ which run only on a host with a signed-in Claude. `TestAllowListsNameLiveTests` 
 that a live test in `internal/box` declares.
 
 ## Changelog
+
+- 2026-12-25 — separated the two Docker gate checks after confirming both skipped on Apple Container 1.8.0.
 - 2026-12-14 — route explicit Apple qualification through the strict live report.
 - 2026-12-11 — added `make live-qualification` and `tools/livequal` after a Fedora qualification
   artifact kept a pre-fix log with four service failures while its task claimed success (security

@@ -55,13 +55,21 @@ func runTaskBox(t *testing.T, cfg *config.Config, rt runtime.Runtime, spec box.R
 	var report box.FilesystemReport
 	spec.OnFilesystemReport = func(r box.FilesystemReport) { report = r }
 	code, err := box.Run(cfg, rt, spec)
-	t.Logf("task workspace protection %q (%s)", report.Backend, report.Reason)
-	if err == nil && (report.Backend != "bpf" && report.Backend != "mounts" ||
-		!cfg.NoNewPrivileges && report.Backend != "mounts" ||
-		report.Backend == "mounts" && (rt.AppleReady() || report.Reason == "")) {
-		return code, fmt.Errorf("unexpected task workspace protection %q (%s)", report.Backend, report.Reason)
+	if err == nil {
+		err = taskProtection(t, cfg, rt, report)
 	}
 	return code, err
+}
+
+func taskProtection(t *testing.T, cfg *config.Config, rt runtime.Runtime, report box.FilesystemReport) error {
+	t.Helper()
+	t.Logf("task workspace protection %q (%s)", report.Backend, report.Reason)
+	if report.Backend != "bpf" && report.Backend != "mounts" ||
+		!cfg.NoNewPrivileges && report.Backend != "mounts" ||
+		report.Backend == "mounts" && (rt.AppleReady() || report.Reason == "") {
+		return fmt.Errorf("unexpected task workspace protection %q (%s)", report.Backend, report.Reason)
+	}
+	return nil
 }
 
 func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel bool) (*config.Config, string, string) {
@@ -189,9 +197,18 @@ command -v coop >/dev/null 2>&1 && echo "COOPPRESENT" || echo "NOCOOP"
   echo '{"jsonrpc":"2.0","id":"done","method":"tools/call","params":{"name":"tasks_complete","arguments":{"id":"mine","unrun_checks":[]}}}'
 } | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
 done=/workspace/.agent/tasks/99_done/mine
-test -f "$done/task.md"
-test -f "$done/tmp/fixture"
-test ! -e "$task/task.md"
+# An assigned task keeps its private child mounts after the move.
+# Wait for both notes and the saved evidence, not for the mount to vanish.
+n=0
+while test -e "$task/task.md" || ! test -f "$done/task.md" || ! test -f "$done/tmp/fixture"; do
+  test ! -w "$task/task.md"
+  test ! -w "$done/task.md"
+  test ! -w "$done/artifacts/fixture"
+  n=$((n+1))
+  if test "$n" -gt 250; then ls -ld "$task/task.md" "$done/task.md" "$done/tmp/fixture" >&2; exit 1; fi
+  sleep 0.02
+done
+test ! -w "$done/task.md"
 # A descriptor from before the host move can still reach its private copy.
 # A late write must never change the completed task.
 if echo late >&3; then echo private-write-accepted; else echo private-write-refused; fi
@@ -221,8 +238,8 @@ echo archive-visible`
 	default:
 		t.Fatal("missing late write result")
 	}
-	if strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
-		t.Fatalf("box did not see the socket, or coop leaked in:\n%s", got)
+	if strings.Contains(got, "Task files could not be refreshed") || strings.Contains(got, "NOSOCKET") || !strings.Contains(got, "NOCOOP") {
+		t.Fatalf("task refresh or channel isolation failed:\n%s", got)
 	}
 	for _, want := range []string{`"tasks_complete"`, "held by another live process", "assigned mine and changes only that task", "moved to 99_done/", "archive-visible"} {
 		if !strings.Contains(got, want) {
@@ -290,6 +307,8 @@ with socket.socket(socket.AF_UNIX) as client:
         reply = stream.readline(4 * 1024 * 1024)
     if not reply.endswith(b"\n") or json.loads(reply)["id"] != json.loads(request)["id"]:
         sys.exit("incomplete or mismatched task reply")
+    if b"Task files could not be refreshed" in reply:
+        sys.exit("host could not refresh the task view")
     sys.stdout.buffer.write(reply)
 '`
 
@@ -603,6 +622,22 @@ func recoveredTaskDraft(t *testing.T, err error) string {
 	return draft
 }
 
+// Claim replies commit the lease on the host. A VM may still cache an
+// absent link. Require the actual writable output folders and a read-only
+// note before using the slot, including after a release and fresh claim.
+const waitForClaim = `
+claimed() {
+  n=0
+  while ! test -r "$1/task.md" || ! test -w "$1/tmp" || ! test -w "$1/screenshots" || ! test -w "$1/artifacts"; do
+    test ! -w "$1/task.md"
+    n=$((n+1))
+    if test "$n" -gt 250; then echo "claim not visible: $1" >&2; exit 1; fi
+    sleep 0.02
+  done
+  test ! -w "$1/task.md"
+}
+`
+
 // The same box can hold two claims and then release and reclaim one.
 // Its task paths are stable even though each writer gets a separate slot.
 func TestTaskChannelInteractiveClaims(t *testing.T) {
@@ -622,7 +657,7 @@ func taskChannelInteractiveClaims(t *testing.T, rt runtime.Runtime, kernel bool)
 	// The host commits a move before the reply. A VM can briefly cache
 	// either directory entry. Assert read-only notes even in that window,
 	// then require both the disappearance and the new view.
-	const pre = `set -eu
+	const pre = `set -eu` + waitForClaim + `
 moved() {
   n=0
   while test -e "$1" || ! test -r "$2"; do
@@ -658,16 +693,19 @@ other=10_in_progress/theirs
 test ! -w "$mine/task.md"
 test ! -w "$other/log.md"
 call tasks_claim mine
+claimed "$mine"
 test -w "$mine/artifacts"
 test ! -w "$other"
 echo first > "$mine/artifacts/fixture"
 exec 8> "$mine/tmp/scratch"
 echo old >&8
 call tasks_claim theirs
+claimed "$other"
 echo picture > "$other/screenshots/example.png"
 call tasks_release mine
 moved "$mine" 00_todo/mine/task.md
 call tasks_claim mine
+claimed "$mine"
 test "$(cat "$mine/artifacts/fixture")" = first
 echo late >&8
 exec 8>&-
@@ -692,6 +730,7 @@ echo resumed > mine/artifacts/fixture
 cd /workspace/api/.agent/tasks
 call tasks_claim question
 q=10_in_progress/question
+claimed "$q"
 exec 9> "$q/artifacts/answer"
 echo saved >&9
 call tasks_block question ',"question":"Which region?","why":"Choose a region","options":["A. North","B. South"],"recommendation":"A"'
@@ -704,6 +743,7 @@ moved 50_blocked/question 00_todo/question/decision.md
 test ! -w 00_todo/question/task.md
 test ! -e 00_todo/question/artifacts
 call tasks_claim question
+claimed "$q"
 test "$(cat "$q/artifacts/answer")" = saved
 call tasks_release question
 moved "$q" 00_todo/question/task.md`)
@@ -720,7 +760,9 @@ moved "$q" 00_todo/question/task.md`)
 func TestTaskChannelPrivateSession(t *testing.T) {
 	taskChannelProtections(t, func(t *testing.T, rt runtime.Runtime, kernel bool) {
 		cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
-		cfg.LocalDir = t.TempDir()
+		if cfg.LocalDir == "" { // Apple already has an isolated, seeded boot directory.
+			cfg.LocalDir = t.TempDir()
+		}
 		_, git := gitrepo.New(t)
 		git("-C", repo, "commit", "-qm", "start", "--allow-empty")
 		base := forkspace.GitOut(repo, "rev-parse", "HEAD")
@@ -758,12 +800,14 @@ func TestTaskChannelPrivateSession(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		run.OnFilesystemReport = func(r box.FilesystemReport) { t.Logf("protection %s (%s)", r.Backend, r.Reason) }
-		run.Cmd = []string{"sh", "-c", `set -eu
+		var report box.FilesystemReport
+		run.OnFilesystemReport = func(r box.FilesystemReport) { report = r }
+		run.Cmd = []string{"sh", "-c", `set -eu` + waitForClaim + `
 cd /workspace
 mine=.agent/tasks/10_in_progress/mine
 test ! -w "$mine/task.md"
 echo '{"jsonrpc":"2.0","id":"claim","method":"tools/call","params":{"name":"tasks_claim","arguments":{"id":"mine"}}}' | ` + taskReply + `
+claimed "$mine"
 echo proof > "$mine/artifacts/result"
 exec 8>>"$mine/artifacts/result"
 git -c user.name=Session -c user.email=test@example.org commit --allow-empty -qm work -m "Coop-Task: mine"
@@ -776,6 +820,9 @@ exec 8>&-
 `}
 		if code, err := g.Run(cfg, rt, run); err != nil || code != 0 || strings.Contains(out.String(), `"isError":true`) || !strings.Contains(out.String(), "stays open") {
 			t.Fatalf("%d %v\n%s\n%s", code, err, out.String(), stderr.String())
+		}
+		if err := taskProtection(t, cfg, rt, report); err != nil {
+			t.Fatal(err)
 		}
 		current, ok, err := tasks.CurrentTask(queue, "mine")
 		if err != nil || !ok || current.State != tasks.StateInProgress || forkspace.GitOut(repo, "rev-parse", "HEAD") != base {

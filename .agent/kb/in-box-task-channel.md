@@ -3,7 +3,7 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/session_tasks.go, internal/tasks/session_completion.go, internal/cli/session_checkout.go, internal/box/session_workspace.go, internal/tasks/session_outputs.go, internal/taskmcp/session_outputs.go, internal/box/task_workspace.go, internal/tasks/outputs.go, internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/lease.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/decision_answers.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 A loop work box is told to change task state through the `coop-tasks` MCP server (eleven tools:
@@ -17,6 +17,10 @@ A move retires the previous note directory in one rename before deleting
 its contents. A guest can briefly cache the old name even after the host
 has replied. Never infer ownership from a visible directory. The live test
 checks both sides of the move and read-only notes while the view catches up.
+Apple Container can also cache a missing output link just after a claim.
+Wait for the claimed task's own three writable output folders while checking
+that its note stays read-only. A refresh warning means the host could not
+install the view. Waiting on that warning is unsafe. Read the task again.
 The three writable mounts are private to one launch and one leased folder.
 An interactive terminal or editor uses the same filtered view. Its single
 writable bind at `/coop/task-outputs` receives one folder per claim, including
@@ -373,6 +377,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-25 — verified guest visibility after completion, claim and reclaim on Apple Container 1.8.0 and OrbStack.
 
 - 2026-12-24 — Bound session completion to the installed history and host task evidence.
 - 2026-12-24 — exercise editor replacement and subsequent reassignment on the real channel.
