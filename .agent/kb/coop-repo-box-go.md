@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [internal/box/project_limits.go, .agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, internal/box/project_gate.go, internal/box/docker_gate_live_test.go, internal/taskchannel/mux.go, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -12,7 +12,7 @@ project's `.agent/Dockerfile` can put a toolchain there (`boxEnvNote` in `intern
 blocked with `go: not found` before it could run `make check`.
 
 `.agent/Dockerfile` (from `coop init --stack asdf`) installs `.tool-versions` (Go) at build time and
-adds the gate's tools at the Makefile's pins (staticcheck, deadcode, govulncheck, npm, and ShellCheck from its
+checks the inherited npm version and adds the other gate tools at the Makefile's pins (staticcheck, deadcode, govulncheck and ShellCheck from its
 release archive with the digests in `tools/installshellcheck/checksums.txt`), plus git-lfs and make. Changing it, or anything it copies, makes launches refuse until `coop build` runs. It is the
 only source of the Go analyzers in coop's box: since 2026-10-16 co:op's own box images carry none, so
 an analyzer bump moves no user's box tag or network setup, only this project's image.
@@ -137,6 +137,8 @@ a quota for other work done in the box.
 doesn't use them, so they were removed after running it.
 
 ## Changelog
+
+- 2026-12-25. Keep the base image's patched tar when checking the npm gate pin.
 
 - 2026-12-24. Restore supported project ceilings when Docker binds a larger owner.
 

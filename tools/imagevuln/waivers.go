@@ -17,21 +17,21 @@ var waivers = npmTar("2026-12-31",
 	"CVE-2026-140118", "CVE-2026-140119",
 	"CVE-2026-140229", "CVE-2026-140230", "CVE-2026-140231",
 	"CVE-2026-140234", "CVE-2026-140235", "CVE-2026-140236", "CVE-2026-140238",
-	"CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241", "CVE-2026-140242",
+	"CVE-2026-140239", "CVE-2026-140240", "CVE-2026-140241",
 	"CVE-2026-140244", "CVE-2026-140245", "CVE-2026-140246", "CVE-2026-140247",
 	"CVE-2026-140248", "CVE-2026-140249", "CVE-2026-140250", "CVE-2026-140251",
 	"CVE-2026-140252",
 )
 
-// npmTar waives advisories in tar 7.5.22, the copy that npm 12.2.3, the newest npm, bundles. Their
-// fixes are in tar 7.5.24 and 8.x, which no npm release ships yet. npm extracts packages inside the
+// npmTar waives the remaining advisories after updating npm's tar to 7.5.24.
+// Their fixes require tar 8.x, which breaks npm 12.2.3. npm extracts packages inside the
 // box, where a package's install scripts already run with the same rights.
 func npmTar(expires string, advisories ...string) []waiver {
 	list := make([]waiver, len(advisories))
 	for i, advisory := range advisories {
 		list[i] = waiver{
-			Advisory: advisory, Package: "tar", Version: "7.5.22",
-			Reason:  "npm bundles tar 7.5.22. Remove when an npm release with a fixed tar replaces imageNPMVersion in internal/box/image.go.",
+			Advisory: advisory, Package: "tar", Version: "7.5.24",
+			Reason:  "npm 12.2.3 needs tar 7. Remove with the tar pin in internal/box/image.go when npm ships a fixed version.",
 			Expires: endOfDay(expires),
 		}
 	}

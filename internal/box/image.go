@@ -79,13 +79,23 @@ func asdfBuild() string {
 const imageNPMVersion = "12.2.3"
 const imageNPMSHA256 = "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
 
+// npm 12.2.3 bundles tar 7.5.22. Stay within its declared ^7.5.22 range until
+// npm ships a fixed copy. tar 8 breaks npm pack, ci and diff.
+const imageTarVersion = "7.5.24"
+const imageTarSHA256 = "c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6"
+
 func npmInstall() string {
 	return fmt.Sprintf(`curl --fail --silent --show-error --location --proto '=https' --output /tmp/coop-npm.tgz 'https://registry.npmjs.org/npm/-/npm-%s.tgz' \
  && printf '%%s  %%s\n' '%s' /tmp/coop-npm.tgz | sha256sum -c - \
+ && curl --fail --silent --show-error --location --proto '=https' --output /tmp/coop-tar.tgz 'https://registry.npmjs.org/tar/-/tar-%s.tgz' \
+ && printf '%%s  %%s\n' '%s' /tmp/coop-tar.tgz | sha256sum -c - \
  && rm -rf /usr/local/lib/node_modules/npm \
  && mkdir -p /usr/local/lib/node_modules/npm \
  && tar -C /usr/local/lib/node_modules/npm --strip-components=1 -xzf /tmp/coop-npm.tgz \
- && rm -f /tmp/coop-npm.tgz`, imageNPMVersion, imageNPMSHA256)
+ && rm -rf /usr/local/lib/node_modules/npm/node_modules/tar \
+ && mkdir -p /usr/local/lib/node_modules/npm/node_modules/tar \
+ && tar -C /usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 -xzf /tmp/coop-tar.tgz \
+ && rm -f /tmp/coop-npm.tgz /tmp/coop-tar.tgz`, imageNPMVersion, imageNPMSHA256, imageTarVersion, imageTarSHA256)
 }
 
 // Base-image references for the shared box. coop build pins the FROM image to a

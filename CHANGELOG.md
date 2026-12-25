@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Box images now use tar 7.5.24 inside npm.** This fixes one archive handling issue. The remaining 21 findings still need a compatible npm release. Their exceptions expire on December 31, 2026.
 
 - **Desktop: an approval shows only what changes.** Each kind of approval asks one plain question and lists what is added, removed or changed, with one Approve or Decline for all of it: the project’s access and every agent’s settings and plugins together. What stays the same is folded away. Agent settings, plugins and files on your computer show their changed lines there, with values that look like keys hidden. A new empty settings file is no longer asked about, in the app or in `coop approve`. Neither is a counter one of Claude’s built-in plugins keeps, or a change another session proposed already. `coop approve` asks about every group in one run, and `coop approve --json` lists the others in `more_host_files`.
 - **Desktop: sign in to an account in a side panel.** Grok, OpenRouter and your own model servers get the same short form with a name and, where one is needed, a key. A sign-in or another command that runs in a tab has Cancel, and each command tab has a close button.

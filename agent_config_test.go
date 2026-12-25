@@ -74,7 +74,7 @@ func TestOwnDockerfileInstallsTheGatePins(t *testing.T) {
 	}
 	modfile := makeVariable(t, "STATICCHECK_MODFILE")
 	for _, want := range []string{
-		"npm install --global --ignore-scripts --no-audit --no-fund npm@" + makeVariable(t, "NPM_VERSION") + "\n",
+		"RUN test \"$(npm --version)\" = " + makeVariable(t, "NPM_VERSION") + " || npm install --global --ignore-scripts --no-audit --no-fund npm@" + makeVariable(t, "NPM_VERSION") + "\n",
 		"COPY --chown=node:node " + modfile + " /tmp/staticcheck/go.mod\n",
 		"COPY --chown=node:node " + strings.TrimSuffix(modfile, ".mod") + ".sum /tmp/staticcheck/go.sum\n",
 		"go -C /tmp/staticcheck install -mod=readonly honnef.co/go/tools/cmd/staticcheck golang.org/x/tools/cmd/deadcode",
@@ -158,6 +158,15 @@ func TestImageNPMPinMatchesTheGate(t *testing.T) {
 	}
 	if !strings.Contains(df, "https://registry.npmjs.org/npm/-/npm-"+makeVariable(t, "NPM_VERSION")+".tgz") {
 		t.Fatal("bundled npm and the gate must use the same reviewed npm release")
+	}
+	dev, err := os.ReadFile(".agent/Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pin := range []string{"https://registry.npmjs.org/tar/-/tar-7.5.24.tgz", "c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6"} {
+		if !strings.Contains(df, pin) || !bytes.Contains(dev, []byte(pin)) {
+			t.Errorf("development and worker images must both pin %s", pin)
+		}
 	}
 }
 

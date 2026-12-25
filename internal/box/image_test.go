@@ -581,6 +581,12 @@ func TestImagesReplaceNPMAfterVerifyingTheCompleteDistribution(t *testing.T) {
 	if verify < 0 || remove < verify || unpack < remove || !strings.Contains(step, imageNPMSHA256) {
 		t.Fatal("npm distribution must be verified, old tree removed, then unpacked")
 	}
+	verifyTar := strings.Index(step, imageTarSHA256+"' /tmp/coop-tar.tgz | sha256sum -c -")
+	removeTar := strings.Index(step, "rm -rf /usr/local/lib/node_modules/npm/node_modules/tar")
+	unpackTar := strings.Index(step, "tar -C /usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 -xzf /tmp/coop-tar.tgz")
+	if verifyTar < verify || verifyTar > remove || removeTar < unpack || unpackTar < removeTar {
+		t.Fatal("verify both archives before installation, then replace the whole bundled tar directory")
+	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		platform := agents.ClientPlatform{OS: "linux", Architecture: arch, Libc: "glibc"}
 		base, err := baseImageDefinition(platform)
@@ -617,16 +623,25 @@ func TestNPMInstallRefusesTamperedBytesBeforeRemovingTheOldTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	marker := filepath.Join(dir, "mutated")
-	step := strings.ReplaceAll(npmInstall(), "/tmp/coop-npm.tgz", filepath.Join(dir, "npm.tgz"))
-	step = strings.ReplaceAll(step, "/usr/local/lib/node_modules/npm", filepath.Join(dir, "installed-npm"))
-	cmd := exec.Command("sh", "-c", step)
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "MUTATED="+marker)
-	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "FAILED") {
-		t.Fatalf("tampered npm was not rejected: %v\n%s", err, out)
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("tampered archive reached a destructive/extraction step")
+	step := strings.NewReplacer("/tmp/coop-", "", "/usr/local/lib/node_modules/npm", "installed-npm").Replace(npmInstall())
+	for _, name := range []string{"npm", "tar"} {
+		t.Run(name, func(t *testing.T) {
+			marker := filepath.Join(dir, name+"-mutated")
+			script := step
+			if name == "tar" {
+				// Accept the npm fixture so the second archive reaches its real checksum check.
+				script = strings.Replace(script, imageNPMSHA256, fmt.Sprintf("%x", sha256.Sum256([]byte("tampered"))), 1)
+			}
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "LC_ALL=C", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "MUTATED="+marker)
+			if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), name+".tgz: FAILED") {
+				t.Fatalf("tampered %s was not rejected: %v\n%s", name, err, out)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatal("tampered archive reached a destructive/extraction step")
+			}
+		})
 	}
 }
 

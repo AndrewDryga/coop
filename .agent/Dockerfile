@@ -47,8 +47,15 @@ RUN GOBIN=/tmp/gate-tools go -C /tmp/staticcheck install -mod=readonly honnef.co
 # Login shells reset PATH, so restore the same order after /etc/profile runs (this drop-in sorts
 # after Coop's own, which leaves the shims out in a filtered box).
 USER root
-# This is Coop's development gate tool, not a change to the bundled client lock.
-RUN npm install --global --ignore-scripts --no-audit --no-fund npm@12.2.3
+# Older Coop releases can supply the same npm version with an unpatched tar.
+RUN test "$(npm --version)" = 12.2.3 || npm install --global --ignore-scripts --no-audit --no-fund npm@12.2.3
+RUN set -eu; dep=/usr/local/lib/node_modules/npm/node_modules/tar; \
+    if [ "$(node -p "require('$dep/package.json').version")" != 7.5.24 ]; then \
+      curl --fail --silent --show-error --location --proto '=https' --output /tmp/coop-tar.tgz 'https://registry.npmjs.org/tar/-/tar-7.5.24.tgz'; \
+      echo 'c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6  /tmp/coop-tar.tgz' | sha256sum -c -; \
+      rm -rf "$dep"; mkdir -p "$dep"; \
+      tar -C "$dep" --strip-components=1 -xzf /tmp/coop-tar.tgz; rm -f /tmp/coop-tar.tgz; \
+    fi
 RUN printf 'export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"\n' > /etc/profile.d/zz-asdf.sh \
  && install -m 0755 /tmp/gate-tools/* /usr/local/bin/ && rm -rf /tmp/gate-tools \
  && apt-get update && apt-get install -y --no-install-recommends git-lfs make \

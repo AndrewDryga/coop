@@ -3,7 +3,7 @@ name: supply-chain-checks
 description: Lockfile auditing and final-image vulnerability coverage
 subsystem: development
 sources: [internal/box/image.go, internal/gatewayimage/Dockerfile, Makefile, .github/workflows/ci.yml, tools/imagevuln/main.go, tools/imagevuln/waivers.go, tools/installtrivy/main.go, tools/installtrivy/checksums.txt, internal/box/base_candidate.go, internal/fsimage/Dockerfile, .agent/project.yaml, agent_config_test.go, .agent/Dockerfile, internal/box/locked_image.go]
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 `npm-audit` uses the embedded-client source lock without installation or lifecycle scripts. Its
@@ -40,7 +40,9 @@ The Node base's npm is replaced by a complete, hash-checked npm distribution aft
 installation. Remove its old directory before extraction so obsolete bundled dependencies cannot
 survive; existing npm/npx links point into the replacement tree. The source client lock is
 unchanged. A root guard keeps image npm, the Make audit pin and this repo's development image
-on the same reviewed release.
+on the same reviewed release. Both worker images verify the npm and tar archives before
+removing either installed tree. They replace just npm's bundled tar with 7.5.24. The development
+image checks npm and tar separately, applying the same verified tar patch on older bases.
 
 asdf's unchanged release source is compiled in the existing pinned Go helper stage because
 upstream's latest binary release still embeds an affected Go runtime. Verify the immutable source
@@ -57,6 +59,9 @@ pin of the Go base's four glibc packages from the dated bookworm-security snapsh
 a rebuilt golang digest.
 
 ## Changelog
+
+- 2026-12-25 — Verified tar 7.5.24 against the registry integrity value. The refreshed scan
+  dropped CVE-2026-140242. The other 21 exceptions retain the December 31 deadline.
 - 2026-12-12 — the base and client images moved to node:26-trixie-slim (Debian 13.8). The new
   client image, scanned in place with Trivy 0.77.0 (`trivy rootfs /` inside the container, the
   host's refreshed database mounted read-only, image-vuln's scanner options): 0 fixable
