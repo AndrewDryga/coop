@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -124,8 +125,11 @@ func copyGitStore(ctx context.Context, source, metadata string, view *gitView, e
 	if err := os.MkdirAll(packs, 0700); err != nil {
 		return err
 	}
-	// The snapshot links to the original objects for observation only.
-	// Pack into the new store and drop that link before copying its refs.
+	// Git writes temporary packs inside its object directory before a
+	// rename. Keep both on the destination filesystem. The pinned view's
+	// link supplies read-only objects, even if its path contains a colon.
+	alternate := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(filepath.Join(view.dir, "objects"))
+	env = append(slices.Clip(env), "GIT_OBJECT_DIRECTORY="+filepath.Dir(packs), `GIT_ALTERNATE_OBJECT_DIRECTORIES="`+alternate+`"`)
 	pack := TrustedGitCommand(ctx, source, env, "pack-objects", "--quiet", "--revs", "--all", "--indexed-objects", "--window=0", "--delta-base-offset", filepath.Join(packs, "pack"))
 	if err := pack.Run(); err != nil {
 		return errors.Join(ctx.Err(), fmt.Errorf("pack check history: %w", err))

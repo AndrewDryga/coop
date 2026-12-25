@@ -1813,6 +1813,8 @@ var errHostFileRemoved = errors.New("removed the failed write")
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
 type hostFileInstall struct {
+	writeSource  func(*os.File) error
+	sourceHash   string
 	expected     string
 	expectedMode fs.FileMode
 	create       bool
@@ -1856,7 +1858,11 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		}
 		return nil
 	}
-	_, err = file.Write(data)
+	if install.writeSource != nil {
+		err = install.writeSource(file)
+	} else {
+		_, err = file.Write(data)
+	}
 	if err == nil {
 		err = file.Chmod(mode.Perm())
 	}
@@ -1935,6 +1941,10 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 	ours := func(held string) bool {
 		if !sameNamedFile(stage, held, fd) {
 			return false
+		}
+		if install.writeSource != nil {
+			got, ok := readSourceInto(stage, held, io.Discard)
+			return ok && got.matches(install.sourceHash, mode) && sameNamedFile(stage, held, fd)
 		}
 		info, err := file.Stat()
 		if err != nil || info.Mode() != mode.Perm() || info.Size() != int64(len(data)) {

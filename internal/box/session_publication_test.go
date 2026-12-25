@@ -293,9 +293,21 @@ func TestSessionRetainsUnverifiedFile(t *testing.T) {
 }
 
 func TestSessionApproval(t *testing.T) {
-	for _, scenario := range []string{"accept", "decline", "interrupted", "stale", "altered", "different index", "lock", "helper", "working only", "new helper", "helper versions", "decline after policy", "display", "resumed helper", "installed", "resume with writer"} {
+	for _, scenario := range []string{"accept", "decline", "interrupted", "cross device", "stale", "altered", "different index", "lock", "helper", "working only", "new helper", "helper versions", "decline after policy", "display", "resumed helper", "installed", "resume with writer"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, _, _, _ := sourcePair(t)
+			if scenario == "cross device" {
+				first, ok := rootDevice(host)
+				if second, exists := rootDevice("/dev/shm"); !ok || !exists || first == second {
+					t.Skip("needs a second filesystem")
+				}
+				dir, err := os.MkdirTemp("/dev/shm", "coop-approval-")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer os.RemoveAll(dir)
+				t.Setenv(forkspace.PrivateStateRootEnv, dir)
+			}
 			ctx := t.Context()
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
 			spec := RunSpec{Ctx: ctx, Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
@@ -392,7 +404,7 @@ func TestSessionApproval(t *testing.T) {
 				if err == nil {
 					t.Fatal("crossed ref lock")
 				}
-			case "interrupted", "resumed helper", "resume with writer":
+			case "interrupted", "resumed helper", "resume with writer", "cross device":
 				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
 					if step == "local-index" {
 						return io.ErrClosedPipe

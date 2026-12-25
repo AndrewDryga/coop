@@ -126,7 +126,7 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(e.stage.Name()), next.editsName())
-	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e, e.Host.Folder)
+	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e, e.Host.Folder, nil)
 	if err != nil {
 		return err
 	}

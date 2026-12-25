@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/safefile"
@@ -206,6 +208,31 @@ type sourceWatch struct {
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
+	var request []byte
+	stage := w.edits.stage
+	if w.edits.service != nil {
+		file, err := safefile.OpenRegular(stage, "refresh")
+		if err == nil {
+			request, err = io.ReadAll(io.LimitReader(file, 33))
+			file.Close()
+			if err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	err := w.exchange(ctx)
+	if errors.Is(err, errSourceTransition) {
+		return nil
+	}
+	if err == nil && len(request) == 32 {
+		return config.WriteFileAtomicMode(filepath.Join(stage.Name(), "scanned"), request, 0600)
+	}
+	return err
+}
+
+func (w *sourceWatch) exchange(ctx context.Context) error {
 	files, err := w.edits.census(ctx)
 	if err != nil {
 		return err
@@ -239,9 +266,6 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 	// A completed transfer on the next census is a no-op. A conflict
 	// waits for another change to either version, independently of others.
 	result, err := w.edits.reconcileAt(ctx, names, observed)
-	if errors.Is(err, errSourceTransition) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}

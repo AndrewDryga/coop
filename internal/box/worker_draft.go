@@ -236,7 +236,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 				return nil, err
 			}
 		}
-		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed, nil, g.FolderSession())
+		d.edits, err = openSourceBaseline(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed, nil, g.FolderSession(), nil)
 		if err != nil {
 			return nil, err
 		}

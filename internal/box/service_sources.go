@@ -3,8 +3,10 @@ package box
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/sys/unix"
 )
 
 // Only paths covered by a writable source in the selected service
@@ -28,6 +31,75 @@ type serviceSources struct {
 }
 
 func (s serviceSources) empty() bool { return len(s.Dirs)+len(s.Files) == 0 }
+
+func (s serviceSources) singleFile(name string) bool {
+	return slices.Contains(s.Files, fsfilter.NormalizeName(name, s.Profile))
+}
+
+// A file mount follows an inode, even after an atomic editor save.
+// Update only the private inode. Host saves always use a checked swap.
+func (e *sourceEdits) refreshMountedFile(dir *os.File, name string, from, to hostFileState, check func() error) error {
+	// Keep the mounted file intact until we have the complete version
+	// we checked. An interrupted write cannot be mistaken for a save
+	// while the host and the private copy both differ from Common.
+	staged, err := os.CreateTemp(e.stage.Name(), "mounted-")
+	if err != nil {
+		return err
+	}
+	defer staged.Close()
+	if err := os.Remove(staged.Name()); err != nil {
+		return err
+	}
+	got, err := copySourceInto(e.roots[0], name, staged)
+	if err != nil {
+		return err
+	}
+	if !got.matches(from.sha256, from.mode) {
+		return ErrHostFilesChanged
+	}
+	if _, err := staged.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	leaf := path.Base(name)
+	fd, err := unix.Openat(int(dir.Fd()), leaf, unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), leaf)
+	defer f.Close()
+	bound := func() bool {
+		var st unix.Stat_t
+		return unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink == 1 && st.Mode&07000 == 0 && sameNamedFile(dir, leaf, fd)
+	}
+	old, ok := readSourceInto(dir, leaf, io.Discard)
+	if !ok || !old.matches(to.sha256, to.mode) || !bound() {
+		return ErrHostFilesChanged
+	}
+	size, err := io.Copy(f, staged)
+	if err != nil {
+		return err
+	}
+	if !bound() {
+		return ErrHostFilesChanged
+	}
+	if err = f.Truncate(size); err != nil {
+		return err
+	}
+	if err = f.Chmod(from.mode.Perm()); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	current, ok := readSourceInto(dir, leaf, io.Discard)
+	if !ok || !current.matches(from.sha256, from.mode) || !bound() {
+		return ErrHostFilesChanged
+	}
+	return nil
+}
 
 func (s serviceSources) covers(name string) bool {
 	if !fs.ValidPath(name) {
@@ -212,7 +284,7 @@ func (s serviceSources) open(ctx context.Context, repo, dir string, private []st
 			return nil, err
 		}
 	}
-	edits, err := openSourceBaseline(ctx, repo, work, stage, nil, private, resume, nil, base.Folder)
+	edits, err := openSourceBaseline(ctx, repo, work, stage, nil, private, resume, nil, base.Folder, &s)
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +292,5 @@ func (s serviceSources) open(ctx context.Context, repo, dir string, private []st
 		edits.close()
 		return nil, ErrHostFilesChanged
 	}
-	edits.service = &s
 	return edits, nil
 }

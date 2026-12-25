@@ -242,11 +242,11 @@ func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
 // mounts. A crash before recording a successful exchange leaves equal
 // files. Unequal changes on both sides always require reconciliation.
 func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
-	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false)
+	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil, false, nil)
 }
 
-func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool) (out *sourceEdits, err error) {
-	e := &sourceEdits{views: slices.Clone(views), private: slices.Clone(private)}
+func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits, folder bool, service *serviceSources) (out *sourceEdits, err error) {
+	e := &sourceEdits{service: service, views: slices.Clone(views), private: slices.Clone(private)}
 	defer func() {
 		if err != nil {
 			e.close()
@@ -357,11 +357,11 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if !obj.mode.IsRegular() || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
 			continue
 		}
-		a, ok := readSource(e.roots[0], name)
+		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
 			continue
 		}
-		b, ok := readSource(e.roots[1], name)
+		b, ok := e.readEdit(e.roots[1], name)
 		if !ok || !b.matches(a.sha256, a.mode) {
 			if ok && carry(name) {
 				continue
@@ -380,40 +380,69 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 // Keep links, devices, ambiguous aliases and large files for the complete
 // checkout transaction. Never replace a directory with a regular file.
 func readSource(root *os.File, name string) (hostFileState, bool) {
+	return readSourceInto(root, name, nil)
+}
+
+// Ordinary service output is not an approval proposal. Stream it and
+// compare the bytes actually copied without buffering bundles in memory.
+func (e *sourceEdits) readEdit(root *os.File, name string) (hostFileState, bool) {
+	if e.service != nil {
+		return readSourceInto(root, name, io.Discard)
+	}
+	return readSource(root, name)
+}
+
+func readSourceInto(root *os.File, name string, out io.Writer) (hostFileState, bool) {
+	state, err := copySourceInto(root, name, out)
+	return state, err == nil
+}
+
+func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, error) {
 	var st unix.Stat_t
 	dir, leaf, err := openParentAt(root, name, false)
 	if errors.Is(err, os.ErrNotExist) {
-		return hostFileState{}, true
+		return hostFileState{}, nil
 	}
 	if err != nil {
-		return hostFileState{}, false
+		return hostFileState{}, ErrHostFilesChanged
 	}
 	defer dir.Close()
 	err = unix.Fstatat(int(dir.Fd()), leaf, &st, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, os.ErrNotExist) {
-		return hostFileState{}, true
+		return hostFileState{}, nil
 	}
 	if err != nil || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07000 != 0 {
-		return hostFileState{}, false
+		return hostFileState{}, ErrHostFilesChanged
 	}
 	file, err := safefile.OpenRegular(dir, leaf)
 	if err != nil {
-		return hostFileState{}, false
+		return hostFileState{}, ErrHostFilesChanged
 	}
 	defer file.Close()
 	verify := func() bool {
 		var opened unix.Stat_t
-		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Size <= maxHostFileBytes && sameNamedFile(dir, leaf, int(file.Fd()))
+		return unix.Fstat(int(file.Fd()), &opened) == nil && opened.Ino == st.Ino && opened.Dev == st.Dev && opened.Mode == st.Mode && opened.Nlink == 1 && opened.Size == st.Size && opened.Ctim == st.Ctim && (out != nil || opened.Size <= maxHostFileBytes) && sameNamedFile(dir, leaf, int(file.Fd()))
 	}
 	if !verify() {
-		return hostFileState{}, false
+		return hostFileState{}, ErrHostFilesChanged
+	}
+	if out != nil {
+		hash := sha256.New()
+		n, err := io.Copy(io.MultiWriter(hash, out), io.LimitReader(file, st.Size))
+		if err != nil {
+			return hostFileState{}, err
+		}
+		if n != st.Size || !verify() {
+			return hostFileState{}, ErrHostFilesChanged
+		}
+		return hostFileState{exists: true, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(hash.Sum(nil))}, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxHostFileBytes+1))
 	if err != nil || int64(len(data)) != st.Size || !verify() {
-		return hostFileState{}, false
+		return hostFileState{}, ErrHostFilesChanged
 	}
 	sum := sha256.Sum256(data)
-	return hostFileState{exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, true
+	return hostFileState{exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
 }
 
 type sourceChanges struct{ Sent, Received, Conflicts, Private []string }
@@ -454,12 +483,12 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			result.Private = append(result.Private, name)
 			continue
 		}
-		a, ok := readSource(e.roots[0], name)
+		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
 			result.Private = append(result.Private, name)
 			continue
 		}
-		b, ok := readSource(e.roots[1], name)
+		b, ok := e.readEdit(e.roots[1], name)
 		if !ok {
 			result.Private = append(result.Private, name)
 			continue
@@ -539,18 +568,18 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		if hidden, err := shadowpath.NewDecider(e.roots[0].Name())(name); hidden || err != nil {
 			return ErrHostFilesChanged
 		}
-		a, ok := readSource(e.roots[1-dst], name)
+		a, ok := e.readEdit(e.roots[1-dst], name)
 		if !ok || !a.matches(from.sha256, from.mode) {
 			return ErrHostFilesChanged
 		}
-		b, ok := readSource(root, name)
+		b, ok := e.readEdit(root, name)
 		if !ok || !b.matches(to.sha256, to.mode) {
 			return ErrHostFilesChanged
 		}
 		return nil
 	}
-	if !from.exists {
-		if dir == nil {
+	if dst == 1 && e.service != nil && e.service.singleFile(name) && to.exists {
+		if dir == nil || !from.exists {
 			return ErrHostFilesChanged
 		}
 		if err := check(); err != nil {
@@ -559,9 +588,54 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		if err := parents.verifyDir(root, path.Dir(name), dir); err != nil {
 			return err
 		}
-		return removeReviewed(e.stage, dir, name, to.sha256, to.mode)
+		return e.refreshMountedFile(dir, name, from, to, check)
 	}
 	stage := &hostFileStaging{root: root, parents: parents}
+	temporary := e.stage
+	if dst == 0 {
+		id, err := draftIdentity(temporary)
+		if err != nil {
+			return err
+		}
+		if id[0] != e.Roots[dst][0] {
+			// Exchange requires a common device. Use the same protected,
+			// descriptor-checked staging area as host approvals.
+			held, err := parents.walk(root, publishDir, recordParent)
+			if err != nil {
+				return err
+			}
+			if held != nil {
+				held.Close()
+			}
+			// The approval journal remembers the original parent identities.
+			// Bind the temporary directory only while this transfer owns it.
+			oldDir, oldParent := parents[publishDir], parents[hostsurface.ClaudeDir]
+			temporary, err = stage.open()
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if held != nil {
+					temporary.Close()
+				} else {
+					stage.close()
+				}
+				parents[publishDir], parents[hostsurface.ClaudeDir] = oldDir, oldParent
+			}()
+		}
+	}
+	if !from.exists {
+		if dir == nil {
+			return ErrHostFilesChanged
+		}
+		if err := check(); err != nil {
+			return err
+		}
+		if err := stage.verify(dir, name); err != nil {
+			return err
+		}
+		return removeReviewed(temporary, dir, name, to.sha256, to.mode)
+	}
 	install := hostFileInstall{create: !to.exists, expected: to.sha256, expectedMode: to.mode,
 		step: func(step string, _ *os.File, _ string) error {
 			if step == "staged" {
@@ -569,5 +643,18 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 			}
 			return nil
 		}}
-	return replaceFileAt(root, e.stage, stage, name, from.data, from.mode, install)
+	if e.service != nil {
+		install.sourceHash = from.sha256
+		install.writeSource = func(file *os.File) error {
+			got, err := copySourceInto(e.roots[1-dst], name, file)
+			if err != nil {
+				return err
+			}
+			if !got.matches(from.sha256, from.mode) {
+				return ErrHostFilesChanged
+			}
+			return nil
+		}
+	}
+	return replaceFileAt(root, temporary, stage, name, from.data, from.mode, install)
 }

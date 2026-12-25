@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"github.com/AndrewDryga/coop/internal/secretname"
@@ -182,6 +183,41 @@ func serviceSecretDecoys(snap *filesystemSnapshot, work *os.File) error {
 	return nil
 }
 
+// A running watcher can still be finishing the last consumer's saves.
+// Wait for a scan begun after this request before reusing its mounts.
+// The launch lock serializes requesters. Acknowledge only the nonce
+// seen before the scan, even when an earlier requester was canceled.
+func refreshServiceFiles(ctx context.Context, root *os.Root, lease *os.File) error {
+	const request = "state/refresh"
+	if err := root.Remove(request); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	id := randid.Hex(16)
+	if err := root.WriteFile(request, []byte(id), 0600); err != nil {
+		return err
+	}
+	defer root.Remove(request)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if _, err := root.Stat("state/running"); err != nil || !errors.Is(unix.Flock(int(lease.Fd()), unix.LOCK_EX|unix.LOCK_NB), unix.EWOULDBLOCK) {
+			return errors.New("the previous service file transfer stopped. Retry the start to resume")
+		}
+		if ack, err := root.ReadFile("state/scanned"); err == nil && string(ack) == id {
+			return nil
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
 func (v *serviceView) start(ctx context.Context, root *os.Root, snap *filesystemSnapshot) error {
 	if err := root.Mkdir("writer", 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -200,10 +236,7 @@ func (v *serviceView) start(ctx context.Context, root *os.Root, snap *filesystem
 	}
 	defer lease.Close()
 	if err := unix.Flock(int(lease.Fd()), unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
-		if _, err := root.Stat("state/running"); err != nil {
-			return errors.New("the previous service file transfer stopped. Retry the start to resume")
-		}
-		return nil
+		return refreshServiceFiles(ctx, root, lease)
 	} else if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -49,7 +50,8 @@ func checkDisplaced(stage *os.File, held string, dir *os.File, name, expected st
 	if err := publishStep("displaced", dir, name); err != nil {
 		return err
 	}
-	if !readHostFile(stage, held).matches(expected, mode) {
+	file, ok := readSourceInto(stage, held, io.Discard)
+	if !ok || !file.matches(expected, mode) {
 		return ErrHostFilesChanged
 	}
 	return unix.Unlinkat(int(stage.Fd()), held, 0)

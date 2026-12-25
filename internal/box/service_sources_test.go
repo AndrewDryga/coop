@@ -2,8 +2,11 @@ package box
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -26,7 +29,7 @@ func waitForServiceSave(t *testing.T, repo, name, want string) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("service save %s = %q, %v, want %q", name, data, err, want)
+			t.Fatalf("service save %s = %.120q (%d bytes), %v, want %.120q (%d bytes)", name, data, len(data), err, want, len(want))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -122,6 +125,93 @@ func TestServiceSources(t *testing.T) {
 				putHostFile(t, work, "public/initial", "service after restart", 0644)
 			})
 			assertSource(t, repo, "public/initial", "service after restart")
+		})
+	}
+}
+
+type failedSourceWrite struct{}
+
+func (failedSourceWrite) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
+
+func TestServiceSourcesStreaming(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		name := "same"
+		if other {
+			name = "other"
+		}
+		t.Run(name, func(t *testing.T) {
+			pinHome(t)
+			repo := realPath(t, t.TempDir())
+			dir := realPath(t, t.TempDir())
+			if other {
+				first, ok := rootDevice(repo)
+				second, exists := rootDevice("/dev/shm")
+				if !ok || !exists || first == second {
+					t.Skip("needs a second device")
+				}
+				var err error
+				dir, err = os.MkdirTemp("/dev/shm", "coop-source-")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer os.RemoveAll(dir)
+			}
+			large := strings.Repeat("bundle", maxHostFileBytes/4)
+			putHostFile(t, repo, "large", large, 0644)
+			putHostFile(t, repo, "input", "initial", 0644)
+			src := serviceSources{Dirs: []string{"."}, Files: []string{"input"}}
+			e, err := src.open(t.Context(), repo, dir, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.close()
+			work := filepath.Join(dir, "tree")
+			handle, err := os.Open(filepath.Join(work, "input"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer handle.Close()
+			scan := func() {
+				t.Helper()
+				res, err := e.reconcile(t.Context(), []string{"input", "large", "dist/bundle"})
+				if err != nil || len(res.Private)+len(res.Conflicts) != 0 {
+					t.Fatalf("source edits %+v %v", res, err)
+				}
+			}
+			scan()
+			first, ok := e.readEdit(e.roots[0], "input")
+			if !ok {
+				t.Fatal("missing original mounted input")
+			}
+			putHostFile(t, repo, "input", "short", 0644)
+			if err := e.refreshMountedFile(e.roots[1], "input", first, first, func() error { return nil }); !errors.Is(err, ErrHostFilesChanged) {
+				t.Fatalf("stale source: %v", err)
+			}
+			assertSource(t, work, "input", "initial")
+			if _, err := copySourceInto(e.roots[0], "large", failedSourceWrite{}); !errors.Is(err, io.ErrShortWrite) {
+				t.Fatalf("lost streaming error %v", err)
+			}
+			putHostFile(t, work, "dist/bundle", large, 0644)
+			scan()
+			assertSource(t, repo, "dist/bundle", large)
+			assertSource(t, work, "input", "short")
+			old, err := handle.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := os.Stat(filepath.Join(work, "input"))
+			if err != nil || !os.SameFile(old, current) {
+				t.Fatal("mounted file was replaced")
+			}
+			putHostFile(t, work, "input", "reply", 0644)
+			putHostFile(t, work, "large", large+"x", 0644)
+			if err := os.Remove(filepath.Join(work, "dist/bundle")); err != nil {
+				t.Fatal(err)
+			}
+			scan()
+			assertSource(t, repo, "large", large+"x")
+			assertSource(t, repo, "input", "reply")
+			assertSource(t, repo, "dist/bundle", "")
 		})
 	}
 }

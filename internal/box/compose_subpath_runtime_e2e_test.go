@@ -223,7 +223,9 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
         source: ../out
         target: /out
       - ../empty:/etc/apk
+      - ../input:/input
 `)
+	putHostFile(t, repo, "input", "first", 0644)
 	for _, dir := range []string{"out", "empty"} {
 		if err := os.Mkdir(filepath.Join(repo, dir), 0o755); err != nil {
 			t.Fatal(err)
@@ -242,6 +244,16 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 		t.Fatalf("a writable folder = %q", got)
 	}
 	waitForServiceSave(t, repo, "out/x", "written\n")
+	putHostFile(t, repo, "replacement", "second", 0644)
+	if err := os.Rename(filepath.Join(repo, "replacement"), filepath.Join(repo, "input")); err != nil {
+		t.Fatal(err)
+	}
+	if got := composeExec(t, rt, repo, file, "", `for i in $(seq 1 100); do if [ "$(cat /input)" = second ]; then printf reply >/input; echo updated; exit; fi; sleep .1; done`); got != "updated" {
+		t.Fatalf("mounted file missed host save %q", got)
+	}
+	waitForServiceSave(t, repo, "input", "reply")
+	composeExec(t, rt, repo, file, "", "dd if=/dev/zero of=/out/bundle bs=65536 count=24 2>/dev/null")
+	waitForServiceSave(t, repo, "out/bundle", strings.Repeat("\x00", 24*65536))
 	if entries, err := os.ReadDir(filepath.Join(repo, "empty")); err != nil || len(entries) != 0 {
 		t.Fatalf("the image's files were copied into the repository: %v, %v", entries, err)
 	}
@@ -285,8 +297,8 @@ func TestRuntimeComposeSubpathMountsBehaveLikeBinds(t *testing.T) {
 		}
 		root = dir
 	}
-	if strings.Join(writers, ",") != filepath.Join(root, "empty")+","+filepath.Join(root, "out") {
-		t.Fatalf("running writers = %v, want the two writable repository folders", writers)
+	if strings.Join(writers, ",") != filepath.Join(root, "empty")+","+filepath.Join(root, "input")+","+filepath.Join(root, "out") {
+		t.Fatalf("running writers = %v, want two writable folders and one file", writers)
 	}
 	volume := ComposeProject(repo) + "_" + serviceWorkspaceVolume
 	if rt.AppleReady() {
