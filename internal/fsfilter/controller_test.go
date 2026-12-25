@@ -14,6 +14,9 @@ func controllerReceipt() ControllerReady {
 	b.Programs = []KernelObject{{Name: "admit_owner", ID: 100}, {Name: "hierarchy_root", ID: 101}, {Name: "release_owner", ID: 102}}
 	r := ControllerReady{Status: "controller-ready"}
 	for i, name := range hookNames {
+		if name == "inode_permission" {
+			continue
+		}
 		p := KernelObject{Name: "guard_" + name, ID: uint32(i + 103)}
 		b.Programs = append(b.Programs, p)
 		r.Links = append(r.Links, Link{Name: p.Name, ID: uint32(i + 200), Program: p.ID})
@@ -120,6 +123,32 @@ func TestControllerReceiptSpellingStorage(t *testing.T) {
 	r.Birth.Version = 1
 	if r.Validate() == nil {
 		t.Fatal("accepted an unknown map in a legacy receipt")
+	}
+}
+
+func TestControllerReceiptRequiresSocketPermissionGuard(t *testing.T) {
+	r := controllerReceipt()
+	r.Birth.Version = 2
+	r.Birth.Maps = append(r.Birth.Maps, KernelObject{Name: "spelling", ID: 49})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.Birth.Version = ControllerVersion
+	if r.Validate() == nil {
+		t.Fatal("accepted previous socket guards for a new controller")
+	}
+	p := KernelObject{Name: "guard_inode_permission", ID: 500}
+	r.Birth.Programs = append(r.Birth.Programs, p)
+	if r.Validate() == nil {
+		t.Fatal("accepted a socket guard without a link")
+	}
+	r.Links = append(r.Links, Link{Name: p.Name, ID: 501, Program: p.ID})
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.Birth.Version = 2
+	if r.Validate() == nil {
+		t.Fatal("accepted an unknown guard on a legacy controller")
 	}
 }
 

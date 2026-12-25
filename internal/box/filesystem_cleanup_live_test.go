@@ -120,7 +120,7 @@ func filesystemControllerContainers(ctx context.Context) (map[string]string, err
 		containers[name] = ""
 		for _, mount := range strings.Split(mounts, ",") {
 			if strings.Contains(mount, controllerStateFolder) {
-				containers[name] = mount
+				containers[name] = runtime.DockerHostPath(mount)
 			}
 		}
 	}

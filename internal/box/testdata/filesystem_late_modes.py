@@ -63,7 +63,9 @@ key = os.stat("host.pem")
 step("read host.pem", "EACCES", open, "host.pem")
 step("chmod 644 host.pem", "EACCES", os.chmod, "host.pem", 0o644)
 step("chown host.pem to another owner", "EACCES", os.chown, "host.pem", key.st_uid + 1, -1)
+record("host.pem owner", key.st_uid, os.stat("host.pem").st_uid)
 step("chgrp host.pem to another group", "EACCES", os.chown, "host.pem", -1, key.st_gid + 1)
+record("host.pem group", key.st_gid, os.stat("host.pem").st_gid)
 record("host.pem mode", "600", mode("host.pem"))
 
 # A chmod or chown that changes nothing, a new time, writing, truncating and removing keep working.
@@ -82,10 +84,13 @@ step("remove .env.host", "ok", os.remove, ".env.host")
 # A write clears the setuid bit the host gave suid.pem. On Linux the kernel asks the hook for the
 # narrower mode, which passes.
 record("suid.pem mode", "4755", mode("suid.pem"))
-# Apple virtiofs refuses this write even without the guard. Require the
-# original bytes and setuid bit to remain intact on the host in this case.
-step("write setuid suid.pem", "EPERM" if apple else "ok", write, "suid.pem", b"x", os.O_APPEND)
-record("suid.pem mode after the write", "4755" if apple else "755", mode("suid.pem"))
+# Both Apple and Docker Desktop refuse this write on their Mac file shares.
+# Require the original bytes and setuid bit to remain intact on the host too.
+refuses_write = apple or (sys.argv[1] == "darwin" and "linuxkit" in os.uname().release)
+if refuses_write:
+    print("setuid file share refuses writes")
+step("write setuid suid.pem", "EPERM" if refuses_write else "ok", write, "suid.pem", b"x", os.O_APPEND)
+record("suid.pem mode after the write", "4755" if refuses_write else "755", mode("suid.pem"))
 
 # The same for a secret the box makes itself: narrowing passes, and nothing widens it back.
 step("create .env.box", "ok", lambda: open(".env.box", "w").write("KEY=1\n"))

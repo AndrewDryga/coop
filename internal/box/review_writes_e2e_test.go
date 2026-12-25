@@ -93,8 +93,8 @@ func testReviewWritesDockerRuntime(t *testing.T, readOnly bool) {
 	}
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none"}
 	rt := fixtureRuntime(t, cfg)
-	CleanupMountedTempDir(t, rt, repo)
-	CleanupMountedTempDir(t, rt, cfg.ConfigDir)
+	CleanupMountedTempDir(t, repo)
+	CleanupMountedTempDir(t, cfg.ConfigDir)
 	if code, err := Run(cfg, rt, spec); err != nil || code != 0 {
 		t.Fatalf("Run = %d, %v; want 0, nil\nbox stderr:\n%s", code, err, boxErr.String())
 	}

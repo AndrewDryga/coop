@@ -38,6 +38,7 @@ static void *(*lookup)(void *, const void *) = (void *)BPF_FUNC_map_lookup_elem;
 static struct task_struct *(*current_task)(void) = (void *)BPF_FUNC_get_current_task_btf;
 static void *(*task_storage)(void *, struct task_struct *, void *, u64) = (void *)BPF_FUNC_task_storage_get;
 static long (*loop)(u32, void *, void *, u64) = (void *)BPF_FUNC_loop;
+static long (*read_bytes)(void *, u32, const void *) = (void *)BPF_FUNC_probe_read_kernel;
 static long (*read_str)(void *, u32, const void *) = (void *)BPF_FUNC_probe_read_kernel_str;
 static void *(*kptr_xchg)(void *, void *) = (void *)BPF_FUNC_kptr_xchg;
 static u64 (*ancestor_cgroup)(int) = (void *)BPF_FUNC_get_current_ancestor_cgroup_id;
@@ -559,11 +560,13 @@ INLINE int opened(unsigned int flags, int truncates) {
     return ((flags & (truncates ? 3|512 : 3)) ? WRITE : 0) | ((flags & 3) == 1 ? BLIND : 0);
 }
 /* Preserve prior LSM decisions; the cgroup map retains the exact parent object. */
-#define HOOK(name, argc) \
+#define HOOK(name, argc) GUARD_IF(name, argc, 1)
+#define GUARD_IF(name, argc, applies) \
     static int check_##name(u64 *ctx, struct policy *policy); \
     SEC("lsm/" #name) int guard_##name(u64 *ctx) { \
         int prior = ctx[argc]; \
         if (prior) return prior; \
+        if (!(applies)) return 0; \
         long governed = under_cgroup(&scope, 0); \
         if (!governed) return 0; \
         if (governed < 0) return DENIED; \
@@ -673,7 +676,32 @@ INLINE int xattr_read(struct dentry *d, int quiet, struct policy *policy) {
 HOOK(inode_getxattr, 2) { return xattr_read((void *)ctx[0], QUIET_NODATA, policy); }
 /* A list call cannot fail with "no such attribute", so the quiet answer is "not supported". */
 HOOK(inode_listxattr, 1) { return xattr_read((void *)ctx[0], QUIET_NOTSUP, policy); }
-HOOK(inode_setxattr, 6) { return access((void *)ctx[1], WRITE|BLIND, policy); }
+/* Docker Desktop translates guest ownership into this host xattr instead
+ * of an ATTR_UID/GID request. Its chmod path writes the same xattr with
+ * both ids unset. Keep those writes (inode_setattr checks the mode), but
+ * require full write access for an id or an unrecognized representation.
+ * Xattr values are counted bytes, not NUL-terminated strings. */
+NOINLINE int keeps_ownership(u64 *ctx) {
+    static const char attr[] = "com.docker.grpcfuse.ownership";
+    char name[sizeof(attr) + 1] = {};
+    long n = read_str(name, sizeof(name), (void *)ctx[2]);
+    if (n <= 0) return 0;
+    if (n != sizeof(attr) || __builtin_memcmp(name, attr, sizeof(attr))) return 1;
+
+    static const char prefix[] = "{\"UID\":-1,\"GID\":-1,\"mode\":";
+    char value[sizeof(prefix) + 4] = {};
+    u64 size = ctx[4];
+    if (size <= sizeof(prefix) || size > sizeof(value) ||
+        read_bytes(value, size, (void *)ctx[3]) ||
+        __builtin_memcmp(value, prefix, sizeof(prefix)-1)) return 0;
+    #pragma unroll
+    for (u32 i = sizeof(prefix)-1; i < sizeof(value); i++) {
+        if (i+1 == size) return value[i] == '}';
+        if (value[i] < '0' || value[i] > '7') return 0;
+    }
+    return 0;
+}
+HOOK(inode_setxattr, 6) { return access((void *)ctx[1], WRITE | (keeps_ownership(ctx) ? BLIND : 0), policy); }
 HOOK(inode_removexattr, 3) { return access((void *)ctx[1], WRITE|BLIND, policy); }
 HOOK(inode_get_acl, 3) { return xattr_read((void *)ctx[1], QUIET_NODATA, policy); }
 HOOK(inode_set_acl, 4) { return access((void *)ctx[1], WRITE|BLIND, policy); }
@@ -702,6 +730,21 @@ HOOK(file_ioctl_compat, 3) { return attr_ioctl(ctx, policy); }
 HOOK(inode_file_setattr, 2) { return access((void *)ctx[0], WRITE|BLIND, policy); }
 HOOK(inode_file_getattr, 2) { return access((void *)ctx[0], 0, policy); }
 #endif
+/* A shared filesystem can present a different peer path from the socket
+ * that the client resolved. Apply the captured socket's policy at the local
+ * VFS write check too. Avoid map lookups on all other permission checks. */
+INLINE int socket_write(u64 *ctx) {
+    struct inode *inode = (void *)ctx[0];
+    return (ctx[1] & 2) && (inode->i_mode & 0170000) == 0140000;
+}
+GUARD_IF(inode_permission, 2, socket_write(ctx)) {
+    struct inode *inode = (void *)ctx[0];
+    struct object_key key = {.ino = inode->i_ino, .dev = inode->i_sb->s_dev};
+    if (!lookup(policy->devices, &key.dev)) return 1;
+    struct label *label = lookup(policy->objects, &key);
+    if (label && ((label->flags & GRANTED) || restricted(label->flags, WRITE, 1))) return 0;
+    return owner_alive(policy->id) && owner_alive(0);
+}
 /* connect(2) and sendto(2) find a Unix socket by its path without opening it, so no file hook runs.
  * The peer's bound path gets the file rules; the kernel itself asks for write permission to
  * connect. Abstract and unbound sockets have no path and stay allowed. */

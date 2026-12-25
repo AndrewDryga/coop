@@ -247,7 +247,7 @@ func acquireFilesystemController(ctx context.Context, docker *runtime.Docker, im
 		if err != nil {
 			return nil, err
 		}
-		if !recorded || r.Image != image || r.Endpoint != docker.Endpoint() || r.DaemonID != docker.Info().ID || r.CgroupDriver != driver || r.AppArmor != profile {
+		if !recorded || r.Ready == nil || r.Ready.Birth.Version != fsfilter.ControllerVersion || r.Image != image || r.Endpoint != docker.Endpoint() || r.DaemonID != docker.Info().ID || r.CgroupDriver != driver || r.AppArmor != profile {
 			continue
 		}
 		live, err := controllerLive(ctx, docker, r)
@@ -322,7 +322,7 @@ func (c *filesystemController) start(ctx context.Context, docker *runtime.Docker
 		}
 		for _, line := range bytes.Split(data, []byte{'\n'}) {
 			var ready fsfilter.ControllerReady
-			if json.Unmarshal(line, &ready) == nil && ready.Validate() == nil && ready.Birth.Root == c.record.Name {
+			if json.Unmarshal(line, &ready) == nil && ready.Validate() == nil && ready.Birth.Version == fsfilter.ControllerVersion && ready.Birth.Root == c.record.Name {
 				if !value.State.Running || value.State.Paused || value.RestartCount != 0 || value.State.StartedAt.IsZero() || value.Image != c.record.Image {
 					return errors.New("filesystem controller exited during readiness")
 				}
@@ -349,6 +349,10 @@ func (c *filesystemController) start(ctx context.Context, docker *runtime.Docker
 func leaseRecordedFilesystemController(ctx context.Context, docker *runtime.Docker, r filesystemControllerRecord, requireLive bool, roots ...string) (*filesystemController, error) {
 	if err := r.validate(); err != nil {
 		return nil, err
+	}
+	// Previous receipts still identify the resources to retire.
+	if requireLive && (r.Ready == nil || r.Ready.Birth.Version != fsfilter.ControllerVersion) {
+		return nil, errFilesystemControllerStopped
 	}
 	state, err := filesystemControllerState()
 	if err != nil {

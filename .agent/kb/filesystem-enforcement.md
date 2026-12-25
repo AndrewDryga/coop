@@ -2,7 +2,7 @@
 name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
-sources: [internal/runtime/docker_volume.go, internal/box/service_workspace_volume_test.go, internal/box/service_bind_sources.go, internal/forkspace/module_snapshot.go, internal/box/session_module_test.go, internal/box/session_boundaries_live_test.go, internal/box/session_publication.go, internal/forkspace/gitfsck.go, internal/box/build-module-git.sh, internal/box/docker_gate_live_test.go, internal/box/private_folders_live_test.go, internal/box/isolated_cache_live_test.go, internal/box/serviceimages.go, internal/box/serviceapproval.go, internal/box/serviceshadow.go, internal/box/filtered_services.go, internal/box/services.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/box/hostfiles_displaced.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/box/gitmount.go, internal/box/service_git_mount.go, internal/box/service_git_store.go, internal/box/service_git_recovery.go, internal/box/service_git_reuse.go, internal/forkspace/service_git.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
+sources: [internal/runtime/mounts.go, internal/runtime/docker_volume.go, internal/box/service_workspace_volume_test.go, internal/box/service_bind_sources.go, internal/forkspace/module_snapshot.go, internal/box/session_module_test.go, internal/box/session_boundaries_live_test.go, internal/box/session_publication.go, internal/forkspace/gitfsck.go, internal/box/build-module-git.sh, internal/box/docker_gate_live_test.go, internal/box/private_folders_live_test.go, internal/box/isolated_cache_live_test.go, internal/box/serviceimages.go, internal/box/serviceapproval.go, internal/box/serviceshadow.go, internal/box/filtered_services.go, internal/box/services.go, internal/box/ignored_hidden.go, internal/box/ignored_patterns.go, internal/box/ignored_share.go, internal/fsfilter/ignored.go, internal/box/hostfiles_recovery.go, internal/box/hostfiles_parents.go, internal/box/hostfiles_helpers.go, internal/box/hostfiles_writers.go, internal/box/desktop_brief.go, gui/src/brief.rs, gui/src/acp.rs, internal/hostsurface/codex.go, internal/box/testdata/filesystem_codex_host_files.py, internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_cleanup_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/testdata/filesystem_git_metadata.py, internal/box/gitenv.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go, internal/box/hostfiles_policy.go, internal/box/hostfiles.go, internal/box/hostfiles_displaced.go, internal/hostsurface/claude.go, internal/cli/host_files_approve.go, internal/box/testdata/filesystem_claude_host_files.py, internal/box/hostfiles_git.go, internal/hostsurface/git.go, internal/box/testdata/filesystem_git_host_files.py, internal/box/testdata/filesystem_git_settings.py, internal/box/gitsettings.go, internal/box/gitmount.go, internal/box/service_git_mount.go, internal/box/service_git_store.go, internal/box/service_git_recovery.go, internal/box/service_git_reuse.go, internal/forkspace/service_git.go, internal/forkspace/gitcommand.go, internal/forkspace/gitfacts.go, internal/box/gitchanges.go, internal/box/hookfolder.go, internal/forkspace/hooksfolder.go, internal/box/testdata/filesystem_hook_folder.py]
 updated: 2026-12-25
 ---
 
@@ -1015,10 +1015,10 @@ An exception only removes this layer. Keep other restrictions and identity check
 
 `Policy.Ignored` carries the transitions in a separate key space of the frozen path map.
 Both host checks and the kernel evaluate the same table. Check it again before launch and
-include it in service reuse decisions even if no path matches yet. Version 2 controller
-receipts include the spelling map. Keep both per-task allocations below 8 KiB. A 39 KiB
-single allocation loaded on OrbStack but failed at the first protected stat. Read version 1
-receipts for cleanup with the original image.
+include it in service reuse decisions even if no path matches yet. Controller receipts from version 2
+include the spelling map. Keep both per-task allocations below 8 KiB. A 39 KiB
+single allocation loaded on OrbStack but failed at the first protected stat. Read versions 1 and 2
+for cleanup with the original image. A launch or service reuse needs version 3.
 
 ## Trusted-host snapshot contract
 
@@ -1032,14 +1032,19 @@ requires new admission. See docs/box.md for the user contract.
 
 ## Enforcement and lifecycle
 
-The packaged loader validates 29 LSM hook signatures before loading. connect(2) and sendto(2) find an
-AF_UNIX peer by path without opening it, so `unix_stream_connect` and `unix_may_send` give the peer's
-bound path (`bpf_skc_to_unix_sock`, since a cast of the hook's `sock` is refused by the verifier) the
-write rule; abstract and unbound peers pass. The helper's argument check derives its program and link
-counts from the loader's hook table (`GUARDS`). A new hook goes at the END of `hookNames` and the
-loader table (plus the test copy in filesystem_controller_test.go and filter_test.go's BLIND lists). A
-receipt must name every hook (`guards`), so a record whose helper attached fewer fails to read: the
-controller scan then fails every launch and recovery keeps the record until it is removed. Global attachments apply
+The loader validates every LSM hook signature before loading. For a Unix socket, the
+`unix_stream_connect` and `unix_may_send` hooks check the peer's bound path using
+`bpf_skc_to_unix_sock`. An abstract or unbound peer has no path. Docker Desktop can
+give the server a different path. Version 3 also checks the socket inode resolved on
+the client share at `inode_permission` for writes. Other permission calls skip the
+policy lookup. Keep the loader's final two file attribute hooks together and last.
+Linux 6.12 substitutes its two ioctl hooks there. Add new hooks to `hookNames` and
+the BLIND tests, then version the controller receipt so earlier controllers can be
+identified and retired with their original program and link sets.
+
+Docker Desktop reports Mac bind sources with the VM prefix `/host_mnt/`. Use
+`DockerHostPath` before comparing host paths or grouping stopped and live holders.
+Cleanup counts both spellings as occupied. Global attachments apply
 only to the frozen cgroup parent and its descendants. Every deny is EACCES (`DENIED` in filter.c), not
 EPERM: a PATH search (glibc/musl execvp, libuv's spawn in Node) moves past a folder that answers
 EACCES or a "not found" error but stops at EPERM, which ended `pnpm exec` and `env tool`. A
@@ -1063,7 +1068,12 @@ and now fail; `tar -xp` clears its umask and creates the archived mode at once; 
 `noChmod`; `unzip` already failed (its only fopen mode is "w+b", O_RDWR) and plain `rsync` already
 failed at its rename. Docker on a Mac shows every shared file as owned by the caller while the inode
 keeps another uid, so there even a no-op `chown` is refused; the Mac never applies an owner change
-anyway. `inode_set_acl` stays BLIND, an accepted gap: on ext4/xfs a minimal access ACL rewrites
+anyway. Docker Desktop writes virtual ids to `com.docker.grpcfuse.ownership`.
+For late secret names only, the filter permits its mode-only record with both ids
+unset. It requires full write access for explicit ids or an unknown encoding.
+The separate `inode_setattr` check still refuses permission increases. Recheck
+normal chmod, npm, pip and key generation when the share format changes.
+`inode_set_acl` stays BLIND, an accepted gap: on ext4/xfs a minimal access ACL rewrites
 `i_mode` without notify_change, so `setfacl` and coreutils `cp -p` (which sets the ACL before any
 chmod, measured by the earlier ptrace trace) can still widen a late secret there. The box can also
 remove a late key and create the name again at 0644, or create it before the host does; a host
@@ -1418,6 +1428,9 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-25 — Verified socket path checks, virtual ownership and bind
+  spellings on Docker Desktop. Version 3 requires the client socket guard.
 
 - 2026-12-25 — Checked the same private checkout across fresh Apple VMs.
   A sparse change now removes clean files and keeps edits. Aborting a rebase

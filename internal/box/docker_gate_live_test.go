@@ -40,7 +40,7 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 		t.Fatalf("build %s first", cfg.BaseImage)
 	}
 	repo, _ := gitrepo.NewCommitted(t)
-	CleanupMountedTempDir(t, rt, repo)
+	CleanupMountedTempDir(t, repo)
 	repo, err = filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)

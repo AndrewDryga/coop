@@ -9,11 +9,21 @@ import (
 	"fmt"
 	"io"
 	"path"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 )
+
+// DockerHostPath translates Docker Desktop's VM spelling of a Mac share.
+// Bind inventories must compare the local names before coalescing holders.
+func DockerHostPath(source string) string {
+	if goruntime.GOOS == "darwin" && strings.HasPrefix(source, "/host_mnt/") {
+		return strings.TrimPrefix(source, "/host_mnt")
+	}
+	return source
+}
 
 // MountHolder is a container that mounts a host path: its name, and the folder it works in, which
 // for a box is the project it was started in.
@@ -103,7 +113,9 @@ func (r Runtime) MountSourcesByLabel(
 		holder := MountHolder{Container: strings.TrimPrefix(record.Name, "/"), WorkingDir: record.WorkingDir}
 		for _, mount := range record.Mounts {
 			if mount.Source != "" {
+				// For cleanup, count both spellings as in use.
 				sources[mount.Source] = holder
+				sources[DockerHostPath(mount.Source)] = holder
 			}
 		}
 	}
@@ -225,6 +237,7 @@ func (r Runtime) BindMountsByLabels(ctx context.Context, labels map[string]strin
 				volumes = append(volumes, volumeMount{name: mount.Name, subpath: requestedSubpath(record.Requested, mount.Name, mount.Target), container: id})
 			}
 			if mount.Type == "bind" && (!writable || mount.RW) && mount.Source != "" {
+				mount.Source = DockerHostPath(mount.Source)
 				seen[mount.Source] = false
 				if holders[mount.Source] == "" {
 					holders[mount.Source] = id
@@ -328,6 +341,7 @@ func (d *Docker) collectBindSources(ctx context.Context, ids []string, writable 
 					}
 					if !writable || *mount.RW {
 						stopped := record.Status == "created" || record.Status == "exited"
+						mount.Source = DockerHostPath(mount.Source)
 						if previous, exists := sources[mount.Source]; exists {
 							stopped = stopped && previous
 						}
@@ -461,7 +475,7 @@ func addVolumeBinds(mounts []volumeMount, run func(args ...string) ([]byte, erro
 		if mount.subpath != "" {
 			source = path.Join(device, mount.subpath)
 		}
-		add(source, mount)
+		add(DockerHostPath(source), mount)
 	}
 	return nil
 }
@@ -546,7 +560,7 @@ func (r Runtime) LabelledContainerBinds(ctx context.Context, labels map[string]s
 		c := ContainerBinds{ID: record.ID}
 		for _, mount := range record.Mounts {
 			if mount.Type == "bind" {
-				c.Binds = append(c.Binds, mount.Source)
+				c.Binds = append(c.Binds, DockerHostPath(mount.Source))
 			}
 		}
 		found = append(found, c)

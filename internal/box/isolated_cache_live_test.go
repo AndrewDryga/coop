@@ -36,7 +36,7 @@ func TestIsolatedCacheLiveInARealBox(t *testing.T) {
 		t.Fatalf("build the box image %s first", cfg.BaseImage)
 	}
 	parent, _ := gitrepo.NewCommitted(t)
-	CleanupMountedTempDir(t, rt, parent)
+	CleanupMountedTempDir(t, parent)
 	parent, err = filepath.EvalSymlinks(parent)
 	if err != nil {
 		t.Fatal(err)

@@ -162,30 +162,17 @@ func TestReferencedControllersNamesWhatAdmissionsBind(t *testing.T) {
 	}
 }
 
-// controllerHooks are fsfilter's LSM hooks, one guard program each. When fsfilter's list changes,
-// readyControllerRecord fails: copy the new list from internal/fsfilter/protocol.go. It is a copy
-// because a helper exported from internal/fsfilter would change the filesystem image's fingerprint
-// (internal/fsimage hashes that folder), and so replace every live controller on upgrade.
-var controllerHooks = []string{
-	"file_open", "file_permission", "file_truncate", "file_receive", "mmap_file", "file_mprotect",
-	"inode_setattr", "inode_unlink", "inode_rmdir", "inode_link", "inode_rename", "inode_create",
-	"inode_mkdir", "inode_symlink", "inode_mknod", "inode_follow_link", "inode_readlink", "inode_getattr",
-	"inode_getxattr", "inode_listxattr", "inode_setxattr", "inode_removexattr", "inode_get_acl",
-	"inode_set_acl", "inode_remove_acl", "inode_file_setattr", "inode_file_getattr", "unix_stream_connect",
-	"unix_may_send",
-}
-
 // readyControllerRecord is a ready controller's record, as its admissions embed it, with made-up
 // kernel object IDs.
 func readyControllerRecord(t *testing.T, name, endpoint string) filesystemControllerRecord {
 	t.Helper()
-	birth := fsfilter.ControllerBirth{Version: 1, Root: name, BootID: "01234567-89ab-cdef-0123-456789abcdef", CgroupInode: 10, CgroupDevice: 2, PinDirectoryInode: 20, PinDirectoryDevice: 3}
-	for i, m := range []string{"scope", "dispatch", "owners", "runes", "work", "objects", "paths", "devices", "config", "objects_template", "paths_template", "devices_template", "config_template"} {
+	birth := fsfilter.ControllerBirth{Version: fsfilter.ControllerVersion, Root: name, BootID: "01234567-89ab-cdef-0123-456789abcdef", CgroupInode: 10, CgroupDevice: 2, PinDirectoryInode: 20, PinDirectoryDevice: 3}
+	for i, m := range []string{"scope", "dispatch", "owners", "runes", "work", "objects", "paths", "devices", "config", "objects_template", "paths_template", "devices_template", "config_template", "spelling"} {
 		birth.Maps = append(birth.Maps, fsfilter.KernelObject{Name: m, ID: uint32(i + 1)})
 	}
 	birth.Programs = []fsfilter.KernelObject{{Name: "admit_owner", ID: 100}, {Name: "hierarchy_root", ID: 101}, {Name: "release_owner", ID: 102}}
 	ready := fsfilter.ControllerReady{Status: "controller-ready"}
-	for i, hook := range controllerHooks {
+	for i, hook := range fsfilter.HookNames() {
 		program := fsfilter.KernelObject{Name: "guard_" + hook, ID: uint32(i + 103)}
 		birth.Programs = append(birth.Programs, program)
 		ready.Links = append(ready.Links, fsfilter.Link{Name: program.Name, ID: uint32(i + 200), Program: program.ID})
@@ -196,7 +183,7 @@ func readyControllerRecord(t *testing.T, name, endpoint string) filesystemContro
 	r := filesystemControllerRecord{Version: 1, Name: name, Directory: name + "-1305127219", Endpoint: endpoint, DaemonID: "daemon",
 		Image: "sha256:" + strings.Repeat("d", 64), Container: container, StartedAt: time.Unix(1_800_000_000, 0).UTC(), Ready: &ready}
 	if err := r.validate(); err != nil {
-		t.Fatalf("the controller fixture no longer matches fsfilter's receipt (see controllerHooks): %v", err)
+		t.Fatalf("the controller fixture no longer matches fsfilter's receipt: %v", err)
 	}
 	return r
 }

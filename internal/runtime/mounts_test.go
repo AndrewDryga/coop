@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -292,6 +293,29 @@ func TestDockerBindInventoryRefusesDaemonReplacementDuringObservation(t *testing
 				t.Fatalf("mixed-daemon inventory accepted: %v, %v", mounts, err)
 			}
 		})
+	}
+}
+
+func TestDockerDesktopHostBinds(t *testing.T) {
+	const vm, local = "/host_mnt/private/project", "/private/project"
+	if got := DockerHostPath("/host_mnt2/private/project"); got != "/host_mnt2/private/project" {
+		t.Fatal(got)
+	}
+	if goruntime.GOOS != "darwin" {
+		if got := DockerHostPath(vm); got != vm {
+			t.Fatal(got)
+		}
+		return
+	}
+	ids := []string{fmt.Sprintf("%064x", 1), fmt.Sprintf("%064x", 2)}
+	inspect := `printf '{"ID":"%s","Status":"exited","Mounts":[{"Type":"bind","Source":"` + local + `","RW":true}]}
+' "$1"
+printf '{"ID":"%s","Status":"running","Mounts":[{"Type":"bind","Source":"` + vm + `","RW":true}]}
+' "$2"`
+	rt, _ := mountInventoryFixture(t, ids, inspect)
+	mounts, err := rt.BindMountsByLabels(t.Context(), nil, true, true)
+	if err != nil || len(mounts) != 1 || mounts[0].Source != local || mounts[0].Stopped {
+		t.Fatalf("shared host path = %v, %v", mounts, err)
 	}
 }
 

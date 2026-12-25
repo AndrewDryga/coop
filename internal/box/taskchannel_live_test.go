@@ -81,7 +81,7 @@ func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel 
 	// keeps it out of the developer's.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", BaseImage: box.ManagedBaseRepository}
-	box.CleanupMountedTempDir(t, rt, cfg.ConfigDir)
+	box.CleanupMountedTempDir(t, cfg.ConfigDir)
 	cfg.NoNewPrivileges = kernel
 	if kernel && rt.IsDocker() {
 		box.PrepareTaskFilesystemState(t)
@@ -93,7 +93,7 @@ func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel 
 	}
 
 	checkout, _ := gitrepo.New(t)
-	box.CleanupMountedTempDir(t, rt, checkout)
+	box.CleanupMountedTempDir(t, checkout)
 	if err := os.WriteFile(filepath.Join(checkout, ".git/info/exclude"), []byte(".coop/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -769,7 +769,7 @@ func TestTaskChannelPrivateSession(t *testing.T) {
 		cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
 		if cfg.LocalDir == "" { // Apple already has an isolated, seeded boot directory.
 			cfg.LocalDir = t.TempDir()
-			box.CleanupMountedTempDir(t, rt, cfg.LocalDir)
+			box.CleanupMountedTempDir(t, cfg.LocalDir)
 		}
 		_, git := gitrepo.New(t)
 		git("-C", repo, "commit", "-qm", "start", "--allow-empty")

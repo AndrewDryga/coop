@@ -20,9 +20,9 @@ import (
 // Docker Desktop can keep a temporary deny-delete ACL on nested bind
 // targets for several seconds after --rm. Retry only on the test's own
 // disposable directories. Never edit permissions or suppress cleanup errors.
-func CleanupMountedTempDir(t *testing.T, rt runtime.Runtime, dir string) {
+func CleanupMountedTempDir(t *testing.T, dir string) {
 	t.Helper()
-	if goruntime.GOOS != "darwin" || !rt.IsDocker() {
+	if goruntime.GOOS != "darwin" || os.Getenv("COOP_RUNTIME") == "container" {
 		return
 	}
 	t.Cleanup(func() {

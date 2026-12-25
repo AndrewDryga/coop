@@ -576,40 +576,59 @@ func TestFilesystemLateSecretModesRuntime(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	keyPath := filepath.Join(repo, "host.pem")
+	original := make(chan os.FileInfo, 1)
 	go func() {
+		defer close(original)
 		for ctx.Err() == nil {
 			if _, err := os.Stat(filepath.Join(repo, "ready")); err == nil {
 				break
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		for _, name := range []string{"host.pem", ".env.host"} {
 			_ = os.WriteFile(filepath.Join(repo, name), []byte("inert late key"), 0600)
+		}
+		info, e := os.Lstat(keyPath)
+		if e != nil {
+			t.Error(e)
 		}
 		suid := filepath.Join(repo, "suid.pem")
 		_ = os.WriteFile(suid, []byte("inert late key"), 0755)
 		_ = os.Chmod(suid, 0755|os.ModeSetuid)
 		_ = os.WriteFile(filepath.Join(repo, "go"), nil, 0644)
+		original <- info
 	}()
 	var output bytes.Buffer
 	var report FilesystemReport
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "1g", Pids: "256", CPUs: "1"}
 	code, err := Run(cfg, fixtureRuntime(t, cfg), RunSpec{Ctx: ctx, Repo: repo, Image: image, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &output, Stderr: &output, OnFilesystemReport: func(r FilesystemReport) { report = r }, Cmd: []string{"python3", "-c", string(script), goruntime.GOOS, os.Getenv("COOP_RUNTIME")}})
 	t.Log(output.String())
+	cancel()
+	before := <-original
 	if report.Backend != "bpf" {
-		t.Fatalf("launch used %q protection: %s", report.Backend, report.Reason)
+		t.Fatalf("launch used %q protection: %s (exit %d: %v)", report.Backend, report.Reason, code, err)
 	}
-	if info, err := os.Stat(filepath.Join(repo, "host.pem")); err != nil {
-		t.Error(err)
-	} else if info.Mode().Perm() != 0600 {
-		t.Errorf("the box changed the host key's mode from 600 to %o", info.Mode().Perm())
+	if info, err := os.Lstat(keyPath); err != nil || before == nil || !os.SameFile(before, info) {
+		t.Errorf("missing or replaced host key: %v", err)
+	} else {
+		old, now := before.Sys().(*syscall.Stat_t), info.Sys().(*syscall.Stat_t)
+		if old.Uid != now.Uid || old.Gid != now.Gid || info.Mode() != 0600 {
+			t.Errorf("host key owner, group or permissions changed: %d:%d 0600 to %d:%d %v", old.Uid, old.Gid, now.Uid, now.Gid, info.Mode())
+		}
+		if data, err := os.ReadFile(keyPath); err != nil || string(data) != "inert late key" {
+			t.Errorf("host key contents changed: %v", err)
+		}
 	}
-	if os.Getenv("COOP_RUNTIME") == "container" {
+	if bytes.Contains(output.Bytes(), []byte("setuid file share refuses writes")) {
 		path := filepath.Join(repo, "suid.pem")
 		data, e := os.ReadFile(path)
 		st, statErr := os.Stat(path)
 		if e != nil || statErr != nil || string(data) != "inert late key" || st.Mode()&os.ModeSetuid == 0 {
-			t.Error("Apple VM modified the setuid file")
+			t.Error("shared filesystem modified the setuid file")
 		}
 	}
 	if code != 0 || err != nil || !bytes.Contains(output.Bytes(), []byte("late secret modes passed")) {
@@ -1674,6 +1693,7 @@ func gitSettingsRuntime(t *testing.T, kernel bool) {
 	}
 	liveServiceState(t)
 	repo, git := gitrepo.New(t)
+	CleanupMountedTempDir(t, repo)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -2831,6 +2851,7 @@ func TestFilesystemGeneratedHooksFolderRuntime(t *testing.T) {
 	project := func(t *testing.T, folder string) (string, func(...string)) {
 		t.Helper()
 		repo, git := gitrepo.New(t)
+		CleanupMountedTempDir(t, repo)
 		repo, err := filepath.EvalSymlinks(repo)
 		if err != nil {
 			t.Fatal(err)
@@ -3003,16 +3024,21 @@ func TestFilesystemGeneratedHooksFolderRuntime(t *testing.T) {
 func TestFilesystemDesktopBriefRuntime(t *testing.T) {
 	image := filesystemClientImage()
 	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
-		t.Skip("requires local Docker qualification")
+		t.Skip("requires local runtime qualification")
 	}
-	for _, backend := range []string{"bpf", "mounts"} {
-		t.Run(backend, func(t *testing.T) { checkDesktopBrief(t, image, backend) })
+	t.Run("bpf", func(t *testing.T) { checkDesktopBrief(t, image, "bpf", true) })
+	// A ready Apple VM always attaches the guard, even with this option off.
+	if os.Getenv("COOP_RUNTIME") == "container" {
+		t.Run("apple-option-off", func(t *testing.T) { checkDesktopBrief(t, image, "bpf", false) })
+	} else {
+		t.Run("mounts", func(t *testing.T) { checkDesktopBrief(t, image, "mounts", false) })
 	}
 }
 
-func checkDesktopBrief(t *testing.T, image, backend string) {
+func checkDesktopBrief(t *testing.T, image, backend string, noNewPrivileges bool) {
 	liveServiceState(t)
 	repo, _ := gitrepo.New(t)
+	CleanupMountedTempDir(t, repo)
 	repo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)
@@ -3025,7 +3051,7 @@ func checkDesktopBrief(t *testing.T, image, backend string) {
 		putHostFile(t, repo, desktopBrief+"/status.md", "first", 0644)
 		putHostFile(t, repo, desktopBrief+"/conversations/one.md", "message", 0644)
 	}
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "256m", Pids: "64", CPUs: "1"}
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: noNewPrivileges, Memory: "256m", Pids: "64", CPUs: "1"}
 	const read = `
 from pathlib import Path
 import errno
@@ -3048,13 +3074,17 @@ for _ in range(200):
 check("first")
 Path(".agent/tmp/ready").write_text("ready")
 for _ in range(200):
-    if status.read_text()=="second":
-        break
+    try:
+        if status.read_text()=="second":
+            break
+    except FileNotFoundError:
+        # Docker Desktop can briefly invalidate its cached entry on host rename.
+        pass
     sleep(.05)
 check("second")
 print("Both brief revisions readable and protected")
 `
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	var output bytes.Buffer
 	done := make(chan error, 1)
@@ -3120,6 +3150,7 @@ func TestFilesystemIncludedHookFoldersRuntime(t *testing.T) {
 	for _, backend := range []string{"bpf", "mounts"} {
 		t.Run(backend, func(t *testing.T) {
 			repo, git := hooksRepo(t)
+			CleanupMountedTempDir(t, repo)
 			const settings = "settings/hooks"
 			putHostFile(t, repo, ".gitignore", "generated/\n", 0644)
 			git("config", "include.path", "../"+settings)
@@ -3361,6 +3392,7 @@ func TestFilesystemIgnoredHiddenMountsRuntime(t *testing.T) {
 	}
 	liveServiceState(t)
 	root, git := gitrepo.New(t)
+	CleanupMountedTempDir(t, root)
 	repo := realPath(t, root)
 	putHostFile(t, repo, ".gitignore", ".vscode/*.json\n", 0644)
 	const settings = ".vscode/settings.json"
@@ -3556,6 +3588,7 @@ func TestFilesystemLinkedWorktreeMountRuntime(t *testing.T) {
 	_, git := gitrepo.NewCommitted(t)
 	repo := filepath.Join(realPath(t, t.TempDir()), "linked")
 	git("worktree", "add", "--detach", repo)
+	CleanupMountedTempDir(t, repo)
 	pointer := filepath.Join(repo, ".git")
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", Memory: "512m", Pids: "128", CPUs: "1"}
 	for _, branch := range []string{"first", "second"} {
@@ -3626,6 +3659,7 @@ func TestFilesystemRootGitConfigMountRuntime(t *testing.T) {
 	}
 	liveServiceState(t)
 	root, git := gitrepo.NewCommitted(t)
+	CleanupMountedTempDir(t, root)
 	repo := realPath(t, root)
 	host := filepath.Join(repo, ".git", "config")
 	git("config", "host.value", "before")

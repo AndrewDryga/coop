@@ -54,7 +54,7 @@ func privateFoldersLive(t *testing.T, rt runtime.Runtime, kernel bool) {
 		t.Fatalf("the box image %s is not built (run make build, then ./coop build --egress open)", cfg.BaseImage)
 	}
 	checkout, _ := gitrepo.New(t)
-	CleanupMountedTempDir(t, rt, checkout)
+	CleanupMountedTempDir(t, checkout)
 	repo, err := filepath.EvalSymlinks(checkout)
 	if err != nil {
 		t.Fatal(err)

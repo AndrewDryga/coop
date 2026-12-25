@@ -21,7 +21,7 @@ func guardSource(t *testing.T) string {
 func guardHooks(t *testing.T) map[string]string {
 	t.Helper()
 	hooks := map[string]string{}
-	for _, part := range strings.Split(guardSource(t), "\nHOOK(")[1:] {
+	for _, part := range strings.Split(strings.ReplaceAll(guardSource(t), "\nGUARD_IF(", "\nHOOK("), "\nHOOK(")[1:] {
 		// The split ate the newline after a one-line guard; a multi-line guard closes on its own line.
 		name, body, _ := strings.Cut(part+"\n", ",")
 		end := strings.Index(body, "}\n")
@@ -51,7 +51,7 @@ func TestGuardsPassBlindOnlyWhereNothingIsRevealed(t *testing.T) {
 			t.Errorf("the %s guard refuses a new file named like a secret:%s", name, hooks[name])
 		}
 	}
-	for _, name := range []string{"inode_follow_link", "inode_readlink", "inode_link", "inode_rename", "mmap_file", "file_mprotect", "inode_getxattr", "inode_listxattr", "inode_get_acl", "inode_file_getattr", "unix_stream_connect", "unix_may_send"} {
+	for _, name := range []string{"inode_follow_link", "inode_readlink", "inode_link", "inode_rename", "mmap_file", "file_mprotect", "inode_getxattr", "inode_listxattr", "inode_get_acl", "inode_file_getattr", "unix_stream_connect", "unix_may_send", "inode_permission"} {
 		if strings.Contains(hooks[name], "BLIND") {
 			t.Errorf("the %s guard can reveal a file named like a secret:%s", name, hooks[name])
 		}

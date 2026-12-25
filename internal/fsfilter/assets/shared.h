@@ -110,7 +110,7 @@ static int sync_output(FILE *out, const char *temporary, const char *destination
 static int controller_birth(FILE *out, const char *root, const char *boot) {
     struct stat cg, pin;
     if (fstat(group,&cg) || lstat(pin_directory,&pin)) return -1;
-    fprintf(out,"{\"version\":2,\"root\":\"%s\",\"boot_id\":\"%s\",\"cgroup_inode\":%llu,\"cgroup_device\":%llu,\"pin_directory_inode\":%llu,\"pin_directory_device\":%llu,\"maps\":[",root,boot,(unsigned long long)cg.st_ino,(unsigned long long)cg.st_dev,(unsigned long long)pin.st_ino,(unsigned long long)pin.st_dev);
+    fprintf(out,"{\"version\":3,\"root\":\"%s\",\"boot_id\":\"%s\",\"cgroup_inode\":%llu,\"cgroup_device\":%llu,\"pin_directory_inode\":%llu,\"pin_directory_device\":%llu,\"maps\":[",root,boot,(unsigned long long)cg.st_ino,(unsigned long long)cg.st_dev,(unsigned long long)pin.st_ino,(unsigned long long)pin.st_dev);
     struct bpf_map *map; int count=0;
     bpf_object__for_each_map(map,object) {
         /* The guards own their read-only name table. Only named controller

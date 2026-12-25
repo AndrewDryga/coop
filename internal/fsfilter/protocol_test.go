@@ -9,10 +9,14 @@ import (
 func receiptFixtures() (string, Ready) {
 	parent := "coop-fs-" + strings.Repeat("a", 32)
 	boot := "01234567-89ab-cdef-0123-456789abcdef"
-	ready := Ready{Status: "ready", Parent: "/" + parent, BootID: boot, CgroupInode: 1, Programs: len(hookNames), Pins: 3}
+	ready := Ready{Status: "ready", Parent: "/" + parent, BootID: boot, CgroupInode: 1, Pins: 3}
 	for i, name := range hookNames {
+		if name == "inode_permission" {
+			continue
+		}
 		ready.Links = append(ready.Links, Link{Name: "guard_" + name, ID: uint32(i + 1), Program: uint32(i + 100)})
 	}
+	ready.Programs = len(ready.Links)
 	return parent, ready
 }
 

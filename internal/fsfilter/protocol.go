@@ -50,7 +50,7 @@ var hookNames = []string{
 	"inode_mkdir", "inode_symlink", "inode_mknod", "inode_follow_link", "inode_readlink", "inode_getattr",
 	"inode_getxattr", "inode_listxattr", "inode_setxattr", "inode_removexattr", "inode_get_acl",
 	"inode_set_acl", "inode_remove_acl", "inode_file_setattr", "inode_file_getattr", "unix_stream_connect",
-	"unix_may_send",
+	"unix_may_send", "inode_permission",
 }
 
 // HookNames are the kernel's BPF LSM hooks the filter attaches to, without their bpf_lsm_ prefix.
@@ -97,7 +97,9 @@ func (r Ready) Validate(parent string) error {
 	if r.Status != "ready" || r.Parent != "/"+parent || !ValidParent(parent) || !ValidBootID(r.BootID) || r.CgroupInode == 0 || r.Programs != len(r.Links) || r.Pins < 1 || r.Pins > MaxPaths {
 		return errors.New("invalid filesystem admission receipt")
 	}
-	wanted := guards(false) // unshared receipts predate the ioctl profile
+	// Only cleanup reads unshared receipts. They predate the shared
+	// controller and must retain their exact original attachment set.
+	wanted := (ControllerBirth{Version: 1}).guards()
 	if len(r.Links) != len(wanted) {
 		return errors.New("invalid filesystem admission receipt")
 	}

@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Docker Desktop on Mac respects hidden sockets and private key ownership.** A box can still create a key and restrict its permissions. co:op also recognizes Docker Desktop’s spelling of Mac folders when deciding what is still in use.
 - **Box images now use tar 7.5.24 inside npm.** This fixes one archive handling issue. The remaining 21 findings still need a compatible npm release. Their exceptions expire on December 31, 2026.
 
 - **Desktop: an approval shows only what changes.** Each kind of approval asks one plain question and lists what is added, removed or changed, with one Approve or Decline for all of it: the project’s access and every agent’s settings and plugins together. What stays the same is folded away. Agent settings, plugins and files on your computer show their changed lines there, with values that look like keys hidden. A new empty settings file is no longer asked about, in the app or in `coop approve`. Neither is a counter one of Claude’s built-in plugins keeps, or a change another session proposed already. `coop approve` asks about every group in one run, and `coop approve --json` lists the others in `more_host_files`.

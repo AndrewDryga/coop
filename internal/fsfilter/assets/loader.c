@@ -64,6 +64,7 @@ static struct hook_shape hooks[] = {
     {"inode_get_acl", 3, 1, "dentry"}, {"inode_set_acl", 4, 1, "dentry"},
     {"inode_remove_acl", 3, 1, "dentry"}, {"unix_stream_connect", 3, 1, "sock"},
     {"unix_may_send", 2, 1, "socket"},
+    {"inode_permission", 2, 0, "inode"},
     {"inode_file_setattr", 2, 0, "dentry"}, {"inode_file_getattr", 2, 0, "dentry"},
 };
 _Static_assert(sizeof(hooks)/sizeof(hooks[0]) <= 32, "attached and link_paths hold 32 guards");
@@ -140,6 +141,12 @@ static int validate_hooks(void) {
         if (!strcmp(hook->name, "inode_link") && !pointer_to(btf, btf_params(proto)[2].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_rename") && !pointer_to(btf, btf_params(proto)[3].type, "dentry")) goto done;
         if (!strcmp(hook->name, "inode_setattr") && !pointer_to(btf, btf_params(proto)[2].type, "iattr")) goto done;
+        if (!strcmp(hook->name, "inode_setxattr")) {
+            const struct btf_type *value = base_type(btf, btf_params(proto)[3].type);
+            if (!pointer_to(btf, btf_params(proto)[2].type, "char") ||
+                !value || !btf_is_ptr(value) ||
+                !unsigned_parameter(btf, btf_params(proto)[4].type, 8)) goto done;
+        }
         if (!strcmp(hook->name, "inode_symlink") && !pointer_to(btf, btf_params(proto)[2].type, "char")) goto done;
     }
     result = 0;

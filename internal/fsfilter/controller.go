@@ -71,24 +71,32 @@ func AdmissionSlicePath(controller, parent string) string {
 
 func sliceStem(name string) string { return strings.ReplaceAll(name, "-", "_") }
 
+const ControllerVersion = 3
+
 func (b ControllerBirth) guards() map[string]bool {
-	if b.Version == 2 {
+	ioctl := false
+	if b.Version >= 2 {
 		for _, program := range b.Programs {
 			if program.Name == "guard_file_ioctl" {
-				return guards(true)
+				ioctl = true
+				break
 			}
 		}
 	}
-	return guards(false)
+	names := guards(ioctl)
+	if b.Version < 3 {
+		delete(names, "guard_inode_permission")
+	}
+	return names
 }
 
 func (b ControllerBirth) Validate() error {
-	if (b.Version != 1 && b.Version != 2) || !ValidController(b.Root) || !ValidBootID(b.BootID) || b.CgroupInode == 0 || b.CgroupDevice == 0 || b.PinDirectoryInode == 0 || b.PinDirectoryDevice == 0 {
+	if b.Version < 1 || b.Version > ControllerVersion || !ValidController(b.Root) || !ValidBootID(b.BootID) || b.CgroupInode == 0 || b.CgroupDevice == 0 || b.PinDirectoryInode == 0 || b.PinDirectoryDevice == 0 {
 		return errors.New("invalid filesystem controller birth")
 	}
 	maps := []string{"scope", "dispatch", "owners", "runes", "work", "objects", "paths", "devices", "config", "objects_template", "paths_template", "devices_template", "config_template"}
 	// Retain the original receipt format for retiring controllers from earlier builds.
-	if b.Version == 2 {
+	if b.Version >= 2 {
 		maps = append(maps, "spelling")
 	}
 	programs := []string{"admit_owner", "release_owner", "hierarchy_root"}
