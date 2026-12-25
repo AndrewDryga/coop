@@ -119,6 +119,7 @@ type Server struct {
 	sessionFiles          *sessionFiles
 	privateRepo           string
 	sessionClose          func(tasks.SessionCompletion) error
+	sessionGuard          func() ([]json.RawMessage, func(), error)
 	pending               map[string]bool
 	refresh, showProposal func(string) error
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
@@ -540,6 +541,13 @@ func (s *Server) call(ctx context.Context, params json.RawMessage) (*toolResult,
 	if r := missingRequiredArguments(t, call.Arguments); r != nil {
 		s.rememberTerminalRefusal(call.Name, call.Arguments, r)
 		return r, nil
+	}
+	if s.sessionGuard != nil {
+		unlock, err := s.refreshPending()
+		if err != nil {
+			return refusal(fmt.Sprintf("refresh editor tasks: %v", err)), nil
+		}
+		defer unlock()
 	}
 	// The box can swap any folder in its workspace while this call runs. Pinned, every queue read
 	// and write of the call stays in the folders the pin opened (tasks.PinQueues).

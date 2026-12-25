@@ -2,6 +2,7 @@ package box
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -14,6 +15,7 @@ import (
 // authority stay on the generation's registered workspace.
 type workerAssignment struct {
 	session       *sessionBinding
+	editorLease   *os.File
 	task          forkspace.ExecutionTaskRef
 	queue, outbox string
 	localQueues   []string

@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"golang.org/x/sys/unix"
 )
 
 // The queue controller owns the intent format and verifies its claim,
@@ -67,6 +68,35 @@ func (g *GateCheckout) SessionTaskWriter() (func(json.RawMessage) error, []json.
 		}
 		return e.stage.Sync()
 	}, previous, nil
+}
+
+// EditorTaskGuard serializes tool calls and evidence flushes across warm
+// providers. Each starts with the current set of sealed tasks. It is taken
+// before Run because the foreground process then holds the checkout lock.
+func (g *GateCheckout) EditorTaskGuard() (func() ([]json.RawMessage, func(), error), error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || !g.draft.borrowed || g.draft.edits == nil {
+		return nil, ErrHostFilesChanged
+	}
+	e := g.draft.edits
+	return func() ([]json.RawMessage, func(), error) {
+		fd, err := unix.Openat(int(e.stage.Fd()), "task-requests.lock", unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_RDWR, 0600)
+		if err != nil {
+			return nil, nil, err
+		}
+		closeLock := func() { _ = unix.Close(fd) }
+		if err := unix.Flock(fd, unix.LOCK_EX); err != nil {
+			closeLock()
+			return nil, nil, err
+		}
+		requests, err := e.sessionTasks()
+		if err != nil {
+			closeLock()
+			return nil, nil, err
+		}
+		return requests, closeLock, nil
+	}, nil
 }
 
 type sessionCompletionKey struct{}

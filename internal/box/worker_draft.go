@@ -20,12 +20,13 @@ import (
 // The parent holds both the lease and the assignment record. Only its
 // randomly named checkout is mounted. Never locate a draft from its files.
 type workerDraft struct {
-	edits   *sourceEdits
-	covers  []string
-	state   *os.Root
-	lock    *os.File
-	record  workerDraftRecord
-	resumed bool
+	edits    *sourceEdits
+	covers   []string
+	state    *os.Root
+	lock     *os.File
+	record   workerDraftRecord
+	resumed  bool
+	borrowed bool
 }
 
 type workerDraftRecord struct {
@@ -73,6 +74,13 @@ func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*worke
 	lock, err := state.Open(".")
 	if err == nil {
 		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if w.editorLease != nil {
+			if !ownsEditorLease(lock, w.editorLease, err) {
+				err = ErrHostFilesChanged
+			} else {
+				err = nil
+			}
+		}
 	}
 	if err != nil {
 		if lock != nil {
@@ -80,7 +88,7 @@ func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*worke
 		}
 		return nil, errors.Join(errors.New("worker draft is unavailable"), err, state.Close())
 	}
-	return &workerDraft{state: state, lock: lock}, nil
+	return &workerDraft{state: state, lock: lock, borrowed: w.editorLease != nil}, nil
 }
 
 func (d *workerDraft) close() error {
@@ -166,7 +174,14 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, errors.Join(errors.New("worker state folder changed"), err)
 	}
 	dir := filepath.Join(base, d.record.Name)
-	if err := d.recoverWriters(ctx, worker.rt, dir); err != nil {
+	if d.borrowed {
+		if !d.resumed || d.record.Owner == [2]string{} || worker.session == nil || worker.session.Kind != forkspace.ExecutionACP {
+			return nil, ErrHostFilesChanged
+		}
+		if _, err := d.startWriter(ctx, worker.rt); err != nil {
+			return nil, err
+		}
+	} else if err := d.recoverWriters(ctx, worker.rt, dir); err != nil {
 		return nil, err
 	}
 	g := &GateCheckout{dir: dir, parent: parent, worker: &worker.workerAssignment}
@@ -218,6 +233,15 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		d.edits, err = openSourceEdits(ctx, parent, dir, filepath.Join(base, stage), worker.views(), private, d.resumed)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if d.borrowed {
+		if err := unix.Flock(int(d.edits.stage.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+			return nil, err
+		}
+		latest, err := forkspace.ReadRecordIn(d.state, workerDraftFile, "editor draft", workerDraftLimit)
+		if err != nil || !bytes.Equal(latest, data) {
+			return nil, errors.Join(ErrHostFilesChanged, err)
 		}
 	}
 	// A declined replay still owns its original private history. The
@@ -377,6 +401,9 @@ func workerRuntime(ctx context.Context, rt runtime.Runtime) (runtime.Runtime, [2
 }
 
 func (d *workerDraft) retire() error {
+	if d.borrowed {
+		return nil
+	}
 	if d.record.Owner == [2]string{} {
 		return nil
 	}

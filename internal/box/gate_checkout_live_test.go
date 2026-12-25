@@ -752,3 +752,90 @@ func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestFilesystemEditorCheckoutRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			host, _, _, _ := sourcePair(t)
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			rt := fixtureRuntime(t, cfg)
+			ctx := t.Context()
+			spec := RunSpec{Repo: host, Workdir: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionACP, ActivitySession: "acp-1a2b3c4d5e6f7081", ActivitySource: "1a2b3c4d5e6f7081", SupervisorID: "1a2b3c4d5e6f7081", Image: image, Batch: true, Quiet: true, Ctx: ctx}
+			editor, err := OpenEditorCheckout(cfg, rt, spec, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if editor.stop != nil {
+					if g, _ := editor.Stop(ctx, nil); g != nil {
+						g.Close()
+					}
+				}
+			}()
+			session := func(role forkspace.ExecutionRole, script string) {
+				t.Helper()
+				var output bytes.Buffer
+				s := spec
+				s.Stdout, s.Stderr, s.ActivityRole = &output, &output, role
+				if role == forkspace.ExecutionRoleWarm {
+					s.ExpectedShares = SessionSharing(host, false)
+					if s.ExpectedShares == "" {
+						t.Fatal("no approval identity")
+					}
+				}
+				lease, err := editor.Lend()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lease.Close()
+				g, run, err := AttachEditorCheckout(cfg, rt, s, editor.Key(), lease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := g.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				actual := ""
+				run.OnFilesystemReport = func(report FilesystemReport) { actual = report.Backend }
+				run.Cmd = []string{"sh", "-ec", script}
+				if code, err := g.Run(cfg, rt, run); code != 0 || err != nil || actual != backend {
+					t.Fatalf("%s: %v %v\n%s", actual, code, err, output.String())
+				}
+			}
+			session(forkspace.ExecutionRoleActive, `git config --local editor.test first
+printf partial > source
+git add source
+printf working > source`)
+			if localFixtureGit(t, host, "show", ":source") != "start" {
+				t.Fatal("private staging published too soon")
+			}
+			session(forkspace.ExecutionRoleWarm, `test "$(git config --local editor.test)" = first
+test "$(git show :source)" = partial
+test "$(cat source)" = working
+printf second > source`)
+			g, err := editor.Stop(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			if err := g.PublishSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, host, "source", "second")
+			if localFixtureGit(t, host, "show", ":source") != "partial" || strings.Contains(localFixtureGit(t, host, "config", "--local", "--list"), "editor.test=") {
+				t.Fatal("wrong staging or private config reached host")
+			}
+		})
+	}
+}

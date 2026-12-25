@@ -204,8 +204,16 @@ func (g *GateCheckout) bindServices(rt runtime.Runtime, workspace, owner string)
 	endpoint, daemon := rt.ComposeBinding()
 	project := ComposeProjectFor(workspace, owner)
 	binding := [3]string{endpoint, daemon, project}
-	if g.stopServices != nil && g.serviceBinding != binding {
+	if g.serviceBinding != [3]string{} && g.serviceBinding != binding {
 		return errors.New("disposable service project or runtime changed")
+	}
+	if g.draft != nil && g.draft.borrowed {
+		// A provider does not own the other adapters' services or volumes.
+		if owner == "" || g.draft.record.Owner != [2]string{endpoint, daemon} {
+			return errors.New("editor services need the supervisor runtime")
+		}
+		g.serviceBinding = binding
+		return nil
 	}
 	g.serviceBinding = binding
 	g.stopServices = func() error { return stopWorkspaceServices(context.Background(), rt, workspace, project, true) }
@@ -395,7 +403,7 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	spec.gateCheckout = g
 	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.
 	var stop func() error
-	if g.draft != nil && g.draft.edits != nil {
+	if g.draft != nil && g.draft.edits != nil && !g.draft.borrowed {
 		var err error
 		stop, err = g.draft.edits.watch(spec.Ctx)
 		if err != nil {

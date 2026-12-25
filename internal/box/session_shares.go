@@ -13,7 +13,7 @@ import (
 // what its file guard actually used, even if the approval changes before the
 // box starts. No paths or file contents leave the host.
 type sessionShares struct {
-	repo            string
+	repo, source    string
 	checkout        serviceCheckout
 	shared, private []string
 	captured        bool
@@ -24,11 +24,11 @@ func newSessionShares(repo string) *sessionShares {
 	if err != nil {
 		return nil
 	}
-	return &sessionShares{repo: repo, checkout: checkout}
+	return &sessionShares{repo: repo, source: repo, checkout: checkout}
 }
 
 func (s *sessionShares) record(repo string, files []string) {
-	if s != nil && s.repo == repo {
+	if s != nil && s.source == repo {
 		s.shared, s.captured = files, true
 	}
 }

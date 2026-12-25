@@ -1,6 +1,7 @@
 package taskmcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -36,6 +37,40 @@ func (s *Server) DeferSessionCompletion(repo string, save func(tasks.SessionComp
 	return nil
 }
 
+// SynchronizeEditorTasks is installed before starting the task channel.
+// A spare can predate completions accepted by the active provider.
+func (s *Server) SynchronizeEditorTasks(guard func() ([]json.RawMessage, func(), error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessionClose == nil || s.sessionGuard != nil || s.sessionFiles != nil || s.retired || guard == nil {
+		return errors.New("invalid editor task session")
+	}
+	s.sessionGuard = guard
+	return nil
+}
+
+func (s *Server) refreshPending() (func(), error) {
+	requests, unlock, err := s.sessionGuard()
+	if err != nil {
+		return nil, err
+	}
+	for _, body := range requests {
+		var c tasks.SessionCompletion
+		if err := json.Unmarshal(body, &c); err != nil {
+			unlock()
+			return nil, err
+		}
+		key := filepath.Join(c.Root, c.Instance.Ref.ID)
+		if !s.pending[key] {
+			s.pending[key] = true
+			if fs := s.sessionFiles; fs != nil {
+				fs.release(key)
+			}
+		}
+	}
+	return unlock, nil
+}
+
 func (s *Server) SessionQueues() ([]string, error) {
 	if s.authority.Session == nil {
 		return nil, nil
@@ -54,6 +89,13 @@ func (s *Server) StartSessionOutputs(prepare func(root, id string) (string, func
 	if a.Session == nil || s.retired || s.sessionFiles != nil {
 		return nil, errors.New("task session is unavailable")
 	}
+	if s.sessionGuard != nil {
+		unlock, err := s.refreshPending()
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+	}
 	release, err := tasks.PinQueues(a.Workspace, a.QueueRoots)
 	if err != nil {
 		return nil, err
@@ -69,6 +111,14 @@ func (s *Server) StartSessionOutputs(prepare func(root, id string) (string, func
 		defer s.mu.Unlock()
 		if s.sessionFiles != fs {
 			return errors.New("task session changed")
+		}
+		if s.sessionGuard != nil {
+			unlock, err := s.refreshPending()
+			if err != nil {
+				s.sessionFiles = nil
+				return errors.Join(err, fs.close(false))
+			}
+			defer unlock()
 		}
 		s.sessionFiles = nil
 		if s.retired {
@@ -154,10 +204,14 @@ func (s *Server) endClaimFiles(loc located, done bool) {
 		if done {
 			fs.completed = append(fs.completed, key)
 		}
-		if out := fs.active[key]; out != nil {
-			fs.retained = errors.Join(fs.retained, out.Close())
-			delete(fs.active, key)
-			delete(fs.slots, key)
-		}
+		fs.release(key)
+	}
+}
+
+func (fs *sessionFiles) release(key string) {
+	if out := fs.active[key]; out != nil {
+		fs.retained = errors.Join(fs.retained, out.Close())
+		delete(fs.active, key)
+		delete(fs.slots, key)
 	}
 }

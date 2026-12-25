@@ -1051,8 +1051,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	spec.mcpSnapshot = mcpSnapshot
 	// Before secret protection reads the checkout, which then holds any private folder Coop made.
 	var shares *sessionShares
+	editorRepo := spec.Repo
+	editorDraft := spec.gateCheckout != nil && spec.gateCheckout.draft != nil && spec.gateCheckout.draft.borrowed
+	if editorDraft {
+		editorRepo = spec.executionWorkspace()
+	}
 	if spec.ExpectedShares != "" {
-		shares = newSessionShares(spec.Repo)
+		// Bind the supervisor's original approval identity to the actual
+		// covers in this child. Companion snapshots must never satisfy it.
+		shares = newSessionShares(editorRepo)
+		if shares != nil {
+			shares.source = spec.Repo
+		}
 	}
 	privateMounts, err := privateFolderMounts(spec, p.Box.Private, workdir)
 	if err != nil {
@@ -1784,8 +1794,8 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		return -1, err
 	}
 	mounts = withPrivateFolders(mounts, privateMounts)
-	if mountProtected && spec.DesktopBrief {
-		brief, run, err := desktopBriefMount(spec.Repo, workdir, mounts)
+	if (mountProtected || editorDraft) && spec.DesktopBrief {
+		brief, run, err := desktopBriefMount(editorRepo, workdir, mounts)
 		if err != nil {
 			return -1, err
 		}

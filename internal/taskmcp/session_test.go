@@ -1,6 +1,7 @@
 package taskmcp
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -995,5 +996,68 @@ func TestDeferredSessionCompletion(t *testing.T) {
 				t.Fatalf("receipt: %v %v", item, err)
 			}
 		})
+	}
+}
+
+// Both providers belong to one supervisor. A parked provider may still
+// hold an output slot when another asks the host to finish the task.
+func TestSessionSpareSealsCompletion(t *testing.T) {
+	t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
+	repo, git := gitrepo.New(t)
+	git("commit", "-qm", "start", "--allow-empty")
+	root := queueIn(t, repo, filepath.Join(".agent", "tasks"), map[string]string{"work": tasks.StateTodo})
+	actor := sessionActor(t, "editor", os.Getpid())
+	args := map[string]any{"id": "work"}
+	var requests []json.RawMessage
+	var locked bool
+	attach := func() *Server {
+		t.Helper()
+		s := newSessionServer(t, root, actor)
+		if err := s.DeferSessionCompletion(repo, func(c tasks.SessionCompletion) error {
+			if !locked {
+				return os.ErrInvalid
+			}
+			data, err := json.Marshal(c)
+			requests = append(requests, data)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SynchronizeEditorTasks(func() ([]json.RawMessage, func(), error) {
+			if locked {
+				return nil, nil, os.ErrInvalid
+			}
+			locked = true
+			return requests, func() { locked = false }, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	active := newSession(t, attach())
+	active.mustCall("tasks_claim", args)
+	active.mustCall("tasks_set_subtasks", map[string]any{"id": "work", "subtasks": []map[string]any{{"text": "first", "done": true}, {"text": "second", "done": true}}})
+	spare := attach()
+	var slot string
+	end, err := spare.StartSessionOutputs(func(_, _ string) (string, func(string) error, error) {
+		slot = t.TempDir()
+		return slot, nil, nil
+	}, func(map[string]string, []string) error { return nil })
+	if err != nil || slot == "" {
+		t.Fatalf("attach: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(slot, "artifacts", "proof"), []byte("later"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "--allow-empty", "-qm", "work\n\nCoop-Task: work")
+	active.mustCall("tasks_complete", map[string]any{"id": "work", "unrun_checks": []string{}})
+	other := newSession(t, spare)
+	other.mustRefuse("tasks_release", args)
+	other.mustRefuse("tasks_append_log", map[string]any{"id": "work", "entry": "## late"})
+	if err := end(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, tasks.StateInProgress, "work", "artifacts", "proof")); !os.IsNotExist(err) || locked || len(requests) != 1 {
+		t.Fatalf("stale task write or lock: %v", err)
 	}
 }

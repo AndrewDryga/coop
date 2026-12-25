@@ -193,13 +193,23 @@ func bindSessionTasks(g *box.GateCheckout, run box.RunSpec) error {
 			return err
 		}
 	}
-	return server.DeferSessionCompletion(run.Repo, func(request tasks.SessionCompletion) error {
+	if err := server.DeferSessionCompletion(run.Repo, func(request tasks.SessionCompletion) error {
 		data, err := json.Marshal(request)
 		if err != nil {
 			return err
 		}
 		return write(data)
-	}, pending...)
+	}, pending...); err != nil {
+		return err
+	}
+	if run.ActivityKind == forkspace.ExecutionACP {
+		guard, err := g.EditorTaskGuard()
+		if err != nil {
+			return err
+		}
+		return server.SynchronizeEditorTasks(guard)
+	}
+	return nil
 }
 
 // Reopen only a queue both captured at launch and still owned by the
