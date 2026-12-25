@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
@@ -331,6 +332,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 			return err
 		}
 	}
+	var files []string
 	for _, name := range slices.Sorted(maps.Keys(snap.objects)) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -423,13 +425,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 				}
 			}
 		case entry.mode.IsRegular():
-			err := forkspace.CopyCheckFile(root, name, target, func(info os.FileInfo) bool {
-				id, ok := identityOf(info)
-				return ok && id == entry.id
-			})
-			if err != nil {
-				return fmt.Errorf("copy check input %q: %w", name, err)
-			}
+			files = append(files, name)
 		case entry.mode&os.ModeSymlink != 0:
 			if err := copyCheckLink(root, name, target); err != nil {
 				return err
@@ -438,7 +434,40 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 			return fmt.Errorf("cannot copy special check input %q", name)
 		}
 	}
+	if err := visitCheckoutFiles(ctx, files, func(name string) error {
+		err := forkspace.CopyCheckFile(root, name, filepath.Join(dst, name), func(info os.FileInfo) bool {
+			id, ok := identityOf(info)
+			return ok && id == snap.objects[name].id
+		})
+		if err != nil {
+			return fmt.Errorf("copy check input %q: %w", name, err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	return snap.revalidateFull()
+}
+
+// Only regular files are independent. Limit simultaneous reads and join
+// every worker before validating, saving or removing a checkout.
+func visitCheckoutFiles(ctx context.Context, names []string, work func(string) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var workers sync.WaitGroup
+	n := min(len(names), 4)
+	for start := range n {
+		workers.Go(func() {
+			for i := start; i < len(names) && ctx.Err() == nil; i += n {
+				if err := work(names[i]); err != nil {
+					stop(err)
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	return context.Cause(ctx)
 }
 
 func copyCheckLink(root *os.File, name, target string) error {

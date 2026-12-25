@@ -132,6 +132,13 @@ checking directory bounds. A sibling script can be inside the workspace.
 Bind the approval to the settings that selected a changed program. Count
 every interpretation against the same budget, including aliases.
 
+**Private checkout preparation.** Create directories, Git stores and links in
+order. Only independent regular files can be copied concurrently. Finish
+selecting the paths before reading the two sides of a new baseline. Sharing
+rules cache answers, so keep the carry-over check under the same lock as the
+baseline maps. Join all four workers before revalidation, saving or cleanup,
+including on cancellation and failure.
+
 **Local workers.** `OpenLocalWorker` uses the same private checkout machinery
 with a different owner. Queue ID and task ID identify a host-only draft, every
 selected queue remains rooted at the original workspace and only the leased
@@ -229,6 +236,8 @@ Each provider refreshes sealed completion requests before queue writes
 and evidence flushes, including tasks submitted while it was parked.
 
 ## Changelog
+
+- 2026-12-25 — Bound parallel file copies and baseline reads during checkout preparation.
 
 - 2026-12-25 — Verified custom fork publication and interrupted projection handoff.
 

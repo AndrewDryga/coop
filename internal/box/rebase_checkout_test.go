@@ -2,6 +2,7 @@ package box
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,44 @@ import (
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
+
+func TestVisitCheckoutFiles(t *testing.T) {
+	t.Run("cancellation during the last read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		err := visitCheckoutFiles(ctx, []string{"last"}, func(string) error {
+			cancel()
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("checkout could publish after cancellation: %v", err)
+		}
+	})
+	t.Run("a failed copy waits for its peers", func(t *testing.T) {
+		failed := errors.New("copy failed")
+		reading, finished := make(chan struct{}), make(chan struct{})
+		release := make(chan struct{})
+		err := visitCheckoutFiles(t.Context(), []string{"slow", "bad"}, func(name string) error {
+			if name == "bad" {
+				<-reading
+				close(release)
+				return failed
+			}
+			close(reading)
+			<-release
+			close(finished)
+			return nil
+		})
+		if !errors.Is(err, failed) {
+			t.Fatalf("lost copy error: %v", err)
+		}
+		select {
+		case <-finished:
+		default:
+			t.Fatal("cleanup could race an unfinished copy")
+		}
+	})
+}
 
 func rebaseFixture(t *testing.T) (RunSpec, string) {
 	t.Helper()

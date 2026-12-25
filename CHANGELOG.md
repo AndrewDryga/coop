@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Private checkouts start faster on large projects.** co:op copies and checks up to four regular files at a time. Each new checkout still has its own Git state and checks for changes on both sides.
 - **Docker Desktop on Mac respects hidden sockets and private key ownership.** A box can still create a key and restrict its permissions. co:op also recognizes Docker Desktop’s spelling of Mac folders when deciding what is still in use.
 - **Box images now use tar 7.5.24 inside npm.** This fixes one archive handling issue. The remaining 21 findings still need a compatible npm release. Their exceptions expire on December 31, 2026.
 

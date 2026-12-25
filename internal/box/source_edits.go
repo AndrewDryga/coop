@@ -414,6 +414,8 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			}
 		}
 	}
+	// Policy evaluation memoizes names. Finish it before reading the file pairs.
+	var names []string
 	for name, obj := range s.objects {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -421,19 +423,29 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if !obj.mode.IsRegular() || nested(name) || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
 			continue
 		}
+		names = append(names, name)
+	}
+	var mu sync.Mutex
+	err = visitCheckoutFiles(ctx, names, func(name string) error {
 		a, ok := e.readEdit(e.roots[0], name)
 		if !ok {
-			continue
+			return nil
 		}
 		b, ok := e.readEdit(e.roots[1], name)
+		mu.Lock()
+		defer mu.Unlock()
 		if !ok || !b.matches(a.sha256, a.mode) {
 			if ok && carry(name) {
-				continue
+				return nil
 			}
-			return nil, fmt.Errorf("source changed while preparing the working copy: %q", name)
+			return fmt.Errorf("source changed while preparing the working copy: %q", name)
 		}
 		e.Common[name] = sourceVersion{a.sha256, a.mode}
 		e.first[name] = [2]sourceStamp{a.stamp, b.stamp}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	e.Original = maps.Clone(e.Common)
 	if err := e.save(); err != nil {
