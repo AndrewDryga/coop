@@ -418,6 +418,7 @@ func agentHelp(name string) string {
 	b.WriteString("OPTIONS\n" + peerOptionRow + "\n")
 	b.WriteString(helpRowsAt([][2]string{
 		{`-p "<prompt>"`, "run one prompt and exit"},
+		{"--resume-checkout KEY", "continue work in a stopped private checkout"},
 		{"--", "pass all remaining arguments directly to " + title},
 	}, 25))
 	b.WriteString("\nNETWORK OPTIONS\n" + networkOptionRows + "\n" + sshOptionRow + "\n")

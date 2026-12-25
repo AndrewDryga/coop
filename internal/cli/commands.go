@@ -122,13 +122,9 @@ func (a *app) takeNetworkFlags(args []string) ([]string, error) {
 	return rest, nil
 }
 
-func (a *app) runAgentInBox(cmd []string, agent string, peers []agents.Target) (int, error) {
-	return a.runInBoxMode(cmd, agent, peers, true, "")
-}
-
 // runAgentCommandInBox runs an agent's autonomous default command with the arguments typed after
 // its name.
-func (a *app) runAgentCommandInBox(agent string, peers []agents.Target, args []string) (int, error) {
+func (a *app) runAgentCommandInBox(agent string, peers []agents.Target, args []string, resume string) (int, error) {
 	if _, err := box.ResolveBoxRepo(a.cfg); err != nil {
 		return -1, err
 	}
@@ -136,10 +132,7 @@ func (a *app) runAgentCommandInBox(agent string, peers []agents.Target, args []s
 	cmd := append(append([]string{}, a.defaultCmd(agent)...), args...)
 	// `codex exec` writes source:"exec" rollouts, which discovery excludes. It remains fully
 	// concurrent with interactive Codex sessions; only source:"cli" producers need serialization.
-	if !agentCommandProducesInteractiveSession(agent, args) {
-		return a.runInBox(cmd, agent, peers)
-	}
-	return a.runAgentInBox(cmd, agent, peers)
+	return a.runInCheckout(cmd, agent, peers, agentCommandProducesInteractiveSession(agent, args), "", resume)
 }
 
 func agentCommandProducesInteractiveSession(agent string, args []string) bool {
@@ -280,15 +273,21 @@ func (a *app) runInCheckout(cmd []string, agent string, peers []agents.Target, s
 	if !spec.Login { // a login box starts no services
 		a.sweepBeforeFirstBox(repo)
 	}
-	resumeNote := func() {}
-	if session && !spec.Login {
-		resumeNote = a.resumeNoteAfter(agent, repo, cmd)
-	}
 	private, err := sessionLaunch(spec, pre, resume)
 	if err != nil {
 		return 1, err
 	}
-	code, err := a.launchBox(spec, private, resume)
+	var checkout *sessionRun
+	if private {
+		checkout = &sessionRun{resume: resume}
+	} else if resume != "" {
+		return 1, errors.New("resume the checkout from the original project")
+	}
+	resumeNote := func() {}
+	if session && !spec.Login {
+		resumeNote = a.resumeNoteAfter(agent, repo, cmd, checkout)
+	}
+	code, err := a.launchBox(spec, checkout)
 	// An interactive/run box makes unsigned commits; sign what THIS session produced on exit so a
 	// protected remote accepts them. Best-effort and session-scoped; it signs in a scratch worktree,
 	// so a dirty tree is safe. A session started inside a fork's folder leaves its commits for the
@@ -452,12 +451,19 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	resume, args, err := takeSessionResume(args)
+	if err != nil {
+		return 2, err
+	}
 	if err := refuseEmptyPrompt("coop "+tool, args); err != nil {
 		return 2, err
 	}
 	// `coop claude login` reads as "log in to claude" — route it to the sign-in flow like
 	// `coop login claude`; the account rides the target (`coop claude@work login`).
 	if len(args) >= 1 && args[0] == "login" {
+		if resume != "" {
+			return 2, errors.New("login cannot resume a project checkout")
+		}
 		acct, aerr := singleAccount(t, "coop "+tool+" login")
 		if aerr != nil {
 			return 2, aerr
@@ -488,7 +494,7 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if err := a.refuseSessionWithoutTerminal("coop "+shellWord(target), ui.HelpCommand("coop "+tool), tool, args); err != nil {
 		return 2, err
 	}
-	return a.runAgentCommandInBox(tool, peers, args)
+	return a.runAgentCommandInBox(tool, peers, args, resume)
 }
 
 // launchPreset runs an orchestration preset interactively (`coop <preset>`): its lead agent
@@ -506,6 +512,10 @@ func (a *app) launchPreset(p *preset.Preset, args []string) (int, error) {
 		return 2, err
 	}
 	peerVals, args, err := extractPeer(a.launchCommand(), args)
+	if err != nil {
+		return 2, err
+	}
+	resume, args, err := takeSessionResume(args)
 	if err != nil {
 		return 2, err
 	}
@@ -529,7 +539,7 @@ func (a *app) launchPreset(p *preset.Preset, args []string) (int, error) {
 	if err := a.refuseSessionWithoutTerminal("coop "+p.Name, "coop help presets", tool, args); err != nil {
 		return 2, err
 	}
-	return a.runAgentCommandInBox(tool, peers, args)
+	return a.runAgentCommandInBox(tool, peers, args, resume)
 }
 
 // nudgeIfUnauthed prints one heads-up (TTY only, never blocks) when the account this run will use

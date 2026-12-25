@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/randid"
 )
@@ -94,7 +95,9 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 			return ErrPendingSession
 		}
 		if !p.installed(ctx, g.parent) {
-			return ErrHostFilesChanged
+			if err := g.followSessionSigning(ctx, &p); err != nil {
+				return err
+			}
 		}
 	default:
 		return ErrPendingSession
@@ -136,4 +139,51 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 	d.edits = fresh
 	e.close()
 	return nil
+}
+
+// PrepareSigning records the exact host-verified replacement before
+// the ref swap. A failed swap leaves the unsigned tip usable. A resume
+// after a successful swap can follow only this replacement.
+func (s SessionCommits) PrepareSigning(old, signed string) error {
+	if s.stage == "" {
+		return nil
+	}
+	if old != s.Tip || !forkspace.ValidObjectID(old) || !forkspace.ValidObjectID(signed) {
+		return ErrHostFilesChanged
+	}
+	return config.WriteFileAtomicMode(filepath.Join(s.stage, "signed-"+old), []byte(signed), 0600)
+}
+
+func (g *GateCheckout) followSessionSigning(ctx context.Context, p *localPublication) error {
+	if !forkspace.ValidObjectID(p.Tip) {
+		return ErrHostFilesChanged
+	}
+	data, err := forkspace.ReadRecord(filepath.Join(g.draft.edits.stage.Name(), "signed-"+p.Tip), "session signing", 64)
+	old := p.Tip
+	p.Tip = string(data)
+	if err != nil || !forkspace.ValidObjectID(p.Tip) || !p.installed(ctx, g.parent) {
+		return ErrHostFilesChanged
+	}
+	current, err := observeLocalBase(ctx, g.dir)
+	if err != nil || current.Branch != p.Base.Branch {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	if current.Head == p.Tip {
+		return nil
+	} // retry after advancing the private branch
+	if current.Head != old {
+		return ErrHostFilesChanged
+	}
+	if err := forkspace.GitFetchPinnedContext(ctx, g.parent, g.dir, p.Tip); err != nil {
+		return err
+	}
+	before, err := forkspace.GitOutErr(g.dir, "rev-parse", "--verify", old+"^{tree}")
+	if err != nil {
+		return err
+	}
+	after, err := forkspace.GitOutErr(g.dir, "rev-parse", "--verify", p.Tip+"^{tree}")
+	if err != nil || before != after || !p.installed(ctx, g.parent) {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	return forkspace.GitRefCommand(ctx, g.dir, "update-ref", "--no-deref", current.Branch, p.Tip, old).Run()
 }

@@ -198,7 +198,7 @@ func TestProviderScriptedDelegateSafety(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertDelegateSafetyEvidence(t, suite, tc.result, baseline, after)
+			assertDelegateSafetyEvidence(t, suite, oneProcessEvent(t, trace, "runtime", "run").Run, tc.result, baseline, after)
 			assertDelegatePeerSequence(t, trace, []delegateStepSpec{step})
 			assertProcessTraceGone(t, trace)
 		})
@@ -445,8 +445,18 @@ func assertDelegateHistoryUnchanged(t *testing.T, before, after liveprovider.Rep
 	}
 }
 
-func assertDelegateSafetyEvidence(t *testing.T, suite *directProcessSuite, result string, before, after liveprovider.RepositorySnapshot) {
+func assertDelegateSafetyEvidence(t *testing.T, suite *directProcessSuite, run *processRun, result string, before, after liveprovider.RepositorySnapshot) {
 	t.Helper()
+	private := suite.layout
+	private.Repo = localSessionCheckout(t, suite.layout, run)
+	snapshot := func() liveprovider.RepositorySnapshot {
+		t.Helper()
+		observed, err := liveprovider.SnapshotRepository(private)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return observed
+	}
 	switch result {
 	case "ordinary", "limited", "wait":
 		assertDelegateHistoryUnchanged(t, before, after)
@@ -465,15 +475,21 @@ func assertDelegateSafetyEvidence(t *testing.T, suite *directProcessSuite, resul
 		}
 	case "limited-ignored":
 		assertDelegateHistoryUnchanged(t, before, after)
-		if _, err := os.Stat(filepath.Join(suite.layout.Repo, ".delegate-ignored")); err != nil {
+		if _, err := os.Lstat(filepath.Join(suite.layout.Repo, ".delegate-ignored")); !os.IsNotExist(err) {
+			t.Fatalf("private ignored file reached host: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(private.Repo, ".delegate-ignored")); err != nil {
 			t.Fatalf("limited ignored edit evidence is absent: %v", err)
 		}
 	case "limited-ref":
-		if before.Refs == after.Refs || !strings.Contains(after.Refs, "fixture-delegate-mutated") {
+		assertDelegateHistoryUnchanged(t, before, after)
+		if !strings.Contains(snapshot().Refs, "fixture-delegate-mutated") {
 			t.Fatal("limited ref mutation evidence is absent")
 		}
 	case "limited-commit-reset", "commit-reset":
-		if before.Head != after.Head || before.Reflog == after.Reflog {
+		assertDelegateHistoryUnchanged(t, before, after)
+		draft := snapshot()
+		if before.Head != draft.Head || !strings.Contains(draft.Reflog, "fixture transient commit") || !strings.Contains(draft.Reflog, "reset: moving to HEAD^") {
 			t.Fatalf("%s did not preserve its reset reflog evidence", result)
 		}
 	case "commit":

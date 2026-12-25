@@ -217,7 +217,7 @@ func TestSessionQueueBinding(t *testing.T) {
 	tools := &sessionQueueStub{roots: worker.roots}
 	spec := RunSpec{Ctx: t.Context(), Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, TaskTools: tools}
 	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
-	g, run, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+	g, run, checkpoint, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +237,28 @@ func TestSessionQueueBinding(t *testing.T) {
 	run.TaskTools = nil
 	if g.accepts(run) {
 		t.Fatal("removed task server")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	spec.TaskTools = nil
+	spec.AgentCommand = true
+	if bad, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, checkpoint); err == nil {
+		bad.Close()
+		t.Fatal("resumed agent without its queue authority")
+	}
+	spec.AgentCommand = false
+	shell, raw, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shell.Close()
+	if !shell.accepts(raw) || raw.TaskTools != nil || len(shell.draft.edits.views) != len(worker.roots) {
+		t.Fatal("shell recovery lost the original exclusions")
+	}
+	raw.AgentCommand = true
+	if shell.accepts(raw) {
+		t.Fatal("recovery became an agent")
 	}
 }
 

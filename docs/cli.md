@@ -185,6 +185,7 @@ Usage:
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
   -p "<prompt>"          run one prompt and exit
+  --resume-checkout KEY  continue work in a stopped private checkout
   --                     pass all remaining arguments directly to Antigravity
 
 NETWORK OPTIONS
@@ -219,6 +220,7 @@ Usage:
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
   -p "<prompt>"          run one prompt and exit
+  --resume-checkout KEY  continue work in a stopped private checkout
   --                     pass all remaining arguments directly to Claude
 
 NETWORK OPTIONS
@@ -253,6 +255,7 @@ Usage:
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
   -p "<prompt>"          run one prompt and exit
+  --resume-checkout KEY  continue work in a stopped private checkout
   --                     pass all remaining arguments directly to Codex
 
 NETWORK OPTIONS
@@ -287,6 +290,7 @@ Usage:
 OPTIONS
   --peer <target>        start a read-only peer agent (no @account); repeatable
   -p "<prompt>"          run one prompt and exit
+  --resume-checkout KEY  continue work in a stopped private checkout
   --                     pass all remaining arguments directly to Grok
 
 NETWORK OPTIONS

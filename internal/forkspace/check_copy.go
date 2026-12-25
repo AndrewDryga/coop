@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -178,6 +180,25 @@ func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) 
 	if err != nil {
 		return err
 	}
+	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	// A delegate checks that HEAD matches the last local reflog entry,
+	// including before its first command. Start an independent log. Copying
+	// host entries would disclose other work and name unreachable objects.
+	head := strings.TrimSuffix(string(id), "\n")
+	if !ValidObjectID(head) {
+		return errors.New("invalid starting revision for the private reflog")
+	}
+	logs := filepath.Join(dst, ".git", "logs")
+	if err := os.Mkdir(logs, 0700); err != nil {
+		return err
+	}
+	entry := fmt.Sprintf("%s %s co:op <checkout@localhost> %d +0000\tprivate checkout\n", strings.Repeat("0", len(head)), head, time.Now().Unix())
+	if err := os.WriteFile(filepath.Join(logs, "HEAD"), []byte(entry), 0600); err != nil {
+		return err
+	}
 	if localIgnores {
 		data, err := readCheckoutExclude(source, common)
 		if err != nil {
@@ -208,11 +229,7 @@ func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) 
 		return err
 	}
 	defer to.Close()
-	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return err
-	}
-	return visitTreeLFSPointers(ctx, dst, string(bytes.TrimSuffix(id, []byte("\n"))), func(p LFSPointer) error {
+	return visitTreeLFSPointers(ctx, dst, head, func(p LFSPointer) error {
 		name := lfsMetadataObjectPath(p.OID)
 		if _, err := src.Stat(name); errors.Is(err, os.ErrNotExist) {
 			return nil

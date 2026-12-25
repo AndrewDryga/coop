@@ -188,15 +188,23 @@ session digest covers the displayed changes, the exact commit and index
 endpoints, file versions, parents and local programs. Approving applies it
 immediately under the ref lock. The task worker instead consumes its
 answer on resume. A decline needs only the untouched host journal.
-Raw shell and command launches in local projects on a branch use the
+Agent, preset, shell and command launches in local projects on a branch use the
 session path. `--resume-checkout` selects a host record under the original
 project. Refuse a different binding and never start a new command over a
 pending update. An installed session advances to a fresh baseline by
 atomically switching its host record to a new staging folder. Private
 operation markers are distinct from the owner's paused Git operation.
 Only the published branch and exact tip are eligible for exit signing.
+Before changing that ref, record the signed replacement in the same host
+stage. On resume check the installed tip and tree before advancing the
+private branch. Leave tags, stashes and other branches alone. A fresh
+writable Git store seeds a single HEAD reflog entry for delegate checks.
 
 ## Changelog
+
+- 2026-12-24. A recovery shell keeps the saved queue exclusions without receiving
+  task tools. An agent must still present the original queue set. Keep the
+  native conversation key separate from the private checkout key.
 
 - 2026-12-24. Verified shell and command checkpoints, stash recovery and signing scope.
 

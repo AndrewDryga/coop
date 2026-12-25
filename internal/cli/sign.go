@@ -289,6 +289,9 @@ func (a *app) signRangeWithReview(repo, base string, allowMerges bool, review *t
 			return 0, err
 		}
 	}
+	if err := session.PrepareSigning(oldHead, newHead); err != nil {
+		return 0, err
+	}
 	// Once started, finish the swap and carry any reopened reviews even if
 	// the signer is interrupted. A killed Git may already have moved the ref.
 	if err := forkspace.GitRefCommand(context.Background(), repo, "update-ref", "-m", forkspace.ResignReflogMessage, branchRef, newHead, oldHead).Run(); err != nil {

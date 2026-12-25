@@ -28,6 +28,14 @@ func TestCopyCheckGit(t *testing.T) {
 			if err := CopyCheckGit(t.Context(), repo, t.TempDir(), base, nil); err == nil {
 				t.Fatal("accepted changed head")
 			}
+			if err := SeedWorkingGit(t.Context(), repo, dst, false); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, dst, "rev-parse", "--verify", "HEAD@{0}^{commit}")
+			log, err := os.ReadFile(filepath.Join(dst, ".git", "logs", "HEAD"))
+			if err != nil || strings.Count(string(log), "\n") != 1 || !strings.HasPrefix(string(log), strings.Repeat("0", len(head))+" "+head+" ") {
+				t.Fatalf("unexpected private history: %s", log)
+			}
 			if err := os.Rename(filepath.Join(repo, ".git"), filepath.Join(repo, "saved")); err != nil {
 				t.Fatal(err)
 			}

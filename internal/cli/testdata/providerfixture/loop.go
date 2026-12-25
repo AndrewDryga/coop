@@ -1761,6 +1761,12 @@ func loopRepo(root string) (string, error) {
 	return procharness.CanonicalUnderRoot(root, repo)
 }
 
+func fixtureLocalSession(project, repo string) bool {
+	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), "local-sessions"), repo)
+	key, suffix, cut := strings.Cut(filepath.ToSlash(rel), "/checkout-")
+	return err == nil && cut && len(key) == 32 && len(suffix) == 8 && strings.Trim(key+suffix, "0123456789abcdef") == ""
+}
+
 func fixtureLocalWorker(project, repo string) bool {
 	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), "local-workers"), repo)
 	if err != nil || !filepath.IsLocal(rel) {

@@ -12,7 +12,7 @@ import (
 // resumeNoteAfter compares native history before and after a launch. It prints
 // a host command for one identifiable session, skipping ambiguous changes from
 // conversation switches or boxes that share the same home.
-func (a *app) resumeNoteAfter(agent, repo string, cmd []string) func() {
+func (a *app) resumeNoteAfter(agent, repo string, cmd []string, checkout *sessionRun) func() {
 	nothing := func() {}
 	ag, ok := agents.Get(agent)
 	if !ok || !a.cfg.Homes || len(a.argv) == 0 {
@@ -42,7 +42,11 @@ func (a *app) resumeNoteAfter(agent, repo string, cmd []string) func() {
 				target += "@" + profile
 			}
 		}
-		words := append([]string{"coop", shellWord(target)}, resumer.ResumeArgs(ids[0])...)
+		words := []string{"coop", shellWord(target)}
+		if checkout != nil && checkout.kept != "" {
+			words = append(words, "--resume-checkout", checkout.kept)
+		}
+		words = append(words, resumer.ResumeArgs(ids[0])...)
 		ui.Note("\nResume this session with co:op:\n  %s", strings.Join(words, " "))
 	}
 }

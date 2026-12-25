@@ -122,10 +122,10 @@ func sweepStep(reap func(context.Context) (int, error)) int {
 // A launch through here also starts the daily temp sweep when it is due: the box keeps the process
 // alive long enough for it to finish.
 func (a *app) runBox(spec box.RunSpec) (int, error) {
-	return a.launchBox(spec, false, "")
+	return a.launchBox(spec, nil)
 }
 
-func (a *app) launchBox(spec box.RunSpec, private bool, resume string) (int, error) {
+func (a *app) launchBox(spec box.RunSpec, checkout *sessionRun) (int, error) {
 	release, err := a.desktopLaunch(&spec)
 	if err != nil {
 		return 1, err
@@ -143,11 +143,8 @@ func (a *app) launchBox(spec box.RunSpec, private bool, resume string) (int, err
 	if spec.CommandStarted.IsZero() {
 		spec.CommandStarted = a.started
 	}
-	if private {
-		return a.runSessionCheckout(spec, resume)
-	}
-	if resume != "" {
-		return 1, errors.New("resume the checkout from the original project")
+	if checkout != nil {
+		return a.runSessionCheckout(spec, checkout)
 	}
 	return box.Run(a.cfg, a.rt, spec)
 }

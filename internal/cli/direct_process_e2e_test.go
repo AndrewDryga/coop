@@ -175,14 +175,17 @@ func TestProviderScriptedDirectMatrix(t *testing.T) {
 
 func newLoopProcessSuite(t *testing.T) *directProcessSuite {
 	t.Helper()
-	suite := newDirectProcessSuite(t)
+	return newDirectProcessSuite(t)
+}
+
+func bindProcessDaemon(t *testing.T, suite *directProcessSuite) {
+	t.Helper()
 	// Worker recovery pins a daemon identity. Only this fixture owns
 	// the endpoint. Keep its kernel below the filter admission floor.
 	endpoint := dockersock.Serve(t, func() (dockersock.Info, error) {
 		return dockersock.Info{ID: "fixture-daemon", OSType: "linux", Architecture: "arm64", ServerVersion: "27.5.1", KernelVersion: "5.10.0"}, nil
 	})
 	suite.env = replaceProcessEnv(suite.env, "DOCKER_HOST", endpoint)
-	return suite
 }
 
 func newDirectProcessSuite(t *testing.T) *directProcessSuite {
@@ -319,7 +322,9 @@ func newDirectProcessSuite(t *testing.T) *directProcessSuite {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &directProcessSuite{layout: layout, coopBin: coopBin, env: env, scenarioPath: scenarioPath, providers: providers, allCredKeys: allCredKeys, repoHead: strings.TrimSpace(string(headOut))}
+	suite := &directProcessSuite{layout: layout, coopBin: coopBin, env: env, scenarioPath: scenarioPath, providers: providers, allCredKeys: allCredKeys, repoHead: strings.TrimSpace(string(headOut))}
+	bindProcessDaemon(t, suite)
+	return suite
 }
 
 // Approve only the account pins the fixture just selected, through the same review
@@ -536,7 +541,7 @@ func assertDirectRunContract(t *testing.T, suite *directProcessSuite, trace []*p
 		t.Fatalf("runtime provider contract = %#v, want %s %q", run.Run, provider, wantArgv)
 	}
 	repo := processTracePath(suite.layout.Root, suite.layout.Repo)
-	if run.Run.Image != "fixture-image" || run.Run.Workdir != repo || (shape != loopWorkBox && run.Run.HostWorkdir != repo) {
+	if run.Run.Image != "fixture-image" || run.Run.Workdir != repo {
 		t.Fatalf("run identity = image %q workdir %q/%q", run.Run.Image, run.Run.Workdir, run.Run.HostWorkdir)
 	}
 	if run.Run.Network != "none" || len(run.Run.EnvFiles) != 1 || !recordedFixturePath(run.Run.EnvFiles[0]) {
@@ -549,7 +554,7 @@ func assertDirectRunContract(t *testing.T, suite *directProcessSuite, trace []*p
 	if shape == loopWorkBox {
 		assertWorkerProcessMounts(t, suite.layout, provider, account, run.Run)
 	} else {
-		assertProcessMounts(t, suite.layout, provider, account, run.Run.Mounts)
+		assertSessionProcessMounts(t, suite.layout, provider, account, run.Run)
 	}
 	assertDirectEnvironment(t, run.Run.Environment, suite.allCredKeys, provider, directProviderContracts[provider], model, effort)
 	start := oneProcessEvent(t, trace, "provider", "start")

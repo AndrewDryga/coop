@@ -47,6 +47,11 @@ func TestSessionCheckoutLaunch(t *testing.T) {
 	if ok, err := sessionLaunch(spec, head, ""); !ok || err != nil {
 		t.Fatalf("regular session bypassed checkout: %v", err)
 	}
+	agent := spec
+	agent.Agent, agent.AgentCommand = "codex", true
+	if ok, err := sessionLaunch(agent, head, ""); !ok || err != nil {
+		t.Fatalf("agent bypassed checkout: %v", err)
+	}
 	if _, err := sessionLaunch(spec, "", ""); err == nil {
 		t.Fatal("missing initial observation silently downgraded")
 	}
@@ -214,5 +219,54 @@ func TestPublishSessionTasks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSessionResumeAfterSigning(t *testing.T) {
+	a, _ := servicesProject(t, "", "")
+	repo, git := signingRepo(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.RepoOverride, a.cfg.LocalDir = repo, t.TempDir()
+	git("config", "--global", "commit.gpgsign", "true")
+	git("commit", "--allow-empty", "-qm", "base")
+	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context(), AgentCommand: true}
+	g, run, key, err := box.OpenSessionCheckout(a.cfg, a.rt, spec, box.SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	git("-C", run.Repo, "-c", "commit.gpgsign=false", "commit", "-qm", "unsigned", "--allow-empty")
+	git("-C", run.Repo, "branch", "saved")
+	git("-C", run.Repo, "tag", "unpublished")
+	commits, err := a.publishStoppedSession(t.Context(), repo, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.signSession(repo, commits)
+	signed := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	if signed == commits.Tip || !hasSignature(repo, signed) {
+		t.Fatal("expected automatic signing")
+	}
+	g, run, _, err = box.OpenSessionCheckout(a.cfg, a.rt, spec, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if err := g.ContinueSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"HEAD": signed, "saved": commits.Tip, "unpublished": commits.Tip} {
+		if got := forkspace.GitOut(run.Repo, "rev-parse", name); got != want {
+			t.Fatalf("%s: %s, want %s", name, got, want)
+		}
+	}
+	if _, err := a.publishStoppedSession(t.Context(), repo, g); err != nil {
+		t.Fatal(err)
 	}
 }

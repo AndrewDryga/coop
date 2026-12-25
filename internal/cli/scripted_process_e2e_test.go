@@ -253,7 +253,7 @@ const (
 
 const (
 	baseTraceEvents        = 8
-	directTraceEvents      = baseTraceEvents + 2 // the two listings of a launch's sweep
+	directTraceEvents      = baseTraceEvents + 1 // two launch listings, one fewer probe on the pinned daemon
 	sweptTraceEvents       = baseTraceEvents + 4
 	loopWorkTraceEvents    = sweptTraceEvents + 2 // private worker pins the daemon before starting
 	sessionTaskTraceEvents = directTraceEvents + 3
@@ -331,7 +331,7 @@ func assertDirectRuntimeInvocations(t *testing.T, trace []*processTrace, shape t
 	}
 	// Named again just before the box starts: the CLI starts it on whichever daemon the current
 	// Docker context selects by then.
-	if shape != loopWorkBox {
+	if shape == sweepsOrphanBoxes {
 		wantPrefix = append(wantPrefix, []string{"info", "--format", "{{.ID}} {{.NCPU}} {{.MemTotal}}"})
 	}
 	run := len(wantPrefix)
@@ -426,6 +426,23 @@ func localProcessCheckout(t *testing.T, layout procharness.Layout, run *processR
 	}
 	return filepath.Join(layout.Root, strings.TrimPrefix(run.HostWorkdir, "<root>/"))
 }
+func localSessionCheckout(t *testing.T, layout procharness.Layout, run *processRun) string {
+	t.Helper()
+	prefix := fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/local-sessions/", sha256.Sum256([]byte(layout.Repo)))
+	rel, ok := strings.CutPrefix(run.HostWorkdir, prefix)
+	key, suffix, cut := strings.Cut(rel, "/checkout-")
+	if run.Workdir != processTracePath(layout.Root, layout.Repo) || !ok || !cut || len(key) != 32 || len(suffix) != 8 || strings.Trim(key+suffix, "0123456789abcdef") != "" {
+		t.Fatalf("invalid local session mount %s at %s", run.HostWorkdir, run.Workdir)
+	}
+	return filepath.Join(layout.Root, strings.TrimPrefix(run.HostWorkdir, "<root>/"))
+}
+
+func assertSessionProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, run *processRun) {
+	t.Helper()
+	localSessionCheckout(t, layout, run)
+	assertProcessMountSources(t, layout, layout.Repo, run.HostWorkdir, run.Workdir, provider, account, run.Mounts)
+}
+
 func assertWorkerProcessMounts(t *testing.T, layout procharness.Layout, provider, account string, run *processRun) {
 	t.Helper()
 	localProcessCheckout(t, layout, run)

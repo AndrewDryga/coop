@@ -423,7 +423,11 @@ func serveRuntime(root, image, trace, scenarioPath string, args []string) error 
 					source = filepath.Dir(m.Source)
 				}
 				if m.Target == target {
-					expected, pathErr := box.NativeHomePath(&config.Config{ConfigDir: filepath.Join(root, "config")}, parsed.Run.Provider, activeScenario.NativeSession.Account, parsed.Run.HostWorkdir, false)
+					project := parsed.Run.HostWorkdir
+					if fixtureLocalSession(parsed.Run.Workdir, project) {
+						project = parsed.Run.Workdir
+					}
+					expected, pathErr := box.NativeHomePath(&config.Config{ConfigDir: filepath.Join(root, "config")}, parsed.Run.Provider, activeScenario.NativeSession.Account, project, false)
 					if pathErr != nil || source != expected || m.ReadOnly {
 						return errors.New("native session account does not match its mounted home")
 					}
@@ -1205,7 +1209,7 @@ func validateGitSettingsCardinality(run runCommand) error {
 	for _, m := range run.Mounts {
 		if m.Target == run.Workdir && !m.Named && !m.ReadOnly {
 			info, err := os.Lstat(filepath.Join(m.Source, ".git"))
-			want = err == nil && info.IsDir() && !fixtureLocalWorker(run.Workdir, run.HostWorkdir)
+			want = err == nil && info.IsDir() && !fixtureLocalWorker(run.Workdir, run.HostWorkdir) && !fixtureLocalSession(run.Workdir, run.HostWorkdir)
 		}
 	}
 	for _, target := range []string{box.GitSettingsPath, box.GitLauncherPath} {
@@ -1355,7 +1359,7 @@ func credentialSourceMatches(root, provider, source string, run runCommand) bool
 		return false
 	}
 	repo := run.HostWorkdir
-	if fixtureLocalWorker(run.Workdir, repo) {
+	if fixtureLocalWorker(run.Workdir, repo) || fixtureLocalSession(run.Workdir, repo) {
 		repo = run.Workdir
 	}
 	// Format-only reviewer continuation hides the workspace behind an empty, read-only

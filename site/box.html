@@ -318,8 +318,8 @@ switching to a branch that starts tracking a previously private file.</p>
 <p>Ordinary ignored build folders, including <code>node_modules/.bin</code>, stay usable. The
 task queue, app context and attachments retain their dedicated access rules.</p>
 </section><section class="doc-section reference-section" id="your-checkout-and-git"><h2>Your checkout and Git</h2>
-<p>In a local project on a branch, <code>coop shell</code> and <code>coop run</code> use a private
-Git checkout. Ordinary source saves travel between the two working folders.
+<p>In a local project on a branch, agent and preset commands, <code>coop shell</code> and
+<code>coop run</code> use a private Git checkout. Ordinary source saves travel between the two working folders.
 When the command ends, co:op checks the branch, staged files and working files
 before bringing your changes back. If the update includes startup settings,
 review it in <code>coop approve</code>. The host keeps its own Git configuration.</p>
@@ -327,7 +327,12 @@ review it in <code>coop approve</code>. The host keeps its own Git configuration
 prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run <code>coop run --resume-checkout &lt;key&gt; -- git rebase --continue</code>.
 To inspect the files or recover a stash, use <code>coop shell --resume-checkout &lt;key&gt;</code>.
-Run Git recovery commands in that shell. A fresh command opens a separate checkout.
+To return to an agent, pass the key before its own arguments, for example
+<code>coop claude --resume-checkout &lt;key&gt; --resume &lt;session&gt;</code>. The checkout key
+selects the files and Git state. The provider&#39;s session ID selects the conversation.
+A fresh command opens a separate checkout. A session that uses task tools saves
+its completion requests until publication. If you decline the changes or edit
+the task evidence before approval, the affected task stays open.
 If the host branch or the same files changed, co:op keeps the private copy.</p>
 <p>Before a build, install or editor restart, check for changes to files such as <code>Makefile</code>,
 <code>package.json</code> scripts and editor settings. <a href="https://git-scm.com/docs/git-diff" target="_blank" rel="nofollow noopener"><code>git diff</code></a>

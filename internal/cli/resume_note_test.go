@@ -234,7 +234,7 @@ func TestNothingIsSaidAfterACommandThatOpensNoSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResumeFixture(t, "claude", "")
-			note := f.app("claude", true).resumeNoteAfter("claude", f.root, append(slices.Clone(base), tc.args...))
+			note := f.app("claude", true).resumeNoteAfter("claude", f.root, append(slices.Clone(base), tc.args...), nil)
 			f.session(resumedSession) // what the run leaves behind
 			want := ""
 			if tc.want {
@@ -322,7 +322,7 @@ func TestEveryProviderOmitsAnAmbiguousOrHeadlessResumeCommand(t *testing.T) {
 						// An offline integration launch refuses headless commands before the runtime.
 						a.cfg.SetActiveProfile(provider, "work")
 						cmd := append(a.defaultCmd(provider), agentArgs(provider, tc.args)...)
-						note := a.resumeNoteAfter(provider, f.root, cmd)
+						note := a.resumeNoteAfter(provider, f.root, cmd, nil)
 						f.session(resumedSession)
 						out = captureStderr(t, note)
 					}
@@ -346,7 +346,7 @@ func TestResumeCommandIgnoresOtherNativeSessionKinds(t *testing.T) {
 		t.Run(tc.provider, func(t *testing.T) {
 			f := newResumeFixture(t, tc.provider, "")
 			a := f.app(tc.provider, true)
-			note := a.resumeNoteAfter(tc.provider, f.root, a.defaultCmd(tc.provider))
+			note := a.resumeNoteAfter(tc.provider, f.root, a.defaultCmd(tc.provider), nil)
 			f.session(resumedSession)
 			f.session(otherSession)
 			file, contents := f.sessionFile(otherSession + ".jsonl")
@@ -412,5 +412,23 @@ func writeAntigravityConversation(t *testing.T, db, cwd, id string) {
 	}
 	if _, err := index.Exec(`INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, 'fixture', 1764915000, 3)`, id, string(workspaces)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResumeCommandIncludesPrivateCheckoutOnlyWhenKept(t *testing.T) {
+	f := newResumeFixture(t, "claude", "work")
+	a := f.app("claude@work", true)
+	a.cfg.SetActiveProfile("claude", "work")
+	launch := &sessionRun{}
+	note := a.resumeNoteAfter("claude", f.root, a.defaultCmd("claude"), launch)
+	f.session(resumedSession)
+	launch.kept = strings.Repeat("a", 32)
+	if got := captureStderr(t, note); !strings.Contains(got, "coop claude@work --resume-checkout "+launch.kept+" --resume "+resumedSession) {
+		t.Fatal(got)
+	}
+	args := []string{"--resume-checkout", launch.kept, "--resume", resumedSession, "--", "--resume-checkout", "provider"}
+	key, rest, err := takeSessionResume(args)
+	if err != nil || key != launch.kept || !slices.Equal(rest, args[2:]) {
+		t.Fatalf("provider arguments: %q %v", rest, err)
 	}
 }

@@ -50,7 +50,7 @@ func takeSessionResume(args []string) (string, []string, error) {
 }
 
 func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
-	if spec.Repo == "" || spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.AgentCommand || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly || spec.ForkName != "" {
+	if spec.Repo == "" || spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly || spec.ForkName != "" {
 		return false, nil
 	}
 	if resume != "" {
@@ -81,7 +81,12 @@ func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
 	return true, nil
 }
 
-func (a *app) runSessionCheckout(spec box.RunSpec, resume string) (code int, err error) {
+// The provider can resume a conversation with a new working copy. Only
+// include the checkout key when there is private Git work to resume too.
+type sessionRun struct{ resume, kept string }
+
+func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int, err error) {
+	resume := launch.resume
 	var checkpoint box.SessionCheckpoint
 	if spec.Ctx == nil {
 		spec.Ctx = context.Background()
@@ -134,8 +139,9 @@ func (a *app) runSessionCheckout(spec box.RunSpec, resume string) (code int, err
 	// useful work. Keep its status and check publication independently.
 	commits, err := a.publishStoppedSession(spec.Ctx, spec.Repo, g)
 	if err == nil {
-		if before.HasPrivateRefs() {
-			ui.Note("Other Git refs stay in this private checkout. Reopen with coop shell --resume-checkout %s", checkpoint.Key)
+		if resume != "" || before.HasPrivateRefs() {
+			launch.kept = checkpoint.Key
+			ui.Note("Reopen this private checkout with coop shell --resume-checkout %s", checkpoint.Key)
 		}
 		a.signSession(spec.Repo, commits)
 		return code, runErr
@@ -143,8 +149,10 @@ func (a *app) runSessionCheckout(spec box.RunSpec, resume string) (code int, err
 	var paused *forkspace.GitOperationError
 	switch {
 	case errors.Is(err, box.ErrSessionApproval):
-		ui.Note("%s", box.ErrSessionApproval)
+		launch.kept = checkpoint.Key
+		ui.Note("%s. After your decision, reopen with coop shell --resume-checkout %s", box.ErrSessionApproval, checkpoint.Key)
 	case errors.Is(err, box.ErrPrivateOperation) && errors.As(err, &paused):
+		launch.kept = checkpoint.Key
 		ui.Note("The private %s is still in progress. Continue with coop shell --resume-checkout %s", ui.SafeInline(paused.Name), checkpoint.Key)
 	default:
 		if code == 0 {

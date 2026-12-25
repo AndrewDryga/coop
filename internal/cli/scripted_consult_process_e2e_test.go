@@ -1095,6 +1095,7 @@ func assertConsultMounts(t *testing.T, suite *directProcessSuite, run *processTr
 	if run.Run == nil {
 		t.Fatal("runtime run trace has no run")
 	}
+	localSessionCheckout(t, suite.layout, run.Run)
 	wrapper, repo := 0, 0
 	credentials := map[string]bool{}
 	for _, m := range run.Run.Mounts {
@@ -1104,7 +1105,7 @@ func assertConsultMounts(t *testing.T, suite *directProcessSuite, run *processTr
 			if !m.ReadOnly || !recordedGeneratedMountPath(m.Source) || !strings.HasPrefix(filepath.Base(m.Source), "coop-mcp-") {
 				t.Errorf("unsafe consult wrapper mount: %#v", m)
 			}
-		case m.Source == processTracePath(suite.layout.Root, suite.layout.Repo) && m.Target == processTracePath(suite.layout.Root, suite.layout.Repo):
+		case m.Source == run.Run.HostWorkdir && m.Target == run.Run.Workdir:
 			repo++
 			if m.ReadOnly {
 				t.Errorf("deterministic consult repo must be writable: %#v", m)

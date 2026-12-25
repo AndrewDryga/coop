@@ -439,7 +439,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 				return err
 			}
 			result.Published = p.names()
-			result.Session = p.sessionCommits()
+			result.Session = p.sessionCommits(e)
 		}
 		return os.Remove(sessionReviewPath(home, p.Request))
 	})

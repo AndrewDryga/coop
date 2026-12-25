@@ -22,28 +22,34 @@ type SessionCheckpoint struct{ Key, Name, Base string }
 // project. Opening it still takes the exclusive lease and checks the
 // entire assignment, including the two pinned directory identities.
 func SavedSessionCheckpoint(repo, key string) (SessionCheckpoint, error) {
+	checkpoint, _, err := readSavedSession(repo, key)
+	return checkpoint, err
+}
+
+func readSavedSession(repo, key string) (SessionCheckpoint, *sessionBinding, error) {
 	var empty SessionCheckpoint
 	if len(key) != 32 || !lowerHex(key) {
-		return empty, errors.New("invalid session checkout key")
+		return empty, nil, errors.New("invalid session checkout key")
 	}
 	state, err := forkspace.OpenStateRoot(repo, filepath.Join("local-sessions", key), false)
 	if err != nil {
-		return empty, err
+		return empty, nil, err
 	}
 	defer state.Close()
 	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "session checkpoint", workerDraftLimit)
 	var r workerDraftRecord
 	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !forkspace.ValidObjectID(r.Base) || r.Name == "" {
-		return empty, errors.Join(errors.New("no matching session checkout in this project"), err)
+		return empty, nil, errors.Join(errors.New("no matching session checkout in this project"), err)
 	}
-	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, nil
+	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, nil
 }
 
 type sessionBinding struct {
-	Key     string
-	Kind    forkspace.ExecutionKind
-	Session string
-	Queues  []string
+	Key      string
+	Kind     forkspace.ExecutionKind
+	Session  string
+	Queues   []string
+	recovery bool // host-only, applies to one explicitly selected raw command
 }
 
 func (s *sessionBinding) matches(other *sessionBinding) bool {
@@ -76,11 +82,21 @@ func sessionQueues(spec RunSpec) ([]string, error) {
 
 func (s *sessionBinding) accepts(parent string, spec RunSpec) bool {
 	queues, err := sessionQueues(spec)
+	if s.recovery {
+		if !rawRecovery(spec) {
+			return false
+		}
+		queues = s.Queues
+	}
 	return err == nil && slices.Equal(s.Queues, queues) && !spec.Review && !spec.ControllerJob && !spec.HandshakeOnly && spec.PolicyRepo == parent &&
 		spec.ActivityRepo == parent && spec.ActivitySession == s.Session && spec.ActivityKind == s.Kind &&
 		spec.ActivityTask == nil && spec.AssignedTask == "" && spec.ForkName == "" && spec.ForkGeneration == "" &&
 		spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == "" &&
 		len(spec.LoopQueues) == 0 && len(spec.RepoReadOnlyPaths) == 0
+}
+
+func rawRecovery(spec RunSpec) bool {
+	return spec.ActivityKind == forkspace.ExecutionInteractive && spec.ActivitySession == "" && spec.TaskTools == nil && !spec.AgentCommand && spec.Agent == "" && !spec.Login
 }
 
 // OpenSessionCheckout creates a private writable checkout or reacquires
@@ -109,6 +125,16 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 		return nil, RunSpec{}, checkpoint, invalid
 	}
 	binding := &sessionBinding{Key: checkpoint.Key, Kind: spec.ActivityKind, Session: spec.ActivitySession, Queues: queues}
+	// A shell can finish an agent's rebase without being issued task tools.
+	// Keep the original queue exclusions. Never infer them from the draft.
+	if checkpoint.Name != "" && rawRecovery(spec) {
+		saved, original, err := readSavedSession(spec.Repo, checkpoint.Key)
+		if err != nil || saved != checkpoint || original.Kind != binding.Kind || original.Session != binding.Session {
+			return nil, RunSpec{}, checkpoint, errors.Join(err, invalid)
+		}
+		queues = slices.Clone(original.Queues)
+		binding.Queues, binding.recovery = queues, true
+	}
 	worker := workerAssignment{session: binding, localQueues: queues}
 	g, run, err := newWorkerCheckout(cfg, spec, checkpoint.Base, "", &workerRequest{worker, rt, checkpoint.Name}, forkspace.Identity{}, false)
 	if err != nil {
@@ -126,10 +152,13 @@ var ErrPrivateOperation = errors.New("unfinished Git operation in the private se
 // SessionCommits identifies the precise range eligible for automatic
 // signing. Never infer it from the working directory after releasing
 // the publication lock.
-type SessionCommits struct{ Branch, Base, Tip string }
+type SessionCommits struct {
+	Branch, Base, Tip string
+	stage             string
+}
 
-func (p localPublication) sessionCommits() SessionCommits {
-	return SessionCommits{p.Base.Branch, p.Base.Head, p.Tip}
+func (p localPublication) sessionCommits(e *sourceEdits) SessionCommits {
+	return SessionCommits{Branch: p.Base.Branch, Base: p.Base.Head, Tip: p.Tip, stage: e.stage.Name()}
 }
 
 func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
@@ -142,7 +171,7 @@ func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
 	if err != nil || p.Phase != "installed" || p.Staging == nil || !p.tasksFinished() {
 		return SessionCommits{}, errors.Join(err, ErrHostFilesChanged)
 	}
-	return p.sessionCommits(), nil
+	return p.sessionCommits(g.draft.edits), nil
 }
 
 // PublishSession must run under the host ref authority window. A stopped
