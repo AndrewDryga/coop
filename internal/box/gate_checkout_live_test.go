@@ -861,3 +861,55 @@ printf second > source`)
 		})
 	}
 }
+
+func TestFilesystemLocalReviewerRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head, server := localCheckoutFixture(t)
+			rt := fixtureRuntime(t, cfg)
+			g, err := OpenLocalReviewer(t.Context(), cfg, rt, spec.Repo, head, strings.Repeat("a", 64), spec.LoopQueues, []string{"mine"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			var output bytes.Buffer
+			var actual string
+			attempt := RunSpec{Ctx: t.Context(), Repo: g.Dir(), PolicyRepo: spec.Repo, Workdir: Workdir(cfg, spec.Repo), Batch: true, ActivityKind: forkspace.ExecutionLocalLoop, ActivityRepo: spec.Repo, ReviewSubjects: []string{"mine"}, RepoReadOnlyPaths: spec.LoopQueues, LoopQueues: g.worker.privateViews(spec.Repo, g.Dir()), Image: image, Stdout: &output, Stderr: &output}
+			attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+			attempt.Cmd = []string{"sh", "-ec", `test "$(cat "$1"/10_in_progress/mine/task.md)" = original
+if echo changed >"$1"/README.md; then exit 4; fi
+git config --local box.reviewer private
+echo reviewer > source
+git add source
+git -c user.name=reviewer -c user.email=reviewer@example.org commit -qm fix
+test "$(git config box.reviewer)" = private`, "reviewer", server.root}
+			if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
+				t.Fatalf("backend %s exit %d: %v\n%s", actual, code, err, output.String())
+			}
+			if err := g.StopLocalReviewer(); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, g.Dir(), "source", "reviewer\n")
+			if forkspace.GitOut(spec.Repo, "rev-parse", "HEAD") != head || forkspace.GitOut(spec.Repo, "config", "--local", "--get", "box.reviewer") != "" {
+				t.Fatal("reviewer changed host Git")
+			}
+			if data, _ := os.ReadFile(filepath.Join(spec.Repo, "source")); string(data) == "reviewer\n" {
+				t.Fatal("unpublished edit reached host")
+			}
+		})
+	}
+}

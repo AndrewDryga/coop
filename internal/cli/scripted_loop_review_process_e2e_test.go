@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -2012,7 +2013,21 @@ func assertLoopReviewRepoMount(t *testing.T, layout procharness.Layout, mounts [
 	queue := processTracePath(layout.Root, filepath.Join(layout.Repo, tasksRoot))
 	var matches, protected []processMount
 	for _, mount := range mounts {
-		if mount.Source == repo && mount.Target == repo {
+		if !readOnly && mount.Source == repo {
+			t.Fatalf("live review mount %#v", mount)
+		}
+		if mount.Target == repo {
+			if readOnly && mount.Source != repo {
+				t.Fatalf("unexpected read-only source %#v", mount)
+			}
+			if !readOnly {
+				prefix := fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/local-reviews/", sha256.Sum256([]byte(layout.Repo)))
+				rel, ok := strings.CutPrefix(mount.Source, prefix)
+				key, suffix, cut := strings.Cut(rel, "/checkout-")
+				if !ok || !cut || len(key) != 64 || len(suffix) != 8 || strings.Trim(key+suffix, "0123456789abcdef") != "" {
+					t.Fatalf("invalid reviewer checkout %#v", mount)
+				}
+			}
 			matches = append(matches, mount)
 		}
 		// Writable review gets a read-only snapshot of the host queue, not a live bind.

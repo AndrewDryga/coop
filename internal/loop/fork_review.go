@@ -8,6 +8,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkctl"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/loopcfg"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
@@ -17,6 +18,7 @@ import (
 type ReviewPublisher func(ctx context.Context, update tasks.ForkReviewUpdate, plan tasks.PendingReviewPlan, before, source, after string) error
 
 type forkReviewAttempt struct {
+	local           *localReviewer
 	commits         []string
 	update          tasks.ForkReviewUpdate
 	original, start reviewSourceSnapshot
@@ -30,8 +32,16 @@ type forkReviewAttempt struct {
 
 func (a *forkReviewAttempt) run(c *Control, spec box.RunSpec) (int, error) {
 	refuse := func(err error) (int, error) { return -1, &box.LaunchRefused{Err: err} }
-	if a.plan == nil || a.publish == nil || spec.TaskTools != nil || spec.RepoReadOnly || spec.FormatCorrection {
+	if (a.local == nil && (a.plan == nil || a.publish == nil)) || spec.TaskTools != nil || spec.RepoReadOnly || spec.FormatCorrection {
 		return refuse(errors.New("invalid writable fork review"))
+	}
+	if a.local != nil {
+		if spec.ActivityRepo == "" {
+			spec.ActivityRepo = spec.Repo
+		}
+		if spec.ActivityKind == "" {
+			spec.ActivityKind = forkspace.ExecutionLocalLoop
+		}
 	}
 	if err := validateReviewSource(spec.Repo, a.original); err != nil {
 		return refuse(err)
@@ -109,6 +119,9 @@ func (a *forkReviewAttempt) close() error {
 	if a.gate == nil {
 		return nil
 	}
+	if a.local != nil {
+		return a.closeLocal()
+	}
 	if !a.installed {
 		if err := a.gate.Validate(); err != nil {
 			return errors.Join(err, a.gate.KeepChanges(), a.gate.Close())
@@ -120,11 +133,14 @@ func (a *forkReviewAttempt) close() error {
 	return a.gate.Close()
 }
 
-func interruptedForkAudit(cohort tasks.PendingReviewCohort) (tasks.PendingReviewRecord, bool) {
+func interruptedAudit(cohort tasks.PendingReviewCohort) (tasks.PendingReviewRecord, string) {
 	for _, record := range cohort.Subjects {
+		if record.LocalAudit != "" {
+			return record, record.LocalAudit
+		}
 		if record.Phase == tasks.PendingReviewSignoff && record.ForkUpdate != nil && record.ForkUpdate.Audit != "" {
-			return record, true
+			return record, record.ForkUpdate.Audit
 		}
 	}
-	return tasks.PendingReviewRecord{}, false
+	return tasks.PendingReviewRecord{}, ""
 }

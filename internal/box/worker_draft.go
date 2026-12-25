@@ -61,7 +61,9 @@ func (r workerDraftRecord) editsName() string {
 
 func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
 	var sub string
-	if w.session != nil {
+	if w.reviewKey != "" {
+		sub = filepath.Join("local-reviews", w.reviewKey)
+	} else if w.session != nil {
 		sub = filepath.Join("local-sessions", w.session.Key)
 	} else if w.localQueues != nil {
 		sub = filepath.Join("local-workers", w.task.QueueID, w.task.TaskID)

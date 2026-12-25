@@ -94,7 +94,8 @@ func reviewOnlyCommand(resume string) string {
 // Reviewed is what its latest signoff round started on. A verdict covers only that content, so a
 // subject whose commits changed since goes back to signoff instead of being cleared.
 type PendingReviewRecord struct {
-	ForkWork *ForkWork `json:"fork_work,omitempty"`
+	LocalAudit string    `json:"local_audit,omitempty"`
+	ForkWork   *ForkWork `json:"fork_work,omitempty"`
 	// A private reviewer advanced this exact projection. Resume the
 	// outstanding verdict instead of reopening the worker's commit.
 	ForkUpdate            *ForkReviewUpdate      `json:"fork_update,omitempty"`
@@ -676,10 +677,13 @@ func validatePendingReviewPlan(plan PendingReviewPlan) error {
 }
 
 func (r PendingReviewRecord) freshCommand() bool {
-	return r.Phase == PendingReviewSignoff && r.Round == 0 && !r.RoundStarted && r.Previous == nil && r.Reviewed == nil && r.Finding == "" && r.TaggedRepair == nil && !r.ReclosedWithoutCommit
+	return r.LocalAudit == "" && r.Phase == PendingReviewSignoff && r.Round == 0 && !r.RoundStarted && r.Previous == nil && r.Reviewed == nil && r.Finding == "" && r.TaggedRepair == nil && !r.ReclosedWithoutCommit
 }
 
 func validatePendingReviewRecord(record PendingReviewRecord) error {
+	if record.LocalAudit != "" && (record.LocalAudit != "between audit" && record.LocalAudit != "protected audit" || record.ForkUpdate != nil || record.ForkWork != nil || record.Phase != PendingReviewSignoff) {
+		return errors.New("invalid local review stage")
+	}
 	if u := record.ForkUpdate; u != nil && u.Custom && (u.Draft == "" || u.Audit != "" || !record.freshCommand() || record.ForkWork != nil || record.Prepared) {
 		return ErrForkReviewStale
 	}
@@ -956,7 +960,7 @@ func retireDepartedPendingReview(root string, expected PendingReviewRecord) (tas
 }
 
 func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) bool {
-	return (current.ForkWork == nil) == (expected.ForkWork == nil) && (current.ForkWork == nil || *current.ForkWork == *expected.ForkWork) &&
+	return current.LocalAudit == expected.LocalAudit && (current.ForkWork == nil) == (expected.ForkWork == nil) && (current.ForkWork == nil || *current.ForkWork == *expected.ForkWork) &&
 		(current.ForkUpdate == nil) == (expected.ForkUpdate == nil) &&
 		(current.ForkUpdate == nil || *current.ForkUpdate == *expected.ForkUpdate) &&
 		current.Version == expected.Version && pendingReviewPlanEqual(current.Plan, expected.Plan) &&
@@ -1423,6 +1427,7 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool, selected
 				reworked = append(reworked, *replaced)
 			}
 			record.Phase = PendingReviewReopened
+			record.LocalAudit = ""
 			record.TaggedRepair = audit.TaggedRepair
 			record.Prepared = false
 			record.Reviewed = nil
@@ -2085,6 +2090,7 @@ func BeginPendingReviewRound(hosts, ids []string, round int) (string, error) {
 func MarkExpectedPendingReviewsReopened(hosts []string, expected []PendingReviewRecord) error {
 	return updateExpectedPendingReviewRecords(hosts, expected, func(record *PendingReviewRecord) {
 		record.Phase = PendingReviewReopened
+		record.LocalAudit = ""
 		record.RoundStarted = false
 		record.Reviewed = nil
 	})

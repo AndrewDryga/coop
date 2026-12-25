@@ -633,7 +633,13 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		return reviewRunResult{target: rev.Active()}, fmt.Errorf("%w: HEAD moved from %s to %s after the final-review round recorded what it covers", tasks.ErrCompletionWindowSetup, head, sourceSnapshot.head)
 	}
 	var private *forkReviewAttempt
-	if c.publishReview != nil && !reviewRepoReadOnly(writes) {
+	if forkName == "" && c.publishReview == nil && !reviewRepoReadOnly(writes) {
+		private, err = c.startLocalReview(ctx, repo, activity, hosts, subjects, subjectSnapshots, pendingReview, sourceSnapshot)
+		if err != nil {
+			return reviewRunResult{target: rev.Active()}, errors.Join(tasks.ErrCompletionWindowSetup, err)
+		}
+		defer func() { resultErr = errors.Join(resultErr, private.close()) }()
+	} else if c.publishReview != nil && !reviewRepoReadOnly(writes) {
 		if c.activityTask == nil || pendingReview == nil {
 			return reviewRunResult{target: rev.Active()}, tasks.ErrCompletionWindowSetup
 		}
@@ -648,7 +654,7 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		private = &forkReviewAttempt{original: sourceSnapshot, plan: pendingReview, publish: c.publishReview, update: update}
 		defer func() { resultErr = errors.Join(resultErr, private.close()) }()
 	}
-	if private == nil && pendingReview != nil && !reviewRepoReadOnly(writes) {
+	if (private == nil || private.local != nil) && pendingReview != nil && !reviewRepoReadOnly(writes) {
 		prior, err := tasks.OpenPendingReviewRange(*pendingReview)
 		if err != nil {
 			return reviewRunResult{target: rev.Active()}, err
@@ -656,7 +662,11 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		defer func() {
 			end, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
 			if err == nil {
-				if end == sourceSnapshot.head {
+				if private != nil && private.local != nil && end != sourceSnapshot.head && (!private.installed || private.end != "" && private.end != end) {
+					// Leave the range open. A tip we could not attribute to a
+					// completed review must remain in the next audit.
+					err = errReviewSourceChanged
+				} else if end == sourceSnapshot.head && (private == nil || private.end == "") {
 					err = tasks.RestorePendingReviewEnds(*pendingReview, prior)
 				} else {
 					err = tasks.CheckpointPendingReviewEnd(*pendingReview, end, nil)
@@ -673,7 +683,14 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 		runBase = pendingReview.BaseHead
 	}
 	start, headBefore := time.Now(), sourceSnapshot.head
-	run, runErr := c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, pendingReview, writes, sink, peers, wake, observe, private)
+	var run reviewRunResult
+	var runErr error
+	if private != nil && private.local != nil && private.local.saved != nil {
+		r := private.local.saved
+		run = reviewRunResult{output: r.Output, target: r.Target, sessionID: r.Session, concurrent: r.Concurrent, outcome: "success"}
+	} else {
+		run, runErr = c.runReview(ctx, repo, img, rev, forkName, prompt, activity, reviewCmd, hosts, subjects, pendingReview, writes, sink, peers, wake, observe, private)
+	}
 	run.output = normalizeReviewVerdictOutput(run.output)
 	// checkSource audits the checkout the review left and records the commits it added as its own.
 	checkSource := func() error {
@@ -681,9 +698,28 @@ func (c *Control) runReviewVerdict(ctx context.Context, repo, img string, rev *l
 			if err := validateReviewSubjects(hosts, subjectSnapshots); err != nil {
 				return fmt.Errorf("%w: review subjects changed before publication: %v", tasks.ErrCompletionWindowAudit, err)
 			}
-			if err := private.install(ctx, repo, runBase); err != nil {
+			var err error
+			if private.local != nil {
+				err = private.installLocal(ctx, c, repo, runBase, run)
+			} else {
+				err = private.install(ctx, repo, runBase)
+			}
+			if err != nil {
 				return fmt.Errorf("%w: %w", tasks.ErrCompletionWindowAudit, err)
 			}
+		}
+		if private != nil && private.local != nil {
+			if private.end != "" {
+				expected := private.original
+				expected.head = private.end
+				if err := validateReviewSource(repo, expected); err != nil {
+					return errors.Join(tasks.ErrCompletionWindowAudit, err)
+				}
+			} else if _, err := validateReviewSourceAfterConcurrent(repo, sourceSnapshot, run.concurrent, runBase, loopcfg.ReviewWritesTasks); err != nil {
+				return errors.Join(tasks.ErrCompletionWindowAudit, err)
+			}
+			run.commits = private.commits
+			return nil
 		}
 		if private != nil {
 			// Extra untagged commits can be valid Git but cannot have

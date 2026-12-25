@@ -88,6 +88,9 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 			spec.ActivityKind == forkspace.ExecutionGate && spec.ActivityRepo == g.parent && spec.ForkName == "" && spec.ForkGeneration == "" &&
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
+	if w := g.worker; w != nil && w.reviewKey != "" {
+		return g.acceptsLocalReviewer(spec)
+	}
 	if spec.workerShell {
 		return g.acceptsShell(spec)
 	}
@@ -411,7 +414,7 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	spec.gateCheckout = g
 	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.
 	var stop func() error
-	if g.draft != nil && g.draft.edits != nil && !g.draft.borrowed {
+	if g.draft != nil && g.draft.edits != nil && !g.draft.borrowed && g.worker.reviewKey == "" {
 		var err error
 		stop, err = g.draft.edits.watch(spec.Ctx)
 		if err != nil {

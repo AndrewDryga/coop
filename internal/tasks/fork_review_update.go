@@ -201,10 +201,24 @@ func ResumeForkReview(repo string, owner ForkTaskOwner, subject string) (bool, e
 	return true, nil
 }
 
-// FinishForkAudit records the actual verdict separately from installation.
+// BeginLocalAudit retains the audit stage through approval and restart.
+// The worker receipt still owns the subject and its completion fingerprint.
+func BeginLocalAudit(hosts []string, expected []PendingReviewRecord, stage string) error {
+	if len(expected) != 1 || expected[0].LocalAudit != "" || expected[0].Phase != PendingReviewSignoff || expected[0].ForkUpdate != nil || (stage != "between audit" && stage != "protected audit") {
+		return errors.New("invalid local audit subject")
+	}
+	if err := updateExpectedPendingReviewRecords(hosts, expected, func(r *PendingReviewRecord) { r.LocalAudit = stage }); err != nil {
+		return err
+	}
+	expected[0].LocalAudit = stage
+	return nil
+}
+
+// FinishPendingAudit records the actual verdict separately from installation.
 // A stop before this checkpoint reruns the audit on the installed tree.
-func FinishForkAudit(hosts []string, expected []PendingReviewRecord) error {
+func FinishPendingAudit(hosts []string, expected []PendingReviewRecord) error {
 	return updateExpectedPendingReviewRecords(hosts, expected, func(record *PendingReviewRecord) {
+		record.LocalAudit = ""
 		if record.ForkUpdate != nil {
 			record.ForkUpdate.Audit = ""
 		}

@@ -15,6 +15,8 @@ import (
 // authority stay on the generation's registered workspace.
 type workerAssignment struct {
 	session       *sessionBinding
+	reviewKey     string
+	subjects      []string
 	editorLease   *os.File
 	task          forkspace.ExecutionTaskRef
 	queue, outbox string
@@ -147,7 +149,7 @@ func openLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head,
 // server. The shell can inspect the queues, never move a task or write
 // outputs on behalf of the worker. The next attempt sees its Git edits.
 func (g *GateCheckout) RunWorkerShell(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
-	if g.worker == nil || g.worker.session != nil || len(spec.RepoReadOnlyPaths) != 0 || len(spec.LoopQueues) != 0 || spec.AssignedTask != "" {
+	if g.worker == nil || g.worker.reviewKey != "" || g.worker.session != nil || len(spec.RepoReadOnlyPaths) != 0 || len(spec.LoopQueues) != 0 || spec.AssignedTask != "" {
 		return -1, errors.New("missing failed assignment")
 	}
 	spec.workerShell = true

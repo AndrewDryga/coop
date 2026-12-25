@@ -369,7 +369,8 @@ func TestRepositoryWritableReviewKeepsOnlyItsOwnCommits(t *testing.T) {
 			writeTaskFile(t, filepath.Join(repo, "source.go"), "package source\n")
 			git("add", ".gitignore", "source.go")
 			git("commit", "-qm", "base")
-			task := taskForLease(t, repo, stateDone, "task-a")
+			root := filepath.Join(repo, ".agent", "tasks")
+			task := taskForLease(t, root, stateDone, "task-a")
 			head := forkspace.GitOut(repo, "rev-parse", "HEAD")
 
 			c := New(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true}, runtime.Runtime{Name: "true"}, "test", Host{})
@@ -379,7 +380,7 @@ func TestRepositoryWritableReviewKeepsOnlyItsOwnCommits(t *testing.T) {
 				if spec.RepoReadOnly == tc.writes.RepositoryWritable() {
 					t.Fatalf("review box read-only = %t for writes %q", spec.RepoReadOnly, tc.writes)
 				}
-				tc.change(repo, git)
+				tc.change(spec.Repo, func(args ...string) { runWorkerGit(git, spec.Repo, args...) })
 				verdict := "AUDIT EVIDENCE — task-a — gate: focused tests passed — findings: none\nREVIEW COMPLETE — PASS — reopened: none"
 				_, _ = fmt.Fprintf(spec.Stdout, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":%q}]}}\n", verdict)
 				_, _ = io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"success\",\"num_turns\":1,\"duration_ms\":1}\n")
@@ -393,7 +394,7 @@ func TestRepositoryWritableReviewKeepsOnlyItsOwnCommits(t *testing.T) {
 			var err error
 			output := captureStderr(t, func() {
 				run, err = c.runReviewVerdict(context.Background(), repo, "image", rot, "", "review", "signoff", command,
-					[]string{repo}, []string{task.ID}, head, nil, tc.writes, io.Discard, nil, nil, nil)
+					[]string{root}, []string{task.ID}, head, nil, tc.writes, io.Discard, nil, nil, nil)
 			})
 			if tc.refuse != "" {
 				if err == nil || !errors.Is(err, tasks.ErrCompletionWindowAudit) || !strings.Contains(err.Error(), tc.refuse) {

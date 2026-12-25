@@ -972,18 +972,30 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 			return 1, err
 		}
 	}
-	if record, ok := interruptedForkAudit(pendingReview); ok {
+	if record, stage := interruptedAudit(pendingReview); stage != "" {
+		if record.LocalAudit != "" && (forkName != "" || !lc.Between.Writes.RepositoryWritable()) {
+			return 1, errors.New("restore the writable local audit configuration to resume this review")
+		}
 		ids := []string{record.Task.Ref.ID}
 		actual, err := reviewSubject(hosts, ids[0])
 		if err != nil {
 			return 1, err
 		}
 		dirs := []string{ids[0] + " — " + actual.Item.Dir}
-		changes, err := signoffChanges(repo, loopStartHead, record.EndHead, gateSources, []tasks.PendingReviewRecord{record})
+		auditHead := record.EndHead
+		if record.LocalAudit != "" {
+			// An interrupted writer leaves its range open. Resolve what it
+			// covers against the same tip the resumed review must see.
+			auditHead, err = forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
+			if err != nil {
+				return 1, err
+			}
+		}
+		changes, err := signoffChanges(repo, loopStartHead, auditHead, gateSources, []tasks.PendingReviewRecord{record})
 		if err != nil {
 			return 1, err
 		}
-		protected := record.ForkUpdate.Audit == "protected audit"
+		protected := stage == "protected audit"
 		files := tasks.ProtectedGateFiles(changes.gateFiles(), gateSources)
 		setPrompt := lc.Between.Prompt
 		if protected && (!currentBetweenEnabled || len(files) == 0) {
@@ -999,8 +1011,8 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		observe := func(run reviewRunResult, start time.Time, headBefore string) {
 			c.recordStage(repo, runid, "between", run.outcome, run.target, start, run.exit, run.retries, len(run.reopened), headBefore, hosts, nil, files, run.usage)
 		}
-		ui.Note("Resuming the %s for %s before signoff.", record.ForkUpdate.Audit, ids[0])
-		run, err := c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(record.ForkUpdate.Audit, ids), reviewCmd, hosts, ids, record.EndHead, &reviewPlan, lc.Between.Writes, sink, peers, iterCtx.Done(), observe)
+		ui.Note("Resuming the %s for %s before signoff.", stage, ids[0])
+		run, err := c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, ids), reviewCmd, hosts, ids, auditHead, &reviewPlan, lc.Between.Writes, sink, peers, iterCtx.Done(), observe)
 		if err != nil {
 			return 1, err
 		}
@@ -1009,7 +1021,7 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 		if len(run.reopened) > 0 {
 			err = tasks.MarkExpectedPendingReviewsReopened(hosts, records)
 		} else if len(run.blocked) == 0 {
-			err = tasks.FinishForkAudit(hosts, records)
+			err = tasks.FinishPendingAudit(hosts, records)
 			audits.capture(ids, nil, protected, run.output)
 		}
 		if err != nil {
@@ -2375,6 +2387,12 @@ reviewAgain:
 						// which an ordinary audit reports and a protected one stops on, as below.
 						var btRun reviewRunResult
 						rerr := promptErr
+						localAudit := forkName == "" && lc.Between.Writes.RepositoryWritable() && promptErr == nil
+						if localAudit {
+							if err := tasks.BeginLocalAudit(hosts, betweenRecords, stage); err != nil {
+								return 1, err
+							}
+						}
 						if promptErr == nil {
 							btRun, rerr = c.runReviewVerdict(iterCtx, repo, img, activeRotations.between, forkName, prompt, reviewActivity(stage, finishedIDs), reviewCmd, hosts, finishedIDs, "", &reviewPlan, lc.Between.Writes, sink, peers, hardStop, observe)
 							checkpointReviewRecords(betweenRecords, btRun)
@@ -2407,6 +2425,11 @@ reviewAgain:
 							return 1, rerr
 						}
 						if rerr != nil && !protectedAudit {
+							if localAudit {
+								if err := tasks.FinishPendingAudit(hosts, betweenRecords); err != nil {
+									return 1, err
+								}
+							}
 							ui.Alert("The task review could not run",
 								fmt.Sprintf("%v\n%s was left unreviewed.", rerr, assignedCompletion.Item.Title))
 						}
@@ -2421,8 +2444,8 @@ reviewAgain:
 							// A reopened or blocked task keeps what it owes: its next completion is
 							// audited on the same files, as its commits are.
 							if len(reopenedIDs) == 0 && len(btRun.blocked) == 0 {
-								if btRun.forkUpdate != nil || workerUpdate != nil && workerUpdate.Audit != "" {
-									if err := tasks.FinishForkAudit(hosts, betweenRecords); err != nil {
+								if localAudit || btRun.forkUpdate != nil || workerUpdate != nil && workerUpdate.Audit != "" {
+									if err := tasks.FinishPendingAudit(hosts, betweenRecords); err != nil {
 										return 1, err
 									}
 								}

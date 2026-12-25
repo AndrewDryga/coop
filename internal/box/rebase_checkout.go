@@ -192,13 +192,13 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	g.withheld, g.private, g.shares = withheld, private, shares
 	shares.dir = g.dir
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
-	if worker == nil {
+	if worker == nil || worker.reviewKey != "" {
 		for i, rel := range queues {
 			queues[i] = filepath.Join(g.dir, rel)
 		}
 		spec.LoopQueues = queues
 	}
-	if (worker == nil || worker.session != nil || spec.TaskTools != nil) && !g.accepts(spec) {
+	if (worker == nil || worker.reviewKey != "" || worker.session != nil || spec.TaskTools != nil) && !g.accepts(spec) {
 		if g.draft != nil {
 			return nil, RunSpec{}, errors.Join(errors.New("invalid worker role"), g.ParkWorker())
 		}

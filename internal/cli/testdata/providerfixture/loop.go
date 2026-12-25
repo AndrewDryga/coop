@@ -931,6 +931,11 @@ func verifyLoopTaskDone(root, taskID string) error {
 	if err != nil {
 		return err
 	}
+	// This shim changes cwd but cannot mount the read-only queue.
+	// Only this read of the completed subject uses the original project.
+	if host := filepath.Join(root, "repo"); fixtureCheckout(host, repo, "local-reviews", 64) {
+		repo = host
+	}
 	tasks, err := loopTaskQueue(root, repo, taskID)
 	if err != nil {
 		return err
@@ -1761,10 +1766,14 @@ func loopRepo(root string) (string, error) {
 	return procharness.CanonicalUnderRoot(root, repo)
 }
 
-func fixtureLocalSession(project, repo string) bool {
-	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), "local-sessions"), repo)
+func fixturePrivateSessionOrReview(project, repo string) bool {
+	return fixtureCheckout(project, repo, "local-sessions", 32) || fixtureCheckout(project, repo, "local-reviews", 64)
+}
+
+func fixtureCheckout(project, repo, role string, n int) bool {
+	rel, err := filepath.Rel(filepath.Join(filepath.Dir(project), "home", ".local", "state", "coop", "forks", fmt.Sprintf("%x", sha256.Sum256([]byte(project))), role), repo)
 	key, suffix, cut := strings.Cut(filepath.ToSlash(rel), "/checkout-")
-	return err == nil && cut && len(key) == 32 && len(suffix) == 8 && strings.Trim(key+suffix, "0123456789abcdef") == ""
+	return err == nil && cut && len(key) == n && len(suffix) == 8 && strings.Trim(key+suffix, "0123456789abcdef") == ""
 }
 
 func fixtureLocalWorker(project, repo string) bool {
