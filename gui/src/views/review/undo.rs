@@ -91,6 +91,8 @@ pub(in crate::views) fn header_button(w: &World, project: &str, sha: &str, cx: &
     let (project, sha) = (project.to_owned(), sha.to_owned());
     Some(
         button("commit-undo", "Undo this change…", false)
+            .role(gpui::Role::Button)
+            .aria_label(crate::controls::action_name(format!("Review undo for {project}, commit {sha}")))
             .flex_none()
             .tipped("An agent prepares a change that reverses this one, for you to review and merge.")
             .on_click(cx.listener(move |shell, _, _, cx| {
@@ -126,10 +128,12 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
     let held = if shell.op_running() { Some("Another command is running. Wait for it to finish.") } else { None };
     let go = match (uncommit, held) {
         (Some(button), _) => button,
-        (None, Some(why)) => idle_button("undo-go", "Prepare the undo", why),
+        (None, Some(why)) => idle_button("undo-go", "Prepare the undo", why).role(gpui::Role::Label).aria_value(format!("Prepare the undo unavailable. {why}")),
         (None, None) => {
             let (project, sha) = (project.to_owned(), sha.to_owned());
             button("undo-go", "Prepare the undo", true)
+                .role(gpui::Role::Button)
+                .aria_label(crate::controls::action_name(format!("Prepare the undo in a fork of {project} for commit {sha}")))
                 .flex_none()
                 .tipped("Adds a task that reverses the change and starts it in a fork.")
                 .on_click(cx.listener(move |shell, _, _, cx| shell.undo_change(&project, &sha, cx)))
@@ -152,10 +156,13 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
                     .flex()
                     .flex_col()
                     .gap(px(theme::SPACE_2))
+                    .id("undo-question")
+                    .role(gpui::Role::Label)
+                    .aria_value(crate::controls::action_name(format!("{project}, commit {sha}. {question} {said}")))
                     .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
                     .child(div().type_base().text_color(theme::body()).child(said)),
             )
-            .child(button("undo-cancel", "Cancel", false).flex_none().on_click(cx.listener(|shell, _, _, cx| {
+            .child(button("undo-cancel", "Cancel", false).role(gpui::Role::Button).aria_label("Cancel undo").flex_none().on_click(cx.listener(|shell, _, _, cx| {
                 shell.undo_ask = None;
                 cx.notify();
             })))

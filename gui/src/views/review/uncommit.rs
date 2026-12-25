@@ -127,9 +127,14 @@ pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Sta
 /// "Undo last commit" in an opened commit's header, when it is the branch's newest commit.
 pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<Shell>) -> Option<Stateful<Div>> {
     let target = ready(shell, p).ok().filter(|t| t.sha == sha)?;
-    Some(button("commit-uncommit", LABEL, false).flex_none().tipped(TIP).on_click(cx.listener(
-        move |shell, _, _, cx| target.clone().apply(shell, cx),
-    )))
+    Some(
+        button("commit-uncommit", LABEL, false)
+            .role(gpui::Role::Button)
+            .aria_label(crate::controls::action_name(format!("{LABEL} in {}, commit {sha}. {TIP}", target.project)))
+            .flex_none()
+            .tipped(TIP)
+            .on_click(cx.listener(move |shell, _, _, cx| target.clone().apply(shell, cx))),
+    )
 }
 
 /// The group a branch's row in the list carries, so its undo button shows under the pointer.

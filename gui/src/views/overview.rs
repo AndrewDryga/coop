@@ -234,7 +234,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                         .items_center()
                         .gap(px(theme::SPACE_8))
                         .type_base()
-                        .child(div().flex_none().max_w(gpui::relative(0.36)).text_color(theme::body()).clipped(r.project.clone()))
+                        .child(div().id(("run-project", ix)).flex_none().max_w(gpui::relative(0.36)).text_color(theme::body()).clipped(r.project.clone()))
                         .child(facts(ix, r)),
                 )
                 .child(

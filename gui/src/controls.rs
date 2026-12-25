@@ -84,6 +84,12 @@ pub fn short_id(full: &str, length: usize) -> Div {
     div().flex_none().font_family(theme::MONO).type_sm().font_weight(FontWeight::NORMAL).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
 }
 
+/// Expose the same control characters as the visible text when an action
+/// names a project, option or commit supplied by the checkout.
+pub(crate) fn action_name(text: String) -> String {
+    crate::model::marked_line(&text).map_or(text, |(marked, _)| marked)
+}
+
 /// A title at TEXT_XL: a side panel's, a dialog's, a commit's, and the first heading of reading
 /// text. One style, in the display cut.
 pub fn title_xl() -> Div {
@@ -1811,6 +1817,13 @@ pub fn menu_row(
 #[cfg(all(test, feature = "shots"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_names_keep_the_full_target_and_mark_controls() {
+        let target = "Undo in atlas, commit bd23b4e9";
+        assert_eq!(action_name(target.into()), target);
+        assert_eq!(action_name("a\n\u{202e}b".into()), "a<U+000A><U+202E>b");
+    }
 
     #[test]
     fn a_key_brings_the_ring_and_a_mouse_press_takes_it() {

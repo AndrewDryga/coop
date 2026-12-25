@@ -2,8 +2,8 @@
 name: desktop-keyboard
 description: how keyboard navigation is built in the desktop app, the one key table, and the GPUI traps
 subsystem: gui
-sources: [gui/src/keys.rs, gui/src/panels.rs, gui/src/controls.rs, gui/src/views/tasks.rs, gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/shortcuts.rs, gui/src/selftest.rs]
-updated: 2026-12-23
+sources: [gui/src/keys.rs, gui/src/panels.rs, gui/src/controls.rs, gui/src/views/tasks.rs, gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/shortcuts.rs, gui/src/selftest.rs, gui/src/views/overview.rs, gui/src/views/review/undo.rs, gui/src/views/review/uncommit.rs]
+updated: 2026-12-25
 ---
 
 The window is up to four panels (`panels::Panel`: sidebar, page, detail, drawer). `Shell::panel`
@@ -57,7 +57,25 @@ the resolved project and box, or states when the loop will stop. Escape clears
 the pending press and restarts the keyboard guard on the focused button.
 A Return or Space just after Escape cannot arm it again.
 
+## Accessibility
+
+GPUI exposes interactive text as a native label. Give repeated fields their
+row IDs even if their values are normally different. Two running boxes in one
+project used to give the project text the same accessibility ID. A debug build
+stopped when native accessibility requested the tree. Release builds omitted
+the second label.
+
+Chat offers use the resolved action and target for their accessible name.
+Use the same question check as the press to distinguish a restored draft
+from an immediate answer. The first Stop press and confirmation name the
+same box. An unavailable offer or a completed action reads as a label.
+Undo names the commit and project before it describes what the fork will do.
+
 ## Changelog
+
+- 2026-12-25 — Verified two simultaneous runs in one project, the Stop
+  confirmation and its expiry, Undo and Cancel, and a chat link opening
+  the approval panel using macOS accessibility actions in a demo window.
 - 2026-12-23 — Reproduced immediate rearming after Escape. Covered reverse focus, Space, Return, cancellation and the exact simulated Stop destination.
 - 2026-12-23 — Checked chat starts, stops, navigation, changed targets and long conversations
   against the common keyboard guard and the project and run selection in the task view.

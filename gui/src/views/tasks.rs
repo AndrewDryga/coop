@@ -965,7 +965,17 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
     };
     // The options are one Tab stop: Up and Down move between them, Return chooses.
     let id = gpui::ElementId::from(("option", ix));
+    let mut spoken = crate::controls::action_name(option.to_string());
+    if recommended {
+        spoken.push_str(". Recommended");
+    }
+    if on {
+        spoken.push_str(". Selected");
+    }
     crate::controls::strip_join(action(id.clone()), crate::controls::Strip::Options, &id, on)
+        .role(gpui::Role::Button)
+        .aria_label(spoken)
+        .aria_description("Chooses this option. Send answer submits it.")
         .px(px(theme::SPACE_12))
         .py(px(theme::SPACE_6))
         .flex()
@@ -1202,26 +1212,25 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         d.child(decision_label("Recommendation"))
                                             .child(div().mt(px(theme::SPACE_4)).type_read().text_color(theme::body()).child(said))
                                     })
-                                    // It chooses the option the recommendation names; with none named, it
-                                    // fills the answer field with the recommendation.
+                                    // A named option already carries its own Recommended button.
                                     .when(!recommendation.is_empty(), |d| {
                                         let named = offered.options.iter().find(|o| {
                                             !offered.recommended.is_empty()
                                                 && crate::model::option_letter(o).is_some_and(|(l, _)| l == offered.recommended)
                                         });
-                                        let on = match named {
-                                            Some(o) => chosen.as_deref() == Some(o.trim()),
-                                            None => typed == recommendation,
-                                        };
-                                        // An option that carries the "Recommended" mark is pressed itself.
                                         if named.is_some() {
                                             return d;
                                         }
-                                        let (pick, choose) = (named.cloned().unwrap_or_else(|| recommendation.clone()), named.is_some());
+                                        let on = typed == recommendation;
+                                        let pick = recommendation.clone();
                                         let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                            if choose { this.choose_option(&pick, window, cx) } else { this.use_as_answer(&pick, window, cx) }
+                                            this.use_as_answer(&pick, window, cx)
                                         });
-                                        let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::cyan());
+                                        let label = if on { "Use recommendation, selected" } else { "Use recommendation" };
+                                        let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::cyan())
+                                            .role(gpui::Role::Button)
+                                            .aria_label(crate::controls::action_name(format!("{label}. {recommendation}")))
+                                            .aria_description("Fills the answer. Send answer submits it.");
                                         d.child(div().mt(px(theme::SPACE_12)).flex().child(chip.on_click(press)))
                                     })
                                     // The question's own answer field: the box at the panel's foot is the agent's.
@@ -1362,12 +1371,17 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
 fn answer_box(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let letter = shell.chosen_option().and_then(|o| crate::model::option_letter(o).map(|(l, _)| l.to_string()));
     let send = if shell.sending {
-        busy_button_as("send-answer", Glyph::Send, "Sending answer")
+        busy_button_as("send-answer", Glyph::Send, "Sending answer").role(gpui::Role::Label).aria_value("Sending answer")
     } else if shell.answer_text(cx).is_empty() {
         idle_button("send-answer", "Send answer", "Choose an option or type your answer first.")
+            .role(gpui::Role::Label)
+            .aria_value("Send answer unavailable. Choose an option or type your answer first.")
     } else {
         let says = letter.map_or_else(|| "Send answer".to_string(), |l| format!("Send answer {l}"));
-        button("send-answer", says, true).on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+        button("send-answer", says.clone(), true)
+            .role(gpui::Role::Button)
+            .aria_label(says)
+            .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
     };
     compose_card(shell.answer_input.clone(), None, send, 12.)
 }
@@ -5958,13 +5972,14 @@ fn box_offer_matches(scope: Option<&str>, prefix: &str, project: &str, id: &str)
 impl OfferLook {
     // Use the same host selection as the second press. Two boxes can have
     // identical agent labels, and a short id in the reply can be ambiguous.
-    fn stop_tip(&self, kind: &str) -> String {
+    fn stop_tip(&self, kind: &str, armed: bool) -> String {
+        let when = if armed { "again" } else { "twice" };
         let text = match (kind, &self.stop_box) {
-            ("stop-box", Some((project, id))) => format!("Press again to stop {} in {project} (box {id}).", self.shown),
-            ("stop-queue", _) => format!("Press again to stop {}’s loop after the current task.", self.shown),
-            _ => format!("Press again to stop the fork {}. Its work is kept.", self.shown),
+            ("stop-box", Some((project, id))) => format!("Press {when} to stop {} in {project} (box {id}).", self.shown),
+            ("stop-queue", _) => format!("Press {when} to stop {}’s loop after the current task.", self.shown),
+            _ => format!("Press {when} to stop the fork {}. Its work is kept.", self.shown),
         };
-        crate::model::marked_line(&text).map_or(text, |(marked, _)| marked)
+        crate::controls::action_name(text)
     }
 
     fn stop_key(&self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str) -> String {
@@ -6535,18 +6550,31 @@ pub(super) fn rich_view(
                     let off = missing.clone().or_else(|| closed.then(|| "Another answer was sent.".to_string()));
                     let button = if taken {
                         face(action_if(("offer", uid + k), false))
+                            .role(gpui::Role::Label)
+                            .aria_value(label.clone())
                             .border_color(theme::ring())
                             .text_color(theme::muted())
                             .cursor_default()
                             .child(icon(Glyph::Ticked, theme::ICON_XS, theme::success()))
                             .child(words(label))
                     } else if let Some(why) = off {
+                        let reason = format!("{label}, unavailable. {why}");
                         crate::controls::disabled(face(action_if(("offer", uid + k), false)).border_color(theme::ring()), why)
+                            .role(gpui::Role::Label)
+                            .aria_value(reason)
                             .cursor_default()
                             .child(icon(glyph, theme::ICON_SM, theme::text_disabled()))
                             .child(words(label))
                     } else {
+                        let spoken = match kind.as_str() {
+                            "stop" | "stop-queue" | "stop-box" => look.stop_tip(&kind, armed),
+                            "answer" if !shell.answers_current_question(offer_key.1) => format!("Fill draft for review. {label}"),
+                            "answer" | "decide" => format!("Send now. {label}"),
+                            _ => label.clone(),
+                        };
                         face(action_if(("offer", uid + k), true))
+                            .role(gpui::Role::Button)
+                            .aria_label(spoken)
                             .when(look.now.is_none(), |d| guard_offer(d, offer_key, &kind, (&dir, of, &about, about_s, &look.stop_box), cx))
                             // A second press stops it: the same words in red, so the button keeps its place and width.
                             .when(armed, |d| {
@@ -6554,7 +6582,7 @@ pub(super) fn rich_view(
                                     .bg(alpha(theme::danger(), 0.10))
                                     .text_color(theme::text())
                                     .child(icon(glyph, theme::ICON_SM, theme::danger()))
-                                    .tipped(look.stop_tip(&kind))
+                                    .tipped(look.stop_tip(&kind, true))
                             })
                             .when(!armed && opens, |d| {
                                 d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
@@ -6569,7 +6597,7 @@ pub(super) fn rich_view(
                                 d.tipped("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it.")
                             })
                             .when(kind == "stop-queue" && !armed, |d| d.tipped("The loop stops after the task it is on."))
-                            .when_some(undo_tip.filter(|_| !armed), |d, tip| d.tipped(tip))
+                            .when_some(undo_tip.filter(|_| !armed), |d, tip| d.aria_description(tip.clone()).tipped(tip))
                             .on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx)))
                             .child(words(label))
                     };
@@ -6578,6 +6606,13 @@ pub(super) fn rich_view(
                         Some((words, press, tells)) => {
                             let (stops, pressed) = (matches!(press, OfferPress::StopNow(_)), press != OfferPress::None);
                             action_if(("offer-now", uid + k), pressed)
+                                .map(|d| {
+                                    if pressed {
+                                        d.role(gpui::Role::Button).aria_label(words.clone()).aria_description(tells)
+                                    } else {
+                                        d.role(gpui::Role::Label).aria_value(words.clone())
+                                    }
+                                })
                                 .map(|d| match &press {
                                     OfferPress::StopNow(project) => guard_offer(d, offer_key, "stop-now", project, cx),
                                     _ => d,
@@ -8794,7 +8829,7 @@ impl Shell {
             None => (own, about.to_string()),
         };
         let subject = facts.projects.get(&project)?.subject(id.trim())?;
-        Some(format!("Opens this commit with its changes and the undo: {subject}"))
+        Some(crate::controls::action_name(format!("Opens this commit with its changes and the undo: {subject}")))
     }
 
     /// `offer_look` before its words are made safe to draw. An agent wrote the offer and a box
@@ -9185,6 +9220,10 @@ impl Shell {
         }
     }
 
+    fn answers_current_question(&self, message: usize) -> bool {
+        self.open_thread().is_some_and(|thread| thread.answers(&self.answer_key, message))
+    }
+
     /// Does one thing an agent offered, on the person's press: runs a task in a fork, or
     /// files a task. Each offer is taken once.
     pub fn take_offer(&mut self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str, cx: &mut Context<Self>) {
@@ -9238,7 +9277,7 @@ impl Shell {
                     return self.warn("You already have a draft answer. Clear it to use a suggestion.", cx);
                 }
                 self.answer_input.update(cx, |i, cx| i.set_text(about, cx));
-                if !self.open_thread().is_some_and(|thread| thread.answers(&self.answer_key, key.1)) {
+                if !self.answers_current_question(key.1) {
                     // Restored conversations and fork threads shared across tasks can
                     // contain answers to an earlier question. Let the person check it.
                     self.offers_taken.remove(&key);
@@ -10965,14 +11004,15 @@ mod offer_guard_tests {
             question: None,
         };
         let stop = |o: &OfferLook| o.stop_key((9, 1, 0), "dir", "stop-box", "1234");
-        assert_eq!(offer.stop_tip("stop-box"), "Press again to stop the agent in alpha (box 1234aa).");
-        assert!(offer.stop_tip("stop-queue").contains("after the current task"));
-        assert!(offer.stop_tip("stop").contains("Its work is kept"));
+        assert_eq!(offer.stop_tip("stop-box", false), "Press twice to stop the agent in alpha (box 1234aa).");
+        assert_eq!(offer.stop_tip("stop-box", true), "Press again to stop the agent in alpha (box 1234aa).");
+        assert!(offer.stop_tip("stop-queue", true).contains("after the current task"));
+        assert!(offer.stop_tip("stop", true).contains("Its work is kept"));
         let armed = stop(&offer);
         assert_eq!(armed, stop(&offer));
         assert_ne!(armed, offer.stop_key((9, 1, 0), "dir", "stop", "1234"));
         offer.stop_box = Some(("be\nta".into(), "1234aa".into()));
-        assert!(!offer.stop_tip("stop-box").contains('\n'));
+        assert!(!offer.stop_tip("stop-box", true).contains('\n'));
         assert_ne!(armed, stop(&offer));
         offer.stop_box = Some(("alpha".into(), "1234bb".into()));
         assert_ne!(armed, stop(&offer));
