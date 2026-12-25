@@ -15,6 +15,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
@@ -39,12 +40,19 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 		t.Fatalf("build %s first", cfg.BaseImage)
 	}
 	repo, _ := gitrepo.NewCommitted(t)
+	CleanupMountedTempDir(t, rt, repo)
 	repo, err = filepath.EvalSymlinks(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
+	// Both launches install the full fallback bind set on Docker Desktop.
+	// Bound the pair without counting slow mount setup as gate starvation.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	var launches sync.WaitGroup
+	defer func() {
+		cancel()
+		launches.Wait()
+	}()
 	spec := RunSpec{Ctx: ctx, Image: cfg.BaseImage, Repo: repo, Workdir: "/workspace", Cache: true, Batch: true, Quiet: true}
 	cache, _, err := projectCacheVolume(spec)
 	if err != nil || rt.Silent("volume", "inspect", cache) {
@@ -66,6 +74,7 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 	launch := func(server TaskToolServer, cmd string) <-chan error {
 		done := make(chan error, 1)
 		s, c := spec, *cfg
+		s.RunID = randid.Hex(16)
 		s.TaskTools = server
 		if server != nil {
 			s.TaskChannelVolume = channel
@@ -73,14 +82,14 @@ func TestDockerGateSiblingProgress(t *testing.T) {
 		s.Cmd = []string{"sh", "-ec", cmd}
 		var output strings.Builder
 		s.Stdout, s.Stderr = &output, &output
-		go func() {
+		launches.Go(func() {
 			code, err := Run(&c, rt, s)
 			if err != nil || code != 0 {
 				done <- fmt.Errorf("gate launch %d: %v %.700s", code, err, output.String())
 			} else {
 				done <- nil
 			}
-		}()
+		})
 		return done
 	}
 	wait := func(path string, done <-chan error) {

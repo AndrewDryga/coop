@@ -623,16 +623,23 @@ func doctorCheckPids(s *doctorSection, pids string, hardened bool, configured st
 	}
 }
 
-// doctorCheckEgress proves COOP_EGRESS=offline cuts the box off the network even when a run asks for
-// one. It runs a box with Egress forced to offline and Network requested, and checks only loopback
-// came up — reliable offline, since --network none leaves just `lo` with no host connectivity.
+// A LinuxKit kernel can expose dormant tunnels and a bonding control file
+// even with --network none. Check IFF_UP for every device, regardless of name.
+const doctorUpInterfaces = `
+for dev in "$1"/*; do
+    [ -d "$dev" ] || continue
+    IFS= read -r flags < "$dev/flags" || exit 1
+    if [ "$((flags & 1))" -ne 0 ]; then printf '%s\n' "${dev##*/}"; fi
+done`
+
+// Check that only loopback came up even though the run asked for networking.
 func doctorCheckEgress(s *doctorSection, a *app, fixture, img string) {
 	offlineCfg := *a.cfg
 	offlineCfg.Egress = "none"
 	var out, errOut bytes.Buffer
-	_, err := box.Run(&offlineCfg, a.rt, box.RunSpec{
+	code, err := box.Run(&offlineCfg, a.rt, box.RunSpec{
 		Image: img, Repo: fixture, Workdir: "/workspace", Network: true,
-		Cmd:   []string{"sh", "-c", "ls /sys/class/net 2>/dev/null | tr '\\n' ' '"},
+		Cmd:   []string{"sh", "-c", doctorUpInterfaces, "sh", "/sys/class/net"},
 		Batch: true, Quiet: true, Stdout: &out, Stderr: &errOut,
 	})
 	ifaces := strings.Fields(out.String())
@@ -644,7 +651,9 @@ func doctorCheckEgress(s *doctorSection, a *app, fixture, img string) {
 	}
 	switch {
 	case len(external) > 0:
-		s.fail("Offline mode still has network access", "Interfaces present: "+strings.Join(external, " ")+".", "")
+		s.fail("Offline mode still has network access", "Active interfaces: "+strings.Join(external, " ")+".", "")
+	case err != nil || code != 0:
+		s.probeFailed("Offline mode could not be checked", probeReason(errOut.String(), err, "Could not read the network interfaces."), 1)
 	case len(ifaces) == 1 && ifaces[0] == "lo":
 		s.pass("Offline mode leaves only the loopback interface")
 	default:

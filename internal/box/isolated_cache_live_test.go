@@ -29,13 +29,14 @@ func TestIsolatedCacheLiveInARealBox(t *testing.T) {
 	if rt.IsDocker() {
 		PrepareTaskFilesystemState(t)
 	}
-	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true, BaseImage: ManagedBaseRepository}
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", Cache: true, NoNewPrivileges: true, BaseImage: ManagedBaseRepository}
 	PrepareRuntimeState(t, rt, cfg)
 	ResolveBaseImage(cfg)
 	if !ImageExists(rt, cfg.BaseImage) {
 		t.Fatalf("build the box image %s first", cfg.BaseImage)
 	}
 	parent, _ := gitrepo.NewCommitted(t)
+	CleanupMountedTempDir(t, rt, parent)
 	parent, err = filepath.EvalSymlinks(parent)
 	if err != nil {
 		t.Fatal(err)

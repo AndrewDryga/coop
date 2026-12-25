@@ -571,7 +571,7 @@ func prepareCompositionArtifactParent(artifacts *compositionArtifactOps, cfg *co
 	// daily sweep can attribute to a process it can prove gone.
 	recordRunOwner(dir, supervisorLabelValue(supervisorScope(spec), os.Getpid()))
 	artifacts.parent, artifacts.runDir = dir, dir
-	return func() { _ = os.RemoveAll(dir) }, nil
+	return func() { _ = removeRunFolder(dir) }, nil
 }
 
 // compositionArtifactExposureRoots is what a box can actually reach through ordinary generated
@@ -1772,7 +1772,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 				retainArtifacts = true
 				return fmt.Errorf("task outputs retained in %s: %w", worker.draft, err)
 			}
-			return os.RemoveAll(worker.draft)
+			return runfiles.RemoveAfterUnmount(context.Background(), func() error { return os.RemoveAll(worker.draft) })
 		})
 	}
 	if !spec.Login && !spec.RepoReadOnly && len(spec.RepoReadOnlyPaths) > 0 {

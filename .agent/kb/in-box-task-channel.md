@@ -13,10 +13,13 @@ A loop work box is told to change task state through the `coop-tasks` MCP server
 or writing outbox JSON — its prompt says so (internal/loop/prompts.go).
 Built-in loop workers get a filtered, read-only copy of each queue. The host
 refreshes live notes after channel calls. `tasks_get` remains authoritative.
-A move retires the previous note directory in one rename before deleting
-its contents. A guest can briefly cache the old name even after the host
-has replied. Never infer ownership from a visible directory. The live test
-checks both sides of the move and read-only notes while the view catches up.
+When an assigned task moves, the host publishes the terminal copy, then
+removes the old notes. Keep the private output mountpoints at their original
+paths until teardown. Docker Desktop can otherwise leave a deletion restriction
+on the moved folders. A directory without `task.md` is not a queue entry.
+A guest can briefly cache the old name even after the host has replied.
+Never infer ownership from a visible directory. The live test checks both
+sides of the move and read-only notes while the view catches up.
 Apple Container can also cache a missing output link just after a claim.
 Wait for the claimed task's own three writable output folders while checking
 that its note stays read-only. A refresh warning means the host could not
@@ -377,6 +380,8 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-25 — Kept mounted output paths stable when retiring an assigned task. Checked the three directory identities and the archived notes.
 
 - 2026-12-25 — verified guest visibility after completion, claim and reclaim on Apple Container 1.8.0 and OrbStack.
 

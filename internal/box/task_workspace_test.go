@@ -29,6 +29,53 @@ func (s *workerQueueStub) StartOutputs(draft string, check, refresh, showProposa
 	return func() error { return nil }, nil
 }
 
+func TestWorkerQueueRetiresNotesWithoutMovingMounts(t *testing.T) {
+	repo := t.TempDir()
+	queue := filepath.Join(repo, ".agent/tasks")
+	active := filepath.Join(activeTaskState, "mine")
+	notes := []string{"task.md", "log.md", "state.md", "decision.md", "spec.md"}
+	for _, name := range notes {
+		writeCopyFixture(t, filepath.Join(queue, active, name), name)
+	}
+	server := &workerQueueStub{root: queue}
+	files, err := prepareWorkerTaskFiles(RunSpec{Repo: repo, TaskTools: server}, "/workspace", t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := files.mounts[0].Source
+	slots := make(map[string]os.FileInfo)
+	for _, name := range []string{"tmp", "artifacts", "screenshots"} {
+		path := filepath.Join(view, active, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("output %s: %v", name, err)
+		}
+		slots[path] = info
+	}
+	if err := os.Mkdir(filepath.Join(queue, "99_done"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(queue, active), filepath.Join(queue, "99_done/mine")); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.refresh("99_done"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range notes {
+		if _, err := os.Lstat(filepath.Join(view, active, name)); !os.IsNotExist(err) {
+			t.Errorf("stale %s: %v", name, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(view, "99_done/mine", name)); err != nil || string(b) != name {
+			t.Errorf("archived %s: %q %v", name, b, err)
+		}
+	}
+	for path, before := range slots {
+		if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+			t.Errorf("mountpoint changed at %s: %v", path, err)
+		}
+	}
+}
+
 func TestWorkerQueueVisibilityAndRefresh(t *testing.T) {
 	repo := t.TempDir()
 	queue := filepath.Join(repo, ".agent/tasks")

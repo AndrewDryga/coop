@@ -3,6 +3,7 @@
 package box_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -79,6 +81,7 @@ func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel 
 	// keeps it out of the developer's.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "none", BaseImage: box.ManagedBaseRepository}
+	box.CleanupMountedTempDir(t, rt, cfg.ConfigDir)
 	cfg.NoNewPrivileges = kernel
 	if kernel && rt.IsDocker() {
 		box.PrepareTaskFilesystemState(t)
@@ -90,6 +93,7 @@ func taskChannelFixture(t *testing.T, rt runtime.Runtime, parent string, kernel 
 	}
 
 	checkout, _ := gitrepo.New(t)
+	box.CleanupMountedTempDir(t, rt, checkout)
 	if err := os.WriteFile(filepath.Join(checkout, ".git/info/exclude"), []byte(".coop/\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -396,6 +400,8 @@ hidden /workspace/` + assignment + `/proposals/hidden
 		t.Cleanup(r.server.Retire)
 		return r
 	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	launch := func(r *run, script string) error {
 		var out, stderr strings.Builder
 		const pre = privacy + `assignment=/workspace/` + assignment + `
@@ -405,11 +411,11 @@ test ! -w "$task/task.md"
 test ! -w "$task/log.md"
 test ! -w $assignment/tasks/10_in_progress/theirs/log.md
 wait_for(){
-   for i in $(seq 1 1200); do if test -f "/workspace/$1"; then return; fi; sleep .05; done
+   for i in $(seq 1 "${2:-1200}"); do if test -f "/workspace/$1"; then return; fi; sleep .05; done
    echo "timeout $1" >&2; exit 1
 }
 `
-		code, err := runTaskBox(t, &r.cfg, rt, box.RunSpec{Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
+		code, err := runTaskBox(t, &r.cfg, rt, box.RunSpec{Ctx: ctx, RunID: randid.Hex(16), Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", pre + script},
 			SuperviseDescendants: true, Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: r.server})
 		if err != nil || code != 0 {
 			return fmt.Errorf("box run %d %v %s %s", code, err, stderr.String(), out.String())
@@ -428,7 +434,8 @@ echo '{"jsonrpc":"2.0","id":"old","method":"tools/call","params":{"name":"tasks_
 echo earlier > "$task/artifacts/evidence"
 exec 3>>"$task/artifacts/evidence"
 touch /workspace/ready
-wait_for replacement
+# This wait includes a full second launch with every fallback bind on Docker Desktop.
+wait_for replacement 3600
 echo '{"jsonrpc":"2.0","id":"retired","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Too late."}}}' | `+taskReply+` | grep -q 'session has ended'
 echo late >&3
 exec 3>&-
@@ -439,7 +446,7 @@ touch /workspace/late
 	joined := false
 	defer func() {
 		if !joined {
-			_ = os.WriteFile(filepath.Join(repo, "replacement"), nil, 0600)
+			cancel()
 			if err := <-oldResult; err != nil {
 				t.Error(err)
 			}
@@ -762,6 +769,7 @@ func TestTaskChannelPrivateSession(t *testing.T) {
 		cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
 		if cfg.LocalDir == "" { // Apple already has an isolated, seeded boot directory.
 			cfg.LocalDir = t.TempDir()
+			box.CleanupMountedTempDir(t, rt, cfg.LocalDir)
 		}
 		_, git := gitrepo.New(t)
 		git("-C", repo, "commit", "-qm", "start", "--allow-empty")

@@ -3,7 +3,7 @@ name: doctor-report-accounting
 description: how `coop doctor` counts — the 40 or 43 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
 subsystem: doctor
 sources: [internal/cli/doctor.go, internal/networkstate/unretained.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_ssh.go, internal/box/ssh_doctor.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, tools/gendocs/scenes.go, Makefile]
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 `coop doctor` is the one command whose point IS the ledger: the person asked coop to perform
@@ -78,7 +78,14 @@ fallback credential probe runs as the fixture owner's UID/GID: root without DAC_
 traverse a foreign-owned private bind. A real image keeps its configured USER so doctor still
 detects incompatible image ownership. Docker Desktop has a different host UID mapping.
 
+The offline check requests networking under the offline policy. It reads
+the Linux `IFF_UP` bit for each interface. Docker Desktop can list dormant
+tunnels and a bonding control file even in an isolated box. Only loopback
+may be up. An incomplete read cannot earn a pass.
+
 ## Changelog
+
+- 2026-12-25 — Checked LinuxKit offline results against interface flags and covered a live tunnel and a failed read.
 - 2026-12-14 — a host note counts the network store's files no retention rule removes, by kind
   (task 2026-12-14-report-network-store-files-no-retention-rule-cov).
 - 2026-11-30 — added the `SSH access` section (three checks, 40/43 totals, approved 18y–18z2) and its

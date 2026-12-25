@@ -19,6 +19,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/randid"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
@@ -1151,7 +1152,7 @@ func (h personalFolder) finish(before personalSnapshot, dir string, retain *bool
 
 func (h personalFolder) cleanupPersonal(dir string, retain *bool, err error) error {
 	if err == nil {
-		return os.RemoveAll(dir)
+		return runfiles.RemoveAfterUnmount(context.Background(), func() error { return os.RemoveAll(dir) })
 	}
 	kept, moveErr := h.recover(dir)
 	if moveErr != nil {

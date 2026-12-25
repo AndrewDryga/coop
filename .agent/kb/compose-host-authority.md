@@ -251,6 +251,8 @@ Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesToget
 
 ## Changelog
 
+- 2026-12-25 — Docker subpath tests use a disposable labelled volume for the canary. An absolute macOS temporary path can be absent inside the daemon VM, hiding the reason for refusal.
+
 - 2026-12-25 — Keep subdirectories and existing private shares during Compose upgrades.
 
 - 2026-12-25 — Checked bind projection against composeSourceSnapshot.

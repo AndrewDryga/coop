@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
@@ -39,6 +40,45 @@ func subpathRepo(t *testing.T, services string) (rt runtime.Runtime, repo, file,
 	}
 	t.Cleanup(func() { _ = StopServicesForOwner(context.Background(), rt, repo, repo, "", true) })
 	return rt, repo, file, canary
+}
+
+// Docker resolves volume subpaths inside its own VM. A macOS TempDir
+// there can be missing altogether, proving only a failed lookup. Use a
+// disposable, labelled volume so the existing refusal must be about scope.
+func daemonCanary(t *testing.T, rt runtime.Runtime) string {
+	t.Helper()
+	ctx := t.Context()
+	endpoint, daemon := rt.ComposeBinding()
+	d, err := runtime.BindDockerForSetup(ctx, rt, endpoint, daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	id := randid.Hex(12)
+	ref := runtime.DockerRef{Name: "coop-test-" + id, Labels: map[string]string{"coop.test.fixture": id}}
+	if _, err := d.CreateVolume(ctx, ref); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := d.RemoveVolume(context.Background(), ref); err != nil {
+			t.Error(err)
+		}
+	})
+	v, present, err := d.InspectNamedVolume(ctx, ref.Name)
+	if err != nil || !present {
+		t.Fatalf("inspect test volume: %v (present %t)", err, present)
+	}
+	var output, stderr bytes.Buffer
+	code, err := d.RunWorkload(ctx, nil, &output, &stderr, "run", "--rm", "--network", "none",
+		"-v", ref.Name+":/fixture", "alpine:3.24.4", "sh", "-ec", "echo COOP-SYNTHETIC-CANARY > /fixture/f; cat /fixture/f")
+	if err != nil || code != 0 || strings.TrimSpace(output.String()) != "COOP-SYNTHETIC-CANARY" {
+		t.Fatalf("prepare test volume: %v (%d) %s %s", err, code, output.String(), stderr.String())
+	}
+	return v.Mountpoint
 }
 
 // swapForEscape replaces ./data with a link to the canary's folder, as a box agent can at any moment.
@@ -106,7 +146,7 @@ func TestRuntimeComposeSubpathRefusesASwapBeforeUp(t *testing.T) {
 		}
 		return
 	}
-	swapForEscape(t, repo, canary)
+	swapForEscape(t, repo, daemonCanary(t, rt))
 	var stderr bytes.Buffer
 	err = runCompose(rt, io.Discard, &stderr, "up", append(append([]string(nil), args...), "up", "-d"))
 	if err == nil {
@@ -189,7 +229,7 @@ func TestRuntimeComposeSubpathRefusesASwapAtRestart(t *testing.T) {
 		t.Fatalf("no running service: %q, %v", id, err)
 	}
 	id = strings.Fields(id)[0]
-	swapForEscape(t, repo, canary)
+	swapForEscape(t, repo, daemonCanary(t, rt))
 	out, err := dockerOutput(t, rt, "restart", id)
 	if err == nil || !strings.Contains(out, "escapes") {
 		t.Fatalf("a forced restart through the swapped link = %v:\n%s", err, out)

@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -171,6 +171,11 @@ first daemon record writes credentials, MCP configs and hooks and can take minut
 2026-10-17 left 1,256 such folders on the owner's Mac (born before the binary that recorded
 daemons, all with native credentials), and nothing removed them.
 
+Docker Desktop can briefly retain deletion restrictions on nested mounts
+after the last container exits. Normal teardown tries every artifact and
+keeps the owner and daemon records if any child remains. The next eligible
+sweep can use the same ownership and mount checks without delaying exit.
+
 `runFolderUnused` is the judgment, after the hour and mount checks. A folder that names its owner
 goes only when that owner is provably gone from this host (`supervisorProvablyDead`) AND its run
 started no container (no daemon record), started its box on the pinned daemon, or ended at least a
@@ -315,6 +320,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+
+- 2026-12-25 — Preserve both records after partial teardown and remove other temporary files immediately.
 
 - 2026-12-24 — Read capacity with the final CLI daemon ID after setup. Direct process counts stay unchanged.
 - 2026-12-20 — dropped the `coop-broker-` temp prefix: the broker folder lives in the run's folder

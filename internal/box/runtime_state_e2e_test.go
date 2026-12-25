@@ -4,15 +4,42 @@ package box
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/applevm"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
 )
+
+// Docker Desktop can keep a temporary deny-delete ACL on nested bind
+// targets for several seconds after --rm. Retry only on the test's own
+// disposable directories. Never edit permissions or suppress cleanup errors.
+func CleanupMountedTempDir(t *testing.T, rt runtime.Runtime, dir string) {
+	t.Helper()
+	if goruntime.GOOS != "darwin" || !rt.IsDocker() {
+		return
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(time.Minute)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, os.ErrPermission) || time.Now().After(deadline) {
+				t.Error(err)
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	})
+}
 
 func fixtureRuntime(t *testing.T, cfg *config.Config) runtime.Runtime {
 	t.Helper()

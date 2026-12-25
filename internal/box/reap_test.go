@@ -372,6 +372,46 @@ func TestReapRunfilesKeepsAFolderWhoseOwnerRecordIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestPartialRunCleanupPreservesRecordsForReaping(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permissions")
+	}
+	cfg, root := newRunfiles(t)
+	gone := goneSupervisorLabel(t, t.TempDir())
+	dir := runFolderBy(t, root, "coop-run-partial", gone, true, "daemon-a", 0)
+	busy := filepath.Join(dir, "busy")
+	if err := os.Mkdir(busy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(busy, "child"), "file")
+	if err := os.Chmod(busy, 0500); err != nil {
+		t.Fatal(err)
+	}
+	err := removeRunFolder(dir)
+	reap := func() (int, error) {
+		n, _, err := ReapOrphanRunfiles(t.Context(), fakeMounts{daemon: "daemon-a"}, cfg, time.Now().Add(3*time.Hour))
+		return n, err
+	}
+	n, retryErr := reap()
+	if restore := os.Chmod(busy, 0700); restore != nil {
+		t.Fatal(restore)
+	}
+	if !errors.Is(err, os.ErrPermission) || !errors.Is(retryErr, os.ErrPermission) || n != 0 {
+		t.Fatalf("partial removal: %v, retry: %d %v", err, n, retryErr)
+	}
+	for _, name := range []string{runDaemonFile, runOwnerFile} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || len(b) == 0 {
+			t.Errorf("lost %s: %q %v", name, b, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "env")); !os.IsNotExist(err) {
+		t.Error("unrelated artifact was left behind")
+	}
+	if n, err := reap(); err != nil || n != 1 {
+		t.Fatalf("final reap: %d %v", n, err)
+	}
+}
+
 // A run folder names its owner before anything else is written there, so a run killed at any moment
 // of its setup leaves a folder the sweep can attribute, and the owner is this process.
 func TestARunFolderNamesItsOwnerFirst(t *testing.T) {

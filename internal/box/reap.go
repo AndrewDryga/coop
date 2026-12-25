@@ -63,6 +63,37 @@ const runDaemonFile = "daemon"
 // does (supervisorLabelValue), with a final newline that marks the record complete.
 const runOwnerFile = "owner"
 
+// Docker Desktop may still hold a nested bind briefly after the last
+// container exits. Remove all other artifacts now, but keep the two
+// records the daily sweep needs to safely retry a partial cleanup.
+func removeRunFolder(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return os.Remove(dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if name := entry.Name(); name != runOwnerFile && name != runDaemonFile {
+			err = errors.Join(err, root.RemoveAll(name))
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 // rebootMargin is how long before this host booted a run folder must have last changed for the
 // reboot alone to prove it unused. It covers a clock set forward after boot, which moves the boot
 // time recorded by the kernel past folders a live process made before the change.
@@ -334,6 +365,7 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 			keep(KeptRunFolder{})
 			continue
 		}
+		remove := os.RemoveAll
 		if strings.HasPrefix(name, runDirPrefix) && info.IsDir() {
 			root, err := os.OpenRoot(dir)
 			if err == nil {
@@ -345,8 +377,9 @@ func reapOrphanEntries(dir string, prefixes []string, judge runJudge, mounted ma
 				keep(KeptRunFolder{Error: err.Error()})
 				continue
 			}
+			remove = removeRunFolder
 		}
-		if err := os.RemoveAll(path); err != nil {
+		if err := remove(path); err != nil {
 			failures = append(failures, err)
 			keep(KeptRunFolder{Error: err.Error()})
 			continue

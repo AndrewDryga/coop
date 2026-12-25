@@ -333,8 +333,14 @@ func taskViewRefresh(repo, rel, view, id string, views []Mount, roots []string, 
 		if err := os.Rename(next, filepath.Join(dest, id)); err != nil {
 			return err
 		}
-		if err := os.Rename(active, filepath.Join(filepath.Dir(view), "retired-"+id)); err != nil {
-			return err
+		// Docker Desktop releases its temporary deletion restrictions by
+		// pathname. Moving the parent strands them on all three mountpoints.
+		// The lease is already sealed. Retire the notes in the private view
+		// and leave the mounts where the runtime attached them until exit.
+		for _, name := range notes {
+			if err := os.Remove(filepath.Join(active, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 		retired = true
 		return nil

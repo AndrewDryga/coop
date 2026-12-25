@@ -57,6 +57,40 @@ func TestDoctorCountsNetworkRecordsNoRetentionRuleRemoves(t *testing.T) {
 
 // Doctor's probes skip launch admission and check the ordinary image, so they keep open networking
 // unless COOP_EGRESS chose a mode: the filtered default would refuse them before any check ran.
+func TestDoctorChecksEveryUpInterface(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, value string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probe := func() (string, error) {
+		out, err := exec.Command("sh", "-c", doctorUpInterfaces, "sh", dir).Output()
+		return string(out), err
+	}
+	put("lo/flags", "0x9")
+	put("bonding_masters", "")
+	put("tunl0/flags", "0x80")
+	if got, err := probe(); err != nil || got != "lo\n" {
+		t.Fatalf("offline: %q %v", got, err)
+	}
+	put("tunl0/flags", "0x81")
+	if got, err := probe(); err != nil || got != "lo\ntunl0\n" {
+		t.Fatalf("connected: %q %v", got, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "tunl0/flags")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe(); err == nil {
+		t.Error("partial interface list accepted")
+	}
+}
+
 func TestDoctorProbesKeepOpenNetworkingUnlessChosen(t *testing.T) {
 	unset := &config.Config{Egress: "filtered"}
 	if got := doctorConfig(unset); got.Egress != "open" || !got.Explicit("COOP_EGRESS") || unset.Egress != "filtered" {

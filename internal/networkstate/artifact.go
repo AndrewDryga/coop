@@ -303,7 +303,7 @@ func (s *Store) removeArtifact(ctx context.Context, artifact Artifact) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := root.RemoveAll(name); err != nil {
+			if err := runfiles.RemoveAfterUnmount(ctx, func() error { return root.RemoveAll(name) }); err != nil {
 				return err
 			}
 		}
