@@ -377,7 +377,7 @@ func TestGeneratedHookFoldersRespectChildHistory(t *testing.T) {
 				}
 			}
 			check()
-			git("-C", child, "commit", "-qm", "tracked in child")
+			git("-C", child, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "tracked in child")
 			git("-C", child, "branch", "hooks-history")
 			git("-C", child, "switch", "-q", "--detach", "HEAD^")
 			putHostFile(t, repo, child+"/hooks/notice", "local\n", 0644)
