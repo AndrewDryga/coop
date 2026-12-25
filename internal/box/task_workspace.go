@@ -31,6 +31,9 @@ func assignedTaskViews(spec RunSpec) []string {
 	if server, ok := spec.TaskTools.(workerTaskServer); ok && !spec.RepoReadOnly && !spec.FormatCorrection {
 		roots, root, _, outbox := server.WorkerQueues()
 		if root != "" && slices.Contains(roots, root) {
+			if g := spec.gateCheckout; g != nil && g.worker != nil {
+				return g.worker.privateViews(g.fork, g.dir)
+			}
 			return []string{root, outbox}
 		}
 	}
@@ -63,6 +66,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 	if !ok || spec.Login || spec.RepoReadOnly || spec.FormatCorrection {
 		return nil, nil
 	}
+	repo := spec.executionWorkspace()
 	roots, root, id, outbox := server.WorkerQueues()
 	var session sessionTaskServer
 	if len(roots) == 0 {
@@ -94,7 +98,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 	}
 	queues := make(map[string]string, len(sources))
 	for _, queue := range sources {
-		rel, err := filepath.Rel(spec.Repo, queue)
+		rel, err := filepath.Rel(repo, queue)
 		if err != nil || !filepath.IsLocal(rel) || rel == "." {
 			return nil, errors.New("invalid task queue")
 		}
@@ -122,7 +126,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		}
 		return skipReviewTaskBulk(rel, nil)
 	}
-	views, paths, err := snapshotRepositoryPaths(spec.Repo, workdir, sources, parent, skip)
+	views, paths, err := snapshotRepositoryPaths(repo, workdir, sources, parent, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +146,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		if err != nil {
 			return nil, err
 		}
-		workspace := sessionWorkspace{repo: spec.Repo, workdir: workdir, queueViews: map[string]string{}, draft: files.draft, mounts: mounts, private: private, hidden: hidden}
+		workspace := sessionWorkspace{repo: repo, workdir: workdir, queueViews: map[string]string{}, draft: files.draft, mounts: mounts, private: private, hidden: hidden}
 		for i, q := range roots {
 			if i >= len(views) || views[i].Target != queues[q] {
 				return nil, errors.New("missing session queue view")
@@ -156,7 +160,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		}
 		return files, nil
 	}
-	rel, err := filepath.Rel(spec.Repo, root)
+	rel, err := filepath.Rel(repo, root)
 	if err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return nil, errors.New("invalid assigned queue")
 	}
@@ -177,7 +181,7 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 	if err != nil {
 		return nil, err
 	}
-	check := taskOutputPolicy(spec.Repo, workdir, filepath.Join(rel, active), mounts, private)
+	check := taskOutputPolicy(repo, workdir, filepath.Join(rel, active), mounts, private)
 	for _, name := range []string{"artifacts", "screenshots", "tmp"} {
 		if err := check(name); err != nil {
 			return nil, err
@@ -204,10 +208,10 @@ func prepareWorkerTaskFiles(spec RunSpec, workdir, parent string, mounts, privat
 		if len(views) != len(sources) || views[len(roots)].Target != queues[outbox] {
 			return nil, errors.New("missing proposal outbox view")
 		}
-		showProposal = proposalRefresh(spec.Repo, outbox, views[len(roots)].Source, hidden)
+		showProposal = proposalRefresh(repo, outbox, views[len(roots)].Source, hidden)
 		views = views[:len(roots)]
 	}
-	files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(spec.Repo, rel, view, id, views, roots, hidden), showProposal)
+	files.finish, err = server.StartOutputs(files.draft, check, taskViewRefresh(repo, rel, view, id, views, roots, hidden), showProposal)
 	if err != nil {
 		return nil, err
 	}

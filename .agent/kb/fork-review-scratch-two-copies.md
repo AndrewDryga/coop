@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -93,7 +93,21 @@ returns to the outstanding review without reopening the worker commit.
 A format correction rechecks the installed tip and cannot add commits.
 A final candidate review still has read-only access.
 
+### Editable assignments
+
+The worker checkout constructor gives an ordinary fork assignment an
+independent index and Git history. Queue and proposal snapshots must come
+from the assigned paths on the registered fork. Keep `.coop/` out of native
+Git status, including after a retry. Seed working modules from the index and
+their own HEAD, which can differ. Pinned review and rebase copies still use
+the recorded commit. Neither kind accepts a redirected or missing marker
+as permission to copy the parent into the module. The box constructor does
+not itself authorize resuming or publishing a worker's changes.
+
 ## Changelog
+
+- 2026-12-24 — Verified the worker copy and queue split with both Docker protections. Checked that a worktree can be removed on a later launch.
+
 
 - 2026-12-24. Mapped writable task reviews and interrupted signoff after publication.
 

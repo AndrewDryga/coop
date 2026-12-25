@@ -92,3 +92,31 @@ func SubmoduleDirectory(repository, path string) (string, error) {
 	}
 	return current, nil
 }
+
+// IndexedGitlinks returns the paths for an editable checkout. The index can
+// already include a newly added module or omit a removed one. Never use this
+// list to authorize a committed dependency or publication.
+func IndexedGitlinks(ctx context.Context, repo string) (map[string]string, error) {
+	cmd, cleanup, err := stagedEntries(ctx, repo, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	links := make(map[string]string)
+	err = VisitGitRecords(cmd, func(record string) error {
+		row, ok := strings.CutPrefix(record, "160000 ")
+		if !ok {
+			return nil
+		}
+		id, name, ok := strings.Cut(row, " 0\t")
+		if !ok || !ValidObjectID(id) || !filepath.IsLocal(name) || filepath.Clean(name) != name || len(links) >= 1024 || links[name] != "" {
+			return errors.New("invalid, unmerged or excessive indexed gitlinks")
+		}
+		links[name] = id
+		return nil
+	})
+	if err != nil {
+		return nil, errors.Join(err, ctx.Err())
+	}
+	return links, ctx.Err()
+}

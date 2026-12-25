@@ -71,7 +71,7 @@ func NewMergeGateCheckout(ctx context.Context, cfg *config.Config, parent, ws, f
 // NewForkReviewCheckout starts a review on the same independent source
 // and queue layout as the fork checks. The caller owns it across retries.
 func NewForkReviewCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
-	g, attempt, err := newRebaseCheckout(cfg, spec, head, "")
+	g, attempt, err := newForkCheckout(cfg, spec, head, "", nil)
 	if err != nil {
 		return nil, RunSpec{}, err
 	}
@@ -85,7 +85,7 @@ func NewForkReviewCheckout(cfg *config.Config, spec RunSpec, head string) (*Gate
 // NewRebaseGateCheckout keeps the fork's execution identity, policy, guest
 // path and queue snapshots. Only the new working tree can reach the check.
 func NewRebaseGateCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
-	return newRebaseCheckout(cfg, spec, head, "")
+	return newForkCheckout(cfg, spec, head, "", nil)
 }
 
 // NewRebaseAttemptCheckout gives a conflict resolver the requested parent
@@ -94,14 +94,14 @@ func NewRebaseAttemptCheckout(cfg *config.Config, spec RunSpec, head, onto strin
 	if !forkspace.ValidObjectID(onto) {
 		return nil, RunSpec{}, errors.New("missing pinned rebase target")
 	}
-	return newRebaseCheckout(cfg, spec, head, onto)
+	return newForkCheckout(cfg, spec, head, onto, nil)
 }
 
-func newRebaseCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*GateCheckout, RunSpec, error) {
+func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker *workerAssignment) (*GateCheckout, RunSpec, error) {
 	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
 	parent, ws := spec.ActivityRepo, spec.Repo
 	if parent == "" || !forkspace.ValidExistingName(id.Name) || !forkspace.ValidGeneration(id.Generation) ||
-		ws != forkspace.Workspace(parent, id.Name) || spec.PolicyRepo != "" || !slices.Equal(spec.LoopQueues, spec.RepoReadOnlyPaths) {
+		ws != forkspace.Workspace(parent, id.Name) || spec.PolicyRepo != "" || worker == nil && !slices.Equal(spec.LoopQueues, spec.RepoReadOnlyPaths) {
 		return nil, RunSpec{}, errors.New("missing fork check identity or queue snapshot")
 	}
 	if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
@@ -114,8 +114,15 @@ func newRebaseCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*Ga
 	if isolated && onto != "" {
 		return nil, RunSpec{}, errors.New("an isolated fork cannot receive the parent's commits")
 	}
-	queues := make([]string, len(spec.LoopQueues))
-	for i, root := range spec.LoopQueues {
+	views, modules := spec.LoopQueues, pinnedModules
+	if worker != nil {
+		if isolated || onto != "" {
+			return nil, RunSpec{}, errors.New("private worker requires an ordinary assignment")
+		}
+		views, modules = worker.views(), workingModules
+	}
+	queues := make([]string, len(views))
+	for i, root := range views {
 		rel, err := filepath.Rel(ws, root)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
 			return nil, RunSpec{}, errors.New("check queue outside fork")
@@ -138,7 +145,7 @@ func newRebaseCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*Ga
 	}
 	shares := &checkShares{source: ws}
 	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
-		if err := copyRebaseCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares); err != nil || onto == "" {
+		if err := copyPrivateCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares, modules); err != nil || onto == "" {
 			return err
 		}
 		// The controller fetches by object ID without creating FETCH_HEAD.
@@ -158,10 +165,13 @@ func newRebaseCheckout(cfg *config.Config, spec RunSpec, head, onto string) (*Ga
 	g.withheld, g.private, g.shares = withheld, private, shares
 	shares.dir = g.dir
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
-	for i, rel := range queues {
-		queues[i] = filepath.Join(g.dir, rel)
+	g.worker = worker
+	if worker == nil {
+		for i, rel := range queues {
+			queues[i] = filepath.Join(g.dir, rel)
+		}
+		spec.LoopQueues = queues
 	}
-	spec.LoopQueues = queues
 	if !g.accepts(spec) {
 		return nil, RunSpec{}, errors.Join(errors.New("invalid fork check role"), g.Close())
 	}
@@ -178,6 +188,24 @@ func (spec RunSpec) executionWorkspace() string {
 // Capture policy before cloning changes every inode. In particular, an alias
 // of a secret must not become public just because it now has its own inode.
 func copyRebaseCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares) error {
+	return copyPrivateCheckout(ctx, source, dst, head, queues, private, withheld, shares, pinnedModules)
+}
+
+type moduleSource uint8
+
+const (
+	pinnedModules moduleSource = iota
+	workingModules
+)
+
+func (m moduleSource) links(ctx context.Context, repo, head string) (map[string]string, error) {
+	if m == workingModules {
+		return forkspace.IndexedGitlinks(ctx, repo)
+	}
+	return forkspace.Gitlinks(ctx, repo, head)
+}
+
+func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, private []string, withheld *[]string, shares *checkShares, modules moduleSource) error {
 	views := make([]string, len(queues))
 	for i, rel := range queues {
 		views[i] = filepath.Join(source, rel)
@@ -223,7 +251,15 @@ func copyRebaseCheckout(ctx context.Context, source, dst, head string, queues, p
 	if err := forkspace.CopyCheckGit(ctx, source, dst, head, omitted); err != nil {
 		return err
 	}
-	links, err := forkspace.Gitlinks(ctx, dst, head)
+	if modules == workingModules {
+		if err := forkspace.SeedWorkingGit(ctx, source, dst, !skip[key(".git/info/exclude")] && !skip[key(".git/info")]); err != nil {
+			return err
+		}
+		if err := forkspace.Exclude(dst, ".coop/"); err != nil {
+			return err
+		}
+	}
+	links, err := modules.links(ctx, dst, head)
 	if err != nil {
 		return err
 	}
@@ -260,12 +296,30 @@ func copyRebaseCheckout(ctx context.Context, source, dst, head string, queues, p
 					if err != nil {
 						return err
 					}
-					if err := forkspace.CopyCheckGit(ctx, child, target, commit, func(path string) bool { return omitted(filepath.Join(name, path)) }); err != nil {
+					if modules == workingModules {
+						commit = "" // Preserve the child's HEAD independently of its parent index.
+					}
+					super := source
+					for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
+						if links[parent] != "" {
+							super = filepath.Join(source, parent)
+							break
+						}
+					}
+					if err := forkspace.CopyCheckModule(ctx, super, child, target, commit, func(path string) bool { return omitted(filepath.Join(name, path)) }); err != nil {
 						return err
 					}
-					children, err := forkspace.Gitlinks(ctx, target, commit)
+					if modules == workingModules {
+						if err := forkspace.SeedWorkingGit(ctx, child, target, false); err != nil {
+							return err
+						}
+					}
+					children, err := modules.links(ctx, target, commit)
 					if err != nil {
 						return err
+					}
+					if len(children) > 1024-len(links) {
+						return errors.New("too many nested check modules")
 					}
 					for rel, id := range children {
 						links[filepath.Join(name, rel)] = id

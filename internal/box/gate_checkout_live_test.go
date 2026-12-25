@@ -379,3 +379,80 @@ test "$(cat source)" = reviewed`,
 		})
 	}
 }
+
+func TestFilesystemWorkerCheckoutRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			spec, head := workerCheckoutFixture(t)
+			g, attempt, err := NewForkWorkerCheckout(cfg, spec, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			rt := fixtureRuntime(t, cfg)
+			for _, script := range []string{
+				`test "$(cat "$1"/10_in_progress/mine/task.md)" = original
+if echo nope > "$1"/README.md; then exit 2; fi
+test ! -s .env.tracked && test ! -s alias && test ! -s .local
+test "$(cat .shared)" = approved
+test ! -s "$1"/../../other/tasks/private
+echo work > "$1"/10_in_progress/mine/artifacts/result
+test -z "$(git status --porcelain -- .coop)"
+git check-ignore scratch.local
+git config box.worker private
+# The main fixture deliberately tracks hidden files. Use a new
+# branch without those entries for a clean worktree across launches.
+tree=$(git ls-tree HEAD source | git mktree)
+side=$(git -c user.name=Worker -c user.email=worker@example.org commit-tree "$tree" -m side)
+git worktree add -q -b side scratch "$side"
+test "$(cat scratch/source)" = original
+git -C scratch config --local box.side yes
+git init -q nested
+git -C nested config --local box.nested yes
+echo worker > source
+git add source
+git -c user.name=Worker -c user.email=worker@example.org commit -qm work`,
+				`test "$(git config box.worker)" = private
+test "$(git -C nested config box.nested)" = yes
+test "$(git -C scratch config box.side)" = yes
+test "$(git -C scratch branch --show-current)" = side
+git worktree remove scratch
+test "$(cat source)" = worker
+test "$(git log -1 --format=%s)" = work
+test "$(cat "$1"/10_in_progress/mine/task.md)" = updated`,
+			} {
+				var output bytes.Buffer
+				var actual string
+				attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
+				attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+				attempt.Cmd = []string{"sh", "-ec", script, "worker", spec.LoopQueues[0]}
+				if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
+					t.Fatalf("backend %s, exit %d: %v\n%s", actual, code, err, output.String())
+				}
+				if forkspace.GitOut(spec.Repo, "rev-parse", "HEAD") != head || forkspace.GitOut(spec.Repo, "config", "box.worker") != "" {
+					t.Fatal("worker changed live Git")
+				}
+				for _, rel := range []string{"scratch", "nested", ".git/worktrees"} {
+					if _, err := os.Lstat(filepath.Join(spec.Repo, rel)); !os.IsNotExist(err) {
+						t.Fatalf("host got %s: %v", rel, err)
+					}
+				}
+				writeCopyFixture(t, filepath.Join(spec.LoopQueues[0], "10_in_progress/mine/task.md"), "updated")
+			}
+		})
+	}
+}

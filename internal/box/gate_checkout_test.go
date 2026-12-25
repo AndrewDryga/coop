@@ -130,7 +130,7 @@ func TestGateCheckoutPolicyIsLocal(t *testing.T) {
 	if gateCheckoutForRoot(ctx, host) != nil {
 		t.Fatal("companion inherited the gate policy")
 	}
-	for _, rel := range []string{".git/config.worktree", ".git/info/sparse-checkout", ".git/info/exclude", ".git/hooks/pre-commit", ".env"} {
+	for _, rel := range []string{".git/worktrees/side/commondir", ".git/config.worktree", ".git/info/sparse-checkout", ".git/info/exclude", ".git/hooks/pre-commit", ".env"} {
 		full := filepath.Join(g.Dir(), rel)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 			t.Fatal(err)
@@ -158,7 +158,7 @@ func TestGateCheckoutPolicyIsLocal(t *testing.T) {
 		for _, entry := range s.policy.Entries {
 			flags[entry.Path] = entry.Flags
 		}
-		for _, rel := range []string{".git/config", ".git/config.worktree", ".git/info/sparse-checkout"} {
+		for _, rel := range []string{".git/worktrees/side/commondir", ".git/config", ".git/config.worktree", ".git/info/sparse-checkout"} {
 			if (flags[rel] == 0) != private {
 				t.Errorf("private=%v %s: flags %d", private, rel, flags[rel])
 			}

@@ -737,6 +737,10 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 			flags[rel] = fsfilter.Frozen
 		case kind == outside && slices.Contains(outsideWorktreeState, name):
 			flags[rel] = fsfilter.Frozen
+		// A private linked checkout has no host registration. Native
+		// worktree removal unlinks its commondir along with the index.
+		case kind == worktree && inventory.gateCheckout != nil && name == "commondir":
+			continue
 		case kind != 0 && slices.Contains(files, name):
 			flags[rel] = fsfilter.ReadOnly
 		case kind == main && slices.Contains(dirs, name):
@@ -772,6 +776,9 @@ func (r *claudeRules) gitMetadata(t *hostFileTree) {
 		}
 	}
 	for _, folder := range order {
+		if folders[folder] == worktree && inventory.gateCheckout != nil {
+			continue
+		}
 		reserve(folder, files, fsfilter.ReadOnly)
 		if rel := folder + "/commondir"; inventory.objects[rel].mode&os.ModeSymlink != 0 {
 			r.privateGitFile(t, rel)

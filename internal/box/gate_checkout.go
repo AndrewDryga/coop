@@ -27,6 +27,7 @@ type GateCheckout struct {
 	identity          forkspace.Identity
 	preview           bool
 	forkReview        bool
+	worker            *workerAssignment
 	root, git         *os.File
 	mergeSource       *os.File // pinned for the full merge gate, including legacy workspaces
 	stopServices      func() error
@@ -87,7 +88,7 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
 	if g.fork != "" {
-		return !spec.Review && spec.Batch && spec.TaskTools == nil && spec.PolicyRepo == g.fork &&
+		return !spec.Review && spec.Batch && g.acceptsWorker(spec) && spec.PolicyRepo == g.fork &&
 			spec.ActivityKind == forkspace.ExecutionForkLoop && spec.ActivityRepo == g.parent &&
 			spec.ForkName == g.identity.Name && spec.ForkGeneration == string(g.identity.Generation) &&
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
@@ -273,6 +274,9 @@ func (g *GateCheckout) KeepChanges() error {
 	}
 	err := errors.Join(g.root.Close(), g.git.Close())
 	what := "rebase"
+	if g.worker != nil {
+		what = "fork worker"
+	}
 	if g.forkReview {
 		what = "fork review"
 	}

@@ -272,3 +272,70 @@ func TestRebaseReviewNestedCommands(t *testing.T) {
 		t.Fatal("approval survived a nested helper change")
 	}
 }
+
+func TestWorkingCheckoutModules(t *testing.T) {
+	pinHome(t)
+	module, init := gitrepo.New(t)
+	putHostFile(t, module, "file", "base", 0644)
+	init("add", "file")
+	init("commit", "-qm", "base")
+	source, git := gitrepo.New(t)
+	add := func(name string) {
+		git("-c", "protocol.file.allow=always", "submodule", "add", "-q", module, name)
+	}
+	add("lib")
+	git("commit", "-qm", "module")
+	head := forkspace.GitOut(source, "rev-parse", "HEAD")
+	add("staged")
+	lib := filepath.Join(source, "lib")
+	git("-C", "lib", "checkout", "-q", "--detach")
+	putHostFile(t, lib, "file", "local", 0644)
+	git("-C", "lib", "-c", "user.name=Dev", "-c", "user.email=dev@example.org", "commit", "-qam", "local")
+	putHostFile(t, lib, "file", "stage", 0644)
+	git("-C", "lib", "add", "file")
+	putHostFile(t, lib, "file", "working", 0644)
+	seed := func(dst string, from moduleSource) error {
+		var withheld []string
+		return copyPrivateCheckout(t.Context(), source, dst, head, nil, nil, &withheld, &checkShares{}, from)
+	}
+	if err := seed(t.TempDir(), pinnedModules); err == nil {
+		t.Fatal("accepted different commit for a pinned check")
+	}
+	dst := t.TempDir()
+	if err := seed(dst, workingModules); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"lib", "staged"} {
+		child := filepath.Join(dst, name)
+		if err := forkspace.ValidateIndependentGit(child); err != nil {
+			t.Fatal(err)
+		}
+		if forkspace.GitOut(dst, "rev-parse", ":"+name) != forkspace.GitOut(source, "rev-parse", ":"+name) ||
+			forkspace.GitOut(child, "rev-parse", "HEAD") != forkspace.GitOut(filepath.Join(source, name), "rev-parse", "HEAD") {
+			t.Fatal("changed stage or HEAD of", name)
+		}
+	}
+	copy := filepath.Join(dst, "lib")
+	if got := forkspace.GitOut(copy, "show", ":file"); got != "stage" {
+		t.Fatalf("lost stage: %q", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(copy, "file")); err != nil || string(got) != "working" {
+		t.Fatalf("lost work: %q %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, ".git"), []byte("gitdir: "+filepath.Join(module, ".git")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed(t.TempDir(), workingModules); err == nil {
+		t.Fatal("accepted unrelated module storage")
+	}
+	marker := filepath.Join(lib, ".git")
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed(t.TempDir(), workingModules); err == nil {
+		t.Fatal("seeded a module from the parent of a dangling pointer")
+	}
+}

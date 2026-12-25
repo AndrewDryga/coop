@@ -20,15 +20,57 @@ func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(s
 	if !ValidObjectID(head) {
 		return errors.New("invalid check commit")
 	}
+	return copyCheckGit(ctx, "", source, dst, head, withheld)
+}
+
+// CopyCheckModule accepts only a populated checkout belonging to super.
+// An empty head selects the working module's current commit, including a
+// detached commit not yet staged in the parent.
+func CopyCheckModule(ctx context.Context, super, source, dst, head string, withheld func(string) bool) error {
+	if super == "" || head != "" && !ValidObjectID(head) {
+		return errors.New("invalid private module source")
+	}
+	info, err := os.Lstat(filepath.Join(source, ".git"))
+	if err != nil || !info.Mode().IsRegular() && !info.IsDir() {
+		return errors.Join(errors.New("missing or redirected module marker"), err)
+	}
+	return copyCheckGit(ctx, super, source, dst, head, withheld)
+}
+
+func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool) error {
 	view, err := pinnedSourceView(ctx, source)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(view.dir)
+	if super != "" {
+		// Discovery can walk up to a parent if a marker vanishes.
+		// Check the store we actually pinned, before packing any objects.
+		root, err := filepath.EvalSymlinks(source)
+		if err != nil || view.gitDir != view.commonDir {
+			return errors.Join(errors.New("invalid module store"), err)
+		}
+		if view.gitDir != filepath.Join(root, ".git") {
+			git, common, err := gitDirsOf(super)
+			if err != nil || !within(view.gitDir, filepath.Join(git, "modules")) && !within(view.gitDir, filepath.Join(common, "modules")) {
+				return errors.Join(errors.New("module outside its parent store"), err)
+			}
+			if err := checkSubmodule(root, view.gitDir); err != nil {
+				return err
+			}
+		}
+	}
 	if err := copyObservationIndex(ctx, view); err != nil {
 		return err
 	}
 	env := view.observationEnv(pinnedTransferEnv())
+	if head == "" {
+		data, err := TrustedGitCommand(ctx, source, env, "rev-parse", "--verify", "HEAD^{commit}").Output()
+		head = string(bytes.TrimSuffix(data, []byte("\n")))
+		if err != nil || !ValidObjectID(head) {
+			return errors.Join(errors.New("invalid working module commit"), err)
+		}
+	}
 	if err := TrustedGitCommand(ctx, source, env, "update-index", "--no-split-index", "--no-fsmonitor", "--no-untracked-cache", "--force-write-index").Run(); err != nil {
 		return fmt.Errorf("normalize check index: %w", err)
 	}
@@ -126,4 +168,60 @@ func CopyCheckFile(root *os.File, rel, dst string, admitted func(os.FileInfo) bo
 		return errors.New("check input changed")
 	}
 	return os.Chmod(dst, before.Mode().Perm())
+}
+
+// SeedWorkingGit restores local ignores and available LFS payloads to a
+// fresh working copy. A partial cache is normal. Verify every payload
+// against a pointer in the actual checkout before making it available.
+func SeedWorkingGit(ctx context.Context, source, dst string, localIgnores bool) error {
+	_, common, err := gitDirsOf(source)
+	if err != nil {
+		return err
+	}
+	if localIgnores {
+		data, err := readCheckoutExclude(source, common)
+		if err != nil {
+			return err
+		}
+		if len(data) != 0 {
+			info := filepath.Join(dst, ".git", "info")
+			if err := os.Mkdir(info, 0700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(info, "exclude"), data, 0600); err != nil {
+				return err
+			}
+		}
+	}
+	src, err := os.OpenRoot(common)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if _, err := src.Stat("lfs/objects"); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	to, err := openLFSMetadata(dst)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
+	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	return visitTreeLFSPointers(ctx, dst, string(bytes.TrimSuffix(id, []byte("\n"))), func(p LFSPointer) error {
+		name := lfsMetadataObjectPath(p.OID)
+		if _, err := src.Stat(name); errors.Is(err, os.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if lfsFileMatches(ctx, to, name, p) {
+			return nil
+		}
+		return copyLFSFile(ctx, src, name, to, name, 0600, p, nil)
+	})
 }

@@ -324,3 +324,36 @@ func TestLFSRebaseTargetKeepsTheOriginalIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestSeedWorkingGitOffline(t *testing.T) {
+	source, head, files := lfsFixture(t)
+	payload := files["nested/large.bin"]
+	key := lfsObjectPath(fmt.Sprintf("%x", sha256.Sum256(payload)))
+	from := filepath.Join(source, key)
+	seed := func() (string, error) {
+		dst := t.TempDir()
+		if err := CopyCheckGit(t.Context(), source, dst, head, nil); err != nil {
+			t.Fatal(err)
+		}
+		return dst, SeedWorkingGit(t.Context(), source, dst, false)
+	}
+	dst, err := seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(from, bytes.Repeat([]byte("!"), len(payload)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dst, key)); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("missing independent payload: %v", err)
+	}
+	if _, err := seed(); err == nil {
+		t.Fatal("copied corrupt payload")
+	}
+	if err := os.Remove(from); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed(); err != nil {
+		t.Fatalf("partial cache: %v", err)
+	}
+}
