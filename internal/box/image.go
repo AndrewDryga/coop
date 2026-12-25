@@ -113,6 +113,9 @@ const (
 // Keep commentary out of the rendered recipe. Apple sends it in a bounded builder request.
 // Login shells reset PATH, so install a profile.d entry as well as setting ENV.
 // The node-owned cache mount points seed fresh Docker volumes with the right owner.
+// Install and verify the client launchers and update controls before dropping to node.
+// The filtered SSH ProxyCommand validates both inputs to socat's address and keeps
+// socat as a child so it can explain failures. Only names work with coop net blocked.
 const baseDockerfileTemplate = `ARG NODE_IMAGE=node:26-trixie-slim
 FROM %s AS helpers
 COPY supervisor/main.go /src/main.go
@@ -154,7 +157,6 @@ RUN %s \
  && /usr/local/libexec/coop-module-git/git version \
  && sha256sum -c /usr/local/libexec/coop-module-git/package.sha256
 
-# Entrypoint: shared process supervision.
 COPY <<'ENTRY' /usr/local/bin/coop-entry
 #!/bin/sh
 %s# Sidecar forwarders: for each COOP_FORWARD entry "<hostport>:<service>:<containerport>", listen on
@@ -215,11 +217,6 @@ exec /usr/local/libexec/coop-supervise "$forward_sessions" "$@"
 ENTRY
 RUN chmod +x /usr/local/bin/coop-entry
 
-# A filtered run's ssh reaches a box.ssh host through the gateway (ssh_config.d/coop.conf names this
-# as its ProxyCommand). socat runs as a child, not exec'd, so the script is still there to say why a
-# connection failed. The host and port go into socat's address, so anything but a host name and a
-# port number is refused before it could add an option there. coop net blocked takes only a name,
-# so an address the gateway refused gets the by-name line rather than a hint that would fail.
 COPY <<'SSHPROXY' /usr/local/libexec/coop-ssh-proxy
 #!/bin/sh
 by_name="coop: SSH hosts are reached by name, as listed under box.ssh."
@@ -248,8 +245,6 @@ ENV ASDF_DATA_DIR=/home/node/.asdf \
     KERL_BUILD_DOCS=no \
     KERL_CONFIGURE_OPTIONS="--without-wx --without-observer --without-debugger --without-et --without-megaco --without-javac"
 
-# The clients' launchers, the checks that each runs what the lock installed, and every client's
-# update controls — as root, before the image drops to node.
 %s
 ARG COOP_BOX_UID=1000
 ARG COOP_BOX_GID=1000
