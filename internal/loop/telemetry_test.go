@@ -175,6 +175,14 @@ func TestPreparePeerRecordFileIsPrivateAndFailClosed(t *testing.T) {
 	}
 }
 
+func preparePeerRecordFile(repo, run string) (string, error) {
+	f, err := openPeerLedger(repo, run)
+	if err != nil {
+		return "", err
+	}
+	return f.Name(), f.Close()
+}
+
 func TestCostFromRecords(t *testing.T) {
 	recs := []StageRecord{
 		{Stage: "work", Provider: "claude", Model: "fable-5", CostUSD: 12.5, InTok: 1000, OutTok: 100, Finished: []string{"a"}},

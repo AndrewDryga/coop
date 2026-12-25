@@ -3486,10 +3486,18 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		return finish(code, runErr)
 	}
+	// Both clients wait for --rm on a normal exit. A launch failure
+	// has no stop to announce. Cancellation needs separate cleanup.
+	finishClient := func(code int, runErr error) (int, error) {
+		if started = runErr == nil; started {
+			sections.stopped(stopReason(code, nil, nil))
+		}
+		return finish(code, runErr)
+	}
 	if spec.Ctx != nil {
 		code, runErr := runCancelable(spec.Ctx, stdin, stdout, stderr, args...)
 		if spec.Ctx.Err() == nil {
-			return finish(code, runErr)
+			return finishClient(code, runErr)
 		}
 		if spec.RunID == "" {
 			// There is no exact box identity to remove. Leave the copies for
@@ -3507,16 +3515,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 		return finish(code, errors.Join(runErr, cleanupErr))
 	}
-	code, runErr := runPlain(stdin, stdout, stderr, args...)
-	// The plain client ran the box to its end, so its exit status is the main process's. A client
-	// that could not start is the one case with no box to stop; the deferred narration above
-	// renders that failure.
-	// The plain client ran the box to its end and removed it (--rm), so the stop is confirmed the
-	// moment it returns: there is no teardown of coop's own left to wait for.
-	if started = runErr == nil; started {
-		sections.stopped(stopReason(code, nil, nil))
-	}
-	return finish(code, runErr)
+	return finishClient(runPlain(stdin, stdout, stderr, args...))
 }
 
 // prepareBoxEnvFileWithMarkers picks the env file a run passes to the runtime. Credential scope: the

@@ -205,7 +205,10 @@ func blockConsultTask(root, workdir, id string) error {
 	if !safeTaskID(id) {
 		return errors.New("consult block task id is invalid")
 	}
-	tasks := filepath.Join(workdir, ".agent", "tasks")
+	tasks, err := loopTaskQueue(root, workdir, id)
+	if err != nil {
+		return err
+	}
 	source := filepath.Join(tasks, "10_in_progress", id)
 	destinationDir := filepath.Join(tasks, "50_blocked")
 	destination := filepath.Join(destinationDir, id)

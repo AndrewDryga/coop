@@ -77,10 +77,7 @@ func (a *forkReviewAttempt) run(c *Control, spec box.RunSpec) (int, error) {
 	if err := validateReviewSource(spec.PolicyRepo, a.original); err != nil {
 		return refuse(err)
 	}
-	if c.boxRun != nil {
-		return c.boxRun(spec)
-	}
-	return a.gate.Run(c.cfg, c.rt, spec)
+	return c.runPrivateAgent(a.gate, spec)
 }
 
 func (a *forkReviewAttempt) install(ctx context.Context, repo, base string) error {

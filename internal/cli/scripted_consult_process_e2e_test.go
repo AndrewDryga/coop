@@ -756,6 +756,13 @@ func prepareConsultLoopTask(t *testing.T, repo, id string) {
 	if err := os.WriteFile(filepath.Join(task, "task.md"), []byte("# Deterministic consult telemetry fixture\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	item, ok, err := tasks.CurrentTask(root, id)
+	if err != nil || !ok {
+		t.Fatalf("consult task: %v %v", ok, err)
+	}
+	if _, err := tasks.EnsureTaskInstance(root, item); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func restoreConsultLoopTask(t *testing.T, repo, id string) {

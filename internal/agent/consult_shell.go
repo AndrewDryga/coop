@@ -15,6 +15,11 @@ func consultPeerRowShell(provider, usageFilter string) string {
 	peer_repo=$(git rev-parse --show-toplevel 2>/dev/null || printf '.')
 	peer_dir=$peer_repo/.agent/runs
 	peer_file=$peer_dir/$COOP_RUN_ID.peers.jsonl
+	case "${COOP_PEER_DRAFT:-}" in
+		''|*[!0-9a-f]*) ;;
+		*) peer_dir=$peer_repo/.git
+		   peer_file=$peer_dir/coop-peers-$COOP_PEER_DRAFT ;;
+	esac
 	peer_name=.agent/runs/$COOP_RUN_ID.peers.jsonl
 	[ ! -L "$peer_dir" ] && [ -d "$peer_dir" ] || { __PROVIDER___peer_unrecorded ".agent/runs is not a folder in this box"; return 0; }
 	[ ! -L "$peer_file" ] && [ -f "$peer_file" ] || { __PROVIDER___peer_unrecorded "$peer_name is not a file in this box"; return 0; }

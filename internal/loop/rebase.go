@@ -218,10 +218,7 @@ func (c *Control) runRebaseResolver(spec box.RunSpec, a *rebaseAttempt) (int, er
 	if err := verify(spec.Repo); err != nil {
 		return -1, &box.LaunchRefused{Err: err}
 	}
-	if c.boxRun != nil {
-		return c.boxRun(attempt)
-	}
-	return g.Run(c.cfg, c.rt, attempt)
+	return c.runPrivateAgent(g, attempt)
 }
 
 // Every check-only retry gets a new checkout, even if a previous provider left changes.
@@ -250,11 +247,7 @@ func (c *Control) runRebaseCheck(spec box.RunSpec, check RebaseSpec) (code int, 
 	if err := verify(spec.Repo); err != nil {
 		return refuse(err)
 	}
-	if c.boxRun != nil {
-		code, err = c.boxRun(attempt)
-	} else {
-		code, err = gate.Run(c.cfg, c.rt, attempt)
-	}
+	code, err = c.runPrivateAgent(gate, attempt)
 	if stopErr := gate.Validate(); stopErr != nil {
 		return refuse(errors.Join(err, stopErr))
 	}

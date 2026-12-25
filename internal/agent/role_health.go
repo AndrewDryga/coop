@@ -33,6 +33,11 @@ coop_role_file_ready() {
 	coop_role_repo=$(git rev-parse --show-toplevel 2>/dev/null || printf '.')
 	coop_role_dir=$coop_role_repo/.agent/runs
 	coop_role_file=$coop_role_dir/$COOP_RUN_ID.peers.jsonl
+	case "${COOP_PEER_DRAFT:-}" in
+		''|*[!0-9a-f]*) ;;
+		*) coop_role_dir=$coop_role_repo/.git
+		   coop_role_file=$coop_role_dir/coop-peers-$COOP_PEER_DRAFT ;;
+	esac
 	[ ! -L "$coop_role_dir" ] && [ -d "$coop_role_dir" ] || return 1
 	[ ! -L "$coop_role_file" ] && [ -f "$coop_role_file" ] || return 1
 	coop_role_links=$(stat -c %h "$coop_role_file" 2>/dev/null || stat -f %l "$coop_role_file" 2>/dev/null || :)

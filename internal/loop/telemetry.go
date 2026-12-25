@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -296,44 +295,41 @@ type PeerRecord struct {
 	ReportedCost   *float64 `json:"reported_cost,omitempty"`
 }
 
-// preparePeerRecordFile creates the one append target a consult wrapper may use for this run.
+// openPeerLedger creates the one append target a consult wrapper may use for this run.
 // The host owns publication: the wrapper never creates or follows a repository-provided path.
-func preparePeerRecordFile(repo, run string) (path string, err error) {
+func openPeerLedger(repo, run string) (*os.File, error) {
 	if !safeRunID(run) {
-		return "", fmt.Errorf("invalid run id")
+		return nil, fmt.Errorf("invalid run id")
 	}
 	runsRoot, err := openRunsRoot(repo, true)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer runsRoot.Close()
 	name := run + ".peers.jsonl"
-	f, err := runsRoot.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := runsRoot.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	remove := true
+	ok := false
 	defer func() {
-		if closeErr := f.Close(); err == nil && closeErr != nil {
-			err = closeErr
-		}
-		if remove {
+		if !ok {
+			f.Close()
 			_ = runsRoot.Remove(name)
 		}
 	}()
 	if err = f.Chmod(0o600); err != nil {
-		return "", err
+		return nil, err
 	}
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return "", fmt.Errorf("peer usage target is not a private regular file")
+		return nil, fmt.Errorf("peer usage target is not a private regular file")
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Nlink != 1 {
-		return "", fmt.Errorf("peer usage target must have exactly one hardlink")
+	if info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, fmt.Errorf("peer usage target must have exactly one hardlink")
 	}
-	remove = false
-	return filepath.Join(repo, ".agent", "runs", name), nil
+	ok = true
+	return f, nil
 }
 
 func removeEmptyPeerRecordFile(path string) {

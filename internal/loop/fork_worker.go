@@ -49,10 +49,7 @@ func (a *forkWorkerAttempt) run(c *Control, spec box.RunSpec) (int, error) {
 		spec.ActivityRepo = a.repo
 		spec.ActivityKind = forkspace.ExecutionLocalLoop
 	}
-	if c.boxRun != nil {
-		return c.boxRun(spec)
-	}
-	return a.gate.Run(c.cfg, c.rt, spec)
+	return c.runPrivateAgent(a.gate, spec)
 }
 
 func (a *forkWorkerAttempt) park() error {

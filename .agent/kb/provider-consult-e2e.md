@@ -2,8 +2,8 @@
 name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
-sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-12-18
+sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/peer_draft.go, internal/loop/peer_draft_test.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
+updated: 2026-12-25
 ---
 
 `make provider-scripted-e2e` is the blocking consult contract. A strict external co:op binary mounts
@@ -78,9 +78,12 @@ image whose entrypoint is not coop-entry, the scripted fixture — the caller's 
 that runs a wrapper must pin the variable, since a coop box sets it for everything inside:
 `internal/consult/main_test.go` unsets it, the delegate harness scrubs `COOP_*`.
 
-Preset role health shares the host-created private `<run>.peers.jsonl` ledger with usage rows.
-Wrappers resolve the Git top level when they append, so a consult launched from a monorepo
-subproject still reaches the run ledger. Quarantine is exact-target and run-scoped, and only a
+Preset role health and usage share a host-created private `<run>.peers.jsonl` ledger.
+The loop keeps its descriptor open. A private worker sees only a per-attempt draft in
+its own Git store (`COOP_PEER_DRAFT`), seeded with permanent failures for that run.
+After the attempt the host checks the seed, run, size and ledger identity before
+appending new rows. The worker never needs access to the host runs directory.
+Wrappers resolve the Git top level even when launched from a subproject. Quarantine is exact-target and run-scoped, and only a
 recorded permanent failure activates it. The empty ledger must therefore decode to an explicit
 false: jq 1.6 can exit zero for `jq -e select(...)` over an empty stream, which otherwise makes
 every advisor look already quarantined before its first call. `coop_role_quarantined` slurps the
@@ -88,7 +91,7 @@ bounded ledger and tests the explicit boolean returned by `any(...)` instead.
 
 The loop names that ledger in `COOP_RUN_ID` only for a box that can consult (peers or a preset) and
 only after it created the file. Plain runs and remote sessions get no variable, so its absence means
-nothing to record. With it set, a ledger the box cannot use (no `.agent/runs`, wrong mode, a swapped
+nothing to record. With it set, a ledger or draft the box cannot use (missing folder, wrong mode, a swapped
 path) is reported once per box on stderr, `[codex: usage not recorded: …]`, using a marker in
 `TMPDIR`. Usage the provider did not report stays quiet. Before 2026-11-06 only preset boxes got the
 variable, so a `--peer` loop recorded no consult at all and no test noticed.
@@ -147,6 +150,8 @@ in final/state/log. Wrapper fixtures preserve a partial reply at exit0; they do 
 native lead carries its caveats through synthesis. No prose-to-verdict parser is involved.
 
 ## Changelog
+
+- 2026-12-25 — Track private worker drafts and the host ledger across attempts.
 - 2026-12-14 — Prove file reads in headless peers with a nonce withheld from their prompts.
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: consult usage, stream shape and the live ring
   name antigravity (`antigravityConsultText`, `antigravityConsultUsage`); the rg trap is stated

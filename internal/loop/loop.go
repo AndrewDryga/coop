@@ -628,12 +628,20 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 	defer cleanupServices()
 	c.peerLedger = false
 	if len(peers) > 0 || c.preset != nil {
-		peerPath, peerErr := preparePeerRecordFile(repo, runid)
+		peer, peerErr := openPeerLedger(repo, runid)
 		if peerErr != nil {
 			ui.Warn("telemetry: could not prepare peer usage for this run: %v", peerErr)
 		} else {
-			c.peerLedger = true
-			defer removeEmptyPeerRecordFile(peerPath)
+			c.peerLedger, c.peerFile = true, peer
+			defer func() {
+				c.peerLedger, c.peerFile = false, nil
+				if info, err := os.Lstat(peer.Name()); err == nil {
+					if held, err := peer.Stat(); err == nil && os.SameFile(info, held) {
+						removeEmptyPeerRecordFile(peer.Name())
+					}
+				}
+				peer.Close()
+			}()
 		}
 	}
 	c.streamSeq, c.streamOff = 0, false

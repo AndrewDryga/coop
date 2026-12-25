@@ -810,8 +810,15 @@ func assertForkMounts(t *testing.T, suite *directProcessSuite, trace []*processT
 	run := oneProcessEvent(t, trace, "runtime", "run")
 	start := oneProcessEvent(t, trace, "provider", "start")
 	wantRepo := processTracePath(suite.layout.Root, ws)
-	if private && run.Run != nil {
+	if run.Run != nil {
 		prefix := fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/local-sessions/", sha256.Sum256([]byte(ws)))
+		if !private {
+			parent, id, err := forkspace.ResolveProjectBinding(ws)
+			if err != nil || id == nil {
+				t.Fatalf("worker binding: %v", err)
+			}
+			prefix = fmt.Sprintf("<root>/home/.local/state/coop/forks/%x/%s/", sha256.Sum256([]byte(parent)), forkspace.WorkerDraftKey(*id))
+		}
 		rel, ok := strings.CutPrefix(run.Run.HostWorkdir, prefix)
 		key, suffix, cut := strings.Cut(rel, "/checkout-")
 		if !ok || !cut || len(key) != 32 || len(suffix) != 8 || strings.Trim(key+suffix, "0123456789abcdef") != "" {

@@ -103,6 +103,9 @@ type sessionRun struct {
 }
 
 func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int, err error) {
+	// Setup needs a context. A nil launch context keeps the CLI's own
+	// interrupt listener in charge of a foreground box.
+	launchCtx := spec.Ctx
 	resume := launch.resume
 	var checkpoint box.SessionCheckpoint
 	if spec.Ctx == nil {
@@ -145,6 +148,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 		return 1, err
 	}
 	before := box.SessionGitFacts(run.Repo)
+	run.Ctx = launchCtx
 	code, runErr := g.Run(a.cfg, a.rt, run)
 	launch.started = code >= 0
 	if before != nil && !spec.Quiet {

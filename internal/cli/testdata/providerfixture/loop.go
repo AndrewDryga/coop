@@ -1790,6 +1790,11 @@ func fixtureProject(root string, run runCommand) string {
 		} else if id.Name != name {
 			return ""
 		}
+		parent, id, err := forkspace.ResolveProjectBinding(project)
+		if err == nil && id != nil && id.Name == name && string(id.Generation) == labels[box.LabelForkGeneration] &&
+			fixtureCheckout(root, parent, run.HostWorkdir, forkspace.WorkerDraftKey(*id), 32) {
+			return project
+		}
 	}
 	if fixtureCheckout(root, project, run.HostWorkdir, "local-sessions", 32) || fixtureCheckout(root, project, run.HostWorkdir, "local-reviews", 64) {
 		return project
@@ -1851,6 +1856,26 @@ func loopTaskQueue(root, repo, taskID string) (string, error) {
 		}
 	}
 
+	// Fork edits live in a generation-specific checkout. The fixture
+	// task server still operates on the exact assignment projection.
+	parent := filepath.Join(root, "repo")
+	if strings.HasPrefix(filepath.Base(filepath.Dir(filepath.Dir(repo))), "worker-drafts-") {
+		ids, errs := forkspace.GenerationIdentities(parent)
+		if len(errs) > 0 {
+			return "", errors.Join(errs...)
+		}
+		queueRoots = nil
+		for _, id := range ids {
+			if fixtureCheckout(root, parent, repo, forkspace.WorkerDraftKey(id), 32) {
+				work := forkspace.Workspace(parent, id.Name)
+				if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
+					return "", err
+				}
+				assignment := filepath.Base(filepath.Dir(repo))
+				queueRoots = append(queueRoots, filepath.Join(work, ".coop", "task-executions", string(id.Generation), assignment, "tasks"))
+			}
+		}
+	}
 	var matches []string
 	for _, candidate := range queueRoots {
 		info, err := os.Lstat(candidate)

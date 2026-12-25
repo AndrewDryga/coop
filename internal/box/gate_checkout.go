@@ -151,6 +151,20 @@ func (spec RunSpec) gateMounts() gateMountScope {
 
 func (g *GateCheckout) Dir() string { return g.dir }
 
+// OpenPeerStore pins the same private store that the next agent command
+// will use. The loop owns the returned descriptor.
+func (g *GateCheckout) OpenPeerStore() (*os.File, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.git == nil {
+		return nil, errors.New("missing private Git store")
+	}
+	if err := g.checkRoots(); err != nil {
+		return nil, err
+	}
+	return safefile.CloneDir(g.git)
+}
+
 func gateDirectoryMatches(path string, pinned *os.File) bool {
 	if pinned == nil {
 		return false
@@ -413,6 +427,10 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	if g.mergeSource != nil {
 		spec.Workdir = Workdir(cfg, g.fork)
 	}
+	ctx := spec.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if g.draft != nil {
 		if e := g.draft.edits; e != nil {
 			if len(g.draft.record.Completion) != 0 {
@@ -422,7 +440,7 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 				return -1, errors.Join(err, errors.New("finish the pending task update before running more commands"))
 			}
 		}
-		bound, err := g.draft.startWriter(spec.Ctx, rt)
+		bound, err := g.draft.startWriter(ctx, rt)
 		if err != nil {
 			return -1, err
 		}
@@ -433,7 +451,7 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	var stop func() error
 	if g.draft != nil && g.draft.edits != nil && !g.draft.borrowed && g.worker.reviewKey == "" {
 		var err error
-		stop, err = g.draft.edits.watch(spec.Ctx)
+		stop, err = g.draft.edits.watch(ctx)
 		if err != nil {
 			return -1, err
 		}

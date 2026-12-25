@@ -34,10 +34,13 @@ func TestUnconfirmedCompletionStopIsLogged(t *testing.T) {
 	writeTaskFile(t, filepath.Join(repo, ".agent", "loop.yaml"), "work:\n  command: [say-hi]\n")
 	cfg := openConfig(&config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), Homes: true})
 	c := New(cfg, runtime.Runtime{Name: "true"}, "test", Host{})
-	c.boxRun = func(box.RunSpec) (int, error) {
-		writeTaskFile(t, filepath.Join(repo, "hi.txt"), "hi\n")
-		git("add", "hi.txt")
-		git("commit", "-m", "Say hi\n\nCoop-Task: "+id)
+	c.boxRun = func(spec box.RunSpec) (int, error) {
+		if spec.Repo == repo || spec.PolicyRepo != repo {
+			t.Fatal("expected a private worker checkout")
+		}
+		writeTaskFile(t, filepath.Join(spec.Repo, "hi.txt"), "hi\n")
+		runWorkerGit(git, spec.Repo, "add", "hi.txt")
+		runWorkerGit(git, spec.Repo, "commit", "-m", "Say hi\n\nCoop-Task: "+id)
 		return 0, nil
 	}
 	var code int

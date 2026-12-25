@@ -289,9 +289,14 @@ func TestProviderAccountsLiveContractController(t *testing.T) {
 			_, _ = io.WriteString(spec.Stdout, "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"not logged in\"}\n")
 			return 1, nil
 		}
-		writeTaskFile(t, filepath.Join(layout.Repo, accountLiveFile), marker+"\n")
+		if spec.Repo == layout.Repo || spec.PolicyRepo != layout.Repo {
+			t.Fatal("account recovery needs the assigned private checkout")
+		}
+		worker := layout
+		worker.Repo = spec.Repo
+		writeTaskFile(t, filepath.Join(worker.Repo, accountLiveFile), marker+"\n")
 		for _, args := range [][]string{{"add", accountLiveFile}, {"diff", "--check"}, {"commit", "-qm", "test: account recovery\n\nCoop-Task: " + accountLiveTaskID}} {
-			if err := accountLiveFixtureGit(layout, args...); err != nil {
+			if err := accountLiveFixtureGit(worker, args...); err != nil {
 				t.Fatal(err)
 			}
 		}

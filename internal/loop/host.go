@@ -115,6 +115,7 @@ type Control struct {
 	proposalOutbox string
 	logMarks       func(task string)
 	runID          string // names the run's telemetry files under .agent/runs
+	peerFile       *os.File
 	peerLedger     bool   // Run created .agent/runs/<runID>.peers.jsonl, so consult boxes get COOP_RUN_ID
 	finalMessage   string // the last attempt's final agent message, from the provider's message events
 	streamSeq      int    // streaming box attempt sequence within runID
