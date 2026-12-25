@@ -69,7 +69,7 @@ func TestForkReviewUpdate(t *testing.T) {
 }
 
 func TestPendingForkWorker(t *testing.T) {
-	for _, kind := range []string{"install", "crash", "missing receipt", "interrupted", "decline", "stale"} {
+	for _, kind := range []string{"install", "custom", "crash", "missing receipt", "interrupted", "decline", "stale"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newAcceptedFork(t)
 			r, ok, err := readPendingReviewRecord(f.queue, f.id)
@@ -77,6 +77,13 @@ func TestPendingForkWorker(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.ForkWork = &ForkWork{Assignment: f.owner.AssignmentID, Before: f.plan.BaseHead, Head: r.EndHead, Draft: "checkout-aaaabbbb", Audit: "protected audit"}
+			if kind == "custom" {
+				r.ForkWork.Custom = true
+				if r.ForkWork.valid(r) {
+					t.Fatal("custom command waived an existing audit")
+				}
+				r.ForkWork.Audit = ""
+			}
 			r.Prepared = kind == "interrupted" || kind == "crash" || kind == "missing receipt"
 			if kind == "missing receipt" {
 				r.Fingerprint.Receipt = "11111111111111111111111111111111"
@@ -110,6 +117,11 @@ func TestPendingForkWorker(t *testing.T) {
 			}
 			if _, err := RequireForkReview(f.repo, f.owner.Fork, f.owner.AssignmentID, f.plan); err == nil {
 				t.Fatal("review admitted before worker publication")
+			}
+			changed := p.Update
+			changed.Custom = !changed.Custom
+			if err := changed.Check(f.repo, f.owner.Fork, r.EndHead, true); err == nil {
+				t.Fatal("changed command mode accepted")
 			}
 			if kind == "decline" {
 				if err := p.Update.CancelWork(f.repo, f.owner.Fork); err != nil {

@@ -210,3 +210,30 @@ func (a *forkWorkerAttempt) debug(c *Control, spec box.RunSpec) (code int, err e
 	}
 	return g.RunWorkerShell(c.cfg, c.rt, spec)
 }
+
+func (c *Control) resumeForkCommand(spec RunSpec, hosts []string, cohort tasks.PendingReviewCohort) error {
+	ref := spec.ActivityTask
+	if spec.PublishWorker == nil || ref == nil || spec.ActivityKind != forkspace.ExecutionForkLoop || len(hosts) != 1 || len(cohort.Subjects) != 1 || len(cohort.Parked)+len(cohort.Deferred)+len(cohort.Dropped) != 0 {
+		return tasks.ErrForkReviewStale
+	}
+	r := cohort.Subjects[0]
+	u := r.ForkUpdate
+	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+	if u == nil || !u.Custom || u.Assignment != ref.Assignment || u.Subject != ref.ID || u.Signing != "" || spec.Repo != forkspace.Workspace(spec.ActivityRepo, id.Name) {
+		return tasks.ErrForkReviewStale
+	}
+	head, err := forkspace.GitOutErr(spec.Repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil || head != r.EndHead {
+		return errors.Join(err, tasks.ErrForkReviewStale)
+	}
+	if err := u.Check(spec.ActivityRepo, id, head, false); err != nil {
+		return err
+	}
+	if _, err := tasks.PendingReviewCommits(spec.Repo, head, cohort.Subjects); err != nil {
+		return err
+	}
+	if forkspace.WantsSigning() {
+		return c.signResumedWorker(spec.Repo, hosts, &cohort, &head)
+	}
+	return nil
+}

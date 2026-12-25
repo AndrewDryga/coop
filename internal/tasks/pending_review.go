@@ -675,7 +675,14 @@ func validatePendingReviewPlan(plan PendingReviewPlan) error {
 	return nil
 }
 
+func (r PendingReviewRecord) freshCommand() bool {
+	return r.Phase == PendingReviewSignoff && r.Round == 0 && !r.RoundStarted && r.Previous == nil && r.Reviewed == nil && r.Finding == "" && r.TaggedRepair == nil && !r.ReclosedWithoutCommit
+}
+
 func validatePendingReviewRecord(record PendingReviewRecord) error {
+	if u := record.ForkUpdate; u != nil && u.Custom && (u.Draft == "" || u.Audit != "" || !record.freshCommand() || record.ForkWork != nil || record.Prepared) {
+		return ErrForkReviewStale
+	}
 	if record.ForkWork != nil && !record.ForkWork.valid(record) {
 		return errors.New("invalid private worker completion")
 	}

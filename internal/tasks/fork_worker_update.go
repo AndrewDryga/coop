@@ -11,11 +11,12 @@ import (
 // ForkWork is stored with the prepared completion, before the receipt is
 // written. Neither a draft alone nor a move to done permits publication.
 type ForkWork struct {
+	Custom                                         bool `json:",omitempty"`
 	Assignment, Before, Head, Draft, Audit, Reopen string
 }
 
 func (w ForkWork) valid(record PendingReviewRecord) bool {
-	return len(w.Assignment) == 32 && w.Draft != "" && forkspace.ValidObjectID(w.Before) &&
+	return (!w.Custom || w.Audit == "" && w.Reopen == "" && record.freshCommand()) && len(w.Assignment) == 32 && w.Draft != "" && forkspace.ValidObjectID(w.Before) &&
 		forkspace.ValidObjectID(w.Head) && w.Head == record.EndHead && record.Phase == PendingReviewSignoff &&
 		record.ForkUpdate == nil && (w.Audit == "" || w.Audit == "between audit" || w.Audit == "protected audit")
 }
@@ -67,7 +68,7 @@ func PendingForkWorker(repo string, id forkspace.Identity) (*PendingForkWork, er
 		if pending != nil {
 			return nil, errors.New("multiple outstanding fork worker installations")
 		}
-		u := ForkReviewUpdate{Assignment: owner.AssignmentID, Subject: a.Item.ID, Draft: record.ForkWork.Draft, Before: record.ForkWork.Before}
+		u := ForkReviewUpdate{Custom: record.ForkWork.Custom, Assignment: owner.AssignmentID, Subject: a.Item.ID, Draft: record.ForkWork.Draft, Before: record.ForkWork.Before}
 		err = u.withSubject(repo, id, func(root string, r PendingReviewRecord) error {
 			if root != queue || r.ForkWork == nil || r.ForkWork.Assignment != u.Assignment || !r.ForkWork.valid(r) || a.Record.Task == nil || r.Task.Ref.ID != u.Subject {
 				return ErrForkReviewStale
@@ -186,4 +187,41 @@ func workerSigning(plan PendingReviewPlan, head, target string) error {
 		return staleReview(err)
 	}
 	return nil
+}
+
+// Called under the fork and canonical owner locks. An installed command
+// needs its exact worker receipt and tip, never a synthetic review verdict.
+func holdCommandReceipt(repo string, a LocatedForkAssignment, queue string) (*os.File, error) {
+	r, ok, err := readPendingReviewRecord(queue, a.Item.ID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if r.ForkWork != nil {
+		return nil, ErrForkReviewStale
+	}
+	u := r.ForkUpdate
+	if u == nil || !u.Custom {
+		return nil, nil
+	}
+	held, err := lockLeaseAuthorityExclusive(queue, a.Item.ID, false)
+	if err != nil {
+		return nil, err
+	}
+	current, err := projectedReview(repo, a, queue, held)
+	if err == nil && (!pendingReviewRecordMatchesExpected(current, r) || u.Assignment != a.Record.Fork.AssignmentID || u.Subject != a.Item.ID || u.Signing != "" || !r.freshCommand()) {
+		err = ErrForkReviewStale
+	}
+	if err == nil {
+		ws := forkspace.Workspace(repo, a.Record.Fork.Fork.Name)
+		head, e := pendingReviewHead(ws)
+		if e != nil || head != current.EndHead {
+			err = staleReview(e)
+		} else {
+			_, err = PendingReviewCommits(ws, head, []PendingReviewRecord{current})
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, unlockLeaseFile(held))
+	}
+	return held, nil
 }

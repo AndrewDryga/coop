@@ -1699,6 +1699,17 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	if err != nil {
 		return ProjectionResult{}, err
 	}
+	var command bool
+	if result.State == StateDone {
+		held, err := holdCommandReceipt(authorityRepo, LocatedForkAssignment{Root: root, Item: canonical, Record: record}, queue)
+		if err != nil {
+			return ProjectionResult{}, err
+		}
+		if held != nil {
+			defer unlockLeaseFile(held)
+			command = true
+		}
+	}
 	// A person may have edited the project's task.md while the fork held the task. Text the fork's
 	// copy lacks stays in the project's file. For an unfinished task the fork's next resume copies it
 	// or stops on it. A finished task's copy holds the ticked checklist the completion was checked
@@ -1761,6 +1772,13 @@ func acceptForkProjectionLocked(authorityRepo, root, id string, expected ForkTas
 	record.Fork.UpdatedAt = time.Now().UTC()
 	if err := lock.Write(record); err != nil {
 		return ProjectionResult{}, err
+	}
+	// Keep the receipt through the owner checkpoint. A restart before
+	// that write must still recognize work already installed in the fork.
+	if command {
+		if err := removePendingReviewRecord(queue, id); err != nil {
+			return ProjectionResult{}, err
+		}
 	}
 	if cannotBothStand {
 		// Named last: a blocked hand-back moved the project's folder above. The fork's file by the

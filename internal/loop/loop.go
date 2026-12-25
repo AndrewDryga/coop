@@ -376,6 +376,16 @@ func (c *Control) Run(spec RunSpec) (exit int, result error) {
 	if len(duplicates) > 0 {
 		return 1, fmt.Errorf("aggregated loop cannot safely distinguish non-archived task id(s) present in multiple queues: %s — rename the duplicates or select one queue with --tasks", strings.Join(duplicates, ", "))
 	}
+	for _, r := range pendingReview.Subjects {
+		if u := r.ForkUpdate; u != nil && u.Custom {
+			// Installation finished before the controller could accept the
+			// projection. Resume even if work.command has since changed.
+			if err := c.resumeForkCommand(spec, hosts, pendingReview); err != nil {
+				return 1, err
+			}
+			return 0, nil
+		}
+	}
 	resumingCohort := len(pendingReview.Subjects) > 0
 	var restored restoredReviewers
 	if resumingCohort {
@@ -1205,7 +1215,7 @@ reviewAgain:
 			// the folder-move) gets the crash/reopen disambiguation line. Empty prefix → prompt unchanged.
 			workRepo := repo
 			var worker *forkWorkerAttempt
-			if forkName == "" || spec.PublishWorker != nil && len(custom) == 0 {
+			if forkName == "" || spec.PublishWorker != nil {
 				var err error
 				if forkName == "" {
 					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
@@ -2148,11 +2158,16 @@ reviewAgain:
 				}
 				if worker != nil && !worker.localWorker() {
 					workerUpdate, receiptErr = worker.update(assigned.Item.ID, c.activityTask.Assignment, forkName, headAfter, loopStartHead, gateSources, leftUncommitted, betweenEnabled)
+					if workerUpdate != nil && len(custom) > 0 && receiptErr == nil {
+						// A custom work command has no per-task reviewer. The fork
+						// still owes its separate final candidate review.
+						workerUpdate.Custom, workerUpdate.Audit = true, ""
+					}
 					if workerUpdate != nil && lease.Reopen != nil {
 						workerUpdate.Reopen = lease.Reopen.Generation
 					}
 				}
-				if len(custom) == 0 && (!noChangeAccepted || boundNoChange) {
+				if (len(custom) == 0 || workerUpdate != nil && workerUpdate.Custom && !noChangeAccepted) && (!noChangeAccepted || boundNoChange) {
 					if receiptErr == nil {
 						if workerUpdate == nil {
 							receiptErr = lease.MarkCompletedForReview(workRepo, assignedCompletion.Item, reviewPlan, iterHead == headAfter)

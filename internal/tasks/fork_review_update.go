@@ -24,6 +24,7 @@ func staleReview(err error) error {
 // ForkReviewUpdate binds an installation to one host-accepted completion,
 // including the exact review round and receipt. It grants no task verdict.
 type ForkReviewUpdate struct {
+	Custom                      bool   `json:",omitempty"`
 	Signing                     string `json:",omitempty"`
 	Before                      string `json:",omitempty"`
 	Draft                       string `json:",omitempty"`
@@ -60,7 +61,7 @@ func (u ForkReviewUpdate) Check(repo string, id forkspace.Identity, head string,
 		if record.ForkUpdate != nil && *record.ForkUpdate == u && record.EndHead == head {
 			return nil
 		}
-		if w := record.ForkWork; (w != nil) != (u.Draft != "") || w != nil && (w.Before != u.Before || w.Draft != u.Draft || w.Head != head || w.Assignment != u.Assignment || w.Audit != u.Audit) {
+		if w := record.ForkWork; (w != nil) != (u.Draft != "") || w != nil && (w.Custom != u.Custom || w.Before != u.Before || w.Draft != u.Draft || w.Head != head || w.Assignment != u.Assignment || w.Audit != u.Audit) {
 			return ErrForkReviewStale
 		}
 		if digest, err := forkReviewDigest(record); err != nil || digest != u.Digest {

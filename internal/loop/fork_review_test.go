@@ -229,7 +229,7 @@ func workerAssignmentFixture(t *testing.T) (parent, ws, base string, git func(..
 }
 
 func TestPrivateWorkerCompletion(t *testing.T) {
-	for _, kind := range []string{"ordinary", "no change", "dirty restart", "advanced", "protected", "crash", "approved", "declined", "concurrent"} {
+	for _, kind := range []string{"ordinary", "custom", "custom crash", "custom stale", "custom no change", "custom signing", "no change", "dirty restart", "advanced", "protected", "crash", "approved", "declined", "concurrent"} {
 		t.Run(kind, func(t *testing.T) {
 			parent, ws, base, git, id, _, assignment := workerAssignmentFixture(t)
 			queue := assignment.Owner.Projection
@@ -250,6 +250,10 @@ func TestPrivateWorkerCompletion(t *testing.T) {
 			defer forkspace.EndExecution(parent, controller)
 			c, _ := reviewOnlyControl(t, ws, "AUDIT EVIDENCE — subject — gate: checked — findings: none\nREVIEW COMPLETE — PASS — reopened: none")
 			ctl := forkctl.New(c.cfg, c.rt, forkctl.Host{})
+			custom := strings.HasPrefix(kind, "custom")
+			if custom {
+				writeTaskFile(t, filepath.Join(ws, ".agent", "loop.yaml"), "mcp: false\nwork:\n  command: [make, task]\n")
+			}
 			respond := c.boxRun
 			dir, head := "", ""
 			if kind == "dirty restart" || kind == "advanced" {
@@ -274,7 +278,7 @@ func TestPrivateWorkerCompletion(t *testing.T) {
 				if s.TaskTools == nil {
 					return respond(s)
 				}
-				if dir != "" || s.Repo == ws || s.PolicyRepo != ws || s.Workdir != ws || s.AssignedTask != "subject" {
+				if s.AgentCommand == custom || dir != "" || s.Repo == ws || s.PolicyRepo != ws || s.Workdir != ws || s.AssignedTask != "subject" {
 					t.Fatalf("wrong worker %q %q %q", s.Repo, s.PolicyRepo, s.AssignedTask)
 				}
 				dir = s.Repo
@@ -292,7 +296,7 @@ func TestPrivateWorkerCompletion(t *testing.T) {
 					git("-C", dir, "add", "mine")
 				}
 				args := map[string]any{"id": "subject", "unrun_checks": []string{}}
-				if kind == "no change" || kind == "dirty restart" {
+				if kind == "no change" || kind == "custom no change" || kind == "dirty restart" {
 					args["outcome"] = "already_satisfied"
 					args["reason"] = "The existing base implementation meets the task."
 					args["evidence"] = "The required checklist and focused inspection passed."
@@ -328,10 +332,10 @@ func TestPrivateWorkerCompletion(t *testing.T) {
 				if kind == "protected" && w.Audit != "protected audit" {
 					t.Fatalf("missed audit: %q", w.Audit)
 				}
-				if w.Before != base || w.Head != head || w.Draft != filepath.Base(dir) {
+				if w.Custom != custom || w.Before != base || w.Head != head || w.Draft != filepath.Base(dir) {
 					t.Fatal("mismatched installation")
 				}
-				if kind == "crash" {
+				if kind == "crash" || kind == "custom crash" {
 					return stopped
 				}
 				if kind == "concurrent" {
@@ -339,7 +343,71 @@ func TestPrivateWorkerCompletion(t *testing.T) {
 				}
 				return ctl.PublishWorker(ctx, parent, id, controller, &w)
 			}
-			code, err := c.Run(RunSpec{Repo: ws, Image: "fixture", Agent: "claude", Queues: []string{rel}, ProposalOutbox: filepath.Join(filepath.Dir(rel), "proposals"), Sink: io.Discard, ForkName: id.Name, ForkGeneration: string(id.Generation), ForkOwner: "test", ActivityRepo: parent, ActivityKind: forkspace.ExecutionForkLoop, ActivityTask: task, PublishWorker: publish, Continue: "coop fork writer", Rotation: rts("work"), MaxTasks: 1})
+			spec := RunSpec{Repo: ws, Image: "fixture", Agent: "claude", Queues: []string{rel}, ProposalOutbox: filepath.Join(filepath.Dir(rel), "proposals"), Sink: io.Discard, ForkName: id.Name, ForkGeneration: string(id.Generation), ForkOwner: "test", ActivityRepo: parent, ActivityKind: forkspace.ExecutionForkLoop, ActivityTask: task, PublishWorker: publish, Continue: "coop fork writer", Rotation: rts("work"), MaxTasks: 1}
+			code, err := c.Run(spec)
+			if custom {
+				if kind == "custom crash" {
+					if !errors.Is(err, stopped) {
+						t.Fatalf("expected interruption: %v", err)
+					}
+					if err := ctl.PublishWorker(t.Context(), parent, id, controller, nil); err != nil {
+						t.Fatal(err)
+					}
+				} else if err != nil || code != 0 {
+					t.Fatalf("custom command: %d %v", code, err)
+				}
+				if kind == "custom no change" {
+					if head != base {
+						t.Fatal("no-change command installed work")
+					}
+					if result, err := tasks.AcceptForkProjection(parent, assignment.Task.Root, "subject", assignment.Owner); err != nil || result.State != tasks.StateDone {
+						t.Fatalf("accept %s: %v", result.State, err)
+					}
+					return
+				}
+				if kind == "custom signing" {
+					cohort, err := tasks.LoadPendingReviews(ws, []string{queue})
+					if err != nil {
+						t.Fatal(err)
+					}
+					git("-C", dir, "-c", "user.name=Signer", "-c", "user.email=signer@example.org", "commit", "--amend", "--no-edit", "-q")
+					signed := forkspace.GitOut(dir, "rev-parse", "HEAD")
+					if err := forkspace.ImportIsolatedObjects(t.Context(), dir, ws, signed); err != nil {
+						t.Fatal(err)
+					}
+					if err := tasks.PrepareWorkerSigning(cohort.Plan, head, signed); err != nil {
+						t.Fatal(err)
+					}
+					git("-C", ws, "update-ref", "HEAD", signed, head)
+					head = signed
+				}
+				if resume, err := tasks.ResumeForkReview(parent, assignment.Owner, "subject"); !resume || err != nil {
+					t.Fatalf("missing installed command %v", err)
+				}
+				if head == "" || forkspace.GitOut(ws, "rev-parse", "HEAD") != head {
+					t.Fatal("wrong custom tip")
+				}
+				if kind == "custom stale" {
+					git("-C", ws, "update-ref", "HEAD", base, head)
+					if _, err := tasks.AcceptForkProjection(parent, assignment.Task.Root, "subject", assignment.Owner); err == nil {
+						t.Fatal("accepted a different head")
+					}
+					git("-C", ws, "update-ref", "HEAD", head, base)
+				}
+				writeTaskFile(t, filepath.Join(ws, ".agent", "loop.yaml"), "mcp: false\n")
+				resumed, _ := reviewOnlyControl(t, ws, "")
+				resumed.boxRun = func(box.RunSpec) (int, error) { t.Fatal("started a provider for installed work"); return 1, nil }
+				if code, err := resumed.Run(spec); code != 0 || err != nil {
+					t.Fatalf("resume %d: %v", code, err)
+				}
+				if result, err := tasks.AcceptForkProjection(parent, assignment.Task.Root, "subject", assignment.Owner); err != nil || result.State != tasks.StateDone {
+					t.Fatalf("accept %s: %v", result.State, err)
+				}
+				if pending, err := tasks.LoadPendingReviews(ws, []string{queue}); err != nil || len(pending.Subjects) != 0 {
+					t.Fatal("custom receipt not retired", err)
+				}
+				return
+			}
 			switch kind {
 			case "dirty restart":
 				if err == nil || dir == "" || forkspace.GitOut(ws, "rev-parse", "HEAD") != base {

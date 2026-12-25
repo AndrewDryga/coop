@@ -120,6 +120,12 @@ from the installed head. Keep private refs and other local data until the
 fork is removed. A retry can amend a private commit absent from the fork,
 so measure the published range from the original fork base.
 
+A custom command also has a completion receipt. Keep its command mode
+through installation and signing. Its next run can finish an interrupted
+handoff even when the current loop file names a different command. Retire
+the receipt under the projected queue lock only after the canonical owner
+records acceptance. The separate fork candidate review still applies.
+
 For a fork update, scan existing settings as well as the changed files.
 Resolve a command from the workspace and from its subproject before
 checking directory bounds. A sibling script can be inside the workspace.
@@ -214,6 +220,8 @@ Each provider refreshes sealed completion requests before queue writes
 and evidence flushes, including tasks submitted while it was parked.
 
 ## Changelog
+
+- 2026-12-25 — Verified custom fork publication and interrupted projection handoff.
 
 - 2026-12-25 — Checked custom retries and debug shells against independent work, private Git settings and queue leases.
 
