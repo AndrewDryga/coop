@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -632,6 +633,68 @@ if touch probe-write; then exit 12; fi
 if touch .git/probe-write; then exit 13; fi`}}
 			if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); err != nil || code != 0 {
 				t.Fatalf("%d %v\n%s", code, err, out.String())
+			}
+		})
+	}
+}
+
+func TestFilesystemSessionCheckoutRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			host, _, _, _ := sourcePair(t)
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			rt := fixtureRuntime(t, cfg)
+			var output bytes.Buffer
+			ctx := t.Context()
+			spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Image: image, Batch: true, Quiet: true, Ctx: ctx, Stdout: &output, Stderr: &output}
+			g, attempt, _, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			var actual string
+			attempt.OnFilesystemReport = func(r FilesystemReport) { actual = r.Backend }
+			attempt.Cmd = []string{"sh", "-ec", `git config --local session.private yes
+test "$(git config --get session.private)" = yes
+git -c user.name=Test -c user.email=test@example.org -c core.hooksPath=/dev/null commit -qm base --allow-empty --only
+printf partial > source
+git add source
+printf working > source
+printf editor > .vscode/settings.json
+if printf hidden > .vscode/future.json; then
+    test "$(cat .vscode/future.json)" = hidden
+fi`}
+			if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
+				t.Fatalf("%s: %d, %v\n%s", actual, code, err, output.String())
+			}
+			if got := localFixtureGit(t, host, "config", "--local", "--list"); strings.Contains(got, "session.private=") {
+				t.Fatal("changed host settings")
+			}
+			assertSource(t, host, ".vscode/future.json", "")
+			if err := g.PublishSession(ctx); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, host, ".vscode/settings.json", "editor")
+			assertSource(t, host, "source", "working")
+			assertSource(t, host, ".vscode/future.json", "")
+			if got := localFixtureGit(t, host, "show", ":source"); got != "partial" {
+				t.Fatalf("staging %q", got)
+			}
+			if got := localFixtureGit(t, host, "config", "--local", "core.hooksPath"); got != "hooks" {
+				t.Fatalf("host hook path %q", got)
 			}
 		})
 	}

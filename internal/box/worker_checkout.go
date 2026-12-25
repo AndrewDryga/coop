@@ -13,6 +13,7 @@ import (
 // A worker's files are private. Its lease, task snapshots and proposal
 // authority stay on the generation's registered workspace.
 type workerAssignment struct {
+	session       *sessionBinding
 	task          forkspace.ExecutionTaskRef
 	queue, outbox string
 	localQueues   []string

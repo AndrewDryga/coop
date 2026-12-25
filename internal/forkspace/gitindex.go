@@ -156,3 +156,50 @@ func (v *gitView) revealLocalChanges(ctx context.Context) error {
 	}
 	return clear("--no-skip-worktree", &skipped)
 }
+
+// PrivateIndexTree seals the staged content of a stopped, independently
+// owned checkout. Only its object store receives new tree objects. Build
+// the tree from the logical stages, never an agent-supplied cache-tree.
+// A partial add must not accidentally stage the rest of the working file.
+func PrivateIndexTree(ctx context.Context, repo string) (string, error) {
+	if err := ValidateIndependentGit(repo); err != nil {
+		return "", err
+	}
+	if err := CheckGitPublication(repo); err != nil {
+		return "", err
+	}
+	before, err := IndexGeneration(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	v, err := fsckGitView(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(v.dir)
+	env := append(v.observationEnv(IndependentGitEnv()), "GIT_INDEX_FILE="+filepath.Join(v.dir, "candidate-index"))
+	git := func(args ...string) *exec.Cmd { return TrustedGitCommand(ctx, repo, env, args...) }
+	if err := git("read-tree", "--empty").Run(); err != nil {
+		return "", err
+	}
+	if err := ImportTrackedEntries(ctx, repo, git("update-index", "-z", "--index-info")); err != nil {
+		return "", err
+	}
+	tree, err := git("write-tree").Output()
+	if err != nil {
+		return "", fmt.Errorf("cannot capture unresolved staging: %w", err)
+	}
+	id := string(bytes.TrimSuffix(tree, []byte("\n")))
+	if !ValidObjectID(id) {
+		return "", errors.New("invalid staged tree")
+	}
+	// --index-info drops the intent-to-add flag. Never turn an intention
+	// into a staged empty file. Keep such an index in the private checkout.
+	if _, err := ObserveGit(ctx, repo, "diff", "--cached", "--quiet", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", id, "--"); err != nil {
+		return "", errors.Join(errors.New("keep incomplete staging in the private checkout"), err)
+	}
+	if after, err := IndexGeneration(ctx, repo); err != nil || after != before {
+		return "", errors.Join(errors.New("staging changed while preparing the update"), err)
+	}
+	return id, ctx.Err()
+}

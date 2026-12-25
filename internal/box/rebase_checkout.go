@@ -167,7 +167,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 	}
 	var g *GateCheckout
 	if worker != nil {
-		if !forkspace.ValidObjectID(head) || !spec.Batch || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || (spec.ActivityKind != forkspace.ExecutionForkLoop && worker.localQueues == nil) ||
+		if !forkspace.ValidObjectID(head) || (!spec.Batch && worker.session == nil) || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || (spec.ActivityKind != forkspace.ExecutionForkLoop && worker.localQueues == nil) ||
 			spec.IsolatedParent != "" || spec.IsolatedFork != (forkspace.Identity{}) || spec.IsolatedTree != "" {
 			return nil, RunSpec{}, errors.New("invalid fork worker role")
 		}
@@ -195,7 +195,7 @@ func newWorkerCheckout(cfg *config.Config, spec RunSpec, head, onto string, work
 		}
 		spec.LoopQueues = queues
 	}
-	if (worker == nil || spec.TaskTools != nil) && !g.accepts(spec) {
+	if (worker == nil || worker.session != nil || spec.TaskTools != nil) && !g.accepts(spec) {
 		if g.draft != nil {
 			return nil, RunSpec{}, errors.Join(errors.New("invalid worker role"), g.ParkWorker())
 		}

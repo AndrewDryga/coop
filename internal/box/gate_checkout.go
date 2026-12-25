@@ -88,6 +88,9 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 			spec.ActivityKind == forkspace.ExecutionGate && spec.ActivityRepo == g.parent && spec.ForkName == "" && spec.ForkGeneration == "" &&
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
+	if g.worker != nil && g.worker.session != nil {
+		return g.worker.session.accepts(g.parent, spec)
+	}
 	if g.worker != nil && g.worker.localQueues != nil {
 		return !spec.Review && spec.Batch && g.acceptsWorker(spec) && spec.PolicyRepo == g.parent &&
 			spec.ActivityKind == forkspace.ExecutionLocalLoop && spec.ActivityRepo == g.parent &&
@@ -315,6 +318,11 @@ func (g *GateCheckout) Close() error {
 	defer g.mu.Unlock()
 	if g.root == nil {
 		return nil
+	}
+	// An interactive checkout may still contain branches, stashes or
+	// unsubmitted files, even after its foreground change was published.
+	if g.worker != nil && g.worker.session != nil {
+		return g.parkLocked()
 	}
 	err := g.retireServices()
 	if g.retain {

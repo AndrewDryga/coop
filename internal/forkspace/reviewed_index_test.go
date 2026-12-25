@@ -2,6 +2,7 @@ package forkspace
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -182,6 +183,68 @@ func TestReviewedIndexRecovery(t *testing.T) {
 				}
 			} else if err == nil || out("ls-files", "-sv") != prior {
 				t.Fatalf("expected refusal and unchanged staging, got %v", err)
+			}
+		})
+	}
+}
+
+func TestPrivateIndexTree(t *testing.T) {
+	for _, mode := range []string{"partial", "split", "intent", "unmerged"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			repo, git := viewTestRepo(t)
+			out := func(args ...string) string { return strings.TrimSpace(string(readOut(t, repo, args...))) }
+			write := func(name, data string) {
+				if err := os.WriteFile(filepath.Join(repo, name), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			base := out("rev-parse", "HEAD")
+			write("tracked.txt", "partial")
+			write("staged", "new")
+			git("add", "tracked.txt", "staged")
+			write("tracked.txt", "other hunk")
+			switch mode {
+			case "split":
+				git("update-index", "--split-index")
+			case "intent":
+				write("new", "unstaged")
+				git("add", "-N", "new")
+			case "unmerged":
+				cmd := exec.Command("git", "update-index", "--index-info")
+				cmd.Dir = repo
+				cmd.Stdin = strings.NewReader("0 " + strings.Repeat("0", len(base)) + "\ttracked.txt\n100644 " + out("rev-parse", ":tracked.txt") + " 2\ttracked.txt\n")
+				if err := cmd.Run(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := IndexGeneration(ctx, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, captureErr := PrivateIndexTree(ctx, repo)
+			after, err := IndexGeneration(ctx, repo)
+			if err != nil || before != after || out("rev-parse", "HEAD") != base {
+				t.Fatal("mutated source staging or history")
+			}
+			if mode == "intent" || mode == "unmerged" {
+				if captureErr == nil {
+					t.Fatal("accepted incomplete index")
+				}
+				return
+			}
+			if captureErr != nil {
+				t.Fatal(captureErr)
+			}
+			if out("show", tree+":tracked.txt") != "partial" || out("show", tree+":staged") != "new" {
+				t.Fatal("incorrect staged snapshot")
+			}
+			host, _ := viewTestRepo(t)
+			if err := ImportIsolatedObjects(ctx, repo, host, tree); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := ObserveGit(ctx, host, "show", tree+":staged"); err != nil || string(data) != "new" {
+				t.Fatalf("staged blob: %q %v", data, err)
 			}
 		})
 	}

@@ -1,0 +1,231 @@
+package box
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"golang.org/x/sys/unix"
+)
+
+// A session has three independent results: its commits, its staging
+// area and the actual files. Check each commit, not just the final diff.
+// A later revert must not hide a change to an automatic startup input.
+func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate) (map[string]string, error) {
+	draft := e.roots[1].Name()
+	names := map[string]string{}
+	budget := 128 << 20
+	payloads := map[string]map[string]bool{}
+	delta := func(before, after string) error {
+		paths := map[string]bool{}
+		payloads[after] = paths
+		visit := func(header, name string) error {
+			fields := strings.Fields(header)
+			if len(fields) != 5 || !utf8.ValidString(name) || !fs.ValidPath(name) || name == "." || len(names) >= 100000 {
+				return ErrHostFilesChanged
+			}
+			for _, mode := range []string{strings.TrimPrefix(fields[0], ":"), fields[1]} {
+				switch mode {
+				case "000000", "100644", "100755":
+				default:
+					return fmt.Errorf("kept the type change to %q in the session", name)
+				}
+			}
+			key := hostsurface.Key(name)
+			if (names[key] != "" && names[key] != name) || e.Outside[key] || e.Outside[name] {
+				return fmt.Errorf("preserving an outside change to %q", name)
+			}
+			if names[key] == "" {
+				old, err := checkoutVersion(ctx, e.roots[0].Name(), fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+				original := e.Original[name]
+				if err != nil || !original.matchesGit(old) && (original.Mode&0100 != old.Mode&0100 || !forkspace.MatchesHydratedLFS(ctx, e.roots[0].Name(), e.Host.Head, name, original.Sum)) {
+					return errors.Join(err, fmt.Errorf("preserving work that preceded the session at %q", name))
+				}
+			}
+			if !e.authority.allows(name) {
+				return fmt.Errorf("kept %q for session review", name)
+			}
+			names[key] = name
+			if fields[1] != "000000" {
+				paths[name] = true
+			}
+			return nil
+		}
+		return forkspace.VisitTreeDelta(ctx, draft, before, after, visit)
+	}
+	if e.Host.Head != tip {
+		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--first-parent", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
+		if err != nil {
+			return nil, err
+		}
+		next := e.Host.Head
+		for row := range strings.SplitSeq(strings.TrimSpace(string(history)), "\n") {
+			pair := strings.Fields(row)
+			if len(pair) != 2 || pair[1] != next {
+				return nil, errors.New("preserving non-linear session history for review")
+			}
+			if err := delta(pair[1], pair[0]); err != nil {
+				return nil, err
+			}
+			next = pair[0]
+		}
+		if next != tip {
+			return nil, errors.New("session history no longer follows its original branch")
+		}
+	}
+	if update.Before != update.After {
+		if err := delta(update.Before, update.After); err != nil {
+			return nil, err
+		}
+	}
+	for tree, paths := range payloads {
+		if err := forkspace.PublishChangedLFS(ctx, draft, e.roots[0].Name(), tree, paths); err != nil {
+			return nil, err
+		}
+	}
+	return names, nil
+}
+
+// prepareSession runs after the last writer retires, under host ref
+// authority. The initial index tree was recorded before lending the
+// checkout. Keep the stopped checkout intact on any conflict.
+func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (localPublication, error) {
+	host, draft := e.roots[0].Name(), e.roots[1].Name()
+	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Phase: "prepared"}
+	for _, root := range e.roots {
+		if !gateDirectoryMatches(root.Name(), root) {
+			return p, ErrHostFilesChanged
+		}
+	}
+	if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
+		return p, errors.Join(err, errors.New("resume the saved session update first"))
+	}
+	if !forkspace.ValidObjectID(initial) {
+		return p, ErrHostFilesChanged
+	}
+	if err := p.checked(ctx, e); err != nil {
+		return p, err
+	}
+	private, err := observeLocalBase(ctx, draft)
+	if err != nil || private.Branch != e.Host.Branch {
+		return p, errors.Join(err, errors.New("the session changed branches"))
+	}
+	p.Tip = private.Head
+	index, err := forkspace.PrivateIndexTree(ctx, draft)
+	if err != nil {
+		return p, err
+	}
+	p.Staging = &forkspace.ReviewedIndexUpdate{Before: initial, After: index}
+	names, err := e.sessionChanges(ctx, p.Tip, *p.Staging)
+	if err != nil {
+		return p, err
+	}
+	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	if err != nil {
+		return p, err
+	}
+	now, err := sourceRules(snap, e.private)
+	if err != nil {
+		return p, err
+	}
+	// The live watcher already handled ordinary saves. Revisit only
+	// files held during a Git transition and any overlapping edits.
+	for _, set := range []map[string]bool{e.pending, e.conflicts} {
+		for name := range set {
+			if !e.authority.allows(name) {
+				continue
+			}
+			key := hostsurface.Key(name)
+			if names[key] != "" && names[key] != name {
+				return p, ErrHostFilesChanged
+			}
+			if names[key] != "" {
+				continue
+			}
+			src, ok := readSource(e.roots[1], name)
+			base := e.Common[name]
+			if !ok {
+				if !e.sameLargeSource(name) {
+					return p, fmt.Errorf("preserving unverified session file %q", name)
+				}
+				continue
+			}
+			if !src.matches(base.Sum, base.Mode) {
+				names[key] = name
+			}
+		}
+	}
+	staged, err := localStaged(ctx, host, p.Base.Head)
+	if err != nil {
+		return p, err
+	}
+	for _, name := range slices.Sorted(maps.Values(names)) {
+		if staged[hostsurface.Key(name)] || !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			return p, fmt.Errorf("kept %q for session review", name)
+		}
+		live, ok := readSource(e.roots[0], name)
+		src, found := readSource(e.roots[1], name)
+		common := e.Common[name]
+		if !ok || !found || !live.matches(common.Sum, common.Mode) {
+			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
+		}
+		p.Paths = append(p.Paths, localPath{Name: name, Before: common, After: sourceVersion{src.sha256, src.mode}})
+	}
+	imported := map[string]bool{p.Base.Head: true}
+	for _, oid := range []string{p.Tip, initial, index} {
+		if !imported[oid] {
+			if err := forkspace.ImportIsolatedObjects(ctx, draft, host, oid); err != nil {
+				return p, err
+			}
+			imported[oid] = true
+		}
+	}
+	if err := p.update().Check(ctx, host); err != nil {
+		return p, err
+	}
+	return p, p.save(e)
+}
+
+// A file too large for the live relay is harmless if both copies
+// still match. Stream the comparison without following links.
+func (e *sourceEdits) sameLargeSource(name string) bool {
+	var first sourceVersion
+	for i, root := range e.roots {
+		dir, leaf, err := openParentAt(root, name, false)
+		if err != nil {
+			return false
+		}
+		defer dir.Close()
+		f, err := safefile.OpenRegular(dir, leaf)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		var before, after unix.Stat_t
+		if unix.Fstat(int(f.Fd()), &before) != nil || before.Nlink != 1 || before.Size <= maxHostFileBytes {
+			return false
+		}
+		sum := sha256.New()
+		if n, err := io.CopyN(sum, f, before.Size); err != nil || n != before.Size || unix.Fstat(int(f.Fd()), &after) != nil || before.Ctim != after.Ctim || !sameNamedFile(dir, leaf, int(f.Fd())) {
+			return false
+		}
+		version := sourceVersion{hex.EncodeToString(sum.Sum(nil)), fs.FileMode(before.Mode)}
+		if i == 1 && version != first {
+			return false
+		}
+		first = version
+	}
+	return true
+}

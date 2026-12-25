@@ -357,3 +357,13 @@ func TestSeedWorkingGitOffline(t *testing.T) {
 		t.Fatalf("partial cache: %v", err)
 	}
 }
+
+func TestLFSSessionBaseRequiresTheHydratedObject(t *testing.T) {
+	repo, head, files := lfsFixture(t)
+	for name, data := range files {
+		oid := fmt.Sprintf("%x", sha256.Sum256(data))
+		if !MatchesHydratedLFS(t.Context(), repo, head, name, oid) || MatchesHydratedLFS(t.Context(), repo, head, name, strings.Repeat("0", 64)) {
+			t.Fatalf("incorrect hydration match for %s", name)
+		}
+	}
+}

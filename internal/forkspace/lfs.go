@@ -55,7 +55,31 @@ func CopyRebaseTargetLFS(ctx context.Context, repository, commit string, sources
 	})
 }
 
+// PublishChangedLFS transfers only payloads referenced by the changed
+// paths in this particular tree. Other paths can be deliberately unhydrated.
+// The real index can have different staged data on both sides.
+func PublishChangedLFS(ctx context.Context, source, repository, tree string, names map[string]bool) error {
+	if !ValidObjectID(tree) {
+		return errors.New("invalid LFS publication tree")
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	root, err := openLFSMetadata(repository)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return visitSelectedLFSPointers(ctx, source, tree, names, func(p LFSPointer) error {
+		return ensureLFSObject(ctx, root, p, []string{source})
+	})
+}
+
 func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit func(LFSPointer) error) error {
+	return visitSelectedLFSPointers(ctx, repository, commit, nil, visit)
+}
+
+func visitSelectedLFSPointers(ctx context.Context, repository, commit string, names map[string]bool, visit func(LFSPointer) error) error {
 	blobs, err := startLFSReader(ctx, repository, "cat-file", "--batch")
 	if err != nil {
 		return err
@@ -83,6 +107,9 @@ func visitTreeLFSPointers(ctx context.Context, repository, commit string, visit 
 		fields := strings.Fields(header)
 		if !ok || len(fields) != 4 {
 			return errors.New("malformed LFS source tree entry")
+		}
+		if names != nil && !names[path] {
+			continue
 		}
 		if fields[0] != "100644" && fields[0] != "100755" {
 			continue
@@ -533,4 +560,18 @@ func ParseLFSPointer(pointer []byte) (string, int64, bool) {
 	}
 	size, err := strconv.ParseInt(text, 10, 64)
 	return oid, size, err == nil && size >= 0
+}
+
+// MatchesHydratedLFS checks an original file's content hash against an
+// actual LFS entry at the base, without consulting working attributes.
+func MatchesHydratedLFS(ctx context.Context, repo, base, name, sum string) bool {
+	if !ValidObjectID(base) || len(sum) != 64 {
+		return false
+	}
+	match := false
+	err := visitSelectedLFSPointers(ctx, repo, base, map[string]bool{name: true}, func(p LFSPointer) error {
+		match = p.OID == sum
+		return nil
+	})
+	return err == nil && match
 }

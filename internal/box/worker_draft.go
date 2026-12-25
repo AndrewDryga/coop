@@ -29,6 +29,8 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
+	Session                   *sessionBinding `json:",omitempty"`
+	InitialIndex              string          `json:",omitempty"`
 	Completion                json.RawMessage `json:",omitempty"`
 	ReplayParent              string          `json:",omitempty"`
 	Version                   int
@@ -45,7 +47,9 @@ const workerDraftFile = "draft.json"
 
 func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
 	var sub string
-	if w.localQueues != nil {
+	if w.session != nil {
+		sub = filepath.Join("local-sessions", w.session.Key)
+	} else if w.localQueues != nil {
 		sub = filepath.Join("local-workers", w.task.QueueID, w.task.TaskID)
 	} else {
 		sub = filepath.Join(forkspace.WorkerDraftKey(id), w.task.Assignment)
@@ -123,6 +127,9 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, err
 		}
 		r := d.record
+		if !worker.session.matches(r.Session) || worker.session != nil && (!forkspace.ValidObjectID(r.InitialIndex) || worker.expected == "") {
+			return nil, errors.New("session binding changed")
+		}
 		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !forkspace.ValidObjectID(r.Base) || !slices.Equal(r.Private, private) ||
 			len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
 			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
@@ -133,7 +140,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		if err != nil {
 			return nil, err
 		}
-		d.record = workerDraftRecord{Version: 1, Fork: id, Task: worker.task, Base: head, Private: private, Name: name}
+		d.record = workerDraftRecord{Version: 1, Session: worker.session, Fork: id, Task: worker.task, Base: head, Private: private, Name: name}
 		defer func() {
 			if err != nil {
 				if _, e := d.state.Lstat(workerDraftFile); errors.Is(e, os.ErrNotExist) {
@@ -203,7 +210,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	if d.record.ReplayParent != "" && len(d.record.Completion) == 0 && worker.expected == "" && d.record.ReplayParent != head {
 		return nil, errors.New("the host moved again while a private correction was pending")
 	}
-	if d.resumed && d.record.Base != head && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
+	if d.resumed && worker.session == nil && d.record.Base != head && d.record.ReplayParent != head && len(d.record.Completion) == 0 {
 		// Import the exact new objects. Fork workers integrate them in
 		// their own branch. Local workers follow disjoint owner commits.
 		ws := parent
@@ -233,6 +240,12 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, errors.New("host changed during a parked task update, preserving both checkouts")
 	}
 	if !d.resumed {
+		if worker.session != nil {
+			d.record.InitialIndex, err = forkspace.PrivateIndexTree(ctx, dir)
+			if err != nil {
+				return nil, err
+			}
+		}
 		d.record.Root, d.record.Git = rootID, gitID
 		d.record.Withheld, d.record.Shares = *withheld, shares.paths
 		if err := d.write(); err != nil {
@@ -248,6 +261,10 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 func (g *GateCheckout) ParkWorker() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.parkLocked()
+}
+
+func (g *GateCheckout) parkLocked() error {
 	if g.draft == nil || g.root == nil {
 		return errors.New("not an active worker draft")
 	}

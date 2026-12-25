@@ -81,6 +81,9 @@ type localPath struct {
 }
 
 type localPublication struct {
+	// A session can leave partially staged files. Task workers instead
+	// publish the accepted commit's tree as their entire index delta.
+	Staging                   *forkspace.ReviewedIndexUpdate `json:",omitempty"`
 	Base                      localGitBase
 	Task                      forkspace.ExecutionTaskRef
 	Draft, Tip, Index         string
@@ -169,6 +172,9 @@ func (p localPublication) names() []string {
 }
 
 func (p localPublication) update() forkspace.ReviewedIndexUpdate {
+	if p.Staging != nil {
+		return *p.Staging
+	}
 	return forkspace.ReviewedIndexUpdate{Before: p.Base.Head, After: p.Tip}
 }
 
@@ -385,9 +391,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if !ok || !src.matches(item.After.Sum, item.After.Mode) {
 				return ErrHostFilesChanged
 			}
-			want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget)
-			if err != nil || !item.After.matchesGit(want) {
-				return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
+			if p.Staging == nil {
+				want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget)
+				if err != nil || !item.After.matchesGit(want) {
+					return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
+				}
 			}
 			if p.Authorized && p.Attempted > 0 && (current.allows(item.Name) || current.eligible(item.Name, true)) {
 				continue
@@ -474,9 +482,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 				return err
 			}
 		}
-		move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, p.Base.Head)
-		if err := move.Run(); err != nil && !p.installed(ctx, host) {
-			return errors.Join(errors.New("could not confirm worker commit, kept both checkouts"), err)
+		if p.Tip != p.Base.Head {
+			move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, p.Base.Head)
+			if err := move.Run(); err != nil && !p.installed(ctx, host) {
+				return errors.Join(errors.New("could not confirm worker commit, kept both checkouts"), err)
+			}
 		}
 		if err := publishStep("local-index", nil, ""); err != nil {
 			return err
