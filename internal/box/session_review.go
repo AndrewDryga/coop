@@ -459,7 +459,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 				if err != nil || preview.Digest() != s.Digest {
 					return errors.Join(err, ErrHostFilesChanged)
 				}
-				if err := p.acceptGroup(preview, e); err != nil {
+				if err := p.acceptGroup(ctx, preview, e); err != nil {
 					return err
 				}
 			}

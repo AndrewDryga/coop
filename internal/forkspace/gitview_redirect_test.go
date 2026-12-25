@@ -305,7 +305,7 @@ func TestHostGitNeverTakesValuesFromAFileOutsideTheRepository(t *testing.T) {
 	t.Run("submodule config linked to a host file", func(t *testing.T) {
 		gitDir := t.TempDir()
 		relink(t, host, filepath.Join(gitDir, "config"))
-		worktree, err := configuredWorktree(gitDir)
+		worktree, err := configuredWorktree(gitDir, readGitConfigNoFollow)
 		noSecret(t, "a submodule's backlink", worktree, err)
 		if err == nil || !strings.Contains(err.Error(), linkRefused) {
 			t.Errorf("a linked submodule config = %q, %v; want the link refused", worktree, err)

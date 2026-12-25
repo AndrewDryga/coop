@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -242,10 +243,10 @@ func (p *localPublication) authorize(ctx context.Context, e *sourceEdits, home s
 	if err != nil {
 		return err
 	}
-	return p.acceptGroup(group, e)
+	return p.acceptGroup(ctx, group, e)
 }
 
-func (p *localPublication) acceptGroup(group HostFilesReview, e *sourceEdits) error {
+func (p *localPublication) acceptGroup(ctx context.Context, group HostFilesReview, e *sourceEdits) error {
 	order := orderHostHelpers(group.Changes)
 	if len(group.Changes) != len(p.Paths) || len(order) != len(p.Paths) || len(group.Applicable()) != len(group.Changes) {
 		return ErrHostFilesChanged
@@ -266,6 +267,9 @@ func (p *localPublication) acceptGroup(group HostFilesReview, e *sourceEdits) er
 	}
 	if len(files) != 0 {
 		return ErrHostFilesChanged
+	}
+	if err := p.bindSettingDeletes(ctx, e); err != nil {
+		return err
 	}
 	p.Parents = group.parents
 	p.Authorized = true
@@ -300,8 +304,67 @@ func (p localPublication) inputDigest(policy sourcePolicy) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Removing an included file also removes the inputs it used to name.
+// Predict only that change, before the first write. Record the exact
+// graph after each approved deletion so recovery checks the right prefix.
+func (p *localPublication) bindSettingDeletes(ctx context.Context, e *sourceEdits) error {
+	var snap *filesystemSnapshot
+	expected := e.authority
+	project := func() []hostGitPath {
+		inv := &filesystemInventory{objects: snap.objects, paths: slices.Sorted(maps.Keys(snap.objects))}
+		tree := &hostFileTree{root: snap.root, inventory: inv, profile: e.authority.profile, children: map[string]map[string]string{}}
+		named := readGitTargets(tree)
+		return append(named.resolve(tree), sourceHooks(tree, named).resolve(tree)...)
+	}
+	for i, f := range p.Paths {
+		if !f.Review || f.After.Sum != "" {
+			continue
+		}
+		if !slices.ContainsFunc(e.authority.git, func(use hostGitPath) bool {
+			return use.Kind == hostsurface.GitSettingsFile && hostsurface.Key(use.Path) == hostsurface.Key(f.Name)
+		}) {
+			continue
+		}
+		if snap == nil {
+			var err error
+			snap, err = captureRememberedFilesystemSnapshot(ctx, e.roots[0].Name(), e.authority.profile, nil, e.views...)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(project(), expected.git) {
+				return ErrHostFilesChanged
+			}
+			snap.objects = maps.Clone(snap.objects)
+			p.DeletionInputs = map[int]string{}
+		}
+		if len(p.DeletionInputs) >= maxGitIncludeFiles {
+			return ErrHostFilesChanged
+		}
+		delete(snap.objects, f.Name)
+		projected := project()
+		// A deletion cannot grant a new use, even through another link.
+		for _, use := range projected {
+			if !slices.Contains(expected.git, use) {
+				return ErrHostFilesChanged
+			}
+		}
+		expected.git = projected
+		p.DeletionInputs[i+1] = p.inputDigest(expected)
+	}
+	return nil
+}
+
 func (p localPublication) sameInputs(policy sourcePolicy) bool {
-	return p.Inputs != "" && p.inputDigest(policy) == p.Inputs
+	expected := p.Inputs
+	if p.Authorized {
+		last := 0
+		for at, sum := range p.DeletionInputs {
+			if at > last && at <= p.Attempted {
+				last, expected = at, sum
+			}
+		}
+	}
+	return expected != "" && p.inputDigest(policy) == expected
 }
 
 func (e *sourceEdits) readPublication() (localPublication, error) {

@@ -23,7 +23,7 @@ func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(s
 	if !ValidObjectID(head) {
 		return errors.New("invalid check commit")
 	}
-	return copyCheckGit(ctx, "", source, dst, head, withheld, nil)
+	return copyCheckGit(ctx, "", source, dst, head, withheld, nil, nil)
 }
 
 // CopyCheckGitWithConfig projects only the linked config bytes the
@@ -32,13 +32,17 @@ func CopyCheckGitWithConfig(ctx context.Context, source, dst, head string, withh
 	if !ValidObjectID(head) || config == nil {
 		return errors.New("invalid linked checkout")
 	}
-	return copyCheckGit(ctx, "", source, dst, head, withheld, config)
+	return copyCheckGit(ctx, "", source, dst, head, withheld, config, nil)
 }
 
 // CopyCheckModule accepts only a populated checkout belonging to super.
 // An empty head selects the working module's current commit, including a
 // detached commit not yet staged in the parent.
 func CopyCheckModule(ctx context.Context, super, source, dst, head string, withheld func(string) bool) error {
+	return copyModule(ctx, super, source, dst, head, withheld, nil)
+}
+
+func copyModule(ctx context.Context, super, source, dst, head string, withheld func(string) bool, module *moduleSnapshot) error {
 	if super == "" || head != "" && !ValidObjectID(head) {
 		return errors.New("invalid private module source")
 	}
@@ -46,11 +50,11 @@ func CopyCheckModule(ctx context.Context, super, source, dst, head string, withh
 	if err != nil || !info.Mode().IsRegular() && !info.IsDir() {
 		return errors.Join(errors.New("missing or redirected module marker"), err)
 	}
-	return copyCheckGit(ctx, super, source, dst, head, withheld, nil)
+	return copyCheckGit(ctx, super, source, dst, head, withheld, nil, module)
 }
 
-func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool, linkedConfig []byte) error {
-	view, err := snapshotGitView(ctx, source, linkedConfig)
+func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld func(string) bool, linkedConfig []byte, module *moduleSnapshot) error {
+	view, err := snapshotGitSource(ctx, source, linkedConfig, module)
 	if err != nil {
 		return err
 	}
@@ -63,11 +67,11 @@ func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld
 			return errors.Join(errors.New("invalid module store"), err)
 		}
 		if view.gitDir != filepath.Join(root, ".git") {
-			git, common, err := gitDirsOf(super)
+			git, common, err := resolveGitDirs(super, true, module.read)
 			if err != nil || !within(view.gitDir, filepath.Join(git, "modules")) && !within(view.gitDir, filepath.Join(common, "modules")) {
 				return errors.Join(errors.New("module outside its parent store"), err)
 			}
-			if err := checkSubmodule(root, view.gitDir); err != nil {
+			if err := checkSubmoduleWith(root, view.gitDir, module.read); err != nil {
 				return err
 			}
 		}
@@ -112,7 +116,15 @@ func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld
 			}
 		}
 	}
-	if err := copyGitStore(ctx, source, filepath.Join(dst, ".git"), view, env); err != nil {
+	var requested string
+	if module != nil && module.target != head {
+		// An initialized module may be detached with a parent-requested
+		// revision reachable only by its object ID. Keep it when local.
+		if err := TrustedGitCommand(ctx, source, env, "rev-parse", "--quiet", "--verify", module.target+"^{commit}").Run(); err == nil {
+			requested = module.target
+		}
+	}
+	if err := copyGitStore(ctx, source, filepath.Join(dst, ".git"), view, env, requested); err != nil {
 		return err
 	}
 	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
@@ -126,7 +138,7 @@ func copyCheckGit(ctx context.Context, super, source, dst, head string, withheld
 	return nil
 }
 
-func copyGitStore(ctx context.Context, source, metadata string, view *gitView, env []string) error {
+func copyGitStore(ctx context.Context, source, metadata string, view *gitView, env []string, requested string) error {
 	if err := os.Mkdir(metadata, 0700); err != nil {
 		return err
 	}
@@ -140,6 +152,9 @@ func copyGitStore(ctx context.Context, source, metadata string, view *gitView, e
 	alternate := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(filepath.Join(view.dir, "objects"))
 	env = append(slices.Clip(env), "GIT_OBJECT_DIRECTORY="+filepath.Dir(packs), `GIT_ALTERNATE_OBJECT_DIRECTORIES="`+alternate+`"`)
 	pack := TrustedGitCommand(ctx, source, env, "pack-objects", "--quiet", "--revs", "--all", "--indexed-objects", "--window=0", "--delta-base-offset", filepath.Join(packs, "pack"))
+	if requested != "" {
+		pack.Stdin = strings.NewReader(requested + "\n")
+	}
 	if err := pack.Run(); err != nil {
 		return errors.Join(ctx.Err(), fmt.Errorf("pack check history: %w", err))
 	}
@@ -198,6 +213,10 @@ func SeedWorkingGit(ctx context.Context, source, dst string, visible func(string
 	if err != nil {
 		return err
 	}
+	return seedWorkingStore(ctx, source, dst, common, visible)
+}
+
+func seedWorkingStore(ctx context.Context, source, dst, common string, visible func(string) bool) error {
 	id, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}")
 	head := strings.TrimSuffix(string(id), "\n")
 	if err != nil {
@@ -281,6 +300,10 @@ func SessionConfig(ctx context.Context, raw, initial []byte, visible func(string
 	if err != nil || !bytes.Equal(base, initial) {
 		return nil, errors.Join(err, errors.New("repository settings changed while opening session"))
 	}
+	return renderSessionConfig(records, false, func(value string) (string, bool) { return value, visible(value) }), nil
+}
+
+func renderSessionConfig(records [][]byte, projectData bool, resolve func(string) (string, bool)) []byte {
 	var out bytes.Buffer
 	for _, entry := range gitConfigEntries(records) {
 		key, value := entry[0], entry[1]
@@ -288,13 +311,16 @@ func SessionConfig(ctx context.Context, raw, initial []byte, visible func(string
 		if section == "" || name == "" || !safeGitConfigValue(value) {
 			continue
 		}
-		if !trustedGitConfigKey(key) {
-			include := key == "include.path" || strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path")
-			if !include || !visible(value) {
+		if key == "include.path" || strings.HasPrefix(key, "includeif.") && strings.HasSuffix(key, ".path") {
+			var ok bool
+			value, ok = resolve(value)
+			if !ok || !safeGitConfigValue(value) {
 				continue
 			}
+		} else if !trustedGitConfigKey(key) && !(projectData && strings.HasPrefix(key, "project.")) {
+			continue
 		}
 		fmt.Fprintf(&out, "%s\n\t%s = %s\n", section, name, quoteGitConfigValue(value))
 	}
-	return out.Bytes(), nil
+	return out.Bytes()
 }

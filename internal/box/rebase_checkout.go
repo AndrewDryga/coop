@@ -287,6 +287,7 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 		return true
 	}
 	var links map[string]string
+	requested := map[string]string{}
 	if modules != folderFiles {
 		if snap.objects[".git/config"].mode&os.ModeSymlink != 0 {
 			view := gitConfigView{snapshot: snap, workdir: "/workspace"}
@@ -383,9 +384,6 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 					if err != nil {
 						return err
 					}
-					if modules == workingModules {
-						commit = "" // Preserve the child's HEAD independently of its parent index.
-					}
 					super := source
 					for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
 						if links[parent] != "" {
@@ -393,13 +391,17 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 							break
 						}
 					}
-					if err := forkspace.CopyCheckModule(ctx, super, child, target, commit, func(path string) bool { return omitted(filepath.Join(name, path)) }); err != nil {
-						return err
-					}
+					hide := func(path string) bool { return omitted(filepath.Join(name, path)) }
 					if modules == workingModules {
-						if err := forkspace.SeedWorkingGit(ctx, child, target, nil); err != nil {
+						visible := func(rel string) bool { return !skip[key(rel)] && !privateServicePath(rel) }
+						if want := requested[name]; want != "" {
+							commit = want
+						}
+						if err := forkspace.CopyWorkingModule(ctx, source, super, child, target, commit, hide, visible, &shares.settings); err != nil {
 							return err
 						}
+					} else if err := forkspace.CopyCheckModule(ctx, super, child, target, commit, hide); err != nil {
+						return err
 					}
 					children, err := modules.links(ctx, target, commit)
 					if err != nil {
@@ -408,8 +410,15 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 					if len(children) > 1024-len(links) {
 						return errors.New("too many nested check modules")
 					}
+					var next map[string]string
+					if modules == workingModules && len(children) != 0 {
+						// Only already populated children are eligible. The
+						// parent's update can advance their detached HEADs.
+						next, _ = forkspace.Gitlinks(ctx, target, commit)
+					}
 					for rel, id := range children {
 						links[filepath.Join(name, rel)] = id
+						requested[filepath.Join(name, rel)] = next[rel]
 					}
 				}
 			}
@@ -455,6 +464,7 @@ func copyCheckLink(root *os.File, name, target string) error {
 type checkShares struct {
 	source, dir string
 	paths       []string
+	settings    []forkspace.ModuleSetting
 }
 
 func (s *checkShares) forRoot(root string) []string {

@@ -3180,55 +3180,12 @@ func TestFilesystemLinkedModuleSettingsRuntime(t *testing.T) {
 		t.Skip("requires explicit local Docker qualification")
 	}
 	liveServiceState(t)
-	repo, git := gitrepo.New(t)
-	repo = realPath(t, repo)
-	source, child := gitrepo.New(t)
-	putHostFile(t, source, "lib.go", "package lib\n", 0644)
-	child("add", "lib.go")
-	child("commit", "-qm", "library")
-	leaf, nested := gitrepo.New(t)
-	putHostFile(t, leaf, "version", "first\n", 0644)
-	nested("add", "version")
-	nested("commit", "-qm", "first")
-	child("-c", "protocol.file.allow=always", "submodule", "add", "-q", leaf, "nested")
-	child("commit", "-qm", "with nested")
-	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "group/lib")
-	git("-C", "group/lib", "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "nested")
-	git("commit", "-qm", "with module")
-	putHostFile(t, repo, "group/lib/lib.go", "package lib\n// second\n", 0644)
-	putHostFile(t, repo, "group/lib/nested/version", "second\n", 0644)
-	git("-C", "group/lib/nested", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qam", "second")
-	git("-C", "group/lib", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qam", "second")
-	git("-C", "group/lib/nested", "checkout", "-q", "--detach", "HEAD^")
-	git("add", "group/lib")
-	git("commit", "-qm", "advance gitlink")
-	git("-C", "group/lib", "checkout", "-q", "--detach", "HEAD^")
+	repo, git, original := linkedModuleRepo(t)
 	const name = "settings/module"
 	file := filepath.Join(repo, name)
-	link := filepath.Join(repo, ".git/modules/group/lib/config.worktree")
-	if err := os.Mkdir(filepath.Dir(file), 0755); err != nil {
-		t.Fatal(err)
-	}
-	git("-C", "group/lib", "config", "include.path", "../../../../settings/common")
-	putHostFile(t, repo, "settings/common", "[project]\n\tfromCommon = included\n", 0644)
-	git("-C", "group/lib", "config", "extensions.worktreeConfig", "true")
-	putHostFile(t, repo, name, "[project]\n\tlabel = original\n[include]\n\tpath = ../../../../settings/extra\n", 0644)
-	putHostFile(t, repo, "settings/extra", "[include]\n\tpath = nested\n", 0644)
-	putHostFile(t, repo, "settings/nested", "[project]\n\tfromInclude = host\n", 0644)
-	if err := os.Symlink("../../../../"+name, link); err != nil {
-		t.Fatal(err)
-	}
 	before := readFile(t, file)
-	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
 	common := filepath.Join(repo, ".git/modules/group/lib/config")
-	original := readFile(t, common)
-	if err := os.Rename(common, filepath.Join(repo, "settings/lib-config")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../../../../settings/lib-config", common); err != nil {
-		t.Fatal(err)
-	}
-	git("-C", "group/lib", "config", "--get", "project.fromInclude", "^host$")
+	cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
 	const script = `test "$(git -C group/lib config --get project.label)" = original
 test "$(git -C group/lib config --get project.fromInclude)" = host
 test "$(git -C group/lib config --get project.fromCommon)" = included

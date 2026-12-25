@@ -15,6 +15,7 @@ func TestSetupHookPublication(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			pinHome(t)
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 			repo := hostFilesProject(t.TempDir())
 			if out, err := exec.Command("git", "-C", repo, "init", "-q", "--template=").CombinedOutput(); err != nil {

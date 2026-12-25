@@ -31,14 +31,15 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
-	DeclinedProposal          string            `json:",omitempty"`
-	Declined                  string            `json:",omitempty"`
-	Session                   *sessionBinding   `json:",omitempty"`
-	EditsID                   string            `json:",omitempty"`
-	Settings                  *gitSettingsStart `json:",omitempty"`
-	InitialIndex              string            `json:",omitempty"`
-	Completion                json.RawMessage   `json:",omitempty"`
-	ReplayParent              string            `json:",omitempty"`
+	DeclinedProposal          string                    `json:",omitempty"`
+	Declined                  string                    `json:",omitempty"`
+	Session                   *sessionBinding           `json:",omitempty"`
+	EditsID                   string                    `json:",omitempty"`
+	Modules                   []forkspace.ModuleSetting `json:",omitempty"`
+	Settings                  *gitSettingsStart         `json:",omitempty"`
+	InitialIndex              string                    `json:",omitempty"`
+	Completion                json.RawMessage           `json:",omitempty"`
+	ReplayParent              string                    `json:",omitempty"`
 	Version                   int
 	Owner                     [2]string
 	Fork                      forkspace.Identity
@@ -291,6 +292,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	if !d.resumed {
 		if worker.session != nil && !g.FolderSession() {
+			d.record.Modules = shares.settings
 			if err := d.seedSessionSettings(ctx, parent, dir); err != nil {
 				return nil, err
 			}

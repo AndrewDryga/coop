@@ -3,13 +3,18 @@ package box
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
 	"github.com/AndrewDryga/coop/internal/randid"
 )
 
@@ -165,6 +170,13 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 			next.Settings = &start
 		}
 	}
+	next.Modules = slices.Clone(next.Modules)
+	for i := range next.Modules {
+		if err := refreshModuleSetting(ctx, e, p.Paths, &next.Modules[i]); err != nil {
+			fresh.close()
+			return err
+		}
+	}
 	previous := d.record
 	d.record = next
 	if err := d.write(); err != nil {
@@ -222,4 +234,45 @@ func (g *GateCheckout) followSessionSigning(ctx context.Context, p *localPublica
 		return errors.Join(err, ErrHostFilesChanged)
 	}
 	return forkspace.GitRefCommand(ctx, g.dir, "update-ref", "--no-deref", current.Branch, p.Tip, old).Run()
+}
+
+// Only refresh the exact projection we wrote. A user may have edited a
+// module's local config independently while changing its linked source.
+func refreshModuleSetting(ctx context.Context, e *sourceEdits, paths []localPath, setting *forkspace.ModuleSetting) error {
+	for _, change := range paths {
+		if !change.Review || change.Name != setting.Source {
+			continue
+		}
+		draft := e.roots[1]
+		current, ok := readSource(draft, setting.Private)
+		if !ok || !current.exists {
+			return nil
+		}
+		src, ok := readSource(draft, change.Name)
+		if !ok || !src.matches(change.After.Sum, change.After.Mode) {
+			return ErrHostFilesChanged
+		}
+		data, err := setting.Project(ctx, draft.Name(), src.data, func(rel string) bool {
+			key := fsfilter.NormalizeName(rel, e.authority.profile)
+			return !privateServicePath(rel) && hostsurface.Key(filepath.Base(rel)) != ".git" &&
+				!e.authority.private[key] && e.authority.flags[key]&fsfilter.Secret == 0 && !foldedSecretName(filepath.Base(key), e.authority.profile)
+		})
+		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		// A retry can find the replacement already installed before
+		// the draft record advanced. Carry its digest forward too.
+		if current.sha256 != setting.Initial && (err != nil || current.sha256 != sum) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current.sha256 != sum {
+			install := hostFileInstall{expected: current.sha256, expectedMode: current.mode}
+			if err := replaceFileAt(draft, e.stage, nil, setting.Private, data, current.mode, install); err != nil {
+				return err
+			}
+		}
+		setting.Initial = sum
+	}
+	return nil
 }

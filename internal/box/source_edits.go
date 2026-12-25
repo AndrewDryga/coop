@@ -45,6 +45,16 @@ type sourcePolicy struct {
 	git             []hostGitPath
 }
 
+func sourceHooks(tree *hostFileTree, named gitTargets) gitTargets {
+	var hooks gitTargets
+	for _, dir := range append(named.hooks, hookFolderNames(tree.root)...) {
+		if dir != "" {
+			hooks.targets = append(hooks.targets, hostGitPath{Path: dir, Kind: hostsurface.GitHooksFolder})
+		}
+	}
+	return hooks
+}
+
 func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) {
 	p := sourcePolicy{profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
 	p.review, p.private = map[string]bool{}, map[string]bool{}
@@ -98,14 +108,11 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	for name := range rules.flags {
 		delete(p.defaults, fsfilter.NormalizeName(name, p.profile))
 	}
-	named := readGitTargets(tree)
-	var hooks gitTargets
-	for _, dir := range append(named.hooks, hookFolderNames(s.root)...) {
-		if dir != "" {
-			hooks.targets = append(hooks.targets, hostGitPath{Path: dir, Kind: hostsurface.GitHooksFolder})
-			p.flags[fsfilter.NormalizeName(dir, p.profile)] |= fsfilter.Frozen
-			p.review[fsfilter.NormalizeName(dir, p.profile)] = true
-		}
+	hooks := sourceHooks(tree, readGitTargets(tree))
+	for _, hook := range hooks.targets {
+		key := fsfilter.NormalizeName(hook.Path, p.profile)
+		p.flags[key] |= fsfilter.Frozen
+		p.review[key] = true
 	}
 	p.git = append(slices.Clone(p.git), hooks.resolve(tree)...)
 	p.hidden = ignoreMachine{steps: s.policy.Ignored, edges: map[[2]uint32]uint32{}}
@@ -355,8 +362,20 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		e.Common[name] = previous.Common[name]
 		return true
 	}
+	// Match sourceCensus.walk. A populated child keeps its own index and
+	// working files. Never enqueue them for the parent's publication.
+	nested := func(name string) bool {
+		for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+			if _, hostStore := s.objects[dir+"/.git"]; hostStore {
+				if _, privateStore := draft.objects[dir+"/.git"]; privateStore {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	for name, item := range draft.objects {
-		if _, found := s.objects[name]; !found && item.mode.IsRegular() && e.authority.allows(name) && !carry(name) {
+		if _, found := s.objects[name]; !found && item.mode.IsRegular() && !nested(name) && e.authority.allows(name) && !carry(name) {
 			return nil, fmt.Errorf("source removed while preparing the working copy: %q", name)
 		}
 	}
@@ -399,7 +418,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !obj.mode.IsRegular() || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
+		if !obj.mode.IsRegular() || nested(name) || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
 			continue
 		}
 		a, ok := e.readEdit(e.roots[0], name)

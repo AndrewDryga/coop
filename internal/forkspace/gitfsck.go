@@ -37,11 +37,15 @@ func fsckGitView(ctx context.Context, workTree string) (*gitView, error) {
 
 // Hook history and host-file review can supply a bounded, rooted copy
 // of a linked config. The same allowlist applies before Git reads the view.
-func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) (_ *gitView, err error) {
+func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) (*gitView, error) {
+	return snapshotGitSource(ctx, workTree, linkedConfig, nil)
+}
+
+func snapshotGitSource(ctx context.Context, workTree string, linkedConfig []byte, module *moduleSnapshot) (_ *gitView, err error) {
 	if err := validateIsolatedGitAccess(workTree); err != nil {
 		return nil, err
 	}
-	gitDir, commonDir, err := gitDirsOf(workTree)
+	gitDir, commonDir, err := resolveGitDirs(workTree, true, module.read)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +82,13 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 	// No user identity or remote can be imported through a link unless
 	// the caller separately verified visibility in the checkout.
 	structural := false
+	if module != nil && gitDir == commonDir {
+		module.store = gitDir
+		linkedConfig, err = module.read(filepath.Join(gitDir, "config"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
 	if linkedConfig == nil && gitDir == commonDir && sameFile(commonDir, filepath.Join(workTree, ".git")) {
 		mode, err := safefile.LstatMode(common, "config")
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -96,7 +107,7 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 		limit int64
 	}{{"packed-refs", gitStoreFileLimit}, {"shallow", gitStoreFileLimit}, {"config", gitConfigLimit}} {
 		if file.name == "config" && linkedConfig != nil {
-			if len(linkedConfig) > gitConfigLimit || gitDir != commonDir || !sameFile(commonDir, filepath.Join(workTree, ".git")) {
+			if len(linkedConfig) > gitConfigLimit || gitDir != commonDir || module == nil && !sameFile(commonDir, filepath.Join(workTree, ".git")) {
 				return nil, errors.New("invalid linked repository configuration")
 			}
 			continue
@@ -154,6 +165,10 @@ func snapshotGitView(ctx context.Context, workTree string, linkedConfig []byte) 
 // remaining components in disk order. Never ask the kernel to follow a
 // link, including if a parent changes while we are walking.
 func readCheckoutInput(base, name string, limit int64, visible func(string) bool) ([]byte, error) {
+	return readVisibleInput(base, name, limit, visible, visible)
+}
+
+func readVisibleInput(base, name string, limit int64, visible, linked func(string) bool) ([]byte, error) {
 	root, err := safefile.OpenRoot(base)
 	if err != nil {
 		return nil, err
@@ -193,6 +208,7 @@ func readCheckoutInput(base, name string, limit int64, visible func(string) bool
 				if hops++; hops > 40 {
 					return nil, invalid
 				}
+				visible = linked
 				target, err := safefile.ReadLink(dir, part)
 				if err != nil {
 					return nil, err

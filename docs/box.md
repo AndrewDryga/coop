@@ -330,6 +330,13 @@ can read those edits before review. The check covers up to 16 additional checkou
 and 16 paths. A path outside the child checkout or one whose history could not
 be verified gets no additional protection.
 
+A private session keeps each initialized submodule's checkout and staging area separate
+from the host. You can run `git submodule update --recursive` and stage changes in a
+child without changing the host's copy. Resume the session to continue that work.
+If a module links its settings to a file in the project, edit that file and review
+the change with `coop approve`. On resume, co:op updates its private copy of those
+settings unless you also edited the copy independently.
+
 In co:op's images, `git submodule update` can advance an initialized module and its nested
 modules without rewriting an already correct `core.worktree`. A real settings change still
 needs a host update. A custom Git installation may try to rewrite that setting even when

@@ -320,14 +320,15 @@ func TestBoxImagesCarryNoGateAnalyzers(t *testing.T) {
 	}
 	for name, files := range map[string]map[string][]byte{"base": base, "filtered client": locked.Files} {
 		df := string(files["Dockerfile"])
-		stages := 0
+		var stages []string
 		for line := range strings.Lines(df) {
 			if strings.HasPrefix(line, "FROM ") {
-				stages++
+				stages = append(stages, strings.TrimSpace(line))
 			}
 		}
-		if stages != 2 {
-			t.Errorf("the %s image builds in %d stages, want the helper builder and runtime", name, stages)
+		if len(stages) != 4 || !strings.HasSuffix(stages[0], " AS helpers") ||
+			stages[1] != "FROM ${NODE_IMAGE} AS distro" || stages[2] != "FROM distro AS module-helper" || stages[3] != "FROM distro" {
+			t.Errorf("unexpected %s image stages: %q", name, stages)
 		}
 		for _, tool := range []string{"go install", "staticcheck", "govulncheck", "/bin/jv"} {
 			if strings.Contains(strings.ToLower(df), tool) {

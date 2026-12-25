@@ -433,3 +433,80 @@ test ! -e pkg/.codex/hooks.json`}
 		})
 	}
 }
+
+func TestFilesystemSessionLinkedModuleRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			repo, _, original := linkedModuleRepo(t)
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			rt := fixtureRuntime(t, cfg)
+			var output bytes.Buffer
+			ctx := t.Context()
+			spec := RunSpec{Ctx: ctx, Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Image: image, Batch: true, Quiet: true, Stdout: &output, Stderr: &output}
+			run := func(saved SessionCheckpoint, script string) SessionCheckpoint {
+				t.Helper()
+				g, r, next, err := OpenSessionCheckout(cfg, rt, spec, saved)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if err := g.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				if err := g.ContinueSession(ctx); err != nil {
+					t.Fatal(err)
+				}
+				var actual string
+				r.OnFilesystemReport = func(report FilesystemReport) { actual = report.Backend }
+				r.Cmd = []string{"sh", "-ec", script}
+				if code, err := g.Run(cfg, rt, r); code != 0 || err != nil || actual != backend {
+					t.Fatalf("%s %d %v\n%s", actual, code, err, output.String())
+				}
+				if saved.Key == "" {
+					if err := g.PublishSession(ctx); !errors.Is(err, ErrSessionApproval) {
+						t.Fatalf("approval: %v", err)
+					}
+				}
+				return next
+			}
+			const setting = "settings/module"
+			before := readFile(t, filepath.Join(repo, setting))
+			saved := run(SessionCheckpoint{}, `test "$(git -C group/lib config --get project.label)" = original
+test "$(git -C group/lib config --get project.fromCommon)" = included
+test "$(git -C group/lib config --get project.fromInclude)" = host
+printf local >group/lib/lib.go
+if git submodule update --init --no-fetch group/lib; then exit 6; fi
+test "$(cat group/lib/lib.go)" = local
+git -C group/lib restore -- lib.go
+git submodule update --recursive --init --no-fetch group/lib
+test "$(cat group/lib/nested/version)" = second
+printf staged >group/lib/lib.go
+git -C group/lib add lib.go
+printf '\n[project]\n\tlabel = reviewed\n' >>settings/module`)
+			assertSource(t, repo, setting, before)
+			groups, err := ReviewApprovalGroups(cfg, repo)
+			if err != nil || len(groups) != 1 || len(groups[0].Changes) != 1 {
+				t.Fatalf("reviews: %d %v", len(groups), err)
+			}
+			if _, err := groups[0].Publish(ctx); err != nil {
+				t.Fatal(err)
+			}
+			run(saved, `test "$(git -C group/lib config --get project.label)" = reviewed
+test "$(git -C group/lib diff --cached --name-only)" = lib.go
+test "$(cat group/lib/nested/version)" = second`)
+			assertSource(t, repo, "settings/lib-config", original)
+			assertSource(t, repo, "group/lib/nested/version", "first\n")
+			assertSource(t, repo, "group/lib/lib.go", "package lib\n")
+		})
+	}
+}

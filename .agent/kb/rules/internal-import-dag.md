@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,6 +46,13 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+
+- 2026-12-25 — `loop → forkctl` shares the exact rebase verification and approval hold.
+  `forkctl → randid` gives each install its own request identity. `scaffold → forkspace`
+  uses the same repository, worktree and Git environment checks during setup.
+  `taskmcp → forkspace` reads the assigned private HEAD through the host projection.
+  `forkspace → hostsurface` checks linked module settings against the same spelling
+  rules as host-file review. All five dependencies point to existing owners.
 
 - 2026-12-24. Added `runtime → boxlimit` so Docker creation checks the same memory and CPU units as the settings that requested them. Both helpers and workloads use this check.
 

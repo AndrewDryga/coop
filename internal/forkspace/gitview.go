@@ -466,13 +466,13 @@ func nearestGitDir(dir string) (root, gitDir string, err error) {
 // one repository has one view. A linked worktree's git dir must name this worktree back, and a
 // repository the walk climbs to may not be the home folder or a folder above it.
 func gitDirsOf(workTree string) (gitDir, commonDir string, err error) {
-	return resolveGitDirs(workTree, true)
+	return resolveGitDirs(workTree, true, readGitConfigNoFollow)
 }
 
 // resolveGitDirs is gitDirsOf. checkStores is false only for the superproject a submodule's check
 // resolves: Coop runs no git there, and checking its store again at every nesting level, on every
 // command, would cost far more than the submodule's own checks.
-func resolveGitDirs(workTree string, checkStores bool) (gitDir, commonDir string, err error) {
+func resolveGitDirs(workTree string, checkStores bool, read func(string) ([]byte, error)) (gitDir, commonDir string, err error) {
 	abs, err := filepath.Abs(workTree)
 	if err != nil {
 		return "", "", err
@@ -519,7 +519,7 @@ func resolveGitDirs(workTree string, checkStores bool) (gitDir, commonDir string
 	if errors.Is(err, os.ErrNotExist) {
 		// No commondir: the folder's own .git, or a submodule's git dir in its superproject.
 		if gitDir != filepath.Join(root, ".git") {
-			if err := checkSubmodule(root, gitDir); err != nil {
+			if err := checkSubmoduleWith(root, gitDir, read); err != nil {
 				return "", "", err
 			}
 		}
@@ -574,6 +574,10 @@ func redirectError(file, target, fix string) error {
 // make the sibling's backlink name its own folder. `git init --separate-git-dir` leaves the same
 // pointer with nothing proving whose it is.
 func checkSubmodule(root, gitDir string) error {
+	return checkSubmoduleWith(root, gitDir, readGitConfigNoFollow)
+}
+
+func checkSubmoduleWith(root, gitDir string, read func(string) ([]byte, error)) error {
 	dotGit := filepath.Join(root, ".git")
 	fix := "Restore this folder's own .git."
 	if filepath.Base(gitDir) != ".git" && !slices.Contains([]string{"worktrees", "modules"}, filepath.Base(filepath.Dir(gitDir))) {
@@ -586,7 +590,7 @@ func checkSubmodule(root, gitDir string) error {
 	if parent == root {
 		return redirectError(dotGit, gitDir, fix)
 	}
-	superGitDir, superCommonDir, err := resolveGitDirs(parent, false)
+	superGitDir, superCommonDir, err := resolveGitDirs(parent, false, read)
 	if errors.Is(err, errNoRepository) {
 		return redirectError(dotGit, gitDir, fix)
 	}
@@ -596,7 +600,7 @@ func checkSubmodule(root, gitDir string) error {
 	if !within(gitDir, filepath.Join(superGitDir, "modules")) && !within(gitDir, filepath.Join(superCommonDir, "modules")) {
 		return redirectError(dotGit, gitDir, fix)
 	}
-	backlink, err := configuredWorktree(gitDir)
+	backlink, err := configuredWorktree(gitDir, read)
 	if err != nil {
 		return err
 	}
@@ -614,10 +618,10 @@ func checkSubmodule(root, gitDir string) error {
 
 // configuredWorktree reads core.worktree from gitDir's config, or from its config.worktree, which
 // wins as in git: `git sparse-checkout init` moves the setting there.
-func configuredWorktree(gitDir string) (string, error) {
+func configuredWorktree(gitDir string, read func(string) ([]byte, error)) (string, error) {
 	worktree := ""
 	for _, name := range []string{"config", "config.worktree"} {
-		data, err := readGitConfigNoFollow(filepath.Join(gitDir, name))
+		data, err := read(filepath.Join(gitDir, name))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

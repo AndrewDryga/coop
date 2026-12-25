@@ -192,7 +192,7 @@ func (s *ServiceGitSnapshot) copyTo(ctx context.Context, metadata string, module
 	if err := TrustedGitCommand(ctx, s.view.workTree, env, "update-index", "--no-split-index", "--no-fsmonitor", "--no-untracked-cache", "--force-write-index").Run(); err != nil {
 		return fmt.Errorf("normalize service index: %w", err)
 	}
-	if err := copyGitStore(ctx, s.view.workTree, metadata, s.view, env); err != nil {
+	if err := copyGitStore(ctx, s.view.workTree, metadata, s.view, env, ""); err != nil {
 		return err
 	}
 	if module {

@@ -21,6 +21,8 @@ const (
 // deviceComparisons are the device comparisons that are not identity fences — one line each, with
 // the reason. An entry is checked in both directions: one that no longer matches the tree fails too.
 var deviceComparisons = map[string]string{
+	"st.Dev != top.Dev":    "inventoryCommand refuses to cross a mount while walking a live command tree for cleanup",
+	"opened.Dev == st.Dev": "copySourceInto compares an open descriptor with the directory entry just inspected during this copy",
 	"e.id.dev != id.dev": "one filesystem admission inventory refuses nested mounted filesystems; " +
 		"both device numbers are captured during the same live walk, not persisted identity authority",
 	"fingerprint.Device != task.Generation.Device": "two fields of one host-written pending-review record, " +

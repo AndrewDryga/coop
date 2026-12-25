@@ -96,6 +96,7 @@ type localPublication struct {
 	Authorized                bool
 	Parents                   hostFileParents
 	Inputs                    string
+	DeletionInputs            map[int]string `json:",omitempty"`
 }
 
 func (p localPublication) save(e *sourceEdits) error {
