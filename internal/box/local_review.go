@@ -397,7 +397,7 @@ func (g *GateCheckout) RefreshLocalReview(ctx context.Context, previous string, 
 					return err
 				}
 			}
-			p, err = g.prepareLocal(ctx, replay.original, false, replay)
+			p, err = g.prepareLocal(ctx, replay.original, replay.kind, replay)
 			if err != nil {
 				return err
 			}

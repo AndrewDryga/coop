@@ -217,7 +217,7 @@ func customWorkerRepo(t *testing.T, id string) (repo, root string) {
 	git("add", ".gitignore")
 	git("commit", "-m", "base")
 	root = filepath.Join(repo, tasksRoot)
-	writeTaskFile(t, filepath.Join(root, stateTodo, id, "task.md"), "# Add hello.txt\n- [ ] Write it\n")
+	writeTaskFile(t, filepath.Join(root, stateTodo, id, "task.md"), "# Add hello.txt\n\n## Subtasks\n\n- [ ] Write it\n")
 	writeTaskFile(t, filepath.Join(repo, ".agent", "loop.yaml"), "mcp: false\nwork:\n  command: [\"sh\", \"-c\", \"sleep 60\"]\n")
 	return repo, root
 }
@@ -273,15 +273,24 @@ func TestCustomRunSignsAFailedAttemptsCommitAtTheEnd(t *testing.T) {
 	signal.Stop(signals)
 	t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
 	const id = "add-hello"
-	repo, _ := customWorkerRepo(t, id)
+	repo, root := customWorkerRepo(t, id)
+	writeTaskFile(t, filepath.Join(root, stateTodo, id, "state.md"), "# State — Add hello.txt\n\n**Status:** in progress\n**Done so far:** draft\n**Next action:** complete\n**Traps:** none\n")
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	writeTaskFile(t, global, "[commit]\n\tgpgsign = true\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", global) // the host's signing preference, which WantsSigning reads
 	// A box's commit, made without the host's signing setting.
+	var work string
+	settings := func(dir string) bool {
+		data, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
+		if err != nil {
+			t.Error(err)
+		}
+		return strings.Contains(string(data), "private = yes")
+	}
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Env = repo, append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull)
+		cmd.Dir, cmd.Env = work, append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -293,28 +302,43 @@ func TestCustomRunSignsAFailedAttemptsCommitAtTheEnd(t *testing.T) {
 	attempts := 0
 	c.boxRun = func(spec box.RunSpec) (int, error) {
 		attempts++
+		if spec.Repo == repo || work != "" && spec.Repo != work || spec.PolicyRepo != repo || spec.AgentCommand {
+			t.Fatal("custom task lost its private checkout")
+		}
+		work = spec.Repo
 		switch attempts {
 		case 1:
-			writeTaskFile(t, filepath.Join(repo, "draft.txt"), "draft\n")
+			git("config", "coop.private", "yes")
+			writeTaskFile(t, filepath.Join(work, "draft.txt"), "draft\n")
 			git("add", "draft.txt")
 			git("commit", "-m", "Draft hello")
 			return 3, nil
 		case 2:
-			writeTaskFile(t, filepath.Join(repo, "hello.txt"), "hello\n")
+			if forkspace.GitOut(repo, "rev-parse", "HEAD") != start || settings(repo) || !settings(work) {
+				t.Fatal("failed attempt lost private state or published it early")
+			}
+			writeTaskFile(t, filepath.Join(work, "hello.txt"), "hello\n")
 			git("add", "hello.txt")
 			git("commit", "-m", "Add hello.txt\n\nCoop-Task: "+id)
-			root := filepath.Join(repo, tasksRoot)
-			writeTaskFile(t, filepath.Join(root, stateInProgress, id, "task.md"), "# Add hello.txt\n- [x] Write it\n")
-			if err := os.MkdirAll(filepath.Join(root, stateDone), 0o755); err != nil {
-				t.Fatal(err)
+			if refused, text := callTaskTool(t, spec.TaskTools, "tasks_set_subtasks", map[string]any{"id": id, "subtasks": []map[string]any{{"text": "Write it", "done": true}}}); refused {
+				t.Error(text)
+				return 1, errors.New(text)
 			}
-			if err := os.Rename(filepath.Join(root, stateInProgress, id), filepath.Join(root, stateDone, id)); err != nil {
-				t.Fatal(err)
+			if refused, text := callTaskTool(t, spec.TaskTools, "tasks_update_state", map[string]any{"id": id, "traps": "none", "done_so_far": "Checked both commits"}); refused {
+				t.Error(text)
+				return 1, errors.New(text)
+			}
+			if refused, text := callTaskTool(t, spec.TaskTools, "tasks_append_log", map[string]any{"id": id, "entry": "Added the greeting and checked the saved draft before completing."}); refused {
+				t.Error(text)
+				return 1, errors.New(text)
+			}
+			if refused, text := callTaskTool(t, spec.TaskTools, "tasks_complete", map[string]any{"id": id, "unrun_checks": []string{}}); refused {
+				t.Error(text)
+				return 1, errors.New(text)
 			}
 			return 0, nil
 		}
-		t.Fatalf("unexpected attempt %d", attempts)
-		return 0, nil
+		return 1, &box.LaunchRefused{Err: fmt.Errorf("unexpected attempt %d", attempts)}
 	}
 	var code int
 	var runErr error
@@ -327,6 +351,9 @@ func TestCustomRunSignsAFailedAttemptsCommitAtTheEnd(t *testing.T) {
 	})
 	if code != 0 || runErr != nil || attempts != 2 {
 		t.Fatalf("run = (%d, %v) after %d attempts, want success after two\n%s", code, runErr, attempts, output)
+	}
+	if forkspace.GitOut(repo, "show", "HEAD:draft.txt") != "draft" || forkspace.GitOut(repo, "show", "HEAD:hello.txt") != "hello" || settings(repo) {
+		t.Fatal("completion did not publish both commits independently of Git settings")
 	}
 	if !slices.Contains(bases, start) {
 		t.Errorf("signing bases = %v, want the end-of-run sweep from the run's start %s, which covers the failed attempt's commit", bases, start)

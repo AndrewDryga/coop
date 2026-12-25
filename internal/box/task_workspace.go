@@ -23,10 +23,13 @@ type workerTaskServer interface {
 }
 
 // Only a worker with an output lease gets the proposal snapshot. Review,
-// rebase and custom commands retain access to the loop's selected queues.
+// and rebase retain access to the loop's selected queues.
 func assignedTaskViews(spec RunSpec) []string {
 	if spec.Login {
 		return nil
+	}
+	if g := spec.gateCheckout; spec.workerShell && g != nil && g.worker != nil {
+		return g.worker.privateViews(g.fork, g.dir)
 	}
 	if server, ok := spec.TaskTools.(workerTaskServer); ok && !spec.RepoReadOnly && !spec.FormatCorrection {
 		roots, root, _, outbox := server.WorkerQueues()

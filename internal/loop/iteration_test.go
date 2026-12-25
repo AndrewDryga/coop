@@ -147,7 +147,7 @@ func TestDebugShellIsAnnouncedAsAShell(t *testing.T) {
 	var launched box.RunSpec
 	c := &Control{cfg: &config.Config{Shell: "/bin/bash"}, net: newNetworkLog(),
 		boxRun: func(spec box.RunSpec) (int, error) { launched = spec; return 0, nil }}
-	c.debugShell(t.TempDir(), "img", "claude", "")
+	c.debugShell(t.Context(), t.TempDir(), "img", "claude", "", nil)
 	if launched.Agent != "claude" || !slices.Equal(launched.Cmd, []string{"/bin/bash"}) || launched.Subject != "bash" {
 		t.Errorf("debug shell = agent %q cmd %q subject %q, want the claude account running bash, named bash", launched.Agent, launched.Cmd, launched.Subject)
 	}
@@ -177,7 +177,7 @@ func TestDebugRetryAfterTheShellExits(t *testing.T) {
 			c := &Control{cfg: &config.Config{Shell: "/bin/bash"}, net: newNetworkLog(),
 				boxRun: func(box.RunSpec) (int, error) { asked.Store(tc.stopWhileClosing); return 0, nil }}
 			begun := time.Now()
-			out := captureStderr(t, func() { c.debugRetry(t.TempDir(), "img", "claude", "", asked.Load, wake) })
+			out := captureStderr(t, func() { c.debugRetry(t.Context(), t.TempDir(), "img", "claude", "", asked.Load, wake, nil) })
 			if !strings.Contains(out, "Opening a box shell to investigate this failed attempt.") {
 				t.Errorf("the shell was not announced:\n%s", out)
 			}

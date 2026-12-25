@@ -390,7 +390,7 @@ func TestParkedLocalWorker(t *testing.T) {
 }
 
 func TestLocalReplay(t *testing.T) {
-	for _, kind := range []string{"overlap", "decline", "publish"} {
+	for _, kind := range []string{"overlap", "decline", "publish", "retry", "retry-overlap", "retry-input"} {
 		t.Run(kind, func(t *testing.T) {
 			spec, base, server := localCheckoutFixture(t)
 			host, ctx := spec.Repo, t.Context()
@@ -405,6 +405,22 @@ func TestLocalReplay(t *testing.T) {
 				}
 			}()
 			work := g.Dir()
+			if strings.HasPrefix(kind, "retry") {
+				path := "draft"
+				if kind == "retry-overlap" {
+					path = "external"
+				}
+				if kind == "retry-input" {
+					path = ".claude/settings.json"
+				}
+				putHostFile(t, work, path, "first", 0644)
+				localFixtureGit(t, work, "add", path)
+				localFixtureGit(t, work, "commit", "-qm", "first", "--only", path)
+				if kind == "retry-input" {
+					localFixtureGit(t, work, "rm", "-q", path)
+					localFixtureGit(t, work, "commit", "-qm", "undo", "--only", path)
+				}
+			}
 			name := "source"
 			if kind == "decline" {
 				name = "src/check.sh"
@@ -420,8 +436,12 @@ func TestLocalReplay(t *testing.T) {
 			localFixtureGit(t, host, "add", outside)
 			localFixtureGit(t, host, "commit", "-qm", "outside", "--only", outside)
 			parent := localFixtureGit(t, host, "rev-parse", "HEAD")
-			candidate, err := g.ReplayLocalWorker(ctx, parent, original)
-			if kind == "overlap" {
+			replay := g.ReplayLocalWorker
+			if strings.HasPrefix(kind, "retry") {
+				replay = g.ReplayLocalCommand
+			}
+			candidate, err := replay(ctx, parent, original)
+			if kind == "overlap" || kind == "retry-overlap" || kind == "retry-input" {
 				if err == nil || localFixtureGit(t, host, "rev-parse", "HEAD") != parent {
 					t.Fatal("replayed over owner changes")
 				}
@@ -466,6 +486,15 @@ func TestLocalReplay(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if kind == "retry" {
+				if localFixtureGit(t, host, "show", "HEAD^:draft") != "first" {
+					t.Fatal("lost initial private commit")
+				}
+				parent = localFixtureGit(t, host, "rev-parse", "HEAD^")
+				if localFixtureGit(t, host, "show", "HEAD^^:external") != "host" {
+					t.Fatal("lost concurrent commit")
+				}
 			}
 			if localFixtureGit(t, host, "rev-parse", "HEAD^") != parent || localFixtureGit(t, host, "show", "HEAD:source") != "worker" ||
 				localFixtureGit(t, host, "show", ":src/draft") != "staged" || localFixtureGit(t, work, "rev-parse", "HEAD") != original {

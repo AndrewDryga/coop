@@ -598,8 +598,30 @@ test "$(git config box.worker)" = private`, "worker", server.root, backend}
 			assertSource(t, spec.Repo, ".vscode/tasks.json", "personal")
 			assertSource(t, spec.Repo, ".vscode/launch.json", "")
 			assertSource(t, spec.Repo, "nested/.git/config", "")
-			if forkspace.GitOut(spec.Repo, "config", "box.worker") != "" {
-				t.Fatal("host Git changed")
+			// Debug the original failed state after its task server is gone.
+			putHostFile(t, server.root, "10_in_progress/mine/tmp/log", "failure", 0644)
+			putHostFile(t, server.root, "10_in_progress/other/tmp/log", "other", 0644)
+			attempt.TaskTools, attempt.AssignedTask, attempt.LoopQueues = nil, "", nil
+			attempt.Batch, attempt.ForceNoTTY = false, true
+			attempt.ActivityKind = forkspace.ExecutionInteractive
+			attempt.Cmd = []string{"sh", "-ec", `test "$(git config box.worker)" = private
+test "$(cat "$1"/10_in_progress/mine/task.md)" = original
+if echo changed >"$1"/README.md; then exit 4; fi
+test "$(cat "$1"/10_in_progress/mine/tmp/log)" = failure
+test ! -e "$1"/10_in_progress/other/tmp/log
+git config --local box.worker debug
+echo repaired > source`, "debug", server.root}
+			output.Reset()
+			if code, err := g.RunWorkerShell(cfg, rt, attempt); err != nil || code != 0 {
+				t.Fatalf("debug exit %d: %v\n%s", code, err, output.String())
+			}
+			assertSource(t, spec.Repo, "source", "repaired\n")
+			if localFixtureGit(t, g.Dir(), "config", "box.worker") != "debug" {
+				t.Fatal("debug edits were lost")
+			}
+			hostSettings, err := os.ReadFile(filepath.Join(spec.Repo, ".git", "config"))
+			if err != nil || bytes.Contains(hostSettings, []byte("worker =")) {
+				t.Fatal("host Git changed", err)
 			}
 		})
 	}

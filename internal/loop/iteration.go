@@ -23,7 +23,7 @@ import (
 // loop iteration, so --debug-on-fail can inspect the failed state. The box is disposable
 // per iteration, so this is a fresh shell in the same context, not the failed container. It keeps
 // the agent's account, so the agent can be run by hand, but the box narrates the shell it runs.
-func (c *Control) debugShell(repo, img, agent, forkName string) {
+func (c *Control) debugShell(ctx context.Context, repo, img, agent, forkName string, worker *forkWorkerAttempt) error {
 	kind := forkspace.ExecutionInteractive
 	if forkName != "" {
 		kind = forkspace.ExecutionForkInteractive
@@ -32,14 +32,15 @@ func (c *Control) debugShell(repo, img, agent, forkName string) {
 	// rather than after the next attempt under the failed attempt's name.
 	c.net.setStage("Debug shell")
 	defer c.net.finishIteration()
-	_, _ = c.runBox(box.RunSpec{
+	_, err := c.runAttemptBox(box.RunSpec{Ctx: ctx,
 		Image: img, Repo: repo, Cmd: []string{c.cfg.Shell}, Agent: agent,
 		Homes: c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,
 		ForkName: forkName, ForkOwner: c.forkOwner, ForkGeneration: c.forkGeneration,
 		ForkWorker: c.forkWorker, ActivityRepo: c.activityRepo, ActivityKind: kind,
 		ActivityTask: c.activityTask, ActivitySource: c.runID,
 		Subject: path.Base(c.cfg.Shell), StartingNotice: debugShellNotice,
-	})
+	}, iterationRecovery{worker: worker})
+	return err
 }
 
 // debugShellNotice sits right above the shell's prompt. Ctrl-C at that prompt reaches the box's
@@ -50,15 +51,18 @@ const debugShellNotice = "Exit the shell to retry. To stop the loop, press Ctrl-
 // The Ctrl-C the notice promises arrives after the shell exits: while its box is still stopping, or
 // in the countdown. One that came during the stop has already asked the loop to stop, so there is
 // no retry to announce: it returns at once and the loop's stop banner is the only closing line.
-func (c *Control) debugRetry(repo, img, agent, forkName string, stopped func() bool, wake <-chan struct{}) {
+func (c *Control) debugRetry(ctx context.Context, repo, img, agent, forkName string, stopped func() bool, wake <-chan struct{}, worker *forkWorkerAttempt) error {
 	ui.Note("Opening a box shell to investigate this failed attempt.")
-	c.debugShell(repo, img, agent, forkName)
+	if err := c.debugShell(ctx, repo, img, agent, forkName, worker); err != nil {
+		return err
+	}
 	if stopped() {
-		return
+		return nil
 	}
 	ui.Note("")
 	ui.Note("Retrying in 10 seconds. Press Ctrl-C to stop.")
 	ladder.SleepOrWake(10*time.Second, wake)
+	return nil
 }
 
 const progressPoll = 2 * time.Second // how often the live bar checks the queue while an iteration runs

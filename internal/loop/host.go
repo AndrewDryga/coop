@@ -195,14 +195,10 @@ func admitRepair(grantsServices func() (bool, error), admit func() (*box.Capture
 	return admit()
 }
 
-// runBox launches one of this run's boxes. Every loop launch goes through here,
+// runAttemptBox launches one of this run's boxes. Every loop launch goes through here,
 // which is what makes "admit once, run many" a property of the code rather than
 // a convention: the frozen capture and the report hook are attached in ONE place,
 // and so is the start record coop eval reads.
-func (c *Control) runBox(spec box.RunSpec) (int, error) {
-	return c.runAttemptBox(spec, iterationRecovery{})
-}
-
 func (c *Control) runAttemptBox(spec box.RunSpec, recovery iterationRecovery) (int, error) {
 	spec.CapturedEgress = c.capture
 	if spec.FormatCorrection && c.repairCapture != nil {
@@ -221,6 +217,9 @@ func (c *Control) runAttemptBox(spec box.RunSpec, recovery iterationRecovery) (i
 		}
 	}
 	if recovery.worker != nil {
+		if !spec.Batch {
+			return recovery.worker.debug(c, spec)
+		}
 		return recovery.worker.run(c, spec)
 	}
 	if recovery.review != nil {

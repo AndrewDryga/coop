@@ -199,7 +199,7 @@ func TestDebugShellReportsItsOwnNetworkRefusals(t *testing.T) {
 		}})
 		return 0, nil
 	}
-	out := captureStderr(t, func() { c.debugShell(t.TempDir(), "image", "claude", "") })
+	out := captureStderr(t, func() { c.debugShell(t.Context(), t.TempDir(), "image", "claude", "", nil) })
 	if !strings.Contains(out, "Debug shell could not reach 1 remote address") || strings.Contains(out, "Task attempt 1") {
 		t.Errorf("debug shell network report = %q", out)
 	}
@@ -257,7 +257,7 @@ func TestEveryLoopLaunchCarriesTheRunsCapture(t *testing.T) {
 		false, false, []string{root}, completionWindowWork, []string{"assigned"}, nil, false, io.Discard, nil, "work", "", nil); err != nil {
 		t.Fatalf("iteration: %v", err)
 	}
-	c.debugShell(repo, "img", "claude", "")
+	c.debugShell(t.Context(), repo, "img", "claude", "", nil)
 	if len(launched) != 2 {
 		t.Fatalf("launched %d boxes, want the iteration and the debug shell", len(launched))
 	}
@@ -499,4 +499,8 @@ func TestNetworkIterationPrintsThePacketTally(t *testing.T) {
 	if strings.Contains(out, "raw") {
 		t.Errorf("block %q still talks about raw packets", out)
 	}
+}
+
+func (c *Control) runBox(spec box.RunSpec) (int, error) {
+	return c.runAttemptBox(spec, iterationRecovery{})
 }

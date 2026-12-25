@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -16,6 +17,7 @@ type WorkerPublisher func(context.Context, tasks.ForkWork) error
 
 type forkWorkerAttempt struct {
 	local                       *localAttempt
+	forkSpec                    box.RunSpec
 	base, repo, workdir, source string
 	gate                        *box.GateCheckout
 }
@@ -34,7 +36,7 @@ func (c *Control) beginForkWorker(ctx context.Context, repo, fork, subject strin
 	if err != nil {
 		return nil, err
 	}
-	return &forkWorkerAttempt{base: head, repo: repo, source: g.Dir(), workdir: attempt.Workdir, gate: g}, nil
+	return &forkWorkerAttempt{forkSpec: spec, base: head, repo: repo, source: g.Dir(), workdir: attempt.Workdir, gate: g}, nil
 }
 
 func (a *forkWorkerAttempt) run(c *Control, spec box.RunSpec) (int, error) {
@@ -152,4 +154,59 @@ func (h Host) signWorker(repo, base string, plan tasks.PendingReviewPlan) (int, 
 		return 0, nil
 	}
 	return h.SignWorker(repo, base, plan)
+}
+
+// The task server and the lease belong to the attempt that just ended.
+// Reacquire only that assignment and draft. A different worker
+// may already own it, or the controller may have installed and retired it.
+func (a *forkWorkerAttempt) debug(c *Control, spec box.RunSpec) (code int, err error) {
+	if a.gate != nil || spec.Repo != a.repo || a.source == "" {
+		return -1, errors.New("failed assignment is unavailable")
+	}
+	open := a.forkSpec
+	if a.localWorker() {
+		open = a.local.spec
+	}
+	if open.ActivityTask == nil || len(open.LoopQueues) == 0 {
+		return -1, box.ErrHostFilesChanged
+	}
+	root := open.LoopQueues[0]
+	if a.localWorker() {
+		root = a.local.queue
+	}
+	id := open.ActivityTask.ID
+	assignment, err := tasks.ReacquireLoopTask(root, id, tasks.TaskLeaseOwner{RunID: c.runID, PID: os.Getpid(), Provider: spec.Agent})
+	if err != nil || assignment.Lease == nil {
+		return -1, errors.Join(err, errors.New("the failed task is no longer available"))
+	}
+	defer func() { err = errors.Join(err, assignment.Lease.Release()) }()
+	open.Ctx = spec.Ctx
+	var g *box.GateCheckout
+	if a.localWorker() {
+		g, _, err = box.ReopenLocalWorker(c.cfg, c.rt, open, a.base, a.local.queue, a.source)
+	} else {
+		g, _, err = box.OpenForkWorker(c.cfg, c.rt, open, a.base, filepath.Base(a.source))
+	}
+	if err != nil {
+		return -1, err
+	}
+	defer func() { err = errors.Join(err, g.ParkWorker()) }()
+	if g.Dir() != a.source {
+		return -1, errors.New("failed assignment checkout changed")
+	}
+	if err := assignment.Lease.CheckAssignment(root, id, tasks.StateInProgress); err != nil {
+		return -1, err
+	}
+	if a.localWorker() {
+		instance, err := tasks.ReadTaskInstance(root, assignment.Task.Item)
+		if err != nil || instance.Ref.QueueID != open.ActivityTask.QueueID || instance.Ref.TaskID != open.ActivityTask.TaskID {
+			return -1, errors.Join(err, box.ErrHostFilesChanged)
+		}
+	}
+	spec.Repo, spec.PolicyRepo, spec.Workdir = a.source, a.repo, a.workdir
+	spec.ActivityTask, spec.ActivityRepo = open.ActivityTask, open.ActivityRepo
+	if c.boxRun != nil {
+		return c.boxRun(spec)
+	}
+	return g.RunWorkerShell(c.cfg, c.rt, spec)
 }

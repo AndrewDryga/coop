@@ -329,7 +329,12 @@ the project's file the same as in the fork's copy, then merge again.
 
 ### How a local task shares work
 
-A built-in loop worker gets a private checkout at the usual path inside the box.
+Local loop workers, including custom `work.command` scripts, get a private
+checkout at the usual path inside the box. With `--debug-on-fail`, the shell
+opens the failed attempt’s checkout. You can inspect the task and its logs,
+edit the source and try Git commands. The shell has a read-only task snapshot.
+Exit to let the worker retry with your changes.
+
 Ordinary source edits travel between the box and your editor. If Git moves or
 both sides change the same file, Coop keeps the separate versions for review.
 A wait or an interrupted run keeps the task’s private Git history, staging and

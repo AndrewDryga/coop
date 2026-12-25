@@ -314,3 +314,47 @@ func testPendingApproval(t *testing.T, scenario string) {
 		}
 	}
 }
+
+func TestDebugReopensOnlyTheFailedAssignment(t *testing.T) {
+	repo, root, git := pendingReviewRepoWithGit(t, "prior", "subject", 0)
+	c, _ := reviewOnlyControl(t, repo, "")
+	c.runID = "debug"
+	c.net = newNetworkLog()
+	owner := tasks.TaskLeaseOwner{RunID: c.runID, PID: os.Getpid(), Provider: "claude"}
+	a, err := tasks.AssignLoopTaskOnly([]string{root}, owner, "subject")
+	if err != nil || a.Lease == nil {
+		t.Fatalf("assign: %v", err)
+	}
+	worker, err := c.beginLocalWorker(t.Context(), repo, a.Task, []string{root}, a.Lease, tasks.PendingReviewPlan{}, tasks.NoChangeCompletionAuthority{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWorkerGit(git, worker.source, "config", "coop.private", "failed")
+	if err := worker.park(); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	c.boxRun = func(spec box.RunSpec) (int, error) {
+		calls++
+		if spec.Repo != worker.source || spec.TaskTools != nil || spec.PolicyRepo != repo || spec.ActivityTask == nil || spec.ActivityTask.ID != "subject" || spec.Ctx != t.Context() {
+			t.Fatal("lost debug binding")
+		}
+		return 0, nil
+	}
+	debug := func() error { return c.debugShell(t.Context(), repo, "img", "claude", "", worker) }
+	if err := debug(); err == nil || calls != 0 {
+		t.Fatal("debug raced an active worker")
+	}
+	if err := a.Lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := debug(); err != nil || calls != 1 {
+		t.Fatalf("debug attempt %d: %v", calls, err)
+	}
+	if err := os.Rename(filepath.Join(root, stateInProgress, "subject"), filepath.Join(root, stateDone, "subject")); err != nil {
+		t.Fatal(err)
+	}
+	if err := debug(); err == nil || calls != 1 {
+		t.Fatal("debug reopened a completed task")
+	}
+}

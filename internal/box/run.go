@@ -279,6 +279,7 @@ type RunSpec struct {
 	// mounted at GitLauncherPath (gitsettings.go).
 	gitSettingsDir, gitLauncherFile string
 	gateCheckout                    *GateCheckout
+	workerShell                     bool
 	devStack                        bool
 	devDefinition                   []byte
 	// hookFolders are this box's copies of the hooks folders Git tracks nothing in, each mounted
@@ -1775,7 +1776,19 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		})
 	}
 	if !spec.Login && !spec.RepoReadOnly && len(spec.RepoReadOnlyPaths) > 0 {
-		protected, snapshots, err := repoReadOnlyPathMounts(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
+		var protected []Mount
+		var snapshots []string
+		if spec.workerShell {
+			active := filepath.Join(activeTaskState, spec.ActivityTask.ID)
+			protected, snapshots, err = snapshotRepositoryPaths(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, func(queue, rel string) bool {
+				if queue == spec.gateCheckout.worker.queue && strings.HasPrefix(rel, active+"/") {
+					return false
+				}
+				return skipReviewTaskBulk(rel, nil)
+			})
+		} else {
+			protected, snapshots, err = repoReadOnlyPathMounts(spec.executionWorkspace(), workdir, spec.RepoReadOnlyPaths, artifacts.parent, spec.ReviewSubjects)
+		}
 		if err != nil {
 			return -1, err
 		}

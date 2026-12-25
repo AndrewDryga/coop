@@ -476,8 +476,12 @@ too. <code>coop fork merge</code> keeps it if the checklist in the project&#39;s
 If the checklist differs, the merge lands nothing and names both files: make the checklist lines in
 the project&#39;s file the same as in the fork&#39;s copy, then merge again.</p>
 <h3 id="how-a-local-task-shares-work">How a local task shares work</h3>
-<p>A built-in loop worker gets a private checkout at the usual path inside the box.
-Ordinary source edits travel between the box and your editor. If Git moves or
+<p>Local loop workers, including custom <code>work.command</code> scripts, get a private
+checkout at the usual path inside the box. With <code>--debug-on-fail</code>, the shell
+opens the failed attempt’s checkout. You can inspect the task and its logs,
+edit the source and try Git commands. The shell has a read-only task snapshot.
+Exit to let the worker retry with your changes.</p>
+<p>Ordinary source edits travel between the box and your editor. If Git moves or
 both sides change the same file, Coop keeps the separate versions for review.
 A wait or an interrupted run keeps the task’s private Git history, staging and
 unfinished operations for the next attempt.</p>

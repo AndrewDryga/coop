@@ -201,9 +201,17 @@ func (p localPublication) update() forkspace.ReviewedIndexUpdate {
 	return forkspace.ReviewedIndexUpdate{Before: p.Base.Head, After: p.Tip}
 }
 
+type localUpdateKind uint8
+
+const (
+	localTask localUpdateKind = iota
+	localRepair
+	localCommand
+)
+
 // Only an already verified task range is eligible. The canonical checkout
 // may have unrelated work. No read-tree, checkout or reset touches its files.
-func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, repair bool, replay LocalReplay) (localPublication, error) {
+func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, kind localUpdateKind, replay LocalReplay) (localPublication, error) {
 	e := g.draft.edits
 	p := localPublication{Base: e.Host, OriginalBase: e.Host.Head, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared"}
 	if replay.tip != "" {
@@ -219,7 +227,13 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, repair bool
 		return p, err
 	}
 	list, err := forkspace.ObserveGit(ctx, g.dir, "rev-list", "--parents", "-1", tip)
-	if err != nil || (!repair && !slices.Equal(strings.Fields(string(list)), []string{tip, e.Host.Head})) {
+	if kind == localCommand {
+		// A failed command may have left intermediate commits. A later
+		// revert must not conceal an earlier startup file or gitlink.
+		if _, err := e.sessionChanges(ctx, tip, forkspace.ReviewedIndexUpdate{}); err != nil {
+			return p, err
+		}
+	} else if err != nil || (kind != localRepair && !slices.Equal(strings.Fields(string(list)), []string{tip, e.Host.Head})) {
 		// A crash recovery can amend the last task binding without
 		// changing either its tree or its parents.
 		if err != nil || !g.recoveryAmend(ctx, p.Base.Head, tip) {
@@ -308,16 +322,22 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string, repair bool
 // host ref authority. A retry can finish an installed ref but never play
 // an uncertain ref move a second time.
 func (g *GateCheckout) PublishLocalWorker(ctx context.Context, tip string) error {
-	return g.publishLocal(ctx, tip, false, LocalReplay{})
+	return g.publishLocal(ctx, tip, localTask, LocalReplay{})
+}
+
+// PublishLocalCommand preserves a custom command's unbound draft commits
+// after the controller verifies the only task binding in the whole range.
+func (g *GateCheckout) PublishLocalCommand(ctx context.Context, tip string) error {
+	return g.publishLocal(ctx, tip, localCommand, LocalReplay{})
 }
 
 // PublishLocalRepair is only for a verified audit reopen. The host has
 // checked the repair and the replay of every following task in the range.
 func (g *GateCheckout) PublishLocalRepair(ctx context.Context, tip string) error {
-	return g.publishLocal(ctx, tip, true, LocalReplay{})
+	return g.publishLocal(ctx, tip, localRepair, LocalReplay{})
 }
 
-func (g *GateCheckout) publishLocal(ctx context.Context, tip string, repair bool, replay LocalReplay) error {
+func (g *GateCheckout) publishLocal(ctx context.Context, tip string, kind localUpdateKind, replay LocalReplay) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.draft == nil || g.draft.edits == nil || g.worker == nil || g.worker.localQueues == nil || !forkspace.ValidObjectID(tip) {
@@ -342,7 +362,7 @@ func (g *GateCheckout) publishLocal(ctx context.Context, tip string, repair bool
 		err = os.ErrNotExist
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		p, err = g.prepareLocal(ctx, tip, repair, replay)
+		p, err = g.prepareLocal(ctx, tip, kind, replay)
 	}
 	if err != nil {
 		return err

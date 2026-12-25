@@ -88,6 +88,9 @@ func (g *GateCheckout) accepts(spec RunSpec) bool {
 			spec.ActivityKind == forkspace.ExecutionGate && spec.ActivityRepo == g.parent && spec.ForkName == "" && spec.ForkGeneration == "" &&
 			spec.IsolatedParent == "" && spec.IsolatedFork == (forkspace.Identity{}) && spec.IsolatedTree == ""
 	}
+	if spec.workerShell {
+		return g.acceptsShell(spec)
+	}
 	if g.worker != nil && g.worker.session != nil {
 		return g.worker.session.accepts(g.parent, spec)
 	}

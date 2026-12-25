@@ -142,3 +142,29 @@ func openLocalWorker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head,
 	}
 	return newWorkerCheckout(cfg, spec, head, "", &workerRequest{w, rt, expected}, forkspace.Identity{}, false)
 }
+
+// RunWorkerShell opens the failed assignment without its retired task
+// server. The shell can inspect the queues, never move a task or write
+// outputs on behalf of the worker. The next attempt sees its Git edits.
+func (g *GateCheckout) RunWorkerShell(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
+	if g.worker == nil || g.worker.session != nil || len(spec.RepoReadOnlyPaths) != 0 || len(spec.LoopQueues) != 0 || spec.AssignedTask != "" {
+		return -1, errors.New("missing failed assignment")
+	}
+	spec.workerShell = true
+	spec.RepoReadOnlyPaths = g.worker.views()
+
+	return g.Run(cfg, rt, spec)
+}
+
+func (g *GateCheckout) acceptsShell(spec RunSpec) bool {
+	if g.worker == nil || g.worker.session != nil || spec.TaskTools != nil || spec.ActivityTask == nil || *spec.ActivityTask != g.worker.task ||
+		spec.ActivityRepo != g.parent || spec.PolicyRepo != g.fork || spec.Review || spec.Batch || spec.AgentCommand || spec.ControllerJob ||
+		spec.IsolatedParent != "" || spec.IsolatedFork != (forkspace.Identity{}) || spec.IsolatedTree != "" ||
+		!slices.Equal(spec.RepoReadOnlyPaths, g.worker.views()) {
+		return false
+	}
+	if g.worker.localQueues != nil {
+		return spec.ActivityKind == forkspace.ExecutionInteractive && spec.ForkName == "" && spec.ForkGeneration == ""
+	}
+	return spec.ActivityKind == forkspace.ExecutionForkInteractive && spec.ForkName == g.identity.Name && spec.ForkGeneration == string(g.identity.Generation)
+}

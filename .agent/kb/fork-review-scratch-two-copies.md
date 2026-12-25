@@ -3,7 +3,7 @@ name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
 sources: [internal/box/editor_checkout.go, internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go, internal/box/session_continuation.go, internal/cli/session_checkout.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 Both review paths own disposable scratch directories. Both use
@@ -153,6 +153,11 @@ Recheck the rest of the program inputs, helper link chain and parent identities.
 A declined or superseded proposal gets no authority over a revised commit.
 
 Local loops bind one private checkout to the queue and task instance.
+Keep a custom command’s failed commits in the same checkout. Check each
+intermediate change and the final binding before publishing. Replay the
+complete chain onto verified independent work. Debug shells reacquire
+the assignment and its exact checkout. They see a read-only snapshot
+including their own scratch files, with no task channel.
 After the task server retires, keep its assignment in progress through
 publication. Save the checked range and evidence before touching the host.
 An installed update with a missing receipt must recheck the same range.
@@ -209,6 +214,8 @@ Each provider refreshes sealed completion requests before queue writes
 and evidence flushes, including tasks submitted while it was parked.
 
 ## Changelog
+
+- 2026-12-25 — Checked custom retries and debug shells against independent work, private Git settings and queue leases.
 
 - 2026-12-24. Verified editor draft ownership, final scan, warm adapter handoff and supervisor reload.
 

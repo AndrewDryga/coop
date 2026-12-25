@@ -23,6 +23,7 @@ type localCompletion struct {
 	Left                []string
 	FinalEvidence       string
 	Parent, Published   string
+	Custom              bool `json:",omitempty"`
 	Declined            bool `json:",omitempty"`
 }
 
@@ -138,7 +139,7 @@ func (r localCompletion) resumeWindow(assigned tasks.QueuedTask, lease *tasks.Ta
 
 // Reopen the sealed assignment. Its Git store and saved plan are outside
 // the repository, and the task server is already retired.
-func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done tasks.QueuedTask, lease *tasks.TaskLease, plan tasks.PendingReviewPlan, tip string, left []string) (func(), error) {
+func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done tasks.QueuedTask, lease *tasks.TaskLease, plan tasks.PendingReviewPlan, tip string, left []string, custom bool) (func(), error) {
 	noop := func() {}
 	restore := func() error {
 		if a.local.resume != nil {
@@ -172,9 +173,27 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 	if tip == a.base {
 		return release, nil
 	}
+	if custom && lease.Reopen == nil {
+		commits, err := tasks.TaskTrailerCommits(a.source, a.base+".."+tip, true)
+		if err != nil {
+			return release, errors.Join(err, restore())
+		}
+		for i, commit := range commits {
+			want := 0
+			if i == len(commits)-1 {
+				want = 1
+			}
+			if commit.Malformed || len(commit.Values) != want || want == 1 && commit.Values[0] != done.Item.ID {
+				return release, errors.Join(errors.New("the custom command left additional task bindings in its private history"), restore())
+			}
+		}
+	}
 	var replay box.LocalReplay
+	if a.local.resume != nil && a.local.resume.Custom != custom {
+		return release, errors.Join(box.ErrHostFilesChanged, restore())
+	}
 	if parent != a.base {
-		replay, err = g.ReplayLocalWorker(ctx, parent, tip)
+		replay, err = replayLocalCompletion(ctx, g, parent, tip, custom)
 		if err != nil {
 			return release, errors.Join(err, restore())
 		}
@@ -191,7 +210,7 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 	if err != nil {
 		return release, err
 	}
-	r := localCompletion{Task: instance, Plan: plan, Before: a.base, Tip: tip, Parent: parent, Published: a.local.published, Reopen: reopenID(lease), Left: left}
+	r := localCompletion{Custom: custom, Task: instance, Plan: plan, Before: a.base, Tip: tip, Parent: parent, Published: a.local.published, Reopen: reopenID(lease), Left: left}
 	if a.local.resume == nil {
 		if err := tasks.NormalizeTaskState(pending.Item.ID, pending.Item.Dir, "in progress — publishing the task update", "if asked, review the update with coop approve, then resume the loop", "the worker finished and its commit is saved privately", "approval applies only to the update shown"); err != nil {
 			return release, err
@@ -208,6 +227,8 @@ func (a *forkWorkerAttempt) publishLocal(ctx context.Context, c *Control, done t
 		err = g.PublishLocalReplay(ctx, replay)
 	} else if lease.Reopen != nil {
 		err = g.PublishLocalRepair(ctx, tip)
+	} else if custom {
+		err = g.PublishLocalCommand(ctx, tip)
 	} else {
 		err = g.PublishLocalWorker(ctx, tip)
 	}
@@ -311,6 +332,13 @@ func (a *forkWorkerAttempt) refreshApproval(ctx context.Context, c *Control, own
 	return r.refresh(ctx, c, a.repo, g, head, authority)
 }
 
+func replayLocalCompletion(ctx context.Context, g *box.GateCheckout, parent, tip string, custom bool) (box.LocalReplay, error) {
+	if custom {
+		return g.ReplayLocalCommand(ctx, parent, tip)
+	}
+	return g.ReplayLocalWorker(ctx, parent, tip)
+}
+
 func (r *localCompletion) refresh(ctx context.Context, c *Control, repo string, g *box.GateCheckout, head string, authority tasks.NoChangeCompletionAuthority) error {
 	if r.Reopen != "" || r.FinalEvidence != "" {
 		return box.ErrHostFilesChanged
@@ -323,7 +351,7 @@ func (r *localCompletion) refresh(ctx context.Context, c *Control, repo string, 
 	if err := authority.CheckAcceptedAdvance(repo, r.Parent, head); err != nil {
 		return err
 	}
-	replay, err := g.ReplayLocalWorker(ctx, head, r.Tip)
+	replay, err := replayLocalCompletion(ctx, g, head, r.Tip, r.Custom)
 	if err != nil {
 		return err
 	}

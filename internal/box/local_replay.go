@@ -19,11 +19,22 @@ import (
 // the exact same worker delta. Neither checkout nor its index is changed.
 type LocalReplay struct {
 	parent, original, tip string
+	kind                  localUpdateKind
 }
 
 func (r LocalReplay) Tip() string { return r.tip }
 
 func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original string) (LocalReplay, error) {
+	return g.replayLocal(ctx, parent, original, localTask)
+}
+
+// ReplayLocalCommand retains every draft commit from a failed custom
+// attempt. Each delta must still be disjoint from the host's changes.
+func (g *GateCheckout) ReplayLocalCommand(ctx context.Context, parent, original string) (LocalReplay, error) {
+	return g.replayLocal(ctx, parent, original, localCommand)
+}
+
+func (g *GateCheckout) replayLocal(ctx context.Context, parent, original string, kind localUpdateKind) (LocalReplay, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var r LocalReplay
@@ -39,17 +50,6 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 	if err := forkspace.ImportIsolatedObjects(ctx, g.dir, host, original); err != nil {
 		return r, err
 	}
-	raw, err := forkspace.ObserveGit(ctx, host, "cat-file", "commit", original)
-	if err != nil {
-		return r, err
-	}
-	headers, body, ok := bytes.Cut(raw, []byte("\n\n"))
-	lines := bytes.Split(headers, []byte("\n"))
-	if !ok || len(lines) != 4 || string(lines[1]) != "parent "+before ||
-		!bytes.HasPrefix(lines[2], []byte("author ")) || !bytes.HasPrefix(lines[3], []byte("committer ")) {
-		return r, errors.New("preserved the original commit because its headers cannot be replayed")
-	}
-
 	// Only a sealed proposal, or a correction on its exact verified
 	// parent, may cross a disjoint protected change. The new proposal
 	// needs its own answer.
@@ -76,6 +76,43 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 	}); err != nil {
 		return r, err
 	}
+	tip := parent
+	apply := func(from, to string) error {
+		next, err := e.replayCommit(ctx, tip, from, to, incoming, parents)
+		if err == nil {
+			tip = next
+		}
+		return err
+	}
+	if kind == localCommand {
+		if _, err := e.sessionChanges(ctx, original, forkspace.ReviewedIndexUpdate{}); err != nil {
+			return r, err
+		}
+		if err := e.visitSessionTrees(ctx, original, forkspace.ReviewedIndexUpdate{}, apply); err != nil {
+			return r, err
+		}
+	} else if err := apply(before, original); err != nil {
+		return r, err
+	}
+	if tip == parent {
+		return r, ErrHostFilesChanged
+	}
+	return LocalReplay{parent, original, tip, kind}, nil
+}
+
+func (e *sourceEdits) replayCommit(ctx context.Context, parent, before, original string, incoming, parents map[string]bool) (string, error) {
+	host := e.roots[0].Name()
+	raw, err := forkspace.ObserveGit(ctx, host, "cat-file", "commit", original)
+	if err != nil {
+		return "", err
+	}
+	headers, body, ok := bytes.Cut(raw, []byte("\n\n"))
+	lines := bytes.Split(headers, []byte("\n"))
+	if !ok || len(lines) != 4 || string(lines[1]) != "parent "+before ||
+		!bytes.HasPrefix(lines[2], []byte("author ")) || !bytes.HasPrefix(lines[3], []byte("committer ")) {
+		return "", errors.New("preserved the original commit because its headers cannot be replayed")
+	}
+
 	changes := map[string]string{}
 	if err := forkspace.VisitTreeDelta(ctx, host, before, original, func(header, name string) error {
 		key := hostsurface.Key(name)
@@ -93,12 +130,12 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 		changes[name] = header
 		return nil
 	}); err != nil {
-		return r, err
+		return "", err
 	}
 
 	dir, err := os.MkdirTemp(e.stage.Name(), "replay-")
 	if err != nil {
-		return r, err
+		return "", err
 	}
 	defer os.RemoveAll(dir)
 	var tree string
@@ -109,16 +146,16 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 	} {
 		cmd, err := forkspace.GitCommandWithIndex(ctx, host, filepath.Join(dir, "index"), args...)
 		if err != nil {
-			return r, err
+			return "", err
 		}
 		out, err := cmd.Output()
 		if err != nil {
-			return r, fmt.Errorf("build concurrent task tree: %w", err)
+			return "", fmt.Errorf("build concurrent task tree: %w", err)
 		}
 		tree = strings.TrimSpace(string(out))
 	}
 	if !forkspace.ValidObjectID(tree) {
-		return r, ErrHostFilesChanged
+		return "", ErrHostFilesChanged
 	}
 	// The original is unsigned. Preserve both identities and the complete
 	// message, including the binding. Host signing follows installation.
@@ -126,7 +163,7 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 	cmd.Stdin = bytes.NewReader(fmt.Appendf(nil, "tree %s\nparent %s\n%s\n%s\n\n%s", tree, parent, lines[2], lines[3], body))
 	out, err := cmd.Output()
 	if err != nil {
-		return r, err
+		return "", err
 	}
 	tip := strings.TrimSpace(string(out))
 	err = forkspace.VisitTreeDelta(ctx, host, parent, tip, func(header, name string) error {
@@ -137,14 +174,14 @@ func (g *GateCheckout) ReplayLocalWorker(ctx context.Context, parent, original s
 		return nil
 	})
 	if err != nil || len(changes) != 0 {
-		return r, errors.Join(err, errors.New("task replay changed its file delta"))
+		return "", errors.Join(err, errors.New("task replay changed its file delta"))
 	}
-	return LocalReplay{parent, original, tip}, nil
+	return tip, nil
 }
 
 func (g *GateCheckout) PublishLocalReplay(ctx context.Context, r LocalReplay) error {
 	if r.tip == "" {
 		return ErrHostFilesChanged
 	}
-	return g.publishLocal(ctx, r.original, false, r)
+	return g.publishLocal(ctx, r.original, r.kind, r)
 }

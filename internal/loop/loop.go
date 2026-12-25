@@ -1205,7 +1205,7 @@ reviewAgain:
 			// the folder-move) gets the crash/reopen disambiguation line. Empty prefix → prompt unchanged.
 			workRepo := repo
 			var worker *forkWorkerAttempt
-			if len(custom) == 0 && (spec.PublishWorker != nil || forkName == "") {
+			if forkName == "" || spec.PublishWorker != nil && len(custom) == 0 {
 				var err error
 				if forkName == "" {
 					worker, err = c.beginLocalWorker(iterCtx, repo, assigned, hosts, lease, reviewPlan, noChangeAuthority)
@@ -1343,7 +1343,7 @@ reviewAgain:
 				return forkspace.GitOutErr(workRepo, "rev-parse", "--verify", "HEAD^{commit}")
 			}
 			var outputLease *tasks.TaskLease
-			if len(custom) == 0 {
+			if worker != nil || len(custom) == 0 {
 				outputLease = lease
 			}
 			taskTools, toolsErr := taskmcp.New(taskmcp.Authority{
@@ -2092,7 +2092,7 @@ reviewAgain:
 						refRelease()
 						return 1, err
 					}
-					hostRelease, publishErr := worker.publishLocal(iterCtx, c, *assignedCompletion, lease, reviewPlan, headAfter, leftUncommitted)
+					hostRelease, publishErr := worker.publishLocal(iterCtx, c, *assignedCompletion, lease, reviewPlan, headAfter, leftUncommitted, len(custom) > 0)
 					privateRelease := refRelease
 					refRelease = func() { hostRelease(); privateRelease() }
 					if publishErr != nil {
@@ -2429,8 +2429,10 @@ reviewAgain:
 			// (same repo/image) to inspect, then retry — instead of the auto-retry/stop. Ctrl-C in
 			// the shell reaches only the box, so the retry waits out a short countdown the loop's
 			// own Ctrl-C can end; one pressed while the shell's box stops ends the loop at once.
-			if (action == actRetry || action == actStop) && debugOnFail && ui.IsTerminal(os.Stdin) {
-				c.debugRetry(repo, img, agent, spec.ForkName, softStop.Load, wake)
+			if (action == actRetry || action == actStop) && debugOnFail && assignedCompletion == nil && currentTask.State == tasks.StateInProgress && ui.IsTerminal(os.Stdin) {
+				if err := c.debugRetry(iterCtx, repo, img, agent, spec.ForkName, softStop.Load, wake, worker); err != nil {
+					return 1, fmt.Errorf("open private debug shell: %w", err)
+				}
 				fails = 0 // the developer intervened; don't count this toward the stop cap
 				continue
 			}
