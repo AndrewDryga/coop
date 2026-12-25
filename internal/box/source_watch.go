@@ -240,12 +240,14 @@ func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]s
 }
 
 type sourceWatch struct {
-	edits   *sourceEdits
-	last    sourceCensus
-	pending map[string]bool
+	edits       *sourceEdits
+	last        sourceCensus
+	pending     map[string]bool
+	transferred bool
 }
 
 func (w *sourceWatch) scan(ctx context.Context) error {
+	w.transferred = false
 	var request []byte
 	stage := w.edits.stage
 	if w.edits.service != nil {
@@ -319,6 +321,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
 	}
+	w.transferred = len(result.Sent)+len(result.Received) > 0
 	// Suppress only our own write. A fresh stat alone could hide a
 	// same-size editor save after the rename. Keep the original stamp
 	// on the sending side so concurrent edits there get another scan.
@@ -327,6 +330,7 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 			base := w.edits.Common[name]
 			file, ok := w.edits.readEdit(w.edits.roots[dst], name)
 			if !ok || !file.matches(base.Sum, base.Mode) {
+				w.pending[name] = true
 				continue
 			}
 			stamp := w.last[name]
@@ -339,6 +343,16 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// A successful save can trigger a quick reply from a formatter or
+// service. Give it one earlier scan. Idle, blocked or failed scans
+// keep the ordinary backoff, including on very large workspaces.
+func (w *sourceWatch) nextScan(elapsed time.Duration) time.Duration {
+	if w.transferred {
+		return max(25*time.Millisecond, elapsed)
+	}
+	return max(150*time.Millisecond, elapsed)
 }
 
 func (e *sourceEdits) watch(ctx context.Context) (func() error, error) {
@@ -356,7 +370,7 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 			e.pending[name] = true
 		}
 	}
-	w := sourceWatch{e, e.first, e.pending}
+	w := sourceWatch{edits: e, last: e.first, pending: e.pending}
 	e.first = nil
 	if err := w.scan(ctx); err != nil {
 		return nil, err
@@ -383,7 +397,7 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 					done <- err
 					return
 				}
-				timer.Reset(max(150*time.Millisecond, time.Since(start)))
+				timer.Reset(w.nextScan(time.Since(start)))
 			}
 		}
 	}()

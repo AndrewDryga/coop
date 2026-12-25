@@ -1811,6 +1811,7 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 // an empty slot. A deletion by an editor must survive a failed publication.
 var errHostFileRemoved = errors.New("removed the failed write")
 
+var errHostFileSuperseded = errors.New("the file was saved again immediately after replacement")
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
 type hostFileInstall struct {
@@ -1849,16 +1850,6 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 	}
 	file := os.NewFile(uintptr(fd), temporary)
 	defer file.Close()
-	oneName := func() error {
-		var stat unix.Stat_t
-		if err := unix.Fstat(fd, &stat); err != nil {
-			return err
-		}
-		if stat.Nlink != 1 {
-			return errHostFileAliased
-		}
-		return nil
-	}
 	if install.writeSource != nil {
 		err = install.writeSource(file)
 	} else {
@@ -1876,8 +1867,11 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 	if err == nil && step != nil {
 		err = step("staged", stage, temporary)
 	}
+	var installed unix.Stat_t
 	if err == nil {
-		err = oneName()
+		if err = unix.Fstat(fd, &installed); err == nil && installed.Nlink != 1 {
+			err = errHostFileAliased
+		}
 	}
 	if err == nil && staging != nil {
 		err = staging.verify(dir, rel)
@@ -1972,13 +1966,26 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		err = step("renamed", dir, name)
 	}
 	if err == nil {
-		err = oneName()
+		err = unix.Fstat(fd, &installed)
 	}
 	if err == nil && staging != nil {
 		err = staging.verify(dir, rel)
 	}
 	if !sameNamedFile(dir, name, fd) {
+		// The exchange succeeded and we checked the displaced version.
+		// An editor can already have replaced our file again. A moved or
+		// hard-linked inode still has a name and must fail closed.
+		var current unix.Stat_t
+		if err == nil && staging != nil && installed.Nlink <= 1 &&
+			unix.Fstat(fd, &installed) == nil && installed.Nlink == 0 &&
+			unix.Fstatat(int(dir.Fd()), name, &current, unix.AT_SYMLINK_NOFOLLOW) == nil &&
+			current.Nlink == 1 && current.Mode&unix.S_IFMT == unix.S_IFREG && current.Mode&07000 == 0 {
+			return errHostFileSuperseded
+		}
 		return errHostFileAliased
+	}
+	if err == nil && installed.Nlink != 1 {
+		err = errHostFileAliased
 	}
 	if err != nil {
 		// An editor may also have replaced or edited our file in place.

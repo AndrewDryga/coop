@@ -1185,3 +1185,22 @@ func TestHostFilesKeepEditorSaveDuringPublication(t *testing.T) {
 		})
 	}
 }
+
+func TestHostFilesImmediateSaveStillRefusesApproval(t *testing.T) {
+	repo, start := hostFilesFixture(t)
+	box := start()
+	putHostFile(t, box.Source(), ".claude/settings.json", "{}\n", 0644)
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step != "displaced" || name != "settings.json" {
+			return nil
+		}
+		putHostFile(t, repo, "reply", "editor\n", 0644)
+		return os.Rename(filepath.Join(repo, "reply"), filepath.Join(repo, ".claude", name))
+	}
+	t.Cleanup(func() { hostFilePublishStep = nil })
+	result, err := hostFileReview(t, repo).Publish(t.Context())
+	if !errors.Is(err, ErrHostFilesConflict) || len(result.Published) != 0 {
+		t.Fatalf("published %+v, %v", result, err)
+	}
+	assertSource(t, repo, ".claude/settings.json", "editor\n")
+}

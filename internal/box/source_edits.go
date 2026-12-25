@@ -578,7 +578,9 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
-		if err != nil {
+		// Only live sync can accept an immediate reply. Keep the bytes
+		// we actually transferred as the base for the next comparison.
+		if err != nil && err != errHostFileSuperseded {
 			return result, err
 		}
 		next[name] = sourceVersion{from.sha256, from.mode}
@@ -588,16 +590,28 @@ func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed 
 			outside[name] = true
 			result.Received = append(result.Received, name)
 		}
+		if err == errHostFileSuperseded {
+			// The endpoints already differ again. A later interruption
+			// cannot recover this base by looking for identical files.
+			if err := e.saveVersions(next, outside); err != nil {
+				return result, err
+			}
+			next, outside = maps.Clone(next), maps.Clone(outside)
+		}
 	}
+	return result, e.saveVersions(next, outside)
+}
+
+func (e *sourceEdits) saveVersions(next map[string]sourceVersion, outside map[string]bool) error {
 	if !maps.Equal(next, e.Common) {
 		old, prior := e.Common, e.Outside
 		e.Common, e.Outside = next, outside
 		if err := e.save(); err != nil {
 			e.Common, e.Outside = old, prior
-			return result, err
+			return err
 		}
 	}
-	return result, nil
+	return nil
 }
 
 var errSourceTransition = errors.New("the checkout changed during a live edit")

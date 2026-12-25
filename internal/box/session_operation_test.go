@@ -266,7 +266,7 @@ func TestSessionSparseExit(t *testing.T) {
 	putHostFile(t, run.Repo, "src/code", "edited", 0644)
 	putHostFile(t, host, "src/host", "live", 0644)
 	first := g.draft.edits
-	active := sourceWatch{first, nil, map[string]bool{}}
+	active := sourceWatch{edits: first, pending: map[string]bool{}}
 	if err := active.scan(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestSessionSparseExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := next.draft.edits
-	watch := sourceWatch{e, nil, map[string]bool{}}
+	watch := sourceWatch{edits: e, pending: map[string]bool{}}
 	if err := watch.scan(ctx); err != nil {
 		t.Fatal(err)
 	}

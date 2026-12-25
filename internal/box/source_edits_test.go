@@ -399,6 +399,9 @@ func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertSource(t, pair[1], "source", value)
+		if w.nextScan(time.Millisecond) != 25*time.Millisecond || w.nextScan(time.Second) != time.Second {
+			t.Fatal("fast follow-up must preserve slow scan backoff")
+		}
 		now, err := e.census(t.Context())
 		if err != nil || w.last["source"] != now["source"] {
 			t.Fatalf("own transfer scheduled as a new edit at step %d (%v)", i, err)
@@ -406,5 +409,110 @@ func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
 		if _, kept := w.last["source"]; value == "" && kept {
 			t.Fatal("kept deleted file in census")
 		}
+		if err := w.scan(t.Context()); err != nil || w.nextScan(time.Millisecond) != 150*time.Millisecond {
+			t.Fatalf("idle scan did not restore backoff: %v", err)
+		}
 	}
+}
+
+func TestSourceWatchImmediateReply(t *testing.T) {
+	for _, tc := range []string{"editor", "formatter", "alias", "symlink", "renamed"} {
+		t.Run(tc, func(t *testing.T) {
+			host, work, stage, _ := sourcePair(t)
+			e := seedSourcePair(t, host, work, stage)
+			e.conflicts = make(map[string]bool)
+			w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+			from, to := work, host
+			if tc == "formatter" {
+				from, to = host, work
+			}
+			putHostFile(t, from, "source", "saved06", 0644)
+			replaced := false
+			hostFilePublishStep = func(step string, _ *os.File, name string) error {
+				if replaced || step != "displaced" || name != "source" {
+					return nil
+				}
+				replaced = true
+				assertSource(t, to, name, "saved06")
+				target, next := filepath.Join(to, name), filepath.Join(to, "next")
+				switch tc {
+				case "alias":
+					return os.Link(target, next)
+				case "renamed":
+					if err := os.Rename(target, target+".bak"); err != nil {
+						return err
+					}
+					fallthrough
+				case "editor", "formatter":
+					putHostFile(t, to, "next", "reply07", 0644)
+				case "symlink":
+					if err := os.Symlink("other", next); err != nil {
+						return err
+					}
+				}
+				return os.Rename(next, target)
+			}
+			defer func() { hostFilePublishStep = nil }()
+			err := w.exchange(t.Context())
+			if !replaced {
+				t.Fatal("missed the post-exchange save")
+			}
+			if tc != "editor" && tc != "formatter" {
+				if err == nil || len(e.conflicts) != 0 {
+					t.Fatalf("unsafe replacement accepted: %v", err)
+				}
+				assertSource(t, from, "source", "saved06")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, to, "source", "reply07")
+			if !w.pending["source"] {
+				t.Fatal("lost the immediate reply")
+			}
+			if err := w.exchange(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			assertSource(t, from, "source", "reply07")
+			assertSource(t, to, "source", "reply07")
+		})
+	}
+}
+
+func TestSourceWatchInterruptedReply(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	putHostFile(t, work, "source", "saved06", 0644)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hostFilePublishStep = func(step string, _ *os.File, name string) error {
+		if step != "displaced" || name != "source" {
+			return nil
+		}
+		putHostFile(t, host, "next", "reply07", 0644)
+		cancel()
+		return os.Rename(filepath.Join(host, "next"), filepath.Join(host, name))
+	}
+	defer func() { hostFilePublishStep = nil }()
+	_, err := e.reconcile(ctx, []string{"source", "src/draft"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("second transfer was not interrupted: %v", err)
+	}
+	hostFilePublishStep = nil
+	e.close()
+	resumed, err := openSourceEdits(t.Context(), host, work, stage, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.close()
+	stop, err := resumed.watch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "source", "reply07")
+	assertSource(t, host, "source", "reply07")
 }
