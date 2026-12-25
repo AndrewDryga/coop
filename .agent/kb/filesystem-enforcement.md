@@ -1044,7 +1044,10 @@ identified and retired with their original program and link sets.
 
 Docker Desktop reports Mac bind sources with the VM prefix `/host_mnt/`. Use
 `DockerHostPath` before comparing host paths or grouping stopped and live holders.
-Cleanup counts both spellings as occupied. Global attachments apply
+Cleanup counts both spellings as occupied. After services stop, Docker Desktop can
+still deny deletion of a mounted directory such as `.agent/tasks` inside a private
+rebase checkout. Retry only removal. Recheck the pinned checkout directory every
+time, since the first partial deletion can already have removed `.git`. Global attachments apply
 only to the frozen cgroup parent and its descendants. Every deny is EACCES (`DENIED` in filter.c), not
 EPERM: a PATH search (glibc/musl execvp, libuv's spawn in Node) moves past a folder that answers
 EACCES or a "not found" error but stops at EPERM, which ended `pnpm exec` and `env tool`. A

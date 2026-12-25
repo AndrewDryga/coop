@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runfiles"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -369,6 +370,21 @@ func (g *GateCheckout) Close() error {
 	return g.closeLocked(nil)
 }
 
+// Retry only the removal after the writers have stopped. A partial removal
+// can already have deleted .git, but the checkout itself must still match
+// the directory we opened, even after a wait for Docker Desktop.
+func (g *GateCheckout) removeCheckout() error {
+	return runfiles.RemoveAfterUnmount(context.Background(), func() error {
+		if !gateDirectoryMatches(g.dir, g.root) {
+			return errors.New("disposable check folder changed during cleanup")
+		}
+		if g.draft != nil {
+			return g.draft.state.RemoveAll(g.draft.record.Name)
+		}
+		return os.RemoveAll(g.dir)
+	})
+}
+
 func (g *GateCheckout) closeLocked(idleParent *os.Root) error {
 	err := g.retireServices()
 	if g.retain {
@@ -384,14 +400,14 @@ func (g *GateCheckout) closeLocked(idleParent *os.Root) error {
 			}
 			if err = g.draft.state.Remove(workerDraftFile); err == nil {
 				if err = g.draft.lock.Sync(); err == nil {
-					err = errors.Join(g.draft.state.RemoveAll(g.draft.record.Name), g.draft.state.RemoveAll(g.draft.record.Name+"-policies"))
+					err = errors.Join(g.removeCheckout(), g.draft.state.RemoveAll(g.draft.record.Name+"-policies"))
 					if g.draft.edits != nil {
 						err = errors.Join(err, g.draft.state.RemoveAll(g.draft.record.Name+"-edits"))
 					}
 				}
 			}
 		} else {
-			err = os.RemoveAll(g.dir)
+			err = g.removeCheckout()
 		}
 	} else {
 		err = errors.New("disposable check folder changed before cleanup")

@@ -89,6 +89,9 @@ func TestGateCheckoutOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Remove(dir)
+	if err := g.removeCheckout(); err == nil {
+		t.Fatal("removal accepted a replacement after a wait")
+	}
 	g.stopServices = func() error { t.Error("cleanup used a replacement path"); return nil }
 	if g.checkRoots() == nil || g.Close() == nil {
 		t.Fatal("replacement accepted")
