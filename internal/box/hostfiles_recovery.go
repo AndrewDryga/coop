@@ -14,12 +14,12 @@ import (
 // This record is for recovery only. A retry always judges live files against
 // the box manifest and requires a fresh matching review.
 type hostFileBackup struct {
-	Box, Path, Operation        string
-	Previous, Candidate         string
-	BaseSHA256, CandidateSHA256 string
-	BaseMode, Mode              os.FileMode
-	Applied                     bool
-	Helpers                     []hostHelper
+	Box, Path, Operation            string
+	Previous, Candidate, HeldPrefix string
+	BaseSHA256, CandidateSHA256     string
+	BaseMode, Mode                  os.FileMode
+	Applied                         bool
+	Helpers                         []hostHelper
 }
 
 type hostFilePublication struct {
@@ -35,6 +35,7 @@ func (r HostFilesReview) saveBackups(stage string, changes []HostFileChange, app
 	record := hostFilePublication{Project: r.Repo, Digest: r.Digest(), Checkout: r.checkout, Parents: r.parents}
 	for i, c := range changes {
 		file := hostFileBackup{Box: c.Box, Path: c.Path, Operation: c.Operation,
+			HeldPrefix: filepath.Join(publishDir, hostFileSlotPrefix(c.Path)),
 			BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
 			BaseMode: c.BaseMode, Mode: c.Mode, Applied: applied[i], Helpers: c.helpers}
 		if c.BaseSHA256 != "" && !file.Applied {

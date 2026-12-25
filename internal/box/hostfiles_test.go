@@ -997,7 +997,7 @@ func TestHostFilesProposedMCPListNamesWhatItRuns(t *testing.T) {
 }
 
 func TestHostFilesRetainTheNextEdit(t *testing.T) {
-	for _, when := range []string{"after staging", "same timestamp", "legacy", "host refresh", "host removal", "host staging"} {
+	for _, when := range []string{"after staging", "same timestamp", "legacy", "host refresh", "host removal", "host staging", "exchanging", "removing"} {
 		t.Run(when, func(t *testing.T) {
 			repo, start := hostFilesFixture(t)
 			box := start()
@@ -1037,10 +1037,20 @@ func TestHostFilesRetainTheNextEdit(t *testing.T) {
 				if got := hostFileBody(t, host); got != "first change\n" {
 					t.Fatalf("published %q", got)
 				}
-			} else if when == "host staging" {
-				putHostFile(t, repo, rel, "owner\n", 0755)
+			} else if when == "host staging" || when == "exchanging" || when == "removing" {
+				at := when
+				if when == "host staging" {
+					at = "refresh"
+				}
+				if when == "removing" {
+					if err := os.Remove(host); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					putHostFile(t, repo, rel, "owner\n", 0755)
+				}
 				hostFilePublishStep = func(step string, _ *os.File, name string) error {
-					if step == "refresh" && name == "check.sh" {
+					if step == at && name == "check.sh" {
 						save(next)
 					}
 					return nil
@@ -1082,7 +1092,7 @@ func TestHostFilesRetainTheNextEdit(t *testing.T) {
 			if len(review.Changes) != 1 || review.Changes[0].Path != rel || review.Changes[0].Running {
 				t.Fatalf("lost pending edit after close: %+v", review.Changes)
 			}
-			if strings.HasPrefix(when, "host ") {
+			if strings.HasPrefix(when, "host ") || when == "exchanging" || when == "removing" {
 				if review.Changes[0].Conflict == "" {
 					t.Fatal("owner edit needs reconciliation")
 				}

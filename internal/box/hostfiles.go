@@ -583,7 +583,9 @@ func ReviewHostFiles(repo string) (HostFilesReview, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err = withHostFilesLock(ctx, home, func() error {
-		refreshHostFileCopies(repo, home)
+		if err := refreshHostFileCopies(repo, home); err != nil {
+			return err
+		}
 		var err error
 		review, err = reviewHostFiles(repo, home, hostFilesShown)
 		return err
@@ -701,11 +703,12 @@ func markCompetingHostFiles(changes []HostFileChange) {
 // refreshHostFileCopies brings each copy a box has not touched up to the host's version: the file
 // changed on the host after the box started, and the box's next edit should start from it. A file
 // the host no longer has is taken from the folder. The caller holds the project's lock.
-func refreshHostFileCopies(repo, home string) {
+func refreshHostFileCopies(repo, home string) error {
 	root, err := safefile.OpenRoot(repo)
 	if err != nil {
-		return
+		return nil
 	}
+	var recovery error
 	defer root.Close()
 	for _, id := range hostFileBoxIDs(home) {
 		manifest, err := readHostFilesManifest(repo, home, id)
@@ -720,7 +723,12 @@ func refreshHostFileCopies(repo, home string) {
 		changed := false
 		for _, base := range slices.Clone(manifest.Files) {
 			host := readHostFile(root, base.Path)
-			if host.problem != "" || host.matches(base.SHA256, fs.FileMode(base.Mode)) || !refreshHostFile(files, base, host) {
+			if host.problem != "" || host.matches(base.SHA256, fs.FileMode(base.Mode)) {
+				continue
+			}
+			updated, err := refreshHostFile(home, id, files, base, host)
+			if !updated {
+				recovery = errors.Join(recovery, err)
 				continue
 			}
 			if host.exists {
@@ -735,24 +743,54 @@ func refreshHostFileCopies(repo, home string) {
 			_ = writeHostFilesManifest(dir, manifest)
 		}
 	}
+	return recovery
 }
 
 // Refresh through the pinned parent. A copy may change while the host
 // stages a replacement, including a save that preserves its timestamp.
-func refreshHostFile(files *os.File, base hostFileBase, host hostFileState) bool {
+func refreshHostFile(home, id string, files *os.File, base hostFileBase, host hostFileState) (updated bool, recovery error) {
 	parent, name, err := openParentAt(files, base.Path, false)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	defer parent.Close()
 	matches := func() bool {
 		return readHostFile(parent, name).matches(base.SHA256, fs.FileMode(base.Mode))
 	}
 	if !matches() {
-		return false
+		return false, nil
 	}
+	// Only files/ is mounted into the box. Keep displaced versions
+	// outside that directory and outside disposable per-box state.
+	tmp, err := os.MkdirTemp(home, "refresh-")
+	if err != nil {
+		return false, nil
+	}
+	defer os.Remove(tmp) // only an empty directory
+	held := filepath.Join(tmp, "files")
+	if os.Mkdir(held, 0700) != nil {
+		return false, nil
+	}
+	manifest := filepath.Join(tmp, "manifest.json")
+	defer func() {
+		if os.Remove(held) == nil {
+			_ = os.Remove(manifest)
+			return
+		}
+		updated = false
+		recovery = fmt.Errorf("another edit arrived while refreshing %s for box %s. Check the saved files in %s before retrying", ui.SafeInline(base.Path), id, tmp)
+	}()
+	record, err := json.Marshal(hostFileBackup{Box: id, Path: base.Path, Operation: "refresh", HeldPrefix: filepath.Join("files", hostFileSlotPrefix(name))})
+	if err != nil || os.WriteFile(manifest, record, 0600) != nil {
+		return false, nil
+	}
+	stage, err := safefile.OpenRoot(held)
+	if err != nil {
+		return false, nil
+	}
+	defer stage.Close()
 	if !host.exists {
-		return unix.Unlinkat(int(parent.Fd()), name, 0) == nil
+		return removeReviewed(stage, parent, name, base.SHA256, fs.FileMode(base.Mode)) == nil, nil
 	}
 	verify := func(step string, _ *os.File, _ string) error {
 		if step != "staged" {
@@ -771,7 +809,7 @@ func refreshHostFile(files *os.File, base hostFileBase, host hostFileState) bool
 		}
 		return nil
 	}
-	return replaceFileAt(parent, files, nil, name, host.data, host.mode, hostFileInstall{create: base.SHA256 == "", step: verify}) == nil
+	return replaceFileAt(parent, stage, nil, name, host.data, host.mode, hostFileInstall{create: base.SHA256 == "", expected: base.SHA256, expectedMode: fs.FileMode(base.Mode), step: verify}) == nil, nil
 }
 
 func (base hostFileBase) copyStat(files *os.File) (unix.Stat_t, bool) {
@@ -1239,7 +1277,8 @@ func previousHostFile(stage string, i int) string {
 
 // restoreHostFile puts a project file back to the version it had before a publication: its bytes
 // and mode through the staging folder, or gone when it did not exist.
-func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous hostFileState, missing bool) error {
+func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previous, now hostFileState) error {
+	missing := !now.exists
 	if !previous.exists {
 		if missing {
 			return nil // Cleanup already removed our failed creation.
@@ -1252,8 +1291,7 @@ func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previo
 		if err := staging.verify(dir, rel); err != nil {
 			return err
 		}
-		name := path.Base(rel)
-		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		if err := staging.removeReviewed(dir, rel, now.sha256, now.mode); err != nil {
 			return err
 		}
 		return staging.verify(dir, rel)
@@ -1262,7 +1300,7 @@ func restoreHostFile(root *os.File, staging *hostFileStaging, rel string, previo
 	if err != nil {
 		return err
 	}
-	return replaceFileAt(root, stage, staging, rel, previous.data, previous.mode, hostFileInstall{create: missing})
+	return replaceFileAt(root, stage, staging, rel, previous.data, previous.mode, hostFileInstall{create: missing, expected: now.sha256, expectedMode: now.mode})
 }
 
 // ErrHostFilesChanged is a review that is no longer what the person saw.
@@ -1543,7 +1581,7 @@ func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
 				if restore == nil {
 					now := readHostFile(root, rel)
 					if now.matches(changes[k].CandidateSHA256, changes[k].Mode) || k == i && errors.Is(err, errHostFileRemoved) && !now.exists {
-						restore = restoreHostFile(root, staging, rel, previous[k], !now.exists)
+						restore = restoreHostFile(root, staging, rel, previous[k], now)
 					} else {
 						restore = ErrHostFilesChanged
 					}
@@ -1668,15 +1706,8 @@ func (s *hostFileStaging) open() (*os.File, error) {
 	}
 	s.madeClaude = missing
 	s.dir = dir
-	// Keep this descriptor through cleanup. An interrupted publication
-	// may have left files in the reviewed staging directory.
-	names, err := dir.Readdirnames(-1)
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range names {
-		_ = unix.Unlinkat(int(dir.Fd()), name, 0)
-	}
+	// A killed publisher may have displaced an editor save. Never
+	// sweep another publication's files when starting a new review.
 	return dir, nil
 }
 
@@ -1727,7 +1758,7 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		if err := staging.verify(dir, change.Path); err != nil {
 			return false, err
 		}
-		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil {
+		if err := staging.removeReviewed(dir, change.Path, change.BaseSHA256, change.BaseMode); err != nil {
 			return false, err
 		}
 		if err := publishStep("deleted", dir, name); err != nil {
@@ -1749,7 +1780,7 @@ func writeHostFile(root *os.File, staging *hostFileStaging, change HostFileChang
 		}
 		return verify(change, !renamed)
 	}
-	install := hostFileInstall{create: change.BaseSHA256 == "", step: check}
+	install := hostFileInstall{create: change.BaseSHA256 == "", expected: change.BaseSHA256, expectedMode: change.BaseMode, step: check}
 	err = replaceFileAt(root, stage, staging, change.Path, data, change.Mode, install)
 	return renamed, err
 }
@@ -1761,9 +1792,11 @@ var errHostFileRemoved = errors.New("removed the failed write")
 var errHostFileAliased = errors.New("the new file got a second name while it was written, so it was removed")
 
 type hostFileInstall struct {
-	create  bool
-	modTime *time.Time
-	step    func(step string, dir *os.File, name string) error
+	expected     string
+	expectedMode fs.FileMode
+	create       bool
+	modTime      *time.Time
+	step         func(step string, dir *os.File, name string) error
 }
 
 // replaceFileAt writes data to a temporary file in stage and renames it to rel below root, making
@@ -1785,7 +1818,7 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 	}
 	defer dir.Close()
 	name := path.Base(rel)
-	temporary := "." + name + ".coop-" + randid.Hex(6)
+	temporary := hostFileSlot(rel)
 	fd, err := unix.Openat(int(stage.Fd()), temporary, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return err
@@ -1831,18 +1864,35 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		return err
 	}
 	rename := unix.Renameat
-	if install.create {
+	if install.expected != "" {
+		rename = safefile.Exchange
+		err = publishStep("exchanging", dir, name)
+	} else if install.create {
 		// The host can save a new file after the last review check.
 		rename = safefile.RenameNew
 		err = publishStep("installing", dir, name)
 	}
-	if install.create && !sameNamedFile(stage, temporary, fd) {
+	if !sameNamedFile(stage, temporary, fd) {
 		return ErrHostFilesChanged
 	}
 	if err == nil {
 		err = rename(int(stage.Fd()), temporary, int(dir.Fd()), name)
 	}
-	if install.create && (errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)) {
+	held := temporary
+	unsupported := errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS)
+	if install.expected != "" && unsupported {
+		// Some filesystems support exclusive moves but not swaps. A
+		// competing creation during the gap wins and keeps both versions.
+		held = hostFileSlot(rel)
+		err = safefile.RenameNew(int(dir.Fd()), name, int(stage.Fd()), held)
+		if err == nil {
+			err = safefile.RenameNew(int(stage.Fd()), temporary, int(dir.Fd()), name)
+			if err != nil {
+				err = errors.Join(ErrHostFilesChanged, err, putBack(stage, held, dir, name))
+			}
+		}
+	}
+	if install.create && unsupported {
 		// Link never replaces an entry. Only the staged regular file is
 		// eligible. A failed unlink trips the one-name check below.
 		err = unix.Linkat(int(stage.Fd()), temporary, int(dir.Fd()), name, 0)
@@ -1851,13 +1901,40 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		}
 	}
 	if err != nil {
-		if errors.Is(err, unix.EEXIST) {
+		if errors.Is(err, unix.EEXIST) && !errors.Is(err, ErrHostFilesChanged) {
 			err = ErrHostFilesChanged
 		}
 		if sameNamedFile(stage, temporary, fd) {
 			_ = unix.Unlinkat(int(stage.Fd()), temporary, 0)
 		}
 		return err
+	}
+	// A check immediately before rename cannot see a last-instant
+	// editor save. Inspect the entry actually displaced by the swap.
+	ours := func(held string) bool {
+		if !sameNamedFile(stage, held, fd) {
+			return false
+		}
+		info, err := file.Stat()
+		if err != nil || info.Mode() != mode.Perm() || info.Size() != int64(len(data)) {
+			return false
+		}
+		saved := make([]byte, len(data))
+		_, err = file.ReadAt(saved, 0)
+		return err == nil && bytes.Equal(data, saved) && sameNamedFile(stage, held, fd)
+	}
+	if install.expected != "" {
+		if err := checkDisplaced(stage, held, dir, name, install.expected, install.expectedMode); err != nil {
+			if sameNamedFile(dir, name, fd) {
+				removed, cleanup := holdAndRemove(stage, dir, rel, ours)
+				err = errors.Join(err, cleanup)
+				if removed {
+					return errors.Join(err, putBack(stage, held, dir, name))
+				}
+			}
+			// A second editor might have deleted our replacement.
+			return keptHostFile(stage, held, err)
+		}
 	}
 	if step != nil {
 		err = step("renamed", dir, name)
@@ -1872,19 +1949,12 @@ func replaceFileAt(root, stage *os.File, staging *hostFileStaging, rel string, d
 		return errHostFileAliased
 	}
 	if err != nil {
-		// Editors also save in place. Matching the inode alone would let
-		// error recovery discard a new version or a permission change.
-		info, statErr := file.Stat()
-		if statErr != nil || info.Mode() != mode.Perm() || info.Size() != int64(len(data)) {
-			return errors.Join(err, ErrHostFilesChanged, statErr)
+		// An editor may also have replaced or edited our file in place.
+		removed, cleanup := holdAndRemove(stage, dir, rel, ours)
+		if removed {
+			err = errors.Join(err, errHostFileRemoved)
 		}
-		saved := make([]byte, len(data))
-		if _, readErr := file.ReadAt(saved, 0); readErr != nil || !bytes.Equal(data, saved) || !sameNamedFile(dir, name, fd) {
-			return errors.Join(err, ErrHostFilesChanged, readErr)
-		}
-		if unlinkErr := unix.Unlinkat(int(dir.Fd()), name, 0); unlinkErr == nil {
-			return errors.Join(err, errHostFileRemoved)
-		}
+		return errors.Join(err, cleanup)
 	}
 	return err
 }

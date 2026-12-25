@@ -198,9 +198,14 @@ func TestRenameNewNeverReplacesAnEntry(t *testing.T) {
 	}
 	for _, name := range []string{"", ".", "..", "../other", "nested/entry", "./temp", "/absolute"} {
 		if !errors.Is(RenameNew(fd, name, fd, "out"), os.ErrInvalid) ||
-			!errors.Is(RenameNew(fd, "temp", fd, name), os.ErrInvalid) {
+			!errors.Is(RenameNew(fd, "temp", fd, name), os.ErrInvalid) ||
+			!errors.Is(Exchange(fd, name, fd, "present"), os.ErrInvalid) ||
+			!errors.Is(Exchange(fd, "temp", fd, name), os.ErrInvalid) {
 			t.Fatalf("accepted %q", name)
 		}
+	}
+	if err := Exchange(fd, "temp", fd, "absent"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("exchange with absent destination: %v", err)
 	}
 	if err := RenameNew(fd, "temp", fd, "out"); err != nil {
 		t.Fatal(err)

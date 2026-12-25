@@ -260,10 +260,20 @@ func localParts(rel string) ([]string, error) {
 // RenameNew atomically installs one directory entry only if the destination
 // is absent. Both names must be single components under pinned directories.
 func RenameNew(fromDir int, from string, toDir int, to string) error {
-	for _, name := range []string{from, to} {
-		if name == "." || !filepath.IsLocal(name) || name != filepath.Base(name) {
-			return os.ErrInvalid
-		}
+	if !entryName(from) || !entryName(to) {
+		return os.ErrInvalid
 	}
 	return renameNew(fromDir, from, toDir, to)
+}
+
+// Exchange atomically swaps two existing entries under pinned directories.
+func Exchange(fromDir int, from string, toDir int, to string) error {
+	if !entryName(from) || !entryName(to) {
+		return os.ErrInvalid
+	}
+	return exchange(fromDir, from, toDir, to)
+}
+
+func entryName(name string) bool {
+	return name != "." && filepath.IsLocal(name) && name == filepath.Base(name)
 }

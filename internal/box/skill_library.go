@@ -520,6 +520,9 @@ func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) 
 			return err
 		}
 		now := readHostFile(dir, skills.Main)
+		if !now.exists || now.problem != "" || !bytes.Equal(now.data, was) {
+			return ErrSkillsChanged
+		}
 		same := func() bool {
 			again := readHostFile(dir, skills.Main)
 			return again.exists && again.problem == "" && again.mode == now.mode && bytes.Equal(again.data, was)
@@ -533,7 +536,7 @@ func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) 
 			}
 			return nil
 		}
-		err = replaceFileAt(sources.dir, stage, staging, path.Join(filepath.ToSlash(folder), skills.Main), data, now.mode, hostFileInstall{step: check})
+		err = replaceFileAt(sources.dir, stage, staging, path.Join(filepath.ToSlash(folder), skills.Main), data, now.mode, hostFileInstall{expected: now.sha256, expectedMode: now.mode, step: check})
 		// Only a deletion we made permits restoring the prior version.
 		if errors.Is(err, errHostFileRemoved) {
 			if restore := replaceFileAt(dir, stage, nil, skills.Main, was, now.mode, hostFileInstall{create: true}); restore != nil {
@@ -551,7 +554,7 @@ func EditProjectSkill(cfg *config.Config, repo, name, shown, when, body string) 
 			}
 		}
 		if errors.Is(err, ErrHostFilesChanged) {
-			return ErrSkillsChanged
+			return errors.Join(ErrSkillsChanged, err)
 		}
 		return err
 	})

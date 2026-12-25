@@ -344,7 +344,7 @@ func hostFilesAnswered(code int, result box.HostFilesResult, err error) (int, er
 	}
 	switch {
 	case errors.Is(err, box.ErrHostFilesChanged):
-		return 1, ui.CommandFailed("The proposed files changed after the review, so no more files were applied", "",
+		return 1, ui.CommandFailed("The proposed files changed after the review, so no more files were applied", ui.SafeInline(err.Error()),
 			[2]string{"Review them:", "coop approve"})
 	case errors.Is(err, box.ErrHostFilesConflict):
 		return 1, ui.CommandFailed("A file could not be written as reviewed", ui.SafeInline(err.Error()),

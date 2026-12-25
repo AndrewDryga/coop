@@ -378,14 +378,16 @@ func TestEditProjectSkillWhileItChanges(t *testing.T) {
 		}
 		return string(data)
 	}
-	t.Run("the text changes", func(t *testing.T) {
-		folder, err := start(t, "staged", func(folder string) error {
-			return os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("theirs"), 0o644)
+	for _, step := range []string{"staged", "exchanging"} {
+		t.Run("the text changes "+step, func(t *testing.T) {
+			folder, err := start(t, step, func(folder string) error {
+				return os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("theirs"), 0o644)
+			})
+			if !errors.Is(err, ErrSkillsChanged) || read(t, filepath.Join(folder, "SKILL.md")) != "theirs" {
+				t.Fatalf("wrote over a changed skill: %v", err)
+			}
 		})
-		if !errors.Is(err, ErrSkillsChanged) || read(t, filepath.Join(folder, "SKILL.md")) != "theirs" {
-			t.Fatalf("wrote over a changed skill: %v", err)
-		}
-	})
+	}
 	t.Run("another folder takes its place", func(t *testing.T) {
 		folder, err := start(t, "staged", func(folder string) error {
 			if err := os.Rename(folder, folder+"-old"); err != nil {
