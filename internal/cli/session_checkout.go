@@ -53,22 +53,26 @@ func sessionLaunch(spec box.RunSpec, base, resume string) (bool, error) {
 	if spec.Repo == "" || spec.Repo != spec.ActivityRepo || spec.ActivityKind != forkspace.ExecutionInteractive || spec.Login || spec.RepoReadOnly || spec.ControllerJob || spec.HandshakeOnly || spec.ForkName != "" {
 		return false, nil
 	}
+	return projectCheckout(spec.Repo, base, resume)
+}
+
+func projectCheckout(repo, base, resume string) (bool, error) {
 	if resume != "" {
 		return true, nil
 	}
-	if _, err := os.Lstat(filepath.Join(spec.Repo, ".git")); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(repo, ".git")); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
 	if !forkspace.ValidObjectID(base) {
-		head, err := forkspace.ObserveGit(context.Background(), spec.Repo, "rev-parse", "--revs-only", "HEAD")
+		head, err := forkspace.ObserveGit(context.Background(), repo, "rev-parse", "--revs-only", "HEAD")
 		if err != nil || len(head) != 0 {
 			return false, errors.Join(errors.New("could not confirm the project Git revision"), err)
 		}
 		return false, nil // unborn branch
 	}
-	branch, err := forkspace.GitOutErr(spec.Repo, "rev-parse", "--symbolic-full-name", "HEAD")
+	branch, err := forkspace.GitOutErr(repo, "rev-parse", "--symbolic-full-name", "HEAD")
 	if err != nil {
 		return false, err
 	}

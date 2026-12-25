@@ -269,11 +269,11 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 			}
 			capture := a.currentACPCapture()
 			if capture == nil {
-				return box.EditorUnfilteredBoxReadiness(ctx, a.cfg, a.rt, spec)
+				return box.EditorUnfilteredBoxReadiness(ctx, a.cfg, a.editorRuntime(), a.editor.serviceSpec(spec))
 			}
-			return box.EditorBoxReadiness(ctx, a.cfg, a.rt, capture, spec)
+			return box.EditorBoxReadiness(ctx, a.cfg, a.editorRuntime(), capture, a.editor.serviceSpec(spec))
 		},
-		lockBusy: func() error { return box.EditorServiceLaunchBusy(a.rt, spec) },
+		lockBusy: func() error { return box.EditorServiceLaunchBusy(a.editorRuntime(), a.editor.serviceSpec(spec)) },
 		rebuild: func(ctx context.Context, dfRel string) error {
 			release, err := a.desktopBudget().build(ctx, true)
 			if err != nil {
@@ -287,7 +287,7 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 		},
 		// A secret saved meanwhile is what a box that could not start may have waited for.
 		stamp: func() string {
-			return box.EditorBoxStamp(a.rt, a.currentACPCapture(), spec) + " " + box.SecretStoreStamp(a.cfg)
+			return box.EditorBoxStamp(a.editorRuntime(), a.currentACPCapture(), a.editor.serviceSpec(spec)) + " " + box.SecretStoreStamp(a.cfg)
 		},
 		prepareBuild: func(ctx context.Context) (acpPreparedBuild, error) {
 			return box.PrepareFilteredProjectBuild(ctx, a.cfg, spec)

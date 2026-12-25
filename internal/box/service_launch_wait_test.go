@@ -944,3 +944,17 @@ func TestAForkBoxWaitingToStartServicesShowsInTheForkListing(t *testing.T) {
 		t.Fatalf("the fork still shows a wait for %v after it ended", boxes)
 	}
 }
+
+func TestEditorServicePrivateLock(t *testing.T) {
+	repo, draft := t.TempDir(), t.TempDir()
+	for _, source := range []string{"own", "other"} {
+		recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionACP, SourceID: source, Role: forkspace.ExecutionRoleWarm})
+	}
+	spec := RunSpec{ActivityKind: forkspace.ExecutionACP, Repo: draft, gateCheckout: &GateCheckout{fork: repo}}
+	if busy, own := spec.serviceLaunchHolders(draft, false, "", "own"); !own || len(busy.Boxes) != 0 {
+		t.Fatal("unrelated editor hid the private holder")
+	}
+	if busy, own := spec.serviceLaunchHolders(repo, true, "", "own"); own || len(busy.Boxes) == 0 {
+		t.Fatal("ignored shared project holder")
+	}
+}

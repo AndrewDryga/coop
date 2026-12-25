@@ -2915,7 +2915,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return finish(-1, err)
 			}
-			disposable := serviceOwner == "" || stackSpec.gateCheckout != nil
+			disposable := serviceOwner == "" || stackSpec.gateCheckout != nil && !editorDraft
 			if serviceOwner == "" {
 				serviceOwner = "filtered-" + newAppleLaunchID()
 			}

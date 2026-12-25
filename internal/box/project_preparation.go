@@ -664,7 +664,7 @@ func EditorBoxStamp(rt runtime.Runtime, capture *CapturedEgress, spec RunSpec) s
 	if err != nil {
 		authority = repo
 	}
-	lock := serviceLaunchStamp(rt, serviceStartRepo(spec, authority), spec.SupervisorID)
+	lock := spec.serviceLaunchStamp(rt, serviceStartRepo(spec, authority), spec.SupervisorID)
 	if capture == nil {
 		return lock
 	}

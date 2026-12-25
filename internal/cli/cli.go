@@ -55,6 +55,8 @@ func resolveVersion() string {
 }
 
 type app struct {
+	editor              *editorSession
+	editorLease         *editorLease
 	desktopRecovery     net.Conn
 	desktop             *os.File  // registrations for this desktop service launch, nil for ordinary commands
 	started             time.Time // when this command started, for the Starting line's setup time

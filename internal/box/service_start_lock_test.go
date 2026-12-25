@@ -61,7 +61,7 @@ func TestAServiceStartDoesNotWaitForARunningBox(t *testing.T) {
 	if err := EditorServiceLaunchBusy(runtime.Runtime{}, RunSpec{Repo: repo, SupervisorID: "session"}); err != nil {
 		t.Fatalf("an editor session was told to wait: %v", err)
 	}
-	if stamp := serviceLaunchStamp(runtime.Runtime{}, repo, "session"); stamp != "free" {
+	if stamp := (RunSpec{}).serviceLaunchStamp(runtime.Runtime{}, repo, "session"); stamp != "free" {
 		t.Fatalf("the wait stamp = %q, want free", stamp)
 	}
 }

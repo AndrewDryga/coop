@@ -278,6 +278,7 @@ func openSessionServicesRunning(ctx context.Context, rt runtime.Runtime, spec Ru
 	if spec.SupervisorID == "" || owner == "" || spec.IsolatedParent != "" || spec.Review {
 		return startedServices{}, false
 	}
+	ctx = context.WithValue(ctx, isolatedServiceParentKey{}, spec.gateMounts())
 	return stackRunning(ctx, rt, spec.Repo, file, owner, spec.RepoReadOnly, exposedRoots...)
 }
 
@@ -299,7 +300,8 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 	if err != nil || refuseRunningServiceWriters(ctx, bound, repo) != nil {
 		return startedServices{}, false
 	}
-	plans := &shadowPlans{}
+	ctx = withShadowPlans(ctx)
+	plans := shadowPlansFrom(ctx)
 	args, cleanup, _, err := snapshotComposeArgsForStartDataMode(plans, repo, file, owner, data, true, true, false, exposedRoots...)
 	if err != nil {
 		return startedServices{}, false

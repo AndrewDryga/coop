@@ -395,7 +395,7 @@ func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDoc
 		return err
 	}
 	if s.joinedIDs != nil && s.definition != "" {
-		current, err := s.checkout.dockerDefinition(nil, s.repo, s.file, s.data, slices.Collect(maps.Keys(s.addresses)))
+		current, err := s.checkout.dockerDefinition(&shadowPlans{shares: s.mountScope.shares}, s.repo, s.file, s.data, slices.Collect(maps.Keys(s.addresses)))
 		if err != nil {
 			return err
 		}
@@ -555,7 +555,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 			return "", nil, nil, nil, err
 		}
 		return joined.network, bindings, clients, &preparedFilteredServices{
-			joinedIDs: joined.ids, repo: spec.Repo, checkout: joined.checkout, addresses: joined.addresses,
+			mountScope: spec.gateMounts(), joinedIDs: joined.ids, repo: spec.Repo, checkout: joined.checkout, addresses: joined.addresses,
 			file: composeFile, data: joined.data, definition: joined.definition,
 		}, nil
 	}
@@ -872,7 +872,7 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 	composeProject := ComposeProjectFor(spec.Repo, owner)
 	// A failed join releases the shared lock. Do not cache this walk for
 	// the subsequent exclusive start.
-	definition, err := checkout.dockerDefinition(nil, spec.Repo, composeFile, data, closure)
+	definition, err := checkout.dockerDefinition(&shadowPlans{shares: spec.gateMounts().shares}, spec.Repo, composeFile, data, closure)
 	if err != nil {
 		return nil
 	}

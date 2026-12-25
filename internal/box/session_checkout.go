@@ -86,6 +86,7 @@ func (s *sessionBinding) accepts(parent string, spec RunSpec) bool {
 		if !rawRecovery(spec) {
 			return false
 		}
+		spec.ActivitySession, spec.ActivityKind = s.Session, s.Kind
 		queues = s.Queues
 	}
 	return err == nil && slices.Equal(s.Queues, queues) && !spec.Review && !spec.ControllerJob && !spec.HandshakeOnly && spec.PolicyRepo == parent &&
@@ -129,9 +130,10 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	// Keep the original queue exclusions. Never infer them from the draft.
 	if checkpoint.Name != "" && rawRecovery(spec) {
 		saved, original, err := readSavedSession(spec.Repo, checkpoint.Key)
-		if err != nil || saved != checkpoint || original.Kind != binding.Kind || original.Session != binding.Session {
+		if err != nil || saved != checkpoint || original.Kind != forkspace.ExecutionACP && (original.Kind != binding.Kind || original.Session != binding.Session) {
 			return nil, RunSpec{}, checkpoint, errors.Join(err, invalid)
 		}
+		binding.Kind, binding.Session = original.Kind, original.Session
 		queues = slices.Clone(original.Queues)
 		binding.Queues, binding.recovery = queues, true
 	}

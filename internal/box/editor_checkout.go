@@ -64,7 +64,18 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 	return &EditorCheckout{g: g, rt: bound, stop: stop, cancel: cancel, key: saved.Key}, nil
 }
 
-func (e *EditorCheckout) Key() string { return e.key }
+func (e *EditorCheckout) Key() string              { return e.key }
+func (e *EditorCheckout) Workspace() string        { return e.g.dir }
+func (e *EditorCheckout) Runtime() runtime.Runtime { return e.rt }
+
+// Service discovery uses the same files as the adapters. Approval and
+// activity observations stay anchored in the project the user opened.
+func (e *EditorCheckout) ServiceSpec(spec RunSpec) RunSpec {
+	spec.Repo, spec.PolicyRepo, spec.ActivityRepo = e.g.dir, e.g.parent, e.g.parent
+	spec.ActivityKind, spec.ActivitySource = forkspace.ExecutionACP, spec.SupervisorID
+	spec.gateCheckout = e.g
+	return spec
+}
 
 func (e *EditorCheckout) Lend() (*os.File, error) {
 	e.mu.Lock()

@@ -204,7 +204,7 @@ func waitForLaunchLock(ctx context.Context, repo string, project, exclusive bool
 		// services, or for a command such as `coop up`, which keeps no record.
 		busy, ownNow := &ServiceLaunchBusy{}, false
 		if exclusive {
-			busy, ownNow = serviceLaunchHolders(repo, project, spec.activityID, spec.ActivitySource)
+			busy, ownNow = spec.serviceLaunchHolders(repo, project, spec.activityID, spec.ActivitySource)
 		}
 		// This wait has no limit and who it waits for can change: parked boxes stop and another session's
 		// box takes the lock first, or the other way around. So it asks again for as long as it lasts.
@@ -303,7 +303,20 @@ func (e *ServiceLaunchBusy) Say() (title string, details []string) {
 // sessions wait on each other. Of a session's own boxes only a parked one counts. own reports that parked
 // boxes of its own session are all there is. An unreadable record names nobody; the wait is still real.
 func serviceLaunchHolders(repo string, project bool, except, source string) (busy *ServiceLaunchBusy, own bool) {
+	return RunSpec{}.serviceLaunchHolders(repo, project, except, source)
+}
+
+func (spec RunSpec) serviceLaunchHolders(repo string, project bool, except, source string) (*ServiceLaunchBusy, bool) {
+	private := !project && spec.gateCheckout != nil && spec.ActivityKind == forkspace.ExecutionACP && repo == spec.Repo
+	if private {
+		repo = spec.executionWorkspace()
+	}
 	others, own, err := launchHolderBoxes(repo, project, except, source)
+	// Observations use the visible project path. Only this supervisor's
+	// children can hold its private workspace lock. Project locks are shared.
+	if private {
+		others = nil
+	}
 	if err != nil {
 		return &ServiceLaunchBusy{}, false
 	}
@@ -358,7 +371,7 @@ func editorServiceLaunchBusy(rt runtime.Runtime, spec RunSpec, joins func() bool
 	if err != nil || !taken {
 		return err
 	}
-	busy, own := serviceLaunchHolders(repo, false, "", spec.SupervisorID)
+	busy, own := spec.serviceLaunchHolders(repo, false, "", spec.SupervisorID)
 	if own {
 		return nil
 	}
@@ -382,7 +395,7 @@ func tryServiceLaunchShared(repo string) (func(), error) {
 
 // serviceLaunchStamp changes when a waiting session should ask again about the lock: it came free, whoever
 // was starting services finished, so a box could join them, or someone else holds it now.
-func serviceLaunchStamp(rt runtime.Runtime, repo, source string) string {
+func (spec RunSpec) serviceLaunchStamp(rt runtime.Runtime, repo, source string) string {
 	if !serviceStartsNeedBarrier(rt, repo) {
 		return "free"
 	}
@@ -395,7 +408,7 @@ func serviceLaunchStamp(rt runtime.Runtime, repo, source string) string {
 		unlock()
 		starting = false
 	}
-	busy, own := serviceLaunchHolders(repo, false, "", source)
+	busy, own := spec.serviceLaunchHolders(repo, false, "", source)
 	return fmt.Sprint(starting, own, busy.Boxes)
 }
 

@@ -158,6 +158,16 @@ func (a *app) cmdACPRun(args []string) (int, error) {
 	// supervises; the INNER (COOP_ACP_INNER=1) runs the box.
 	inner := args // the args the supervisor re-execs as `coop acp <inner>`; the inner re-parses them
 	innerProcess := os.Getenv("COOP_ACP_INNER") != ""
+	if innerProcess {
+		lease, err := inheritedEditorLease()
+		if err != nil {
+			return 1, err
+		}
+		if lease != nil {
+			a.editorLease = lease
+			defer func() { _ = lease.file.Close(); a.editorLease = nil }()
+		}
+	}
 	var parked parkedMounts
 	if innerProcess && forkspace.ExecutionRole(os.Getenv("COOP_ACP_ACTIVITY_ROLE")) == forkspace.ExecutionRoleWarm && !acpHoldingChild() {
 		closeCheck, err := parked.listen()
@@ -767,6 +777,10 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	if err != nil {
 		return 1, err
 	}
+	if err := a.prepareEditorSession(boxRepo, superID); err != nil {
+		return 1, err
+	}
+	defer func() { _, _ = a.finishEditor(errors.New("editor startup did not finish"), false) }()
 	a.acpBoxWait = a.newACPBoxWait(ctrl, restarter, box.RunSpec{Repo: boxRepo, Workdir: boxRepo, Agent: ctrl.LeadProvider(), Network: a.cfg.Network, SupervisorID: superID},
 		func() { boxOpened() }, func() { boxYield() })
 	defer a.acpBoxWait.close() // from here on, a rebuild may be running in its own process group
@@ -960,8 +974,10 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		return 1, err
 	}
 	// This session's boxes start its project services as superID's own Compose project.
-	waitServices := a.listEditorServices(ctrl, repo, superID)
-	defer waitServices()
+	if a.editor == nil {
+		waitServices := a.listEditorServices(ctrl, repo, superID)
+		defer waitServices()
+	}
 	bindingsDir, err := box.ACPThreadBindingsDir(a.cfg, repo)
 	if err != nil {
 		return 1, err
@@ -1010,10 +1026,14 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		// may still use the services, so they stay with it; the next generation's sweep and the
 		// orphan sweep after the supervisor exits take both.
 		if sweepErr == nil {
-			a.removeACPServices(repo, superID)
+			sweepErr = a.removeACPServices(repo, superID)
+		}
+		key, stopErr := a.finishEditor(sweepErr, true)
+		if stopErr != nil && a.editor != nil {
+			return 1, stopErr
 		}
 		_ = box.SetOwnServeHolder(superID, 0) // the exec skips the router's Close, and the next generation names its own
-		path, werr := acpctl.WriteResumeState(acpctl.ResumeState{Proxy: *snap, Ctrl: ctrl.Snapshot(), PriorSupervisor: prior})
+		path, werr := acpctl.WriteResumeState(acpctl.ResumeState{Checkout: key, Proxy: *snap, Ctrl: ctrl.Snapshot(), PriorSupervisor: prior})
 		if werr != nil {
 			return 1, fmt.Errorf("acp reload: %w", werr)
 		}
@@ -1034,8 +1054,11 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	a.acpTaskChannels.Wait()
 	cleanupErr := a.reapACPBoxes(superID)
 	if cleanupErr == nil {
-		a.removeACPServices(repo, superID)
+		if serviceErr := a.removeACPServices(repo, superID); a.editor != nil {
+			cleanupErr = serviceErr
+		}
 	}
+	_, cleanupErr = a.finishEditor(cleanupErr, false)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		return 1, errors.Join(err, cleanupErr)
 	}
@@ -1062,7 +1085,7 @@ func (a *app) readFixedProject(ctrl *acpctl.Control, repo, superID string) {
 		return // broken again: the next box refuses, and the wait says so
 	}
 	a.acpServe.add(editorServePorts(egress.Mode(a.cfg.Egress), repo, pj.Serve.Ports))
-	a.listEditorServices(ctrl, repo, superID)()
+	a.listEditorServices(ctrl, a.editor.workspace(repo), superID)()
 }
 
 // acpReloadAfterCleanup decides what a failed pre-exec box sweep means for a SIGHUP reload: the
@@ -1103,21 +1126,24 @@ func (a *app) reapACPBoxes(superID string) error {
 // superID still runs, since that child may be using the services or starting them, and never for an
 // empty id, which names the development project. The services are the session's scratch, so a
 // project that stays only warns; the start sweep takes it once the supervisor is gone.
-func (a *app) removeACPServices(workspace, superID string) {
-	if superID == "" || !a.rt.SupportsCompose() {
-		return
+func (a *app) removeACPServices(project, superID string) error {
+	rt := a.editorRuntime()
+	if superID == "" || !rt.SupportsCompose() {
+		return nil
 	}
+	workspace := a.editor.workspace(project)
 	var err error
 	if a.acpChildren.running(superID) {
 		err = errors.New("one of its boxes is still running")
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), acpServicesCleanupTimeout)
-		err = box.StopServicesForOwner(ctx, a.rt, workspace, workspace, superID, true)
+		err = box.StopServicesForOwner(ctx, rt, workspace, project, superID, true)
 		cancel()
 	}
 	if err != nil {
 		ui.Warn("could not remove this editor session's services (Compose project %s): %v", box.ComposeProjectFor(workspace, superID), err)
 	}
+	return err
 }
 
 // acpChildGroups are the process groups of the inner children each supervisor id started, kept until
@@ -1408,7 +1434,7 @@ func cleanACPChildEnv(env []string) []string {
 		switch key {
 		// The network capture is minted per child by this supervisor. An inherited
 		// one names a snapshot this session never admitted, so it never rides in.
-		case "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpSharingEnv, acpMountCheckEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
+		case editorLeaseEnv, "COOP_RUNTIME", "COOP_EGRESS", "COOP_ACP_INNER", "COOP_ACP_SUPERVISOR", acpServeBindsEnv, "COOP_ACP_TARGET", "COOP_ACP_PRESET", "COOP_ACP_CIDFILE", "COOP_ACP_RESUME_STATE", "COOP_ACP_ACTIVITY_ROLE", "COOP_ACP_MCP_ID", acpTaskChannelEnv, acpSharingEnv, acpMountCheckEnv, acpHandshakeEnv, acpLaunchedEnv, acpLaunchWaitEnv, box.SessionMCPHandoffEnv, acpAccountBindingsEnv,
 			box.SessionNetworkCaptureEnv, acpSweptEnv, desktopRecoveryFD, desktopSlotEnv:
 			continue
 		}
@@ -1669,6 +1695,13 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 				_ = mountCheck.Close()
 			}
 		}()
+	}
+	if a.editor != nil && !holdPrompts && activityRole != forkspace.ExecutionRoleProbe {
+		lease, err := a.lendEditor(ctx, cmd, &env, provider, ctrl)
+		if err != nil {
+			return nil, err
+		}
+		defer lease.Close()
 	}
 	// A real box that cannot start says why here, for the thread that waits on it.
 	refusedPath := ""

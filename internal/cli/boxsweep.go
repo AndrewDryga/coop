@@ -143,6 +143,9 @@ func (a *app) launchBox(spec box.RunSpec, checkout *sessionRun) (int, error) {
 	if spec.CommandStarted.IsZero() {
 		spec.CommandStarted = a.started
 	}
+	if a.editorLease != nil {
+		return a.runEditorChild(spec)
+	}
 	if checkout != nil {
 		return a.runSessionCheckout(spec, checkout)
 	}
