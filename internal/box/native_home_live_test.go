@@ -33,6 +33,7 @@ func TestFilesystemShellSnapshotsRuntime(t *testing.T) {
 			CleanupMountedTempDir(t, repo)
 			git("commit", "--allow-empty", "-qm", "snapshot fixture")
 			cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: !acp || os.Getenv("COOP_RUNTIME") == "container", Memory: "512m", Pids: "128", CPUs: "1"}
+			CleanupMountedTempDir(t, cfg.ConfigDir)
 			home, err := PrepareNativeHome(t.Context(), cfg, "codex", cfg.ActiveProfile("codex"), repo, acp)
 			if err != nil {
 				t.Fatal(err)
