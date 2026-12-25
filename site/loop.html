@@ -482,20 +482,20 @@ opens the failed attempt’s checkout. You can inspect the task and its logs,
 edit the source and try Git commands. The shell has a read-only task snapshot.
 Exit to let the worker retry with your changes.</p>
 <p>Ordinary source edits travel between the box and your editor. If Git moves or
-both sides change the same file, Coop keeps the separate versions for review.
+both sides change the same file, co:op keeps the separate versions for review.
 A wait or an interrupted run keeps the task’s private Git history, staging and
 unfinished operations for the next attempt.</p>
-<p>When the worker completes a task, Coop checks its commit and installs the
+<p>When the worker completes a task, co:op checks its commit and installs the
 changed paths on the original branch. You can keep unrelated staged and
-unstaged edits. If someone closes another task during the run, Coop can
+unstaged edits. If someone closes another task during the run, co:op can
 apply the worker’s changes on top when the two changes are independent and
-Coop can verify the other completion.</p>
+co:op can verify the other completion.</p>
 <p>If an update needs your approval, the task stays in progress. The loop
 continues with independent tasks. Tasks that depend on this one wait.
-If another task changes the base commit, Coop prepares a fresh review
+If another task changes the base commit, co:op prepares a fresh review
 when the changes are independent. An earlier answer cannot apply it. Open
 <code>coop approve</code> in the project, review the files together, then repeat the
-loop command. Coop checks your answer against the same files and commit.
+loop command. co:op checks your answer against the same files and commit.
 An unchanged, approved update can finish without another worker turn.
 Declining leaves the proposed commit in the private checkout.</p>
 <h3 id="files-that-run-on-your-computer">Files that run on your computer</h3>

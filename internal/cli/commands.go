@@ -405,6 +405,31 @@ func (a *app) cmdRun(args []string) (int, error) {
 	return a.runInCheckout(command, "", nil, false, "", resume)
 }
 
+func (a *app) listCheckouts() (int, error) {
+	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
+	if err != nil {
+		return 1, err
+	}
+	rows, err := box.SavedCheckouts(repo)
+	if err != nil {
+		return 1, err
+	}
+	if len(rows) == 0 {
+		fmt.Println("No saved checkouts available in this project.")
+		return 0, nil
+	}
+	fmt.Println("Resume with coop shell --resume-checkout <key>.")
+	fmt.Println("Treat the private files as untrusted. Do not run their Git settings on the host.")
+	for _, row := range rows {
+		location := ui.SafeInline(row.Directory)
+		if row.CheckRuntime {
+			location = "Resume to check the previous runtime"
+		}
+		fmt.Printf("%s  %s  %s\n", row.Updated.Local().Format("2006-01-02 15:04:05"), row.Key, location)
+	}
+	return 0, nil
+}
+
 // cmdShell opens the configured shell. Any extra word is refused.
 func (a *app) cmdShell(args []string) (int, error) {
 	args, err := a.takeNetworkFlags(args)
@@ -462,7 +487,7 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	// `coop login claude`; the account rides the target (`coop claude@work login`).
 	if len(args) >= 1 && args[0] == "login" {
 		if resume != "" {
-			return 2, errors.New("login cannot resume a project checkout")
+			return 2, ui.UnexpectedArgument("--resume-checkout", "coop "+tool+" login", "coop "+tool+"[@<account>] login")
 		}
 		acct, aerr := singleAccount(t, "coop "+tool+" login")
 		if aerr != nil {

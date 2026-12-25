@@ -333,7 +333,12 @@ review it in <code>coop approve</code>. The host keeps its own Git configuration
 <p>A paused merge or rebase stays in the private checkout. Use the key co:op
 prints in the same project to finish it. For example, to continue a rebase
 after resolving conflicts, run <code>coop run --resume-checkout &lt;key&gt; -- git rebase --continue</code>.
+If co:op stopped before printing the key, use <code>coop shell --list-checkouts</code>
+in the same project or fork. The list shows available keys, newest first.
 To inspect the files or recover a stash, use <code>coop shell --resume-checkout &lt;key&gt;</code>.
+If sharing rules have changed, start a new session. For a stopped checkout,
+you can recover individual files from the listed folder. Treat them as
+untrusted and avoid running Git or opening that folder as a trusted project.
 To return to an agent, pass the key before its own arguments, for example
 <code>coop claude --resume-checkout &lt;key&gt; --resume &lt;session&gt;</code>. The checkout key
 selects the files and Git state. The provider&#39;s session ID selects the conversation.

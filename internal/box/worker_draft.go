@@ -154,7 +154,7 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 			return nil, errors.New("session binding changed")
 		}
 		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !worker.session.validRevision(r.Base) || !slices.Equal(r.Private, private) ||
-			len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
+			!validCheckoutName(r.Name) {
 			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
 		}
 		*withheld, shares.paths = r.Withheld, r.Shares

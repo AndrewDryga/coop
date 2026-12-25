@@ -296,3 +296,13 @@ func TestSessionCheckoutLaunchLinked(t *testing.T) {
 		t.Fatal("operational path accepted linked config")
 	}
 }
+
+func TestListCheckoutsWithoutRuntime(t *testing.T) {
+	repo, _ := gitRepo(t)
+	writeBrokenProjectFile(t, repo)
+	t.Setenv("PATH", t.TempDir())
+	a := &app{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir(), LocalDir: t.TempDir()}}
+	if code, err := a.dispatch([]string{"shell", "--list-checkouts"}); code != 0 || err != nil {
+		t.Fatalf("local recovery: %d, %v", code, err)
+	}
+}

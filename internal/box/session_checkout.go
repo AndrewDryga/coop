@@ -36,12 +36,20 @@ func readSavedSession(repo, key string) (SessionCheckpoint, *sessionBinding, err
 		return empty, nil, err
 	}
 	defer state.Close()
+	r, err := readSessionRecord(state, repo, key)
+	if err != nil {
+		return empty, nil, err
+	}
+	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, nil
+}
+
+func readSessionRecord(state *os.Root, repo, key string) (workerDraftRecord, error) {
 	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "session checkpoint", workerDraftLimit)
 	var r workerDraftRecord
-	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !r.Session.validRevision(r.Base) || r.Name == "" {
-		return empty, nil, errors.Join(errors.New("no matching session checkout in this project"), err)
+	if err != nil || json.Unmarshal(data, &r) != nil || r.Session == nil || r.Session.Key != key || r.Version != 1 || !r.Session.validRevision(r.Base) || !validCheckoutName(r.Name) {
+		return r, errors.Join(errors.New("no matching session checkout in this project"), err)
 	}
-	return SessionCheckpoint{Key: key, Name: r.Name, Base: r.Base}, r.Session, r.Session.checkWorkspace(repo)
+	return r, r.Session.checkWorkspace(repo)
 }
 
 type sessionBinding struct {

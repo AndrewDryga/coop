@@ -352,7 +352,7 @@ Usage:
 OPTIONS
 ` + networkOptionRows + `
 ` + sshOptionRow + `
-  --resume-checkout <key>  Continue a stopped private Git operation here.
+  --resume-checkout KEY  continue a stopped private Git operation here
 
   Put co:op options before --. Everything after it belongs to your command.
   Without --, co:op options end where your command starts.
@@ -696,7 +696,8 @@ Usage:
 OPTIONS
 ` + networkOptionRows + `
 ` + sshOptionRow + `
-  --resume-checkout <key>  Continue a stopped private Git operation here.
+  --resume-checkout KEY  continue a stopped private Git operation here
+  --list-checkouts       find saved checkout keys for this project
 
 EXAMPLES
   coop shell

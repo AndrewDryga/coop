@@ -153,7 +153,8 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 		}
 	}
 	if code < 0 && runErr != nil {
-		return code, runErr
+		launch.kept = checkpoint.Key
+		return code, fmt.Errorf("kept the private checkout for coop shell --resume-checkout %s: %w", checkpoint.Key, runErr)
 	}
 	// A command that returned a nonzero status may still have produced
 	// useful work. Keep its status and check publication independently.

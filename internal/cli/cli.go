@@ -556,6 +556,11 @@ func (a *app) dispatch(argv []string) (int, error) {
 	if a.cfg != nil && !detachedWorkerReexec(argv) && (slices.Contains(projectCommands, sub) || isTargetHead(sub)) {
 		box.RememberProject(a.cfg.RepoOverride)
 	}
+	// Finding an interrupted checkout must work with a stopped runtime
+	// or a broken project file.
+	if sub == "shell" && len(rest) == 1 && rest[0] == "--list-checkouts" {
+		return a.listCheckouts()
+	}
 	// These commands always run a container, so detect the runtime up front (fail fast with the
 	// actionable "runtime not found"). The mixed command fork (ls/path are local) and update
 	// (--self-only is local) — and every pure-local family detect lazily in their box-running paths
