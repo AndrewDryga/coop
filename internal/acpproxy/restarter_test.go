@@ -22,13 +22,15 @@ func TestRestarterRestartsOnlyAQuietChild(t *testing.T) {
 
 	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"S1","prompt":[]}}`)
 	readLine(t, h.childIn[0])
-	if r.Idle() || r.RestartIfIdle() {
+	armed := 0
+	restart := func() bool { return r.RestartIdleWith(func() { armed++ }) }
+	if r.Idle() || restart() || armed != 0 {
 		t.Fatal("restarted the child in the middle of a turn")
 	}
 	writeLine(t, h.children[0].outW, `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`)
 	readLine(t, h.clientOut)
 
-	if !r.Idle() || !r.RestartIfIdle() {
+	if !r.Idle() || !restart() || armed != 1 {
 		t.Fatal("a quiet proxy refused the restart")
 	}
 	if r.Idle() || r.RestartIfIdle() {

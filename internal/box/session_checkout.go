@@ -149,6 +149,8 @@ func OpenSessionCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, c
 	return g, run, checkpoint, nil
 }
 
+var ErrDeclinedSession = errors.New("the declined changes remain in the private editor checkout")
+
 var ErrPrivateOperation = errors.New("unfinished Git operation in the private session")
 
 // SessionCommits identifies the precise range eligible for automatic
@@ -174,6 +176,15 @@ func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
 		return SessionCommits{}, errors.Join(err, ErrHostFilesChanged)
 	}
 	return p.sessionCommits(g.draft.edits), nil
+}
+
+// SessionNeedsReplay distinguishes a rejected plan from an interrupted
+// installation, without changing the baseline or consuming a decision.
+func (g *GateCheckout) SessionNeedsReplay() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, err := g.draft.edits.readPublication()
+	return !errors.Is(err, os.ErrNotExist)
 }
 
 // PublishSession must run under the host ref authority window. A stopped
@@ -217,6 +228,13 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 		}
 		for name := range e.Common {
 			e.pending[name] = true
+		}
+		if d.record.Declined != "" && !g.worker.session.recovery {
+			if version, _ := e.editorVersion(ctx); version == d.record.Declined {
+				if tasks, readErr := e.sessionTasks(); readErr == nil && len(tasks) == 0 {
+					return ErrDeclinedSession
+				}
+			}
 		}
 		p, err = e.prepareSession(ctx, d.record.InitialIndex)
 		if err != nil {

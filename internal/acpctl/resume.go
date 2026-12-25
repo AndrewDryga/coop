@@ -13,9 +13,10 @@ import (
 // rides COOP_ACP_RESUME_STATE into the re-exec'd process. It has no app/box coupling of its own,
 // so resume_test.go exercises it directly.
 type ResumeState struct {
-	Checkout string            `json:"checkout,omitempty"`
-	Proxy    acpproxy.Snapshot `json:"proxy"`
-	Ctrl     Snapshot          `json:"ctrl"`
+	CheckoutReview string            `json:"checkout_review,omitempty"`
+	Checkout       string            `json:"checkout,omitempty"`
+	Proxy          acpproxy.Snapshot `json:"proxy"`
+	Ctrl           Snapshot          `json:"ctrl"`
 	// PriorSupervisor is the previous generation's supervisor id when its pre-exec box sweep
 	// failed: the next generation retries that sweep once, since the pid survives the re-exec and
 	// the orphan sweep would otherwise wait for the whole supervisor to exit.

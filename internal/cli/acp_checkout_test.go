@@ -65,7 +65,7 @@ func TestEditorLeaseProcess(t *testing.T) {
 	t.Setenv("HOME", cfg.ConfigDir)
 	t.Setenv("XDG_STATE_HOME", cfg.LocalDir)
 	rt := runtime.Runtime{Name: filepath.Join(cfg.ConfigDir, "docker")}
-	if err := os.WriteFile(rt.Name, []byte("#!/bin/sh\ncase \" $* \" in *' ps '*) exit 0;; *) exit 2;; esac\n"), 0700); err != nil {
+	if err := os.WriteFile(rt.Name, []byte("#!/bin/sh\ncase \" $* \" in *' ps '*|*' network ls '*|*' volume ls '*) exit 0;; *) exit 2;; esac\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	dir, git := gitRepo(t)
@@ -74,6 +74,7 @@ func TestEditorLeaseProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.RepoOverride = repo
 	var key string
 	for _, id := range []string{"first", "second"} {
 		a := &app{cfg: cfg, rt: rt}
@@ -96,6 +97,26 @@ func TestEditorLeaseProcess(t *testing.T) {
 		}
 		if got := forkspace.GitOut(repo, "ls-files", "source"); got != "" {
 			t.Fatal("published staging early")
+		}
+		if id == "second" {
+			if !a.editor.due(t.Context()) {
+				t.Fatal("missed staging")
+			}
+			if err := a.checkpointEditor(nil, &acpctl.Control{}); err != nil {
+				t.Fatal(err)
+			}
+			if forkspace.GitOut(repo, "show", ":source") != "staged" {
+				t.Fatal("still waiting on editor disconnect")
+			}
+			cmd := exec.Command(os.Args[0])
+			ref, err := a.lendEditor(t.Context(), cmd, &cmd.Env, "codex", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref.Close()
+			if a.editor.due(t.Context()) {
+				t.Fatal("repeated checkpoint")
+			}
 		}
 		next, err := a.finishEditor(nil, id == "first")
 		if err != nil || next == "" || key != "" && next != key {

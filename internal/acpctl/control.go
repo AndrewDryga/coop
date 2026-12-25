@@ -3445,7 +3445,14 @@ func (c *Control) OnInitialized(fn func()) { c.onInitialized = fn }
 // supervisor's cue that an idle-only box replacement may go ahead. A hint only: the proxy's own check
 // decides whether anything is still in flight. fn runs inside the proxy's hook, under its control
 // lock, so it must return at once (a non-blocking send). Set it before serving.
-func (c *Control) OnTurnEnd(fn func()) { c.onTurnEnd = fn }
+func (c *Control) OnTurnEnd(fn func()) {
+	previous := c.onTurnEnd
+	if previous == nil {
+		c.onTurnEnd = fn
+		return
+	}
+	c.onTurnEnd = func() { previous(); fn() }
+}
 
 // Notify shows text to the editor once. The control writes only through hook output, so queued
 // texts ride the next session update the agent sends — usually the start of the next turn — in

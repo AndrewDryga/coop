@@ -1,0 +1,163 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"sync"
+	"time"
+
+	"github.com/AndrewDryga/coop/internal/acpctl"
+	"github.com/AndrewDryga/coop/internal/acpproxy"
+	"github.com/AndrewDryga/coop/internal/box"
+	"github.com/AndrewDryga/coop/internal/ui"
+)
+
+func (s *editorSession) reviewID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.review
+}
+
+func (s *editorSession) waitingReview() bool {
+	return s != nil && box.EditorReviewPending(s.project, s.reviewID())
+}
+
+// A spare can still be starting when its pool drains. Remember every
+// child that received a lease until it exits, including those in flight.
+func (s *editorSession) track(cmd *exec.Cmd, stop func(), done <-chan struct{}) {
+	s.mu.Lock()
+	if s.children == nil {
+		s.children = map[*exec.Cmd]func(){}
+	}
+	s.children[cmd] = stop
+	s.mu.Unlock()
+	go func() {
+		<-done
+		s.mu.Lock()
+		delete(s.children, cmd)
+		s.mu.Unlock()
+	}()
+}
+
+func (s *editorSession) due(ctx context.Context) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.closed && s.owner != nil && s.owner.CheckpointDue(ctx)
+}
+
+// Only the proxy can atomically decide that no prompt is in flight.
+// RestartIdleWith uses normal adapter handoff, so incoming messages wait
+// for the replacement. A concurrent switch can serve the same request.
+func (a *app) watchEditor(ctx context.Context, ctrl *acpctl.Control, r *acpproxy.Restarter) func() {
+	s := a.editor
+	if s == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	kicks := make(chan struct{}, 1)
+	ctrl.OnTurnEnd(func() {
+		select {
+		case kicks <- struct{}{}:
+		default:
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-kicks:
+			}
+			if !s.due(ctx) {
+				continue
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+				if r.RestartIdleWith(func() { s.requested.Store(true) }) {
+					break
+				}
+			}
+		}
+	}()
+	return sync.OnceFunc(func() { cancel(); <-done })
+}
+
+// Called by the replacement factory before it chooses a parked adapter.
+// The workspace and supervisor stay the same, including named volumes.
+// Hold the spawn barrier until publication releases the old stage.
+func (a *app) checkpointEditor(pool *acpctl.WarmPool, ctrl *acpctl.Control) (err error) {
+	s := a.editor
+	s.spawns.Lock()
+	defer s.spawns.Unlock()
+	pool.Drain()
+	if prepared := a.acpRefresh.take(acpSpawn{}); prepared != nil {
+		prepared.Stop()
+	}
+	s.mu.Lock()
+	var stops sync.WaitGroup
+	for _, stop := range s.children {
+		stops.Go(stop)
+	}
+	owner, key, wait := s.owner, s.key, s.waitServices
+	s.mu.Unlock()
+	stops.Wait()
+	if owner == nil {
+		return nil
+	}
+	if wait != nil {
+		wait()
+	}
+	cleanup := a.reapACPBoxes(s.supervisor)
+	if cleanup == nil {
+		cleanup = a.retireACPServices(s.project, s.supervisor, false)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	s.mu.Lock()
+	g, err := owner.Stop(ctx, cleanup)
+	s.owner, s.waitServices = nil, nil
+	s.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("kept private editor checkout %s: %w", key, err)
+	}
+	defer func() { err = errors.Join(err, g.Close()) }()
+	commits, err := a.publishStoppedSession(ctx, s.project, g)
+	if err != nil && !errors.Is(err, box.ErrSessionApproval) && g.SessionNeedsReplay() {
+		// An installation interrupted after writing its journal may
+		// only replay the exact remaining work, never admit a writer.
+		commits, err = a.publishStoppedSession(ctx, s.project, g)
+		if err != nil && !errors.Is(err, box.ErrSessionApproval) {
+			return fmt.Errorf("recover with coop shell --resume-checkout %s: %w", key, err)
+		}
+	}
+	switch {
+	case errors.Is(err, box.ErrSessionApproval):
+		id, readErr := g.EditorReviewID()
+		if readErr != nil {
+			return readErr
+		}
+		s.mu.Lock()
+		s.review = id
+		s.mu.Unlock()
+		return a.acpBoxWait.refresh(ctx)
+	case err != nil:
+		// A private operation or simultaneous edit can be resolved in
+		// the same checkout. Never replace it with a fresh working copy.
+		note := fmt.Sprintf("Your work is still in the private editor checkout %s. %s", key, ui.SafeInline(err.Error()))
+		ctrl.Notify(acpctl.MarkdownText(note))
+		return nil
+	}
+	a.signSession(s.project, commits)
+	return nil
+}

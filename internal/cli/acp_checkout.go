@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,6 +26,12 @@ const editorLeaseEnv = "COOP_ACP_CHECKOUT_FD"
 // admission. A connection that merely holds prompts needs no file access.
 type editorSession struct {
 	mu                       sync.Mutex
+	spawns                   sync.RWMutex
+	children                 map[*exec.Cmd]func()
+	requested                atomic.Bool
+	review                   string
+	lastWorkspace            string
+	lastRuntime              runtime.Runtime
 	project, supervisor, key string
 	owner                    *box.EditorCheckout
 	waitServices             func()
@@ -51,6 +58,9 @@ func (a *app) prepareEditorSession(repo, supervisor string) error {
 		return err
 	}
 	a.editor = &editorSession{project: repo, supervisor: supervisor, key: key, resumed: key != ""}
+	if a.acpResume != nil {
+		a.editor.review = a.acpResume.CheckoutReview
+	}
 	return nil
 }
 
@@ -58,6 +68,9 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 	s := a.editor
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if box.EditorReviewPending(s.project, s.review) {
+		return nil, errACPBoxWaiting
+	}
 	if s.closed {
 		return nil, errors.New("editor session has ended")
 	}
@@ -68,8 +81,11 @@ func (a *app) lendEditor(ctx context.Context, cmd *exec.Cmd, env *[]string, prov
 		if err != nil {
 			return nil, err
 		}
-		s.owner, s.key = owner, owner.Key()
-		s.initial, _ = forkspace.CaptureGitFacts(owner.Workspace())
+		s.owner, s.key, s.review = owner, owner.Key(), ""
+		s.lastWorkspace, s.lastRuntime = owner.Workspace(), owner.Runtime()
+		if s.initial == nil {
+			s.initial, _ = forkspace.CaptureGitFacts(owner.Workspace())
+		}
 		if ctrl != nil {
 			s.waitServices = a.listEditorServices(ctrl, owner.Workspace(), s.supervisor)
 		}
@@ -89,8 +105,8 @@ func (s *editorSession) workspace(repo string) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.owner != nil {
-		return s.owner.Workspace()
+	if s.lastWorkspace != "" {
+		return s.lastWorkspace
 	}
 	return repo
 }
@@ -200,6 +216,9 @@ func (a *app) finishEditor(cleanup error, reload bool) (key string, err error) {
 	case errors.Is(err, box.ErrSessionApproval):
 		ui.Note("%s. After your decision, reopen with coop shell --resume-checkout %s", box.ErrSessionApproval, key)
 		return key, nil
+	case errors.Is(err, box.ErrDeclinedSession):
+		ui.Note("Reopen the declined changes with coop shell --resume-checkout %s", key)
+		return key, nil
 	case errors.Is(err, box.ErrPrivateOperation):
 		ui.Note("Continue the private Git operation with coop shell --resume-checkout %s", key)
 		return key, nil
@@ -218,8 +237,8 @@ func (a *app) editorRuntime() runtime.Runtime {
 	if s != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.owner != nil {
-			return s.owner.Runtime()
+		if s.lastWorkspace != "" {
+			return s.lastRuntime
 		}
 	}
 	return a.rt

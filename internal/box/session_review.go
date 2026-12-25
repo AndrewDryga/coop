@@ -365,6 +365,14 @@ func (d *workerDraft) openReview(ctx context.Context, repo string) (*GateCheckou
 	return g, nil
 }
 
+type sessionSignerKey struct{}
+
+// WithSessionSigning finishes signing after releasing ref authority,
+// while the stopped editor checkout is still exclusively held.
+func WithSessionSigning(ctx context.Context, sign func(string, SessionCommits)) context.Context {
+	return context.WithValue(ctx, sessionSignerKey{}, sign)
+}
+
 func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result HostFilesResult, err error) {
 	s := r.session
 	if s.cfg == nil {
@@ -385,6 +393,13 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 			return result, err
 		}
 		defer func() { err = errors.Join(err, g.ParkWorker()) }()
+		if sign, ok := ctx.Value(sessionSignerKey{}).(func(string, SessionCommits)); ok {
+			defer func() {
+				if err == nil {
+					sign(r.Repo, result.Session)
+				}
+			}()
+		}
 	} else {
 		// A changed policy may prevent opening the checkout. Decline
 		// needs only the stopped owner's untouched host journal.

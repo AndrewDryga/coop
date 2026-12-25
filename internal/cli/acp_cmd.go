@@ -912,6 +912,11 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 		defer fanOut.arm(acpProjectHasServices(boxRepo), leadAnswerGrace)()
 	}
 	factory := func(ctx context.Context) (*acpproxy.Child, error) {
+		if a.editor != nil && a.editor.requested.Swap(false) {
+			if err := a.checkpointEditor(pool, ctrl); err != nil {
+				return nil, err
+			}
+		}
 		t, psName, ok := ctrl.SpawnTarget()
 		if err := ctrl.ValidateNetworkTarget(t, psName); err != nil {
 			return nil, err
@@ -994,6 +999,8 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	followThreadClaims(ctx, a.cfg, repo, bindings)
 	closeRefresh := a.acpRefresh.start(ctrl)
 	defer closeRefresh()
+	stopCheckpoints := a.watchEditor(ctx, ctrl, restarter)
+	defer stopCheckpoints()
 	a.acpBoxWait.start()
 	// The parked boxes — and a replacement still waiting — are independent of the active one, so they
 	// stop while it does; the calls after Run then wait for that same teardown to finish.
@@ -1003,6 +1010,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 	// Run stopped the active box. Wait here for the parked boxes and a waiting replacement too: no
 	// inner child of this generation may run when its project services go, and a reload's execve
 	// would skip the deferred calls.
+	stopCheckpoints()
 	reapPool()
 	closeRefresh()
 	a.acpBoxWait.close()
@@ -1033,7 +1041,7 @@ func (a *app) cmdACPSupervise(rest []string, ctrl *acpctl.Control) (int, error) 
 			return 1, stopErr
 		}
 		_ = box.SetOwnServeHolder(superID, 0) // the exec skips the router's Close, and the next generation names its own
-		path, werr := acpctl.WriteResumeState(acpctl.ResumeState{Checkout: key, Proxy: *snap, Ctrl: ctrl.Snapshot(), PriorSupervisor: prior})
+		path, werr := acpctl.WriteResumeState(acpctl.ResumeState{CheckoutReview: a.editor.reviewID(), Checkout: key, Proxy: *snap, Ctrl: ctrl.Snapshot(), PriorSupervisor: prior})
 		if werr != nil {
 			return 1, fmt.Errorf("acp reload: %w", werr)
 		}
@@ -1104,7 +1112,8 @@ func acpReloadAfterCleanup(superID string, sweepErr error) (warning, priorSuperv
 func (a *app) reapACPBoxes(superID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), acpCleanupTimeout)
 	defer cancel()
-	if _, err := a.rt.RemoveByLabel(ctx, box.LabelSupervisor, superID); err != nil {
+	rt := a.editorRuntime()
+	if _, err := rt.RemoveByLabel(ctx, box.LabelSupervisor, superID); err != nil {
 		return err
 	}
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
@@ -1116,7 +1125,7 @@ func (a *app) reapACPBoxes(superID string) error {
 		return err
 	}
 	// Best effort, like the per-child sweep: a volume still mounted waits for the next one.
-	_, _ = box.ReapOrphanChannels(ctx, a.rt, repo)
+	_, _ = box.ReapOrphanChannels(ctx, rt, repo)
 	return forkspace.RemoveDeadExecutionsBySource(authorityRepo, superID)
 }
 
@@ -1127,6 +1136,9 @@ func (a *app) reapACPBoxes(superID string) error {
 // empty id, which names the development project. The services are the session's scratch, so a
 // project that stays only warns; the start sweep takes it once the supervisor is gone.
 func (a *app) removeACPServices(project, superID string) error {
+	return a.retireACPServices(project, superID, true)
+}
+func (a *app) retireACPServices(project, superID string, volumes bool) error {
 	rt := a.editorRuntime()
 	if superID == "" || !rt.SupportsCompose() {
 		return nil
@@ -1137,7 +1149,7 @@ func (a *app) removeACPServices(project, superID string) error {
 		err = errors.New("one of its boxes is still running")
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), acpServicesCleanupTimeout)
-		err = box.StopServicesForOwner(ctx, rt, workspace, project, superID, true)
+		err = box.StopServicesForOwner(ctx, rt, workspace, project, superID, volumes)
 		cancel()
 	}
 	if err != nil {
@@ -1626,7 +1638,7 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 	// project's box, and the proxy and the child must agree which. A capture that leaves out what its
 	// project asks for serves no other kind of child, whatever the wait last heard.
 	admitted := a.currentACPCapture()
-	holdPrompts := a.acpBoxWait.blockedNow() || admitted.HoldsOnly()
+	holdPrompts := a.editor.waitingReview() || a.acpBoxWait.blockedNow() || admitted.HoldsOnly()
 	// A switch may take the spare while it is still starting. The inner
 	// process must prove this same view against its mounts before launch.
 	var sharing string
@@ -1697,6 +1709,10 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		}()
 	}
 	if a.editor != nil && !holdPrompts && activityRole != forkspace.ExecutionRoleProbe {
+		if !a.editor.spawns.TryRLock() {
+			return nil, errACPBoxWaiting
+		}
+		defer a.editor.spawns.RUnlock()
 		lease, err := a.lendEditor(ctx, cmd, &env, provider, ctrl)
 		if err != nil {
 			return nil, err
@@ -1805,6 +1821,9 @@ func (a *app) spawnBox(ctx context.Context, self string, inner []string, superID
 		activity.set(waitDone, func() error { return forkspace.UpdateExecutionRoleByPID(activityRepo, pid, role) })
 	}
 	child := &acpproxy.Child{ServeBinds: serveBinds, In: inW, Out: outR, Stop: stop, SetActive: setActive, Provider: provider, Account: account, Policy: policy, WaitDone: waitDone, HoldPrompts: holdPrompts, Launched: launched}
+	if a.editor != nil && !holdPrompts && activityRole != forkspace.ExecutionRoleProbe {
+		a.editor.track(cmd, stop, waitDone)
+	}
 	a.acpBoxWait.watchRefusal(child, &refused)
 	if holdPrompts {
 		child.DetachOutput = func() { _ = outR.Close() }

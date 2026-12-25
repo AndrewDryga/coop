@@ -83,6 +83,12 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		if p.Authorized || p.Attempted != 0 {
 			return ErrHostFilesChanged
 		}
+		if d.record.Session.Kind == forkspace.ExecutionACP {
+			d.record.Declined, _ = e.editorVersion(ctx)
+			if err := d.write(); err != nil {
+				return err
+			}
+		}
 		if err := os.Remove(filepath.Join(e.stage.Name(), sessionTasksFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -111,12 +117,13 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		return errors.Join(err, ErrHostFilesChanged)
 	}
 	next := d.record
+	next.Declined = ""
 	next.Base, next.InitialIndex, next.EditsID = p.Tip, index, randid.Hex(8)
 	if err := d.state.Mkdir(next.editsName(), 0700); err != nil {
 		return err
 	}
 	stage := filepath.Join(filepath.Dir(e.stage.Name()), next.editsName())
-	fresh, err := openSourceEdits(ctx, g.parent, g.dir, stage, e.views, e.private, false)
+	fresh, err := openSourceBaseline(ctx, g.parent, g.dir, stage, e.views, e.private, false, e)
 	if err != nil {
 		return err
 	}

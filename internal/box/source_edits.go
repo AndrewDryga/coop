@@ -238,7 +238,11 @@ func sourceAuthority(s *filesystemSnapshot, p sourcePolicy) string {
 // The stage is a new host-only folder next to the draft, outside all box
 // mounts. A crash before recording a successful exchange leaves equal
 // files. Unequal changes on both sides always require reconciliation.
-func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (out *sourceEdits, err error) {
+func openSourceEdits(ctx context.Context, host, work, stage string, views, private []string, resume bool) (*sourceEdits, error) {
+	return openSourceBaseline(ctx, host, work, stage, views, private, resume, nil)
+}
+
+func openSourceBaseline(ctx context.Context, host, work, stage string, views, private []string, resume bool, previous *sourceEdits) (out *sourceEdits, err error) {
 	e := &sourceEdits{views: slices.Clone(views), private: slices.Clone(private)}
 	defer func() {
 		if err != nil {
@@ -298,8 +302,19 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 	if err != nil {
 		return nil, err
 	}
+	// An editor may save unrelated files while a proposal awaits
+	// review. Preserve the shared ancestor through rotation so the
+	// first scan imports host saves and retains any conflicts.
+	e.Common = map[string]sourceVersion{}
+	carry := func(name string) bool {
+		if previous == nil || previous.Roots != e.Roots || !previous.authority.allows(name) || !e.authority.allows(name) {
+			return false
+		}
+		e.Common[name] = previous.Common[name]
+		return true
+	}
 	for name, item := range draft.objects {
-		if _, found := s.objects[name]; !found && item.mode.IsRegular() && e.authority.allows(name) {
+		if _, found := s.objects[name]; !found && item.mode.IsRegular() && e.authority.allows(name) && !carry(name) {
 			return nil, fmt.Errorf("source removed while preparing the working copy: %q", name)
 		}
 	}
@@ -324,7 +339,6 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 			return nil, err
 		}
 	}
-	e.Common = map[string]sourceVersion{}
 	for name, obj := range s.objects {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -338,6 +352,9 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		}
 		b, ok := readSource(e.roots[1], name)
 		if !ok || !b.matches(a.sha256, a.mode) {
+			if ok && carry(name) {
+				continue
+			}
 			return nil, fmt.Errorf("source changed while preparing the working copy: %q", name)
 		}
 		e.Common[name] = sourceVersion{a.sha256, a.mode}

@@ -30,6 +30,7 @@ type workerDraft struct {
 }
 
 type workerDraftRecord struct {
+	Declined                  string            `json:",omitempty"`
 	Session                   *sessionBinding   `json:",omitempty"`
 	EditsID                   string            `json:",omitempty"`
 	Settings                  *gitSettingsStart `json:",omitempty"`

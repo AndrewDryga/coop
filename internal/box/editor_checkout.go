@@ -2,13 +2,18 @@ package box
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/shadowpath"
 	"golang.org/x/sys/unix"
 )
 
@@ -40,12 +45,24 @@ func OpenEditorCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, ke
 		checkpoint, spec.ActivitySession = saved, prior.Session
 	}
 	g, _, saved, err := OpenSessionCheckout(cfg, rt, spec, checkpoint)
+	// Approval removes the invitation before releasing the checkout.
+	// Wait for the answering process to finish signing and close it.
+	for until := time.Now().Add(time.Minute); key != "" && errors.Is(err, unix.EWOULDBLOCK) && time.Now().Before(until); {
+		select {
+		case <-spec.Ctx.Done():
+			return nil, spec.Ctx.Err()
+		case <-time.After(75 * time.Millisecond):
+		}
+		g, _, saved, err = OpenSessionCheckout(cfg, rt, spec, checkpoint)
+	}
 	if err != nil {
 		return nil, err
 	}
 	d := g.draft
-	if _, err := d.edits.readPublication(); !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.Join(err, ErrPendingSession, g.Close())
+	if key != "" {
+		if err := g.ContinueSession(spec.Ctx); err != nil {
+			return nil, errors.Join(err, g.Close())
+		}
 	}
 	g.worker.session.Session = active
 	d.record.Session.Session = active
@@ -151,4 +168,87 @@ func ownsEditorLease(lock, lease *os.File, conflict error) bool {
 	actual, err := lease.Stat()
 	return err == nil && os.SameFile(expected, actual) && errors.Is(conflict, unix.EWOULDBLOCK) &&
 		unix.Flock(int(lease.Fd()), unix.LOCK_EX|unix.LOCK_NB) == nil
+}
+
+// CheckpointDue is a scheduling hint. Publication still stops all writers,
+// verifies both checkouts and computes the entire change again. Plain
+// source saves never need to restart an editor adapter.
+func (e *EditorCheckout) CheckpointDue(ctx context.Context) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stop == nil {
+		return false
+	}
+	edits := e.g.draft.edits
+	if pending, err := edits.sessionTasks(); err == nil && len(pending) > 0 {
+		return true
+	}
+	version, changed := edits.editorVersion(ctx)
+	return changed && version != e.g.draft.record.Declined
+}
+
+// An unchanged declined proposal stays private across later turns and
+// reloads. A new commit, index or protected working file can ask again.
+// This fingerprint can only suppress a request, never authorize one.
+func (edits *sourceEdits) editorVersion(ctx context.Context) (string, bool) {
+	work := edits.roots[1].Name()
+	current, err := observeLocalBase(ctx, work)
+	if err != nil || current.Branch != edits.Host.Branch || forkspace.CheckGitPublication(work) != nil {
+		return "", false
+	}
+	index, _, err := forkspace.ObserveSourceIndex(ctx, work)
+	if err != nil {
+		return "", false
+	}
+	changes := map[string]sourceVersion{}
+	files, err := edits.census(ctx)
+	if err != nil {
+		return "", false
+	}
+	for name := range edits.Original {
+		if _, found := files[name]; !found {
+			files[name] = [2]sourceStamp{}
+		}
+	}
+	// Don't share a mutable ignore cache with the live watcher.
+	policy := edits.authority
+	policy.excludes = shadowpath.NewDecider(edits.roots[0].Name())
+	for name := range files {
+		if !policy.eligible(name, true) {
+			continue
+		}
+		start := edits.Original[name]
+		state, ok := readSource(edits.roots[1], name)
+		if ok && !state.matches(start.Sum, start.Mode) {
+			changes[name] = sourceVersion{state.sha256, state.mode}
+		}
+	}
+	body, _ := json.Marshal([]any{current.Head, index, changes})
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:]), current.Head != edits.Host.Head || index != edits.Git[1] || len(changes) > 0
+}
+
+// The request ID is only a wakeup hint for the editor. ContinueSession
+// must observe the actual installed or declined journal before relaunch.
+func (g *GateCheckout) EditorReviewID() (string, error) {
+	p, err := g.draft.edits.readPublication()
+	if err != nil || p.Request == "" {
+		return "", errors.Join(err, ErrHostFilesChanged)
+	}
+	return p.Request, nil
+}
+
+func EditorReviewPending(repo, id string) bool {
+	if id == "" {
+		return false
+	}
+	if len(id) != 32 || !lowerHex(id) {
+		return true
+	}
+	home, err := hostFilesHome(repo)
+	if err != nil {
+		return true
+	}
+	_, err = os.Lstat(sessionReviewPath(home, id))
+	return !errors.Is(err, os.ErrNotExist)
 }

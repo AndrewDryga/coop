@@ -264,6 +264,9 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 	return &acpBoxWait{
 		filtered: a.acpCapture != nil,
 		check: func(ctx context.Context) error {
+			if a.editor.waitingReview() {
+				return box.ErrSessionApproval
+			}
 			if err := a.acpRefresh.readmitHeld(); err != nil {
 				return err
 			}
@@ -287,6 +290,9 @@ func (a *app) newACPBoxWait(ctrl *acpctl.Control, restarter *acpproxy.Restarter,
 		},
 		// A secret saved meanwhile is what a box that could not start may have waited for.
 		stamp: func() string {
+			if a.editor.waitingReview() {
+				return "waiting on session approval"
+			}
 			return box.EditorBoxStamp(a.editorRuntime(), a.currentACPCapture(), a.editor.serviceSpec(spec)) + " " + box.SecretStoreStamp(a.cfg)
 		},
 		prepareBuild: func(ctx context.Context) (acpPreparedBuild, error) {
@@ -580,7 +586,7 @@ func (w *acpBoxWait) refresh(ctx context.Context) error {
 	var services *box.ServicesNeedRules
 	var files *box.ServiceFilesMissing
 	var busy *box.ServiceLaunchBusy
-	if err != nil && !errors.As(err, &required) && !errors.As(err, &services) && !errors.As(err, &files) && !errors.As(err, &busy) && acpHeldAnswer(err) == nil && !errors.Is(err, box.ErrProjectNotAdmitted) {
+	if err != nil && !errors.Is(err, box.ErrSessionApproval) && !errors.As(err, &required) && !errors.As(err, &services) && !errors.As(err, &files) && !errors.As(err, &busy) && acpHeldAnswer(err) == nil && !errors.Is(err, box.ErrProjectNotAdmitted) {
 		w.mu.Lock()
 		w.checked, w.seen = w.now(), stamp // not again until something changes: it costs a large project a second
 		w.mu.Unlock()
@@ -702,6 +708,8 @@ func acpBoxWaitText(blocked error, required *box.ProjectBuildRequired, failed bo
 	switch {
 	case blocked == nil:
 		return ""
+	case errors.Is(blocked, box.ErrSessionApproval):
+		return "Review the proposed startup file changes with coop approve. " + waits
 	case errors.As(blocked, &broken):
 		return acpctl.ProblemText(acpctl.Problem{Title: "This project's " + project.File + " has a problem.",
 			Detail: "Nothing in that file applies, so no agent runs here yet. Fix the file, and this session moves on by itself. " + waits}) +

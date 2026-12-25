@@ -46,6 +46,12 @@ func (r *Restarter) Idle() bool {
 // did. It holds controlMu across the check and the restart, as the editor's requests are admitted
 // under it, so no prompt slips between them; one that arrives after waits for the replacement.
 func (r *Restarter) RestartIfIdle() bool {
+	return r.RestartIdleWith(nil)
+}
+
+// RestartIdleWith arms work for the replacement factory only once this
+// proxy accepts a restart. arm runs under the proxy lock and must not block.
+func (r *Restarter) RestartIdleWith(arm func()) bool {
 	p := r.bound()
 	if p == nil {
 		return false
@@ -54,6 +60,9 @@ func (r *Restarter) RestartIfIdle() bool {
 	defer p.controlMu.Unlock()
 	p.mu.Lock()
 	idle := p.idleLocked()
+	if idle && arm != nil {
+		arm()
+	}
 	p.mu.Unlock()
 	if idle {
 		Trace("restarting the idle box on request")

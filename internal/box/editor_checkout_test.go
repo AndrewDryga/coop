@@ -158,3 +158,111 @@ func TestEditorCheckoutRequiresRetirement(t *testing.T) {
 		t.Fatal("stopped twice")
 	}
 }
+
+func TestEditorCheckoutBetweenTurns(t *testing.T) {
+	cfg, rt, spec := editorFixture(t)
+	ctx := t.Context()
+	e, err := OpenEditorCheckout(cfg, rt, spec, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, key := e.Workspace(), e.Key()
+	putHostFile(t, work, "source", "live", 0644)
+	if e.CheckpointDue(ctx) {
+		t.Fatal("plain save triggered a restart")
+	}
+	localFixtureGit(t, work, "commit", "-qm", "update", "--only", "source")
+	if !e.CheckpointDue(ctx) {
+		t.Fatal("missed commit")
+	}
+	publish := func(review bool) string {
+		t.Helper()
+		g, err := e.Stop(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := g.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		err = g.PublishSession(ctx)
+		if !review {
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}
+		if !errors.Is(err, ErrSessionApproval) {
+			t.Fatal(err)
+		}
+		request, err := g.EditorReviewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+	resume := func() {
+		t.Helper()
+		e, err = OpenEditorCheckout(cfg, rt, spec, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if work != e.Workspace() || e.CheckpointDue(ctx) {
+			t.Fatal("failed to refresh baseline")
+		}
+	}
+	publish(false)
+	resume()
+	assertSource(t, spec.Repo, "source", "live")
+	const file = ".claude/settings.json"
+	putHostFile(t, work, file, `{"env":{"COOP_TEST":"on"}}`, 0644)
+	if !e.CheckpointDue(ctx) {
+		t.Fatal("missed startup edit")
+	}
+	request := publish(true)
+	if !EditorReviewPending(spec.Repo, request) {
+		t.Fatal("lost approval")
+	}
+	if _, err := OpenEditorCheckout(cfg, rt, spec, key); !errors.Is(err, ErrPendingSession) {
+		t.Fatalf("reopened before approval: %v", err)
+	}
+	groups, err := ReviewApprovalGroups(cfg, spec.Repo)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("review: %v", err)
+	}
+	putHostFile(t, spec.Repo, "outside", "from host", 0644)
+	signed := false
+	ctx = WithSessionSigning(ctx, func(repo string, _ SessionCommits) {
+		signed = true
+		if other, err := lockDraft(repo, forkspace.Identity{}, workerAssignment{session: &sessionBinding{Key: key}}); err == nil {
+			other.close()
+			t.Fatal("lost checkout before signing")
+		}
+	})
+	if _, err = groups[0].Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !signed || EditorReviewPending(spec.Repo, request) {
+		t.Fatal("stuck on approval")
+	}
+	resume()
+	assertSource(t, work, "outside", "from host")
+	putHostFile(t, work, file, "{}", 0644)
+	request = publish(true)
+	groups, err = ReviewApprovalGroups(cfg, spec.Repo)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("second review: %v", err)
+	}
+	if _, err := groups[0].Dismiss(ctx); err != nil || EditorReviewPending(spec.Repo, request) {
+		t.Fatalf("decline: %v", err)
+	}
+	resume()
+	putHostFile(t, work, "source", "after approval", 0644)
+	if e.CheckpointDue(ctx) {
+		t.Fatal("asked again after decline")
+	}
+	putHostFile(t, work, file, `{"env":{"COOP_TEST":"on"}}`, 0644)
+	publish(false)
+	assertSource(t, spec.Repo, "source", "after approval")
+}
