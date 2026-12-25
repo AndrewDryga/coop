@@ -27,6 +27,7 @@ type deferServiceShadowsKey struct{}
 type serviceCaseExposureKey struct{}
 
 type serviceFilesystemStart struct {
+	git        *serviceGitStore
 	args       []string
 	admissions []*filesystemAdmission
 	temporary  string
@@ -196,6 +197,7 @@ func (s *serviceFilesystemStart) abort() error {
 			}
 		}
 	}
+	problems = append(problems, s.git.close())
 	if s.temporary != "" {
 		problems = append(problems, os.RemoveAll(s.temporary))
 	}
@@ -289,7 +291,8 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 		if len(uncovered) > 0 {
 			ui.Warn("Accepted case exposure: %d hidden files may be read by your services under another letter case.", len(uncovered))
 		}
-		if !deferred {
+		plan := shadowPlansFrom(ctx).lookup(repo, file, data)
+		if !deferred && (!rt.IsDocker() || len(plan.gitMounts) == 0) {
 			return s, nil
 		}
 		if paths := shadowPlansFrom(ctx).approval(repo, file, data).Paths; len(paths) > 0 {
@@ -300,6 +303,12 @@ func prepareServiceFilesystemStart(ctx context.Context, rt runtime.Runtime, repo
 			return nil, err
 		}
 		s.temporary = dir
+		if err := s.mountServiceGit(ctx, rt, repo, dir, data, selected, plan, decoys); err != nil {
+			return nil, err
+		}
+		if !deferred {
+			return s, nil
+		}
 		shadow, needed, err := writeServiceShadowOverride(shadowPlansFrom(ctx), repo, decoys, dir)
 		if needed {
 			s.args = append(s.args, "-f", shadow)

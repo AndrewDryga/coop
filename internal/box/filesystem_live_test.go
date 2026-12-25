@@ -3756,3 +3756,212 @@ with open('.env','xb') as f:
 		t.Fatalf("attribute check under %s: %d %v %s\n%s", report.Backend, code, err, report.Reason, out.String())
 	}
 }
+
+func TestFilesystemServiceConfigRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker mount qualification")
+	}
+	liveServiceState(t)
+	repo, git := gitrepo.NewCommitted(t)
+	repo = realPath(t, repo)
+	git("config", "test.name", "original")
+	file := filepath.Join(repo, "compose.yaml")
+	data := []byte(fmt.Sprintf("services:\n  probe:\n    image: %q\n    volumes: [.:/project]\n", image))
+	writeRepoFile(t, file, string(data))
+	rt := fixtureRuntime(t, &config.Config{})
+	args, cleanup, _, err := snapshotComposeArgs(repo, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	ctx := withShadowPlans(context.WithValue(t.Context(), serviceStartKey{}, &serviceStartLocks{workspace: true}))
+	start, err := prepareServiceFilesystemStart(ctx, rt, repo, file, data, args, nil, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		var out bytes.Buffer
+		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+			t.Errorf("service cleanup: %v\n%s", err, out.String())
+		}
+		if err := start.abort(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var out bytes.Buffer
+	script := `cd /project
+test "$(git config --local test.name)" = original
+for file in .git/config .GiT/Config; do
+    if [ -e "$file" ]; then
+        test "$(git config -f "$file" test.name)" = original
+    fi
+done
+git config --local test.name private
+test "$(git config --local test.name)" = private
+echo private > .git/hooks/probe
+cat .git/hooks/probe | grep -q private
+echo ordinary > output
+git add output
+test "$(git show :output)" = ordinary`
+	run := append(slices.Clone(start.args), "run", "--rm", "--no-deps", "--pull", "never", "--cap-drop", "ALL", "-T", "probe", "sh", "-ec", script)
+	if err := runCompose(rt, &out, &out, "run", run); err != nil {
+		t.Fatalf("config service: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git/hooks/probe")); !os.IsNotExist(err) {
+		t.Fatal("hook escaped service copy")
+	}
+	if body := readFile(t, filepath.Join(repo, ".git/config")); !strings.Contains(body, "original") || strings.Contains(body, "private") {
+		t.Fatal("service edited the host config")
+	}
+	if readFile(t, filepath.Join(repo, "output")) != "ordinary\n" {
+		t.Fatal("normal service output missing")
+	}
+}
+
+func TestFilesystemServiceGitRestartRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker mount qualification")
+	}
+	liveServiceState(t)
+	repo, git := gitrepo.NewCommitted(t)
+	repo = realPath(t, repo)
+	git("config", "test.name", "original")
+	file := filepath.Join(repo, "compose.yaml")
+	data := []byte(fmt.Sprintf("services:\n  probe:\n    image: %q\n    command: [sleep, '120']\n    stop_grace_period: 1s\n    volumes: [./.git:/metadata]\n", image))
+	writeRepoFile(t, file, string(data))
+	rt, err := fixtureRuntime(t, &config.Config{}).FreezeCompose(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, cleanup, _, err := snapshotComposeArgs(repo, file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	defer func() {
+		var out bytes.Buffer
+		if err := runCompose(rt, &out, &out, "down", append(slices.Clone(args), "down", "--volumes")); err != nil {
+			t.Errorf("service cleanup: %v\n%s", err, out.String())
+		}
+	}()
+	run := func(base []string, command ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if err := runCompose(rt, &out, &stderr, command[0], append(slices.Clone(base), command...)); err != nil {
+			t.Fatalf("%v: %v\n%s", command, err, stderr.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	up := func() string {
+		ctx := withShadowPlans(context.WithValue(t.Context(), serviceStartKey{}, &serviceStartLocks{workspace: true}))
+		checkout, err := identifyServiceCheckout(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{"probe"}
+		base, err := checkout.dockerDefinition(shadowPlansFrom(ctx), repo, file, data, names)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start, err := prepareServiceFilesystemStart(ctx, rt, repo, file, data, args, nil, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := start.abort(); err != nil {
+				t.Error(err)
+			}
+		}()
+		if start.git == nil {
+			t.Fatal("service Git mounts missing")
+		}
+		run(start.args, "up", "-d", "--pull", "never", "probe")
+		stamp, err := privateGitDefinition(ctx, base, repo, file, data, names)
+		if err != nil || stamp == "" {
+			t.Fatal("private label", err)
+		}
+		if _, ok, err := rt.ObserveServiceContainer(ctx, map[string]string{composeProjectLabel: args[2], composeServiceLabel: "probe", serviceDefinitionLabel: stamp}); err != nil || !ok {
+			t.Fatal("private mount admission label", err)
+		}
+		return start.git.root
+	}
+	root := up()
+	// Different service accounts can still read the original public history.
+	run(args, "exec", "-T", "--user", "2381:2381", "probe", "git", "-c", "safe.directory=/metadata", "--git-dir=/metadata", "rev-parse", "--verify", "HEAD^{commit}")
+	value := func() string {
+		return run(args, "exec", "-T", "probe", "git", "config", "-f", "/metadata/config", "test.name")
+	}
+	if got := value(); got != "original" {
+		t.Fatal(got)
+	}
+	run(args, "exec", "-T", "probe", "sh", "-ec", "echo private > /metadata/hooks/example")
+	git("config", "test.name", "live-edit")
+	if got := value(); got != "original" {
+		t.Errorf("live edit changed config %q", got)
+	}
+	run(args, "stop", "-t", "1", "probe")
+	if err := retireServiceGit(t.Context(), rt, args[2]); err != nil {
+		t.Fatal(err)
+	}
+	git("config", "test.name", "replacement")
+	run(args, "start", "probe")
+	if got := value(); got != "original" {
+		t.Fatalf("restart read another config %q", got)
+	}
+	if got := run(args, "exec", "-T", "probe", "cat", "/metadata/hooks/example"); got != "private" {
+		t.Fatal("lost hooks", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git/hooks/example")); !os.IsNotExist(err) {
+		t.Fatal("service wrote host hook")
+	}
+	run(args, "exec", "-T", "probe", "git", "config", "-f", "/metadata/config", "test.name", "private")
+	if value() != "private" || !strings.Contains(readFile(t, filepath.Join(repo, ".git/config")), "replacement") {
+		t.Fatal("private service save changed host settings")
+	}
+	if up() != root || value() != "replacement" {
+		t.Fatal("fresh admission lost host edit")
+	}
+	run(args, "exec", "-T", "probe", "git", "config", "-f", "/metadata/config", "test.name", "second")
+	if up() != root || value() != "replacement" {
+		t.Fatal("fresh service inherited writable configuration")
+	}
+	ordinaryUp := func(expectExisting bool) {
+		ctx := withShadowPlans(context.WithValue(t.Context(), serviceStartKey{}, &serviceStartLocks{workspace: true}))
+		ctx = context.WithValue(ctx, gitUpKey{}, gitUp{file: file})
+		start, err := prepareServiceFilesystemStart(ctx, rt, repo, file, data, args, nil, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := start.abort(); err != nil {
+				t.Error(err)
+			}
+		}()
+		if start.git == nil || start.git.matched != expectExisting {
+			t.Fatalf("expected existing stack = %t", expectExisting)
+		}
+		if !start.git.matched {
+			run(start.args, "up", "-d", "--pull", "never", "probe")
+		}
+	}
+	ordinaryUp(false)
+	id := run(args, "ps", "-q", "probe")
+	writeRepoFile(t, filepath.Join(repo, "ordinary"), "local save")
+	ordinaryUp(true)
+	if run(args, "ps", "-q", "probe") != id {
+		t.Fatal("source save restarted the service")
+	}
+	git("add", "ordinary")
+	ordinaryUp(false)
+	if run(args, "ps", "-q", "probe") == id {
+		t.Fatal("new stage used old service")
+	}
+	if err := stopWorkspaceServices(t.Context(), rt, repo, args[2], true); err != nil {
+		t.Fatal(err)
+	}
+	if dirs, err := os.ReadDir(root); err != nil || len(dirs) != 0 {
+		t.Fatalf("service copies left after down: %v %v", dirs, err)
+	}
+}

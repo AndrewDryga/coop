@@ -58,7 +58,16 @@ func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(s
 			}
 		}
 	}
-	metadata := filepath.Join(dst, ".git")
+	if err := copyGitStore(ctx, source, filepath.Join(dst, ".git"), view, env); err != nil {
+		return err
+	}
+	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
+		return errors.Join(errors.New("check checkout no longer at the expected commit"), err)
+	}
+	return nil
+}
+
+func copyGitStore(ctx context.Context, source, metadata string, view *gitView, env []string) error {
 	if err := os.Mkdir(metadata, 0700); err != nil {
 		return err
 	}
@@ -78,13 +87,10 @@ func CopyCheckGit(ctx context.Context, source, dst, head string, withheld func(s
 	if err := os.CopyFS(metadata, os.DirFS(view.dir)); err != nil {
 		return err
 	}
-	if err := ValidateIndependentGit(dst); err != nil {
-		return err
+	if filepath.Base(metadata) == ".git" {
+		return ValidateIndependentGit(filepath.Dir(metadata))
 	}
-	if actual, err := ObserveGit(ctx, dst, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || string(actual) != head+"\n" {
-		return errors.Join(errors.New("check checkout no longer at the expected commit"), err)
-	}
-	return nil
+	return validateIndependentStore(metadata, filepath.WalkDir)
 }
 
 // CopyCheckFile clones an already admitted regular file to an unpublished

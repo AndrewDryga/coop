@@ -126,18 +126,19 @@ func (a *mountAdmission) coverConfig(view gitConfigView, settings *gitSettings, 
 
 // A different parent spelling reaches the same entry on a folding disk.
 // Cover both fixed components and budget the generated paths themselves.
-func (a *mountAdmission) gitTargets(source, leaf string) ([]string, error) {
-	spellings := func(file, name string) []string {
-		if !foldsCase(file) {
-			return []string{name}
-		}
-		others, _ := otherSpellings(name) // only .git, config and hooks
-		return append([]string{name}, others...)
+func gitSpellings(file, name string) []string {
+	if !foldsCase(file) {
+		return []string{name}
 	}
+	others, _ := otherSpellings(name) // only .git, config and hooks
+	return append([]string{name}, others...)
+}
+
+func (a *mountAdmission) gitTargets(source, leaf string) ([]string, error) {
 	parent := filepath.Join(a.repo, ".git")
-	names := spellings(filepath.Join(parent, leaf), leaf)
+	names := gitSpellings(filepath.Join(parent, leaf), leaf)
 	var targets []string
-	for _, dir := range spellings(parent, ".git") {
+	for _, dir := range gitSpellings(parent, ".git") {
 		for _, name := range names {
 			rel := dir + "/" + name
 			a.spellings.bytes += len(source) + len(a.workdir) + len(rel) + 10

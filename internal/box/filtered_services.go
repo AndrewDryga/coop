@@ -400,6 +400,12 @@ func (s *preparedFilteredServices) check(ctx context.Context, docker filteredDoc
 			return err
 		}
 		if current != s.definition {
+			current, err = privateGitDefinition(ctx, current, s.repo, s.file, s.data, slices.Collect(maps.Keys(s.addresses)))
+			if err != nil {
+				return err
+			}
+		}
+		if current != s.definition {
 			return errors.New("service file access changed while joining the session. Start the box again")
 		}
 	}
@@ -871,8 +877,15 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 		return nil
 	}
 	ids := make(map[string]string, len(closure))
-	for _, name := range closure {
+	for i, name := range closure {
 		id, err := docker.LabeledComposeServiceID(ctx, composeProject, name, serviceDefinitionLabel, definition)
+		if i == 0 && id == "" {
+			definition, err = privateGitDefinition(ctx, definition, spec.Repo, composeFile, data, closure)
+			if err != nil || definition == "" {
+				return nil
+			}
+			id, err = docker.LabeledComposeServiceID(ctx, composeProject, name, serviceDefinitionLabel, definition)
+		}
 		if err != nil || id == "" {
 			return nil
 		}

@@ -195,11 +195,18 @@ func startServicesFileOnce(ctx context.Context, rt runtime.Runtime, workspace, f
 	if review != nil {
 		allowCases = review.AllowCaseExposedSecrets
 	}
+	if controller == nil && len(selected) == 0 && owner == "" && len(labels) == 0 {
+		ctx = context.WithValue(ctx, gitUpKey{}, gitUp{file, ports})
+	}
 	filesystem, err := serviceFilesystemPrepare(ctx, rt, workspace, file, data, args, selected, allowCases, true)
 	if err != nil {
 		return started, &ComposeRefused{Verb: "run", File: filepath.Base(file), Err: err}
 	}
 	defer func() { result = errors.Join(result, filesystem.abort()) }()
+	if filesystem.git != nil && filesystem.git.matched {
+		started.ports = ports
+		return started, checkout.check(workspace)
+	}
 	args = filesystem.args
 	if err := filesystem.create(ctx, rt, selected, false, stdout, stderr); err != nil {
 		return started, err
@@ -852,7 +859,8 @@ func RemoveProjectNetworks(ctx context.Context, rt runtime.Runtime, project stri
 	if err != nil {
 		return 0, fmt.Errorf("list %s networks: %w", project, err)
 	}
-	return removeUnusedNetworks(ctx, rt, networks)
+	n, err := removeUnusedNetworks(ctx, rt, networks)
+	return n, errors.Join(err, retireServiceGit(ctx, rt, project))
 }
 
 func removeUnusedNetworks(ctx context.Context, rt runtime.Runtime, networks []runtime.Network) (int, error) {

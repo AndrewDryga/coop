@@ -276,3 +276,17 @@ func privateComposeClientConfig() (string, func(), error) {
 	}
 	return root, cleanup, nil
 }
+
+// ComposeProjectContainerIDs includes stopped containers and orphans. A
+// candidate stack can skip up only if it accounts for this complete set.
+func (r Runtime) ComposeProjectContainerIDs(ctx context.Context, project string) ([]string, error) {
+	if !r.IsDocker() || r.composeEndpoint == "" || r.composeDaemon == "" || !dockerToken(project, 256) {
+		return nil, errors.New("invalid service project or unfrozen Docker daemon")
+	}
+	docker, err := bindDocker(ctx, r, r.composeEndpoint, r.composeDaemon, false)
+	if err != nil {
+		return nil, err
+	}
+	defer docker.Close()
+	return docker.boundContainerIDs(ctx, "label=com.docker.compose.project="+project)
+}

@@ -51,6 +51,8 @@ func serviceShadowPlan(repo, composeFile string, data []byte) (decoys map[string
 // again. It lives exactly as long as that start or review: the plan must follow the bytes and the
 // files on disk at that moment, so it is never kept across operations. A nil one computes afresh.
 type shadowPlans struct {
+	gitBase   string
+	gitNames  []string
 	shares    *checkShares
 	mu        sync.Mutex
 	plans     map[string]shadowPlan
@@ -59,6 +61,7 @@ type shadowPlans struct {
 }
 
 type shadowPlan struct {
+	gitMounts         map[string][]serviceGitBind
 	shares            *checkShares
 	rules             [sha256.Size]byte
 	gitBinds          map[string]bool
@@ -240,6 +243,7 @@ func (plan *shadowPlan) walk(repo, composeFile string, data []byte) (decoys map[
 				continue // a source that does not exist yet has nothing to hide
 			}
 			_, writable := serviceVolumeTargetAccess(entry)
+			plan.gitTargets(name, rel, target, writable, profile)
 			if rel == "." || rel == ".git" || strings.HasPrefix(filepath.ToSlash(rel), ".git/") {
 				if plan.gitBinds == nil {
 					plan.gitBinds = map[string]bool{}

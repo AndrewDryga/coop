@@ -41,3 +41,84 @@ func TestCopyCheckGit(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceGitSnapshot(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		repo := t.TempDir()
+		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+		gitIn(t, repo, "init", "-q", "-b", "box")
+		if !first {
+			gitIn(t, repo, "config", "user.name", "Tester")
+			gitIn(t, repo, "config", "user.email", "test@example.org")
+			commitFile(t, repo, "hello", []byte("hello"))
+		}
+		before, err := SnapshotServiceGit(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer before.Close()
+		if err := os.WriteFile(filepath.Join(repo, "file"), []byte("one"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, repo, "add", "file")
+		gitIn(t, repo, "update-index", "--split-index")
+		after, err := SnapshotServiceGit(t.Context(), repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer after.Close()
+		if after.Fingerprint == before.Fingerprint {
+			t.Fatal("missed a new staged file")
+		}
+		for _, snapshot := range []*ServiceGitSnapshot{before, after} {
+			dst := t.TempDir()
+			if err := snapshot.CopyTo(t.Context(), dst); err != nil {
+				t.Fatal(err)
+			}
+			if GitOut(dst, "symbolic-ref", "HEAD") != "refs/heads/box" || (GitOut(dst, "show", ":file") == "one") != (snapshot == after) {
+				t.Fatal("did not preserve snapshot")
+			}
+		}
+	}
+}
+
+func TestServiceGitSubmodule(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	repo, lib := t.TempDir(), t.TempDir()
+	for _, dir := range []string{repo, lib} {
+		gitIn(t, dir, "init", "-q", "-b", "main")
+		gitIn(t, dir, "config", "user.name", "Tester")
+		gitIn(t, dir, "config", "user.email", "test@example.org")
+		commitFile(t, dir, "file", []byte("hello"))
+	}
+	gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "--name", "one", lib, "vendor/lib")
+	gitIn(t, repo, "commit", "-qm", "library")
+	// A second gitlink with no working directory is uninitialized.
+	gitIn(t, repo, "update-index", "--add", "--cacheinfo", "160000", strings.TrimSpace(string(readOut(t, lib, "rev-parse", "HEAD"))), "later")
+	s, err := SnapshotServiceGit(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	dst := t.TempDir()
+	if err := s.CopyTo(t.Context(), dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(filepath.Join(dst, "vendor"), os.DirFS(filepath.Join(repo, "vendor"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(repo, ".git"), filepath.Join(repo, "saved")); err != nil {
+		t.Fatal(err)
+	}
+	module := filepath.Join(dst, "vendor/lib")
+	gitIn(t, module, "fsck", "--full")
+	if actual := string(readOut(t, module, "show", "HEAD:file")); actual != "hello" {
+		t.Fatal("module lost its store", actual)
+	}
+	if actual := string(readOut(t, module, "status", "--porcelain")); actual != "" {
+		t.Fatal("module worktree changed", actual)
+	}
+	if _, err := GitOutErr(module, "rev-parse", "HEAD"); err != nil {
+		t.Error(err)
+	}
+}

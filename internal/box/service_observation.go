@@ -232,6 +232,9 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 			}
 			fmt.Fprintf(h, "\nimage %q %q", name, approval.Images[name])
 		}
+		if binds := plan.gitMounts[name]; len(binds) > 0 {
+			fmt.Fprintf(h, "\nservice-git-v3 %q %v", name, binds)
+		}
 		for _, d := range covers[name] {
 			policy := ""
 			if d.bindSource != "" {
@@ -244,7 +247,11 @@ func (c serviceCheckout) dockerDefinition(plans *shadowPlans, repo, file string,
 			fmt.Fprintf(h, "\n%q %q %q %t %t %t %q", name, d.source, d.target, d.dir, d.private, d.writable, policy)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	definition := hex.EncodeToString(h.Sum(nil))
+	plans.mu.Lock()
+	plans.gitBase, plans.gitNames = definition, slices.Clone(services)
+	plans.mu.Unlock()
+	return definition, nil
 }
 
 // joinOpenSessionServices is joinSessionServices for an open session. It has no approval to compare
@@ -340,13 +347,24 @@ func stackRunning(ctx context.Context, rt runtime.Runtime, repo, file, owner str
 			return startedServices{}, false
 		}
 	}
-	for _, service := range services {
+	for i, service := range services {
 		delete(labels, appleProtectionLabel)
 		if protection := protections[service]; protection != "" {
 			labels[appleProtectionLabel] = protection
 		}
 		labels[composeServiceLabel] = service
 		container, found, err := bound.ObserveServiceContainer(ctx, labels)
+		if i == 0 && !found && err == nil && owner != "" && bound.IsDocker() {
+			alternate, err := privateGitDefinition(ctx, labels[serviceDefinitionLabel], repo, file, data, services)
+			if err != nil || alternate == "" {
+				return startedServices{}, false
+			}
+			labels[serviceDefinitionLabel] = alternate
+			container, found, err = bound.ObserveServiceContainer(ctx, labels)
+			if err != nil {
+				return startedServices{}, false
+			}
+		}
 		if err != nil || !found {
 			return startedServices{}, false
 		}

@@ -309,18 +309,40 @@ access to the main checkout.
 
 When a writable box uses mount protection and co:op's Git launcher, it reads a
 snapshot of an existing `.git/config` with a single hard link. Use `git config`
-in the box to change its private settings. A tool that writes directly to the
-original file cannot replace it. Restart the box to pick up host config edits.
+in the box to change its private settings. Restart the box to pick up host
+config edits. On a shared filesystem a host editor that replaces the file
+while a box runs can uncover the new file in that box. Restart the box after
+saving on the host.
 If the file exceeds 1 MiB, only the raw copy is available. Above 16 MiB,
 mount protection stops the launch.
 An existing top-level `.git/hooks` directory also gets a working copy for that
 box, so Git LFS can install hooks without changing the host's copies.
 
+With mount protection, a Docker Compose service that mounts the project or
+its existing `.git` directory for writing gets its own Git store. It starts with
+the checkout’s branches, tags, staged files, settings, default hooks and initialized
+submodules. Source files and build output stay live. Git changes in the service
+stay with that container, including across a stop and restart. Save commits
+you need elsewhere before removing or recreating the service. A fresh service
+gets a new copy from the host. For a healthy stack with the same settings,
+image IDs and Git inputs, `coop up` can reuse the running containers. Creating
+a new copy takes time and disk space for the project history.
+
+When the last container is removed, co:op checks for changes to the service’s
+Git history, staging and unfinished operations. If those files changed or the
+check failed, co:op keeps the private Git store and prints its location.
+Treat the saved files as untrusted. New containers never load them. A change
+only to the local config or default hooks ends with the container.
+
+A service that mounts the config file itself for
+writing gets a read-only snapshot. A direct writable hooks mount gets a copy.
+
 These cases are not covered, and plain Git on the host can still run what the box wrote:
 
 - Mount protection still leaves other Git metadata writable. The config and hook copies
   above do not cover missing paths, symbolic links, other hard links to the same files,
-  or service containers. A box that starts under mount protection says so.
+  other direct mounts into Git metadata or replacement of the mounted directory
+  on the host. A box that starts under mount protection says so.
   [How hiding works](secrets.md#how-hiding-works) lists what selects it. A `HEALTHCHECK` in the
   project's Dockerfile, which a box can write, is not on that list.
 - A new repository nested in the checkout has its own settings. Once the box adds it to the index

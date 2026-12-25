@@ -83,7 +83,10 @@ func SubmoduleDirectory(repository, path string) (string, error) {
 		}
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			return "", fmt.Errorf("read submodule directory %s: %w", path, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("submodule directory is missing or redirected: %s", path)
 		}
 	}
