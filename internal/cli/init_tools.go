@@ -155,10 +155,10 @@ func (b *runtimeToolBox) isolate(ctx context.Context, repo string) (*box.Capture
 	return launch, name, id, nil
 }
 
-// toolSpec is what both kinds of box share: the project mounted at its own path with its secrets
-// hidden, no agent, no services and no output but the script's.
+// A version check needs the project's tool selection files. The selected
+// command can be project code, so give both launch paths a read-only bind.
 func toolSpec(ctx context.Context, repo string) box.RunSpec {
-	return box.RunSpec{Repo: repo, Cmd: []string{"sh", toolCheckScript}, Batch: true, Quiet: true, Ctx: ctx}
+	return box.RunSpec{Repo: repo, RepoReadOnly: true, Cmd: []string{"sh", toolCheckScript}, Batch: true, Quiet: true, Ctx: ctx}
 }
 
 // run starts the box. The offline one is what coop run --egress offline starts for a raw command,

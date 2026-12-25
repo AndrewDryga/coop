@@ -603,3 +603,36 @@ test "$(git config box.worker)" = private`, "worker", server.root, backend}
 		})
 	}
 }
+
+// A version manager reads the project at the usual path. It can use
+// disposable scratch space, but its probe cannot edit the checkout.
+func TestFilesystemToolProbeRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" {
+		t.Skip("requires explicit runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	for _, backend := range []string{"bpf", "mounts"} {
+		if backend == "mounts" && os.Getenv("COOP_RUNTIME") == "container" {
+			continue
+		}
+		t.Run(backend, func(t *testing.T) {
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
+			repo, _ := gitrepo.NewCommitted(t)
+			if err := os.WriteFile(filepath.Join(repo, ".tool-versions"), []byte("nodejs system\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			spec := RunSpec{Ctx: t.Context(), Repo: repo, RepoReadOnly: true, Batch: true, Quiet: true, Image: image, Stdout: &out, Stderr: &out, Cmd: []string{"sh", "-ec", `test "$(cat .tool-versions)" = "nodejs system"
+git --version
+node --version
+touch /tmp/detected
+if touch probe-write; then exit 12; fi
+if touch .git/probe-write; then exit 13; fi`}}
+			if code, err := Run(cfg, fixtureRuntime(t, cfg), spec); err != nil || code != 0 {
+				t.Fatalf("%d %v\n%s", code, err, out.String())
+			}
+		})
+	}
+}

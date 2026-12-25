@@ -622,3 +622,11 @@ func TestPlanShowsAFilteredToolCheckOnlyWhileItStillMatches(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckToolsUsesReadOnlyProject(t *testing.T) {
+	repo := t.TempDir()
+	spec := toolSpec(t.Context(), repo)
+	if spec.Repo != repo || !spec.RepoReadOnly || spec.AgentCommand || !spec.Batch || !slices.Equal(spec.Cmd, []string{"sh", toolCheckScript}) {
+		t.Fatal("version probes need the actual project on a read-only mount")
+	}
+}
