@@ -1,0 +1,441 @@
+package box
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/hostsurface"
+)
+
+type localGitBase struct{ Checkout, Branch, Head string }
+
+func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
+	var base localGitBase
+	id, err := forkspace.PublicationCheckout(ctx, host)
+	if err != nil {
+		return base, err
+	}
+	head, err := forkspace.ObserveGit(ctx, host, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return base, err
+	}
+	branch, err := forkspace.ObserveGit(ctx, host, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return base, errors.New("cannot publish local work without a checked out branch")
+	}
+	base = localGitBase{id, strings.TrimSuffix(string(branch), "\n"), strings.TrimSuffix(string(head), "\n")}
+	if !strings.HasPrefix(base.Branch, "refs/heads/") || !forkspace.ValidObjectID(base.Head) {
+		return base, errors.New("cannot identify the checked out branch")
+	}
+	return base, nil
+}
+
+// Include intent-to-add and index flags even when the staged bytes match
+// a candidate. The worker cannot claim an owner's staged paths as its own.
+func localStaged(ctx context.Context, host, head string) (map[string]bool, error) {
+	staged := map[string]bool{}
+	data, err := forkspace.ObserveGit(ctx, host, "diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", head, "--")
+	if err != nil {
+		return nil, err
+	}
+	for name := range strings.SplitSeq(string(data), "\x00") {
+		if name != "" {
+			staged[hostsurface.Key(name)] = true
+		}
+	}
+	entries, err := forkspace.ObserveStaged(ctx, host, true)
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(entries, "\x00") {
+		if line == "" || strings.HasPrefix(line, "H ") {
+			continue
+		}
+		_, name, ok := strings.Cut(line, "\t")
+		if !ok {
+			return nil, errors.New("invalid staging entry")
+		}
+		staged[hostsurface.Key(name)] = true
+	}
+	return staged, nil
+}
+
+const localJournal = "publication.json"
+
+type localPath struct {
+	Name, Object, GitMode string
+	Before, After         sourceVersion
+}
+
+type localPublication struct {
+	Base              localGitBase
+	Task              forkspace.ExecutionTaskRef
+	Draft, Tip, Index string
+	Paths             []localPath
+	Phase             string
+	Attempted         int
+}
+
+func (p localPublication) save(e *sourceEdits) error {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), localJournal), data, 0600); err != nil {
+		return err
+	}
+	return e.stage.Sync()
+}
+
+// Git stores only the owner executable bit. The working copy and
+// recovery journal still keep the actual permissions of each version.
+func (v sourceVersion) matchesGit(blob sourceVersion) bool {
+	return v.Sum == blob.Sum && v.Mode&0100 == blob.Mode&0100
+}
+
+func checkoutVersion(ctx context.Context, repo, object, name, mode string, budget *int) (sourceVersion, error) {
+	var v sourceVersion
+	switch mode {
+	case "000000":
+		return v, nil
+	case "100644":
+		v.Mode = 0644
+	case "100755":
+		v.Mode = 0755
+	default:
+		return v, fmt.Errorf("keep the private checkout for the file type change at %q", name)
+	}
+	buf := &rebaseBlobBuffer{budget: budget}
+	if err := forkspace.ObserveCheckoutBlob(ctx, repo, object, name, buf); err != nil {
+		return v, err
+	}
+	sum := sha256.Sum256(buf.out.Bytes())
+	v.Sum = hex.EncodeToString(sum[:])
+	return v, nil
+}
+
+func (p localPublication) installed(ctx context.Context, host string) bool {
+	base, err := observeLocalBase(ctx, host)
+	expected := p.Base
+	expected.Head = p.Tip
+	return err == nil && base == expected
+}
+
+func (p localPublication) checked(ctx context.Context, e *sourceEdits) error {
+	if err := forkspace.CheckGitPublication(e.roots[0].Name()); err != nil {
+		return err
+	}
+	base, err := observeLocalBase(ctx, e.roots[0].Name())
+	if err != nil || base != p.Base {
+		return errors.Join(err, errors.New("host branch moved, preserving the worker draft"))
+	}
+	return nil
+}
+
+func (p localPublication) verifyFiles(e *sourceEdits, finished bool) error {
+	for i, file := range p.Paths {
+		state, ok := readSource(e.roots[0], file.Name)
+		if !ok || !state.matches(file.After.Sum, file.After.Mode) && (finished || i < p.Attempted || !state.matches(file.Before.Sum, file.Before.Mode)) {
+			return fmt.Errorf("%w: host edit at %q", ErrHostFilesChanged, file.Name)
+		}
+	}
+	return nil
+}
+
+func (p localPublication) names() []string {
+	names := make([]string, len(p.Paths))
+	for i, f := range p.Paths {
+		names[i] = f.Name
+	}
+	return names
+}
+
+func (p localPublication) update() forkspace.ReviewedIndexUpdate {
+	return forkspace.ReviewedIndexUpdate{Before: p.Base.Head, After: p.Tip}
+}
+
+// Only an already verified task range is eligible. The canonical checkout
+// may have unrelated work. No read-tree, checkout or reset touches its files.
+func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPublication, error) {
+	e := g.draft.edits
+	p := localPublication{Base: e.Host, Task: g.worker.task, Draft: g.draft.record.Name, Tip: tip, Phase: "prepared"}
+	if err := p.checked(ctx, e); err != nil {
+		return p, err
+	}
+	if !forkspace.ValidObjectID(tip) || p.Base.Head != g.draft.record.Base {
+		return p, ErrHostFilesChanged
+	}
+	if err := forkspace.CheckGitPublication(g.dir); err != nil {
+		return p, err
+	}
+	list, err := forkspace.ObserveGit(ctx, g.dir, "rev-list", "--parents", "-1", tip)
+	if err != nil || !slices.Equal(strings.Fields(string(list)), []string{tip, p.Base.Head}) {
+		return p, errors.New("the worker commit must directly follow the assigned base")
+	}
+	if current, err := forkspace.ObserveGit(ctx, g.dir, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || strings.TrimSpace(string(current)) != tip {
+		return p, ErrHostFilesChanged
+	}
+	host := g.parent
+	staged, err := localStaged(ctx, host, p.Base.Head)
+	if err != nil {
+		return p, err
+	}
+	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	if err != nil {
+		return p, err
+	}
+	now, err := sourceRules(snap, e.private)
+	if err != nil {
+		return p, err
+	}
+	budget := 128 << 20
+	seen := map[string]bool{}
+	err = forkspace.VisitTreeDelta(ctx, g.dir, p.Base.Head, tip, func(header, name string) error {
+		fields := strings.Fields(header)
+		key := hostsurface.Key(name)
+		if len(fields) != 5 || !utf8.ValidString(name) || !filepath.IsLocal(name) || filepath.Clean(name) != name || seen[key] || len(seen) >= 100000 {
+			return errors.New("invalid worker paths")
+		}
+		seen[key] = true
+		if staged[key] || e.Outside[key] || e.Outside[name] {
+			return fmt.Errorf("preserving outside staging or edits at %q", name)
+		}
+		if !now.allows(name) || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+			return fmt.Errorf("kept %q for protected file review", name)
+		}
+		old, err := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
+		if err != nil {
+			return err
+		}
+		next, err := checkoutVersion(ctx, g.dir, fields[3], name, fields[1], &budget)
+		if err != nil {
+			return err
+		}
+		if original := e.Original[name]; !original.matchesGit(old) {
+			return fmt.Errorf("preserving changes that preceded this task at %q", name)
+		}
+		draft, ok := readSource(e.roots[1], name)
+		if !ok || !(sourceVersion{draft.sha256, draft.mode}).matchesGit(next) {
+			return fmt.Errorf("worker still has uncommitted changes at %q", name)
+		}
+		next.Mode = draft.mode
+		// An ordinary save may have reached the owner before the commit.
+		// Compare against the last common bytes, never a fresh host baseline.
+		common := e.Common[name]
+		live, ok := readSource(e.roots[0], name)
+		if !ok || !live.matches(common.Sum, common.Mode) {
+			return fmt.Errorf("host file changed at %q", name)
+		}
+		p.Paths = append(p.Paths, localPath{Name: name, Object: fields[3], GitMode: fields[1], Before: common, After: next})
+		return nil
+	})
+	if err != nil {
+		return p, err
+	}
+	if len(p.Paths) == 0 {
+		return p, errors.New("no changes in the worker commit")
+	}
+	if err := forkspace.ImportIsolatedObjects(ctx, g.dir, host, tip); err != nil {
+		return p, err
+	}
+	if err := p.update().Check(ctx, host); err != nil {
+		return p, err
+	}
+	return p, p.save(e)
+}
+
+// PublishLocalWorker runs after checking the task binding and acquiring
+// host ref authority. A retry can finish an installed ref but never play
+// an uncertain ref move a second time.
+func (g *GateCheckout) PublishLocalWorker(ctx context.Context, tip string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil || g.worker == nil || g.worker.localQueues == nil || !forkspace.ValidObjectID(tip) {
+		return errors.New("missing local worker checkout")
+	}
+	if err := g.retireServices(); err != nil {
+		return err
+	}
+	if err := g.validateLocked(); err != nil {
+		return err
+	}
+	e := g.draft.edits
+	var p localPublication
+	body, err := forkspace.ReadRecord(filepath.Join(e.stage.Name(), localJournal), "local worker publication", 128<<20)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		p, err = g.prepareLocal(ctx, tip)
+		if err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	default:
+		if err := json.Unmarshal(body, &p); err != nil {
+			return err
+		}
+		if p.Tip != tip || p.Base != e.Host || p.Task != g.worker.task || p.Draft != g.draft.record.Name || len(p.Paths) == 0 {
+			return ErrHostFilesChanged
+		}
+	}
+	return p.finish(ctx, e)
+}
+
+func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
+	host := e.roots[0].Name()
+	update := p.update()
+	if p.Phase == "prepared" {
+		if err := p.checked(ctx, e); err != nil {
+			return err
+		}
+		if err := p.verifyFiles(e, false); err != nil {
+			return err
+		}
+		if err := update.Check(ctx, host); err != nil {
+			return err
+		}
+		snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+		if err != nil {
+			return err
+		}
+		current, err := sourceRules(snap, e.private)
+		if err != nil {
+			return err
+		}
+		budget := 128 << 20
+		staging, err := localStaged(ctx, host, p.Base.Head)
+		if err != nil {
+			return err
+		}
+		for _, item := range p.Paths {
+			if staging[hostsurface.Key(item.Name)] {
+				return fmt.Errorf("host staging changed at %q", item.Name)
+			}
+			src, ok := readSource(e.roots[1], item.Name)
+			if !ok || !src.matches(item.After.Sum, item.After.Mode) {
+				return ErrHostFilesChanged
+			}
+			want, err := checkoutVersion(ctx, host, item.Object, item.Name, item.GitMode, &budget)
+			if err != nil || !item.After.matchesGit(want) {
+				return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
+			}
+			if !current.allows(item.Name) || !e.authority.allows(item.Name) {
+				return ErrHostFilesChanged
+			}
+		}
+		for i, item := range p.Paths {
+			live, ok := readSource(e.roots[0], item.Name)
+			if ok && live.matches(item.After.Sum, item.After.Mode) {
+				continue
+			}
+			src, found := readSource(e.roots[1], item.Name)
+			if !ok || !found || !src.matches(item.After.Sum, item.After.Mode) || !live.matches(item.Before.Sum, item.Before.Mode) {
+				return ErrHostFilesChanged
+			}
+			if i < p.Attempted {
+				return ErrHostFilesChanged
+			}
+			p.Attempted = i + 1
+			if err := p.save(e); err != nil {
+				return err
+			}
+			if err := e.transfer(ctx, 0, item.Name, src, live, func(ctx context.Context) bool { return p.checked(ctx, e) == nil }); err != nil {
+				return err
+			}
+			if err := publishStep("local-file", nil, item.Name); err != nil {
+				return err
+			}
+		}
+		if err := p.verifyFiles(e, true); err != nil {
+			return err
+		}
+		generation, err := forkspace.IndexGeneration(ctx, host)
+		if err != nil {
+			return err
+		}
+		staged, err := localStaged(ctx, host, p.Base.Head)
+		if err != nil {
+			return err
+		}
+		for _, item := range p.Paths {
+			if staged[hostsurface.Key(item.Name)] {
+				return fmt.Errorf("host staging changed at %q", item.Name)
+			}
+		}
+		if err := p.checked(ctx, e); err != nil {
+			return err
+		}
+		p.Index, p.Phase = generation, "moving"
+		if err := p.save(e); err != nil {
+			return err
+		}
+		if err := p.checked(ctx, e); err != nil {
+			return err
+		}
+		if err := publishStep("local-branch", nil, ""); err != nil {
+			return err
+		}
+		if err := p.verifyFiles(e, true); err != nil {
+			return err
+		}
+		if version, err := forkspace.IndexGeneration(ctx, host); err != nil || version != p.Index {
+			return errors.Join(ErrHostFilesChanged, err)
+		}
+		if err := p.checked(ctx, e); err != nil {
+			return err
+		}
+		move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, p.Base.Head)
+		if err := move.Run(); err != nil && !p.installed(ctx, host) {
+			return errors.Join(errors.New("could not confirm worker commit, kept both checkouts"), err)
+		}
+		if err := publishStep("local-index", nil, ""); err != nil {
+			return err
+		}
+	}
+	if p.Phase != "moving" && p.Phase != "installed" {
+		return errors.New("unknown local publication phase")
+	}
+	if err := forkspace.CheckGitPublication(host); err != nil {
+		return err
+	}
+	if !p.installed(ctx, host) {
+		return errors.New("cannot confirm the published worker tip, kept both checkouts")
+	}
+	if err := p.verifyFiles(e, true); err != nil {
+		return err
+	}
+	applied, err := update.Applied(ctx, host, p.names())
+	if err != nil {
+		return err
+	}
+	if !applied {
+		if p.Phase == "installed" {
+			return errors.New("host staged another change after publication")
+		}
+		if err := update.Apply(ctx, host, p.Index, func() bool { return p.installed(ctx, host) }); err != nil {
+			return err
+		}
+		if err := publishStep("local-installed", nil, ""); err != nil {
+			return err
+		}
+	}
+	if err := forkspace.CheckGitPublication(host); err != nil {
+		return err
+	}
+	if !p.installed(ctx, host) {
+		return ErrHostFilesChanged
+	}
+	p.Phase = "installed"
+	return p.save(e)
+}

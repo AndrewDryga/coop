@@ -149,6 +149,11 @@ type saveRecord struct {
 	Policy string
 	Git    [2]string
 	Common map[string]sourceVersion
+	// Never infer ownership from Common. An edit from the host can also
+	// advance the last shared version.
+	Original map[string]sourceVersion
+	Outside  map[string]bool
+	Host     localGitBase
 }
 
 type sourceEdits struct {
@@ -231,7 +236,10 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Policy != e.Policy || saved.Common == nil {
 			return nil, errors.New("the project or sharing rules changed, keeping both working copies")
 		}
-		e.Git, e.Common = saved.Git, saved.Common
+		if saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
+			return nil, errors.New("worker draft has no publication baseline")
+		}
+		e.saveRecord = saved
 		return e, nil
 	}
 	draft, err := filesystemObjects(work)
@@ -248,6 +256,14 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		if err != nil {
 			return nil, err
 		}
+	}
+	e.Host, err = observeLocalBase(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	e.Outside, err = localStaged(ctx, host, e.Host.Head)
+	if err != nil {
+		return nil, err
 	}
 	e.Common = map[string]sourceVersion{}
 	for name, obj := range s.objects {
@@ -267,6 +283,7 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		}
 		e.Common[name] = sourceVersion{a.sha256, a.mode}
 	}
+	e.Original = maps.Clone(e.Common)
 	if err := e.save(); err != nil {
 		return nil, err
 	}
@@ -337,6 +354,7 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 		return result, err
 	}
 	next := maps.Clone(e.Common)
+	outside := maps.Clone(e.Outside)
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(names))) {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -361,6 +379,9 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 		switch {
 		case a.matches(b.sha256, b.mode):
 			// Also completes a transfer interrupted after rename.
+			if !a.matches(base.Sum, base.Mode) {
+				outside[name] = true
+			}
 			next[name] = sourceVersion{a.sha256, a.mode}
 			continue
 		case a.matches(base.Sum, base.Mode):
@@ -370,7 +391,7 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
-		err := e.transfer(ctx, dst, name, from, to)
+		err := e.transfer(ctx, dst, name, from, to, e.unchangedGit)
 		if errors.Is(err, ErrHostFilesChanged) {
 			result.Conflicts = append(result.Conflicts, name)
 			continue
@@ -382,14 +403,15 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 		if dst == 0 {
 			result.Sent = append(result.Sent, name)
 		} else {
+			outside[name] = true
 			result.Received = append(result.Received, name)
 		}
 	}
 	if !maps.Equal(next, e.Common) {
-		old := e.Common
-		e.Common = next
+		old, prior := e.Common, e.Outside
+		e.Common, e.Outside = next, outside
 		if err := e.save(); err != nil {
-			e.Common = old
+			e.Common, e.Outside = old, prior
 			return result, err
 		}
 	}
@@ -398,7 +420,7 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 
 var errSourceTransition = errors.New("the checkout changed during a live edit")
 
-func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState) error {
+func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState, valid func(context.Context) bool) error {
 	root := e.roots[dst]
 	parents := hostFileParents{}
 	dir, err := parents.walk(root, path.Dir(name), recordParent)
@@ -412,7 +434,7 @@ func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !e.unchangedGit(ctx) {
+		if !valid(ctx) {
 			return errSourceTransition
 		}
 		if hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
