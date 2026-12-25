@@ -270,9 +270,22 @@ pub(super) async fn work_for_real(window: WindowHandle<Shell>, cx: &mut gpui::As
     done
 }
 
-/// Merges a real project's fork through the window: open it, read its
-/// review, run the merge, wait, and print what coop said. Meant for a
-/// throwaway project, because it changes the branch and deletes the fork.
+/// Setup opens the review on folded groups. Use the same two actions in the
+/// simulated window and the live probe before checking the displayed diff.
+pub(super) fn open_first_setup_file(shell: &mut Shell, cx: &mut gpui::Context<Shell>) -> Option<()> {
+    let setup = shell.setup.as_ref().filter(|s| s.reviewing)?;
+    let (purpose, files) = setup.plan.as_ref()?.groups().into_iter().next()?;
+    let path = files.first()?.path.clone();
+    if !setup.unfolded.contains(&purpose) {
+        shell.setup_toggle_group(purpose, cx);
+    }
+    if !shell.setup.as_ref()?.unfolded.contains(&purpose) {
+        return None;
+    }
+    shell.setup_show_file(&path, cx);
+    Some(())
+}
+
 /// Sets a real folder up the way the setup page does: opens it, reads coop's plan and
 /// readiness, looks at the files, writes them, and checks coop then has nothing left to do.
 /// It signs in to nothing, builds nothing and does not add the project to the window's list.
@@ -316,6 +329,7 @@ pub(super) async fn setup_for_real(window: WindowHandle<Shell>, dir: String, cx:
     let rows = window
         .update(cx, |shell, _, cx| {
             shell.setup_review(cx);
+            open_first_setup_file(shell, cx)?;
             shell.setup.as_ref().map(|s| (s.reviewing, s.open_file.clone(), s.open_rows().len()))
         })
         .ok()

@@ -9800,9 +9800,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // The review opens on the groups; a file's content shows once it is pressed.
     let shown = window
         .update(cx, |s, _, cx| {
-            let first = s.setup.as_ref()?.plan.as_ref()?.groups().first()?.1.first()?.path.clone();
             let folded = s.setup.as_ref()?.open_rows().is_empty();
-            s.setup_show_file(&first, cx);
+            probes::open_first_setup_file(s, cx)?;
             s.setup.as_ref().map(|s| (s.reviewing, folded && s.open_rows().len() > 10))
         })
         .ok()

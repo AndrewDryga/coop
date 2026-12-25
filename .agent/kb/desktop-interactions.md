@@ -19,6 +19,8 @@ in both builds, even when a handler only runs during a screenshot. See
 The hidden interaction suite lives in `selftest.rs`. The separate `probes.rs`
 drives real projects and may write, merge or push. Launch one probe at a time
 with a disposable project. The parser rejects mixed demo, shot and probe runs.
+Setup opens on folded file groups. Both the live setup probe and the simulated
+check expand a group and select a file before checking the displayed changes.
 
 Under load one self-test step and its two draws can take seconds. A check waits with
 `draw_until` for what the window shows (a field's `drawn()` bounds and text, say) instead of a
@@ -1157,6 +1159,9 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
+
+- 2026-12-25. The real setup probe assumed the first file opened automatically.
+  Shared the group and file actions with the simulated window check.
 
 - 2026-12-25. Verified native VoiceOver review, decline, retry and approval with simulated data.
 
