@@ -1311,12 +1311,12 @@ func TestFilteredServiceEnvNamesTheServicesTheRulesAllow(t *testing.T) {
 		grant("cache", "udp", 6379), // a udp rule carries no TCP URL
 		grant("queue", "tcp", 5672), // published with ports:, not exposed
 	}
-	got := filteredServiceEnv(path, repo, false, grants)
+	got := filteredServiceEnv(path, RunSpec{Repo: repo}, grants)
 	want := []string{"-e", "COOP_SERVICE_AUTH_DB_URL=postgresql://auth-db:5432", "-e", "COOP_SERVICE_WEB_URL=https://web:8443"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("filtered service env = %q, want %q", got, want)
 	}
-	if got := filteredServiceEnv(filepath.Join(repo, "missing.yml"), repo, false, grants); got != nil {
+	if got := filteredServiceEnv(filepath.Join(repo, "missing.yml"), RunSpec{Repo: repo}, grants); got != nil {
 		t.Fatalf("a Compose file co:op cannot read gave %q", got)
 	}
 }
@@ -1343,7 +1343,7 @@ func TestFilteredServiceEnvNamesOnePortPerService(t *testing.T) {
 			if err := ValidateComposeFile(path, repo, false); err != nil {
 				t.Fatal(err)
 			}
-			if got := filteredServiceEnv(path, repo, false, []egress.Grant{grant("db", tc.allowed...)}); !slices.Equal(got, tc.want) {
+			if got := filteredServiceEnv(path, RunSpec{Repo: repo}, []egress.Grant{grant("db", tc.allowed...)}); !slices.Equal(got, tc.want) {
 				t.Fatalf("filtered service env = %q, want %q", got, tc.want)
 			}
 		})
@@ -1367,7 +1367,7 @@ func TestFilteredServiceEnvSpeaksWhatTheServiceSpeaks(t *testing.T) {
 	for service, port := range map[string]int{"db": 5432, "cache": 6379, "auth-db": 5432, "sso": 8443, "web": 8080, "fork": 5432} {
 		grants = append(grants, egress.Grant{Rule: egress.Rule{To: egress.Destination{Service: service}, Protocol: "tcp", Ports: []int{port}}})
 	}
-	got := filteredServiceEnv(path, repo, false, grants)
+	got := filteredServiceEnv(path, RunSpec{Repo: repo}, grants)
 	want := []string{
 		"-e", "COOP_SERVICE_AUTH_DB_URL=postgresql://auth-db:5432",
 		"-e", "COOP_SERVICE_CACHE_URL=redis://cache:6379",

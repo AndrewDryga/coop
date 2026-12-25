@@ -317,7 +317,8 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// box.network joins the whole sibling-services network on an open box; in
 	// filtered mode a sidecar is reached through an approved `to: {service: <name>}`
 	// grant, one exact container at a time, never by joining a shared network.
-	if err := checkServicesHaveRules(cfg, spec, composeFile, approvedServices); err != nil {
+	stackSpec := spec.serviceLaunchSpec()
+	if err := checkServicesHaveRules(cfg, stackSpec, composeFile, approvedServices); err != nil {
 		return nil, err
 	}
 	// A controller job or a box that only holds prompts turns auto-up off itself; neither is the
@@ -330,8 +331,8 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	// A file a granted service needs is named here, before Docker does any work for the run. An editor
 	// session's box may join running services, which opens no bind source: the session asks early with
 	// the daemon at hand (EditorBoxReadiness), and the start itself still checks.
-	if !sessionMayJoinServices(spec) {
-		if err := checkServiceFilesExist(spec, composeFile, approvedServices); err != nil {
+	if !sessionMayJoinServices(stackSpec) {
+		if err := checkServiceFilesExist(stackSpec, composeFile, approvedServices); err != nil {
 			return nil, err
 		}
 	}
@@ -423,19 +424,19 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		if err != nil {
 			return f, err
 		}
-		f.servicesNet, f.services, f.serviceProxyClients, f.preparedServices, err = resolveServiceBindings(ctx, docker, rt, spec, composeFile, approval, approvedServices, sections, privateRoots)
+		f.servicesNet, f.services, f.serviceProxyClients, f.preparedServices, err = resolveServiceBindings(stackSpec.serviceDefinitionContext(ctx), docker, rt, stackSpec, composeFile, approval, approvedServices, sections, privateRoots)
 		if err != nil {
 			return f, err
 		}
-		f.serviceEnv = filteredServiceEnv(composeFile, spec.Repo, spec.RepoReadOnly, approvedServices)
+		f.serviceEnv = filteredServiceEnv(composeFile, stackSpec, approvedServices)
 	}
 	// The uses: networks exist before the envelope below is read, so their subnets are protected and
 	// the gateway's uses: routes are the only way across them.
 	if !spec.HandshakeOnly && !spec.ControllerJob && !capture.reachesNothing() {
 		served := stableServePorts(f.servePlan)
-		own := ownServeFor(spec.Repo, spec.servePorts, f.servePlan, true, spec.Serve)
+		own := ownServeFor(spec.serveWorkspace(), spec.servePorts, f.servePlan, true, spec.Serve)
 		own.session = spec.SupervisorID
-		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.Repo, served, own)
+		f.uses = planUsesLinks(ctx, docker, spec.usesEnv, spec.serveWorkspace(), served, own)
 		var forwards []string
 		f.usesEnv, forwards = usesRunArgs(spec.usesEnv, f.uses)
 		if len(forwards) > 0 {

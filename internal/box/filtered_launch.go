@@ -481,8 +481,9 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 	if projectRepo == "" {
 		projectRepo = f.record.Project // trusted execution record; synthetic/recovery launches may omit RunSpec.Repo
 	}
+	stackSpec := spec.serviceLaunchSpec()
 	if f.preparedServices != nil && f.preparedServices.joinedIDs == nil {
-		startCtx, unlock, err := beginServiceStart(ctx, f.preparedServices.runtime, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, runServiceOwner(spec)), spec, f.sections)
+		startCtx, unlock, err := beginServiceStart(ctx, f.preparedServices.runtime, serviceStartRepo(stackSpec, projectRepo), ComposeProjectFor(stackSpec.Repo, runServiceOwner(stackSpec)), stackSpec, f.sections)
 		if err != nil {
 			return -1, err
 		}
@@ -492,7 +493,7 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 			return -1, err
 		}
 	}
-	if err := f.preparedServices.check(ctx, f.docker, f.servicesNet, ComposeProjectFor(spec.Repo, runServiceOwner(spec))); err != nil {
+	if err := f.preparedServices.check(ctx, f.docker, f.servicesNet, ComposeProjectFor(stackSpec.Repo, runServiceOwner(stackSpec))); err != nil {
 		return -1, err
 	}
 	if err := f.reconcileTopology(ctx); err != nil {
@@ -505,7 +506,7 @@ func (f *filteredExecution) launch(ctx context.Context, spec RunSpec, options []
 	if revalidate == nil {
 		revalidate = func() error { return nil }
 	}
-	unlockMounts, err := enterAuthorityMountWindow(ctx, projectRepo, spec.Repo, f.sections, revalidate)
+	unlockMounts, err := enterAuthorityMountWindow(ctx, projectRepo, stackSpec.Repo, f.sections, revalidate)
 	if err != nil {
 		return -1, err
 	}

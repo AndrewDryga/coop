@@ -279,6 +279,8 @@ type RunSpec struct {
 	// mounted at GitLauncherPath (gitsettings.go).
 	gitSettingsDir, gitLauncherFile string
 	gateCheckout                    *GateCheckout
+	devStack                        bool
+	devDefinition                   []byte
 	// hookFolders are this box's copies of the hooks folders Git tracks nothing in, each mounted
 	// writable over the project's folder (hookfolder.go).
 	hookFolders []hookFolderCopy
@@ -859,7 +861,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		projectEnv = spec.ControllerRuntime.Runtime.Environment
 	}
 	spec.projectEnv = projectEnv
-	composeFile := ComposeFileAt(spec.Repo, p.ComposeRel())
+	composeFile := spec.sessionCompose(ComposeFileAt(spec.Repo, p.ComposeRel()))
 	if spec.ControllerJob || spec.HandshakeOnly {
 		composeFile = ""
 	}
@@ -2793,14 +2795,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		serviceCtx = context.WithValue(serviceCtx, controllerServiceJobKey{}, spec.ControllerRuntime.JobDigest)
 	}
 	serviceCtx = WithUsesEnvironment(serviceCtx, usesEnv)
-	serviceCtx = context.WithValue(serviceCtx, isolatedServiceParentKey{}, spec.gateMounts())
+	stackSpec := spec.serviceLaunchSpec()
+	serviceCtx = context.WithValue(stackSpec.serviceDefinitionContext(serviceCtx), isolatedServiceParentKey{}, stackSpec.gateMounts())
 	services := serviceLaunchOutcome{state: servicesNotConfigured}
 	if composeFile != "" {
 		services.state = servicesUnknown
 	}
 	serviceNetwork := cfg.ServicesNet
 	if spec.ControllerJob || serviceNetwork == "" || serviceOwner != "" || spec.Review && composeFile != "" {
-		serviceNetwork = ComposeProjectFor(spec.Repo, serviceOwner) + "_default"
+		serviceNetwork = ComposeProjectFor(stackSpec.Repo, serviceOwner) + "_default"
 	}
 	servicesInspected := false
 	// A controller review starts the review stack its candidate declares; ordinary auto-start leaves
@@ -2829,15 +2832,15 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			reviewServicesAttempted = reviewStack || controllerStack && spec.Review
 			controllerServicesAttempted = controllerStack
 			var err error
-			started, joined := joinOpenSessionServices(serviceCtx, rt, spec, projectRepo, cf, serviceOwner, sections, privateRoots...)
+			started, joined := joinOpenSessionServices(serviceCtx, rt, stackSpec, projectRepo, cf, serviceOwner, sections, privateRoots...)
 			if !joined {
-				startCtx, unlock, lockErr := beginServiceStart(serviceCtx, rt, serviceStartRepo(spec, projectRepo), ComposeProjectFor(spec.Repo, serviceOwner), spec, sections)
+				startCtx, unlock, lockErr := beginServiceStart(serviceCtx, rt, serviceStartRepo(stackSpec, projectRepo), ComposeProjectFor(stackSpec.Repo, serviceOwner), stackSpec, sections)
 				if lockErr != nil {
 					return finish(-1, lockErr)
 				}
 				serviceCtx = startCtx
-				if spec.gateCheckout != nil {
-					serviceCtx = context.WithValue(serviceCtx, gateServiceKey{}, spec.gateCheckout)
+				if stackSpec.gateCheckout != nil {
+					serviceCtx = context.WithValue(serviceCtx, gateServiceKey{}, stackSpec.gateCheckout)
 				}
 				serviceCtx = context.WithValue(serviceCtx, serviceCaseExposureKey{}, cfg.AllowCaseExposedSecrets)
 				serviceCtx = context.WithValue(serviceCtx, markServiceDefinitionKey{}, spec.SupervisorID != "")
@@ -2845,7 +2848,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					serviceCtx = context.WithValue(serviceCtx, controllerServicesKey{}, spec.ControllerRuntime.serviceConfig(cfg))
 					serviceCtx = context.WithValue(serviceCtx, controllerServiceBudgetKey{}, spec.ControllerRuntime.Runtime.MaxServices)
 				}
-				started, err = startServicesFileContext(serviceCtx, rt, spec.Repo, cf, serviceOwner, serviceNetwork, runServiceLabels(spec, serviceOwner), io.Discard, &composeStderr, spec.RepoReadOnly, !sections.loop, nil, nil, privateRoots...)
+				started, err = startServicesFileContext(serviceCtx, rt, stackSpec.Repo, cf, serviceOwner, serviceNetwork, runServiceLabels(stackSpec, serviceOwner), io.Discard, &composeStderr, spec.RepoReadOnly, !sections.loop, nil, nil, privateRoots...)
 				unlock()
 			}
 			sections.serviceSecrets(started.hidden, cf)
@@ -2856,7 +2859,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					sections.servicesRefused(err.Error())
 					return finish(-1, ui.Reported(err))
 				}
-				if spec.Review || controllerStack || spec.gateCheckout != nil && spec.gateCheckout.stack != nil {
+				if spec.Review || controllerStack || stackSpec.gateCheckout != nil && stackSpec.gateCheckout.stack != nil {
 					detail := strings.TrimSpace(composeStderr.String())
 					if detail != "" {
 						err = fmt.Errorf("%w: %s", err, detail)
@@ -2886,7 +2889,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	networkName := ""
 	if appleNetwork != nil {
 		grants := serviceGrants(*appleNetwork)
-		if err := checkServicesHaveRules(cfg, spec, composeFile, grants); err != nil {
+		if err := checkServicesHaveRules(cfg, stackSpec, composeFile, grants); err != nil {
 			return finish(-1, err)
 		}
 		if len(grants) > 0 {
@@ -2902,11 +2905,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			if err != nil {
 				return finish(-1, err)
 			}
-			disposable := serviceOwner == "" || spec.gateCheckout != nil
+			disposable := serviceOwner == "" || stackSpec.gateCheckout != nil
 			if serviceOwner == "" {
 				serviceOwner = "filtered-" + newAppleLaunchID()
 			}
-			projectName := ComposeProjectFor(spec.Repo, serviceOwner)
+			projectName := ComposeProjectFor(stackSpec.Repo, serviceOwner)
 			bound, err := rt.FreezeCompose(stepCtx)
 			if err != nil {
 				return finish(-1, err)
@@ -2930,21 +2933,21 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			defer func() {
 				if appleServices != nil {
 					cleanupErr := appleServices.cleanup()
-					if cleanupErr != nil && spec.gateCheckout != nil {
-						spec.gateCheckout.retain = true
+					if cleanupErr != nil && stackSpec.gateCheckout != nil {
+						stackSpec.gateCheckout.retain = true
 					}
 					teardownErr = errors.Join(teardownErr, cleanupErr)
 					result = errors.Join(result, cleanupErr, appleServices.meter.Close())
 				}
 			}()
 			ctx := context.WithValue(serviceCtx, appleFilteredStack{}, appleServices)
-			start, err := startServicesFileContext(ctx, bound, spec.Repo, composeFile, serviceOwner, networkName, runServiceLabels(spec, serviceOwner), io.Discard, stderr, spec.RepoReadOnly, false, nil, grantedServices(grants), privateRoots...)
+			start, err := startServicesFileContext(ctx, bound, stackSpec.Repo, composeFile, serviceOwner, networkName, runServiceLabels(stackSpec, serviceOwner), io.Discard, stderr, spec.RepoReadOnly, false, nil, grantedServices(grants), privateRoots...)
 			if err != nil {
 				return finish(-1, err)
 			}
 			sections.services(start.names)
 			services.state = servicesRunning
-			spec.ExtraArgs = append(spec.ExtraArgs, filteredServiceEnv(composeFile, spec.Repo, spec.RepoReadOnly, grants)...)
+			spec.ExtraArgs = append(spec.ExtraArgs, filteredServiceEnv(composeFile, stackSpec, grants)...)
 		}
 	}
 	if cfg.Egress == "open" && (spec.Network || reviewStack || controllerStack) && rt.Silent("network", "inspect", serviceNetwork) {
@@ -2984,7 +2987,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if cf := composeFile; cf != "" {
 			if !servicesInspected {
 				var observeErr error
-				servicePorts, observeErr = discoverObservedServicePorts(serviceCtx, rt, spec.Repo, cf, serviceOwner, serviceNetwork, spec.RepoReadOnly, privateRoots...)
+				servicePorts, observeErr = discoverObservedServicePorts(serviceCtx, rt, stackSpec.Repo, cf, serviceOwner, serviceNetwork, spec.RepoReadOnly, privateRoots...)
 				if observeErr != nil {
 					services.err = errors.Join(services.err, observeErr)
 				}
@@ -3020,7 +3023,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	var uses usesLinks
 	var usesBinding *runtime.Docker
 	if cfg.Egress == "open" && !spec.HandshakeOnly && !spec.ControllerJob {
-		uses.own = ownServeFor(spec.Repo, spec.servePorts, spec.servePlan, false, spec.Serve)
+		uses.own = ownServeFor(spec.serveWorkspace(), spec.servePorts, spec.servePlan, false, spec.Serve)
 		uses.own.session = spec.SupervisorID
 	}
 	if cfg.Egress == "open" && rt.IsDocker() && !spec.HandshakeOnly && !spec.ControllerJob &&
@@ -3031,14 +3034,14 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			ui.Warn("uses: this box can't reach other projects' dev servers, or serve the projects that use it: %s", ui.SafeInline(firstErrorLine(err)))
 		} else {
 			defer usesBinding.Close()
-			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.Repo, stableServePorts(spec.servePlan), uses.own)
+			uses = planUsesLinks(planCtx, usesBinding, usesEnv, spec.serveWorkspace(), stableServePorts(spec.servePlan), uses.own)
 			defer uses.release() // once the box has ended, so coop down can remove the networks
 		}
 		stopPlan()
 	}
 	if rt.AppleReady() && (cfg.Egress == "open" || appleNetwork != nil) && !spec.ControllerJob && !spec.HandshakeOnly {
-		uses.own = ownServeFor(spec.Repo, spec.servePorts, spec.servePlan, appleNetwork != nil, spec.Serve)
-		spec.appleUses, err = planAppleUses(stepCtx, rt, usesEnv, spec.Repo, &uses)
+		uses.own = ownServeFor(spec.serveWorkspace(), spec.servePorts, spec.servePlan, appleNetwork != nil, spec.Serve)
+		spec.appleUses, err = planAppleUses(stepCtx, rt, usesEnv, spec.serveWorkspace(), &uses)
 		if err != nil {
 			return finish(-1, err)
 		}
@@ -3096,7 +3099,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		if networkName != "" || needsAppleIP(appleNetwork) {
 			var hosts map[string]string
 			if networkName != "" {
-				hosts, err = appleServiceHosts(stepCtx, rt, spec.Repo, composeFile, serviceOwner, networkName)
+				hosts, err = appleServiceHosts(stepCtx, rt, stackSpec.Repo, composeFile, serviceOwner, networkName)
 				if err != nil {
 					return finish(-1, err)
 				}
@@ -3141,7 +3144,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return finish(-1, e)
 				}
 				defer publisher.close()
-				if err := publisher.grantUses(appleGuard, spec.Repo, appleNetwork != nil); err != nil {
+				if err := publisher.grantUses(appleGuard, spec.serveWorkspace(), appleNetwork != nil); err != nil {
 					return finish(-1, err)
 				}
 				life, stop := context.WithCancel(stepCtx)
@@ -3361,7 +3364,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if activityRepo == "" {
 		activityRepo = spec.Repo
 	}
-	unlockMounts, err := enterAuthorityMountWindow(spec.Ctx, activityRepo, spec.Repo, sections, func() error {
+	unlockMounts, err := enterAuthorityMountWindow(spec.Ctx, activityRepo, spec.serviceLaunchSpec().Repo, sections, func() error {
 		if err := validateAuthorityMounts(spec.Ctx, spec, finalOptions, networkState, volumeReader, authorityAllow); err != nil {
 			return err
 		}
@@ -4845,7 +4848,7 @@ func appendPublish(args []string, cfg *config.Config, spec RunSpec, free func(in
 	}
 	// Run decides publication once (the agent's note reads the same plan); a caller that assembled
 	// arguments without going through Run decides here. Host ports come from the WORKSPACE path
-	// (spec.Repo), not the policy repo: a fork inherits the parent's serve.ports but hashes to its
+	// (serveWorkspace). A fork inherits the parent's serve.ports but hashes to its
 	// own host ports, so two forks — or a fork and its parent — never collide on one.
 	plan := spec.servePlan
 	if plan == nil {

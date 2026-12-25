@@ -699,3 +699,56 @@ fi`}
 		})
 	}
 }
+
+func TestFilesystemSessionDevServicesRuntime(t *testing.T) {
+	image := filesystemClientImage()
+	if image == "" || os.Getenv("COOP_FILESYSTEM_RUNTIME_TEST") != "1" || os.Getenv("COOP_RUNTIME") == "container" {
+		t.Skip("requires explicit Docker runtime qualification")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	liveServiceState(t)
+	host, _, _, _ := sourcePair(t)
+	cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "open", Network: true, AutoUp: true, NoNewPrivileges: true, Memory: "512m", Pids: "128", CPUs: "1"}
+	rt := fixtureRuntime(t, cfg)
+	ctx := t.Context()
+	rel := ".agent/compose.yml"
+	file := filepath.Join(host, rel)
+	putHostFile(t, host, rel, "services:\n  probe:\n    image: "+image+"\n    command: [sleep, '180']\n    volumes: [state:/tmp]\nvolumes:\n  state: {}\n", 0644)
+	var output bytes.Buffer
+	defer func() {
+		if err := DownServicesFile(rt, host, file, true, &output, &output); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := UpServicesReviewed(rt, host, file, nil, &output, &output); err != nil {
+		t.Fatalf("up: %v %s", err, output.String())
+	}
+	identity := func() string {
+		t.Helper()
+		current, present, err := rt.ObserveServiceContainer(ctx, map[string]string{composeProjectLabel: ComposeProject(host), composeServiceLabel: "probe", composeOneoffLabel: "False"})
+		if err != nil || !present || current.ID == "" || !serviceContainerUp(current) {
+			t.Fatalf("development stack missing: %v %v %+v", err, present, current)
+		}
+		return current.ID + current.StartedAt
+	}
+	started := identity()
+	composeExec(t, rt, host, file, "", "printf retained > /tmp/marker")
+	for i := range 2 {
+		spec := RunSpec{Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive, Image: image, Network: true, Batch: true, Quiet: true, Ctx: ctx, Stdout: &output, Stderr: &output, Cmd: []string{"sh", "-ec", "getent hosts probe"}}
+		g, run, _, err := OpenSessionCheckout(cfg, rt, spec, SessionCheckpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, runErr := g.Run(cfg, rt, run)
+		closeErr := g.Close()
+		if code != 0 || runErr != nil || closeErr != nil {
+			t.Fatalf("run %d: %d %v %v %s", i, code, runErr, closeErr, output.String())
+		}
+		if marker := composeExec(t, rt, host, file, "", "cat /tmp/marker"); marker != "retained" {
+			t.Fatalf("lost named storage: %q", marker)
+		}
+		if got := identity(); got != started {
+			t.Fatal("checkout exit changed the existing development service")
+		}
+	}
+}

@@ -24,7 +24,7 @@ type servePublication struct {
 // holds the stable port, so a port it gave this box no private one for, because it was added after the
 // session started, stays unpublished rather than racing the session's other boxes.
 func (spec RunSpec) servePublicationFor(port int, free func(int) bool) servePublication {
-	s := servePublication{Port: port, Host: project.HostPort(spec.Repo, port), Bind: spec.ServeBinds[port], HostTaken: spec.ServeTaken[port]}
+	s := servePublication{Port: port, Host: project.HostPort(spec.serveWorkspace(), port), Bind: spec.ServeBinds[port], HostTaken: spec.ServeTaken[port]}
 	if spec.ServeBinds == nil || s.Bind != 0 {
 		s.Published = free(s.bound())
 	} else {

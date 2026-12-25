@@ -2,12 +2,19 @@
 name: services-teardown-needs-the-workspace
 description: sibling-service teardown is driven by the workspace's own compose file, so stopping services after deleting the workspace is a silent no-op
 subsystem: box/services
-sources: [internal/box/run.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/box/services.go, internal/box/repo.go, internal/box/controller_runtime.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/forkspace/create.go, internal/cli/services_cmd.go]
-updated: 2026-11-27
+sources: [internal/box/session_services.go, internal/box/run.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/box/services.go, internal/box/repo.go, internal/box/controller_runtime.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/forkspace/create.go, internal/cli/services_cmd.go]
+updated: 2026-12-24
 ---
 Sibling services are brought up per box (`box.Run` → `startServicesFileContext`) and are deliberately
 **not** brought down when a box exits: the stack is idempotent and reused across iterations, so a
 loop doesn't pay Keycloak's startup on every task. Persistence across boxes is correct.
+
+Local shells and commands can use a private checkout. When both Compose
+files match and no service mounts project files, use the original project for
+service admission, network and cleanup. The stack started by `coop up` owns
+its named volumes. Keep its frozen definition through filtered URL generation.
+A stack with project binds still belongs to the private checkout. Host port
+allocation and the cache stay with the visible workspace in either case.
 
 What is NOT correct is persistence past the WORKSPACE. Teardown is driven by the workspace's own
 compose file:
@@ -72,6 +79,8 @@ inspection and non-forced removal honor that same endpoint/daemon. In-use networ
 data volumes remain; inspection/removal failures stay errors rather than false stop success.
 
 ## Changelog
+
+- 2026-12-24. Checked session service lifetime under two sequential shell launches.
 - 2026-11-27 — `stopForkServices` stops a fork's services by label when its Compose file is refused;
   `fork rm` used to keep such a fork without `--force`, and `fork merge` left its services running.
 - 2026-11-27 — every teardown also removes the project's `coop-workspace` volume (the bind-backed volume

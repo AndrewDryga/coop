@@ -36,7 +36,7 @@ func servicesNeedRules(cfg *config.Config, spec RunSpec, composeFile, review str
 	refusal := &ServicesNeedRules{name: networkLaunchName(spec), review: review}
 	if composeFile != "" {
 		var empty bool
-		refusal.Services, refusal.digests, empty = serviceRuleDrafts(composeFile, spec.Repo, spec.RepoReadOnly)
+		refusal.Services, refusal.digests, empty = serviceRuleDrafts(composeFile, spec)
 		if empty {
 			if cfg.ServicesNet == "" {
 				return nil
@@ -93,7 +93,7 @@ func checkServiceFilesExist(spec RunSpec, composeFile string, approved []egress.
 	if len(approved) == 0 || composeFile == "" || spec.HandshakeOnly {
 		return nil
 	}
-	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
+	data, err := spec.stackDefinition(composeFile)
 	if err != nil {
 		return nil
 	}
@@ -218,8 +218,8 @@ func (d ServiceDraft) RuleText() string {
 // serviceRuleDrafts lists the services of a Compose file in name order, and pins from those same bytes
 // the definitions of the ones with stated ports. A name no rule can carry, which is anything but one
 // lowercase DNS label, is left out, and a file coop cannot read or validate drafts nothing.
-func serviceRuleDrafts(composeFile, repo string, repoReadOnly bool) ([]ServiceDraft, map[string]string, bool) {
-	data, err := readValidatedCompose(composeFile, repo, repoReadOnly)
+func serviceRuleDrafts(composeFile string, spec RunSpec) ([]ServiceDraft, map[string]string, bool) {
+	data, err := spec.stackDefinition(composeFile)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -297,8 +297,8 @@ func containerPorts(entries []any) []int {
 // at its Compose name, never at the localhost port an open box forwards, so the URL names the
 // service and its own port. Like the open box's, the URLs are best-effort: a file Coop cannot read
 // gives none, and the box's rules decide what it can reach either way.
-func filteredServiceEnv(composeFile, repo string, repoReadOnly bool, grants []egress.Grant) []string {
-	data, err := readValidatedCompose(composeFile, repo, repoReadOnly)
+func filteredServiceEnv(composeFile string, spec RunSpec, grants []egress.Grant) []string {
+	data, err := spec.stackDefinition(composeFile)
 	if err != nil {
 		return nil
 	}
@@ -571,7 +571,7 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	// Review the exact validated bytes that every Compose invocation below uses, before anything
 	// reaches the daemon: a service changed since its approval is refused without binding, querying
 	// or starting anything.
-	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
+	data, err := serviceComposeDefinition(ctx, composeFile, spec.Repo, spec.RepoReadOnly)
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
@@ -857,7 +857,7 @@ func sessionServicesRunning(ctx context.Context, docker filteredDocker, rt runti
 	if err != nil {
 		return nil
 	}
-	data, err := readValidatedCompose(composeFile, spec.Repo, spec.RepoReadOnly)
+	data, err := serviceComposeDefinition(ctx, composeFile, spec.Repo, spec.RepoReadOnly)
 	if err != nil || checkApprovedServicesData(approval, data) != nil || refuseRunningServiceWriters(ctx, rt, spec.Repo) != nil {
 		return nil
 	}
@@ -1034,7 +1034,7 @@ func claimedPortFree(spec RunSpec, free func(int) bool, claim func(repo string) 
 			asked = true
 			var claimed bool
 			var err error
-			held, claimed, err = claim(spec.Repo)
+			held, claimed, err = claim(spec.serveWorkspace())
 			taken = err == nil && !claimed
 		}
 		return !taken && free(port)
@@ -1058,7 +1058,7 @@ func filteredPublish(cfg *config.Config, spec RunSpec, free func(int) bool) (opt
 		return nil, nil, nil
 	}
 	for _, port := range spec.servePorts {
-		host := project.HostPort(spec.Repo, port)
+		host := project.HostPort(spec.serveWorkspace(), port)
 		env = append(env, "-e", fmt.Sprintf("COOP_SERVE_URL_%d=http://localhost:%d", port, host))
 		s := spec.servePublicationFor(port, free)
 		plan = append(plan, s)
