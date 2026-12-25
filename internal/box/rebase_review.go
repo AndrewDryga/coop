@@ -24,8 +24,9 @@ import (
 // The loop retains the whole transaction. Approval can only record a
 // decision on this exact version. It never writes the individual files.
 type rebaseReview struct {
-	WorkerTask             string `json:",omitempty"`
-	ReviewDigest           string `json:",omitempty"`
+	Settings               map[string][32]byte `json:",omitempty"`
+	WorkerTask             string              `json:",omitempty"`
+	ReviewDigest           string              `json:",omitempty"`
 	Parent                 string
 	Fork                   forkspace.Identity
 	Before, After, Request string
@@ -86,7 +87,12 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 		return empty, err
 	}
 	t := &hostFileTree{root: ws, inventory: inventory, profile: ignoredProfile(ws), children: map[string]map[string]string{}}
-	rules := activationRules(t)
+	var inputs activationInputs
+	rules := activationRules(t, &inputs)
+	if inputs.err != nil {
+		return empty, inputs.err
+	}
+	settings := map[string][32]byte{}
 	protected := map[string]bool{}
 	for _, paths := range []map[string]uint32{rules.flags, rules.reserved} {
 		for rel, flags := range paths {
@@ -115,7 +121,12 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 		for rel := hostsurface.Key(name); rel != "." && rel != "/"; rel = path.Dir(rel) {
 			if protected[rel] {
 				p.trigger = "Git or an agent can load this file on this computer."
-				break
+			}
+			for _, at := range inputs.using[rel] {
+				p.trigger = hostsurface.HookTargetTrigger
+				if _, seen := settings[at]; !seen {
+					settings[at] = sha256.Sum256(inputs.files[at])
+				}
 			}
 		}
 		for suffix := name; suffix != ""; {
@@ -137,7 +148,7 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 	if len(delta) > maxHostFileCount {
 		return empty, errors.New("too many changes to review the rebase as one update")
 	}
-	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{WorkerTask: worker, ReviewDigest: digest, Parent: parent, Fork: id, Before: before, After: after, Request: request}}
+	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{Settings: settings, WorkerTask: worker, ReviewDigest: digest, Parent: parent, Fork: id, Before: before, After: after, Request: request}}
 	for _, target := range append(rules.git, named.targets...) {
 		group.rebase.Git = append(group.rebase.Git, target.Origin+"\x00"+target.Kind+"\x00"+target.Path)
 	}
@@ -215,15 +226,7 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 		default:
 			change.Operation = "modify"
 		}
-		if commands, ok := hostsurface.FileCommands(hostsurface.Key(p.settings), next.data); ok {
-			// Tools can resolve a command from the workspace or its nested project.
-			if dir := strings.TrimSuffix(p.path, p.settings); dir != "" {
-				for _, name := range commands.Targets {
-					if !filepath.IsAbs(name) {
-						commands.Targets = append(commands.Targets, path.Join(dir, name))
-					}
-				}
-			}
+		if commands, ok := hostsurface.FileCommandsIn(hostsurface.Key(p.settings), next.data, strings.TrimSuffix(p.path, p.settings)); ok {
 			change.readHelpers(root, commands, hostFilesManifest{})
 			if !change.Applicable() {
 				return empty, errors.New(change.Conflict)
@@ -427,4 +430,73 @@ func (r HostFilesReview) answerRebase(ctx context.Context, yes bool) (HostFilesR
 		return result, err
 	}
 	return result, root.Rename(name, rebaseAnswerName(digest))
+}
+
+const maxSettingsScopes = 4096
+
+var errSettingsBudget = errors.New("too many agent settings to verify this fork update")
+
+// Reuse bytes for aliases, but count each interpretation against one
+// publication budget. Bind approval to settings that name a changed
+// helper, without coupling independent subprojects.
+type activationInputs struct {
+	files        map[string][]byte
+	using        map[string][]string
+	bytes, reads int
+	err          error
+}
+
+func (a *activationInputs) read(root, at string) ([]byte, error) {
+	if a == nil {
+		return readSmallFile(root, at)
+	}
+	if a.err != nil {
+		return nil, a.err
+	}
+	if a.files == nil {
+		a.files = make(map[string][]byte)
+		a.using = make(map[string][]string)
+	}
+	a.reads++
+	if a.reads > maxSettingsScopes {
+		a.err = errSettingsBudget
+		return nil, a.err
+	}
+	data, ok := a.files[at]
+	if !ok {
+		var err error
+		data, err = readSmallFile(root, at)
+		if err != nil {
+			return nil, err
+		}
+		a.files[at] = data
+	}
+	a.bytes += len(data)
+	if a.bytes > 16<<20 {
+		a.err = errSettingsBudget
+		return nil, a.err
+	}
+	return data, nil
+}
+
+func (a *activationInputs) add(setting, rel string, target resolved) {
+	bind := func(name string) {
+		a.bytes += len(name) + len(setting)
+		if a.bytes > 16<<20 {
+			a.err = errSettingsBudget
+			return
+		}
+		key := hostsurface.Key(name)
+		a.using[key] = append(a.using[key], setting)
+	}
+	bind(rel)
+	for _, link := range target.links {
+		bind(link)
+	}
+	if target.ok {
+		name := path.Join(append([]string{target.final}, target.missing...)...)
+		if name != rel {
+			bind(name)
+		}
+	}
 }

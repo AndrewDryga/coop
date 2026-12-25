@@ -113,11 +113,15 @@ func (c ClaudeCommands) Notes(exists func(rel string) bool) []string {
 // literal paths count. One level only: what a named file itself runs is not followed. Settings that
 // do not parse as JSON name nothing, as Claude Code runs nothing from them.
 func ReadClaudeCommands(settings []byte) ClaudeCommands {
+	return readClaudeCommands(settings, ".")
+}
+
+func readClaudeCommands(settings []byte, project string) ClaudeCommands {
 	var doc any
 	if json.Unmarshal(settings, &doc) != nil {
 		return ClaudeCommands{}
 	}
-	r := &commandReader{targets: map[string]bool{}}
+	r := &commandReader{project: project, targets: map[string]bool{}}
 	r.document(doc, claudeCommandKeys)
 	return r.commands()
 }
@@ -158,13 +162,17 @@ func (r *commandReader) commands() ClaudeCommands {
 // tools/server.js. A word with a $ is expanded by Claude Code from the environment and is no
 // literal path. A server reached by URL runs nothing.
 func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
+	return readClaudeMCPCommands(list, ".")
+}
+
+func readClaudeMCPCommands(list []byte, project string) ClaudeCommands {
 	var doc struct {
 		Servers map[string]json.RawMessage `json:"mcpServers"`
 	}
 	if json.Unmarshal(list, &doc) != nil {
 		return ClaudeCommands{}
 	}
-	r := &commandReader{targets: map[string]bool{}}
+	r := &commandReader{project: project, targets: map[string]bool{}}
 	for _, name := range slices.Sorted(maps.Keys(doc.Servers)) {
 		var server struct {
 			Command *string `json:"command"`
@@ -173,7 +181,7 @@ func ReadClaudeMCPCommands(list []byte) ClaudeCommands {
 		if json.Unmarshal(doc.Servers[name], &server) != nil || server.Command == nil {
 			continue
 		}
-		r.program(*server.Command, server.Args, ".")
+		r.program(*server.Command, server.Args, project)
 	}
 	return r.commands()
 }
@@ -203,6 +211,7 @@ func (r *commandReader) program(command string, args []any, dir string) {
 }
 
 type commandReader struct {
+	project    string
 	targets    map[string]bool
 	unreadRows []string
 	runners    []RunnerCommand
@@ -292,7 +301,7 @@ func (r *commandReader) command(line string) {
 		return
 	}
 	r.runner, r.names = false, nil
-	r.finish(line, r.line(line, ".", 0))
+	r.finish(line, r.line(line, r.project, 0))
 }
 
 // line reads the simple commands of a shell line run in folder dir (relative to the project, or
@@ -541,7 +550,7 @@ func (r *commandReader) resolve(word shellToken, dir string) (string, bool) {
 			if strings.ContainsAny(after, "$`*?[{") {
 				return "", false
 			}
-			text, literal, dir = after, true, "."
+			text, literal, dir = after, true, r.project
 			if text == "" {
 				text = "."
 			}

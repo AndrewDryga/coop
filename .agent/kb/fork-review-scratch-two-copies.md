@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -120,7 +120,15 @@ from the installed head. Keep private refs and other local data until the
 fork is removed. A retry can amend a private commit absent from the fork,
 so measure the published range from the original fork base.
 
+For a fork update, scan existing settings as well as the changed files.
+Resolve a command from the workspace and from its subproject before
+checking directory bounds. A sibling script can be inside the workspace.
+Bind the approval to the settings that selected a changed program. Count
+every interpretation against the same budget, including aliases.
+
 ## Changelog
+
+- 2026-12-24. Verified nested Claude, Codex and MCP helper-only updates.
 
 - 2026-12-24. Verified worker installation, interrupted approval, signing and rework.
 

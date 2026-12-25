@@ -339,3 +339,94 @@ func TestWorkingCheckoutModules(t *testing.T) {
 		t.Fatal("seeded a module from the parent of a dangling pointer")
 	}
 }
+
+func TestForkUpdateExistingNestedCommands(t *testing.T) {
+	pinHome(t)
+	spec, _ := rebaseFixture(t)
+	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
+	_, git := gitrepo.New(t)
+	ws := spec.Repo
+	put := func(name, contents string) { writeCopyFixture(t, filepath.Join(ws, name), contents) }
+	commit := func() string {
+		git("-C", ws, "add", "-f", "--", "service", "tools")
+		git("-C", ws, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "project")
+		return forkspace.GitOut(ws, "rev-parse", "HEAD")
+	}
+	const claude = "service/api/.claude/settings.local.json"
+	const hooks = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"./tools/check.sh"}]}]}}`
+	put(claude, hooks)
+	put("service/api/.codex/config.toml", `notify = ["./tools/notify.sh"]
+[mcp_servers.sibling]
+cwd = "../tools"
+command = "./script"
+`)
+	put("service/api/.claude/settings.json", `{"statusLine":{"command":"../tools/line.sh"}}`)
+	put("other/.claude/settings.json", `{"theme":"dark"}`)
+	put("service/api/.mcp.json", `{"mcpServers":{"local":{"command":"./tools/serve.sh"}}}`)
+	put("tools/check.sh", "old\n")
+	put("service/api/tools/check.sh", "old\n")
+	put("service/api/tools/notify.sh", "old\n")
+	before := commit()
+	review := func(head string) HostFilesReview {
+		r, err := ReviewRebase(t.Context(), spec.ActivityRepo, id, before, head, "fixed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	put("service/api/.codex/skills/demo/SKILL.md", "a skill\n")
+	put("service/api/.vscode/settings.json", "{}\n")
+	unrelated := commit()
+	git("-C", ws, "checkout", "-q", "--detach", before)
+	if review(unrelated).Pending() {
+		t.Fatal("unexpected approval for a skill or editor setting")
+	}
+	helpers := []string{"service/tools/line.sh", "service/tools/script", "tools/check.sh", "service/api/tools/check.sh", "service/api/tools/notify.sh", "service/api/tools/serve.sh"}
+	for _, name := range helpers {
+		put(name, "new\n")
+	}
+	after := commit()
+	git("-C", ws, "checkout", "-q", "--detach", before)
+	got := review(after)
+	if len(got.Changes) != len(helpers) || !got.Pending() {
+		t.Fatalf("missed nested command changes: %d", len(got.Changes))
+	}
+	for _, change := range got.Changes {
+		if len(change.Diff) == 0 || !slices.Contains(helpers, change.Path) {
+			t.Fatalf("missing command diff for %s", change.Path)
+		}
+	}
+	if review(after).Digest() != got.Digest() {
+		t.Fatal("unstable nested review")
+	}
+	put("other/.claude/settings.json", `{"theme":"light"}`)
+	if review(after).Digest() != got.Digest() {
+		t.Fatal("unrelated settings invalidated approval")
+	}
+	put(claude, hooks+"\n")
+	if review(after).Digest() == got.Digest() {
+		t.Fatal("approval survived changed settings")
+	}
+}
+
+func TestForkUpdateSettingsBudget(t *testing.T) {
+	dir := t.TempDir()
+	writeCopyFixture(t, filepath.Join(dir, "config"), "original")
+	var a activationInputs
+	if _, err := a.read(dir, "config"); err != nil {
+		t.Fatal(err)
+	}
+	writeCopyFixture(t, filepath.Join(dir, "config"), "different")
+	data, err := a.read(dir, "config")
+	if err != nil || string(data) != "original" {
+		t.Fatalf("inconsistent input %s %v", data, err)
+	}
+	a.bytes = 16 << 20
+	if _, err := a.read(dir, "config"); err != errSettingsBudget {
+		t.Fatal("unbounded aliases", err)
+	}
+	a = activationInputs{reads: maxSettingsScopes}
+	if _, err := a.read(dir, "config"); err != errSettingsBudget {
+		t.Fatal("unbounded settings", err)
+	}
+}

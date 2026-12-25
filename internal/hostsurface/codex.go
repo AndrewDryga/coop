@@ -65,11 +65,15 @@ func CodexHostFile(rel string) (trigger string, ok bool) {
 // profiles, which it drops there, and an agent role file (agents.<role>.config_file,
 // agents/*.toml), from which it applies the instructions and the model only.
 func ReadCodexCommands(settings []byte) ClaudeCommands {
+	return readCodexCommands(settings, ".")
+}
+
+func readCodexCommands(settings []byte, project string) ClaudeCommands {
 	var doc map[string]any
 	if toml.Unmarshal(settings, &doc) != nil {
 		return ClaudeCommands{Unparsed: true}
 	}
-	r := &commandReader{targets: map[string]bool{}}
+	r := &commandReader{project: project, targets: map[string]bool{}}
 	r.document(doc["hooks"], []string{"command"})
 	servers, _ := doc["mcp_servers"].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -82,12 +86,16 @@ func ReadCodexCommands(settings []byte) ClaudeCommands {
 			continue // a server reached by URL runs nothing else
 		}
 		args, _ := server["args"].([]any)
-		dir := "."
+		dir := project
 		if cwd, set := server["cwd"]; set {
 			// Empty for a folder that is not a literal one: the paths after it are then unknown.
 			dir = ""
 			if text, isText := cwd.(string); isText && text != "" && !strings.ContainsAny(text, "$~") {
-				if dir = path.Clean(text); dir == ".." || strings.HasPrefix(dir, "../") {
+				dir = path.Clean(text)
+				if !path.IsAbs(text) {
+					dir = path.Join(project, text)
+				}
+				if dir == ".." || strings.HasPrefix(dir, "../") {
 					dir = ""
 				}
 			}
@@ -96,10 +104,10 @@ func ReadCodexCommands(settings []byte) ClaudeCommands {
 	}
 	if notify, _ := doc["notify"].([]any); len(notify) > 0 {
 		if program, isText := notify[0].(string); isText {
-			r.program(program, notify[1:], ".")
+			r.program(program, notify[1:], project)
 		}
 	}
-	if node, set := doc["js_repl_node_path"].(string); set && !r.file(shellToken{text: node, literal: !strings.ContainsAny(node, "$~")}, CodexDir) {
+	if node, set := doc["js_repl_node_path"].(string); set && !r.file(shellToken{text: node, literal: !strings.ContainsAny(node, "$~")}, path.Join(project, CodexDir)) {
 		r.unread("js_repl_node_path = " + node)
 	}
 	return r.commands()
@@ -118,13 +126,35 @@ func HostFile(rel string) (trigger string, ok bool) {
 // and helpers of a settings file, or the servers of an MCP list. ok is false for a file that holds
 // no commands, such as a hook script.
 func FileCommands(rel string, data []byte) (commands ClaudeCommands, ok bool) {
+	return FileCommandsIn(rel, data, ".")
+}
+
+// FileCommandsIn resolves commands both from the workspace and from the
+// subproject where a tool can start. Apply checkout bounds after resolving
+// the working directory so a subproject can name a sibling program.
+func FileCommandsIn(rel string, data []byte, project string) (ClaudeCommands, bool) {
+	var read func([]byte, string) ClaudeCommands
 	switch trigger, _ := HostFile(rel); trigger {
 	case claudeSettingsTrigger, codexHooksTrigger:
-		return ReadClaudeCommands(data), true
+		read = readClaudeCommands
 	case claudeMCPTrigger:
-		return ReadClaudeMCPCommands(data), true
+		read = readClaudeMCPCommands
 	case codexConfigTrigger:
-		return ReadCodexCommands(data), true
+		read = readCodexCommands
+	default:
+		return ClaudeCommands{}, false
 	}
-	return ClaudeCommands{}, false
+	c := read(data, ".")
+	if project != "" && project != "." {
+		other := read(data, project)
+		c.Targets = append(c.Targets, other.Targets...)
+		slices.Sort(c.Targets)
+		c.Targets = slices.Compact(c.Targets)
+		for _, note := range other.Unread {
+			if !slices.Contains(c.Unread, note) {
+				c.Unread = append(c.Unread, note)
+			}
+		}
+	}
+	return c, true
 }

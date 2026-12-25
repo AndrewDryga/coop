@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
@@ -325,12 +326,12 @@ func readHostFileRules(t *hostFileTree) claudeRules {
 	if _, fork, err := forkspace.ResolveProjectBinding(root); err == nil && fork != nil {
 		return claudeRules{}
 	}
-	return activationRules(t)
+	return activationRules(t, nil)
 }
 
 // A fork's runtime has no host-file proposal folder. When a controller
 // is about to update the fork, examine its startup files as ordinary files.
-func activationRules(t *hostFileTree) claudeRules {
+func activationRules(t *hostFileTree, reviewed *activationInputs) claudeRules {
 	root, inventory := t.root, t.inventory
 	rules := claudeRules{applies: true, flags: map[string]uint32{}, reserved: map[string]uint32{}, privateFlags: map[string]uint32{}}
 	// file protects the file rel names and returns where it is, or "" when it does not exist.
@@ -385,16 +386,16 @@ func activationRules(t *hostFileTree) claudeRules {
 	// a hook's script, a helper, the program of an MCP server. at is where the file is, "" when it
 	// is not there, read the reader for the name the tool knows it by, and unread the list that
 	// gets what could not be read.
-	commands := func(at string, read func([]byte) hostsurface.ClaudeCommands, unread *[]string) {
+	commands := func(scope, setting, at string, unread *[]string) {
 		if at == "" {
 			return
 		}
-		data, err := readSmallFile(root, at)
+		data, err := reviewed.read(root, at)
 		if err != nil {
 			*unread = append(*unread, at+" could not be read for the commands it runs")
 			return
 		}
-		named := read(data)
+		named, _ := hostsurface.FileCommandsIn(setting, data, scope)
 		if named.Unparsed {
 			*unread = append(*unread, at+" could not be parsed, so the commands in it are not known")
 		}
@@ -406,6 +407,9 @@ func activationRules(t *hostFileTree) claudeRules {
 		for _, target := range named.Targets {
 			if rel, inside := projectRelative(root, target); inside {
 				file(rel)
+				if reviewed != nil {
+					reviewed.add(at, rel, t.resolve(rel))
+				}
 			}
 		}
 	}
@@ -460,23 +464,48 @@ func activationRules(t *hostFileTree) claudeRules {
 		}
 	}
 
-	commands(file(hostsurface.ClaudeMCPFile), hostsurface.ReadClaudeMCPCommands, &rules.unread)
-	if dir, linked, ok := settingsFolder(hostsurface.ClaudeDir); ok {
-		folder(path.Join(dir, hostsurface.ClaudeHooksDir))
-		if !linked {
-			folder(path.Join(dir, hostFilesStaging))
+	// Existing settings can start a helper even if the update changes only
+	// that helper. Collect scopes from the same inventory, including links.
+	scopes := []string{"."}
+	if reviewed != nil {
+		for _, rel := range inventory.paths {
+			base := path.Base(rel)
+			if base == "" || base[0] != '.' && base[0] < utf8.RuneSelf {
+				continue
+			}
+			switch hostsurface.Key(base) {
+			case hostsurface.ClaudeDir, hostsurface.CodexDir, hostsurface.ClaudeMCPFile:
+				if len(scopes) > 3*maxSettingsScopes {
+					reviewed.err = errSettingsBudget
+					return rules
+				}
+				scopes = append(scopes, path.Dir(rel))
+			}
 		}
-		for _, name := range hostsurface.ClaudeSettingsFiles {
-			commands(file(path.Join(dir, name)), hostsurface.ReadClaudeCommands, &rules.unread)
-		}
+		slices.Sort(scopes)
 	}
-	// Codex: its settings file, its hooks file, the folder of hook scripts and the rules that let
-	// a command run unasked. Skills and agents in the same folder stay the box's to write.
-	if dir, _, ok := settingsFolder(hostsurface.CodexDir); ok {
-		folder(path.Join(dir, hostsurface.CodexHooksDir))
-		folder(path.Join(dir, hostsurface.CodexRulesDir))
-		commands(file(path.Join(dir, hostsurface.CodexConfigFile)), hostsurface.ReadCodexCommands, &rules.codexUnread)
-		commands(file(path.Join(dir, hostsurface.CodexHooksFile)), hostsurface.ReadClaudeCommands, &rules.codexUnread)
+	for _, scope := range slices.Compact(scopes) {
+		if reviewed != nil && reviewed.err != nil {
+			break
+		}
+		commands(scope, hostsurface.ClaudeMCPFile, file(path.Join(scope, hostsurface.ClaudeMCPFile)), &rules.unread)
+		if dir, linked, ok := settingsFolder(path.Join(scope, hostsurface.ClaudeDir)); ok {
+			folder(path.Join(dir, hostsurface.ClaudeHooksDir))
+			if !linked {
+				folder(path.Join(dir, hostFilesStaging))
+			}
+			for _, name := range hostsurface.ClaudeSettingsFiles {
+				commands(scope, path.Join(hostsurface.ClaudeDir, name), file(path.Join(dir, name)), &rules.unread)
+			}
+		}
+		// Codex: its settings file, its hooks file, the folder of hook scripts and the rules that let
+		// a command run unasked. Skills and agents in the same folder stay the box's to write.
+		if dir, _, ok := settingsFolder(path.Join(scope, hostsurface.CodexDir)); ok {
+			folder(path.Join(dir, hostsurface.CodexHooksDir))
+			folder(path.Join(dir, hostsurface.CodexRulesDir))
+			commands(scope, path.Join(hostsurface.CodexDir, hostsurface.CodexConfigFile), file(path.Join(dir, hostsurface.CodexConfigFile)), &rules.codexUnread)
+			commands(scope, path.Join(hostsurface.CodexDir, hostsurface.CodexHooksFile), file(path.Join(dir, hostsurface.CodexHooksFile)), &rules.codexUnread)
+		}
 	}
 	for name := range rules.flags {
 		delete(rules.reserved, name)

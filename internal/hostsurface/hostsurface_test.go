@@ -575,3 +575,26 @@ func TestAgentStartupFilesInTrustedFolders(t *testing.T) {
 		}
 	}
 }
+
+func TestFileCommandsInSubproject(t *testing.T) {
+	for setting, test := range map[string]struct {
+		body string
+		want []string
+	}{
+		".claude/settings.local.json": {`{"statusLine":{"command":"$CLAUDE_PROJECT_DIR/../bin/status"}}`, []string{"service/bin/status"}},
+		".codex/hooks.json":           {`{"command":"cd ../tools && ./check"}`, []string{"service/tools/check"}},
+		".codex/config.toml": {`notify = ["./check"]
+js_repl_node_path = "../../bin/node"
+[mcp_servers.local]
+cwd = "../tools"
+command = "./run"`, []string{"check", "service/api/check", "service/bin/node", "service/tools/run"}},
+		".mcp.json": {`{"mcpServers":{"one":{"command":"../../../outside"},"two":{"command":"../local"}}}`, []string{"service/local"}},
+	} {
+		t.Run(setting, func(t *testing.T) {
+			got, ok := FileCommandsIn(setting, []byte(test.body), "service/api")
+			if !ok || !slices.Equal(got.Targets, test.want) {
+				t.Fatalf("got %v, want %v", got.Targets, test.want)
+			}
+		})
+	}
+}
