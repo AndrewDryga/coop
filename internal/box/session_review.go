@@ -262,7 +262,7 @@ func (g *GateCheckout) requestSessionApproval(ctx context.Context, p localPublic
 			if p.Phase != "installed" && setupWriters(repo) {
 				return errors.New("finish running boxes before publishing startup files")
 			}
-			if err := p.finish(ctx, e); err != nil {
+			if err := p.finishSession(ctx, e); err != nil {
 				return err
 			}
 			err := os.Remove(sessionReviewPath(home, p.Request))
@@ -435,7 +435,7 @@ func (r HostFilesReview) answerSession(ctx context.Context, yes bool) (result Ho
 					return err
 				}
 			}
-			if err := p.finish(ctx, e); err != nil {
+			if err := p.finishSession(ctx, e); err != nil {
 				return err
 			}
 			result.Published = p.names()

@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
+	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
 // newSessionServer serves the fixture queue at root to an interactive session bound to actor.
@@ -862,5 +863,137 @@ func TestSessionFilesFollowSubprojectBlockAndUnblock(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(member, tasks.StateTodo, "question", path)); err != nil || string(data) != "saved" {
 		t.Fatalf("wrong evidence %q: %v", data, err)
+	}
+}
+
+func TestDeferredSessionCompletion(t *testing.T) {
+	for _, scenario := range []string{"publish", "evidence", "reclaim", "replace", "refused save", "other commit"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
+			repo, git := gitrepo.New(t)
+			git("commit", "-qm", "start", "--allow-empty")
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			root := queueIn(t, repo, filepath.Join(".agent", "tasks"), map[string]string{"work": tasks.StateTodo})
+			actor := sessionActor(t, "claude", os.Getpid())
+			server := newSessionServer(t, root, actor)
+			var saved tasks.SessionCompletion
+			if err := server.DeferSessionCompletion(repo, func(c tasks.SessionCompletion) error {
+				if scenario == "refused save" {
+					return os.ErrPermission
+				}
+				saved = c
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sess := newSession(t, server)
+			args := map[string]any{"id": "work"}
+			var slot string
+			var opened int
+			prepare := func(_, _ string) (string, func(string) error, error) {
+				opened++
+				slot = t.TempDir()
+				return slot, nil, nil
+			}
+			refresh := func(map[string]string, []string) error { return nil }
+			end, err := server.StartSessionOutputs(prepare, refresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if end != nil {
+					if err := end(); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+			sess.mustCall("tasks_claim", args)
+			proof := filepath.Join("artifacts", "proof.txt")
+			if err := os.WriteFile(filepath.Join(slot, proof), []byte("first"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sess.mustCall("tasks_set_subtasks", map[string]any{"id": "work", "subtasks": []map[string]any{{"text": "first", "done": true}, {"text": "second", "done": true}}})
+			git("commit", "-qm", "work\n\nCoop-Task: work", "--allow-empty")
+			tip := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			request := map[string]any{"id": "work", "unrun_checks": []string{}}
+			if scenario == "refused save" {
+				sess.mustRefuse("tasks_complete", request)
+				sess.mustCall("tasks_append_log", map[string]any{"id": "work", "entry": "## still available"})
+				return
+			}
+			if text := sess.mustCall("tasks_complete", request); !strings.Contains(text, "stays open") || saved.Head != tip {
+				t.Fatalf("request: %s %+v", text, saved)
+			}
+			if err := os.WriteFile(filepath.Join(slot, proof), []byte("late"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sess.mustRefuse("tasks_release", args)
+			sess.mustRefuse("tasks_complete", request)
+			if text := sess.mustRefuse("tasks_append_log", map[string]any{"id": "work", "entry": "## late change"}); !strings.Contains(text, "waiting") {
+				t.Fatal(text)
+			}
+			item, ok, err := tasks.CurrentTask(root, "work")
+			if err != nil || !ok || item.State != tasks.StateInProgress {
+				t.Fatalf("early close: %v %v", item, err)
+			}
+			if err := end(); err != nil {
+				t.Fatal(err)
+			}
+			end = nil
+			resumed := newSessionServer(t, root, actor)
+			if err := resumed.DeferSessionCompletion(repo, func(tasks.SessionCompletion) error { return os.ErrInvalid }, saved); err != nil {
+				t.Fatal(err)
+			}
+			end, err = resumed.StartSessionOutputs(prepare, refresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			newSession(t, resumed).mustRefuse("tasks_claim", args)
+			if data, err := os.ReadFile(filepath.Join(item.Dir, proof)); err != nil || string(data) != "first" || opened != 1 {
+				t.Fatalf("late evidence or reopened slot: %s %d %v", data, opened, err)
+			}
+			switch scenario {
+			case "evidence":
+				if err := os.WriteFile(filepath.Join(item.Dir, "log.md"), []byte("changed"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "reclaim":
+				if err := tasks.ReleaseSessionTask(root, item, actor); err != nil {
+					t.Fatal(err)
+				}
+				item, _, _ = tasks.CurrentTask(root, "work")
+				if _, err := tasks.ClaimSessionTask(root, item, actor); err != nil {
+					t.Fatal(err)
+				}
+				item, _, _ = tasks.CurrentTask(root, "work")
+			case "replace":
+				if err := os.Rename(item.Dir, filepath.Join(root, "old")); err != nil {
+					t.Fatal(err)
+				}
+				writeTask(t, item.Dir, "work")
+			case "other commit":
+				tip = base
+			}
+			_, err = tasks.FinishSessionCompletion(repo, saved, tip)
+			if scenario != "publish" {
+				if err == nil {
+					t.Fatal("accepted changed task")
+				}
+				if _, err := os.Stat(item.Dir); err != nil {
+					t.Fatal("moved task on refusal")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tasks.FinishSessionCompletion(repo, saved, tip); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			item, ok, err = tasks.CurrentTask(root, "work")
+			if err != nil || !ok || item.State != tasks.StateDone || !tasks.HasCompletionReceipt(root, item) {
+				t.Fatalf("receipt: %v %v", item, err)
+			}
+		})
 	}
 }

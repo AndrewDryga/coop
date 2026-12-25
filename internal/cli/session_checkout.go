@@ -3,14 +3,17 @@ package cli
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -114,6 +117,9 @@ func (a *app) runSessionCheckout(spec box.RunSpec, resume string) (code int, err
 			return 1, errors.New("finished the interrupted session update. Run the command again")
 		}
 	}
+	if err := bindSessionTasks(g, run); err != nil {
+		return 1, err
+	}
 	before, _ := forkspace.CaptureGitFacts(run.Repo)
 	code, runErr := g.Run(a.cfg, a.rt, run)
 	if before != nil && !spec.Quiet {
@@ -155,8 +161,71 @@ func (a *app) publishStoppedSession(ctx context.Context, repo string, g *box.Gat
 		return box.SessionCommits{}, err
 	}
 	defer release()
-	if err := g.PublishSession(ctx); err != nil {
+	if err := g.PublishSession(box.WithSessionCompletions(ctx, a.finishSessionTask)); err != nil {
 		return box.SessionCommits{}, err
 	}
 	return g.PublishedSession()
+}
+
+func bindSessionTasks(g *box.GateCheckout, run box.RunSpec) error {
+	if run.TaskTools == nil {
+		return nil
+	}
+	server, ok := run.TaskTools.(*taskmcp.Server)
+	if !ok {
+		return errors.New("the session task channel cannot defer completions")
+	}
+	write, previous, err := g.SessionTaskWriter()
+	if err != nil {
+		return err
+	}
+	pending := make([]tasks.SessionCompletion, len(previous))
+	for i, data := range previous {
+		if err := json.Unmarshal(data, &pending[i]); err != nil {
+			return err
+		}
+	}
+	return server.DeferSessionCompletion(run.Repo, func(request tasks.SessionCompletion) error {
+		data, err := json.Marshal(request)
+		if err != nil {
+			return err
+		}
+		return write(data)
+	}, pending...)
+}
+
+// Reopen only a queue both captured at launch and still owned by the
+// project. An old approval cannot grant authority over a moved queue.
+func (a *app) finishSessionTask(repo, tip string, queues []string, request json.RawMessage) error {
+	var intent tasks.SessionCompletion
+	if err := json.Unmarshal(request, &intent); err != nil {
+		return err
+	}
+	stale := func(reason string) error {
+		ui.Warning("Skipped completion for "+ui.SafeInline(intent.Instance.Ref.ID), ui.SafeInline(reason), "Review the task in coop tasks before completing it.")
+		return nil
+	}
+	roots, _, err := sessionQueueRoots(a.cfg, repo)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(queues, intent.Root) || !slices.Contains(roots, intent.Root) {
+		return stale("The task queue changed after launch.")
+	}
+	release, err := tasks.PinQueues(repo, []string{intent.Root})
+	if err != nil {
+		return err
+	}
+	defer release()
+	earlier, err := tasks.FinishSessionCompletion(repo, intent, tip)
+	if errors.Is(err, tasks.ErrStaleSessionCompletion) {
+		return stale(err.Error())
+	}
+	if err != nil {
+		return fmt.Errorf("complete %s: %w", ui.SafeInline(intent.Instance.Ref.ID), err)
+	}
+	if earlier != "" {
+		ui.Note("%s", ui.SafeInline(earlier))
+	}
+	return nil
 }

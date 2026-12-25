@@ -117,6 +117,9 @@ type Server struct {
 	authority             Authority
 	outputs               *tasks.TaskOutputs
 	sessionFiles          *sessionFiles
+	privateRepo           string
+	sessionClose          func(tasks.SessionCompletion) error
+	pending               map[string]bool
 	refresh, showProposal func(string) error
 	// mu serializes tool execution across sessions: the lead and its peers share one queue, and
 	// every mutation is a read-check-write on the filesystem.

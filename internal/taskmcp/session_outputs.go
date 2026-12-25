@@ -18,6 +18,22 @@ type sessionFiles struct {
 	slots     map[string]string
 	completed []string
 	retained  error
+	pending   map[string]bool
+}
+
+// DeferSessionCompletion is set by the host before the task channel
+// starts. The callback persists an intent outside the writable checkout.
+func (s *Server) DeferSessionCompletion(repo string, save func(tasks.SessionCompletion) error, previous ...tasks.SessionCompletion) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authority.Session == nil || s.retired || s.sessionFiles != nil || s.sessionClose != nil || repo == "" || save == nil {
+		return errors.New("invalid private task session")
+	}
+	s.privateRepo, s.sessionClose, s.pending = repo, save, map[string]bool{}
+	for _, c := range previous {
+		s.pending[filepath.Join(c.Root, c.Instance.Ref.ID)] = true
+	}
+	return nil
 }
 
 func (s *Server) SessionQueues() ([]string, error) {
@@ -43,7 +59,7 @@ func (s *Server) StartSessionOutputs(prepare func(root, id string) (string, func
 		return nil, err
 	}
 	defer release()
-	fs := &sessionFiles{prepare: prepare, refresh: refresh, active: map[string]*tasks.SessionOutputs{}, slots: map[string]string{}}
+	fs := &sessionFiles{pending: s.pending, prepare: prepare, refresh: refresh, active: map[string]*tasks.SessionOutputs{}, slots: map[string]string{}}
 	if err := fs.sync(a); err != nil {
 		return nil, errors.Join(err, fs.close(false))
 	}
@@ -97,7 +113,7 @@ func (fs *sessionFiles) sync(a Authority) error {
 		}
 		for _, id := range ids {
 			key := filepath.Join(root, id)
-			if fs.active[key] != nil {
+			if fs.active[key] != nil || fs.pending[key] {
 				continue
 			}
 			var dir string

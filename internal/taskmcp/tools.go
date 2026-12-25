@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
@@ -602,6 +603,9 @@ func (s *Server) boxActor() tasks.ClaimActor {
 // boxWriteRefusal keeps the box off a task someone else holds — a live claim, a person's claim or a
 // fork's assignment (tasks.BoxWriteRefusal) — with a reason it can relay to the person.
 func (s *Server) boxWriteRefusal(loc located, verb string) *toolResult {
+	if s.pending[filepath.Join(loc.root, loc.item.ID)] {
+		return refusal("this task is waiting for the session update to reach the project")
+	}
 	err := tasks.BoxWriteRefusal(loc.root, loc.item.ID, s.boxActor())
 	switch {
 	case err == nil:
@@ -969,6 +973,22 @@ func (s *Server) complete(_ context.Context, args json.RawMessage) *toolResult {
 		if r := s.saveClaimFiles(loc, true); r != nil {
 			return r
 		}
+		if s.sessionClose != nil {
+			head, err := forkspace.GitOutErr(s.privateRepo, "rev-parse", "--verify", "HEAD^{commit}")
+			if err != nil {
+				return refusal(fmt.Sprintf("read session commit: %v", err))
+			}
+			close, err := tasks.PrepareSessionCompletion(loc.root, loc.item, s.boxActor(), head)
+			if err == nil {
+				err = s.sessionClose(close)
+			}
+			if err != nil {
+				return refusal(fmt.Sprintf("save completion for %s: %v", loc.item.ID, err))
+			}
+			s.pending[filepath.Join(loc.root, loc.item.ID)] = true
+			s.endClaimFiles(loc, false)
+			return textResult(fmt.Sprintf("Saved completion for %s. The task stays open until the session update reaches the project, including any required approval.", loc.item.ID))
+		}
 		earlier, err := tasks.CompleteBoxTask(s.authority.Workspace, loc.root, loc.item, s.boxActor())
 		if err != nil {
 			if errors.Is(err, tasks.ErrTaskLeased) {
@@ -1290,6 +1310,9 @@ func (s *Server) claim(_ context.Context, args json.RawMessage) *toolResult {
 	if r != nil {
 		return r
 	}
+	if s.pending[filepath.Join(loc.root, loc.item.ID)] {
+		return refusal("this task is waiting for the session update to reach the project")
+	}
 	replaced, err := tasks.ClaimSessionTask(loc.root, loc.item, *s.authority.Session)
 	if err != nil {
 		if errors.Is(err, tasks.ErrTaskLeased) {
@@ -1353,6 +1376,9 @@ func (s *Server) release(_ context.Context, args json.RawMessage) *toolResult {
 	loc, r := s.locate(in.ID)
 	if r != nil {
 		return r
+	}
+	if s.pending[filepath.Join(loc.root, loc.item.ID)] {
+		return refusal("this task is waiting for the session update to reach the project")
 	}
 	switch loc.item.State {
 	case tasks.StateTodo:

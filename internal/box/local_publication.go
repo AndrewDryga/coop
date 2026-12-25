@@ -81,6 +81,8 @@ type localPath struct {
 }
 
 type localPublication struct {
+	TaskRequests []json.RawMessage `json:",omitempty"`
+	TaskResults  []bool            `json:",omitempty"`
 	// A session can leave partially staged files. Task workers instead
 	// publish the accepted commit's tree as their entire index delta.
 	Staging                   *forkspace.ReviewedIndexUpdate `json:",omitempty"`
@@ -92,7 +94,7 @@ type localPublication struct {
 	Phase                     string
 	Attempted                 int
 	Policy, Request, Approval string
-	Display string `json:",omitempty"`
+	Display                   string `json:",omitempty"`
 	Authorized                bool
 	Parents                   hostFileParents
 	Inputs                    string

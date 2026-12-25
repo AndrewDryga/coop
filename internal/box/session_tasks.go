@@ -1,0 +1,127 @@
+package box
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
+)
+
+// The queue controller owns the intent format and verifies its claim,
+// evidence and history. The checkout owns durability and ordering.
+// Keep this file next to the journal, outside every writable mount.
+const sessionTasksFile = "task-requests.json"
+const sessionTasksLimit = 4 << 20
+
+func (e *sourceEdits) sessionTasks() ([]json.RawMessage, error) {
+	var requests []json.RawMessage
+	body, err := forkspace.ReadRecord(filepath.Join(e.stage.Name(), sessionTasksFile), "session task requests", sessionTasksLimit)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(body, &requests); err != nil {
+		return nil, err
+	}
+	return requests, nil
+}
+
+// SessionTaskWriter is taken before Run. Task tools serialize calls
+// while Run owns the checkout lock. A stopped or rotated stage cannot
+// submit requests for a later command.
+func (g *GateCheckout) SessionTaskWriter() (func(json.RawMessage) error, []json.RawMessage, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.draft.edits == nil || g.draft.record.Session == nil || len(g.draft.record.Session.Queues) == 0 {
+		return nil, nil, ErrHostFilesChanged
+	}
+	e := g.draft.edits
+	previous, err := e.sessionTasks()
+	if err != nil {
+		return nil, nil, err
+	}
+	return func(request json.RawMessage) error {
+		if !gateDirectoryMatches(e.stage.Name(), e.stage) || !json.Valid(request) {
+			return ErrHostFilesChanged
+		}
+		if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
+			return ErrPendingSession
+		}
+		requests, err := e.sessionTasks()
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(append(requests, request))
+		if err != nil || len(data) > sessionTasksLimit {
+			return errors.Join(err, errors.New("too many pending session tasks"))
+		}
+		if err := config.WriteFileAtomicMode(filepath.Join(e.stage.Name(), sessionTasksFile), data, 0600); err != nil {
+			return err
+		}
+		return e.stage.Sync()
+	}, previous, nil
+}
+
+type sessionCompletionKey struct{}
+type SessionCompletionHandler func(repo, tip string, queues []string, request json.RawMessage) error
+
+// WithSessionCompletions supplies the host's queue authority to both
+// immediate publication and an approval in another process.
+func WithSessionCompletions(ctx context.Context, finish SessionCompletionHandler) context.Context {
+	return context.WithValue(ctx, sessionCompletionKey{}, finish)
+}
+
+func (p localPublication) tasksFinished() bool {
+	return len(p.TaskResults) == len(p.TaskRequests) && !slices.Contains(p.TaskResults, false)
+}
+
+func (p localPublication) finishSession(ctx context.Context, e *sourceEdits) error {
+	if err := p.finish(ctx, e); err != nil {
+		return err
+	}
+	if p.tasksFinished() {
+		return nil
+	}
+	finish, ok := ctx.Value(sessionCompletionKey{}).(SessionCompletionHandler)
+	if !ok || finish == nil {
+		return errors.New("the Git update was applied. Reopen the session with task tools to finish its tasks")
+	}
+	installed, err := e.readPublication()
+	if err != nil || installed.Phase != "installed" || installed.Tip != p.Tip {
+		return errors.Join(err, ErrHostFilesChanged)
+	}
+	var failures error
+	if len(installed.TaskResults) == 0 {
+		installed.TaskResults = make([]bool, len(installed.TaskRequests))
+	}
+	if len(installed.TaskResults) != len(installed.TaskRequests) {
+		return ErrHostFilesChanged
+	}
+	for i, request := range installed.TaskRequests {
+		if installed.TaskResults[i] {
+			continue
+		}
+		if !installed.installed(ctx, e.roots[0].Name()) {
+			return ErrHostFilesChanged
+		}
+		if err := finish(e.roots[0].Name(), installed.Tip, slices.Clone(e.views), request); err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		installed.TaskResults[i] = true
+		if err := installed.save(e); err != nil {
+			return err
+		}
+	}
+	if failures != nil {
+		return errors.Join(errors.New("the Git update was applied. Some tasks are still open"), failures)
+	}
+	return nil
+}

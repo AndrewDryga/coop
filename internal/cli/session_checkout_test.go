@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/taskmcp"
+	"github.com/AndrewDryga/coop/internal/tasks"
 )
 
 func TestTakeSessionResume(t *testing.T) {
@@ -75,5 +79,140 @@ func TestSignSessionChecksPublishedRange(t *testing.T) {
 	owner := forkspace.GitOut(repo, "rev-parse", "HEAD")
 	if out := captureStderr(t, func() { a.signSession(repo, commits) }); !strings.Contains(out, "moved before signing") || owner != forkspace.GitOut(repo, "rev-parse", "HEAD") {
 		t.Fatalf("signed past session: %s", out)
+	}
+}
+
+func TestPublishSessionTasks(t *testing.T) {
+	for _, mode := range []string{"direct", "interrupted", "approve", "decline", "changed evidence"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _ := servicesProject(t, "", "")
+			t.Setenv(tasks.TestLeaseAuthorityRootEnv, t.TempDir())
+			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+			t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+			repo, git := gitRepo(t)
+			repo, err := filepath.EvalSymlinks(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.cfg.RepoOverride, a.cfg.LocalDir = repo, t.TempDir()
+			const setting = ".claude/settings.json"
+			writeHostFileFixture(t, filepath.Join(repo, setting), "{}")
+			git("add", setting)
+			git("commit", "-qm", "settings")
+			base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			root := filepath.Join(repo, ".agent", "tasks")
+			if err := tasks.ScaffoldStateDirs(root); err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{"one", "two"}
+			for _, id := range ids {
+				writeHostFileFixture(t, filepath.Join(root, tasks.StateTodo, id, "task.md"), "---\nid: "+id+"\ntitle: Test\nlabels: []\nupdated: 2026-09-10T00:00:00Z\n---\n\n# Test\n\n## Subtasks\n- [x] works\n")
+			}
+			item := func(id string) tasks.Item {
+				t.Helper()
+				found, ok, err := tasks.CurrentTask(root, id)
+				if !ok || err != nil {
+					t.Fatalf("read %s: %v", id, err)
+				}
+				return found
+			}
+			server, err := newSessionTaskTools(a.cfg, repo, "claude", os.Getpid())
+			if err != nil || server == nil {
+				t.Fatalf("session: %v", err)
+			}
+			actor := *server.(*taskmcp.Server).Authority().Session
+			spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context(), TaskTools: server, AgentCommand: true}
+			g, run, _, err := box.OpenSessionCheckout(a.cfg, a.rt, spec, box.SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer g.Close()
+			write, _, err := g.SessionTaskWriter()
+			if err != nil {
+				t.Fatal(err)
+			}
+			approval := mode != "direct" && mode != "interrupted"
+			if approval {
+				writeHostFileFixture(t, filepath.Join(run.Repo, setting), `{"env":{"TEST":"on"}}`)
+			}
+			for _, id := range ids {
+				if _, err := tasks.ClaimSessionTask(root, item(id), actor); err != nil {
+					t.Fatal(err)
+				}
+				git("-C", run.Repo, "-c", "user.name=Session", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", id+"\n\nCoop-Task: "+id)
+				intent, err := tasks.PrepareSessionCompletion(root, item(id), actor, forkspace.GitOut(run.Repo, "rev-parse", "HEAD"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := json.Marshal(intent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = write(data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := bindSessionTasks(g, run); err != nil {
+				t.Fatal(err)
+			}
+			tip := forkspace.GitOut(run.Repo, "rev-parse", "HEAD")
+			if mode == "interrupted" {
+				fail := func(repo, tip string, queues []string, request json.RawMessage) error {
+					if err := a.finishSessionTask(repo, tip, queues, request); err != nil {
+						return err
+					}
+					if item("two").State == tasks.StateDone {
+						return os.ErrPermission
+					}
+					return nil
+				}
+				if err := g.PublishSession(box.WithSessionCompletions(t.Context(), fail)); !errors.Is(err, os.ErrPermission) {
+					t.Fatalf("interrupt: %v", err)
+				}
+				if err := g.ContinueSession(t.Context()); !errors.Is(err, box.ErrPendingSession) {
+					t.Fatalf("rotation: %v", err)
+				}
+			}
+			_, err = a.publishStoppedSession(t.Context(), repo, g)
+			if !approval && err != nil || approval && !errors.Is(err, box.ErrSessionApproval) {
+				t.Fatalf("publish: %v", err)
+			}
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if approval {
+				if forkspace.GitOut(repo, "rev-parse", "HEAD") != base || item("one").State != tasks.StateInProgress || item("two").State != tasks.StateInProgress {
+					t.Fatal("published early")
+				}
+				doc, _ := approveJSONRun(t, a)
+				if doc.HostFiles == nil {
+					t.Fatal("missing invitation")
+				}
+				answer := "--yes"
+				if mode == "decline" {
+					answer = "--no"
+					tip = base
+				}
+				if mode == "changed evidence" {
+					writeHostFileFixture(t, filepath.Join(item("one").Dir, "log.md"), "owner edit")
+				}
+				if code, out, err := answerHostFilesRun(t, a, doc.HostFiles.Digest, answer); code != 0 || err != nil {
+					t.Fatalf("answer: %v %v %s", code, err, out)
+				}
+				if again, _ := approveJSONRun(t, a); again.HostFiles != nil {
+					t.Fatal("stale invitation")
+				}
+			}
+			if forkspace.GitOut(repo, "rev-parse", "HEAD") != tip {
+				t.Fatal("wrong host tip")
+			}
+			for _, id := range ids {
+				want := mode != "decline" && !(mode == "changed evidence" && id == "one")
+				task := item(id)
+				if (task.State == tasks.StateDone) != want || tasks.HasCompletionReceipt(root, task) != want {
+					t.Fatalf("%s: expected done=%v, got %v", id, want, task.State)
+				}
+			}
+		})
 	}
 }

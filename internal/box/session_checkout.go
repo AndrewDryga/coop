@@ -139,7 +139,7 @@ func (g *GateCheckout) PublishedSession() (SessionCommits, error) {
 		return SessionCommits{}, ErrHostFilesChanged
 	}
 	p, err := g.draft.edits.readPublication()
-	if err != nil || p.Phase != "installed" || p.Staging == nil {
+	if err != nil || p.Phase != "installed" || p.Staging == nil || !p.tasksFinished() {
 		return SessionCommits{}, errors.Join(err, ErrHostFilesChanged)
 	}
 	return p.sessionCommits(), nil
@@ -200,5 +200,5 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	if p.Request != "" {
 		return g.requestSessionApproval(ctx, p)
 	}
-	return p.finish(ctx, e)
+	return p.finishSession(ctx, e)
 }

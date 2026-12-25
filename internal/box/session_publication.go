@@ -147,6 +147,10 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 	if err != nil || private.Branch != e.Host.Branch {
 		return p, errors.Join(err, errors.New("the session changed branches"))
 	}
+	p.TaskRequests, err = e.sessionTasks()
+	if err != nil {
+		return p, err
+	}
 	p.Tip = private.Head
 	index, err := forkspace.PrivateIndexTree(ctx, draft)
 	if err != nil {

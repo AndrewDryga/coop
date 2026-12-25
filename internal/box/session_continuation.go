@@ -82,11 +82,17 @@ func (g *GateCheckout) ContinueSession(ctx context.Context) error {
 		if p.Authorized || p.Attempted != 0 {
 			return ErrHostFilesChanged
 		}
+		if err := os.Remove(filepath.Join(e.stage.Name(), sessionTasksFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if err := os.Remove(filepath.Join(e.stage.Name(), localJournal)); err != nil {
 			return err
 		}
 		return e.stage.Sync()
 	case "installed":
+		if !p.tasksFinished() {
+			return ErrPendingSession
+		}
 		if !p.installed(ctx, g.parent) {
 			return ErrHostFilesChanged
 		}

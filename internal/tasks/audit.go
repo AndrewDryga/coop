@@ -387,6 +387,7 @@ type completionOptions struct {
 	// claimed accepts several commits carrying the trailer only from the task's holder (actor), the
 	// rule for a box's tools, which complete any task nobody else holds.
 	claimed bool
+	session *SessionCompletion
 	// refuse, when set, judges the task's owner record while the lease authority is held: a box's
 	// tools refuse a task someone else holds (CompleteBoxTask), and `coop tasks done` refuses the
 	// process a forced claim took the task from (takenOverRefusal).
@@ -473,6 +474,11 @@ func completeTrustedTask(project, root string, task Item, opts completionOptions
 	}
 	if !ok || current.Dir != task.Dir || current.State != task.State {
 		return nil, errLeaseCandidateGone
+	}
+	if opts.session != nil {
+		if err := opts.session.check(root, current); err != nil {
+			return nil, err
+		}
 	}
 	// --force waives this check and the binding count below, for a person only. Every other refusal
 	// still applies, and without --force an accepted task whose checklist reopened still refuses,

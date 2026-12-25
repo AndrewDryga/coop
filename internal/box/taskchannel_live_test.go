@@ -3,6 +3,7 @@
 package box_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/taskmcp"
 	"github.com/AndrewDryga/coop/internal/tasks"
@@ -713,4 +715,96 @@ moved "$q" 00_todo/question/task.md`)
 			t.Fatalf("%s: %q %v", path, got, err)
 		}
 	}
+}
+
+func TestTaskChannelPrivateSession(t *testing.T) {
+	taskChannelProtections(t, func(t *testing.T, rt runtime.Runtime, kernel bool) {
+		cfg, repo, queue := taskChannelFixture(t, rt, ".agent", kernel)
+		cfg.LocalDir = t.TempDir()
+		_, git := gitrepo.New(t)
+		git("-C", repo, "commit", "-qm", "start", "--allow-empty")
+		base := forkspace.GitOut(repo, "rev-parse", "HEAD")
+		actor, err := tasks.SessionClaimActor("claude", os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := taskmcp.New(taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue}, Session: &actor, Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: "claude", Target: "claude"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer server.Retire()
+		ctx := t.Context()
+		var out, stderr strings.Builder
+		spec := box.RunSpec{Ctx: ctx, Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, AgentCommand: true, Image: cfg.BaseImage, Workdir: "/workspace", Batch: true, Quiet: true, Stdout: &out, Stderr: &stderr, TaskTools: server}
+		g, run, _, err := box.OpenSessionCheckout(cfg, rt, spec, box.SessionCheckpoint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := g.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		write, _, err := g.SessionTaskWriter()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := server.DeferSessionCompletion(run.Repo, func(c tasks.SessionCompletion) error {
+			data, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			return write(data)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		run.OnFilesystemReport = func(r box.FilesystemReport) { t.Logf("protection %s (%s)", r.Backend, r.Reason) }
+		run.Cmd = []string{"sh", "-c", `set -eu
+cd /workspace
+mine=.agent/tasks/10_in_progress/mine
+test ! -w "$mine/task.md"
+echo '{"jsonrpc":"2.0","id":"claim","method":"tools/call","params":{"name":"tasks_claim","arguments":{"id":"mine"}}}' | ` + taskReply + `
+echo proof > "$mine/artifacts/result"
+exec 8>>"$mine/artifacts/result"
+git -c user.name=Session -c user.email=test@example.org commit --allow-empty -qm work -m "Coop-Task: mine"
+echo '{"jsonrpc":"2.0","id":"check","method":"tools/call","params":{"name":"tasks_set_subtasks","arguments":{"id":"mine","subtasks":[{"text":"one","done":true}]}}}' | ` + taskReply + `
+echo '{"jsonrpc":"2.0","id":"state","method":"tools/call","params":{"name":"tasks_update_state","arguments":{"id":"mine","status":"in progress","done_so_far":"Recorded the result","next_action":"complete","traps":"none"}}}' | ` + taskReply + `
+echo '{"jsonrpc":"2.0","id":"log","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Verified the task output."}}}' | ` + taskReply + `
+echo '{"jsonrpc":"2.0","id":"done","method":"tools/call","params":{"name":"tasks_complete","arguments":{"id":"mine","unrun_checks":[]}}}' | ` + taskReply + `
+echo late >&8
+exec 8>&-
+`}
+		if code, err := g.Run(cfg, rt, run); err != nil || code != 0 || strings.Contains(out.String(), `"isError":true`) || !strings.Contains(out.String(), "stays open") {
+			t.Fatalf("%d %v\n%s\n%s", code, err, out.String(), stderr.String())
+		}
+		current, ok, err := tasks.CurrentTask(queue, "mine")
+		if err != nil || !ok || current.State != tasks.StateInProgress || forkspace.GitOut(repo, "rev-parse", "HEAD") != base {
+			t.Fatalf("premature publication: %v %v", current, err)
+		}
+		release, err := tasks.LockRefAuthority(cfg, repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		if err := g.PublishSession(box.WithSessionCompletions(ctx, func(host, tip string, queues []string, request json.RawMessage) error {
+			var c tasks.SessionCompletion
+			if err := json.Unmarshal(request, &c); err != nil {
+				return err
+			}
+			if host != repo || tip == base || c.Head != tip || len(queues) != 1 || queues[0] != queue {
+				return errors.New("changed session authority")
+			}
+			_, err := tasks.FinishSessionCompletion(host, c, tip)
+			return err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		done, ok, err := tasks.CurrentTask(queue, "mine")
+		if err != nil || !ok || done.State != tasks.StateDone || !tasks.HasCompletionReceipt(queue, done) {
+			t.Fatalf("missing receipt: %v %v", done, err)
+		}
+		if data, err := os.ReadFile(filepath.Join(done.Dir, "artifacts", "result")); err != nil || string(data) != "proof\n" {
+			t.Fatalf("wrong evidence %q: %v", data, err)
+		}
+	})
 }

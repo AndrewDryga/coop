@@ -336,7 +336,7 @@ func (a *app) answerHostFiles(ctx context.Context, repo, digest string, yes bool
 }
 
 func (a *app) publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, error) {
-	result, err := review.Publish(ctx)
+	result, err := review.Publish(box.WithSessionCompletions(ctx, a.finishSessionTask))
 	if err == nil && review.SessionUpdate() {
 		a.signSession(review.Repo, result.Session)
 	}
