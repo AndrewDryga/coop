@@ -27,6 +27,21 @@ func taskChannelProtections(t *testing.T, run func(*testing.T, runtime.Runtime, 
 	if err != nil {
 		t.Fatalf("no runtime: %v", err)
 	}
+	// The test host alone cannot tell two local Docker engines apart.
+	// Keep the engine identity out of logs but record the engine and
+	// kernel versions beside the protection actually selected below.
+	if rt.IsDocker() {
+		engine, err := runtime.InspectDocker(t.Context(), rt)
+		if err != nil {
+			t.Logf("Docker version unavailable: %v", err)
+		} else {
+			info := engine.Info()
+			t.Logf("Docker %s kernel %s (%s/%s)", info.ServerVersion, info.KernelVersion, info.OSType, info.Architecture)
+			if err := engine.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	t.Run("default", func(t *testing.T) { run(t, rt, true) })
 	if rt.IsDocker() {
 		t.Run("mounts", func(t *testing.T) { run(t, rt, false) })
@@ -183,6 +198,7 @@ test ! -w "$done/artifacts/fixture"
 for output in artifacts screenshots; do test "$(cat "$done/$output/fixture")" = kept; done
 echo archive-visible`
 	var out, errOut strings.Builder
+	started := time.Now()
 	code, runErr := runTaskBox(t, cfg, rt, box.RunSpec{
 		Image: image, Repo: repo, Workdir: "/workspace", Cmd: []string{"sh", "-c", probe},
 		// A successful loop must not wait for the task transport to exit.
@@ -234,6 +250,18 @@ echo archive-visible`
 	if body, err := os.ReadFile(filepath.Join(archived, "artifacts", "fixture")); err != nil || string(body) != "kept\n" {
 		t.Errorf("finalized artifact changed after completion: %q, %v", body, err)
 	}
+	var retained int64
+	for _, folder := range []string{"artifacts", "screenshots"} {
+		info, err := os.Lstat(filepath.Join(archived, folder, "fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.Mode().IsRegular() {
+			t.Fatalf("expected a regular file in %s", folder)
+		}
+		retained += info.Size()
+	}
+	t.Logf("batch launch through archive verification %s, retained outputs %d bytes", time.Since(started).Round(time.Millisecond), retained)
 	if _, err := os.Lstat(filepath.Join(archived, "tmp")); !os.IsNotExist(err) {
 		t.Errorf("tmp still present: %v", err)
 	}
@@ -244,6 +272,24 @@ echo archive-visible`
 		t.Fatalf("other task log missing or changed: %v", err)
 	}
 }
+
+// Keep the exact packaged multi-request client test above. Each handoff
+// and claim step below needs just one reply. Read the complete frame and
+// check its ID instead of waiting five seconds for a persistent socket to
+// close after every successful operation.
+const taskReply = `/usr/bin/python3 -c '
+import json, socket, sys
+request = sys.stdin.buffer.readline()
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(5)
+    client.connect("/coop/tasks/mcp.sock")
+    client.sendall(request)
+    with client.makefile("rb") as stream:
+        reply = stream.readline(4 * 1024 * 1024)
+    if not reply.endswith(b"\n") or json.loads(reply)["id"] != json.loads(request)["id"]:
+        sys.exit("incomplete or mismatched task reply")
+    sys.stdout.buffer.write(reply)
+'`
 
 // TestTaskChannelPrivateHandoff exercises the production mounts and recovery
 // path with two successive owners and an open file in the retired box.
@@ -354,15 +400,15 @@ wait_for(){
 	go func() {
 		oldResult <- launch(old, `
 test ! -w $assignment/proposals
-echo '{"jsonrpc":"2.0","id":"proposal","method":"tools/call","params":{"name":"tasks_propose","arguments":{"kind":"task","title":"Fork proposal","context":"c","acceptance":"a","approach":"p","subtasks":["s"]}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | grep -q 'proposal filed'
+echo '{"jsonrpc":"2.0","id":"proposal","method":"tools/call","params":{"name":"tasks_propose","arguments":{"kind":"task","title":"Fork proposal","context":"c","acceptance":"a","approach":"p","subtasks":["s"]}}}' | `+taskReply+` | grep -q 'proposal filed'
 grep -q 'Fork proposal' $assignment/proposals/*.json
 test ! -w $assignment/proposals/*.json
-echo '{"jsonrpc":"2.0","id":"old","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Earlier work."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+echo '{"jsonrpc":"2.0","id":"old","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Earlier work."}}}' | `+taskReply+`
 echo earlier > "$task/artifacts/evidence"
 exec 3>>"$task/artifacts/evidence"
 touch /workspace/ready
 wait_for replacement
-echo '{"jsonrpc":"2.0","id":"retired","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Too late."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock | grep -q 'session has ended'
+echo '{"jsonrpc":"2.0","id":"retired","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"Too late."}}}' | `+taskReply+` | grep -q 'session has ended'
 echo late >&3
 exec 3>&-
 echo old > "$task/tmp/after"
@@ -414,7 +460,7 @@ touch /workspace/replacement
 wait_for late
 test ! -e "$task/tmp/after"
 test "$(cat "$task/artifacts/evidence")" = current
-echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"New assignment."}}}' | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+echo '{"jsonrpc":"2.0","id":"new","method":"tools/call","params":{"name":"tasks_append_log","arguments":{"id":"mine","entry":"New assignment."}}}' | `+taskReply+`
 `); err != nil {
 		t.Fatal(err)
 	}
@@ -536,9 +582,23 @@ func taskChannelInteractiveClaims(t *testing.T, rt runtime.Runtime, kernel bool)
 	seedChannelTasks(t, member, "question")
 	authority := taskmcp.Authority{Workspace: repo, QueueRoots: []string{queue, member}, Session: &actor,
 		Owner: tasks.TaskLeaseOwner{PID: os.Getpid(), Provider: "claude", Target: "claude"}}
+	// The host commits a move before the reply. A VM can briefly cache
+	// either directory entry. Assert read-only notes even in that window,
+	// then require both the disappearance and the new view.
 	const pre = `set -eu
+moved() {
+  n=0
+  while test -e "$1" || ! test -r "$2"; do
+    test ! -w "$1/task.md"
+    test ! -w "$2"
+    n=$((n+1))
+    if test "$n" -gt 250; then echo "move not visible: $1 to $2"; exit 1; fi
+    sleep 0.02
+  done
+  test ! -w "$2"
+}
 call() {
- echo "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"id\":\"$2\"${3-}}}}" | socat -t 5 STDIO UNIX-CONNECT:/coop/tasks/mcp.sock
+ echo "{\"jsonrpc\":\"2.0\",\"id\":\"test\",\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"id\":\"$2\"${3-}}}}" | ` + taskReply + `
 }
 `
 	run := func(script string) {
@@ -569,8 +629,7 @@ echo old >&8
 call tasks_claim theirs
 echo picture > "$other/screenshots/example.png"
 call tasks_release mine
-test ! -e "$mine"
-test -r 00_todo/mine/task.md
+moved "$mine" 00_todo/mine/task.md
 call tasks_claim mine
 test "$(cat "$mine/artifacts/fixture")" = first
 echo late >&8
@@ -599,20 +658,18 @@ q=10_in_progress/question
 exec 9> "$q/artifacts/answer"
 echo saved >&9
 call tasks_block question ',"question":"Which region?","why":"Choose a region","options":["A. North","B. South"],"recommendation":"A"'
-test ! -e "$q"
-test -r 50_blocked/question/decision.md
+moved "$q" 50_blocked/question/decision.md
 test ! -e 50_blocked/question/artifacts
 if echo late >&9; then echo private-write; else echo denied; fi
 exec 9>&-
 call tasks_unblock question ',"answer":"North"'
-test ! -e 50_blocked/question
-test -r 00_todo/question/decision.md
+moved 50_blocked/question 00_todo/question/decision.md
 test ! -w 00_todo/question/task.md
 test ! -e 00_todo/question/artifacts
 call tasks_claim question
 test "$(cat "$q/artifacts/answer")" = saved
 call tasks_release question
-test -r 00_todo/question/task.md`)
+moved "$q" 00_todo/question/task.md`)
 	for path, want := range map[string]string{
 		filepath.Join(queue, tasks.StateInProgress, "mine/artifacts/fixture"): "resumed\n",
 		filepath.Join(member, tasks.StateTodo, "question/artifacts/answer"):   "saved\n",

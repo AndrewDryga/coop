@@ -428,7 +428,9 @@ func refreshQueueNotes(sources *repositorySources, repo, queue, view, assigned s
 				continue
 			}
 			if !seen[entry.Name()] {
-				if err := os.RemoveAll(filepath.Join(dest, entry.Name())); err != nil {
+				// Publish removal as a single rename. Deleting descendants
+				// in place exposes a partially retired task to a live mount.
+				if err := os.Rename(filepath.Join(dest, entry.Name()), filepath.Join(old, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
 			}

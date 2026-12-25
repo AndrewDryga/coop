@@ -13,6 +13,10 @@ A loop work box is told to change task state through the `coop-tasks` MCP server
 or writing outbox JSON — its prompt says so (internal/loop/prompts.go).
 Built-in loop workers get a filtered, read-only copy of each queue. The host
 refreshes live notes after channel calls. `tasks_get` remains authoritative.
+A move retires the previous note directory in one rename before deleting
+its contents. A guest can briefly cache the old name even after the host
+has replied. Never infer ownership from a visible directory. The live test
+checks both sides of the move and read-only notes while the view catches up.
 The three writable mounts are private to one launch and one leased folder.
 An interactive terminal or editor uses the same filtered view. Its single
 writable bind at `/coop/task-outputs` receives one folder per claim, including
@@ -356,6 +360,9 @@ The worker must retain its changed files in a recovery draft, including writes
 through files opened before the move. The archived folder keeps its prior bytes.
 
 ## Changelog
+
+- 2026-12-24 — Retire a task view atomically. Verify individual claim replies by ID and check the resulting paths instead of waiting for a persistent transport to close.
+- 2026-12-24 — Record engine and kernel versions with the actual protection selected. The completion fixture times the batch launch through checking the archive and counts retained output bytes.
 
 - 2026-12-24 — exercise an independent host move with unsaved evidence in a live box.
 
