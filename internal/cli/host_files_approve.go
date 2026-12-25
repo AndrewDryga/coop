@@ -166,6 +166,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	if kind := review.PersonalKind(); kind != "" {
 		heading = "Personal " + kind + " for future sessions"
 	}
+	if review.LocalWorker() {
+		heading = "Task " + ui.SafeInline(review.WorkerTask()) + " in this checkout"
+	}
 	if name := review.RebaseFork(); name != "" {
 		heading = "Rebase of fork " + ui.SafeInline(name)
 		if worker := review.WorkerTask(); worker != "" {
@@ -278,6 +281,9 @@ func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFile
 		return hostFilesAnswered(0, result, err)
 	}
 	prompt := hostFilesPrompt
+	if review.LocalWorker() {
+		prompt = "Apply the entire Git update for task " + ui.SafeInline(review.WorkerTask()) + " here when the loop resumes?"
+	}
 	if review.Setup() {
 		prompt = "Enable these hooks on this computer?"
 	}
@@ -327,6 +333,9 @@ func publishHostFiles(ctx context.Context, review box.HostFilesReview) (int, err
 	if review.Setup() && err == nil {
 		ui.OK("Setup hooks enabled")
 		result.Published = nil
+	}
+	if review.LocalWorker() && err == nil {
+		ui.OK("Approved task %s. Resume the loop to apply the Git update here.", ui.SafeInline(review.WorkerTask()))
 	}
 	if name := review.RebaseFork(); name != "" && err == nil {
 		ui.OK("Approved the Git update. Resume the loop for fork %s to apply it.", ui.SafeInline(name))

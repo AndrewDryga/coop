@@ -26,7 +26,7 @@ func localFixtureGit(t *testing.T, repo string, args ...string) string {
 }
 
 func TestLocalWorkerPublication(t *testing.T) {
-	for _, scenario := range []string{"commit", "staged", "owner", "helper", "switch", "local-file", "busy", "local-index", "local-installed", "local-branch", "moved", "already-live", "private-mode", "new-stage"} {
+	for _, scenario := range []string{"commit", "staged", "owner", "helper", "approve", "decline", "stale", "hook", "settings", "changed", "resume", "settings-resume", "parent", "input", "switch", "local-file", "busy", "local-index", "local-installed", "local-branch", "moved", "already-live", "private-mode", "new-stage"} {
 		t.Run(scenario, func(t *testing.T) {
 			spec, head, server := localCheckoutFixture(t)
 			host := spec.Repo
@@ -56,10 +56,18 @@ func TestLocalWorkerPublication(t *testing.T) {
 			switch scenario {
 			case "staged":
 				name = "src/draft"
-			case "helper":
+			case "helper", "approve", "decline", "stale", "changed", "resume", "parent", "input":
 				name = "src/check.sh"
+			case "hook":
+				name = "hooks/pre-commit"
+			case "settings", "settings-resume":
+				name = ".claude/settings.json"
 			}
-			putHostFile(t, g.dir, name, "candidate\n", 0644)
+			candidate := "candidate\n"
+			if scenario == "settings" || scenario == "settings-resume" {
+				candidate = `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash src/gone"}]}]}}`
+			}
+			putHostFile(t, g.dir, name, candidate, 0644)
 			if scenario == "already-live" {
 				if _, err := g.draft.edits.reconcile(ctx, []string{name}); err != nil {
 					t.Fatal(err)
@@ -98,6 +106,107 @@ func TestLocalWorkerPublication(t *testing.T) {
 			defer func() { hostFilePublishStep = nil }()
 			err := g.PublishLocalWorker(ctx, tip)
 			hostFilePublishStep = nil
+			switch scenario {
+			case "approve", "decline", "stale", "changed", "hook", "settings", "resume", "settings-resume", "parent", "input":
+				if !errors.Is(err, ErrLocalApproval) {
+					t.Fatalf("expected approval: %v", err)
+				}
+				if err := g.ParkWorker(); err != nil {
+					t.Fatal(err)
+				}
+				g = nil
+				groups, errReview := ReviewApprovalGroups(cfg, host)
+				if errReview != nil || len(groups) != 1 || !groups[0].LocalWorker() || groups[0].WorkerTask() != "mine" {
+					t.Fatalf("review %d %v", len(groups), errReview)
+				}
+				paths, errPaths := PendingApprovalFilePaths(cfg, host)
+				if errPaths != nil || len(paths) != 1 || paths[0] != name {
+					t.Fatalf("%q %v", paths, errPaths)
+				}
+				review := groups[0]
+				if scenario == "stale" {
+					putHostFile(t, host, ".claude/settings.json", "{}", 0644)
+					if _, err := review.Publish(ctx); err == nil {
+						t.Fatal("stale approval")
+					}
+					return
+				}
+				if scenario == "decline" {
+					_, err = review.Dismiss(ctx)
+				} else {
+					_, err = review.Publish(ctx)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := review.Publish(ctx); err == nil {
+					t.Fatal("answered twice")
+				}
+				if localFixtureGit(t, host, "rev-parse", "HEAD") != head {
+					t.Fatal("approval wrote the commit")
+				}
+				if groups, err := ReviewApprovalGroups(cfg, host); err != nil || len(groups) > 0 {
+					t.Fatalf("answered: %v %d", err, len(groups))
+				}
+				g = open()
+				if scenario == "changed" {
+					putHostFile(t, host, ".claude/settings.json", "{}", 0644)
+				}
+				if scenario == "resume" || scenario == "settings-resume" || scenario == "parent" || scenario == "input" {
+					hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+						if step == "local-file" {
+							return stop
+						}
+						return nil
+					}
+				}
+				err = g.PublishLocalWorker(ctx, tip)
+				if scenario == "resume" || scenario == "settings-resume" || scenario == "parent" || scenario == "input" {
+					hostFilePublishStep = nil
+					if !errors.Is(err, stop) {
+						t.Fatal(err)
+					}
+					if err = g.ParkWorker(); err != nil {
+						t.Fatal(err)
+					}
+					g = open()
+					if scenario == "parent" {
+						if err := os.Rename(filepath.Join(host, "src"), filepath.Join(host, "old-src")); err != nil {
+							t.Fatal(err)
+						}
+						putHostFile(t, host, name, candidate, 0644)
+					}
+					if scenario == "input" {
+						putHostFile(t, host, ".claude/settings.json", "{}", 0644)
+					}
+					err = g.PublishLocalWorker(ctx, tip)
+					if scenario == "parent" || scenario == "input" {
+						if err == nil || localFixtureGit(t, host, "rev-parse", "HEAD") != head {
+							t.Fatalf("accepted changed input: %v", err)
+						}
+						return
+					}
+				}
+				if scenario == "changed" || scenario == "decline" {
+					if err == nil || scenario == "decline" && !errors.Is(err, ErrLocalDeclined) {
+						t.Fatalf("wrong answer %v", err)
+					}
+					assertSource(t, host, name, "old helper")
+					if scenario == "decline" {
+						putHostFile(t, g.dir, name, "revised", 0644)
+						localFixtureGit(t, g.dir, "commit", "--amend", "-qm", "revised", "--", name)
+						fresh := localFixtureGit(t, g.dir, "rev-parse", "HEAD")
+						if err = g.PublishLocalWorker(ctx, fresh); !errors.Is(err, ErrLocalApproval) {
+							t.Fatalf("revised: %v", err)
+						}
+						groups, err := ReviewApprovalGroups(cfg, host)
+						if err != nil || len(groups) != 1 || groups[0].Digest() == review.Digest() {
+							t.Fatalf("reused decision: %v", err)
+						}
+					}
+					return
+				}
+			}
 			switch scenario {
 			case "busy":
 				if !errors.Is(err, stop) {
@@ -155,7 +264,7 @@ func TestLocalWorkerPublication(t *testing.T) {
 				if got := localFixtureGit(t, host, "rev-parse", "HEAD"); got != tip {
 					t.Fatalf("tip %q want %q", got, tip)
 				}
-				assertSource(t, host, name, "candidate\n")
+				assertSource(t, host, name, candidate)
 				if err := g.PublishLocalWorker(ctx, tip); err != nil {
 					t.Fatal(err)
 				}

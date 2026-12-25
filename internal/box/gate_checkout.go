@@ -321,6 +321,13 @@ func (g *GateCheckout) Close() error {
 		err = errors.Join(err, g.checkRoots())
 	} else if gateDirectoryMatches(g.dir, g.root) && (g.draft == nil || gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git)) {
 		if g.draft != nil {
+			if e := g.draft.edits; e != nil {
+				if p, err := e.readPublication(); err == nil && p.Request != "" && !p.Authorized {
+					if err := e.retireInvitation(context.Background(), p); err != nil {
+						return err
+					}
+				}
+			}
 			if err = g.draft.state.Remove(workerDraftFile); err == nil {
 				if err = g.draft.lock.Sync(); err == nil {
 					err = errors.Join(g.draft.state.RemoveAll(g.draft.record.Name), g.draft.state.RemoveAll(g.draft.record.Name+"-policies"))
@@ -363,6 +370,11 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 		spec.Workdir = Workdir(cfg, g.fork)
 	}
 	if g.draft != nil {
+		if e := g.draft.edits; e != nil {
+			if _, err := e.readPublication(); !errors.Is(err, os.ErrNotExist) {
+				return -1, errors.Join(err, errors.New("finish the pending task update before running more commands"))
+			}
+		}
 		bound, err := g.draft.startWriter(spec.Ctx, rt)
 		if err != nil {
 			return -1, err

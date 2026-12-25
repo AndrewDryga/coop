@@ -1780,6 +1780,8 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
             .tipped(if files.changes.iter().all(|c| c.setup) {
                 "Enables the hooks shown here. Network access stays as it is."
+            } else if files.changes.iter().any(|c| !c.worker_task.is_empty() && c.rebase_fork.is_empty()) {
+                "Approves the changes shown. The loop applies the task update here when it resumes."
             } else if files.changes.iter().any(|c| !c.rebase_fork.is_empty()) {
                 "Approves the changes shown. A fork applies its Git update when its loop resumes."
             } else if files.changes.iter().all(|c| !c.kind.is_empty()) {
@@ -1802,6 +1804,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
 fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str) {
     if first.setup {
         return ("Hooks from coop init".into(), "Check the existing scripts before enabling them. They can run automatically on this computer.");
+    }
+    if !first.worker_task.is_empty() && first.rebase_fork.is_empty() {
+        return (format!("Task {} in this checkout", first.worker_task), "When the loop resumes, it applies the whole Git update here. Some files can run on this computer.");
     }
     if !first.rebase_fork.is_empty() {
         if !first.worker_task.is_empty() {
@@ -1903,6 +1908,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
             return "Enable these hooks on this computer?".into();
         }
         let fork = &files.changes[0].rebase_fork;
+        if fork.is_empty() && !files.changes[0].worker_task.is_empty() {
+            return format!("Approve the changes for task {} here?", files.changes[0].worker_task);
+        }
         if !fork.is_empty() {
             if !files.changes[0].worker_task.is_empty() {
                 return format!("Approve the changes for task {} in fork {fork}?", files.changes[0].worker_task);

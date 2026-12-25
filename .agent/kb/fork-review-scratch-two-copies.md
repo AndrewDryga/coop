@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -146,7 +146,16 @@ by the owner after that attempt needs reconciliation, even when its content
 matches the original. Retain this journal until both the branch and index
 reflect the commit.
 
+For local task updates, `coop approve` records one answer against the private
+draft, task instance and complete commit. The loop writes helpers before their
+settings. On recovery, each changed path must still match its recorded state.
+Recheck the rest of the program inputs, helper link chain and parent identities.
+A declined or superseded proposal gets no authority over a revised commit.
+
 ## Changelog
+
+- 2026-12-24 — Verified approval, refusal, amended requests and recovery when
+  the approved settings change which files are protected.
 
 - 2026-12-24 — Checked local publication against partial staging, branch switches,
   a new merge and interrupted saves.

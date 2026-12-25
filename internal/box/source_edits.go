@@ -33,15 +33,18 @@ import (
 // host's rules can qualify a path. The draft cannot grant access by adding
 // an ignored file to its index or removing a policy file.
 type sourcePolicy struct {
-	profile  fsfilter.Profile
-	hidden   ignoreMachine
-	flags    map[string]uint32
-	excludes func(string) (bool, error)
-	git      []hostGitPath
+	profile         fsfilter.Profile
+	hidden          ignoreMachine
+	flags           map[string]uint32
+	review, private map[string]bool
+	inputs          map[string][32]byte
+	excludes        func(string) (bool, error)
+	git             []hostGitPath
 }
 
 func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) {
 	p := sourcePolicy{profile: s.policy.Profile, git: s.gitPaths, flags: map[string]uint32{}, excludes: shadowpath.NewDecider(s.root)}
+	p.review, p.private = map[string]bool{}, map[string]bool{}
 	// Tracked hook folders are editable inside the private checkout.
 	// Include them here even when mount policy needs no generated copy.
 	inventory := &filesystemInventory{objects: s.objects, paths: slices.Sorted(maps.Keys(s.objects))}
@@ -51,9 +54,17 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 	if inputs.err != nil {
 		return p, inputs.err
 	}
+	p.inputs = map[string][32]byte{}
+	for at, data := range inputs.files {
+		p.inputs[at] = sha256.Sum256(data)
+	}
 	for _, flags := range []map[string]uint32{rules.flags, rules.reserved} {
 		for name, f := range flags {
-			p.flags[fsfilter.NormalizeName(name, p.profile)] |= f
+			key := fsfilter.NormalizeName(name, p.profile)
+			p.flags[key] |= f
+			if f&(fsfilter.Frozen|fsfilter.ReadOnly) != 0 {
+				p.review[key] = true
+			}
 		}
 	}
 	named := readGitTargets(tree)
@@ -62,6 +73,7 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 		if dir != "" {
 			hooks.targets = append(hooks.targets, hostGitPath{Path: dir, Kind: hostsurface.GitHooksFolder})
 			p.flags[fsfilter.NormalizeName(dir, p.profile)] |= fsfilter.Frozen
+			p.review[fsfilter.NormalizeName(dir, p.profile)] = true
 		}
 	}
 	p.git = append(slices.Clone(p.git), hooks.resolve(tree)...)
@@ -75,6 +87,9 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 		}
 	}
 	excluded := slices.Concat(private, []string{forkspace.GenerationMarkerName, serviceApprovalMarker, networkstate.ProjectApprovalMarker})
+	for _, name := range excluded {
+		p.private[fsfilter.NormalizeName(name, p.profile)] = true
+	}
 	if cfg, _ := project.Load(s.root); cfg != nil {
 		excluded = append(excluded, cfg.Box.Dockerfile, cfg.Box.Compose)
 	}
@@ -87,27 +102,42 @@ func sourceRules(s *filesystemSnapshot, private []string) (sourcePolicy, error) 
 			return p, errors.New("invalid shared source task view")
 		}
 		excluded = append(excluded, rel)
+		p.private[fsfilter.NormalizeName(rel, p.profile)] = true
 	}
 	for _, name := range excluded {
 		if name != "" {
-			p.flags[fsfilter.NormalizeName(filepath.Clean(name), p.profile)] |= fsfilter.Frozen
+			key := fsfilter.NormalizeName(filepath.Clean(name), p.profile)
+			p.flags[key] |= fsfilter.Frozen
+			if !p.private[key] {
+				p.review[key] = true
+			}
 		}
 	}
 	return p, nil
 }
 
-func (p sourcePolicy) allows(name string) bool {
+func (p sourcePolicy) allows(name string) bool { return p.eligible(name, false) }
+
+// Review can authorize an identified startup input, never a hidden file,
+// task, private mount or repository store.
+func (p sourcePolicy) eligible(name string, review bool) bool {
 	if !fs.ValidPath(name) || name == "." || !utf8.ValidString(name) || strings.ContainsAny(name, "\\\x00") {
 		return false
 	}
 	key := hostsurface.Key(name)
+	input := hostsurface.AutomaticOnSave(name)
+	if _, ok := gitPathNamed(p.git, name); ok {
+		input = true
+	}
 	for rel := key; rel != "."; rel = path.Dir(rel) {
 		if rel == "" || rel == "/" || rel == ".." {
 			return false
 		}
 		switch path.Base(rel) {
-		case ".git", ".coop", ".coopignore", ".gitignore", ".gitmodules", ".gitattributes", ".claude", ".codex", ".mcp.json":
+		case ".git", ".coop":
 			return false
+		case ".coopignore", ".gitignore", ".gitmodules", ".gitattributes", ".claude", ".codex", ".mcp.json":
+			input = true
 		}
 	}
 	if strings.Contains("/"+key+"/", "/.agent/tmp/") || strings.Contains("/"+key+"/", "/.agent/tasks/") {
@@ -119,7 +149,11 @@ func (p sourcePolicy) allows(name string) bool {
 	}
 	for rel := normalized; rel != "."; rel = path.Dir(rel) {
 		flags := p.flags[rel]
-		if flags&(fsfilter.Secret|fsfilter.Frozen|fsfilter.ReadOnly) != 0 || rel == normalized && flags != 0 {
+		if p.private[rel] || flags&fsfilter.Secret != 0 {
+			return false
+		}
+		input = input || p.review[rel]
+		if !review && (flags&(fsfilter.Frozen|fsfilter.ReadOnly) != 0 || rel == normalized && flags != 0) {
 			return false
 		}
 		if foldedSecretName(path.Base(rel), p.profile) {
@@ -129,10 +163,7 @@ func (p sourcePolicy) allows(name string) bool {
 	if p.hidden.private(name, false, p.profile) {
 		return false
 	}
-	if _, ok := gitPathNamed(p.git, name); ok {
-		return false
-	}
-	if hostsurface.AutomaticOnSave(name) {
+	if review != input {
 		return false
 	}
 	hidden, err := p.excludes(name)
@@ -233,11 +264,19 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 			return nil, err
 		}
 		var saved saveRecord
-		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Policy != e.Policy || saved.Common == nil {
+		if err := json.Unmarshal(body, &saved); err != nil || saved.Roots != e.Roots || saved.Common == nil {
 			return nil, errors.New("the project or sharing rules changed, keeping both working copies")
 		}
 		if saved.Original == nil || saved.Outside == nil || saved.Host.Checkout == "" {
 			return nil, errors.New("worker draft has no publication baseline")
+		}
+		if saved.Policy != e.Policy {
+			// Only a verified pending installation may change its own rules.
+			// It must finish before the checkout can run another command.
+			p, err := e.readPublication()
+			if err != nil || !p.Authorized || p.Attempted == 0 || p.Policy != saved.Policy || p.Base != saved.Host || p.verifyFiles(e, false) != nil || !p.sameInputs(e.authority) {
+				return nil, errors.New("the project or sharing rules changed, keeping both working copies")
+			}
 		}
 		e.saveRecord = saved
 		return e, nil
@@ -270,7 +309,7 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !obj.mode.IsRegular() || !e.authority.allows(name) {
+		if !obj.mode.IsRegular() || (!e.authority.allows(name) && !e.authority.eligible(name, true)) {
 			continue
 		}
 		a, ok := readSource(e.roots[0], name)
@@ -391,7 +430,7 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
-		err := e.transfer(ctx, dst, name, from, to, e.unchangedGit)
+		err := e.transfer(ctx, dst, name, from, to, nil, e.unchangedGit)
 		if errors.Is(err, ErrHostFilesChanged) {
 			result.Conflicts = append(result.Conflicts, name)
 			continue
@@ -420,10 +459,14 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 
 var errSourceTransition = errors.New("the checkout changed during a live edit")
 
-func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState, valid func(context.Context) bool) error {
+func (e *sourceEdits) transfer(ctx context.Context, dst int, name string, from, to hostFileState, parents hostFileParents, valid func(context.Context) bool) error {
 	root := e.roots[dst]
-	parents := hostFileParents{}
-	dir, err := parents.walk(root, path.Dir(name), recordParent)
+	op := checkParent
+	if parents == nil {
+		parents = hostFileParents{}
+		op = recordParent
+	}
+	dir, err := parents.walk(root, path.Dir(name), op)
 	if err != nil {
 		return err
 	}

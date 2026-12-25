@@ -82,6 +82,11 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 	}
 	parent = hostFilesProject(parent)
 	ws := forkspace.Workspace(parent, id.Name)
+	return reviewGitUpdate(ctx, ws, parent, id, before, after, request, digest, worker, nil)
+}
+
+func reviewGitUpdate(ctx context.Context, ws, parent string, id forkspace.Identity, before, after, request, digest, worker string, local map[string]bool) (HostFilesReview, error) {
+	var empty HostFilesReview
 	inventory, err := filesystemObjects(ws)
 	if err != nil {
 		return empty, err
@@ -135,6 +140,9 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 				break
 			}
 			_, suffix, _ = strings.Cut(suffix, "/")
+		}
+		if local[name] && p.trigger == "" {
+			p.trigger = "Git or another tool can load this file on this computer."
 		}
 		if p.trigger != "" {
 			review = true
@@ -206,11 +214,11 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 				return empty, errors.New("a hidden startup file cannot be shown in a rebase review")
 			}
 		}
-		old, err := rebaseBlob(ctx, ws, p.from, p.oldMode, &budget)
+		old, err := rebaseBlob(ctx, ws, p.from, p.oldMode, &budget, p.path, local != nil)
 		if err != nil {
 			return empty, err
 		}
-		next, err := rebaseBlob(ctx, ws, p.to, p.newMode, &budget)
+		next, err := rebaseBlob(ctx, ws, p.to, p.newMode, &budget, p.path, local != nil)
 		if err != nil {
 			return empty, err
 		}
@@ -261,7 +269,7 @@ func (b *rebaseBlobBuffer) Write(data []byte) (int, error) {
 	return b.out.Write(data)
 }
 
-func rebaseBlob(ctx context.Context, ws, object, mode string, budget *int) (hostFileState, error) {
+func rebaseBlob(ctx context.Context, ws, object, mode string, budget *int, name string, checkout bool) (hostFileState, error) {
 	var file hostFileState
 	switch mode {
 	case "000000":
@@ -274,7 +282,13 @@ func rebaseBlob(ctx context.Context, ws, object, mode string, budget *int) (host
 		return file, errors.New("a linked file or submodule cannot be shown as an ordinary file in startup approval")
 	}
 	data := &rebaseBlobBuffer{budget: budget}
-	if err := forkspace.ObserveBlob(ctx, ws, object, data); err != nil {
+	var err error
+	if checkout {
+		err = forkspace.ObserveCheckoutBlob(ctx, ws, object, name, data)
+	} else {
+		err = forkspace.ObserveBlob(ctx, ws, object, data)
+	}
+	if err != nil {
 		return file, err
 	}
 	digest := sha256.Sum256(data.out.Bytes())
@@ -398,6 +412,9 @@ func RebaseDecision(ctx context.Context, parent string, id forkspace.Identity, d
 
 func (r HostFilesReview) answerRebase(ctx context.Context, yes bool) (HostFilesResult, error) {
 	var result HostFilesResult
+	if r.LocalWorker() {
+		return r.answerLocal(ctx, yes)
+	}
 	parent, id := r.rebase.Parent, r.rebase.Fork
 	unlock, err := forkspace.LockStateContext(ctx, parent, id.Name)
 	if err != nil {

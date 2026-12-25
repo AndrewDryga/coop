@@ -74,6 +74,17 @@ type surface struct {
 // The caller still checks ignored files, shared paths, hooks and helpers.
 func AutomaticOnSave(relPath string) bool {
 	s := classify("M", relPath, false)
+	switch s.when {
+	case "Copilot hooks", "Antigravity":
+		return false
+	case "MCP server":
+		// Keep project .mcp.json and configured servers protected. The
+		// editor's own tracked settings stay in ordinary Git review.
+		dir, base := path.Split(Key(relPath))
+		if base == "mcp.json" && (path.Base(path.Clean(dir)) == ".cursor" || path.Base(path.Clean(dir)) == ".vscode") {
+			return false
+		}
+	}
 	return s.automatic && s.when != whenEditor && s.reason != agentConfigReason
 }
 

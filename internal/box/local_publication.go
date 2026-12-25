@@ -76,15 +76,21 @@ const localJournal = "publication.json"
 type localPath struct {
 	Name, Object, GitMode string
 	Before, After         sourceVersion
+	Review                bool
+	Helpers               []hostHelper
 }
 
 type localPublication struct {
-	Base              localGitBase
-	Task              forkspace.ExecutionTaskRef
-	Draft, Tip, Index string
-	Paths             []localPath
-	Phase             string
-	Attempted         int
+	Base                      localGitBase
+	Task                      forkspace.ExecutionTaskRef
+	Draft, Tip, Index         string
+	Paths                     []localPath
+	Phase                     string
+	Attempted                 int
+	Policy, Request, Approval string
+	Authorized                bool
+	Parents                   hostFileParents
+	Inputs                    string
 }
 
 func (p localPublication) save(e *sourceEdits) error {
@@ -211,7 +217,8 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 		if staged[key] || e.Outside[key] || e.Outside[name] {
 			return fmt.Errorf("preserving outside staging or edits at %q", name)
 		}
-		if !now.allows(name) || !e.authority.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		review := !now.allows(name) || !e.authority.allows(name)
+		if (review && (!now.eligible(name, true) || !e.authority.eligible(name, true))) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return fmt.Errorf("kept %q for protected file review", name)
 		}
 		old, err := checkoutVersion(ctx, host, fields[2], name, strings.TrimPrefix(fields[0], ":"), &budget)
@@ -237,7 +244,7 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 		if !ok || !live.matches(common.Sum, common.Mode) {
 			return fmt.Errorf("host file changed at %q", name)
 		}
-		p.Paths = append(p.Paths, localPath{Name: name, Object: fields[3], GitMode: fields[1], Before: common, After: next})
+		p.Paths = append(p.Paths, localPath{Name: name, Object: fields[3], GitMode: fields[1], Before: common, After: next, Review: review})
 		return nil
 	})
 	if err != nil {
@@ -251,6 +258,14 @@ func (g *GateCheckout) prepareLocal(ctx context.Context, tip string) (localPubli
 	}
 	if err := p.update().Check(ctx, host); err != nil {
 		return p, err
+	}
+	for _, item := range p.Paths {
+		if item.Review {
+			if err := p.requestReview(ctx, e); err != nil {
+				return p, err
+			}
+			break
+		}
 	}
 	return p, p.save(e)
 }
@@ -271,25 +286,47 @@ func (g *GateCheckout) PublishLocalWorker(ctx context.Context, tip string) error
 		return err
 	}
 	e := g.draft.edits
-	var p localPublication
-	body, err := forkspace.ReadRecord(filepath.Join(e.stage.Name(), localJournal), "local worker publication", 128<<20)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		p, err = g.prepareLocal(ctx, tip)
-		if err != nil {
+	p, err := e.readPublication()
+	if err == nil && p.Tip != tip && p.Task == g.worker.task && p.Draft == g.draft.record.Name && !p.Authorized && p.Attempted == 0 && p.Phase == "prepared" {
+		if err = e.retireInvitation(ctx, p); err != nil {
 			return err
 		}
-	case err != nil:
-		return err
-	default:
-		if err := json.Unmarshal(body, &p); err != nil {
-			return err
-		}
-		if p.Tip != tip || p.Base != e.Host || p.Task != g.worker.task || p.Draft != g.draft.record.Name || len(p.Paths) == 0 {
-			return ErrHostFilesChanged
-		}
+		err = os.ErrNotExist
 	}
-	return p.finish(ctx, e)
+	if errors.Is(err, os.ErrNotExist) {
+		p, err = g.prepareLocal(ctx, tip)
+	}
+	if err != nil {
+		return err
+	}
+	if p.Tip != tip || p.Base != e.Host || p.Task != g.worker.task || p.Draft != g.draft.record.Name || len(p.Paths) == 0 {
+		return ErrHostFilesChanged
+	}
+	if p.Request == "" {
+		return p.finish(ctx, e)
+	}
+	home, err := hostFilesHome(g.parent)
+	if err != nil {
+		return err
+	}
+	return withHostFilesLock(ctx, home, func() error {
+		if setupWriters(g.parent) {
+			return errors.New("finish other boxes and services before publishing startup files")
+		}
+		if err := p.authorize(ctx, e, home); err != nil {
+			if !p.Authorized && (errors.Is(err, ErrLocalDeclined) || errors.Is(err, ErrHostFilesChanged)) {
+				return errors.Join(err, e.removeInvitation(home, p))
+			}
+			return err
+		}
+		if err := p.finish(ctx, e); err != nil {
+			return err
+		}
+		if err := os.Remove(localAnswerName(home, p.Request)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
 }
 
 func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
@@ -313,6 +350,9 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		if err != nil {
 			return err
 		}
+		if p.Authorized && !p.sameInputs(current) {
+			return ErrHostFilesChanged
+		}
 		budget := 128 << 20
 		staging, err := localStaged(ctx, host, p.Base.Head)
 		if err != nil {
@@ -330,11 +370,17 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if err != nil || !item.After.matchesGit(want) {
 				return errors.Join(err, fmt.Errorf("checkout conversion differs at %q", item.Name))
 			}
-			if !current.allows(item.Name) || !e.authority.allows(item.Name) {
+			if p.Authorized && p.Attempted > 0 && (current.allows(item.Name) || current.eligible(item.Name, true)) {
+				continue
+			}
+			if item.Review && !p.Authorized || !current.eligible(item.Name, item.Review) || !e.authority.eligible(item.Name, item.Review) {
 				return ErrHostFilesChanged
 			}
 		}
 		for i, item := range p.Paths {
+			if err := p.checkHelpers(e.roots[0], item); err != nil {
+				return err
+			}
 			live, ok := readSource(e.roots[0], item.Name)
 			if ok && live.matches(item.After.Sum, item.After.Mode) {
 				continue
@@ -346,11 +392,20 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 			if i < p.Attempted {
 				return ErrHostFilesChanged
 			}
+			if p.Parents != nil && src.exists {
+				dir, err := p.Parents.walk(e.roots[0], filepath.Dir(item.Name), createParent)
+				if err != nil {
+					return err
+				}
+				dir.Close()
+			}
 			p.Attempted = i + 1
 			if err := p.save(e); err != nil {
 				return err
 			}
-			if err := e.transfer(ctx, 0, item.Name, src, live, func(ctx context.Context) bool { return p.checked(ctx, e) == nil }); err != nil {
+			if err := e.transfer(ctx, 0, item.Name, src, live, p.Parents, func(ctx context.Context) bool {
+				return p.checked(ctx, e) == nil && p.checkHelpers(e.roots[0], item) == nil
+			}); err != nil {
 				return err
 			}
 			if err := publishStep("local-file", nil, item.Name); err != nil {
@@ -394,6 +449,11 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 		}
 		if err := p.checked(ctx, e); err != nil {
 			return err
+		}
+		for _, item := range p.Paths {
+			if err := p.checkHelpers(e.roots[0], item); err != nil {
+				return err
+			}
 		}
 		move := forkspace.GitRefCommand(ctx, host, "update-ref", "--no-deref", p.Base.Branch, p.Tip, p.Base.Head)
 		if err := move.Run(); err != nil && !p.installed(ctx, host) {

@@ -2582,6 +2582,10 @@ esac
         review["host_files"]["fork_review"] = json!(false);
         review["host_files"]["worker_task"] = json!("format-staged-files");
         assert_eq!(host_files_changes(&review)[0].worker_task, "format-staged-files");
+        review["host_files"].as_object_mut().unwrap().remove("rebase_fork");
+        let local = host_files_changes(&review);
+        assert!(local[0].rebase_fork.is_empty());
+        assert_eq!(local[0].worker_task, "format-staged-files");
         assert_eq!(host_files_args(&review, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, false)[0][2], "update");

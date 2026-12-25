@@ -23,8 +23,8 @@ func sourcePair(t *testing.T) (string, string, string, func(...string)) {
 	host = hostFilesProject(host)
 	for name, body := range map[string]string{
 		"source": "start", "src/draft": "unchanged", "src/gone": "present",
-		".gitignore":            ".vscode/*.json\n!.vscode/open.json\n.private/\n*.local\n",
-		".vscode/settings.json": "tracked", ".vscode/tasks.json": "personal", ".vscode/open.json": "visible",
+		".gitignore":       ".vscode/*.json\n!.vscode/open.json\n.private/\n*.local\n",
+		".vscode/mcp.json": "editor", ".vscode/settings.json": "tracked", ".vscode/tasks.json": "personal", ".vscode/open.json": "visible",
 		"src/.gitignore":        ".zed/*.json\n!.zed/keep.json\n",
 		".claude/settings.json": `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash src/check.sh"}]}]}}`,
 		"src/check.sh":          "old helper", "hooks/pre-commit": "old hook",
@@ -32,7 +32,7 @@ func sourcePair(t *testing.T) (string, string, string, func(...string)) {
 		putHostFile(t, host, name, body, 0644)
 	}
 	git("add", "-A")
-	git("add", "-f", ".vscode/settings.json")
+	git("add", "-f", ".vscode/settings.json", ".vscode/mcp.json")
 	git("commit", "-qm", "source fixture")
 	git("config", "core.hooksPath", "hooks")
 	putHostFile(t, host, "src/draft", "staged", 0644)
@@ -85,7 +85,7 @@ func TestSourceEditsMixedDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	private := []string{".vscode/launch.json", ".vscode/tasks.json", "src/.zed/tasks.json", "src/check.sh", "hooks/pre-commit", ".private/new", "other/.claude/settings.json", ".test.local", ".mcp.json"}
-	live := []string{"source", ".vscode/settings.json", ".vscode/open.json", "src/.zed/keep.json", "src/new/item"}
+	live := []string{"source", ".vscode/mcp.json", ".cursor/mcp.json", ".github/copilot/settings.json", ".agents/hooks.json", ".vscode/settings.json", ".vscode/open.json", "src/.zed/keep.json", "src/new/item"}
 	names := append(slices.Concat(private, live), "src/draft", "src/gone")
 	for _, name := range slices.Concat(private, live) {
 		putHostFile(t, work, name, "draft", 0644)
