@@ -420,6 +420,7 @@ func withHostFilesLock(ctx context.Context, home string, apply func() error) err
 
 // hostFileState is one file as it is on disk now, read without following a link.
 type hostFileState struct {
+	stamp   sourceStamp // only for scheduling a live save after a verified source read
 	exists  bool
 	data    []byte
 	sha256  string

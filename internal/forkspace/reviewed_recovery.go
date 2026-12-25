@@ -20,12 +20,17 @@ import (
 // and logical replacements. A pathname alone can name a different checkout
 // between a preview and a retry.
 func PublicationCheckout(ctx context.Context, repo string) (string, error) {
-	dir, common, err := gitDirsOf(repo)
+	view, err := snapshotGitView(ctx, repo, nil)
 	if err != nil {
 		return "", err
 	}
+	defer os.RemoveAll(view.dir)
+	return view.publicationCheckout(ctx, repo)
+}
+
+func (view *gitView) publicationCheckout(ctx context.Context, repo string) (string, error) {
 	sum := sha256.New()
-	for _, path := range []string{repo, dir, common} {
+	for _, path := range []string{repo, view.gitDir, view.commonDir} {
 		var st unix.Stat_t
 		if err := unix.Lstat(path, &st); err != nil {
 			return "", err
@@ -35,12 +40,40 @@ func PublicationCheckout(ctx context.Context, repo string) (string, error) {
 		}
 		fmt.Fprintf(sum, "%d/%d\n", st.Dev, st.Ino)
 	}
-	replacements, err := ObserveReplacements(ctx, repo)
+	replacements, err := replacementDigest(ctx, repo, view.observationEnv(IndependentGitEnv()))
 	if err != nil {
 		return "", err
 	}
 	sum.Write(replacements[:])
 	return fmt.Sprintf("%x", sum.Sum(nil)), nil
+}
+
+// PublicationHead binds a commit and branch to the same private copy of
+// HEAD, refs and replacements. No part of this query needs the index.
+// Empty revisions require the separate unborn-branch check.
+func PublicationHead(ctx context.Context, repo string) (identity, commit, branch string, err error) {
+	view, err := snapshotGitView(ctx, repo, nil)
+	if err != nil {
+		return "", "", "", err
+	}
+	defer os.RemoveAll(view.dir)
+	identity, err = view.publicationCheckout(ctx, repo)
+	if err != nil {
+		return "", "", "", err
+	}
+	env := view.observationEnv(IndependentGitEnv())
+	data, err := TrustedGitCommand(ctx, repo, env, "rev-parse", "--revs-only", "HEAD^{commit}", "--symbolic-full-name", "HEAD").Output()
+	if err != nil || ctx.Err() != nil {
+		return "", "", "", errors.Join(err, ctx.Err())
+	}
+	if len(data) == 0 {
+		return identity, "", "", nil
+	}
+	commit, branch, _ = strings.Cut(strings.TrimSuffix(string(data), "\n"), "\n")
+	if !ValidObjectID(commit) || strings.Contains(branch, "\n") || branch != "HEAD" && !strings.HasPrefix(branch, "refs/heads/") {
+		return "", "", "", errors.New("cannot identify the checked out branch")
+	}
+	return identity, commit, branch, nil
 }
 
 // IndexGeneration distinguishes the old staging area from a deliberate

@@ -329,3 +329,41 @@ func TestSourceSettingsAuthority(t *testing.T) {
 		t.Fatal("newly named helper did not change admission")
 	}
 }
+
+func TestSourceFirstCensus(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	ctx := t.Context()
+	if _, ok := e.first["source"]; !ok {
+		t.Fatal("missing verified source stamps")
+	}
+	putHostFile(t, host, "source", "saved", 0644)
+	putHostFile(t, work, "src/draft", "same-size", 0644)
+	if err := os.Remove(filepath.Join(work, "src/gone")); err != nil {
+		t.Fatal(err)
+	}
+	putHostFile(t, work, "new", "before start", 0644)
+	stop, err := e.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "source", "saved")
+	assertSource(t, host, "src/draft", "same-size")
+	assertSource(t, host, "src/gone", "")
+	assertSource(t, host, "new", "before start")
+	if e.first != nil {
+		t.Fatal("reused the baseline across a second start")
+	}
+	putHostFile(t, host, "source", "saved again", 0644)
+	stop, err = e.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, work, "source", "saved again")
+}

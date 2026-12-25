@@ -229,6 +229,7 @@ type sourceEdits struct {
 	roots          [2]*os.File
 	stage          *os.File
 	authority      sourcePolicy
+	first          sourceCensus
 	conflicts      map[string]bool
 	pending        map[string]bool
 	views, private []string
@@ -347,6 +348,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 	// review. Preserve the shared ancestor through rotation so the
 	// first scan imports host saves and retains any conflicts.
 	e.Common = map[string]sourceVersion{}
+	e.first = sourceCensus{}
 	carry := func(name string) bool {
 		if previous == nil || previous.Roots != e.Roots || !previous.authority.allows(name) || !e.authority.allows(name) {
 			return false
@@ -407,6 +409,7 @@ func openSourceBaseline(ctx context.Context, host, work, stage string, views, pr
 			return nil, fmt.Errorf("source changed while preparing the working copy: %q", name)
 		}
 		e.Common[name] = sourceVersion{a.sha256, a.mode}
+		e.first[name] = [2]sourceStamp{a.stamp, b.stamp}
 	}
 	e.Original = maps.Clone(e.Common)
 	if err := e.save(); err != nil {
@@ -464,6 +467,7 @@ func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, e
 	if !verify() {
 		return hostFileState{}, ErrHostFilesChanged
 	}
+	stamp := sourceStamp{fileIdentity{uint64(st.Dev), st.Ino}, st.Size, st.Ctim}
 	if out != nil {
 		hash := sha256.New()
 		n, err := io.Copy(io.MultiWriter(hash, out), io.LimitReader(file, st.Size))
@@ -473,14 +477,14 @@ func copySourceInto(root *os.File, name string, out io.Writer) (hostFileState, e
 		if n != st.Size || !verify() {
 			return hostFileState{}, ErrHostFilesChanged
 		}
-		return hostFileState{exists: true, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(hash.Sum(nil))}, nil
+		return hostFileState{stamp: stamp, exists: true, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(hash.Sum(nil))}, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxHostFileBytes+1))
 	if err != nil || int64(len(data)) != st.Size || !verify() {
 		return hostFileState{}, ErrHostFilesChanged
 	}
 	sum := sha256.Sum256(data)
-	return hostFileState{exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
+	return hostFileState{stamp: stamp, exists: true, data: data, mode: fs.FileMode(st.Mode).Perm(), sha256: hex.EncodeToString(sum[:])}, nil
 }
 
 type sourceChanges struct{ Sent, Received, Conflicts, Private []string }

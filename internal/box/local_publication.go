@@ -25,30 +25,18 @@ type localGitBase struct {
 }
 
 func observeLocalBase(ctx context.Context, host string) (localGitBase, error) {
-	var base localGitBase
-	id, err := forkspace.PublicationCheckout(ctx, host)
+	id, head, branch, err := forkspace.PublicationHead(ctx, host)
 	if err != nil {
-		return base, err
+		return localGitBase{}, err
 	}
-	head, err := forkspace.ObserveGit(ctx, host, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		branch, empty, confirm := forkspace.UnbornBranch(ctx, host)
-		if confirm != nil {
-			return base, errors.Join(err, confirm)
+	if head == "" {
+		name, empty, err := forkspace.UnbornBranch(ctx, host)
+		if err != nil {
+			return localGitBase{}, err
 		}
-		return localGitBase{Checkout: id, Branch: branch, Head: empty, Unborn: true}, nil
+		return localGitBase{Checkout: id, Branch: name, Head: empty, Unborn: true}, nil
 	}
-	// A detached checkout names HEAD itself. Preserve that distinction
-	// even when a branch points to the very same commit.
-	branch, err := forkspace.ObserveGit(ctx, host, "rev-parse", "--symbolic-full-name", "HEAD")
-	if err != nil {
-		return base, errors.New("cannot publish local work without a checked out branch")
-	}
-	base = localGitBase{Checkout: id, Branch: strings.TrimSuffix(string(branch), "\n"), Head: strings.TrimSuffix(string(head), "\n")}
-	if base.Branch != "HEAD" && !strings.HasPrefix(base.Branch, "refs/heads/") || !forkspace.ValidObjectID(base.Head) {
-		return base, errors.New("cannot identify the checked out branch")
-	}
-	return base, nil
+	return localGitBase{Checkout: id, Branch: branch, Head: head}, nil
 }
 
 // Include intent-to-add and index flags even when the staged bytes match

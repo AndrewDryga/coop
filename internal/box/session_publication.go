@@ -186,14 +186,6 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 			return p, fmt.Errorf("kept the change to sparse path %q in the session", name)
 		}
 	}
-	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
-	if err != nil {
-		return p, err
-	}
-	now, err := sourceRules(snap, e.private)
-	if err != nil {
-		return p, err
-	}
 	// The live watcher already handled ordinary saves. Revisit only
 	// files held during a Git transition and any overlapping edits.
 	for _, set := range []map[string]bool{e.pending, e.conflicts} {
@@ -223,6 +215,21 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 				names[key] = name
 			}
 		}
+	}
+	// No writes remain. A live save can finish before the command
+	// exits. Record that outcome for resume without assembling another
+	// publication. finish still verifies the host checkout.
+	if len(names) == 0 && len(p.TaskRequests) == 0 && p.Tip == p.Base.Head && initial == index {
+		p.Phase = "installed"
+		return p, p.save(e)
+	}
+	snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+	if err != nil {
+		return p, err
+	}
+	now, err := sourceRules(snap, e.private)
+	if err != nil {
+		return p, err
 	}
 	staged, err := p.Base.staged(ctx, host)
 	if err != nil {

@@ -325,10 +325,16 @@ func (e *sourceEdits) watchUntil(ctx context.Context, ended chan struct{}) (func
 	// Include files removed while parked. A first scan is mandatory:
 	// adopting current timestamps would lose edits since the handoff.
 	e.conflicts, e.pending = map[string]bool{}, map[string]bool{}
+	// The baseline already verified both open files. Compare the first
+	// census to those exact reads, never to a later walk. Parked sessions
+	// have no in-memory stamps and recheck their whole baseline.
 	for name := range e.Common {
-		e.pending[name] = true
+		if _, seen := e.first[name]; !seen {
+			e.pending[name] = true
+		}
 	}
-	w := sourceWatch{e, nil, e.pending}
+	w := sourceWatch{e, e.first, e.pending}
+	e.first = nil
 	if err := w.scan(ctx); err != nil {
 		return nil, err
 	}
