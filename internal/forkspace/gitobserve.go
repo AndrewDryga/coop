@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -407,7 +408,7 @@ func replacementDigest(ctx context.Context, repo string, env []string) (digest [
 // affect. Read HEAD and the requested index entries from the same private
 // snapshot. Never refresh the actual index or run a worktree filter.
 func ObserveReviewBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold bool) (string, error) {
-	return observeBase(ctx, repo, paths, linkedConfig, fold, false)
+	return observeBase(ctx, repo, paths, linkedConfig, fold, false, nil)
 }
 
 // ObserveSourceBase detects branch moves and changes to any staged entry,
@@ -417,10 +418,65 @@ func ObserveSourceBase(ctx context.Context, repo string) (string, error) {
 	if err := CheckGitPublication(repo); err != nil {
 		return "", err
 	}
-	return observeBase(ctx, repo, nil, nil, false, true)
+	return observeBase(ctx, repo, nil, nil, false, true, nil)
 }
 
-func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool) (string, error) {
+// SourceIndex describes the non-index checkout identity (including HEAD)
+// and names that cannot participate in independent working-file saves.
+// All three observations use a single private copy of the real index.
+type SourceIndex struct {
+	Checkout string
+	Staged   []string
+}
+
+func ObserveSourceIndex(ctx context.Context, repo string) (string, SourceIndex, error) {
+	var index SourceIndex
+	if err := CheckGitPublication(repo); err != nil {
+		return "", index, err
+	}
+	full, err := observeBase(ctx, repo, nil, nil, false, true, &index)
+	return full, index, err
+}
+
+func (index *SourceIndex) capture(ctx context.Context, repo string, env []string) error {
+	budget := 8 << 20
+	// Include intent-to-add (even an empty blob), unmerged rows, skip-
+	// worktree and assume-unchanged flags. Use literal NUL-delimited names.
+	for _, args := range [][]string{
+		{"diff-index", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", "HEAD", "--"},
+		{"ls-files", "-v", "-z", "--"},
+	} {
+		cmd := TrustedGitCommand(ctx, repo, env, args...)
+		if err := VisitGitRecords(cmd, func(row string) error {
+			if args[0] == "ls-files" {
+				if strings.HasPrefix(row, "H ") {
+					return nil
+				}
+				if len(row) < 3 || row[1] != ' ' {
+					return errors.New("invalid index flags")
+				}
+				row = row[2:]
+			}
+			if index.Checkout == "" {
+				return nil
+			}
+			budget -= len(row)
+			if len(index.Staged) >= 100000 || budget < 0 || !utf8.ValidString(row) || !filepath.IsLocal(row) || row == "." || filepath.Clean(row) != row {
+				// Large sparse indexes can flag every omitted file. Keep
+				// the full fingerprint and skip only the per-path shortcut.
+				*index = SourceIndex{}
+				return nil
+			}
+			index.Staged = append(index.Staged, row)
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func observeBase(ctx context.Context, repo string, paths []string, linkedConfig []byte, fold, whole bool, index *SourceIndex) (string, error) {
 	view, err := snapshotGitView(ctx, repo, linkedConfig)
 	if err != nil {
 		return "", err
@@ -507,6 +563,12 @@ func observeBase(ctx context.Context, repo string, paths []string, linkedConfig 
 	}
 	if digest != sha256.Sum256(nil) {
 		_ = enc.Encode([]any{"replacements", digest[:]})
+	}
+	if index != nil {
+		index.Checkout = hex.EncodeToString(sum.Sum(nil))
+		if err := index.capture(ctx, repo, env); err != nil {
+			return "", err
+		}
 	}
 	prefix := ":(literal)"
 	if fold {

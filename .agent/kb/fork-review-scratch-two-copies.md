@@ -170,7 +170,15 @@ A loop receipt binds the change and tree across host signing for this check.
 It cannot authorize a concurrent host close. A changed base needs a fresh
 answer. Never replay a decline or an interrupted install as a new proposal.
 
+An index change can leave unrelated live saves safe. Check the branch,
+exact commit and operation state on both sides. Keep previously staged,
+currently staged and flagged paths pending, including their ancestors
+and descendants. Recheck both full index fingerprints before the write.
+Never replace the original publication baseline with this observation.
+
 ## Changelog
+
+- 2026-12-24. Checked unrelated live saves during staging in both directions.
 
 - 2026-12-24. Verified disjoint pending reviews, cold receipt checks and host declines.
 

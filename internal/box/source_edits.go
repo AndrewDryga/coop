@@ -179,6 +179,7 @@ type saveRecord struct {
 	Roots  [2][2]uint64
 	Policy string
 	Git    [2]string
+	Index  [2]forkspace.SourceIndex
 	Common map[string]sourceVersion
 	// Never infer ownership from Common. An edit from the host can also
 	// advance the last shared version.
@@ -303,7 +304,7 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 		}
 	}
 	for i, root := range e.roots {
-		e.Git[i], err = forkspace.ObserveSourceBase(ctx, root.Name())
+		e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -312,9 +313,16 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 	if err != nil {
 		return nil, err
 	}
-	e.Outside, err = localStaged(ctx, host, e.Host.Head)
-	if err != nil {
-		return nil, err
+	if e.Index[0].Checkout != "" {
+		e.Outside = map[string]bool{}
+		for _, name := range e.Index[0].Staged {
+			e.Outside[hostsurface.Key(name)] = true
+		}
+	} else {
+		e.Outside, err = localStaged(ctx, host, e.Host.Head)
+		if err != nil {
+			return nil, err
+		}
 	}
 	e.Common = map[string]sourceVersion{}
 	for name, obj := range s.objects {
@@ -386,6 +394,10 @@ type sourceChanges struct{ Sent, Received, Conflicts, Private []string }
 // transition is handled separately, as one operation. Names are hints,
 // never authority to publish a protected input.
 func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
+	return e.reconcileAt(ctx, names, e.Git)
+}
+
+func (e *sourceEdits) reconcileAt(ctx context.Context, names []string, observed [2]string) (sourceChanges, error) {
 	var result sourceChanges
 	if len(names) == 0 {
 		return result, nil
@@ -442,7 +454,7 @@ func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChan
 			result.Conflicts = append(result.Conflicts, name)
 			continue
 		}
-		err := e.transfer(ctx, dst, name, from, to, nil, e.unchangedGit)
+		err := e.transfer(ctx, dst, name, from, to, nil, func(ctx context.Context) bool { return e.matchesGit(ctx, observed) })
 		if errors.Is(err, ErrHostFilesChanged) {
 			result.Conflicts = append(result.Conflicts, name)
 			continue

@@ -237,3 +237,58 @@ func TestSourceEditsResumeAndGitTransition(t *testing.T) {
 	assertSource(t, work, "source", "keep private")
 	assertSource(t, host, "source", "editor")
 }
+
+func TestSourceEditsIndependentStaging(t *testing.T) {
+	ctx := t.Context()
+	host, work, stage, git := sourcePair(t)
+	putHostFile(t, host, "owner", "original", 0644)
+	git("add", "owner")
+	e := seedSourcePair(t, host, work, stage)
+	git("restore", "--staged", "--", "owner")
+	putHostFile(t, host, "owner", "saved", 0644)
+	git("rm", "--", "src/gone")
+	putHostFile(t, work, "source", "staged", 0644)
+	git("-C", work, "add", "source")
+	putHostFile(t, work, "source", "unstaged", 0644)
+	putHostFile(t, work, "intent", "private", 0644)
+	git("-C", work, "add", "-N", "intent")
+	putHostFile(t, work, "from-worker", "created", 0644)
+	putHostFile(t, host, "src/new", "editor", 0644)
+	stop, err := e.watch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	assertSource(t, host, "from-worker", "created")
+	assertSource(t, work, "src/new", "editor")
+	assertSource(t, host, "source", "start")
+	assertSource(t, work, "src/draft", "unstaged")
+	assertSource(t, work, "owner", "original")
+	assertSource(t, work, "src/gone", "present")
+	assertSource(t, host, "intent", "")
+	for _, name := range []string{"source", "owner", "src/gone", "intent"} {
+		if !e.pending[name] {
+			t.Fatalf("lost pending %s", name)
+		}
+	}
+	if got := forkspace.GitOut(work, "show", ":source"); got != "staged" {
+		t.Fatalf("lost staging %q", got)
+	}
+	// An index change between scan and transfer cancels the write.
+	putHostFile(t, work, "from-worker", "resaved", 0644)
+	ready, observed := e.independentSaves(ctx, []string{"from-worker"})
+	if len(ready) != 1 {
+		t.Fatal("unrelated staging blocked save")
+	}
+	git("-C", work, "add", "from-worker")
+	if _, err := e.reconcileAt(ctx, ready, observed); !errors.Is(err, errSourceTransition) {
+		t.Fatalf("racing staging: %v", err)
+	}
+	assertSource(t, host, "from-worker", "created")
+	git("commit", "-qm", "different tip")
+	if ready, _ := e.independentSaves(ctx, []string{"unrelated"}); len(ready) > 0 {
+		t.Fatal("crossed a new host commit")
+	}
+}

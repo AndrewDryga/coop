@@ -114,7 +114,7 @@ func (e *sourceEdits) advanceLocal(ctx context.Context, before, tip string) erro
 		if i == 1 && e.Git[i] == "" {
 			continue
 		}
-		e.Git[i], err = forkspace.ObserveSourceBase(ctx, root.Name())
+		e.Git[i], e.Index[i], err = forkspace.ObserveSourceIndex(ctx, root.Name())
 		if err != nil {
 			return err
 		}

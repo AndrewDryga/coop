@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
@@ -127,14 +128,62 @@ func hasNestedStore(root *os.File, name string) bool {
 	return false
 }
 
-func (e *sourceEdits) unchangedGit(ctx context.Context) bool {
+func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
 	for i, root := range e.roots {
 		now, err := forkspace.ObserveSourceBase(ctx, root.Name())
-		if err != nil || now != e.Git[i] {
+		if err != nil || now != observed[i] {
 			return false
 		}
 	}
 	return true
+}
+
+// An index operation on a different file must not freeze the whole
+// editor. A changed branch, commit or operation still holds every path.
+// Never adopt the transient index as a publication or recovery baseline.
+func (e *sourceEdits) independentSaves(ctx context.Context, names []string) ([]string, [2]string) {
+	observed := e.Git
+	if len(names) == 0 || e.matchesGit(ctx, observed) {
+		return names, observed
+	}
+	held, parents := map[string]bool{}, map[string]bool{}
+	for i, root := range e.roots {
+		before := e.Index[i]
+		if e.Git[i] == "" || before.Checkout == "" {
+			return nil, observed
+		}
+		full, after, err := forkspace.ObserveSourceIndex(ctx, root.Name())
+		if err != nil || after.Checkout != before.Checkout {
+			return nil, observed
+		}
+		observed[i] = full
+		for _, changes := range [][]string{before.Staged, after.Staged} {
+			for _, name := range changes {
+				key := hostsurface.Key(name)
+				if !fs.ValidPath(key) || key == "." {
+					return nil, observed
+				}
+				held[key] = true
+				for k := path.Dir(key); k != "."; k = path.Dir(k) {
+					parents[k] = true
+				}
+			}
+		}
+	}
+	ready := names[:0]
+	for _, name := range names {
+		key := hostsurface.Key(name)
+		if !fs.ValidPath(key) || key == "." || parents[key] {
+			continue
+		}
+		for key != "." && !held[key] {
+			key = path.Dir(key)
+		}
+		if key == "." {
+			ready = append(ready, name)
+		}
+	}
+	return ready, observed
 }
 
 type sourceWatch struct {
@@ -170,12 +219,13 @@ func (w *sourceWatch) scan(ctx context.Context) error {
 		}
 		names = append(names, name)
 	}
-	if len(names) == 0 || !w.edits.unchangedGit(ctx) {
+	names, observed := w.edits.independentSaves(ctx, names)
+	if len(names) == 0 {
 		return ctx.Err()
 	}
 	// A completed transfer on the next census is a no-op. A conflict
 	// waits for another change to either version, independently of others.
-	result, err := w.edits.reconcile(ctx, names)
+	result, err := w.edits.reconcileAt(ctx, names, observed)
 	if errors.Is(err, errSourceTransition) {
 		return nil
 	}
