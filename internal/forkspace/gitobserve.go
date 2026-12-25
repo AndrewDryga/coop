@@ -158,6 +158,17 @@ func snapshotCommand(ctx context.Context, repository string, mode observationMod
 	return snapshotCommandWithEnv(ctx, repository, mode, IndependentGitEnv(), args...)
 }
 
+func (view *gitView) copyExclude(repository string) error {
+	exclude, err := readCheckoutExclude(repository, view.commonDir, nil)
+	if err != nil || exclude == nil {
+		return err
+	}
+	if err := os.Mkdir(filepath.Join(view.dir, "info"), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(view.dir, "info", "exclude"), exclude, 0o600)
+}
+
 func snapshotCommandWithEnv(ctx context.Context, repository string, mode observationMode, env []string, args ...string) (_ *exec.Cmd, _ func(), err error) {
 	view, err := fsckGitView(ctx, repository)
 	if err != nil {
@@ -184,17 +195,8 @@ func snapshotCommandWithEnv(ctx context.Context, repository string, mode observa
 	}
 	// Tracked entries are independent of the repository's ignore rules.
 	if mode != observeIndex {
-		exclude, err := readCheckoutExclude(repository, view.commonDir, nil)
-		if err != nil {
+		if err := view.copyExclude(repository); err != nil {
 			return nil, nil, err
-		}
-		if exclude != nil {
-			if err = os.Mkdir(filepath.Join(view.dir, "info"), 0o700); err != nil {
-				return nil, nil, err
-			}
-			if err = os.WriteFile(filepath.Join(view.dir, "info", "exclude"), exclude, 0o600); err != nil {
-				return nil, nil, err
-			}
 		}
 	}
 	cmd := TrustedGitCommand(ctx, repository, view.observationEnv(env), args...)

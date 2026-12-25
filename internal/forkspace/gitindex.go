@@ -76,6 +76,10 @@ func ImportTrackedEntries(ctx context.Context, source string, update *exec.Cmd) 
 		return err
 	}
 	defer cleanup()
+	return importStages(ctx, list, update)
+}
+
+func importStages(ctx context.Context, list, update *exec.Cmd) error {
 	pipe, err := list.StdoutPipe()
 	if err != nil {
 		return err
@@ -175,21 +179,28 @@ func CapturePrivateIndex(ctx context.Context, repo string, skipped func(string) 
 	if err := CheckGitPublication(repo); err != nil {
 		return "", err
 	}
-	before, err := IndexGeneration(ctx, repo)
-	if err != nil {
-		return "", err
-	}
 	v, err := fsckGitView(ctx, repo)
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(v.dir)
-	env := append(v.observationEnv(IndependentGitEnv()), "GIT_INDEX_FILE="+filepath.Join(v.dir, "candidate-index"))
+	// Read every stage, intent and sparse flag from the exact copy
+	// hashed here. Reopen the live store independently at the end.
+	before, err := v.snapshotIndexGeneration(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := v.copyExclude(repo); err != nil {
+		return "", err
+	}
+	original := v.observationEnv(IndependentGitEnv())
+	observe := func(args ...string) *exec.Cmd { return TrustedGitCommand(ctx, repo, original, args...) }
+	env := append(slices.Clone(original), "GIT_INDEX_FILE="+filepath.Join(v.dir, "candidate-index"))
 	git := func(args ...string) *exec.Cmd { return TrustedGitCommand(ctx, repo, env, args...) }
 	if err := git("read-tree", "--empty").Run(); err != nil {
 		return "", err
 	}
-	if err := ImportTrackedEntries(ctx, repo, git("update-index", "-z", "--index-info")); err != nil {
+	if err := importStages(ctx, observe("ls-files", "--stage", "-z", "--"), git("update-index", "-z", "--index-info")); err != nil {
 		return "", err
 	}
 	tree, err := git("write-tree").Output()
@@ -202,11 +213,11 @@ func CapturePrivateIndex(ctx context.Context, repo string, skipped func(string) 
 	}
 	// --index-info drops the intent-to-add flag. Never turn an intention
 	// into a staged empty file. Keep such an index in the private checkout.
-	if _, err := ObserveGit(ctx, repo, "diff", "--cached", "--quiet", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", id, "--"); err != nil {
+	if err := observe("diff", "--cached", "--quiet", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", id, "--").Run(); err != nil {
 		return "", errors.Join(errors.New("keep incomplete staging in the private checkout"), err)
 	}
 	if skipped != nil {
-		if err := VisitSkipped(ctx, repo, skipped); err != nil {
+		if err := visitSkipped(observe("ls-files", "--stage", "-z", "-v", "--"), skipped); err != nil {
 			return "", err
 		}
 	}
@@ -223,6 +234,10 @@ func VisitSkipped(ctx context.Context, repo string, skipped func(string) error) 
 		return err
 	}
 	defer cleanup()
+	return visitSkipped(list, skipped)
+}
+
+func visitSkipped(list *exec.Cmd, skipped func(string) error) error {
 	return VisitGitRecords(list, func(row string) error {
 		if !strings.HasPrefix(row, "S ") && !strings.HasPrefix(row, "s ") {
 			return nil

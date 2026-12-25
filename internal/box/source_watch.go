@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -138,13 +139,16 @@ func (e *sourceEdits) matchesGit(ctx context.Context, observed [2]string) bool {
 	if e.Host.Folder {
 		return e.Host.sameFolder(e.roots[0].Name())
 	}
+	var check sync.WaitGroup
+	var matched [2]bool
 	for i, root := range e.roots {
-		now, err := forkspace.ObserveSourceBase(ctx, root.Name())
-		if err != nil || now != observed[i] {
-			return false
-		}
+		check.Go(func() {
+			now, err := forkspace.ObserveSourceBase(ctx, root.Name())
+			matched[i] = err == nil && now == observed[i]
+		})
 	}
-	return true
+	check.Wait()
+	return matched[0] && matched[1]
 }
 
 // An index operation on a different file must not freeze the whole
@@ -314,6 +318,25 @@ func (w *sourceWatch) exchange(ctx context.Context) error {
 	}
 	for _, name := range result.Conflicts {
 		w.edits.conflicts[name] = true
+	}
+	// Suppress only our own write. A fresh stat alone could hide a
+	// same-size editor save after the rename. Keep the original stamp
+	// on the sending side so concurrent edits there get another scan.
+	for dst, names := range [2][]string{result.Sent, result.Received} {
+		for _, name := range names {
+			base := w.edits.Common[name]
+			file, ok := w.edits.readEdit(w.edits.roots[dst], name)
+			if !ok || !file.matches(base.Sum, base.Mode) {
+				continue
+			}
+			stamp := w.last[name]
+			stamp[dst] = file.stamp
+			if stamp == [2]sourceStamp{} {
+				delete(w.last, name)
+			} else {
+				w.last[name] = stamp
+			}
+		}
 	}
 	return nil
 }

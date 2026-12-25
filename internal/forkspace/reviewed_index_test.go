@@ -249,3 +249,17 @@ func TestPrivateIndexTree(t *testing.T) {
 		})
 	}
 }
+
+func TestCapturePrivateIndexRejectsChangeDuringVisit(t *testing.T) {
+	repo, git := viewTestRepo(t)
+	git("update-index", "--skip-worktree", "tracked.txt")
+	var visited string
+	_, err := CapturePrivateIndex(t.Context(), repo, func(name string) error {
+		visited = name
+		git("update-index", "--no-skip-worktree", "tracked.txt")
+		return nil
+	})
+	if visited != "tracked.txt" || err == nil || !strings.Contains(err.Error(), "staging changed") {
+		t.Fatalf("visited %q, capture returned %v", visited, err)
+	}
+}

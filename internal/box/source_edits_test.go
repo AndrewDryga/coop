@@ -380,3 +380,31 @@ func openSourceEdits(ctx context.Context, host, work, stage string, views, priva
 func (e *sourceEdits) reconcile(ctx context.Context, names []string) (sourceChanges, error) {
 	return e.reconcileAt(ctx, names, e.Git)
 }
+
+func TestSourceWatchSkipsOwnWritesOnly(t *testing.T) {
+	host, work, stage, _ := sourcePair(t)
+	e := seedSourcePair(t, host, work, stage)
+	w := sourceWatch{edits: e, last: e.first, pending: map[string]bool{}}
+	e.conflicts = make(map[string]bool)
+	for i, pair := range [][2]string{{host, work}, {work, host}, {host, work}} {
+		value := []string{"saved", "other", ""}[i]
+		if value == "" {
+			if err := os.Remove(filepath.Join(pair[0], "source")); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			putHostFile(t, pair[0], "source", value, 0644)
+		}
+		if err := w.exchange(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		assertSource(t, pair[1], "source", value)
+		now, err := e.census(t.Context())
+		if err != nil || w.last["source"] != now["source"] {
+			t.Fatalf("own transfer scheduled as a new edit at step %d (%v)", i, err)
+		}
+		if _, kept := w.last["source"]; value == "" && kept {
+			t.Fatal("kept deleted file in census")
+		}
+	}
+}

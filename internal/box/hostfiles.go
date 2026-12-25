@@ -2001,10 +2001,15 @@ func sameNamedFile(dir *os.File, name string, fd int) bool {
 // openParentAt opens the folder that holds rel, each part without following a link, and returns
 // rel's last name. With create it makes the folders that are missing.
 func openParentAt(root *os.File, rel string, create bool) (*os.File, string, error) {
-	parts := strings.Split(path.Clean(rel), "/")
-	if !filepath.IsLocal(filepath.FromSlash(rel)) || len(parts) == 0 {
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return nil, "", fmt.Errorf("%q is not a path in the project", rel)
 	}
+	clean := path.Clean(rel)
+	if !create && path.Dir(clean) != "." {
+		dir, err := safefile.OpenDir(root, path.Dir(clean))
+		return dir, path.Base(clean), err
+	}
+	parts := strings.Split(clean, "/")
 	dir, err := safefile.CloneDir(root)
 	if err != nil {
 		return nil, "", err

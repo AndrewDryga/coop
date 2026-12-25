@@ -84,6 +84,10 @@ func IndexGeneration(ctx context.Context, repo string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(view.dir)
+	return view.snapshotIndexGeneration(ctx)
+}
+
+func (view *gitView) snapshotIndexGeneration(ctx context.Context) (string, error) {
 	root, err := safefile.OpenRoot(view.gitDir)
 	if err != nil {
 		return "", err
