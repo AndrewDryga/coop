@@ -134,6 +134,7 @@ pub struct FileChange {
     /// A fork whose loop applies the entire Git update on resume.
     pub rebase_fork: String,
     pub fork_review: bool,
+    pub session_update: bool,
     pub worker_task: String,
     pub setup: bool,
     /// The path as coop prints it for a person, and create, modify, delete or mode.
@@ -1000,7 +1001,7 @@ fn group_changes(files: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { setup: files["setup"].as_bool().unwrap_or(false), worker_task: files["worker_task"].as_str().map(drawn).unwrap_or_default(), fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
+            FileChange { session_update: files["session_update"].as_bool().unwrap_or(false), setup: files["setup"].as_bool().unwrap_or(false), worker_task: files["worker_task"].as_str().map(drawn).unwrap_or_default(), fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }
@@ -2586,6 +2587,10 @@ esac
         let local = host_files_changes(&review);
         assert!(local[0].rebase_fork.is_empty());
         assert_eq!(local[0].worker_task, "format-staged-files");
+        assert!(!local[0].session_update);
+        review["host_files"]["worker_task"] = json!("");
+        review["host_files"]["session_update"] = json!(true);
+        assert!(host_files_changes(&review)[0].session_update);
         assert_eq!(host_files_args(&review, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, false)[0][2], "update");

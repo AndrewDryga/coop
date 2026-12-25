@@ -793,7 +793,9 @@ func ReviewApprovalGroups(cfg *config.Config, repo string) ([]HostFilesReview, e
 	setup, setupErr := setupGroups(normal.Repo)
 	local, localErr := localGroups(normal.Repo)
 	groups = append(append(append(groups, rebases...), setup...), local...)
-	err = errors.Join(err, rebaseErr, setupErr, localErr)
+	sessions, sessionErr := sessionGroups(cfg, normal.Repo)
+	groups = append(groups, sessions...)
+	err = errors.Join(err, rebaseErr, setupErr, localErr, sessionErr)
 	if normal.Pending() {
 		if normal.Waiting() && len(normal.Applicable()) == 0 {
 			// Nothing in it can be answered yet, so what can be comes first.

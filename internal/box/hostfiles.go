@@ -564,6 +564,7 @@ type HostFilesReview struct {
 	personal *personalReview
 	rebase   *rebaseReview
 	setup    *setupReview
+	session  *sessionReview
 	Repo     string
 	Changes  []HostFileChange
 }
@@ -1200,6 +1201,9 @@ func hiddenCharacter(text []byte) (line int, found rune, ok bool) {
 // both versions. A candidate that changes, a host file that changes and a new proposal all give
 // another digest; a change that cannot be applied is not part of it.
 func (r HostFilesReview) Digest() string {
+	if r.session != nil {
+		return r.session.Digest
+	}
 	if r.setup != nil {
 		return r.setupDigest()
 	}
@@ -1400,6 +1404,9 @@ func (r HostFilesReview) shown(current HostFilesReview) []HostFileChange {
 // Dismiss remembers that a person said no to exactly these changes, or was shown the ones that
 // cannot be applied. A running box keeps its proposal; one that has ended has it moved to kept/.
 func (r HostFilesReview) Dismiss(ctx context.Context) (HostFilesResult, error) {
+	if r.session != nil {
+		return r.answerSession(ctx, false)
+	}
 	if r.setup != nil {
 		return r.answerSetup(ctx, false)
 	}
@@ -1451,6 +1458,9 @@ func publishStep(step string, dir *os.File, name string) error {
 // box started from (or already the candidate, after an interrupted run); and only then writes. A
 // change that cannot be applied stays out and stops no other.
 func (r HostFilesReview) Publish(ctx context.Context) (HostFilesResult, error) {
+	if r.session != nil {
+		return r.answerSession(ctx, true)
+	}
 	if r.setup != nil {
 		return r.answerSetup(ctx, true)
 	}

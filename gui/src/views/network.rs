@@ -1780,6 +1780,8 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
         None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
             .tipped(if files.changes.iter().all(|c| c.setup) {
                 "Enables the hooks shown here. Network access stays as it is."
+            } else if files.changes.iter().any(|c| c.session_update) {
+                "Applies the session update here now. Review the working files, staging and commits together."
             } else if files.changes.iter().any(|c| !c.worker_task.is_empty() && c.rebase_fork.is_empty()) {
                 "Approves the changes shown. The loop applies the task update here when it resumes."
             } else if files.changes.iter().any(|c| !c.rebase_fork.is_empty()) {
@@ -1802,6 +1804,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
 
 /// What a group of proposed files is, and what a yes to it does.
 fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str) {
+    if first.session_update {
+        return ("Session update in this checkout".into(), "Apply the working files, staging and commits together. Some files can run on this computer.");
+    }
     if first.setup {
         return ("Hooks from coop init".into(), "Check the existing scripts before enabling them. They can run automatically on this computer.");
     }
@@ -1833,7 +1838,7 @@ fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str
 
 /// The files under one heading: the project's own, or one kind of one agent's.
 fn file_groups(changes: &[crate::approve::FileChange]) -> impl Iterator<Item = &[crate::approve::FileChange]> {
-    changes.chunk_by(|a, b| a.setup == b.setup && a.rebase_fork == b.rebase_fork && a.worker_task == b.worker_task && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
+    changes.chunk_by(|a, b| a.session_update == b.session_update && (!a.session_update || a.origin == b.origin) && a.setup == b.setup && a.rebase_fork == b.rebase_fork && a.worker_task == b.worker_task && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
 }
 
 /// The files boxes propose to change on this computer, and each agent's own for its future
@@ -1904,6 +1909,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
         return format!("Approve {several} changes?");
     }
     if let Some(files) = files {
+        if files.changes[0].session_update {
+            return "Apply this session update here now?".into();
+        }
         if files.changes[0].setup {
             return "Enable these hooks on this computer?".into();
         }

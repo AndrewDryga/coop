@@ -136,8 +136,11 @@ func (g *GateCheckout) PublishSession(ctx context.Context) error {
 	} else if err != nil {
 		return err
 	}
-	if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != e.Host || p.OriginalBase != d.record.Base || p.Request != "" {
+	if p.Staging == nil || p.Staging.Before != d.record.InitialIndex || p.Base != e.Host || p.OriginalBase != d.record.Base {
 		return ErrHostFilesChanged
+	}
+	if p.Request != "" {
+		return g.requestSessionApproval(ctx, p)
 	}
 	return p.finish(ctx, e)
 }

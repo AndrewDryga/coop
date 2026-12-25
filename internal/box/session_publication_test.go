@@ -268,3 +268,190 @@ func TestSessionRetainsUnverifiedFile(t *testing.T) {
 	assertSource(t, g.Dir(), "large", body+"b")
 	assertSource(t, host, "large", body)
 }
+
+func TestSessionApproval(t *testing.T) {
+	for _, scenario := range []string{"accept", "decline", "interrupted", "stale", "altered", "different index", "lock", "helper", "working only", "new helper", "helper versions", "decline after policy", "display", "resumed helper", "installed", "resume with writer"} {
+		t.Run(scenario, func(t *testing.T) {
+			host, _, _, _ := sourcePair(t)
+			ctx := t.Context()
+			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir()}
+			spec := RunSpec{Ctx: ctx, Repo: host, ActivityRepo: host, ActivityKind: forkspace.ExecutionInteractive}
+			g, run, checkpoint, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, SessionCheckpoint{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := run.Repo
+			old := localFixtureGit(t, host, "rev-parse", "HEAD")
+			const setting = ".claude/settings.json"
+			updated := `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"bash src/check.sh"}]}]},"env":{"COOP_TEST":"on"}}`
+			if scenario == "new helper" || scenario == "helper versions" {
+				updated = strings.Replace(updated, "src/check.sh", "source", 1)
+			}
+			putHostFile(t, work, setting, updated, 0644)
+			putHostFile(t, work, "source", "also changed", 0644)
+			if scenario != "working only" {
+				localFixtureGit(t, work, "commit", "-qm", "update", "--only", "--", "source", setting)
+			}
+			if scenario == "helper versions" {
+				putHostFile(t, work, "source", "private", 0644)
+				localFixtureGit(t, work, "add", "source")
+				putHostFile(t, work, "source", "also changed", 0644)
+			}
+			if scenario == "different index" {
+				putHostFile(t, work, setting, "{}", 0644)
+				localFixtureGit(t, work, "add", setting)
+			}
+			tip := localFixtureGit(t, work, "rev-parse", "HEAD")
+			proposalErr := g.PublishSession(ctx)
+			if err := g.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "different index" || scenario == "helper versions" {
+				if proposalErr == nil || errors.Is(proposalErr, ErrSessionApproval) {
+					t.Fatalf("reviewed ambiguous versions: %v", proposalErr)
+				}
+				return
+			}
+			if !errors.Is(proposalErr, ErrSessionApproval) {
+				t.Fatalf("proposal: %v", proposalErr)
+			}
+			review := func() HostFilesReview {
+				groups, err := ReviewApprovalGroups(cfg, host)
+				if err != nil || len(groups) != 1 || !groups[0].SessionUpdate() {
+					t.Fatalf("review: %d %v", len(groups), err)
+				}
+				return groups[0]
+			}
+			r := review()
+			if len(r.Changes) != 2 || r.Digest() != review().Digest() || localFixtureGit(t, host, "rev-parse", "HEAD") != old {
+				t.Fatal("unstable preview or early publication")
+			}
+			assertSource(t, host, "source", "start")
+			switch scenario {
+			case "new helper":
+				var shown bool
+				for _, c := range r.Changes {
+					if c.Path == "source" {
+						for _, row := range c.Diff {
+							shown = shown || strings.Contains(row.Text, "also changed")
+						}
+					}
+				}
+				if !shown {
+					t.Fatal("missing command diff")
+				}
+			case "display":
+				r.Changes[0].Diff = nil
+				if _, err := r.Publish(ctx); err == nil {
+					t.Fatal("accepted different review")
+				}
+				return
+			case "decline", "decline after policy":
+				if scenario == "decline after policy" {
+					putHostFile(t, host, ".gitignore", "*.js", 0644)
+				}
+				if _, err := r.Dismiss(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.Publish(ctx); err == nil {
+					t.Fatal("replayed decline")
+				}
+				assertSource(t, work, setting, updated)
+				assertSource(t, host, "source", "start")
+				return
+			case "lock":
+				release, _, err := cfg.TryLock("ref", host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = r.Publish(ctx)
+				release()
+				if err == nil {
+					t.Fatal("crossed ref lock")
+				}
+			case "interrupted", "resumed helper", "resume with writer":
+				hostFilePublishStep = func(step string, _ *os.File, _ string) error {
+					if step == "local-index" {
+						return io.ErrClosedPipe
+					}
+					return nil
+				}
+				_, err = r.Publish(ctx)
+				hostFilePublishStep = nil
+				if !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("expected interruption: %v", err)
+				}
+				r = review()
+				if scenario == "resume with writer" {
+					again, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, checkpoint)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer again.Close()
+					writer, err := registerMountWriter(ctx, host)
+					if err != nil {
+						t.Fatal(err)
+					}
+					blocked := again.PublishSession(ctx)
+					if err := writer.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if blocked == nil {
+						t.Fatal("continued while another writer was active")
+					}
+					if err := again.PublishSession(ctx); err != nil {
+						t.Fatal(err)
+					}
+					if groups, err := ReviewApprovalGroups(cfg, host); err != nil || len(groups) != 0 {
+						t.Fatalf("stale invitation: %v %d", err, len(groups))
+					}
+					return
+				}
+				if scenario == "resumed helper" {
+					putHostFile(t, host, "src/check.sh", "later", 0644)
+					if _, err = r.Publish(ctx); err == nil {
+						t.Fatal("accepted changed helper after interruption")
+					}
+					return
+				}
+			case "stale", "altered", "helper":
+				switch scenario {
+				case "stale":
+					putHostFile(t, host, "source", "owner", 0644)
+				case "altered":
+					putHostFile(t, work, setting, "{}", 0644)
+				case "helper":
+					putHostFile(t, host, "src/check.sh", "changed helper", 0644)
+				}
+				if _, err := r.Publish(ctx); err == nil {
+					t.Fatal("accepted stale proposal")
+				}
+				if localFixtureGit(t, host, "rev-parse", "HEAD") != old {
+					t.Fatal("moved host branch")
+				}
+				return
+			}
+			if _, err := r.Publish(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if localFixtureGit(t, host, "rev-parse", "HEAD") != tip {
+				t.Fatal("wrong branch tip")
+			}
+			assertSource(t, host, "source", "also changed")
+			assertSource(t, host, setting, updated)
+			if scenario == "installed" {
+				again, _, _, err := OpenSessionCheckout(cfg, runtime.Runtime{}, spec, checkpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer again.Close()
+				if err := again.PublishSession(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.Publish(ctx); err == nil {
+				t.Fatal("reused approval")
+			}
+		})
+	}
+}

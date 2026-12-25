@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -646,5 +648,48 @@ env={ KEY="unshown-value" }
 	}
 	if next, _ := approveJSONRun(t, a); next.HostFiles != nil {
 		t.Fatal("accepted settings appeared again")
+	}
+}
+
+func TestApproveSessionUpdate(t *testing.T) {
+	a, _ := servicesProject(t, "", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	repo, git := gitRepo(t)
+	repo, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.RepoOverride = repo
+	a.cfg.LocalDir = t.TempDir()
+	const setting = ".claude/settings.json"
+	writeHostFileFixture(t, filepath.Join(repo, setting), "{}")
+	git("add", setting)
+	git("commit", "-qm", "settings")
+	spec := box.RunSpec{Repo: repo, ActivityRepo: repo, ActivityKind: forkspace.ExecutionInteractive, Ctx: t.Context()}
+	g, run, _, err := box.OpenSessionCheckout(a.cfg, runtime.Runtime{}, spec, box.SessionCheckpoint{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const edited = `{"env":{"TEST":"on"}}`
+	writeHostFileFixture(t, filepath.Join(run.Repo, setting), edited)
+	if err := g.PublishSession(t.Context()); !errors.Is(err, box.ErrSessionApproval) {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := approveJSONRun(t, a)
+	if doc.HostFiles == nil || !doc.HostFiles.SessionUpdate || len(doc.HostFiles.Changes) != 1 || readHostFileFixture(t, filepath.Join(repo, setting)) != "{}" {
+		t.Fatalf("preview: %+v", doc.HostFiles)
+	}
+	if code, out, err := answerHostFilesRun(t, a, doc.HostFiles.Digest, "--yes"); code != 0 || err != nil {
+		t.Fatalf("apply: %v %v %s", code, err, out)
+	}
+	if readHostFileFixture(t, filepath.Join(repo, setting)) != edited {
+		t.Fatal("approval did not apply session immediately")
+	}
+	if again, _ := approveJSONRun(t, a); again.HostFiles != nil {
+		t.Fatal("approval still pending")
 	}
 }

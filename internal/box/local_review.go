@@ -242,15 +242,30 @@ func (p *localPublication) authorize(ctx context.Context, e *sourceEdits, home s
 	if err != nil {
 		return err
 	}
+	return p.acceptGroup(group, e)
+}
+
+func (p *localPublication) acceptGroup(group HostFilesReview, e *sourceEdits) error {
+	order := orderHostHelpers(group.Changes)
+	if len(group.Changes) != len(p.Paths) || len(order) != len(p.Paths) || len(group.Applicable()) != len(group.Changes) {
+		return ErrHostFilesChanged
+	}
 	files := map[string]localPath{}
 	for _, f := range p.Paths {
 		files[f.Name] = f
 	}
-	for i, j := range orderHostHelpers(group.Changes) {
+	for i, j := range order {
 		c := group.Changes[j]
-		f := files[c.Path]
+		f, ok := files[c.Path]
+		if !ok {
+			return ErrHostFilesChanged
+		}
+		delete(files, c.Path)
 		f.Helpers = c.helpers
 		p.Paths[i] = f
+	}
+	if len(files) != 0 {
+		return ErrHostFilesChanged
 	}
 	p.Parents = group.parents
 	p.Authorized = true

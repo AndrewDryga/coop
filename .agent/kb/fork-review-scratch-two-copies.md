@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/box/session_checkout.go, internal/box/session_publication.go, internal/forkspace/gitindex.go, internal/forkspace/lfs.go, internal/loop/local_worker.go, internal/box/local_forward.go, internal/box/local_replay.go, internal/box/local_review.go, internal/box/local_publication.go, internal/box/local_publication_test.go, internal/box/source_edits.go, internal/box/source_watch.go, internal/box/source_edits_test.go, internal/box/gate_checkout_live_test.go, internal/forkspace/gitobserve.go, internal/box/hostfiles_policy.go, internal/hostsurface/codex.go, internal/hostsurface/claude.go, internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go, internal/box/session_review.go]
 updated: 2026-12-24
 ---
 
@@ -183,9 +183,16 @@ branches can remain. A straight-line update checks each commit and
 separates the working bytes from the tree that records staged changes.
 After an interruption use the saved publication journal. An incomplete
 index, an unresolved file or an overlapping outside save keeps the draft.
+A stopped session can leave a single invitation in `coop approve`. The
+session digest covers the displayed changes, the exact commit and index
+endpoints, file versions, parents and local programs. Approving applies it
+immediately under the ref lock. The task worker instead consumes its
+answer on resume. A decline needs only the untouched host journal.
 The checkout API alone does not establish which launchers use it.
 
 ## Changelog
+
+- 2026-12-24. Checked session approval, helper ordering and interrupted publication.
 
 - 2026-12-24. Checked session recovery, partial staging and LFS payloads.
 

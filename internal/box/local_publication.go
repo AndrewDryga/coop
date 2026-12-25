@@ -92,6 +92,7 @@ type localPublication struct {
 	Phase                     string
 	Attempted                 int
 	Policy, Request, Approval string
+	Display string `json:",omitempty"`
 	Authorized                bool
 	Parents                   hostFileParents
 	Inputs                    string
@@ -503,6 +504,21 @@ func (p localPublication) finish(ctx context.Context, e *sourceEdits) error {
 	}
 	if err := p.verifyFiles(e, true); err != nil {
 		return err
+	}
+	if p.Authorized {
+		snap, err := captureRememberedFilesystemSnapshot(ctx, host, e.authority.profile, nil, e.views...)
+		if err != nil {
+			return err
+		}
+		current, err := sourceRules(snap, e.private)
+		if err != nil || !p.sameInputs(current) {
+			return errors.Join(err, ErrHostFilesChanged)
+		}
+		for _, item := range p.Paths {
+			if err := p.checkHelpers(e.roots[0], item); err != nil {
+				return err
+			}
+		}
 	}
 	// A verified decision commit may have the same tree as its parent.
 	if len(p.Paths) == 0 {

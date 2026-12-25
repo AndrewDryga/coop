@@ -689,10 +689,13 @@ review also checks the current commit. Outside an operation, an unrelated commit
 on the same branch leaves the review valid. If Git is writing the index, let it
 finish and reopen the review.
 
-A task that must change one of these files, such as a hook script, goes the same way: the agent
-writes the new version under `/coop/host-files/` and says so in its report. A commit made in the
-box cannot include the file, so in `coop loop` the task's commit comes without that change. Apply
-the change in the app or with `coop approve`, then commit the file on the host.
+If a box writes a proposal under `/coop/host-files/`, apply the change in the app
+or with `coop approve`, then commit the file on the host.
+
+When the review shows a **session update**, approval applies the working files,
+staging and commits together in this checkout. Check the branch, the settings
+and the programs they run. Declining keeps the private copy. A **task update**
+waits for the loop to resume after you approve it.
 
 The review shows every line that changes, with three unchanged lines around each place. co:op lists
 a change with the reason and leaves it out of the yes when it cannot show it whole or cannot apply

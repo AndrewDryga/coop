@@ -25,11 +25,12 @@ const (
 
 // approveHostFilesJSON is the host files review in coop approve --json.
 type approveHostFilesJSON struct {
-	Setup        bool   `json:"setup,omitempty"`
-	PersonalKind string `json:"personal_kind,omitempty"`
-	RebaseFork   string `json:"rebase_fork,omitempty"`
-	WorkerTask   string `json:"worker_task,omitempty"`
-	ForkReview   bool   `json:"fork_review,omitempty"`
+	SessionUpdate bool   `json:"session_update,omitempty"`
+	Setup         bool   `json:"setup,omitempty"`
+	PersonalKind  string `json:"personal_kind,omitempty"`
+	RebaseFork    string `json:"rebase_fork,omitempty"`
+	WorkerTask    string `json:"worker_task,omitempty"`
+	ForkReview    bool   `json:"fork_review,omitempty"`
 	// Digest names the changes a yes applies: the ones with no refused and no conflict.
 	// coop approve --host-files-digest <digest> --yes applies them, and --no declines them.
 	Digest  string                `json:"digest"`
@@ -86,7 +87,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{Setup: review.Setup(), PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), WorkerTask: review.WorkerTask(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{SessionUpdate: review.SessionUpdate(), Setup: review.Setup(), PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), WorkerTask: review.WorkerTask(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
@@ -165,6 +166,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	}
 	if kind := review.PersonalKind(); kind != "" {
 		heading = "Personal " + kind + " for future sessions"
+	}
+	if review.SessionUpdate() {
+		heading = "Session update in this checkout"
 	}
 	if review.LocalWorker() {
 		heading = "Task " + ui.SafeInline(review.WorkerTask()) + " in this checkout"
@@ -281,6 +285,9 @@ func approveHostFilesGroup(ctx context.Context, w io.Writer, review box.HostFile
 		return hostFilesAnswered(0, result, err)
 	}
 	prompt := hostFilesPrompt
+	if review.SessionUpdate() {
+		prompt = "Apply the session’s working files, staging and commits here now?"
+	}
 	if review.LocalWorker() {
 		prompt = "Apply the entire Git update for task " + ui.SafeInline(review.WorkerTask()) + " here when the loop resumes?"
 	}

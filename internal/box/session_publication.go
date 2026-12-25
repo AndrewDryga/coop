@@ -16,6 +16,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/randid"
 	"github.com/AndrewDryga/coop/internal/safefile"
 	"golang.org/x/sys/unix"
 )
@@ -55,7 +56,16 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 				}
 			}
 			if !e.authority.allows(name) {
-				return fmt.Errorf("kept %q for session review", name)
+				// Never use the final working bytes to approve a different
+				// version in an earlier commit or in the index.
+				if !e.authority.eligible(name, true) {
+					return fmt.Errorf("kept %q in the private session", name)
+				}
+				current, ok := readSource(e.roots[1], name)
+				next, err := checkoutVersion(ctx, draft, fields[3], name, fields[1], &budget)
+				if err != nil || !ok || !(sourceVersion{current.sha256, current.mode}).matchesGit(next) {
+					return errors.Join(err, fmt.Errorf("kept different versions of %q in the session", name))
+				}
 			}
 			names[key] = name
 			if fields[1] != "000000" {
@@ -65,30 +75,8 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 		}
 		return forkspace.VisitTreeDelta(ctx, draft, before, after, visit)
 	}
-	if e.Host.Head != tip {
-		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--first-parent", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
-		if err != nil {
-			return nil, err
-		}
-		next := e.Host.Head
-		for row := range strings.SplitSeq(strings.TrimSpace(string(history)), "\n") {
-			pair := strings.Fields(row)
-			if len(pair) != 2 || pair[1] != next {
-				return nil, errors.New("preserving non-linear session history for review")
-			}
-			if err := delta(pair[1], pair[0]); err != nil {
-				return nil, err
-			}
-			next = pair[0]
-		}
-		if next != tip {
-			return nil, errors.New("session history no longer follows its original branch")
-		}
-	}
-	if update.Before != update.After {
-		if err := delta(update.Before, update.After); err != nil {
-			return nil, err
-		}
+	if err := e.visitSessionTrees(ctx, tip, update, delta); err != nil {
+		return nil, err
 	}
 	for tree, paths := range payloads {
 		if err := forkspace.PublishChangedLFS(ctx, draft, e.roots[0].Name(), tree, paths); err != nil {
@@ -96,6 +84,36 @@ func (e *sourceEdits) sessionChanges(ctx context.Context, tip string, update for
 		}
 	}
 	return names, nil
+}
+
+func (e *sourceEdits) visitSessionTrees(ctx context.Context, tip string, update forkspace.ReviewedIndexUpdate, delta func(string, string) error) error {
+	draft := e.roots[1].Name()
+	if e.Host.Head != tip {
+		history, err := forkspace.ObserveGit(ctx, draft, "rev-list", "--reverse", "--first-parent", "--parents", "--max-count=4097", tip, "^"+e.Host.Head)
+		if err != nil {
+			return err
+		}
+		next := e.Host.Head
+		for row := range strings.SplitSeq(strings.TrimSpace(string(history)), "\n") {
+			pair := strings.Fields(row)
+			if len(pair) != 2 || pair[1] != next {
+				return errors.New("preserving non-linear session history for review")
+			}
+			if err := delta(pair[1], pair[0]); err != nil {
+				return err
+			}
+			next = pair[0]
+		}
+		if next != tip {
+			return errors.New("session history no longer follows its original branch")
+		}
+	}
+	if update.Before != update.After {
+		if err := delta(update.Before, update.After); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // prepareSession runs after the last writer retires, under host ref
@@ -144,7 +162,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 	// files held during a Git transition and any overlapping edits.
 	for _, set := range []map[string]bool{e.pending, e.conflicts} {
 		for name := range set {
-			if !e.authority.allows(name) {
+			if !e.authority.allows(name) && !e.authority.eligible(name, true) {
 				continue
 			}
 			key := hostsurface.Key(name)
@@ -172,7 +190,8 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 		return p, err
 	}
 	for _, name := range slices.Sorted(maps.Values(names)) {
-		if staged[hostsurface.Key(name)] || !e.authority.allows(name) || !now.allows(name) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
+		review := !e.authority.allows(name) || !now.allows(name)
+		if staged[hostsurface.Key(name)] || !e.authority.eligible(name, review) || !now.eligible(name, review) || hasNestedStore(e.roots[0], name) || hasNestedStore(e.roots[1], name) {
 			return p, fmt.Errorf("kept %q for session review", name)
 		}
 		live, ok := readSource(e.roots[0], name)
@@ -181,7 +200,7 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 		if !ok || !found || !live.matches(common.Sum, common.Mode) {
 			return p, fmt.Errorf("%w at %q", ErrHostFilesChanged, name)
 		}
-		p.Paths = append(p.Paths, localPath{Name: name, Before: common, After: sourceVersion{src.sha256, src.mode}})
+		p.Paths = append(p.Paths, localPath{Name: name, Review: review, Before: common, After: sourceVersion{src.sha256, src.mode}})
 	}
 	imported := map[string]bool{p.Base.Head: true}
 	for _, oid := range []string{p.Tip, initial, index} {
@@ -194,6 +213,11 @@ func (e *sourceEdits) prepareSession(ctx context.Context, initial string) (local
 	}
 	if err := p.update().Check(ctx, host); err != nil {
 		return p, err
+	}
+	if slices.ContainsFunc(p.Paths, func(f localPath) bool { return f.Review }) {
+		p.Request = randid.Hex(16)
+		p.Policy = e.Policy
+		p.Inputs = p.inputDigest(e.authority)
 	}
 	return p, p.save(e)
 }
