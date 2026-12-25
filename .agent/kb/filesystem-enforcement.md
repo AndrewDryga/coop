@@ -325,6 +325,15 @@ Tests: `TestFilesystemSnapshotProtectsGitMetadata`, `TestFilesystemSnapshotProte
 
 ### Private Git folder
 
+Private checkouts keep their own Git settings. On Apple, a fresh VM can assign
+a different inode number to the same file. The first lookup can report the
+owner as root before the guest user mapping takes effect. The guest Git
+launcher refreshes the index before sparse checkout changes and twice before
+`git rebase --abort`. Without the second pass Git tried to replace a protected
+`.coopignore` during an abort. Conflicted stages, genuine edits and sparse
+flags stay under Git's control. The refresh runs only in the guest. It takes
+the original global options and leaves standard input for the requested command.
+
 gitsettings.go gives every box that can write a checkout with a real `.git` folder a place where
 Git can save settings, under every protection backend. Each launch builds a new folder on the host
 (`~/.local/state/coop/git-settings/<sha256 of the real path>/boxes/<id>`, mode 0700) and mounts it
@@ -1409,6 +1418,10 @@ driver options to rewrite and no changed volume definition to prompt about.
 Check the exact target inside a real service, including a second session.
 
 ## Changelog
+
+- 2026-12-25 — Checked the same private checkout across fresh Apple VMs.
+  A sparse change now removes clean files and keeps edits. Aborting a rebase
+  leaves the protected policy and private settings in place.
 
 - 2026-12-25 — Preserve service subdirectories with Compose 2.26 and newer clients.
 

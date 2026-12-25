@@ -806,12 +806,54 @@ func TestGitLauncherShellcheck(t *testing.T) {
 	if err != nil {
 		t.Skip("shellcheck not installed")
 	}
+	for name, body := range map[string]string{"project": GitLauncherScript(), "apple": appleCheckoutGitScript()} {
+		script := filepath.Join(t.TempDir(), "git")
+		if err := os.WriteFile(script, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(sc, "--severity=warning", script).CombinedOutput(); err != nil {
+			t.Errorf("shellcheck flagged the %s git launcher:\n%s", name, out)
+		}
+	}
+}
+
+func TestAppleCheckoutGitLauncher(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "git")
-	if err := os.WriteFile(script, []byte(GitLauncherScript()), 0o644); err != nil {
+	fake := t.TempDir()
+	if err := os.WriteFile(script, []byte(appleCheckoutGitScript()), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(sc, "--severity=warning", script).CombinedOutput(); err != nil {
-		t.Errorf("shellcheck flagged the git launcher:\n%s", out)
+	if err := os.WriteFile(filepath.Join(fake, "git"), []byte(fakeGit+"cat\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args    []string
+		refresh int
+	}{
+		{[]string{"status"}, 0},
+		{[]string{"sparse-checkout", "list"}, 0},
+		{[]string{"log", "sparse-checkout", "set"}, 0},
+		{[]string{"rebase", "--continue"}, 0},
+		{[]string{"rebase", "--abort"}, 2},
+		{[]string{"sparse-checkout", "set", "--stdin"}, 1},
+	} {
+		file := filepath.Join(t.TempDir(), "calls")
+		options := []string{"-C", "a b", "-c", "test.value=sparse-checkout"}
+		args := append(slices.Clone(options), tc.args...)
+		cmd := exec.Command(script, args...)
+		cmd.Env = []string{"PATH=" + fake + ":" + os.Getenv("PATH"), "FAKE_CALLS=" + file}
+		cmd.Stdin = strings.NewReader("src\n")
+		got, err := cmd.CombinedOutput()
+		if err != nil || string(got) != "unset\x00unset\x00"+strings.Join(args, "\x00")+"\x00src\n" {
+			t.Fatalf("Git %q: %q %v", args, got, err)
+		}
+		want := "\x01" + strings.Join(args, " ") + "\n"
+		for range tc.refresh {
+			want = "\x01" + strings.Join(options, " ") + " update-index -q --unmerged --ignore-submodules --refresh\n" + want
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != want {
+			t.Errorf("calls %q, want %q: %v", data, want, err)
+		}
 	}
 }
 

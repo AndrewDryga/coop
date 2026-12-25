@@ -18,6 +18,13 @@ func (s *workerQueueStub) WorkerQueues() ([]string, string, string, string) {
 	return []string{s.root}, s.root, "mine", s.outbox
 }
 func (s *workerQueueStub) StartOutputs(draft string, check, refresh, showProposal func(string) error) (func() error, error) {
+	// Like TaskLease.PrepareOutputs, supply even empty folders before the
+	// runtime resolves the bind sources. Apple never creates them for us.
+	for _, name := range []string{"artifacts", "screenshots", "tmp"} {
+		if err := os.Mkdir(filepath.Join(draft, name), 0700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+	}
 	s.draft, s.check, s.refresh, s.showProposal = draft, check, refresh, showProposal
 	return func() error { return nil }, nil
 }
@@ -43,6 +50,18 @@ func TestWorkerQueueVisibilityAndRefresh(t *testing.T) {
 	}
 	if len(files.mounts) != 4 || !files.mounts[0].RO {
 		t.Fatalf("mounts %v", files.mounts)
+	}
+	for _, m := range files.mounts[1:] {
+		name := filepath.Base(m.Target)
+		info, err := os.Lstat(m.Source)
+		if err != nil || !info.IsDir() || m.RO || m.Source != filepath.Join(server.draft, name) {
+			t.Fatalf("missing private output mount %+v: %v", m, err)
+		}
+		if name != "artifacts" {
+			if _, err := os.Lstat(filepath.Join(queue, task, name)); !os.IsNotExist(err) {
+				t.Fatalf("created original %s: %v", name, err)
+			}
+		}
 	}
 	view := files.mounts[0].Source
 	for _, name := range []string{".env", "private.txt", "hidden/file"} {

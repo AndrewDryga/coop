@@ -2240,8 +2240,12 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			spec.gateTmpfs = gateTmpfsOption(scratchBytes)
 		}
 	}
-	if spec.gitSettingsDir != "" {
-		launcher, err := artifacts.writeFile(artifacts.parent, GitLauncherScript())
+	if spec.gitSettingsDir != "" || (spec.gateCheckout != nil && rt.IsApple()) {
+		script := GitLauncherScript()
+		if spec.gitSettingsDir == "" {
+			script = appleCheckoutGitScript()
+		}
+		launcher, err := artifacts.writeFile(artifacts.parent, script)
 		if err != nil {
 			return -1, fmt.Errorf("assemble git launcher: %w", err)
 		}
@@ -5214,8 +5218,12 @@ func assembleOptions(cfg *config.Config, initProcess bool, spec RunSpec, mounts 
 	if spec.hostFilesDir != "" {
 		args = append(args, "--mount", networkMount("bind", spec.hostFilesDir, HostFilesPath, false))
 	}
-	if spec.gitSettingsDir != "" && spec.gitLauncherFile != "" {
-		args = append(args, gitSettingsArgs(spec.gitSettingsDir, spec.gitLauncherFile, workdir)...)
+	if spec.gitLauncherFile != "" {
+		if spec.gitSettingsDir != "" {
+			args = append(args, gitSettingsArgs(spec.gitSettingsDir, spec.gitLauncherFile, workdir)...)
+		} else {
+			args = append(args, "-v", spec.gitLauncherFile+":"+GitLauncherPath+":ro")
+		}
 	}
 	args = append(args, hookFolderArgs(spec.hookFolders, workdir)...)
 

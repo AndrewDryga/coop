@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/AndrewDryga/coop/internal/config"
@@ -28,6 +29,10 @@ func TestFilesystemSessionOperationResumeRuntime(t *testing.T) {
 				t.Run(backend+"/"+op+action, func(t *testing.T) {
 					host, _, _, _ := sourcePair(t)
 					localFixtureGit(t, host, "commit", "-qam", "baseline")
+					const settings = ".claude/settings.json"
+					if err := os.Chmod(filepath.Join(host, settings), 0600); err != nil {
+						t.Fatal(err)
+					}
 					cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
 					rt := fixtureRuntime(t, cfg)
 					var output bytes.Buffer
@@ -97,6 +102,11 @@ test -z "$(git ls-files -u -- source)"`)
 						t.Fatal(err)
 					}
 					for _, root := range []string{work, host} {
+						// A reset of a stale index can rewrite even unchanged
+						// settings using the guest's broader default mode.
+						if info, err := os.Stat(filepath.Join(root, settings)); err != nil || info.Mode().Perm() != 0600 {
+							t.Fatalf("settings permissions changed in %s: %v %v", root, info, err)
+						}
 						if err := forkspace.CheckGitPublication(root); err != nil {
 							t.Fatal(err)
 						}

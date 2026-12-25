@@ -48,6 +48,9 @@ func TestFilesystemGateCheckoutRuntime(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if err := os.WriteFile(filepath.Join(host, "docs", "edited"), []byte("keep"), 0644); err != nil {
+					t.Fatal(err)
+				}
 				git("add", ".")
 				git("commit", "-qm", "base")
 				cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
@@ -60,7 +63,7 @@ func TestFilesystemGateCheckoutRuntime(t *testing.T) {
 					return b
 				}
 				before := map[string][]byte{}
-				for _, rel := range []string{".git/config", ".git/index", ".git/HEAD", "docs/file"} {
+				for _, rel := range []string{".git/config", ".git/index", ".git/HEAD", "docs/file", "docs/edited"} {
 					before[rel] = read(rel)
 				}
 				launch := func(script string) {
@@ -97,7 +100,8 @@ git -C child commit -qm nested
 git -c protocol.file.allow=always submodule add -q file:///workspace/child vendor/child
 git commit -qm module
 echo changed > vendor/child/source
-git -C vendor/child commit -qam changed`)
+git -C vendor/child commit -qam changed
+printf edit >docs/edited`)
 				launch(`test "$(cat vendor/child/source)" = changed
 git -c protocol.file.allow=always submodule update --init vendor/child
 test "$(cat vendor/child/source)" = original
@@ -108,7 +112,9 @@ test "$(cat vendor/child/source)" = original
 git sparse-checkout set --cone src
 test "$(cat src/file)" = src
 test ! -e docs/file
+test "$(cat docs/edited)" = edit
 git sparse-checkout disable
+test "$(cat docs/edited)" = edit
 test "$(cat docs/file)" = docs`)
 			})
 		}

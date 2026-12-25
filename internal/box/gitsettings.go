@@ -943,18 +943,15 @@ func GitLauncherScript() string {
 	return strings.ReplaceAll(gitLauncherScript, "@LAUNCHER@", GitLauncherPath)
 }
 
-const gitLauncherScript = `#!/bin/sh
-# co:op's git launcher. A box cannot write the project's .git/config, because Git on the host
-# runs what that file names. So co:op mounts a private common Git folder (COOP_GIT_COMMON) that
-# holds a config of the box's own and links to the rest of the project's Git folder
-# (COOP_GIT_PROJECT). This launcher makes Git use that folder for the project's repository, and
-# for no other: with the variable set for every repository, they would all share the project's
-# objects, refs and settings.
-#
-# The common case, a command run inside the project, is decided with the shell's own tests and
-# starts no other program. Whatever goes wrong here, the real Git runs with the arguments it got.
+// Apple assigns new inode numbers to a private checkout on each launch.
+// Sparse checkout can mistake a clean file for an edit. A rebase abort
+// can rewrite it from scratch. Refresh the stat cache in the same guest
+// and repository. The original command still decides how to handle real edits.
+func appleCheckoutGitScript() string {
+	return strings.ReplaceAll(appleCheckoutGit, "@LAUNCHER@", GitLauncherPath)
+}
 
-# The real Git is the first one on PATH that is not this launcher.
+const findRealGit = `# The real Git is the first one on PATH that is not this launcher.
 real=
 rest=$PATH:
 while [ -n "$rest" ]; do
@@ -973,6 +970,62 @@ if [ ! -x "$real" ] || [ "$real" -ef "$0" ]; then
 	exit 127
 fi
 
+`
+
+const appleCheckoutGit = `#!/bin/sh
+` + findRealGit + `
+refresh_checkout() {
+	# Rotate the global options to the back, preserving argument boundaries.
+	n=0
+	take=
+	for arg do
+		shift
+		if [ -n "$take" ]; then
+			take=
+		else
+			case $arg in
+			-C | -c | --git-dir | --work-tree | --namespace | --config-env | --super-prefix | --shallow-file | --attr-source) take=1 ;;
+			--help | -h | --version | -v | --exec-path) return ;;
+			-*) ;;
+			sparse-checkout | rebase)
+				[ "$#" -gt "$n" ] || return
+				case $arg/$1 in
+				sparse-checkout/set | sparse-checkout/add | sparse-checkout/disable | sparse-checkout/reapply | sparse-checkout/init | rebase/--abort) ;;
+				*) return ;;
+				esac
+				while [ "$#" -gt "$n" ]; do shift; done
+				set -- "$@" update-index -q --unmerged --ignore-submodules --refresh
+				# On the first lookup virtiofs can still report root as
+				# owner. Refresh again before abort resets the worktree.
+				if [ "$arg" = rebase ]; then
+					"$real" "$@" </dev/null >/dev/null 2>&1
+				fi
+				"$real" "$@" </dev/null >/dev/null 2>&1
+				return
+				;;
+			*) return ;;
+			esac
+		fi
+		set -- "$@" "$arg"
+		n=$((n+1))
+	done
+}
+refresh_checkout "$@"
+exec "$real" "$@"
+`
+
+const gitLauncherScript = `#!/bin/sh
+# co:op's git launcher. A box cannot write the project's .git/config, because Git on the host
+# runs what that file names. So co:op mounts a private common Git folder (COOP_GIT_COMMON) that
+# holds a config of the box's own and links to the rest of the project's Git folder
+# (COOP_GIT_PROJECT). This launcher makes Git use that folder for the project's repository, and
+# for no other: with the variable set for every repository, they would all share the project's
+# objects, refs and settings.
+#
+# The common case, a command run inside the project, is decided with the shell's own tests and
+# starts no other program. Whatever goes wrong here, the real Git runs with the arguments it got.
+
+` + findRealGit + `
 # Not a co:op box with a private folder.
 [ -n "${COOP_GIT_COMMON:-}" ] && [ -n "${COOP_GIT_PROJECT:-}" ] || exec "$real" "$@"
 
