@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // trustedGitConfigKeys is the allowlist of repository-local configuration a host git command
@@ -103,11 +104,38 @@ func listGitConfig(ctx context.Context, data []byte) ([][2]string, error) {
 	return gitConfigEntries(records), err
 }
 
+type configRecordsKey struct{}
+
+const maxCachedConfig = 32 << 10
+
+type configRecordsCache struct {
+	sync.Mutex
+	values map[string][]byte
+}
+
+// WithConfigRecords reuses only Git's parsing of exact byte sequences
+// within one command. Each view reads its own files and filters anew.
+func WithConfigRecords(ctx context.Context) context.Context {
+	return context.WithValue(ctx, configRecordsKey{}, &configRecordsCache{values: make(map[string][]byte)})
+}
+
 // Preserve the difference between a bare boolean (true) and an explicit
 // empty value (false) when binding a review to a checkout.
 func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return nil, nil
+	}
+	cache, _ := ctx.Value(configRecordsKey{}).(*configRecordsCache)
+	if cache != nil && len(data) <= maxCachedConfig {
+		cache.Lock()
+		out, hit := cache.values[string(data)]
+		cache.Unlock()
+		if hit {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return bytes.Split(bytes.Clone(out), []byte{0}), nil
+		}
 	}
 	cmd := configFileCommand(ctx, "-", "-z", "--list")
 	cmd.Stdin = bytes.NewReader(data)
@@ -121,6 +149,13 @@ func gitConfigRecords(ctx context.Context, data []byte) ([][]byte, error) {
 			return nil, fmt.Errorf("read repository config: %w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
 		}
 		return nil, fmt.Errorf("read repository config: %w", err)
+	}
+	if cache != nil && len(data) <= maxCachedConfig && len(out) <= 2*maxCachedConfig {
+		cache.Lock()
+		if len(cache.values) < 4 {
+			cache.values[string(data)] = bytes.Clone(out)
+		}
+		cache.Unlock()
 	}
 	return bytes.Split(out, []byte{0}), nil
 }

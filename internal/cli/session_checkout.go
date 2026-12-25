@@ -117,6 +117,7 @@ func (a *app) runSessionCheckout(spec box.RunSpec, launch *sessionRun) (code int
 			return 1, err
 		}
 	}
+	spec.Ctx = forkspace.WithConfigRecords(spec.Ctx)
 	g, run, checkpoint, err := box.OpenSessionCheckout(a.cfg, a.rt, spec, checkpoint)
 	if err != nil {
 		return 1, err

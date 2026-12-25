@@ -22,6 +22,12 @@ copy; `GIT_INDEX_FILE` naming the real index; no `hooks`, `info/attributes`, `co
 `modules`. Git reads exactly the bytes coop wrote, so there is no enumerate-then-execute race.
 `GitOut`, `GitOutErr`, `GitOutput` (untrimmed) and `GitRun` are the one shared set of read/run
 helpers over it.
+A CLI session checkout reads Git state several times. Each read still opens and
+checks the current files. Only the result of parsing identical local config
+bytes with includes disabled is reused during that command. The limit is four
+small inputs. Each projection filters a fresh copy. No ref, index, file identity
+or approval result is cached here.
+
 Read-only verbs (`gitReadVerbs`: status, diff, rev-parse, ls-files, log and the like) run with
 `GIT_OPTIONAL_LOCKS=0`, so `git status` never refreshes the real index under `index.lock` in a fork
 that `coop fork rm` is deleting or a checkout an agent commits in; commands that write the index keep
@@ -581,6 +587,9 @@ scans retain their delay and a scan never schedules another sooner than its
 own duration.
 
 ## Changelog
+
+- 2026-12-25 — Verified command-local config parsing with changed, malformed,
+  cancelled and oversized inputs. Each projection retains its own records.
 
 - 2026-12-25 — Preserve atomic formatter replies through interruption and restart.
 

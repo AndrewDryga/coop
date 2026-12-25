@@ -2,6 +2,7 @@ package forkspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,46 @@ func trustedGitConfig(ctx context.Context, localConfig string) ([]byte, error) {
 	}
 	config, _, err := projectGitConfig(ctx, data)
 	return config, err
+}
+
+func TestGitConfigRecordsForOneCommand(t *testing.T) {
+	ctx := WithConfigRecords(t.Context())
+	cache := ctx.Value(configRecordsKey{}).(*configRecordsCache)
+	config := []byte("[core]\nfilemode\nbare =\n")
+	want := "core.filemode"
+	first, err := gitConfigRecords(ctx, config)
+	if err != nil || len(first) != 3 || len(cache.values) != 1 {
+		t.Fatalf("first read %q: %v", first, err)
+	}
+	first[0][0] = 'x'
+	first[1] = nil
+	for range 2 {
+		next, err := gitConfigRecords(ctx, config)
+		if err != nil || len(next) != 3 || string(next[0]) != want || string(next[1]) != "core.bare\n" {
+			t.Fatalf("shared or changed records %q: %v", next, err)
+		}
+		next[0][0] = 'y'
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := gitConfigRecords(cancelled, config); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled cache hit: %v", err)
+	}
+	if _, err := gitConfigRecords(ctx, []byte("[broken")); err == nil || len(cache.values) != 1 {
+		t.Fatalf("invalid config accepted or cached: %v", err)
+	}
+	if _, err := gitConfigRecords(ctx, []byte("#"+strings.Repeat("x", maxCachedConfig))); err != nil || len(cache.values) != 1 {
+		t.Fatalf("large config failed or cached: %v", err)
+	}
+	for _, name := range []string{"one", "two", "three", "four", "five"} {
+		records, err := gitConfigRecords(ctx, []byte("[user]\nname = "+name+"\n"))
+		if err != nil || len(records) != 2 || string(records[0]) != "user.name\n"+name {
+			t.Fatalf("stale read %q: %v", records, err)
+		}
+	}
+	if len(cache.values) != 4 || len(WithConfigRecords(ctx).Value(configRecordsKey{}).(*configRecordsCache).values) != 0 {
+		t.Fatal("config records exceeded the per-command bound")
+	}
 }
 
 // The projected config keeps what git needs to operate on the repository and nothing it would
