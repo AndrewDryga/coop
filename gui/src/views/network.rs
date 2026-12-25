@@ -6,6 +6,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, pre
 
 use crate::charts::{self, FlowGeometry, FlowLink};
 use crate::model::*;
+use crate::pieces::review_notice;
 use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
 use std::sync::atomic::Ordering;
@@ -1311,7 +1312,10 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         1 => "1 pending approval".into(),
         n => format!("{n} pending approvals").into(),
     };
-    let trigger = if pending > 0 { attention_button("network-settings", title) } else { button("network-settings", title, false) }.gap(px(theme::SPACE_6));
+    let trigger = if pending > 0 { attention_button("network-settings", title.clone()) } else { button("network-settings", title.clone(), false) }
+        .role(gpui::Role::Button)
+        .aria_label(title)
+        .gap(px(theme::SPACE_6));
     let trigger = crate::controls::probe(trigger, || "network access");
     let wrap = div().relative().flex_none();
     if requests.len() <= 1 {
@@ -1347,6 +1351,8 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 let detail =
                     ask.filter(|a| !a.reason.is_empty()).map_or_else(|| format!("{kind} settings"), |a| format!("{kind} · {}", a.reason));
                 crate::controls::probe(action(("pending-project", i)), || format!("pending project {name}"))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{name}. {detail}"))
                     .h(px(52.))
                     .flex_none()
                     .flex()
@@ -1418,14 +1424,17 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
             "offline" => "Blocks all connections, including the agent’s provider.",
             _ => "Only the agent’s provider and approved sites.",
         };
-        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tipped(does)).when(enabled && !selected, |d| {
-            d.on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(session) = &this.approve {
-                    session.preview_settings(id.to_string(), services);
-                }
-                cx.notify();
-            }))
-        })
+        let segment = segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tipped(does));
+        if selected || !enabled {
+            let state = if selected { "selected" } else { "unavailable" };
+            return segment.role(gpui::Role::Label).aria_value(format!("{label}, {state}. {}", locked.unwrap_or(does)));
+        }
+        segment.role(gpui::Role::Button).aria_label(label).aria_description(does).on_click(cx.listener(move |this, _, _, cx| {
+            if let Some(session) = &this.approve {
+                session.preview_settings(id.to_string(), services);
+            }
+            cx.notify();
+        }))
     }));
     let mode = mode.to_string();
     div()
@@ -1434,7 +1443,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .flex_col()
         .type_md()
         .text_color(theme::text())
-        .child(div().flex().items_center().justify_between().child(crate::approve::MODE_TITLE).child(modes))
+        .child(div().flex().items_center().justify_between().child(gpui::text!(crate::approve::MODE_TITLE)).child(modes))
         .child(
             checkbox_if(
                 "project-services",
@@ -1447,6 +1456,15 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
                 .h(px(theme::HEIGHT_REGULAR))
                 .flex_row_reverse()
                 .justify_between()
+                .map(|d| {
+                    let state = if services && !offline { "on" } else { "off" };
+                    let label = format!("{}, {state}", crate::model::PROJECT_SERVICES);
+                    if enabled && !offline {
+                        d.role(gpui::Role::Button).aria_label(label)
+                    } else {
+                        d.role(gpui::Role::Label).aria_value(format!("{label}. {}", locked.unwrap_or("Unavailable offline.")))
+                    }
+                })
                 .when(enabled && !offline, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(session) = &this.approve {
@@ -1479,10 +1497,13 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
                 .mb(px(theme::SPACE_4))
                 .text_color(theme::muted())
                 .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
-                .child(crate::approve::PROJECT_FILE),
+                .child(gpui::text!(crate::approve::PROJECT_FILE)),
         )
-        .children(settings.changes().map(|(field, before, after)| {
+        .children(settings.changes().enumerate().map(|(i, (field, before, after))| {
             div()
+                .id(("settings-field", i))
+                .role(gpui::Role::Label)
+                .aria_value(format!("{field} from {before} to {after}"))
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
@@ -1495,8 +1516,8 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
         .when(removed.len() > 0, |d| {
             // Drawn as the review draws a removed rule, so one removal looks the same in both.
             let rows: Vec<crate::approve::Row> = removed.map(|text| crate::approve::Row { mark: '-', depth: 0, text }).collect();
-            d.child(div().mt(px(theme::SPACE_8)).font_family(theme::SANS).text_color(theme::muted()).child("Rules to remove"))
-                .child(panel().p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(rows.iter().map(review_row)))
+            d.child(div().mt(px(theme::SPACE_8)).font_family(theme::SANS).text_color(theme::muted()).child(gpui::text!("Rules to remove")))
+                .child(panel().p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(rows.iter().enumerate().map(|(i, row)| review_row(row).id(("settings-change", i)).role(gpui::Role::Label).aria_value(review_text(row)))))
         })
 }
 
@@ -1574,13 +1595,24 @@ fn change_sign(mark: char) -> Div {
     div().w(px(theme::SPACE_16)).flex_none().type_md().font_weight(FontWeight::SEMIBOLD).text_color(color).children(glyph)
 }
 
-/// One section of a review: its title and its things, a line between each two. A thing has its
-/// name in the first line and what belongs to it below, such as a secret's requests.
-fn review_part(part: &crate::approve::Part) -> Div {
-    review_part_as(part, true)
+fn review_text(row: &crate::approve::Row) -> String {
+    let mark = match row.mark {
+        '+' => "Add ",
+        '-' => "Remove ",
+        '!' => "Warning. ",
+        _ => "",
+    };
+    format!("{mark}{}", row.text)
 }
 
-/// `titled`: false when it is the only section and the panel's headline already names it.
+// Keep the full destination, port and command together, even where the visual
+// layout abbreviates a default port or splits the command over two lines.
+fn review_item_text(item: &crate::approve::Item) -> String {
+    std::iter::once(&item.head).chain(&item.details).map(review_text).collect::<Vec<_>>().join("\n")
+}
+
+/// One section of a review: its title and its things, a line between each two. A thing has its
+/// name in the first line and what belongs to it below, such as a secret's requests.
 fn review_part_as(part: &crate::approve::Part, titled: bool) -> Div {
     let (items, notes) = part.items();
     let signs = part.rows.iter().any(|r| r.mark != ' ');
@@ -1609,8 +1641,8 @@ fn review_part_as(part: &crate::approve::Part, titled: bool) -> Div {
     };
     div()
         .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_16 }))
-        .children(titled.then(|| div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() })))
-        .children(notes.into_iter().map(|note| div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(note)))
+        .children(titled.then(|| div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(gpui::text!(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }))))
+        .children(notes.into_iter().enumerate().map(|(i, note)| div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(gpui::text!(id = ("note", i), note))))
         .when(!items.is_empty(), |d| {
             d.child(panel().mt(px(theme::SPACE_8)).bg(theme::bg()).flex().flex_col().children(items.iter().enumerate().map(|(i, item)| {
                 // "db · npx db-mcp": the name, then what it runs. "Share  build": what, then where.
@@ -1619,6 +1651,9 @@ fn review_part_as(part: &crate::approve::Part, titled: bool) -> Div {
                 let pair = name.split_once("  ").map(|(what, of)| (what.trim().to_string(), of.trim().to_string()));
                 let line = div().flex_1().min_w_0().font_family(MONO).type_base().text_color(if gone(item.head.mark) { theme::muted() } else { theme::text() });
                 div()
+                    .id(("review-item", i))
+                    .role(gpui::Role::Label)
+                    .aria_value(review_item_text(item))
                     .px(px(theme::SPACE_12))
                     .py(px(theme::SPACE_8))
                     .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
@@ -1640,7 +1675,7 @@ fn review_part_as(part: &crate::approve::Part, titled: bool) -> Div {
 fn change_lines(rows: &[crate::approve::Row]) -> Div {
     let numbered = !rows.iter().any(|r| r.text == "⋯");
     let (mut old, mut new) = (0u32, 0u32);
-    div().py(px(theme::SPACE_4)).flex().flex_col().children(rows.iter().map(|row| {
+    div().py(px(theme::SPACE_4)).flex().flex_col().children(rows.iter().enumerate().map(|(i, row)| {
         let (sign, color, tint) = match row.mark {
             '+' => ("+", theme::success(), Some(alpha(theme::success(), 0.09))),
             '-' => ("−", theme::danger(), Some(alpha(theme::danger(), 0.08))),
@@ -1662,6 +1697,9 @@ fn change_lines(rows: &[crate::approve::Row]) -> Div {
             }
         };
         div()
+            .id(("approval-line", i))
+            .role(gpui::Role::Label)
+            .aria_value(review_text(row))
             .flex()
             .items_start()
             .font_family(MONO)
@@ -1694,8 +1732,14 @@ fn file_change(shell: &Shell, at: usize, change: &crate::approve::FileChange, lo
     let open = !lines.is_empty() && shell.approval_folds.contains(&key) == long;
     // Every file of an agent's own is in its home folder.
     let name = if change.kind.is_empty() { change.path.as_str() } else { change.path.strip_prefix("home/").unwrap_or(&change.path) }.to_string();
+    let outcome = if change.left_out { "not applied" } else { what };
+    let label = format!("{name}, {outcome}");
     let head = div().id(("approval-file", at));
-    let head = if lines.is_empty() { head } else { crate::controls::row(head).tipped(if open { "Hides the lines" } else { "Shows the lines" }) };
+    let head = if lines.is_empty() {
+        head.role(gpui::Role::Label).aria_value(label)
+    } else {
+        crate::controls::row(head).role(gpui::Role::Button).aria_label(label).aria_expanded(open).tipped(if open { "Hides the lines" } else { "Shows the lines" })
+    };
     let head = head
         .px(px(theme::SPACE_12))
         .py(px(theme::SPACE_8))
@@ -1730,7 +1774,7 @@ fn file_change(shell: &Shell, at: usize, change: &crate::approve::FileChange, lo
         .child(head)
         .when(!says.is_empty(), |d| {
             d.child(div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_4)).children(
-                says.iter().map(|r| div().type_sm().text_color(if r.mark == '!' { theme::danger() } else { theme::muted() }).child(r.text.clone())),
+                says.iter().enumerate().map(|(i, r)| div().type_sm().text_color(if r.mark == '!' { theme::danger() } else { theme::muted() }).child(gpui::text!(id = ("file-note", i), r.text.clone()))),
             ))
         })
         .when(open, |d| d.child(div().border_t_1().border_color(theme::rule()).child(change_lines(&lines))))
@@ -1745,6 +1789,24 @@ fn personal_origin(origin: &str) -> (String, String) {
     (agent, account)
 }
 
+// Only live controls receive an accessibility action. VoiceOver uses the same
+// click handler and review as the pointer.
+fn review_button(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<Div> {
+    ButtonSize::LARGE.button(id, label, primary).role(gpui::Role::Button).aria_label(label)
+}
+
+fn review_hint(button: gpui::Stateful<Div>, effect: &'static str) -> gpui::Stateful<Div> {
+    button.aria_description(effect).tipped(effect)
+}
+
+fn review_idle(id: &'static str, label: &'static str, why: &'static str) -> gpui::Stateful<Div> {
+    ButtonSize::LARGE.idle(id, label, why).role(gpui::Role::Label).aria_value(format!("{label}, unavailable. {why}"))
+}
+
+fn review_busy(id: &'static str, label: &'static str) -> gpui::Stateful<Div> {
+    ButtonSize::LARGE.busy(id, label).role(gpui::Role::Label).aria_value(label)
+}
+
 /// The two answers to the proposed files alone.
 fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>) -> Div {
     fn press(yes: bool, cx: &mut Context<Shell>) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
@@ -1757,28 +1819,32 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
     }
     let (no, apply) = ("Decline", "Approve");
     let decline = match files.busy {
-        Some(true) => ButtonSize::LARGE.idle("host-files-no", no, "co:op is applying the files"),
-        Some(false) => ButtonSize::LARGE.busy("host-files-no", "Declining…"),
-        None => ButtonSize::LARGE.button("host-files-no", no, false)
-            .tipped("Applies none of these changes and does not ask about them again. The proposal itself is kept.")
+        Some(true) => review_idle("host-files-no", no, "co:op is applying the files"),
+        Some(false) => review_busy("host-files-no", "Declining…"),
+        None => review_hint(
+            review_button("host-files-no", no, false),
+            "Applies none of these changes and does not ask about them again. The proposal itself is kept.",
+        )
             .on_click(press(false, cx)),
     };
     let yes = match files.busy {
         // The changes were swapped in under the button: the person says they read them first.
-        None if files.moved => ButtonSize::LARGE
-            .button("host-files-yes", "I read the new changes", false)
-            .tipped("Shows the Approve button for the changes listed now.")
+        None if files.moved => review_hint(
+            review_button("host-files-read", "I read the new changes", false),
+            "Shows the Approve button for the changes listed now.",
+        )
             .on_click(cx.listener(|this: &mut Shell, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.read_host_files_again();
                 }
                 cx.notify();
             })),
-        Some(true) => ButtonSize::LARGE.busy("host-files-yes", "Approving…"),
-        Some(false) => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op is declining the files"),
-        None if files.applicable == 0 => ButtonSize::LARGE.idle("host-files-yes", apply, "co:op cannot apply any of these changes. Each one says why"),
-        None => crate::controls::grants(ButtonSize::LARGE.button("host-files-yes", apply, true), "host-files-yes")
-            .tipped(if files.changes.iter().all(|c| c.setup) {
+        Some(true) => review_busy("host-files-yes", "Approving…"),
+        Some(false) => review_idle("host-files-yes", apply, "co:op is declining the files"),
+        None if files.applicable == 0 => review_idle("host-files-yes", apply, "co:op cannot apply any of these changes. Each one says why"),
+        None => review_hint(
+            crate::controls::grants(review_button("host-files-yes", apply, true), "host-files-yes"),
+            if files.changes.iter().all(|c| c.setup) {
                 "Enables the hooks shown here. Network access stays as it is."
             } else if files.changes.iter().any(|c| c.session_update) {
                 "Applies the session update here now. Review the working files, staging and commits together."
@@ -1790,8 +1856,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
                 "Saves the files shown here for future sessions. Network access stays as it is."
             } else {
                 "Writes exactly the changes shown into the project. Network access is answered apart."
-            })
-            .on_click(press(true, cx)),
+            },
+        )
+        .on_click(press(true, cx)),
     };
     div()
         .flex()
@@ -1847,9 +1914,9 @@ fn file_groups(changes: &[crate::approve::FileChange]) -> impl Iterator<Item = &
 fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered_below: bool, titled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let long = files.changes.iter().map(|c| c.rows.len()).sum::<usize>() > OPEN_LINES;
     let buttons = (!files.changes.is_empty() && !answered_below).then(|| host_files_buttons(files, cx).mt(px(theme::SPACE_16)));
-    let failed = (files.ok == Some(false)).then(|| notice(Tone::Fail, "Not everything was applied", files.after.join("\n")).mt(px(theme::SPACE_12)));
+    let failed = (files.ok == Some(false)).then(|| review_notice(Tone::Fail, "Not everything was applied", files.after.join("\n")).mt(px(theme::SPACE_12)));
     let (mut at, mut told, mut kinds) = (0, false, Vec::new());
-    let groups: Vec<Div> = file_groups(&files.changes)
+    let groups: Vec<_> = file_groups(&files.changes)
         .enumerate()
         .map(|(n, group)| {
             let (mut heading, can) = host_files_words(&group[0]);
@@ -1868,33 +1935,34 @@ fn host_files_section(shell: &Shell, files: &crate::approve::HostFiles, answered
             let mut from: Vec<&str> = group.iter().map(|c| c.origin.as_str()).filter(|o| !personal && !o.is_empty()).collect();
             from.dedup();
             let folder = Some(group[0].location.clone()).filter(|l| group[0].kind == "plugins" && !l.is_empty());
-            let rows: Vec<Div> = group
+            let rows: Vec<_> = group
                 .iter()
                 .map(|change| {
                     at += 1;
-                    file_change(shell, at, change, long, cx)
+                    file_change(shell, at, change, long, cx).id(("review-file", at))
                 })
                 .collect();
             div()
+                .id(("files-group", n))
                 .mt(px(if titled { theme::SPACE_24 } else { theme::SPACE_12 }))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .when(titled, |d| d.child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(heading)))
+                        .when(titled, |d| d.child(div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(gpui::text!(id = ("files-title", n), heading))))
                         .child(div().flex_1())
                         .when_some(folder, |d, folder| {
                             d.child(icon_button(("personal-folder", n), Glyph::Folder, "Shows the plugins folder in Finder").on_click(cx.listener(move |this, _, _, cx| this.reveal(&folder, cx))))
                         }),
                 )
-                .when(!detail.is_empty(), |d| d.child(div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(detail)))
-                .children(from.into_iter().map(|from| div().mt(px(theme::SPACE_4)).type_sm().text_color(theme::muted()).child(format!("From {from}"))))
+                .when(!detail.is_empty(), |d| d.child(div().mt(px(theme::SPACE_4)).type_base().text_color(theme::muted()).child(gpui::text!(id = ("files-note", n), detail))))
+                .children(from.into_iter().enumerate().map(|(i, from)| div().mt(px(theme::SPACE_4)).type_sm().text_color(theme::muted()).child(gpui::text!(id = ("files-from", i), format!("From {from}")))))
                 .child(div().mt(px(theme::SPACE_4)).children(rows))
         })
         .collect();
     div()
         .id("host-files")
-        .when(files.moved, |d| d.child(notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
+        .when(files.moved, |d| d.child(review_notice(Tone::Warn, "The proposed files changed", crate::approve::FILES_MOVED).mt(px(theme::SPACE_12))))
         .children(groups)
         .children(failed)
         .children(buttons)
@@ -1980,7 +2048,10 @@ fn same_part(shell: &Shell, settings: Option<Div>, mode: &str, same: &[crate::ap
         }
     }
     let open = shell.approval_same;
-    let line = crate::controls::row(div().id("approval-same"));
+    let line = crate::controls::row(div().id("approval-same"))
+        .role(gpui::Role::Button)
+        .aria_label(format!("Stays the same. {}", sum.join(", ")))
+        .aria_expanded(open);
     let line = line
         .tipped("The access this request does not change, and the network settings.")
         .h(px(theme::HEIGHT_REGULAR))
@@ -2004,7 +2075,7 @@ fn same_part(shell: &Shell, settings: Option<Div>, mode: &str, same: &[crate::ap
         .border_t_1()
         .border_color(theme::rule())
         .child(line)
-        .when(open, |d| d.children(settings).children(same.iter().filter(|p| !p.rows.is_empty()).map(review_part)))
+        .when(open, |d| d.children(settings).children(same.iter().filter(|p| !p.rows.is_empty()).enumerate().map(|(i, p)| review_part_as(p, true).id(("review-same", i)))))
 }
 
 /// A review beside the page: its status and project, a close button, its headline, then its body
@@ -2012,7 +2083,7 @@ fn same_part(shell: &Shell, settings: Option<Div>, mode: &str, same: &[crate::ap
 pub(super) fn review_frame(
     (label, color): (&'static str, gpui::Hsla),
     name: String,
-    also: Option<Div>,
+    also: Option<gpui::Stateful<Div>>,
     close: gpui::Stateful<Div>,
     headline: String,
     body: impl IntoElement,
@@ -2034,12 +2105,12 @@ pub(super) fn review_frame(
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .child(name)
+                    .child(gpui::text!(name))
                     // A worktree's request is its own, apart from its repository's.
                     .when_some(also, |d, also| d.child(dot_sep()).child(also)),
             ),
-            headline,
-            close,
+            div().id("review-title").role(gpui::Role::Label).aria_value(format!("{label}. {headline}")).child(headline),
+            close.role(gpui::Role::Button).aria_label("Close review"),
         ))
         .child(body)
         .children(foot)
@@ -2103,7 +2174,7 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
                             .child(crate::controls::text_field(&field).w(px(96.)).type_md().font_family(MONO))
                             .child(button),
                     )
-                    .children(refused.map(|why| notice(Tone::Warn, "The rule was not added", why)))
+                    .children(refused.map(|why| review_notice(Tone::Warn, "The rule was not added", why)))
             }),
         ))
 }
@@ -2301,25 +2372,26 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .overflow_y_scroll()
         .px(px(theme::SPACE_20))
         .pb(px(theme::SPACE_20))
-        .children(why.map(|why| div().mt(px(theme::SPACE_16)).type_base().text_color(theme::muted()).child(why)))
+        .children(why.map(|why| div().mt(px(theme::SPACE_16)).type_base().text_color(theme::muted()).child(gpui::text!(why))))
         .children((!asking).then(|| settings.take()).flatten())
         .children(preview.filter(|s| s.changed()).map(settings_preview))
-        .children(changed.iter().filter(|p| !p.rows.is_empty()).map(|p| review_part_as(p, !alone)))
-        .children(current.iter().map(review_part))
+        .children(changed.iter().filter(|p| !p.rows.is_empty()).enumerate().map(|(i, p)| review_part_as(p, !alone).id(("review-change", i))))
+        .children(current.iter().enumerate().map(|(i, p)| review_part_as(p, true).id(("review-current", i))))
         .children(review.host_files.as_ref().filter(|_| preview.is_none()).map(|files| host_files_section(shell, files, files_below, !alone, cx)))
-        .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
+        .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").id("review-unread").role(gpui::Role::Label).aria_value("Could not read the review").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .when(asking && (settings.is_some() || same.iter().any(|p| !p.rows.is_empty())), |d| d.child(same_part(shell, settings.take(), if review.first_mode.is_some() { "" } else { &mode }, &same, cx)))
         .scrolled(&shell.scroll("approval-body"));
 
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
-    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(gpui::text!(text));
     // What this panel already saved, when that left another review to answer: a ⚠ is what the save
     // left out, such as an SSH host with no key.
-    let foot = foot.children(review.earlier.iter().map(|line| {
+    let foot = foot.children(review.earlier.iter().enumerate().map(|(i, line)| {
         let (mark, color) = if line.starts_with('⚠') { (Glyph::Warning, theme::warning()) } else { (Glyph::Ticked, theme::success()) };
         div()
+            .id(("review-earlier", i))
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
@@ -2331,21 +2403,21 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let foot = foot.children(files_said.clone().map(|line| {
         let saved = line.contains("applied") && !line.contains("not applied");
         let color = if saved { theme::success() } else { theme::muted() };
-        div().flex().items_center().gap(px(theme::SPACE_8)).when(saved, |d| d.child(icon(Glyph::Ticked, theme::ICON_MD, color))).child(said(line, color))
+        div().id("review-files-result").flex().items_center().gap(px(theme::SPACE_8)).when(saved, |d| d.child(icon(Glyph::Ticked, theme::ICON_MD, color))).child(said(line, color))
     }));
     // A settled review with nothing saved earlier has nothing to say below the settings: no foot.
     let quiet = !files_below && files_said.is_none() && preview.is_none() && review.question.is_none() && review.done.is_none() && review.settled && review.earlier.is_empty();
     let foot = match (preview, &review.question, review.done) {
         (Some(_), _, _) if let Some(working) = review.working => {
-            foot.child(div().flex().justify_end().child(ButtonSize::LARGE.busy("save-settings", working)))
+            foot.child(div().flex().justify_end().child(review_busy("save-settings", working)))
         }
         (Some(edit), _, _) => {
             let approval = edit.approval_digest();
-            let cancel = ButtonSize::LARGE.button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx)));
+            let cancel = review_button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx)));
             let save = |id: &'static str, label: &'static str, primary: bool, approve: Option<&str>| {
                 let digest = edit.digest.clone();
                 let approve = approve.map(str::to_owned);
-                ButtonSize::LARGE.button(id, label, primary).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                review_button(id, label, primary).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                     if e.click_count() == 1
                         && let Some(session) = &this.approve
                     {
@@ -2363,8 +2435,10 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(div().flex_1())
                     .child(cancel)
                     .child(if approval.is_some() {
-                        crate::controls::grants(save("save-settings", "Save and approve", true, approval), "save-settings")
-                            .tipped("Saves the file and approves this mode for new runs and running editor sessions.")
+                        review_hint(
+                            crate::controls::grants(save("save-settings", "Save and approve", true, approval), "save-settings"),
+                            "Saves the file and approves this mode for new runs and running editor sessions.",
+                        )
                     } else {
                         save("save-settings", "Save settings", true, None)
                     }),
@@ -2376,18 +2450,18 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // No rule coop can add: the person edits the project's file, or turns the services off.
         (_, None, None) if !review.by_hand.is_empty() => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "co:op cannot add a rule for this", review.by_hand.join(" "))).child(
+            foot.child(review_notice(Tone::Warn, "co:op cannot add a rule for this", review.by_hand.join(" "))).child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_1())
                     .child(
-                        ButtonSize::LARGE.button("approval-again", "Review again", false)
+                        review_button("approval-again", "Review again", false)
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     )
                     .child(
-                        ButtonSize::LARGE.button("approval-edit", "Open project.yaml", true)
+                        review_button("approval-edit", "Open project.yaml", true)
                             .tipped(format!("Opens {} in {}.", crate::approve::PROJECT_FILE, crate::live::editor_name()))
                             .on_click(cx.listener(move |this, _, _, cx| this.edit_project_file(&project, cx))),
                     ),
@@ -2397,9 +2471,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // JSON cannot carry): coop's reason, and coop approve in the console.
         (_, None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
+            foot.child(review_notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1()).child(
-                    crate::controls::probe(crate::controls::grants(ButtonSize::LARGE.button("approval-console", "Answer in the console", true), "approval-console"), || "approval console")
+                    crate::controls::probe(crate::controls::grants(review_button("approval-console", "Answer in the console", true), "approval-console"), || "approval console")
                         .tipped("Runs coop approve in the console below, where it asks its questions.")
                         .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
@@ -2409,21 +2483,24 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // after the yes, such as whether to trust a server's host keys, is shown above them.
         (_, Some(question), _) => {
             let first = review.answered.is_empty() && !review.asks;
+            // Each follow-up has its own accessibility controls. A stale press
+            // of the previous answer must not answer a different question.
             foot.children((!first).then(|| said(question.clone(), theme::text()))).child(
                 div()
+                    .id(("review-question", review.answered.len()))
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_1())
                     .child(
-                        ButtonSize::LARGE.button("approval-no", if first { "Decline" } else { "No" }, false)
+                        review_button("approval-no", if first { "Decline" } else { "No" }, false)
                             .when(first, |d| {
-                                d.tipped("Approves nothing and takes the new network rules and the new secrets out of the project file, so agents run with what was approved before.")
+                                review_hint(d, "Approves nothing and takes the new network rules and the new secrets out of the project file, so agents run with what was approved before.")
                             })
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
                     .child(
-                        crate::controls::grants(ButtonSize::LARGE.button("approval-yes", if first { review.yes } else { "Yes" }, true), "approval-yes")
+                        crate::controls::grants(review_button("approval-yes", if first { review.yes } else { "Yes" }, true), "approval-yes")
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, true, cx))),
                     ),
             )
@@ -2460,12 +2537,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         if declined {
                             use crate::ui::blocked::Undo;
                             match shell.declined.as_ref().map(|r| &r.undo) {
-                                Some(Undo::Removing) => notice(Tone::Info, "Nothing was approved", "Removing the new rules from the project file…"),
-                                Some(Undo::Failed(why)) => notice(Tone::Warn, "Nothing was approved", format!("The request still waits. {why}")),
-                                _ => notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project’s files and still waits for approval."),
+                                Some(Undo::Removing) => review_notice(Tone::Info, "Nothing was approved", "Removing the new rules from the project file…"),
+                                Some(Undo::Failed(why)) => review_notice(Tone::Warn, "Nothing was approved", format!("The request still waits. {why}")),
+                                _ => review_notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project’s files and still waits for approval."),
                             }
                         } else {
-                            notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
+                            review_notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
                         }
                     })
                     .scrolled(&shell.scroll(&format!("approval-refused-{name}-{headline}"))),
@@ -2477,7 +2554,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_1())
                     .child(
-                        ButtonSize::LARGE.button("approval-again", "Review again", false)
+                        review_button("approval-again", "Review again", false)
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     ),
             ),
@@ -2486,24 +2563,27 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             let reading = review.answered.is_empty();
             let why = if reading { "Reading the request" } else { "co:op is saving the approval" };
             foot.children(review.working.map(|working| said(working.into(), theme::muted())))
-                .children(review.after.iter().map(|l| said(l.clone(), theme::body())))
+                .children(review.after.iter().enumerate().map(|(i, l)| said(l.clone(), theme::body()).id(("review-after", i))))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
                         .child(div().flex_1())
-                        .child(ButtonSize::LARGE.idle("approval-no", "Decline", why))
+                        .child(review_idle("approval-no", "Decline", why))
                         .child(if reading {
-                            ButtonSize::LARGE.idle("approval-yes", if review.yes.is_empty() { "Approve" } else { review.yes }, why)
+                            review_idle("approval-yes", if review.yes.is_empty() { "Approve" } else { review.yes }, why)
                         } else {
-                            ButtonSize::LARGE.busy("approval-yes", "Approving…")
+                            review_busy("approval-yes", "Approving…")
                         }),
                 )
         }
     };
 
-    let worktree = main_of(w, &name).map(|m| div().min_w_0().type_base().text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
+    let worktree = main_of(w, &name).map(|m| {
+        let label = format!("worktree of {}", m.name);
+        div().min_w_0().type_base().text_color(theme::muted()).clipped(label.clone()).id("review-worktree").role(gpui::Role::Label).aria_value(label)
+    });
     let close = icon_button("close-approval", Glyph::Close, "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
     Some(review_frame((label, color), name, worktree, close, headline, body, (!quiet).then_some(foot)))
 }
@@ -2521,7 +2601,7 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
     if uses.is_empty() {
         return None;
     }
-    let row = |u: &crate::start::StartUse| {
+    let row = |(i, u): (usize, &crate::start::StartUse)| {
         let folder = crate::onboard::tilde(std::path::Path::new(&u.path));
         let ports = match u.ports.as_slice() {
             [] => String::new(),
@@ -2529,6 +2609,9 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
             many => format!("ports {}", many.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")),
         };
         div()
+            .id(("also-starts", i))
+            .role(gpui::Role::Label)
+            .aria_value(format!("Also starts {} in {} {ports}", u.name, u.path))
             .min_h(px(theme::HEIGHT_REGULAR))
             .py(px(theme::SPACE_4))
             // In line with the text of `review_row`, past its 10-point mark column.
@@ -2552,7 +2635,7 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
             .when(!ports.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child(ports)))
     };
     let title = section_label("Also starts", None);
-    let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(uses.iter().map(row));
+    let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(uses.iter().enumerate().map(row));
     Some(div().mt(px(theme::SPACE_16)).child(title).child(rows))
 }
 
@@ -2582,10 +2665,10 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .overflow_y_scroll()
         .px(px(theme::SPACE_20))
         .pb(px(theme::SPACE_20))
-        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).enumerate().map(|(i, p)| review_part_as(p, true).id(("review-services", i))))
         .children(also_starts(&session.start_uses()))
         .scrolled(&shell.scroll("services-body"));
-    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(gpui::text!(text));
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
@@ -2595,9 +2678,9 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // Only a terminal can answer this review: coop's reason, and coop up in the console.
         (None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
+            foot.child(review_notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 buttons().child(
-                    ButtonSize::LARGE.button("services-console", "Answer in the console", true)
+                    review_button("services-console", "Answer in the console", true)
                         .tipped("Runs coop up in the console below, where it asks its questions.")
                         .on_click(cx.listener(move |this, _, _, cx| this.services_in_console(&project, cx))),
                 ),
@@ -2607,11 +2690,11 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         (Some(question), _) => foot.child(said(question.clone(), theme::text())).child(
             buttons()
                 .child(
-                    ButtonSize::LARGE.button("services-no", "Decline", false)
+                    review_button("services-no", "Decline", false)
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, false, cx))),
                 )
                 .child(
-                    crate::controls::grants(ButtonSize::LARGE.button("services-yes", "Approve", true), "services-yes")
+                    crate::controls::grants(review_button("services-yes", "Approve", true), "services-yes")
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
                 ),
         ),
@@ -2622,9 +2705,9 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
             let title = review.after.first().cloned().unwrap_or_else(|| crate::start::NOT_STARTED.into());
             let detail: Vec<&str> =
                 review.after.iter().skip(1).map(String::as_str).filter(|l| !l.contains("coop ")).collect();
-            foot.child(notice(Tone::Warn, title, detail.join(" "))).child(
+            foot.child(review_notice(Tone::Warn, title, detail.join(" "))).child(
                 buttons().child(
-                    ButtonSize::LARGE.button("services-again", "Review again", false)
+                    review_button("services-again", "Review again", false)
                         .on_click(cx.listener(|this, _, _, cx| this.review_services(cx))),
                 ),
             )
@@ -2632,14 +2715,14 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // coop downloads a service image to read the review: which one, in place of a bare spinner.
         _ if let Some(downloading) = downloading => foot.child(said(downloading, theme::muted())).child(
             buttons()
-                .child(ButtonSize::LARGE.idle("services-no", "Decline", "co:op is still reading what the services need"))
-                .child(ButtonSize::LARGE.busy("services-yes", "Reading…")),
+                .child(review_idle("services-no", "Decline", "co:op is still reading what the services need"))
+                .child(review_busy("services-yes", "Reading…")),
         ),
         // The yes is on its way to the console.
         _ => foot.child(
             buttons()
-                .child(ButtonSize::LARGE.idle("services-no", "Decline", "The services are starting"))
-                .child(ButtonSize::LARGE.busy_as("services-yes", Glyph::Boxes, "Starting…")),
+                .child(review_idle("services-no", "Decline", "The services are starting"))
+                .child(ButtonSize::LARGE.busy_as("services-yes", Glyph::Boxes, "Starting…").role(gpui::Role::Label).aria_value("Starting…")),
         ),
     };
     let close = icon_button("close-services", Glyph::Close, "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
@@ -3473,6 +3556,17 @@ fn hot(age: f32, still: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spoken_review_keeps_the_target_and_direction_of_each_change() {
+        use crate::approve::{Item, Row};
+        let row = |mark, text: &str| Row { mark, depth: 0, text: text.into() };
+        let item = Item {
+            head: row('+', "tls://project.example:8443"),
+            details: vec![row('-', "POST /write"), row('!', "Confirm the key"), row(' ', "tool · node/server")],
+        };
+        assert_eq!(super::review_item_text(&item), "Add tls://project.example:8443\nRemove POST /write\nWarning. Confirm the key\ntool · node/server");
+    }
 
     #[test]
     fn a_blocked_host_s_mark_fades_only_with_motion_on() {

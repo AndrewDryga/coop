@@ -61,17 +61,29 @@ impl Tone {
 /// icon, a short title and, when there is more to say, a line under it. Never a bare sentence
 /// between other elements. A caller can add a button after it with `.child(...)`.
 pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
-    let (glyph, color) = tone.look();
+    let (detail, raw) = notice_detail(tone, detail);
+    notice_of(tone.look(), title.into(), detail, raw)
+}
+
+/// A review reads the same explanation it displays. Raw diagnostics are still
+/// only available through the explicit copy action.
+pub fn review_notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Stateful<Div> {
+    let title = title.into();
+    let (detail, raw) = notice_detail(tone, detail);
+    let text = format!("{title}. {detail}");
+    notice_of(tone.look(), title.clone(), detail, raw).id(title).role(gpui::Role::Label).aria_value(text)
+}
+
+fn notice_detail(tone: Tone, detail: impl Into<SharedString>) -> (SharedString, Option<String>) {
     let detail: SharedString = detail.into();
     // A failure says its cause in plain words. What a program printed stays one press away.
-    let (detail, raw) = match tone {
+    match tone {
         Tone::Fail => {
             let (says, raw) = plain_error(&detail);
             (SharedString::from(says), raw)
         }
         _ => (detail, None),
-    };
-    notice_of((glyph, color), title.into(), detail, raw)
+    }
 }
 
 /// `notice` over a longer text the caller has: "Copy details" copies `raw`.

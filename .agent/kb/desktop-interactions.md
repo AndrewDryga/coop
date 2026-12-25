@@ -3,7 +3,7 @@ name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
 sources: [gui/src/charts.rs, gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/links.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/views/all_projects.rs, gui/src/voice.rs, gui/src/search.rs, gui/src/setup.rs, internal/cli/init_plan.go]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -1129,6 +1129,15 @@ services toggle. A file-only save or a mismatch leaves any review unanswered.
 Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
+The macOS accessibility tree needs explicit text or a role on an identified
+GPUI element. A string drawn in a review can be silent. Give repeated rows
+and successive questions distinct parent IDs. Read the full rule including
+its direction and port, and use the displayed notice after error cleanup.
+Expose active answers through the existing click handlers. A busy or
+unavailable choice only describes its state. In the simulated Network panel
+check the refusal, Review again, the refreshed question and the final result
+with VoiceOver. Also check that Return alone leaves a preview pending.
+
 ## Update from the remote and uncommitted changes
 
 Update from the remote runs `git pull --rebase --autostash` (`live::pull_rebase`). When the
@@ -1148,6 +1157,8 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
+
+- 2026-12-25. Verified native VoiceOver review, decline, retry and approval with simulated data.
 
 - 2026-12-24. The simulated click test checks that a host dotfile link shows its actual name without reading out its contents and waits for a deliberate press. The current in-project file is the target even when the box has a cover.
 
