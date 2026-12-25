@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,14 +21,15 @@ import (
 // The parent holds both the lease and the assignment record. Only its
 // randomly named checkout is mounted. Never locate a draft from its files.
 type workerDraft struct {
-	initial  commandTree
-	edits    *sourceEdits
-	covers   []string
-	state    *os.Root
-	lock     *os.File
-	record   workerDraftRecord
-	resumed  bool
-	borrowed bool
+	initial       commandTree
+	edits         *sourceEdits
+	covers        []string
+	state         *os.Root
+	lock          *os.File
+	record        workerDraftRecord
+	resumed       bool
+	borrowed      bool
+	policyAliases bool
 }
 
 type workerDraftRecord struct {
@@ -338,6 +340,10 @@ func (g *GateCheckout) parkLocked() error {
 // same private inode for exactly the same bytes, path and Git mode.
 func (d *workerDraft) pinPolicies(mounts []Mount) error {
 	d.covers = nil
+	base, err := filepath.EvalSymlinks(d.state.Name())
+	if err != nil || !gateDirectoryMatches(base, d.lock) {
+		return ErrHostFilesChanged
+	}
 	for i, m := range mounts {
 		if m.Kind != Policy {
 			continue
@@ -351,40 +357,113 @@ func (d *workerDraft) pinPolicies(mounts []Mount) error {
 			return err
 		}
 		mode := os.FileMode(0600) | info.Mode()&0100
-		policies := d.record.Name + "-policies"
-		if err := d.state.Mkdir(policies, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		digest := sha256.Sum256(append([]byte(m.Target+"\x00"), data...))
+		name := fmt.Sprintf("%o-%x", mode, digest)
+		dir := d.record.Name + "-policies"
+		legacy := filepath.Join(dir, name)
+		// Git may have indexed another spelling. All aliases must keep the
+		// same inode, including an existing pin made before the upgrade.
+		prior, err := d.state.Lstat(dir)
+		if err == nil {
+			if !prior.IsDir() {
+				return errors.New("worker policy folder was replaced")
+			}
+			_, err = d.state.Lstat(legacy)
+		}
+		missing := errors.Is(err, os.ErrNotExist)
+		if err != nil && !missing {
 			return err
 		}
-		if info, err := d.state.Lstat(policies); err != nil || !info.IsDir() {
-			return errors.Join(errors.New("worker policy folder was replaced"), err)
+		var store *os.Root
+		if len(m.Spellings) > 0 {
+			d.policyAliases = true
 		}
-		name := filepath.Join(policies, fmt.Sprintf("%o-%x", mode, sha256.Sum256(append([]byte(m.Target+"\x00"), data...))))
-		previous, err := forkspace.ReadRecordIn(d.state, name, "worker policy", coopIgnoreSnapshotLimit)
-		if errors.Is(err, os.ErrNotExist) {
-			f, tmp, err := forkspace.CreateTempIn(d.state, ".policy-")
+		if missing && len(m.Spellings) > 0 {
+			store, err = forkspace.OpenWorkerPolicies(d.state, d.record.Name)
 			if err != nil {
 				return err
 			}
-			_, err = f.Write(data)
-			if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
-				err = d.state.Rename(tmp, name)
+			name = fmt.Sprintf("%o-%s", mode, base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(digest[:]))
+		} else {
+			if prior == nil {
+				if err := d.state.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+					return err
+				}
 			}
+			info, err := d.state.Lstat(dir)
+			if err != nil || !info.IsDir() {
+				return errors.Join(errors.New("worker policy folder was replaced"), err)
+			}
+			legacyStore, err := d.state.OpenRoot(dir)
 			if err != nil {
-				_ = d.state.Remove(tmp)
 				return err
 			}
-		} else if err != nil || !bytes.Equal(previous, data) {
-			return errors.Join(errors.New("worker policy copy changed"), err)
+			if actual, err := legacyStore.Stat("."); err != nil || !os.SameFile(info, actual) {
+				legacyStore.Close()
+				return ErrHostFilesChanged
+			}
+			store = legacyStore
 		}
-		if stored, err := d.state.Lstat(name); err != nil || !stored.Mode().IsRegular() || stored.Mode().Perm() != mode {
-			return errors.Join(errors.New("worker policy mode changed"), err)
+		source, err := pinWorkerPolicy(store, name, data, mode)
+		if err = errors.Join(err, store.Close()); err != nil {
+			return err
 		}
-		dir, err := filepath.EvalSymlinks(d.state.Name())
-		if err != nil || !gateDirectoryMatches(dir, d.lock) {
-			return errors.Join(errors.New("worker policy directory changed"), err)
+		mounts[i].Source = source
+		d.covers = append(d.covers, source)
+	}
+	return nil
+}
+
+func pinWorkerPolicy(root *os.Root, name string, data []byte, mode os.FileMode) (string, error) {
+	previous, err := forkspace.ReadRecordIn(root, name, "worker policy", coopIgnoreSnapshotLimit)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := publishWorkerPolicy(root, name, data, mode); err != nil {
+			return "", err
 		}
-		mounts[i].Source = filepath.Join(dir, name)
-		d.covers = append(d.covers, mounts[i].Source)
+		previous, err = forkspace.ReadRecordIn(root, name, "worker policy", coopIgnoreSnapshotLimit)
+	}
+	if err != nil || !bytes.Equal(previous, data) {
+		return "", errors.Join(errors.New("worker policy copy changed"), err)
+	}
+	stored, err := root.Lstat(name)
+	if err != nil || !stored.Mode().IsRegular() || stored.Mode().Perm() != mode {
+		return "", errors.Join(errors.New("worker policy mode changed"), err)
+	}
+	dir, err := filepath.EvalSymlinks(root.Name())
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, name)
+	actual, err := os.Lstat(path)
+	if err != nil || !os.SameFile(stored, actual) {
+		return "", ErrHostFilesChanged
+	}
+	return path, nil
+}
+
+func publishWorkerPolicy(root *os.Root, name string, data []byte, mode os.FileMode) error {
+	f, tmp, err := forkspace.CreateTempIn(root, ".policy-")
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	// A hard link followed by an unlink can leave a second name after a
+	// crash, or make a simultaneous editor reject this single-link pin.
+	parent, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	fd := int(parent.Fd())
+	if err = safefile.RenameNew(fd, tmp, fd, name); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if err = parent.Sync(); err != nil {
+		return err
 	}
 	return nil
 }

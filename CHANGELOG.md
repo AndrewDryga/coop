@@ -3,6 +3,7 @@
 ## Unreleased
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
+- **Restarting a worker on Docker Desktop for Mac.** Shorter paths for read-only files help workers restart on disks that ignore letter case. When Docker still holds a finished checkout, co:op waits for it to be released before deleting it.
 - **Task helpers need one fewer shared file.** co:op sends its built-in script directly to Node. Only the private socket volume needs mounting.
 - **Private checkouts start faster on large projects.** co:op copies and checks up to four regular files at a time. Each new checkout still has its own Git state and checks for changes on both sides.
 - **Docker Desktop on Mac respects hidden sockets and private key ownership.** A box can still create a key and restrict its permissions. co:op also recognizes Docker Desktop’s spelling of Mac folders when deciding what is still in use.

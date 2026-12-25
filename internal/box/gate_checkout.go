@@ -374,11 +374,20 @@ func (g *GateCheckout) Close() error {
 // can already have deleted .git, but the checkout itself must still match
 // the directory we opened, even after a wait for Docker Desktop.
 func (g *GateCheckout) removeCheckout() error {
-	return runfiles.RemoveAfterUnmount(context.Background(), func() error {
+	remove := runfiles.RemoveAfterUnmount
+	if g.draft != nil && g.draft.policyAliases {
+		remove = runfiles.RemoveAfterPolicyUnmount
+	}
+	return remove(context.Background(), func() error {
 		if !gateDirectoryMatches(g.dir, g.root) {
 			return errors.New("disposable check folder changed during cleanup")
 		}
 		if g.draft != nil {
+			// Retire the pins only after retiring and syncing draft.json.
+			// A resumable draft must still have the inodes Git indexed.
+			if err := forkspace.RemoveWorkerPolicies(g.draft.state, g.draft.record.Name); err != nil {
+				return err
+			}
 			return g.draft.state.RemoveAll(g.draft.record.Name)
 		}
 		return os.RemoveAll(g.dir)

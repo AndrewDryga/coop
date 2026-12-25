@@ -847,6 +847,11 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 		if !leftover {
 			continue
 		}
+		if entry.IsDir() && ValidGeneration(identity.Generation) && entry.Name() == WorkerDraftKey(identity) {
+			if err := removeWorkerPolicies(state, entry.Name()); err != nil {
+				return err
+			}
+		}
 		if err := state.RemoveAll(entry.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			failures = append(failures, err)
 		}

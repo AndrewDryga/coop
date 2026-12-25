@@ -68,11 +68,14 @@ func openStateRoot(repo, sub string, create bool) (*os.Root, error) {
 		return nil, err
 	}
 	defer dir.Close()
+	return rootForStateFolder(dir, filepath.Join(StateDir(repo), sub))
+}
+
+func rootForStateFolder(dir *os.File, path string) (*os.Root, error) {
 	want, err := dir.Stat()
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(StateDir(repo), sub)
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
