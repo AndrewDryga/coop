@@ -56,6 +56,7 @@ type Host struct {
 	// rewriting pushed history, and returns how many commits it rewrote. It needs cli's ref-update
 	// test seam, and is also `coop sign` and the interactive box-exit path.
 	SignUnpushed func(repo, base string) (int, error)
+	SignWorker   func(repo, base string, plan tasks.PendingReviewPlan) (int, error)
 
 	// BuildRotation expands a target ladder against the signed-in accounts. Ladder expansion is
 	// credential policy shared with `coop acp` and `coop fork`, not loop material; the loop asks
@@ -217,6 +218,9 @@ func (c *Control) runAttemptBox(spec box.RunSpec, recovery iterationRecovery) (i
 			}
 		}
 	}
+	if recovery.worker != nil {
+		return recovery.worker.run(c, spec)
+	}
 	if recovery.review != nil {
 		return recovery.review.run(c, spec)
 	}
@@ -265,6 +269,7 @@ func New(cfg *config.Config, rt runtime.Runtime, version string, host Host) *Con
 type RunSpec struct {
 	// PublishReview carries only the active controller’s authority for this assignment.
 	PublishReview ReviewPublisher
+	PublishWorker WorkerPublisher
 	Repo          string // the checkout the loop works (a fork loop passes its own worktree)
 	Image         string // the box image, already resolved for Repo
 	Agent         string // the lead provider for the first iteration; a rotation may swap it

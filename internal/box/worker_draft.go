@@ -41,7 +41,7 @@ const workerDraftLimit = 8 << 20
 const workerDraftFile = "draft.json"
 
 func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
-	state, err := forkspace.OpenStateRoot(parent, filepath.Join("worker-drafts", string(id.Generation), w.task.Assignment), true)
+	state, err := forkspace.OpenStateRoot(parent, filepath.Join(forkspace.WorkerDraftKey(id), w.task.Assignment), true)
 	if err != nil {
 		return nil, err
 	}
@@ -103,12 +103,15 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 		return nil, err
 	}
 	d.resumed = err == nil
+	if worker.expected != "" && !d.resumed {
+		return nil, errors.New("worker publication is missing its checkout")
+	}
 	if d.resumed {
 		if err = json.Unmarshal(data, &d.record); err != nil {
 			return nil, err
 		}
 		r := d.record
-		if r.Version != 1 || r.Fork != id || r.Task != worker.task || r.Base != head || !slices.Equal(r.Private, private) ||
+		if worker.expected != "" && (r.Name != worker.expected || r.Base != head) || r.Version != 1 || r.Fork != id || r.Task != worker.task || !forkspace.ValidObjectID(r.Base) || !slices.Equal(r.Private, private) ||
 			len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
 			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
 		}
@@ -170,6 +173,25 @@ func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Iden
 	}
 	if err := g.Validate(); err != nil {
 		return nil, err
+	}
+	if d.resumed && d.record.Base != head {
+		// Other tasks can land while this task waits. Import their exact
+		// objects without changing even one file or ref in the parked draft.
+		// Only the worker can integrate them, including any conflicts.
+		ws := forkspace.Workspace(parent, id.Name)
+		if tip, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || tip != head {
+			return nil, errors.Join(errors.New("fork changed during worker resume"), err)
+		}
+		if err := forkspace.GitFetchPinnedContext(ctx, ws, dir, head); err != nil {
+			return nil, err
+		}
+		if err := forkspace.CopyRebaseTargetLFS(ctx, dir, head, ws); err != nil {
+			return nil, err
+		}
+		d.record.Base = head
+		if err := d.write(); err != nil {
+			return nil, err
+		}
 	}
 	if !d.resumed {
 		d.record.Root, d.record.Git = rootID, gitID
@@ -318,4 +340,42 @@ func (d *workerDraft) recoverWriters(ctx context.Context, rt runtime.Runtime, di
 		}
 	}
 	return d.retire()
+}
+
+// ArchiveWorker retires just the active pointer. An accepted change can
+// still leave private branches, ignored files or a stash. Keep these until
+// explicit fork removal. The caller holds the publication controller.
+func ArchiveWorker(parent string, id forkspace.Identity, assignment, name string) error {
+	if !forkspace.ValidGeneration(id.Generation) || len(assignment) != 32 || !lowerHex(assignment) ||
+		len(name) != len("checkout-")+8 || name[:len("checkout-")] != "checkout-" || !lowerHex(name[len("checkout-"):]) {
+		return errors.New("invalid completed worker identity")
+	}
+	state, err := forkspace.OpenStateRoot(parent, filepath.Join(forkspace.WorkerDraftKey(id), assignment), false)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	archived := name + ".json"
+	data, err := forkspace.ReadRecordIn(state, workerDraftFile, "worker draft", workerDraftLimit)
+	replayed := errors.Is(err, os.ErrNotExist)
+	if replayed {
+		data, err = forkspace.ReadRecordIn(state, archived, "completed worker", workerDraftLimit)
+	}
+	if err != nil {
+		return err
+	}
+	var r workerDraftRecord
+	if err := json.Unmarshal(data, &r); err != nil || r.Version != 1 || r.Fork != id || r.Task.Assignment != assignment || r.Name != name || r.Owner != [2]string{} {
+		return errors.Join(errors.New("completed worker draft changed"), err)
+	}
+	if !replayed {
+		if err := state.Rename(workerDraftFile, archived); err != nil {
+			return err
+		}
+	}
+	dir, err := state.Open(".")
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }

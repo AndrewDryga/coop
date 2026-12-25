@@ -798,6 +798,9 @@ func RemoveWorkerState(repo, name string) error {
 // request for changes. RemoveLeftoverRecordsLocked removes them and HasRemains counts them.
 var leftoverRecordSuffixes = []string{".log", ".attempts", ".continue", checkRunSuffix, requestSuffix}
 
+// WorkerDraftKey names only one generation, including its recoverable private work.
+func WorkerDraftKey(id Identity) string { return "worker-drafts-" + string(id.Generation) }
+
 // RemoveLeftoverRecordsLocked removes what a deleted fork leaves in the records folder that nothing
 // else can use: its log and attempt marks, its continue note, its last check run, its request for
 // changes, the record of its last isolated publication and the private copies its reviews kept.
@@ -836,7 +839,7 @@ func RemoveLeftoverRecordsLocked(repo, name string, identity Identity) error {
 		leftover := slices.ContainsFunc(leftoverRecordSuffixes, func(suffix string) bool { return entry.Name() == name+suffix })
 		if ValidGeneration(identity.Generation) {
 			key := privateObjectsKey(identity)
-			leftover = leftover || entry.Name() == key || entry.Name() == key+".copy"
+			leftover = leftover || entry.Name() == WorkerDraftKey(identity) || entry.Name() == key || entry.Name() == key+".copy"
 		}
 		for _, prefix := range prefixes {
 			leftover = leftover || strings.HasPrefix(entry.Name(), prefix)

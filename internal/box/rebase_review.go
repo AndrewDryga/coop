@@ -24,6 +24,7 @@ import (
 // The loop retains the whole transaction. Approval can only record a
 // decision on this exact version. It never writes the individual files.
 type rebaseReview struct {
+	WorkerTask             string `json:",omitempty"`
 	ReviewDigest           string `json:",omitempty"`
 	Parent                 string
 	Fork                   forkspace.Identity
@@ -48,8 +49,18 @@ func (r HostFilesReview) RebaseFork() string {
 	return r.rebase.Fork.Name
 }
 
+// WorkerTask identifies the host assignment supplying this work.
+func (r HostFilesReview) WorkerTask() string {
+	if r.rebase != nil {
+		return r.rebase.WorkerTask
+	}
+	return ""
+}
+
 // ForkReview reports whether this approval covers review commits.
-func (r HostFilesReview) ForkReview() bool { return r.rebase != nil && r.rebase.ReviewDigest != "" }
+func (r HostFilesReview) ForkReview() bool {
+	return r.rebase != nil && r.rebase.ReviewDigest != "" && r.WorkerTask() == ""
+}
 
 type rebasePath struct {
 	path, trigger, settings    string
@@ -59,12 +70,11 @@ type rebasePath struct {
 // Collect the complete delta before deciding whether any part needs review.
 // Tracked editor settings remain ordinary Git edits.
 func ReviewRebase(ctx context.Context, parent string, id forkspace.Identity, before, after, request string) (HostFilesReview, error) {
-	return ReviewForkUpdate(ctx, parent, id, before, after, request, "")
+	return ReviewForkUpdate(ctx, parent, id, before, after, request, "", "")
 }
 
-// ReviewForkUpdate binds approval to a particular review receipt when
-// a writable reviewer produced the commits.
-func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity, before, after, request, digest string) (HostFilesReview, error) {
+// ReviewForkUpdate binds approval to the worker or reviewer that supplied the commits.
+func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity, before, after, request, digest, worker string) (HostFilesReview, error) {
 	var empty HostFilesReview
 	if err := forkspace.ValidateGenerationWorkspace(parent, id); err != nil {
 		return empty, err
@@ -127,7 +137,7 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 	if len(delta) > maxHostFileCount {
 		return empty, errors.New("too many changes to review the rebase as one update")
 	}
-	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{ReviewDigest: digest, Parent: parent, Fork: id, Before: before, After: after, Request: request}}
+	group := HostFilesReview{Repo: ws, rebase: &rebaseReview{WorkerTask: worker, ReviewDigest: digest, Parent: parent, Fork: id, Before: before, After: after, Request: request}}
 	for _, target := range append(rules.git, named.targets...) {
 		group.rebase.Git = append(group.rebase.Git, target.Origin+"\x00"+target.Kind+"\x00"+target.Path)
 	}
@@ -151,7 +161,9 @@ func ReviewForkUpdate(ctx context.Context, parent string, id forkspace.Identity,
 		return -1
 	})
 	origin := fmt.Sprintf("Fork %s rebase %s to %s. On resume the whole update goes to that fork for review.", id.Name, before, after)
-	if digest != "" {
+	if worker != "" {
+		origin = fmt.Sprintf("%s to %s", before, after)
+	} else if digest != "" {
 		origin = fmt.Sprintf("Review commits for fork %s from %s to %s. On resume the fork applies the whole update and continues its review.", id.Name, before, after)
 	}
 	helpers := map[string]bool{}
@@ -283,7 +295,7 @@ func waitingRebase(ctx context.Context, parent string, id forkspace.Identity) (H
 		Phase, Head, Request, Approval string
 		Fork                           forkspace.Identity
 		Original                       struct{ Head string }
-		Review                         struct{ Digest string }
+		Review                         struct{ Digest, Draft, Subject string }
 	}
 	if err = json.Unmarshal(body, &record); err != nil {
 		return empty, "", err
@@ -294,7 +306,11 @@ func waitingRebase(ctx context.Context, parent string, id forkspace.Identity) (H
 	if record.Version != 1 || record.Fork != id || record.Request == "" || len(record.Approval) != 64 {
 		return empty, "", ErrHostFilesChanged
 	}
-	group, err := ReviewForkUpdate(ctx, parent, id, record.Original.Head, record.Head, record.Request, record.Review.Digest)
+	worker := ""
+	if record.Review.Draft != "" {
+		worker = record.Review.Subject
+	}
+	group, err := ReviewForkUpdate(ctx, parent, id, record.Original.Head, record.Head, record.Request, record.Review.Digest, worker)
 	if err != nil {
 		return empty, "", err
 	}

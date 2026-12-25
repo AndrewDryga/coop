@@ -24,6 +24,9 @@ func staleReview(err error) error {
 // ForkReviewUpdate binds an installation to one host-accepted completion,
 // including the exact review round and receipt. It grants no task verdict.
 type ForkReviewUpdate struct {
+	Signing                     string `json:",omitempty"`
+	Before                      string `json:",omitempty"`
+	Draft                       string `json:",omitempty"`
 	Assignment, Subject, Digest string
 	Audit                       string `json:",omitempty"`
 }
@@ -37,7 +40,7 @@ func forkReviewDigest(record PendingReviewRecord) (string, error) {
 func RequireForkReview(repo string, id forkspace.Identity, assignment string, plan PendingReviewPlan) (ForkReviewUpdate, error) {
 	update := ForkReviewUpdate{Assignment: assignment}
 	err := update.withSubject(repo, id, func(_ string, current PendingReviewRecord) error {
-		if !pendingReviewPlanEqual(plan, current.Plan) {
+		if current.ForkWork != nil || !pendingReviewPlanEqual(plan, current.Plan) {
 			return errors.New("fork review plan changed")
 		}
 		update.Subject = current.Task.Ref.ID
@@ -57,11 +60,19 @@ func (u ForkReviewUpdate) Check(repo string, id forkspace.Identity, head string,
 		if record.ForkUpdate != nil && *record.ForkUpdate == u && record.EndHead == head {
 			return nil
 		}
+		if w := record.ForkWork; (w != nil) != (u.Draft != "") || w != nil && (w.Before != u.Before || w.Draft != u.Draft || w.Head != head || w.Assignment != u.Assignment || w.Audit != u.Audit) {
+			return ErrForkReviewStale
+		}
 		if digest, err := forkReviewDigest(record); err != nil || digest != u.Digest {
 			return staleReview(err)
 		}
 		if checkpoint {
-			record.EndHead, record.ForkUpdate = head, &u
+			if work := record.ForkWork; work != nil && work.Reopen != "" {
+				if err := removeAuditReopenRecordIfMatches(queue, u.Subject, work.Reopen); err != nil {
+					return err
+				}
+			}
+			record.EndHead, record.ForkUpdate, record.ForkWork, record.Previous = head, &u, nil, nil
 			return writePendingReviewRecord(queue, record)
 		}
 		return nil
@@ -69,6 +80,16 @@ func (u ForkReviewUpdate) Check(repo string, id forkspace.Identity, head string,
 }
 
 func (u ForkReviewUpdate) withSubject(repo string, id forkspace.Identity, use func(string, PendingReviewRecord) error) error {
+	return u.withAssignment(repo, id, func(a LocatedForkAssignment, queue string, authority *os.File) error {
+		record, err := projectedReview(repo, a, queue, authority)
+		if err != nil {
+			return err
+		}
+		return use(queue, record)
+	})
+}
+
+func (u ForkReviewUpdate) withAssignment(repo string, id forkspace.Identity, use func(LocatedForkAssignment, string, *os.File) error) error {
 	assignments, err := ForkAssignments(repo, id)
 	if err != nil {
 		return err
@@ -90,11 +111,7 @@ func (u ForkReviewUpdate) withSubject(repo string, id forkspace.Identity, use fu
 			return err
 		}
 		defer unlockLeaseFile(authority)
-		record, err := projectedReview(repo, a, queue, authority)
-		if err != nil {
-			return err
-		}
-		return use(queue, record)
+		return use(a, queue, authority)
 	}
 	return ErrForkReviewStale
 }
@@ -115,7 +132,7 @@ func projectedReview(repo string, a LocatedForkAssignment, queue string, authori
 		return PendingReviewRecord{}, staleReview(err)
 	}
 	record, ok, err := readPendingReviewRecord(queue, id)
-	if err != nil || !ok || record.Prepared || record.Phase == PendingReviewReopened {
+	if err != nil || !ok || record.Prepared && record.ForkWork == nil || record.Phase == PendingReviewReopened {
 		return PendingReviewRecord{}, staleReview(err)
 	}
 	instance, err := ReadTaskInstance(queue, task)
@@ -129,6 +146,9 @@ func projectedReview(repo string, a LocatedForkAssignment, queue string, authori
 	ws := forkspace.Workspace(repo, owner.Fork.Name)
 	if err := pendingReviewPlanMatches(ws, []string{queue}, record.Plan); err != nil {
 		return PendingReviewRecord{}, err
+	}
+	if record.Prepared {
+		return activateWorkerReceipt(queue, record)
 	}
 	return record, nil
 }
@@ -160,8 +180,19 @@ func ResumeForkReview(repo string, owner ForkTaskOwner, subject string) (bool, e
 	}
 	ws := forkspace.Workspace(repo, owner.Fork.Name)
 	head, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil || head != record.EndHead {
-		return false, errors.Join(errors.New("fork moved after review publication"), err)
+	if err != nil {
+		return false, err
+	}
+	if u.Signing != "" {
+		if u.Draft == "" || forkspace.GitOut(ws, "symbolic-ref", "HEAD") != "refs/heads/"+owner.Fork.Name {
+			return false, ErrForkReviewStale
+		}
+		if err := FinishWorkerSigning(record.Plan, head); err != nil {
+			return false, err
+		}
+		u.Signing = ""
+	} else if head != record.EndHead {
+		return false, errors.New("fork moved after review publication")
 	}
 	if err := u.Check(repo, owner.Fork, head, false); err != nil {
 		return false, err

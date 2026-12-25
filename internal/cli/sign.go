@@ -188,6 +188,14 @@ func (a *app) signUnpushed(repo, base string) (int, error) {
 // signRange rebuilds commits directly from Git objects. Neither the index nor
 // working files participate, and the branch moves once by compare-and-swap.
 func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
+	return a.signRangeWithReview(repo, base, allowMerges, nil)
+}
+
+func (a *app) signWorker(repo, base string, plan tasks.PendingReviewPlan) (int, error) {
+	return a.signRangeWithReview(repo, base, false, &plan)
+}
+
+func (a *app) signRangeWithReview(repo, base string, allowMerges bool, review *tasks.PendingReviewPlan) (int, error) {
 	branchRef := forkspace.GitOut(repo, "symbolic-ref", "--quiet", "HEAD")
 	if !strings.HasPrefix(branchRef, "refs/heads/") {
 		return 0, ui.CommandFailed("Could not sign these commits", "No branch is checked out.",
@@ -272,6 +280,11 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+	if review != nil {
+		if err := tasks.PrepareWorkerSigning(*review, oldHead, newHead); err != nil {
+			return 0, err
+		}
 	}
 	// Once started, finish the swap and carry any reopened reviews even if
 	// the signer is interrupted. A killed Git may already have moved the ref.

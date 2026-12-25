@@ -109,6 +109,7 @@ func (c *Control) runIteration(ctx context.Context, repo, img, agent, forkName s
 }
 
 type iterationRecovery struct {
+	worker *forkWorkerAttempt
 	review *forkReviewAttempt
 	rebase *rebaseAttempt
 	// reviewBase is the commit the assigned task started from. A work attempt's box gets it as

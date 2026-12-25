@@ -2,7 +2,7 @@
 name: fork-review-scratch-two-copies
 description: forkctl and sessionsvc share Git transport but review different inputs
 subsystem: fork
-sources: [internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
+sources: [internal/loop/fork_worker.go, internal/forkctl/worker_install.go, internal/tasks/fork_worker_update.go, internal/box/worker_draft.go, internal/box/worker_checkout.go, internal/forkspace/check_copy.go, internal/loop/fork_review.go, internal/tasks/fork_review_update.go, internal/forkctl/review.go, internal/forkctl/checks.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/worktree_clean.go, internal/sessionsvc/review.go, internal/forkspace/git.go, internal/forkspace/create.go, internal/forkspace/review_copy.go, internal/box/gate_checkout.go, internal/forkctl/isolated_parent.go, internal/forkctl/rebase_install.go, internal/loop/rebase.go, internal/box/rebase_checkout.go, internal/box/rebase_review.go]
 updated: 2026-12-24
 ---
 
@@ -111,7 +111,18 @@ and verify the policy on every launch. A process lock alone cannot prove a
 daemon released a draft. Record its endpoint and identity before launch and
 check for surviving writers there after an interruption.
 
+The controller binds a private worker commit to the projected task's
+completion receipt before installation. Recover the installation journal
+and any receipted draft before refreshing the projection. Roll back an
+unreceipted preparation under the task lock. Retire the exact draft pointer
+after checkpointing, even on a no-change completion. Reopened work starts
+from the installed head. Keep private refs and other local data until the
+fork is removed. A retry can amend a private commit absent from the fork,
+so measure the published range from the original fork base.
+
 ## Changelog
+
+- 2026-12-24. Verified worker installation, interrupted approval, signing and rework.
 
 - 2026-12-24 — Kept assigned drafts through interrupted Git operations and rechecked the native merge, abort and continue paths.
 

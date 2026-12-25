@@ -1662,6 +1662,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 	if err := a.forkctl().RecoverRebase(repo, identity, controller); err != nil {
 		return 1, fmt.Errorf("fork %s: resume private Git update: %w", name, err)
 	}
+	if err := a.forkctl().PublishWorker(context.Background(), repo, identity, controller, nil); err != nil {
+		return 1, fmt.Errorf("fork %s: resume private work: %w", name, err)
+	}
 	authorityQueues, err := forkCanonicalQueues(repo, queues)
 	if err != nil {
 		return -1, err
@@ -2027,18 +2030,25 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 			Assignment: assignment.Owner.AssignmentID,
 		}
 		var publish loop.ReviewPublisher
+		var publishWorker loop.WorkerPublisher
 		isolated, err := forkspace.IsolatedGeneration(repo, identity)
 		if err != nil {
 			return 1, err
 		}
 		if !isolated {
+			publishWorker = func(ctx context.Context, w tasks.ForkWork) error {
+				if w.Assignment != assignment.Owner.AssignmentID {
+					return tasks.ErrForkReviewStale
+				}
+				return a.forkctl().PublishWorker(ctx, repo, identity, controller, &w)
+			}
 			publish = func(ctx context.Context, update tasks.ForkReviewUpdate, plan tasks.PendingReviewPlan, before, source, head string) error {
 				return a.forkctl().InstallReview(ctx, repo, controller, assignment.Owner, update, plan, before, source, head)
 			}
 		}
 		code, runErr := a.forkLoopPass(loop.RunSpec{
-			PublishReview: publish,
-			Repo:          ws, Image: img, Agent: agent,
+			PublishWorker: publishWorker, PublishReview: publish,
+			Repo: ws, Image: img, Agent: agent,
 			ForkName: name, ForkOwner: forkctl.ForkContainerOwner(repo, name, identity.Generation),
 			ForkGeneration: string(identity.Generation), ForkWorker: detached,
 			ActivityRepo: repo, ActivityKind: forkspace.ExecutionForkLoop, ActivityTask: activityTask,
@@ -2059,6 +2069,9 @@ func (a *app) runForkLoop(repo, ws string, identity forkspace.Identity, agent st
 					return 1, runErr
 				}
 				return 1, errors.Join(runErr, pending)
+			}
+			if pending, err := tasks.PendingForkWorker(repo, identity); err != nil || pending != nil {
+				return 1, errors.Join(runErr, err)
 			}
 			if resume, err := tasks.ResumeForkReview(repo, assignment.Owner, assignment.Task.Item.ID); err != nil || resume {
 				return 1, errors.Join(runErr, err)

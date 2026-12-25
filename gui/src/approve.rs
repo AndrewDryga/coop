@@ -134,6 +134,7 @@ pub struct FileChange {
     /// A fork whose loop applies the entire Git update on resume.
     pub rebase_fork: String,
     pub fork_review: bool,
+    pub worker_task: String,
     /// The path as coop prints it for a person, and create, modify, delete or mode.
     pub path: String,
     pub operation: String,
@@ -998,7 +999,7 @@ fn group_changes(files: &Value) -> Vec<FileChange> {
                     _ => row('$', 0, said),
                 });
             }
-            FileChange { fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
+            FileChange { worker_task: files["worker_task"].as_str().map(drawn).unwrap_or_default(), fork_review: files["fork_review"].as_bool().unwrap_or(false), rebase_fork: files["rebase_fork"].as_str().map(drawn).unwrap_or_default(), kind: files["personal_kind"].as_str().unwrap_or("").to_string(), path: text(c, "path_display"), operation: text(c, "operation"), left_out: !refused.is_empty() || !conflict.is_empty(), origin: text(c, "origin"), location: c["location"].as_str().unwrap_or("").to_string(), rows }
         })
         .collect()
 }
@@ -2566,6 +2567,9 @@ esac
         let mut review = doc.clone();
         review["host_files"]["fork_review"] = json!(true);
         assert!(host_files_changes(&review)[0].fork_review);
+        review["host_files"]["fork_review"] = json!(false);
+        review["host_files"]["worker_task"] = json!("format-staged-files");
+        assert_eq!(host_files_changes(&review)[0].worker_task, "format-staged-files");
         assert_eq!(host_files_args(&review, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, true)[0][2], "update");
         assert_eq!(host_files_args(&doc, false)[0][2], "update");

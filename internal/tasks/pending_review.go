@@ -94,6 +94,7 @@ func reviewOnlyCommand(resume string) string {
 // Reviewed is what its latest signoff round started on. A verdict covers only that content, so a
 // subject whose commits changed since goes back to signoff instead of being cleared.
 type PendingReviewRecord struct {
+	ForkWork *ForkWork `json:"fork_work,omitempty"`
 	// A private reviewer advanced this exact projection. Resume the
 	// outstanding verdict instead of reopening the worker's commit.
 	ForkUpdate            *ForkReviewUpdate      `json:"fork_update,omitempty"`
@@ -666,6 +667,10 @@ func validatePendingReviewPlan(plan PendingReviewPlan) error {
 }
 
 func validatePendingReviewRecord(record PendingReviewRecord) error {
+	if record.ForkWork != nil && !record.ForkWork.valid(record) {
+		return errors.New("invalid private worker completion")
+	}
+
 	if err := validateAcceptedTaskRepair(record.TaggedRepair, record.Task.Ref.ID); err != nil {
 		return err
 	}
@@ -712,7 +717,7 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 		if err := validateReclosedFinding(previous.Finding, previous.ReclosedWithoutCommit); err != nil {
 			return err
 		}
-		if !record.Prepared || previous.Task.Ref != record.Task.Ref || previous.Round < 0 ||
+		if (!record.Prepared && record.ForkWork == nil) || previous.Task.Ref != record.Task.Ref || previous.Round < 0 ||
 			(previous.EndHead != "" && !validAuditReopenHead(previous.EndHead)) {
 			return errors.New("invalid previous pending-review state")
 		}
@@ -935,7 +940,8 @@ func retireDepartedPendingReview(root string, expected PendingReviewRecord) (tas
 }
 
 func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) bool {
-	return (current.ForkUpdate == nil) == (expected.ForkUpdate == nil) &&
+	return (current.ForkWork == nil) == (expected.ForkWork == nil) && (current.ForkWork == nil || *current.ForkWork == *expected.ForkWork) &&
+		(current.ForkUpdate == nil) == (expected.ForkUpdate == nil) &&
 		(current.ForkUpdate == nil || *current.ForkUpdate == *expected.ForkUpdate) &&
 		current.Version == expected.Version && pendingReviewPlanEqual(current.Plan, expected.Plan) &&
 		sameTaskInstance(current.Task, expected.Task) && current.Fingerprint.Matches(expected.Fingerprint) &&
@@ -951,6 +957,10 @@ func pendingReviewRecordMatchesExpected(current, expected PendingReviewRecord) b
 // same task authority. The prepared record comes first: a crash before the receipt is recoverable
 // as unaccepted work; a crash after it can promote the exact nonce on startup.
 func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingReviewPlan, unchanged bool) error {
+	return l.markCompletedForReview(repo, task, plan, unchanged, nil)
+}
+
+func (l *TaskLease) markCompletedForReview(repo string, task Item, plan PendingReviewPlan, unchanged bool, work *ForkWork) error {
 	if task.ID != l.id || task.State != StateDone || filepath.Dir(filepath.Dir(task.Dir)) != l.root {
 		return errors.New("pending-review completion does not match its task lease")
 	}
@@ -1000,7 +1010,7 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 		return err
 	}
 	record := PendingReviewRecord{
-		Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base, EndHead: head,
+		ForkWork: work, Version: pendingReviewVersion, Plan: subject.Plan, Task: instance, Fingerprint: fingerprint, Base: base, EndHead: head,
 		Phase: PendingReviewSignoff, Prepared: true, UpdatedAt: time.Now().UTC(),
 		TaggedRepair: subject.TaggedRepair, Accepted: acceptedAtHead(repo, head, task.ID),
 	}
@@ -1046,7 +1056,9 @@ func (l *TaskLease) MarkCompletedForReview(repo string, task Item, plan PendingR
 func activatePreparedPendingReview(root string, prepared PendingReviewRecord, write func(string, PendingReviewRecord) error) error {
 	active := prepared
 	active.Prepared = false
-	active.Previous = nil
+	if active.ForkWork == nil {
+		active.Previous = nil
+	}
 	active.UpdatedAt = time.Now().UTC()
 	if err := write(root, active); err != nil {
 		return errors.Join(err, rollbackPreparedPendingReview(root, prepared))

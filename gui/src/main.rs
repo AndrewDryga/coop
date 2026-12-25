@@ -976,7 +976,7 @@ const TASK_STEPS: &[&str] = &[
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-files", "approval-wait", "approval-saving",
     "approval-personal", "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing", "host-files", "approval-host-files",
-    "approval-mcp", "approval-skills", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "approval-mcp", "approval-skills", "approval-worker", "approval-all", "approval-roles", "approval-accounts", "approval-folders", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
     "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
@@ -2855,6 +2855,16 @@ fn main() {
                                              {"kind":"add","text":"    \"swarm\": { \"enabled\": true }"},{"kind":"add","text":"  },"},
                                              {"kind":"add","text":"  \"mcpServers\": {"},{"kind":"add","text":"    \"ledger\": { \"command\": \"npx\", \"args\": [\"-y\", \"@acme/ledger-mcp\"], \"token\": \"••••••\" }"},
                                              {"kind":"add","text":"  }"},{"kind":"context","text":"}"}]}]}});
+                                shell.approve = Some(approve::Session::simulated(project, Some(doc)));
+                            }
+                            // A task update that needs approval before review.
+                            ("approval-worker", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = serde_json::json!({"version": 2, "project": project, "pending": false,
+                                    "host_files": {"rebase_fork":"formatting", "worker_task":"format-staged-files", "digest":"demo", "changes":[
+                                        {"path":".claude/hooks/format.sh","path_display":".claude/hooks/format.sh","operation":"create","mode":"0755",
+                                         "origin":"2e39a862e9dadff250ebc1bdb0f0ad7519fb8481 to 78243e8ddff96073385d2b38a1b7ce86648ce2a5",
+                                         "diff":[{"kind":"add","text":"#!/bin/sh"},{"kind":"add","text":"exec make format"}]}]}});
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             // Everything that can wait at once: a removed secret and three groups of files.

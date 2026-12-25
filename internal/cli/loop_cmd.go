@@ -528,6 +528,7 @@ func (a *app) loopctl() *loop.Control {
 	return loop.New(a.cfg, a.rt, resolveVersion(), loop.Host{
 		SweepOrphanBoxes: a.collectOrphanBoxes,
 		SignUnpushed:     a.signUnpushed,
+		SignWorker:       a.signWorker,
 		BuildRotation:    a.buildRotation,
 	})
 }

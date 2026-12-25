@@ -1798,6 +1798,9 @@ fn host_files_buttons(files: &crate::approve::HostFiles, cx: &mut Context<Shell>
 /// What a group of proposed files is, and what a yes to it does.
 fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str) {
     if !first.rebase_fork.is_empty() {
+        if !first.worker_task.is_empty() {
+            return (format!("Task {} in fork {}", first.worker_task, first.rebase_fork), "When the loop resumes, the fork applies the whole update before review. Some files can run on this computer.");
+        }
         if first.fork_review {
             return (format!("Review commits for fork {}", first.rebase_fork), "The fork applies the whole update and continues review when its loop resumes. Some files can run on this computer.");
         }
@@ -1819,7 +1822,7 @@ fn host_files_words(first: &crate::approve::FileChange) -> (String, &'static str
 
 /// The files under one heading: the project's own, or one kind of one agent's.
 fn file_groups(changes: &[crate::approve::FileChange]) -> impl Iterator<Item = &[crate::approve::FileChange]> {
-    changes.chunk_by(|a, b| a.rebase_fork == b.rebase_fork && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
+    changes.chunk_by(|a, b| a.rebase_fork == b.rebase_fork && a.worker_task == b.worker_task && a.fork_review == b.fork_review && a.kind == b.kind && (a.kind.is_empty() || a.origin == b.origin))
 }
 
 /// The files boxes propose to change on this computer, and each agent's own for its future
@@ -1892,6 +1895,9 @@ fn asked_words(review: &crate::approve::Review, changed: &[crate::approve::Part]
     if let Some(files) = files {
         let fork = &files.changes[0].rebase_fork;
         if !fork.is_empty() {
+            if !files.changes[0].worker_task.is_empty() {
+                return format!("Approve the changes for task {} in fork {fork}?", files.changes[0].worker_task);
+            }
             if files.changes[0].fork_review {
                 return format!("Approve the review commits for fork {fork}?");
             }

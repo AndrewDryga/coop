@@ -134,6 +134,15 @@ coop fork logs api --task <id>  # only that task's attempts
 [The loop](loop.md) explains how iterations work. [Parallel forks](loop.md#parallel-forks) shows how
 to run several forks at once and how `--tasks` chooses a queue.
 
+In an ordinary fork loop, the built-in worker edits a private copy for its assigned
+task. Run the same loop again to pick up unfinished work, including a paused Git
+operation. The fork shows the commits once co:op verifies the task and installs
+them. Your Git settings, index and other branches stay separate. If a change can
+run on your computer, `coop approve` in the parent project shows the task, fork
+and full update. Resume the loop after approving it. Declining leaves the fork
+unchanged and keeps the worker's draft for correction. Removing the fork also
+removes its private drafts.
+
 In an ordinary fork, a task reviewer with `writes: repo` works in a private copy.
 Retries keep that copy. The reviewer can commit fixes without changing your Git settings
 or staging. co:op checks the task and the commits before advancing the fork. If the update

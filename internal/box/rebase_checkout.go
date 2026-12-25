@@ -189,7 +189,7 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 		}
 		spec.LoopQueues = queues
 	}
-	if !g.accepts(spec) {
+	if (worker == nil || spec.TaskTools != nil) && !g.accepts(spec) {
 		return nil, RunSpec{}, errors.Join(errors.New("invalid fork check role"), g.Close())
 	}
 	return g, spec, nil

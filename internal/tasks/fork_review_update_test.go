@@ -67,3 +67,80 @@ func TestForkReviewUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingForkWorker(t *testing.T) {
+	for _, kind := range []string{"install", "crash", "missing receipt", "interrupted", "decline", "stale"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newAcceptedFork(t)
+			r, ok, err := readPendingReviewRecord(f.queue, f.id)
+			if err != nil || !ok {
+				t.Fatal(err)
+			}
+			r.ForkWork = &ForkWork{Assignment: f.owner.AssignmentID, Before: f.plan.BaseHead, Head: r.EndHead, Draft: "checkout-aaaabbbb", Audit: "protected audit"}
+			r.Prepared = kind == "interrupted" || kind == "crash" || kind == "missing receipt"
+			if kind == "missing receipt" {
+				r.Fingerprint.Receipt = "11111111111111111111111111111111"
+			}
+			if err := writePendingReviewRecord(f.queue, r); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "interrupted" {
+				if err := clearTaskCompletionReceipt(f.queue, f.id); err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if pending, err := PendingForkWorker(f.repo, f.owner.Fork); pending != nil || err != nil {
+						t.Fatalf("retry %v %v", pending, err)
+					}
+				}
+				if _, ok, err := readPendingReviewRecord(f.queue, f.id); err != nil || ok {
+					t.Fatal("stale completion", err)
+				}
+				return
+			}
+			p, err := PendingForkWorker(f.repo, f.owner.Fork)
+			if kind == "missing receipt" {
+				if p != nil || err == nil {
+					t.Fatal("published without completion receipt")
+				}
+				return
+			}
+			if err != nil || p == nil || p.Subject.Prepared || p.Work != *r.ForkWork || p.Task.ID != f.id {
+				t.Fatalf("pending %v %v", p, err)
+			}
+			if _, err := RequireForkReview(f.repo, f.owner.Fork, f.owner.AssignmentID, f.plan); err == nil {
+				t.Fatal("review admitted before worker publication")
+			}
+			if kind == "decline" {
+				if err := p.Update.CancelWork(f.repo, f.owner.Fork); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if kind == "stale" {
+					writeTaskFile(t, filepath.Join(f.task(t).Dir, "state.md"), "other work")
+					if err := p.Update.Check(f.repo, f.owner.Fork, r.EndHead, true); err == nil {
+						t.Fatal("stale receipt accepted")
+					}
+					if err := p.Update.CancelWork(f.repo, f.owner.Fork); err != nil {
+						t.Fatal(err)
+					}
+					if outstanding, err := PendingForkWorker(f.repo, f.owner.Fork); outstanding != nil || err != nil {
+						t.Fatalf("stale worker persists: %v", err)
+					}
+					return
+				}
+				for range 2 {
+					if err := p.Update.Check(f.repo, f.owner.Fork, r.EndHead, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if next, err := PendingForkWorker(f.repo, f.owner.Fork); next != nil || err != nil {
+				t.Fatalf("worker replay %v %v", next, err)
+			}
+			if resume, err := ResumeForkReview(f.repo, f.owner, f.id); resume != (kind != "decline") || err != nil {
+				t.Fatalf("resume %v %v", resume, err)
+			}
+		})
+	}
+}

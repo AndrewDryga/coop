@@ -202,7 +202,13 @@ func (l *loopTaskLimit) observe(snapshot map[string]string) (bool, error) {
 // peers' credentials and the coop-consult wrapper, so an unattended lead can ask registered peers
 // on hard calls — the orchestrator pattern running headless. Off by default: it widens the
 // credential scope, so mounting peers into every loop box stays a deliberate choice.
-func (c *Control) Run(spec RunSpec) (int, error) {
+func (c *Control) Run(spec RunSpec) (exit int, result error) {
+	var activeWorker *forkWorkerAttempt
+	defer func() {
+		if err := activeWorker.park(); err != nil {
+			exit, result = 1, errors.Join(result, err)
+		}
+	}()
 	c.preset, c.forkOwner, c.forkGeneration = spec.Preset, spec.ForkOwner, spec.ForkGeneration
 	c.publishReview = spec.PublishReview
 	c.activityRepo, c.activityKind, c.activityTask, c.forkWorker = spec.ActivityRepo, spec.ActivityKind, spec.ActivityTask, spec.ForkWorker
@@ -299,6 +305,7 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 		workGuard.inFork = true
 	}
 	c.workGuard = workGuard
+	gateRepo := repo
 	uncommittedGate := tasks.NewUncommittedGate(repo, gateSources, workGuard.boxCannotWrite)
 	// .agent/loop.yaml is the committed loop config (prompts, per-step models, settings). A bad file
 	// fails the run here, before any box work. Absent → an empty config (all built-in defaults).
@@ -940,6 +947,11 @@ func (c *Control) Run(spec RunSpec) (int, error) {
 			return 1, err
 		}
 	}
+	if spec.PublishWorker != nil && resumingPendingReview && forkspace.WantsSigning() {
+		if err := c.signResumedWorker(repo, hosts, &pendingReview, &prevHead); err != nil {
+			return 1, err
+		}
+	}
 	if record, ok := interruptedForkAudit(pendingReview); ok {
 		ids := []string{record.Task.Ref.ID}
 		actual, err := reviewSubject(hosts, ids[0])
@@ -1181,10 +1193,25 @@ reviewAgain:
 			// preamble (verify the finding; zero-commit re-close or a real tree change — never a
 			// Coop-Recovery receipt); otherwise a landed Coop-Task commit (a crash after commit before
 			// the folder-move) gets the crash/reopen disambiguation line. Empty prefix → prompt unchanged.
-			iterHead := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			workRepo := repo
+			var worker *forkWorkerAttempt
+			if spec.PublishWorker != nil && len(custom) == 0 {
+				var err error
+				worker, err = c.beginForkWorker(iterCtx, repo, forkName, assigned.Item.ID, hosts)
+				if err != nil {
+					return 1, errors.Join(err, lease.Release())
+				}
+				activeWorker = worker
+				workRepo = worker.source
+				if gateRepo != workRepo {
+					gateRepo = workRepo
+					uncommittedGate = tasks.NewUncommittedGate(workRepo, gateSources, workGuard.boxCannotWrite)
+				}
+			}
+			iterHead := forkspace.GitOut(workRepo, "rev-parse", "HEAD")
 			// Refs, stash entries and unfinished operations as this attempt finds them. A
 			// repository Git cannot read gets no list, and the attempt goes on.
-			gitBefore, _ := forkspace.CaptureGitFacts(repo)
+			gitBefore, _ := forkspace.CaptureGitFacts(workRepo)
 			noteGitChanges := sync.OnceFunc(func() { printTaskGitChanges(gitBefore.Changes()) })
 			// Keep the first leased attempt's CONTENT fingerprint through every automatic retry.
 			// An explicit controller restart is a new operator inspection boundary.
@@ -1193,17 +1220,17 @@ reviewAgain:
 			// A nil payload belongs only to a host-accepted completion, never an unfinished
 			// retry or wait. A later reopen starts fresh evidence but keeps its review base.
 			if !captured || noChangeBase.checkout == nil {
-				checkout, captureErr := tasks.CaptureCheckoutSnapshot(repo)
+				checkout, captureErr := tasks.CaptureCheckoutSnapshot(workRepo)
 				if captureErr != nil {
 					return 1, errors.Join(fmt.Errorf("capture task %s checkout state: %w", assigned.Item.ID, captureErr), lease.Release())
 				}
 				noChangeBase.head, noChangeBase.checkout = iterHead, checkout
 				if !captured {
-					noChangeBase.reviewBase = taskReviewBase(repo, assigned.Item.ID, iterHead)
+					noChangeBase.reviewBase = taskReviewBase(workRepo, assigned.Item.ID, iterHead)
 				}
 				noChangeBaselines[baselineKey] = noChangeBase
 			}
-			if authorityErr := tasks.ValidateLeasedAuditReopen(repo, iterHead, assigned.Item.ID, lease.Reopen); authorityErr != nil {
+			if authorityErr := tasks.ValidateLeasedAuditReopen(workRepo, iterHead, assigned.Item.ID, lease.Reopen); authorityErr != nil {
 				baseline := lease.Reopen.BaselineHead
 				parkErr := tasks.ParkStaleAuditReopen(assigned, baseline)
 				releaseErr := lease.Release()
@@ -1235,21 +1262,23 @@ reviewAgain:
 				work = feedback + "\n\n" + work
 			}
 			iterWork := work
-			if pre := tasks.ResumePrefixFor(repo, assigned.Item.ID, assigned.Item.State, lease.Reopen); pre != "" {
+			if err := worker.integrated(iterHead); err != nil {
+				iterWork = err.Error() + "\n\n" + iterWork
+			}
+			if pre := tasks.ResumePrefixFor(workRepo, assigned.Item.ID, assigned.Item.State, lease.Reopen); pre != "" {
 				iterWork = pre + "\n\n" + work
 			}
 			// The box's task tools: every queue this loop works, the leased task, and — in a fork —
 			// the proposal outbox the host imports at merge. Built here, where the lease lives; the
-			// box only carries the server. repo is the folder the box mounts (a fork's workspace in
-			// a fork), so the tools walk to every queue from it and refuse one the box has reached
-			// through a link.
+			// box only carries the server. Even when workRepo is private,
+			// queue authority stays rooted at the registered workspace.
 			// A successful binding precheck is not completion: a later checklist
 			// refusal or failed move must not advance the next attempt's base.
 			var completionClaim atomic.Pointer[taskmcp.CompletionClaim]
 			// The no-change claim the tool's last judged tasks_complete refused.
 			var refusedNoChange atomic.Pointer[noChangeRefusal]
 			readHead := func() (string, error) {
-				return forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}")
+				return forkspace.GitOutErr(workRepo, "rev-parse", "--verify", "HEAD^{commit}")
 			}
 			var outputLease *tasks.TaskLease
 			if len(custom) == 0 {
@@ -1267,11 +1296,20 @@ reviewAgain:
 				ValidateAssignedCompletion: func(claim taskmcp.CompletionClaim) error {
 					completionClaim.Store(nil)
 					refusedNoChange.Store(nil)
+					if worker != nil {
+						head, err := readHead()
+						if err != nil {
+							return err
+						}
+						if err := worker.integrated(head); err != nil {
+							return err
+						}
+					}
 					if claim.NoChange() {
 						if lease.Reopen != nil {
 							return errAuditReworkOutcome
 						}
-						if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
+						if err := checkNoChangeCompletion(workRepo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
 							refusedNoChange.Store(&noChangeRefusal{claim.Outcome, err})
 							return err
 						}
@@ -1279,7 +1317,7 @@ reviewAgain:
 						completionClaim.Store(&copy)
 						return nil
 					}
-					return checkAssignedCompletion(repo, iterHead, assigned.Item.ID, lease.Reopen, snapshot)
+					return checkAssignedCompletion(workRepo, iterHead, assigned.Item.ID, lease.Reopen, snapshot)
 				},
 				WaitBase:  readHead,
 				BlockHead: readHead,
@@ -1293,7 +1331,7 @@ reviewAgain:
 			serviceFingerprint := loopServiceFingerprint(repo, c.activityRepo)
 			servicesSeen = servicesSeen || serviceFingerprint != ""
 			c.reuseServices = serviceFingerprint != "" && serviceFingerprint == preparedServices
-			recovery := iterationRecovery{reviewBase: noChangeBase.reviewBase, reuseServices: reuseWorkServices[assigned.Item.ID], reviewRework: lease.Reopen != nil}
+			recovery := iterationRecovery{worker: worker, reviewBase: noChangeBase.reviewBase, reuseServices: reuseWorkServices[assigned.Item.ID], reviewRework: lease.Reopen != nil}
 			delete(reuseWorkServices, assigned.Item.ID)
 			if len(custom) == 0 {
 				if err := tasks.CheckpointPendingReviewEnd(reviewPlan, "", lease); err != nil {
@@ -1353,7 +1391,7 @@ reviewAgain:
 							iterCtx, repo, img, agent, forkName, correctionCmd, correctionStreaming, correctionAgentCommand,
 							hosts, completionWindowWork, []string{assigned.Item.ID}, nil, false, sink, peers,
 							active+": terminal correction", assigned.Item.ID, taskTools,
-							iterationRecovery{reviewBase: noChangeBase.reviewBase, terminalCorrection: true, reuseServices: true, completionWindows: windows},
+							iterationRecovery{worker: worker, reviewBase: noChangeBase.reviewBase, terminalCorrection: true, reuseServices: true, completionWindows: windows},
 						)
 						windows = correctionWindows
 						if correctionUsage != nil && correctionUsage.SessionID != "" && correctionUsage.SessionID != sessionID {
@@ -1389,6 +1427,9 @@ reviewAgain:
 			// A correction reuses the same assignment. Drain calls only once
 			// the last correction is over, before the host takes its snapshot.
 			taskTools.Retire()
+			if err := worker.park(); err != nil {
+				return 1, errors.Join(err, lease.Release(), windows.Abandon())
+			}
 			// A resumed worker can still edit gate files during terminal correction.
 			leftUncommitted, uncommittedErr := uncommittedGate.End()
 			if uncommittedErr != nil {
@@ -1445,20 +1486,20 @@ reviewAgain:
 			// than rejecting — see unbindableTasks, tasks.CompletionWindowSet.baselineDoneIDs, and
 			// .agent/kb/loop-range-rejects-outside-commits.md. Each id maps to why it counts, the clause
 			// a refusal names it with.
-			headAfter := forkspace.GitOut(repo, "rev-parse", "HEAD")
+			headAfter := forkspace.GitOut(workRepo, "rev-parse", "HEAD")
 			if len(custom) == 0 {
 				if err := tasks.CheckpointPendingReviewEnd(reviewPlan, headAfter, lease); err != nil {
 					return 1, errors.Join(err, lease.Release(), windows.Abandon())
 				}
 			}
-			concurrent := windows.ConcurrentHostCompletions(repo, headAfter, completedTasks)
+			concurrent := windows.ConcurrentHostCompletions(workRepo, headAfter, completedTasks)
 			touched := touchedTasks(assigned.Item.ID, lease.Reopen, completedTasks, windows.BaselineDoneIDs(), concurrent)
 			concurrent = slices.DeleteFunc(concurrent, func(id string) bool { return touched[id] != "" })
 			// Every attempt's commits are checked, not only a completing one's: a box that forged or
 			// rewrote a binding in an attempt that then failed would otherwise leave it below every
 			// later attempt's base. Audit rework is checked too; the commits a rewrite of its task's
 			// commit replays are the semantic replay check's to judge.
-			tolerated, refused := tasks.AttemptBindingsRefused(repo, loopStartHead, iterHead, headAfter, assigned.Item.ID, lease.Reopen, touched)
+			tolerated, refused := tasks.AttemptBindingsRefused(workRepo, loopStartHead, iterHead, headAfter, assigned.Item.ID, lease.Reopen, touched)
 			// Check waits before any retry can advance the iteration base over committed work,
 			// including failed providers, background handoffs and audit rework. A wait is checked from
 			// the commit tasks_wait recorded; one made without the tool, from the attempt's start.
@@ -1473,7 +1514,7 @@ reviewAgain:
 				}
 				// The binding check's findings come first: a forged binding is named, not only the commit.
 				problems := slices.Clone(refused)
-				if waitErr := checkTaskWait(repo, base, headAfter, assigned.Item.ID, touched); waitErr != nil {
+				if waitErr := checkTaskWait(workRepo, base, headAfter, assigned.Item.ID, touched); waitErr != nil {
 					problems = append(problems, waitErr.Error())
 				}
 				if len(problems) > 0 {
@@ -1552,7 +1593,7 @@ reviewAgain:
 				return 1, errors.Join(reportErr, restoreErr, lease.Release(), windows.Abandon())
 			}
 			if terminalCorrectionErr != nil {
-				refRelease, liveHead, refErr := tasks.EnterRefAuthorityWindow(c.cfg, repo, headAfter, nil)
+				refRelease, liveHead, refErr := tasks.EnterRefAuthorityWindow(c.cfg, workRepo, headAfter, nil)
 				if refErr != nil {
 					reason := refErr.Error()
 					if errors.Is(refErr, tasks.ErrRefAuthorityMoved) {
@@ -1628,7 +1669,7 @@ reviewAgain:
 						return 1, errors.Join(restoreErr, lease.Release(), windows.Abandon())
 					}
 				}
-				if authorityErr := lease.RebaseTimedOutAuditReopen(repo, iterHead, forkspace.GitOut(repo, "rev-parse", "HEAD")); authorityErr != nil {
+				if authorityErr := lease.RebaseTimedOutAuditReopen(workRepo, iterHead, forkspace.GitOut(workRepo, "rev-parse", "HEAD")); authorityErr != nil {
 					baseline := lease.Reopen.BaselineHead
 					parkErr := tasks.ParkStaleAuditReopen(assigned, baseline)
 					releaseErr := errors.Join(lease.Release(), windows.Abandon())
@@ -1678,7 +1719,7 @@ reviewAgain:
 				continue
 			}
 			handoffs, timeouts = 0, 0
-			if cleanCredentialRetryCanReuseServices(repo, iterHead, headAfter, classification.outcome) {
+			if cleanCredentialRetryCanReuseServices(workRepo, iterHead, headAfter, classification.outcome) {
 				reuseWorkServices[assigned.Item.ID] = true
 			}
 			// Ref authority: from here through ConsumeAuditReopen/windows.Close(), this worktree's
@@ -1687,7 +1728,7 @@ reviewAgain:
 			// it during the several filesystem operations between this line and ConsumeAuditReopen,
 			// so the window closes that gap instead of trusting the value across it. The first action
 			// inside the lock re-reads HEAD and compares — see tasks.EnterRefAuthorityWindow.
-			refRelease, liveHead, refErr := tasks.EnterRefAuthorityWindow(c.cfg, repo, headAfter, nil)
+			refRelease, liveHead, refErr := tasks.EnterRefAuthorityWindow(c.cfg, workRepo, headAfter, nil)
 			if refErr != nil {
 				reason := refErr.Error()
 				if errors.Is(refErr, tasks.ErrRefAuthorityMoved) {
@@ -1744,9 +1785,9 @@ reviewAgain:
 					return 1, errors.Join(scanErr, lease.Release(), windows.Abandon())
 				}
 				if ok && current.State == tasks.StateInProgress && current.NeedsHost == "" {
-					checkErr := checkAssignedCompletion(repo, iterHead, assigned.Item.ID, nil, snapshot)
+					checkErr := checkAssignedCompletion(workRepo, iterHead, assigned.Item.ID, nil, snapshot)
 					if claim := completionClaim.Load(); claim != nil && claim.NoChange() {
-						checkErr = checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
+						checkErr = checkNoChangeCompletion(workRepo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
 					}
 					if !errors.Is(checkErr, errCompletionBinding) {
 						// A repaired commit without a successful final tool call is not completion.
@@ -1790,21 +1831,21 @@ reviewAgain:
 			latestRefusal, _ := taskTools.LatestAssignedTerminalRefusal()
 			noChange := stillRefused(refusedNoChange.Load(), latestRefusal)
 			if assignedCompletion != nil {
-				missing, _ = tasks.CompletionUnbindableTasks(repo, iterHead, headAfter, finished, lease.Reopen, touched)
+				missing, _ = tasks.CompletionUnbindableTasks(workRepo, iterHead, headAfter, finished, lease.Reopen, touched)
 				if claim := completionClaim.Load(); claim != nil && claim.NoChange() {
-					if err := checkNoChangeCompletion(repo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
+					if err := checkNoChangeCompletion(workRepo, noChangeBase.head, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority); err != nil {
 						noChange = &noChangeRefusal{claim.Outcome, err}
 					} else {
 						missing = slices.DeleteFunc(missing, func(id string) bool { return id == assigned.Item.ID })
 						noChangeAccepted = true
-						boundNoChange = len(tasks.CommitsForTask(repo, headAfter, assigned.Item.ID)) > 0
+						boundNoChange = len(tasks.CommitsForTask(workRepo, headAfter, assigned.Item.ID)) > 0
 					}
 				}
 			}
 			if len(missing) > 0 {
 				var problems []string
 				if lease.Reopen == nil {
-					problems = tasks.UnbindableTaskProblems(repo, iterHead, headAfter, missing, touched)
+					problems = tasks.UnbindableTaskProblems(workRepo, iterHead, headAfter, missing, touched)
 				}
 				if noChange != nil {
 					restoreErr = errors.Join(restoreErr, tasks.RestoreRejectedNoChange(*completionCandidate, noChange.outcome, noChange.err))
@@ -1812,7 +1853,7 @@ reviewAgain:
 					restoreErr = errors.Join(restoreErr, tasks.RestoreQueuedCompletion(*completionCandidate, lease.Reopen != nil, problems...))
 				}
 				canRepair := restoreErr == nil && len(unowned) == 0 && lease.Reopen == nil && classification.outcome == "success" && iterCtx.Err() == nil &&
-					tasks.UncommittedCompletionCanRetry(repo, noChangeBase.head, headAfter, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
+					tasks.UncommittedCompletionCanRetry(workRepo, noChangeBase.head, headAfter, assigned.Item.ID, noChangeBase.checkout, noChangeAuthority)
 				parked := canRepair && completionRepairs[assigned.Item.ID] > 0
 				if parked {
 					restoreErr = tasks.ParkUncommittedCompletion(assigned)
@@ -1886,13 +1927,13 @@ reviewAgain:
 			if lease.Reopen != nil && iterHead != headAfter {
 				// Accepted rework replays the commits after its own, which other reopened tasks' audit
 				// authority records by commit ID.
-				if err := tasks.CarryReopenedReviews(repo, hosts, pendingReview.IDs(), iterHead, lease.Reopen); err != nil {
+				if err := tasks.CarryReopenedReviews(workRepo, hosts, pendingReview.IDs(), iterHead, lease.Reopen); err != nil {
 					releaseErr := errors.Join(lease.Release(), windows.Close())
 					refRelease()
 					return 1, errors.Join(fmt.Errorf("keep final-review authority across the rework of task %s: %w", assigned.Item.ID, err), releaseErr)
 				}
 			}
-			if err := lease.PreserveBlockedAuditReopen(repo, iterHead, headAfter); err != nil {
+			if err := lease.PreserveBlockedAuditReopen(workRepo, iterHead, headAfter); err != nil {
 				releaseErr := errors.Join(lease.Release(), windows.Close())
 				refRelease()
 				return 1, errors.Join(fmt.Errorf("preserve task %s blocked audit reopen authority: %w", assigned.Item.ID, err), releaseErr)
@@ -1900,7 +1941,7 @@ reviewAgain:
 			// A person's answer to coop tasks unblock turns this note into authority to close the task
 			// without a new commit; nothing the box writes can. Only a commit made before the worker
 			// blocked the task counts.
-			if err := lease.RecordCommittedBlock(repo, iterHead, taskTools.AssignedBlockHead(), headAfter); err != nil {
+			if err := lease.RecordCommittedBlock(workRepo, iterHead, taskTools.AssignedBlockHead(), headAfter); err != nil {
 				releaseErr := errors.Join(lease.Release(), windows.Close())
 				refRelease()
 				return 1, errors.Join(fmt.Errorf("record that task %s was committed before it blocked: %w", assigned.Item.ID, err), releaseErr)
@@ -1908,6 +1949,7 @@ reviewAgain:
 			// Finalize only the completion whose lease this controller owns. Concurrent controllers
 			// close their own crash boundaries. The audit restored unowned moves; their rejection
 			// does not undo this task's independently verified completion.
+			var workerUpdate *tasks.ForkWork
 			if assignedCompletion != nil {
 				checkFolder := func() error {
 					return lease.CheckAssignment(assigned.Root, assigned.Item.ID, tasks.StateDone)
@@ -1943,10 +1985,34 @@ reviewAgain:
 					return 1, errors.Join(fmt.Errorf("%w — completion was not accepted; fix the obstruction and re-run `coop loop`", cleanupErr), releaseErr)
 				}
 				var receiptErr error
+				if worker != nil {
+					workerUpdate, receiptErr = worker.update(assigned.Item.ID, c.activityTask.Assignment, forkName, headAfter, loopStartHead, gateSources, leftUncommitted, betweenEnabled)
+					if workerUpdate != nil && lease.Reopen != nil {
+						workerUpdate.Reopen = lease.Reopen.Generation
+					}
+				}
 				if len(custom) == 0 && (!noChangeAccepted || boundNoChange) {
-					receiptErr = lease.MarkCompletedForReview(repo, assignedCompletion.Item, reviewPlan, iterHead == headAfter)
-				} else {
-					receiptErr = lease.MarkCompleted(assignedCompletion.Item.Dir)
+					if receiptErr == nil {
+						if workerUpdate == nil {
+							receiptErr = lease.MarkCompletedForReview(workRepo, assignedCompletion.Item, reviewPlan, iterHead == headAfter)
+						} else {
+							receiptErr = lease.MarkForkWorkForReview(workRepo, assignedCompletion.Item, reviewPlan, iterHead == headAfter, *workerUpdate)
+						}
+					}
+				} else if receiptErr == nil {
+					// An unbound no-change outcome has no review receipt. Only
+					// retire a draft identical to the live, unchanged fork.
+					if workerUpdate != nil {
+						if workerUpdate.Head != workerUpdate.Before {
+							receiptErr = errors.New("cannot report no change with unpublished commits")
+						} else {
+							receiptErr = box.ArchiveWorker(c.activityRepo, forkspace.Identity{Name: forkName, Generation: forkspace.Generation(c.forkGeneration)}, workerUpdate.Assignment, workerUpdate.Draft)
+						}
+						workerUpdate = nil
+					}
+					if receiptErr == nil {
+						receiptErr = lease.MarkCompleted(assignedCompletion.Item.Dir)
+					}
 				}
 				if receiptErr != nil {
 					restoreErr := restore()
@@ -1955,15 +2021,34 @@ reviewAgain:
 					refRelease()
 					return 1, errors.Join(fmt.Errorf("record task completion %s: %w", assigned.Item.ID, receiptErr), restoreErr, clearErr, releaseErr)
 				}
-				if consumeErr := lease.ConsumeAuditReopen(); consumeErr != nil {
-					releaseErr := errors.Join(lease.Release(), windows.Close())
-					refRelease()
-					return 1, errors.Join(fmt.Errorf("consume task %s audit reopen authority: %w", assigned.Item.ID, consumeErr), releaseErr)
+				// A private repair consumes its reopen authority only at installation.
+				if workerUpdate == nil {
+					if consumeErr := lease.ConsumeAuditReopen(); consumeErr != nil {
+						releaseErr := errors.Join(lease.Release(), windows.Close())
+						refRelease()
+						return 1, errors.Join(fmt.Errorf("consume task %s audit reopen authority: %w", assigned.Item.ID, consumeErr), releaseErr)
+					}
 				}
 			}
 			refRelease()
 			if releaseErr := errors.Join(lease.Release(), windows.Close()); releaseErr != nil {
 				return 1, fmt.Errorf("release task lease %s: %w", assigned.Item.ID, releaseErr)
+			}
+			if worker != nil {
+				// A retry can amend its own private commit. Only the original
+				// fork base is guaranteed to be in the published history.
+				iterHead = worker.base
+				if workerUpdate == nil {
+					headAfter = iterHead
+				}
+			}
+			if workerUpdate != nil {
+				if err := spec.PublishWorker(iterCtx, *workerUpdate); err != nil {
+					return 1, err
+				}
+				if got, err := forkspace.GitOutErr(repo, "rev-parse", "--verify", "HEAD^{commit}"); err != nil || got != headAfter {
+					return 1, errors.Join(errors.New("fork changed after worker publication"), err)
+				}
 			}
 			if assignedCompletion != nil {
 				noChangeBase.checkout = nil // release per-path evidence once the host accepted it
@@ -2002,9 +2087,13 @@ reviewAgain:
 			action, wait, resetAt := decideIteration(classification, time.Now(), &fails, &waits, &retries)
 			// Host signing rewrites commit SHAs. Do it before recording successful work so telemetry and
 			// every reviewer name the final commits rather than the unsigned pre-rebase heads.
-			if action == actContinue && forkspace.WantsSigning() {
+			if action == actContinue && (worker == nil || workerUpdate != nil) && forkspace.WantsSigning() {
 				unsignedHead := headAfter
-				if signed, serr := c.host.signUnpushed(repo, iterHead); serr != nil {
+				sign := c.host.signUnpushed
+				if workerUpdate != nil {
+					sign = func(repo, base string) (int, error) { return c.host.signWorker(repo, base, reviewPlan) }
+				}
+				if signed, serr := sign(repo, iterHead); serr != nil {
 					printSigningFailure(0, serr)
 				} else if signed > 0 {
 					ui.Note("Signed %s with your host key.", ui.Count(signed, "commit"))
@@ -2013,7 +2102,11 @@ reviewAgain:
 					}
 				}
 				headAfter = forkspace.GitOut(repo, "rev-parse", "HEAD")
-				if len(custom) == 0 {
+				if workerUpdate != nil {
+					if err := tasks.FinishWorkerSigning(reviewPlan, headAfter); err != nil {
+						return 1, err
+					}
+				} else if len(custom) == 0 {
 					if err := tasks.CheckpointPendingReviewEnd(reviewPlan, headAfter, nil); err != nil {
 						return 1, err
 					}
@@ -2137,7 +2230,7 @@ reviewAgain:
 							// A reopened or blocked task keeps what it owes: its next completion is
 							// audited on the same files, as its commits are.
 							if len(reopenedIDs) == 0 && len(btRun.blocked) == 0 {
-								if btRun.forkUpdate != nil {
+								if btRun.forkUpdate != nil || workerUpdate != nil && workerUpdate.Audit != "" {
 									if err := tasks.FinishForkAudit(hosts, betweenRecords); err != nil {
 										return 1, err
 									}

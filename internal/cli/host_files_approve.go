@@ -27,6 +27,7 @@ const (
 type approveHostFilesJSON struct {
 	PersonalKind string `json:"personal_kind,omitempty"`
 	RebaseFork   string `json:"rebase_fork,omitempty"`
+	WorkerTask   string `json:"worker_task,omitempty"`
 	ForkReview   bool   `json:"fork_review,omitempty"`
 	// Digest names the changes a yes applies: the ones with no refused and no conflict.
 	// coop approve --host-files-digest <digest> --yes applies them, and --no declines them.
@@ -84,7 +85,7 @@ func hostFilesDocument(review box.HostFilesReview) *approveHostFilesJSON {
 	if !review.Pending() {
 		return nil
 	}
-	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
+	doc := &approveHostFilesJSON{PersonalKind: review.PersonalKind(), RebaseFork: review.RebaseFork(), WorkerTask: review.WorkerTask(), ForkReview: review.ForkReview(), Digest: review.Digest(), Changes: make([]approveHostFileJSON, 0, len(review.Changes))}
 	for _, c := range review.Changes {
 		entry := approveHostFileJSON{Path: c.Path, PathDisplay: ui.SafeInline(c.Path), Operation: c.Operation, Trigger: c.Trigger,
 			Box: c.Box, Origin: ui.SafeInline(c.Origin), BoxRunning: c.Running, BaseSHA256: c.BaseSHA256, CandidateSHA256: c.CandidateSHA256,
@@ -160,7 +161,9 @@ func writeHostFilesReview(w io.Writer, pal ui.Palette, review box.HostFilesRevie
 	}
 	if name := review.RebaseFork(); name != "" {
 		heading = "Rebase of fork " + ui.SafeInline(name)
-		if review.ForkReview() {
+		if worker := review.WorkerTask(); worker != "" {
+			heading = "Task " + ui.SafeInline(worker) + " in fork " + ui.SafeInline(name)
+		} else if review.ForkReview() {
 			heading = "Review commits for fork " + ui.SafeInline(name)
 		}
 	}

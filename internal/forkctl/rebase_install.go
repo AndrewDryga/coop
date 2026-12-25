@@ -119,6 +119,11 @@ func (i rebaseInstall) recoveryRef() string { return "refs/coop/rebase/" + i.Req
 // Cancelling before publication retires authorization, keeping the
 // resolution available as ordinary Git data for recovery.
 func (i rebaseInstall) cancel(repo, path string, reason error) error {
+	if i.Review != nil && i.Review.Draft != "" {
+		if err := i.Review.CancelWork(repo, i.Fork); err != nil && !errors.Is(err, tasks.ErrForkReviewStale) {
+			return errors.Join(reason, err)
+		}
+	}
 	if err := removeStateRecord(repo, path); err != nil {
 		return errors.Join(reason, err)
 	}
@@ -126,6 +131,13 @@ func (i rebaseInstall) cancel(repo, path string, reason error) error {
 		reason = errors.Join(reason, box.ForgetRebaseDecision(repo, i.Approval))
 	}
 	return fmt.Errorf("%w. The resolution is saved in fork %s at %s (%s)", reason, i.Fork.Name, i.recoveryRef(), i.Head)
+}
+
+func (i rebaseInstall) workerTask() string {
+	if i.Review != nil && i.Review.Draft != "" {
+		return i.Review.Subject
+	}
+	return ""
 }
 
 func (i rebaseInstall) digest() string {
@@ -218,13 +230,18 @@ func (c *Control) installForkUpdate(ctx context.Context, repo string, controller
 	if err := i.parentCurrent(repo); err != nil {
 		return err
 	}
-	review, err := box.ReviewForkUpdate(ctx, repo, id, before, head, i.Request, i.digest())
+	review, err := box.ReviewForkUpdate(ctx, repo, id, before, head, i.Request, i.digest(), i.workerTask())
 	if err != nil {
 		return err
 	}
 	if review.Pending() {
 		i.Phase = "waiting"
 		i.Approval = review.Digest()
+	}
+	// An unchanged completion still needs a durable checkpoint for draft
+	// retirement. It must never run a checkout or write a reflog entry.
+	if i.workerTask() != "" && before == head {
+		i.Phase = "moving"
 	}
 	if err := i.pin(repo, true); err != nil {
 		return err
@@ -358,7 +375,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 					return i.cancel(repo, path, err)
 				}
 			}
-			review, err := box.ReviewForkUpdate(ctx, repo, i.Fork, original.Head, i.Head, i.Request, i.digest())
+			review, err := box.ReviewForkUpdate(ctx, repo, i.Fork, original.Head, i.Head, i.Request, i.digest(), i.workerTask())
 			if err != nil {
 				return err
 			}
@@ -411,6 +428,9 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 		message := "co:op fork rebase"
 		if i.Review != nil {
 			message = "co:op fork review"
+			if i.Review.Draft != "" {
+				message = "co:op fork worker"
+			}
 		}
 		cas := forkspace.GitRefCommand(ctx, ws, "update-ref", "-m", message, "--no-deref", original.Target, i.Head, original.Head)
 		cas.Env = forkspace.IndependentGitEnv()
@@ -432,7 +452,7 @@ func (i rebaseInstall) advance(ctx context.Context, repo string, controller fork
 
 func (i rebaseInstall) finish(repo, path string) error {
 	if i.Review != nil {
-		if err := i.Review.Check(repo, i.Fork, i.Head, true); err != nil {
+		if err := i.finishReview(repo); err != nil {
 			return err
 		}
 	}
