@@ -234,6 +234,25 @@ func (s *repositorySources) openTree(name string) (*os.File, *sourceVisibility, 
 	return tree, v, nil
 }
 
+// Preserve the Git executable bit on private read-only covers. A
+// mode-only difference makes an otherwise clean checkout fail rebase.
+func (s *repositorySources) policySnapshot(rel string) ([]byte, bool, error) {
+	file, err := safefile.OpenRegular(s.dir, rel)
+	if err != nil {
+		return nil, false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	data, ok := readBounded(file, coopIgnoreSnapshotLimit)
+	if !ok {
+		return nil, false, fmt.Errorf("cannot read %s within %d bytes", rel, coopIgnoreSnapshotLimit)
+	}
+	return data, info.Mode()&0100 != 0, nil
+}
+
 const maxFallbackFileBytes = 1 << 20
 
 // readRegularFileNoFollow snapshots a repository file selected by a prior metadata walk. The

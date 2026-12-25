@@ -1,0 +1,321 @@
+package box
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/safefile"
+	"golang.org/x/sys/unix"
+)
+
+// The parent holds both the lease and the assignment record. Only its
+// randomly named checkout is mounted. Never locate a draft from its files.
+type workerDraft struct {
+	covers  []string
+	state   *os.Root
+	lock    *os.File
+	record  workerDraftRecord
+	resumed bool
+}
+
+type workerDraftRecord struct {
+	Version                   int
+	Owner                     [2]string
+	Fork                      forkspace.Identity
+	Task                      forkspace.ExecutionTaskRef
+	Base, Name                string
+	Root, Git                 [2]uint64
+	Private, Withheld, Shares []string
+}
+
+const workerDraftLimit = 8 << 20
+const workerDraftFile = "draft.json"
+
+func lockDraft(parent string, id forkspace.Identity, w workerAssignment) (*workerDraft, error) {
+	state, err := forkspace.OpenStateRoot(parent, filepath.Join("worker-drafts", string(id.Generation), w.task.Assignment), true)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := state.Open(".")
+	if err == nil {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	}
+	if err != nil {
+		if lock != nil {
+			_ = lock.Close()
+		}
+		return nil, errors.Join(errors.New("worker draft is unavailable"), err, state.Close())
+	}
+	return &workerDraft{state: state, lock: lock}, nil
+}
+
+func (d *workerDraft) close() error {
+	if d == nil {
+		return nil
+	}
+	return errors.Join(d.lock.Close(), d.state.Close())
+}
+
+func (d *workerDraft) write() error {
+	data, err := json.Marshal(d.record)
+	if err != nil || len(data) > workerDraftLimit {
+		return errors.Join(errors.New("worker draft record exceeds limit"), err)
+	}
+	f, name, err := forkspace.CreateTempIn(d.state, ".record-")
+	if err != nil {
+		return err
+	}
+	defer d.state.Remove(name)
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := d.state.Rename(name, workerDraftFile); err != nil {
+		return err
+	}
+	return d.lock.Sync()
+}
+
+func draftIdentity(f *os.File) ([2]uint64, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return [2]uint64{}, err
+	}
+	id, ok := identityOf(info)
+	if !ok || !info.IsDir() {
+		return [2]uint64{}, errors.New("unrecognized worker draft directory")
+	}
+	return [2]uint64{id.dev, id.ino}, nil
+}
+
+func (d *workerDraft) open(ctx context.Context, parent string, id forkspace.Identity, worker workerRequest, head string, private []string, withheld *[]string, shares *checkShares, populate func(string) error) (_ *GateCheckout, err error) {
+	data, err := forkspace.ReadRecordIn(d.state, workerDraftFile, "worker draft", workerDraftLimit)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	d.resumed = err == nil
+	if d.resumed {
+		if err = json.Unmarshal(data, &d.record); err != nil {
+			return nil, err
+		}
+		r := d.record
+		if r.Version != 1 || r.Fork != id || r.Task != worker.task || r.Base != head || !slices.Equal(r.Private, private) ||
+			len(r.Name) != len("checkout-")+8 || r.Name[:len("checkout-")] != "checkout-" || !lowerHex(r.Name[len("checkout-"):]) {
+			return nil, errors.New("the fork, assignment or private folders changed, keeping the previous worker draft")
+		}
+		*withheld, shares.paths = r.Withheld, r.Shares
+	} else {
+		name, err := forkspace.MkdirTempIn(d.state, "checkout-")
+		if err != nil {
+			return nil, err
+		}
+		d.record = workerDraftRecord{Version: 1, Fork: id, Task: worker.task, Base: head, Private: private, Name: name}
+		defer func() {
+			if err != nil {
+				if _, e := d.state.Lstat(workerDraftFile); errors.Is(e, os.ErrNotExist) {
+					err = errors.Join(err, d.state.RemoveAll(name))
+				}
+			}
+		}()
+	}
+	base, err := filepath.EvalSymlinks(d.state.Name())
+	if err != nil || !gateDirectoryMatches(base, d.lock) {
+		return nil, errors.Join(errors.New("worker state folder changed"), err)
+	}
+	dir := filepath.Join(base, d.record.Name)
+	if err := d.recoverWriters(ctx, worker.rt, dir); err != nil {
+		return nil, err
+	}
+	g := &GateCheckout{dir: dir, parent: parent, worker: &worker.workerAssignment}
+	defer func() {
+		if err == nil {
+			return
+		}
+		if g.git != nil {
+			_ = g.git.Close()
+		}
+		if g.root != nil {
+			_ = g.root.Close()
+		}
+	}()
+	g.root, err = safefile.OpenDir(d.lock, d.record.Name)
+	if err != nil {
+		return nil, err
+	}
+	rootID, err := draftIdentity(g.root)
+	if err != nil || !gateDirectoryMatches(dir, g.root) || d.resumed && d.record.Root != rootID {
+		return nil, errors.Join(errors.New("worker draft was replaced"), err)
+	}
+	if !d.resumed {
+		if err := populate(dir); err != nil {
+			return nil, err
+		}
+	}
+	g.git, err = safefile.OpenDir(g.root, ".git")
+	if err != nil {
+		return nil, err
+	}
+	gitID, err := draftIdentity(g.git)
+	if err != nil || d.resumed && d.record.Git != gitID {
+		return nil, errors.Join(errors.New("worker Git store was replaced"), err)
+	}
+	if err := g.Validate(); err != nil {
+		return nil, err
+	}
+	if !d.resumed {
+		d.record.Root, d.record.Git = rootID, gitID
+		d.record.Withheld, d.record.Shares = *withheld, shares.paths
+		if err := d.write(); err != nil {
+			return nil, err
+		}
+	}
+	g.draft = d
+	return g, nil
+}
+
+// ParkWorker retires writers, leaving the original assignment record and
+// all private Git state available to the same assignment on its next run.
+func (g *GateCheckout) ParkWorker() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.draft == nil || g.root == nil {
+		return errors.New("not an active worker draft")
+	}
+	err := g.retireServices()
+	err = errors.Join(err, g.validateLocked(), g.git.Close(), g.root.Close(), g.draft.close())
+	g.root, g.git, g.draft = nil, nil, nil
+	return err
+}
+
+// A fresh read-only mount looks like a replacement to Git, which then
+// tries to unlink an unchanged policy during rebase --abort. Reuse the
+// same private inode for exactly the same bytes, path and Git mode.
+func (d *workerDraft) pinPolicies(mounts []Mount) error {
+	d.covers = nil
+	for i, m := range mounts {
+		if m.Kind != Policy {
+			continue
+		}
+		data, err := os.ReadFile(m.Source)
+		if err != nil {
+			return err
+		}
+		info, err := os.Stat(m.Source)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0600) | info.Mode()&0100
+		policies := d.record.Name + "-policies"
+		if err := d.state.Mkdir(policies, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if info, err := d.state.Lstat(policies); err != nil || !info.IsDir() {
+			return errors.Join(errors.New("worker policy folder was replaced"), err)
+		}
+		name := filepath.Join(policies, fmt.Sprintf("%o-%x", mode, sha256.Sum256(append([]byte(m.Target+"\x00"), data...))))
+		previous, err := forkspace.ReadRecordIn(d.state, name, "worker policy", coopIgnoreSnapshotLimit)
+		if errors.Is(err, os.ErrNotExist) {
+			f, tmp, err := forkspace.CreateTempIn(d.state, ".policy-")
+			if err != nil {
+				return err
+			}
+			_, err = f.Write(data)
+			if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
+				err = d.state.Rename(tmp, name)
+			}
+			if err != nil {
+				_ = d.state.Remove(tmp)
+				return err
+			}
+		} else if err != nil || !bytes.Equal(previous, data) {
+			return errors.Join(errors.New("worker policy copy changed"), err)
+		}
+		if stored, err := d.state.Lstat(name); err != nil || !stored.Mode().IsRegular() || stored.Mode().Perm() != mode {
+			return errors.Join(errors.New("worker policy mode changed"), err)
+		}
+		dir, err := filepath.EvalSymlinks(d.state.Name())
+		if err != nil || !gateDirectoryMatches(dir, d.lock) {
+			return errors.Join(errors.New("worker policy directory changed"), err)
+		}
+		mounts[i].Source = filepath.Join(dir, name)
+		d.covers = append(d.covers, mounts[i].Source)
+	}
+	return nil
+}
+
+// Persist the daemon before a foreground process or service can mount the
+// checkout. Only a successful retirement clears this crash marker.
+func (d *workerDraft) startWriter(ctx context.Context, rt runtime.Runtime) (runtime.Runtime, error) {
+	bound, owner, err := workerRuntime(ctx, rt)
+	if err != nil {
+		return runtime.Runtime{}, err
+	}
+	if d.record.Owner != [2]string{} {
+		if owner != d.record.Owner {
+			return runtime.Runtime{}, errors.New("worker runtime changed while services were running")
+		}
+		return bound, nil
+	}
+	return bound, d.setOwner(owner)
+}
+
+func workerRuntime(ctx context.Context, rt runtime.Runtime) (runtime.Runtime, [2]string, error) {
+	rt, err := rt.FreezeCompose(ctx)
+	if err != nil {
+		return rt, [2]string{}, err
+	}
+	endpoint, id := rt.ComposeBinding()
+	if id == "" {
+		return rt, [2]string{}, errors.New("could not identify the worker runtime")
+	}
+	return rt, [2]string{endpoint, id}, nil
+}
+
+func (d *workerDraft) retire() error {
+	if d.record.Owner == [2]string{} {
+		return nil
+	}
+	return d.setOwner([2]string{})
+}
+
+func (d *workerDraft) setOwner(owner [2]string) error {
+	previous := d.record.Owner
+	d.record.Owner = owner
+	if err := d.write(); err != nil {
+		d.record.Owner = previous
+		return err
+	}
+	return nil
+}
+
+// The host lease dies with the controller, a container might not. Before
+// exposing a recovered checkout even to validation or cleanup, require the
+// same daemon and confirm it has no remaining writable consumer.
+func (d *workerDraft) recoverWriters(ctx context.Context, rt runtime.Runtime, dir string) error {
+	if d.record.Owner == [2]string{} {
+		return nil
+	}
+	bound, owner, err := workerRuntime(ctx, rt)
+	if err != nil || owner != d.record.Owner {
+		return errors.Join(errors.New("resume this assignment with the runtime that last used its private checkout"), err)
+	}
+	binds, err := bound.BindMountsByLabels(ctx, nil, true, true)
+	if err != nil {
+		return err
+	}
+	for _, bind := range binds {
+		if pathContains(dir, bind.Source) || pathContains(bind.Source, dir) {
+			return fmt.Errorf("container %s still holds the worker draft at %s", bind.Container, dir)
+		}
+	}
+	return d.retire()
+}

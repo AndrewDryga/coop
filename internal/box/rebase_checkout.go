@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/fsfilter"
+	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/safefile"
 )
@@ -97,7 +98,7 @@ func NewRebaseAttemptCheckout(cfg *config.Config, spec RunSpec, head, onto strin
 	return newForkCheckout(cfg, spec, head, onto, nil)
 }
 
-func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker *workerAssignment) (*GateCheckout, RunSpec, error) {
+func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker *workerRequest) (*GateCheckout, RunSpec, error) {
 	id := forkspace.Identity{Name: spec.ForkName, Generation: forkspace.Generation(spec.ForkGeneration)}
 	parent, ws := spec.ActivityRepo, spec.Repo
 	if parent == "" || !forkspace.ValidExistingName(id.Name) || !forkspace.ValidGeneration(id.Generation) ||
@@ -144,7 +145,7 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 		private = review.effective()
 	}
 	shares := &checkShares{source: ws}
-	g, err := NewGateCheckout(cfg, parent, ws, ws, func(dir string) error {
+	populate := func(dir string) error {
 		if err := copyPrivateCheckout(spec.Ctx, ws, dir, head, queues, private, &withheld, shares, modules); err != nil || onto == "" {
 			return err
 		}
@@ -157,7 +158,24 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 			return err
 		}
 		return forkspace.CopyRebaseTargetLFS(spec.Ctx, dir, onto, parent, ws)
-	})
+	}
+	var g *GateCheckout
+	if worker != nil {
+		if !forkspace.ValidObjectID(head) || !spec.Batch || spec.Login || spec.GradeSnapshot || spec.RepoReadOnly || spec.FormatCorrection || spec.ActivityKind != forkspace.ExecutionForkLoop ||
+			spec.IsolatedParent != "" || spec.IsolatedFork != (forkspace.Identity{}) || spec.IsolatedTree != "" {
+			return nil, RunSpec{}, errors.New("invalid fork worker role")
+		}
+		draft, e := lockDraft(parent, id, worker.workerAssignment)
+		if e != nil {
+			return nil, RunSpec{}, e
+		}
+		g, err = draft.open(spec.Ctx, parent, id, *worker, head, private, &withheld, shares, populate)
+		if err != nil {
+			return nil, RunSpec{}, errors.Join(err, draft.close())
+		}
+	} else {
+		g, err = NewGateCheckout(cfg, parent, ws, ws, populate)
+	}
 	if err != nil {
 		return nil, RunSpec{}, err
 	}
@@ -165,7 +183,6 @@ func newForkCheckout(cfg *config.Config, spec RunSpec, head, onto string, worker
 	g.withheld, g.private, g.shares = withheld, private, shares
 	shares.dir = g.dir
 	spec.PolicyRepo, spec.Repo, spec.Workdir = ws, g.dir, Workdir(cfg, ws)
-	g.worker = worker
 	if worker == nil {
 		for i, rel := range queues {
 			queues[i] = filepath.Join(g.dir, rel)
@@ -222,6 +239,10 @@ func copyPrivateCheckout(ctx context.Context, source, dst, head string, queues, 
 	shares.paths = slices.Clone(snap.shared)
 	key := func(name string) string { return fsfilter.NormalizeName(name, snap.policy.Profile) }
 	skip := map[string]bool{key(forkspace.GenerationMarkerName): true}
+	if modules == workingModules {
+		skip[key(serviceApprovalMarker)] = true
+		skip[key(networkstate.ProjectApprovalMarker)] = true
+	}
 	for rel := range snap.secretPaths() {
 		skip[key(rel)] = true
 	}

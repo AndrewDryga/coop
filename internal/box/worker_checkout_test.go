@@ -12,6 +12,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 type assignedTestWorker struct{ workerQueueStub }
@@ -46,7 +47,7 @@ func TestWorkerCheckout(t *testing.T) {
 	pinHome(t)
 	spec, head := workerCheckoutFixture(t)
 	cfg := &config.Config{ConfigDir: t.TempDir()}
-	g, attempt, err := NewForkWorkerCheckout(cfg, spec, head)
+	g, attempt, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, head)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,5 +95,149 @@ func TestWorkerCheckout(t *testing.T) {
 	attempt.TaskTools = nil
 	if _, err := isolatedMountParents(attempt); err == nil {
 		t.Fatal("accepted missing lease")
+	}
+}
+
+func TestWorkerDraftOwnership(t *testing.T) {
+	pinHome(t)
+	spec, head := workerCheckoutFixture(t)
+	cfg := &config.Config{ConfigDir: t.TempDir()}
+	open := func(base string) (*GateCheckout, error) {
+		g, _, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, base)
+		if err == nil {
+			t.Cleanup(func() {
+				if err := g.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		return g, err
+	}
+	g, err := open(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(head); err == nil {
+		t.Fatal("concurrent worker admitted")
+	}
+	dir := g.Dir()
+	putHostFile(t, dir, "work", "working", 0644)
+	putHostFile(t, dir, ".git/MERGE_MSG", "merge", 0600)
+	if err := g.ParkWorker(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(strings.Repeat("a", len(head))); err == nil {
+		t.Fatal("lost base admitted")
+	}
+	original := spec.ActivityTask.TaskID
+	spec.ActivityTask.TaskID = strings.Repeat("f", 32)
+	if _, err := open(head); err == nil {
+		t.Fatal("replacement task inherited draft")
+	}
+	spec.ActivityTask.TaskID = original
+	resume, err := open(head)
+	if err != nil || resume.Dir() != dir {
+		t.Fatalf("resume %v", err)
+	}
+	for path, want := range map[string]string{"work": "working", ".git/MERGE_MSG": "merge"} {
+		if got, err := os.ReadFile(filepath.Join(dir, path)); err != nil || string(got) != want {
+			t.Fatalf("lost %s: %q %v", path, got, err)
+		}
+	}
+	if err := resume.ParkWorker(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := open(head); err == nil {
+		t.Fatal("replacement directory inherited assignment")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+"-saved", dir); err != nil {
+		t.Fatal(err)
+	}
+	final, err := open(head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := final.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("retired draft remains: %v", err)
+	}
+}
+
+func TestWorkerDraftServiceScope(t *testing.T) {
+	pinHome(t)
+	spec, head := workerCheckoutFixture(t)
+	g, attempt, err := NewForkWorkerCheckout(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	attempt.gateCheckout = g
+	service := RunSpec{Repo: g.dir, IsolatedParent: spec.ActivityRepo}
+	base := filepath.Dir(g.dir)
+	check := func(src string, scope gateMountScope) error {
+		return validateAuthorityMounts(t.Context(), service, []string{"-v", src + ":/payload"}, "", nil, authorityMountAllowlist{privateRoots: []string{base}, serviceScope: scope})
+	}
+	if err := check(filepath.Join(g.dir, "build"), attempt.gateMounts()); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(filepath.Join(g.dir, "build"), gateMountScope{}); err == nil {
+		t.Fatal("unrelated service inherited worker mounts")
+	}
+	for _, src := range []string{base, filepath.Join(base, workerDraftFile), spec.Repo, spec.ActivityRepo} {
+		if err := check(src, attempt.gateMounts()); err == nil {
+			t.Fatalf("covered privileged mount %q", src)
+		}
+	}
+}
+
+func TestWorkerDraftOwnerWriteFailure(t *testing.T) {
+	pinHome(t)
+	spec, head := workerCheckoutFixture(t)
+	g, _, err := NewForkWorkerCheckout(&config.Config{ConfigDir: t.TempDir()}, runtime.Runtime{}, spec, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := g.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	d := g.draft
+	if err := d.state.Rename(workerDraftFile, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.state.Mkdir(workerDraftFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	owner := [2]string{"daemon", "id"}
+	if err := d.setOwner(owner); err == nil || d.record.Owner != [2]string{} {
+		t.Fatal("failed launch made the next one skip recording its owner")
+	}
+	if err := d.state.Remove(workerDraftFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.state.Rename("original", workerDraftFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.setOwner(owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.retire(); err != nil {
+		t.Fatal(err)
 	}
 }

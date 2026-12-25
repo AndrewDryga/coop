@@ -461,8 +461,12 @@ func (a *mountAdmission) samePolicies() bool {
 		if err != nil || i >= len(a.policies) {
 			return false
 		}
-		data, err := src.readRegularFileNoFollow(rel, coopIgnoreSnapshotLimit)
+		data, executable, err := src.policySnapshot(rel)
 		if err != nil {
+			return false
+		}
+		info, err := os.Lstat(a.policies[i])
+		if err != nil || !info.Mode().IsRegular() || (info.Mode()&0100 != 0) != executable {
 			return false
 		}
 		snapshot, err := os.ReadFile(a.policies[i])

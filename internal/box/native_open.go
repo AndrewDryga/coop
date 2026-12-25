@@ -40,7 +40,8 @@ func startNativeOpen(ctx context.Context, cfg *config.Config, rt runtime.Runtime
 	if err != nil {
 		return nil, err
 	}
-	docker, err := runtime.BindDocker(ctx, rt, "", "")
+	endpoint, daemon := rt.ComposeBinding()
+	docker, err := runtime.BindDocker(ctx, rt, endpoint, daemon)
 	if err != nil {
 		return nil, err
 	}

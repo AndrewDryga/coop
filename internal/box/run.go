@@ -514,7 +514,7 @@ func snapshotPolicyMounts(repo string, mounts []Mount, artifacts compositionArti
 		if err != nil || !filepath.IsLocal(rel) {
 			return snapshots, fmt.Errorf("snapshot %s: policy source is outside the repository", CoopIgnoreFile)
 		}
-		data, err := sources.readRegularFileNoFollow(rel, coopIgnoreSnapshotLimit)
+		data, executable, err := sources.policySnapshot(rel)
 		if err != nil {
 			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
 		}
@@ -522,8 +522,13 @@ func snapshotPolicyMounts(repo string, mounts []Mount, artifacts compositionArti
 		if err != nil {
 			return snapshots, fmt.Errorf("snapshot %s: %w", rel, err)
 		}
-		mounts[i].Source = path
 		snapshots = append(snapshots, path)
+		if executable {
+			if err := artifacts.chmod(path, 0700); err != nil {
+				return snapshots, err
+			}
+		}
+		mounts[i].Source = path
 	}
 	return snapshots, nil
 }
@@ -1729,6 +1734,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		fallback.policies = policySnapshots
 	}
 	tmpFiles = append(tmpFiles, policySnapshots...)
+	if g := spec.gateCheckout; g != nil && g.draft != nil && fallback != nil {
+		if err := g.draft.pinPolicies(mounts); err != nil {
+			return -1, err
+		}
+	}
 	worker, err := prepareWorkerTaskFiles(spec, workdir, artifacts.parent, mounts, privateMounts)
 	if err != nil {
 		return -1, fmt.Errorf("prepare assigned task files: %w", err)
@@ -3054,8 +3064,26 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	}
 	runPlain, runCancelable, removeCanceled := rt.Run, rt.RunInterruptible, rt.RemoveByLabel
 	volumeReader := volumeExposureReader(rt.ExistingNamedVolumeExposure)
+	var draftDocker *runtime.Docker
 	if spec.filesystem != nil {
 		volumeReader = spec.filesystem.docker.ExistingNamedVolumeExposure
+	} else if g := spec.gateCheckout; g != nil && g.draft != nil && rt.IsDocker() && spec.native == nil {
+		// This launch has no namespace owner to bind the Docker client.
+		// Use the daemon recorded before the draft was made available.
+		owner := g.draft.record.Owner
+		draftDocker, err = runtime.BindDockerForSetup(nativeCtx, rt, owner[0], owner[1])
+		if err != nil {
+			return finish(-1, err)
+		}
+		defer draftDocker.Close()
+		runPlain = func(in io.Reader, out, errOut io.Writer, args ...string) (int, error) {
+			return draftDocker.RunWorkload(context.Background(), in, out, errOut, args...)
+		}
+		runCancelable = draftDocker.RunWorkloadInterruptible
+		removeCanceled = func(ctx context.Context, key, value string) (int, error) {
+			return draftDocker.RemoveByLabels(ctx, map[string]string{LabelKey: LabelBox, key: value})
+		}
+		volumeReader = draftDocker.ExistingNamedVolumeExposure
 	}
 	var appleDir, appleLaunch string
 	if rt.AppleReady() {
@@ -3356,7 +3384,13 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	} else if spec.native == nil {
 		// A native box starts on its owner's bound daemon, recorded above; this one starts through
 		// the runtime CLI, on whichever daemon the current Docker context selects by now.
-		machine, err := recordDaemonAtStart(spec.Ctx, rt, artifacts.runDir)
+		var machine runtime.Machine
+		if draftDocker != nil {
+			machine = draftDocker.Capacity(nativeCtx)
+			err = recordRunDaemon(artifacts.runDir, draftDocker.Info().ID)
+		} else {
+			machine, err = recordDaemonAtStart(spec.Ctx, rt, artifacts.runDir)
+		}
 		if err != nil {
 			return finish(-1, err)
 		}

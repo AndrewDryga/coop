@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/gitrepo"
 )
 
@@ -394,17 +395,20 @@ func TestFilesystemWorkerCheckoutRuntime(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			cfg := &config.Config{ConfigDir: t.TempDir(), LocalDir: t.TempDir(), HomeInBox: "/home/node", BaseImage: image, Egress: "none", NoNewPrivileges: backend == "bpf", Memory: "512m", Pids: "128", CPUs: "1"}
 			spec, head := workerCheckoutFixture(t)
-			g, attempt, err := NewForkWorkerCheckout(cfg, spec, head)
+			rt := fixtureRuntime(t, cfg)
+			g, attempt, err := NewForkWorkerCheckout(cfg, rt, spec, head)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() {
+				if g == nil {
+					return
+				}
 				if err := g.Close(); err != nil {
 					t.Error(err)
 				}
 			}()
-			rt := fixtureRuntime(t, cfg)
-			for _, script := range []string{
+			for n, script := range []string{
 				`test "$(cat "$1"/10_in_progress/mine/task.md)" = original
 if echo nope > "$1"/README.md; then exit 2; fi
 test ! -s .env.tracked && test ! -s alias && test ! -s .local
@@ -433,8 +437,59 @@ test "$(git -C scratch branch --show-current)" = side
 git worktree remove scratch
 test "$(cat source)" = worker
 test "$(git log -1 --format=%s)" = work
-test "$(cat "$1"/10_in_progress/mine/task.md)" = updated`,
+test "$(cat "$1"/10_in_progress/mine/task.md)" = updated
+git config user.name Worker
+git config user.email worker@example.org
+git switch -qc topic HEAD~1
+echo topic >source
+git add source
+git commit -qm topic
+git switch -q beta
+if git merge --no-edit topic; then exit 1; fi
+test -s .git/MERGE_HEAD
+test -n "$(git ls-files -u -- source)"`,
+				`git merge --abort
+test "$(cat source)" = worker
+git switch -q topic
+git diff --quiet -- .coopignore
+if git rebase beta; then exit 1; fi
+test -s .git/REBASE_HEAD
+test -n "$(git ls-files -u -- source)"`,
+				`git rebase --abort
+test "$(cat source)" = topic
+git diff --quiet -- .coopignore
+if git rebase beta; then exit 1; fi
+test -s .git/REBASE_HEAD`,
+				`echo resolved >source
+git add source
+GIT_EDITOR=true git rebase --continue
+test "$(git branch --show-current)" = topic
+test "$(cat source)" = resolved
+git merge-base --is-ancestor beta HEAD
+git switch -q beta
+test "$(cat source)" = worker`,
 			} {
+				if n > 0 {
+					if n == 2 {
+						// Simulate controller death after the foreground writer
+						// exited but before retirement was checkpointed.
+						for _, close := range []func() error{g.git.Close, g.root.Close, g.draft.close} {
+							if err := close(); err != nil {
+								t.Fatal(err)
+							}
+						}
+						g = nil
+						if old, _, err := NewForkWorkerCheckout(cfg, runtime.Runtime{}, spec, head); err == nil {
+							t.Fatalf("reopened draft on unknown runtime: %s", old.Dir())
+						}
+					} else if err := g.ParkWorker(); err != nil {
+						t.Fatal(err)
+					}
+					g, attempt, err = NewForkWorkerCheckout(cfg, rt, spec, head)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
 				var output bytes.Buffer
 				var actual string
 				attempt.Image, attempt.Stdout, attempt.Stderr = image, &output, &output
@@ -442,6 +497,11 @@ test "$(cat "$1"/10_in_progress/mine/task.md)" = updated`,
 				attempt.Cmd = []string{"sh", "-ec", script, "worker", spec.LoopQueues[0]}
 				if code, err := g.Run(cfg, rt, attempt); err != nil || code != 0 || actual != backend {
 					t.Fatalf("backend %s, exit %d: %v\n%s", actual, code, err, output.String())
+				}
+				for _, rel := range []string{"MERGE_HEAD", "REBASE_HEAD", "rebase-merge", "rebase-apply", "sequencer"} {
+					if _, err := os.Lstat(filepath.Join(spec.Repo, ".git", rel)); !os.IsNotExist(err) {
+						t.Fatalf("host inherited %s: %v", rel, err)
+					}
 				}
 				if forkspace.GitOut(spec.Repo, "rev-parse", "HEAD") != head || forkspace.GitOut(spec.Repo, "config", "box.worker") != "" {
 					t.Fatal("worker changed live Git")

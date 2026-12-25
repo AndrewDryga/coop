@@ -7,6 +7,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
+	"github.com/AndrewDryga/coop/internal/runtime"
 )
 
 // A worker's files are private. Its lease, task snapshots and proposal
@@ -38,14 +39,19 @@ func forkWorkerAssignment(spec RunSpec, ws string) (workerAssignment, bool) {
 
 func (w workerAssignment) views() []string { return []string{w.queue, w.outbox} }
 
+type workerRequest struct {
+	workerAssignment
+	rt runtime.Runtime
+}
+
 // NewForkWorkerCheckout gives one ordinary assignment a native working
 // checkout. Callers must finish or preserve the draft before closing it.
-func NewForkWorkerCheckout(cfg *config.Config, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
+func NewForkWorkerCheckout(cfg *config.Config, rt runtime.Runtime, spec RunSpec, head string) (*GateCheckout, RunSpec, error) {
 	w, ok := forkWorkerAssignment(spec, spec.Repo)
 	if !ok || !slices.Equal(spec.LoopQueues, []string{w.queue}) {
 		return nil, RunSpec{}, errors.New("missing private worker assignment")
 	}
-	return newForkCheckout(cfg, spec, head, "", &w)
+	return newForkCheckout(cfg, spec, head, "", &workerRequest{w, rt})
 }
 
 func (g *GateCheckout) acceptsWorker(spec RunSpec) bool {

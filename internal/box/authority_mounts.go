@@ -440,6 +440,17 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 		allowedSources[canonical] = true
 		readonlySources[canonical] = true
 	}
+	// Only the leased checkout can be exposed from a worker's host
+	// state. Its sibling record, locks and other drafts remain private.
+	if g := spec.gateCheckout; g != nil && g.draft != nil {
+		allowedSources[g.dir] = true
+		for _, name := range g.draft.covers {
+			allowedSources[name], readonlySources[name] = true, true
+		}
+	}
+	if dir := allow.serviceScope.draft; dir != "" && dir == spec.Repo {
+		allow.sourceTrees = append(allow.sourceTrees, dir)
+	}
 	var allowedSourceTrees []string
 	for _, source := range allow.sourceTrees {
 		canonical, err := resolveAuthorityPath(source)

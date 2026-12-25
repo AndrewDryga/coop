@@ -28,6 +28,7 @@ type GateCheckout struct {
 	preview           bool
 	forkReview        bool
 	worker            *workerAssignment
+	draft             *workerDraft
 	root, git         *os.File
 	mergeSource       *os.File // pinned for the full merge gate, including legacy workspaces
 	stopServices      func() error
@@ -110,11 +111,16 @@ type gateMountScope struct {
 	shares       *checkShares
 	parent, fork string
 	preview      bool
+	draft        string
 }
 
 func (spec RunSpec) gateMounts() gateMountScope {
 	if g := spec.gateCheckout; g != nil {
-		return gateMountScope{disposable: true, parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
+		var draft string
+		if g.draft != nil {
+			draft = g.dir
+		}
+		return gateMountScope{draft: draft, disposable: true, parent: g.parent, fork: g.fork, shares: g.shares, preview: g.preview}
 	}
 	return gateMountScope{parent: spec.IsolatedParent}
 }
@@ -253,6 +259,12 @@ func (g *GateCheckout) retireServices() error {
 			return err
 		}
 	}
+	if !g.retain && g.draft != nil {
+		if err := g.draft.retire(); err != nil {
+			g.retain = true
+			return err
+		}
+	}
 	return nil
 }
 
@@ -269,7 +281,7 @@ func (g *GateCheckout) validateLocked() error {
 func (g *GateCheckout) KeepChanges() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.fork == "" || g.root == nil || g.stopServices != nil {
+	if g.draft != nil || g.fork == "" || g.root == nil || g.stopServices != nil {
 		return errors.New("no retired check checkout")
 	}
 	err := errors.Join(g.root.Close(), g.git.Close())
@@ -298,8 +310,16 @@ func (g *GateCheckout) Close() error {
 	err := g.retireServices()
 	if g.retain {
 		err = errors.Join(err, g.checkRoots())
-	} else if gateDirectoryMatches(g.dir, g.root) {
-		err = os.RemoveAll(g.dir)
+	} else if gateDirectoryMatches(g.dir, g.root) && (g.draft == nil || gateDirectoryMatches(filepath.Join(g.dir, ".git"), g.git)) {
+		if g.draft != nil {
+			if err = g.draft.state.Remove(workerDraftFile); err == nil {
+				if err = g.draft.lock.Sync(); err == nil {
+					err = errors.Join(g.draft.state.RemoveAll(g.draft.record.Name), g.draft.state.RemoveAll(g.draft.record.Name+"-policies"))
+				}
+			}
+		} else {
+			err = os.RemoveAll(g.dir)
+		}
 	} else {
 		err = errors.New("disposable check folder changed before cleanup")
 	}
@@ -310,7 +330,8 @@ func (g *GateCheckout) Close() error {
 		err = errors.Join(err, g.mergeSource.Close())
 		g.mergeSource = nil
 	}
-	err = errors.Join(err, g.root.Close())
+	err = errors.Join(err, g.root.Close(), g.draft.close())
+	g.draft = nil
 	g.root, g.git = nil, nil
 	return err
 }
@@ -328,6 +349,13 @@ func (g *GateCheckout) Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec)
 	}
 	if g.mergeSource != nil {
 		spec.Workdir = Workdir(cfg, g.fork)
+	}
+	if g.draft != nil {
+		bound, err := g.draft.startWriter(spec.Ctx, rt)
+		if err != nil {
+			return -1, err
+		}
+		rt = bound
 	}
 	spec.gateCheckout = g
 	spec.GitChangesByCaller = true // Scratch refs are discarded, never report them as changes to the user’s repository.

@@ -350,6 +350,9 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 	if err != nil {
 		return nil, err
 	}
+	if g := spec.gateCheckout; g != nil && g.draft != nil && g.draft.record.Owner != [2]string{candidate.Runtime.Endpoint, candidate.Runtime.DaemonID} {
+		return nil, errors.New("filtered runtime changed during worker admission")
+	}
 	// A bind this box cannot take is named here, before Docker does any work for the run.
 	if err := checkBindSources(spec.ExtraArgs, candidate.Runtime.Endpoint); err != nil {
 		return nil, err
